@@ -7,6 +7,7 @@ import logging
 import re
 from hashlib import sha1, sha256
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
 import voluptuous as vol
@@ -22,6 +23,7 @@ from homeassistant.helpers.service import async_set_service_schema
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
 from .preview import prepare_preview
+from .support import Announcement
 
 KEY = vol.Match(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}\Z")
 TARGET = {
@@ -187,7 +189,7 @@ async def media_bytes(hass, data, limit):
     return bytes(content)
 
 
-async def card_action(hass, box, data):
+async def prepare_card(hass, box, data):
     card = dict(data)
     if "image" in card:
         image = card["image"]
@@ -208,17 +210,44 @@ async def card_action(hass, box, data):
             if not video["url"]:
                 raise Failure("prepare", "no stream source")
         card["video"] = video
+    return card
+
+
+async def prepare_for_tv(hass, box, card, preview):
+    if "video" not in card:
+        return await prepare_card(hass, box, card)
+    report = {
+        "preview": preview,
+        "source": "camera" if "camera" in card["video"] else "url",
+    }
+    box.camera_prepare = report
+    start = monotonic()
+    try:
+        result = await prepare_card(hass, box, card)
+    except Exception:
+        report["state"] = "failed"
+        if preview == "offered":
+            report["preview"] = "prepared_only"
+        raise
+    finally:
+        report["prepare_ms"] = round((monotonic() - start) * 1000)
+    report["state"] = "prepared"
+    return result
+
+
+async def card_action(hass, box, data, preview):
+    card = await prepare_for_tv(hass, box, data, preview)
     return await request(
         box, "request", "POST", "cards", card, retry="announce" in card
     )
 
 
-async def simple(hass, box, name, data):
+async def simple(hass, box, name, data, preview):
     if name == "show_card":
         card = {k: v for k, v in data.items() if k not in SPOKEN_FIELDS}
         if "announce" in data:
             card["announce"] = False
-        return await card_action(hass, box, card)
+        return await card_action(hass, box, card, preview)
     if name in ("save_look", "delete_look"):
         fields = dict(data)
         path = "looks/" + fields.pop("id")
@@ -378,7 +407,7 @@ async def prepare_speech(hass, source, data, boxes, *, chime):
     return dict(zip(boxes, payloads, strict=True)), once(cast_clip)
 
 
-async def audio(hass, name, data, boxes, speaker_ids):
+async def audio(hass, name, data, boxes, speaker_ids, preview):
     spoken = name == "show_card"
     if spoken:
         card = {k: v for k, v in data.items() if k not in SPOKEN_FIELDS}
@@ -410,11 +439,21 @@ async def audio(hass, name, data, boxes, speaker_ids):
 
     if spoken and "announce_timing" in data:
         fields["timing"] = data["announce_timing"]
+    action = Announcement(name, len(boxes), len(speaker_ids))
+    hass.data[DOMAIN]["last_announcement"] = action
+    for box in boxes.values():
+        box.audio_receipts.begin(action)
+
     try:
         payloads, clip = await prepare_speech(
             hass, source, data, boxes, chime=fields.get("chime") is not False
         )
     except Failure as exc:
+        for box in boxes.values():
+            box.audio_receipts.replied(action, exc.reply)
+            action.record("tv", exc.reply)
+        for _ in speaker_ids:
+            action.record("speaker", exc.reply)
         return {k: exc.reply for k in [*boxes, *speaker_ids]}
 
     async def send(target, box):
@@ -423,7 +462,7 @@ async def audio(hass, name, data, boxes, speaker_ids):
             raise payload
         speech = {**fields, **payload}
         if spoken:
-            reply = await card_action(hass, box, {**card, "announce": speech})
+            reply = await card_action(hass, box, {**card, "announce": speech}, preview)
             answer = reply.get("announce")
             if not isinstance(answer, dict):
                 raise Failure("request", "unsupported", 200)
@@ -437,13 +476,25 @@ async def audio(hass, name, data, boxes, speaker_ids):
                     answer.get("status", 200),
                 )
             return answer
+        if isinstance(speech.get("card"), dict) and "video" in speech["card"]:
+            speech["card"] = await prepare_for_tv(hass, box, speech["card"], preview)
         return await request(box, "request", "POST", "announce", speech, retry=True)
 
-    jobs = [guarded(send(k, b)) for k, b in boxes.items()]
+    async def send_tv(target, box):
+        reply = await guarded(send(target, box))
+        action.record("tv", reply)
+        box.audio_receipts.replied(action, reply)
+        return reply
+
+    async def send_speaker(target):
+        reply = await speakers.play(target, rid, data.get("urgent", False), clip,
+                                    observed=action.speaker_played)
+        action.record("speaker", reply)
+        return reply
+
+    jobs = [send_tv(k, b) for k, b in boxes.items()]
     speakers = hass.data[DOMAIN]["speakers"]
-    jobs += [
-        speakers.play(k, rid, data.get("urgent", False), clip) for k in speaker_ids
-    ]
+    jobs += [send_speaker(k) for k in speaker_ids]
     return dict(zip([*boxes, *speaker_ids], await asyncio.gather(*jobs), strict=True))
 
 
@@ -488,10 +539,11 @@ def register(hass):
         data = dict(call.data)
         available = hass.data[DOMAIN]["boxes"]
         options = hass.data[DOMAIN]["speakers"].options
+        preview = "not_requested"
         if call.service == "show_card":
-            data = await prepare_preview(hass, data, call.context.user_id)
+            data, preview = await prepare_preview(hass, data, call.context.user_id)
         elif call.service == "announce" and isinstance(data.get("card"), dict):
-            data["card"] = await prepare_preview(hass, data["card"], call.context.user_id)
+            data["card"], preview = await prepare_preview(hass, data["card"], call.context.user_id)
         ids = data.pop("device_id", None)
         if ids is not None and (not ids or any(i not in available for i in ids)):
             raise ServiceValidationError("Select a loaded Herald box")
@@ -537,11 +589,11 @@ def register(hass):
                 else entities or []
             )
             result = await audio(
-                hass, call.service, data, boxes, list(dict.fromkeys(selected))
+                hass, call.service, data, boxes, list(dict.fromkeys(selected)), preview
             )
         else:
             jobs = [
-                guarded(simple(hass, b, call.service, data)) for b in boxes.values()
+                guarded(simple(hass, b, call.service, data, preview)) for b in boxes.values()
             ]
             result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
         if call.return_response:

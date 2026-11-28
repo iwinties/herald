@@ -16,6 +16,7 @@ from homeassistant.util import dt
 from .client import ApiError, HeraldClient
 from .const import DOMAIN
 from .services import update_snapshots
+from .support import AudioReceipts, CameraEvents, ConnectionHealth
 
 
 def writable(value, parent=None):
@@ -52,6 +53,10 @@ class Box(DataUpdateCoordinator):
         self.snapshots = []
         self.auth_failed = False
         self.event_task = None
+        self.health = ConnectionHealth()
+        self.camera_events = CameraEvents()
+        self.camera_prepare = None
+        self.audio_receipts = AudioReceipts()
         self.snapshot_lock = asyncio.Lock()
 
     async def request(self, *args, **kwargs):
@@ -73,7 +78,9 @@ class Box(DataUpdateCoordinator):
 
     async def _async_update_data(self):
         try:
-            return await self.request("GET", "status")
+            data = await self.request("GET", "status")
+            self.health.status_at = time.monotonic()
+            return data
         except ApiError as exc:
             if exc.requires_reauth and self.event_task is None:
                 raise ConfigEntryAuthFailed("Pairing required") from None
@@ -98,11 +105,25 @@ class Box(DataUpdateCoordinator):
     async def events(self):
         cursor, stream = self.data["event_seq"], self.data["stream"]
         delay = 5
+        recovering = False
         while not self.auth_failed:
             try:
                 batch = await self.request("GET", "events", after=cursor, wait=25)
+                self.health.events_at = time.monotonic()
                 if batch["stream"] != stream or batch["gap"] or batch["reset"]:
                     fresh = await self._async_update_data()
+                    for name, occurred in (
+                        ("receiver_restarts", batch["stream"] != stream),
+                        ("gaps", batch["gap"]),
+                        ("resets", batch["reset"]),
+                    ):
+                        if occurred:
+                            self.health.counts[name] += 1
+                    if batch["stream"] != stream:
+                        self.camera_events = CameraEvents()
+                    else:
+                        self.camera_events.pending.clear()
+                    self.health.resync_at = time.monotonic()
                     self.async_set_updated_data(fresh)
                     cursor, stream = fresh["event_seq"], fresh["stream"]
                 else:
@@ -110,13 +131,23 @@ class Box(DataUpdateCoordinator):
                         await self.process_event(event)
                         cursor = event["seq"]
                     cursor = batch["seq"]
+                if recovering:
+                    self.health.counts["recoveries"] += 1
+                    self.health.recovery_at = time.monotonic()
+                    recovering = False
                 delay = 5
             except ConfigEntryAuthFailed:
                 return
             except (ApiError, UpdateFailed, KeyError, ValueError, OSError):
                 if self.auth_failed:
                     return
-                await asyncio.sleep(delay)
+                recovering = True
+                self.health.counts["retries"] += 1
+                self.health.backoff = delay
+                try:
+                    await asyncio.sleep(delay)
+                finally:
+                    self.health.backoff = 0
                 delay = min(60, delay * 2)
 
     async def process_event(self, event):
@@ -125,8 +156,13 @@ class Box(DataUpdateCoordinator):
             await self.snapshot()
         data = dict(self.data)
         if kind.startswith("card."):
+            if "camera" in event:
+                if event["seq"] > data.get("event_seq", 0):
+                    data["last_camera"] = event["camera"]
+            elif "last_camera" not in data:
+                self.camera_events.record(event)
             data["last_card"] = {
-                k: v for k, v in event.items() if k not in {"time", "seq"}
+                k: v for k, v in event.items() if k not in {"time", "seq", "camera"}
             }
         elif kind == "sound":
             data["sound_playing"] = event["playing"]
@@ -134,6 +170,7 @@ class Box(DataUpdateCoordinator):
             data["screen_on"] = event["on"]
         elif kind == "announce.ended":
             data["last_audio"] = event["result"]
+            self.audio_receipts.ended(event.get("job"), event["result"])
         # Pushes update entities without postponing the independent 30-second poll.
         self.data = data
         self.async_update_listeners()

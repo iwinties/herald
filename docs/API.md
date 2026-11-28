@@ -117,6 +117,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 
 | Status field | Meaning |
 |---|---|
+| `id`, `name` | Stable Herald receiver UUID and configured TV name. Use these locally to match a paired receiver. |
 | `api`, `tls_failures` | API version 2 and number of failed or timed-out native TLS handshakes since service start. |
 | `stream`, `event_seq` | Random 16-hex service-start ID and latest event sequence. Use together as a cursor. |
 | `screen_on`, `overlay_allowed`, `battery_exempt`, `tts_ready` | Screen interactive, permission to draw, exemption from battery optimization and speech engine readiness. |
@@ -124,8 +125,11 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `temp_files`, `clips`, `images`, `chips` | Temporary speech/voice files and counts of cached clips, cached pictures and unexpired chips. |
 | `sound_playing`, `quiet_seconds` | Advisory external sound and whole seconds since the latest eligible true sample (initially since startup). |
 | `cards_visible`, `cards_queued`, `last_card` | Showing count, queued plus waiting count, and latest card lifecycle summary with id, category and state. |
+| `last_camera` | Latest video card since receiver start. Includes card state and end reason, elapsed milliseconds to window display, visible still, first frame and failure when observed, and preview and playback outcomes. |
 | `ntfy` | Worst subscription status: `unauthorized`, `error`, `connecting`, `connected`, or `off` when there are no active subscriptions. |
 | `settings_revision`, `mqtt`, `compat` | Current revision, broker status (`off`, `connecting`, `connected`, `error`), compatibility listener (`off`, `listening`, `port in use`). |
+
+Lifecycle and media events for the latest video card can also carry its `camera` summary. Times start at card acceptance. A reused window has `reused_window: true`. The first frame time survives expiry or a later playback failure.
 
 Herald samples Android media activity every two seconds. Two consecutive eligible true samples set `sound_playing`; three false samples clear it. A platform read failure is skipped. Samples during Herald's own playback and the second following its last sound are ignored and preserve the pending streak. Audio jobs own the signal after preparation, card sounds share the worker, and each unmuted video counts from its first audio position advance. Use this signal for card eligibility and button focus.
 

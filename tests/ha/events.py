@@ -1,3 +1,4 @@
+import asyncio
 import os
 import sys
 import time
@@ -39,6 +40,36 @@ async def exercise(hass, a, b, root):
     assert state("event", "button").attributes["card"] == "new"
     assert [e["id"] for e in observed if e["type"] == "card.button"] == ["new"]
     print("PASS a button event fires herald_event and changes the event entity's state")
+    from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
+
+    async def report():
+        return await async_get_config_entry_diagnostics(hass, box.entry)
+
+    # Older receivers also supply enough to join the observations without another request.
+    a.emit("card.shown", id="private-feed", ms=17)
+    a.emit("card.media", id="private-feed", kind="image", state="shown", ms=32)
+    a.emit("card.media", id="private-feed", kind="video", state="playing", ms=1200)
+    a.emit("card.ended", id="private-feed", reason="expired")
+    a.emit("card.shown", id="private-unrelated", ms=3)
+    await until(lambda: box.data["last_card"].get("id") == "private-unrelated")
+    await box.async_refresh()
+    calls = len(a.calls)
+    exported = await report()
+    assert calls == len(a.calls)
+    assert exported["status"]["last_camera"] == {
+        "state": "ended", "reason": "expired", "display_ms": 17, "still_ms": 32,
+        "first_frame_ms": 1200, "playback": "playing",
+    }
+    assert "private-" not in str(exported)
+    assert exported["connection"]["last_status_age_s"] <= 1
+    before = box.health.events_at
+    a.next["GET", "events"] = (200, {"ok": True, "stream": a.stream, "gap": False, "reset": False,
+                                    "seq": a.events[-1]["seq"], "events": []})
+    a.wake.set()
+    a.wake = asyncio.Event()
+    await until(lambda: ("GET", "events") not in a.next and box.health.events_at > before)
+    print("PASS expired legacy camera retains all three timings and idle polls count as fresh")
+
     for flag in ("gap", "reset"):
         before = len(a.seen("GET", "status"))
         a.next["GET", "events"] = (
@@ -63,6 +94,10 @@ async def exercise(hass, a, b, root):
     await until(
         lambda: state("event", "button").attributes.get("card") == "after-restart"
     )
+    counts = (await report())["connection"]["since_load"]
+    assert (await report())["connection"]["last_resync_age_s"] <= 2
+    assert counts["gaps"] >= 1 and counts["resets"] >= 1 and counts["receiver_restarts"] == 1
+    assert "last_camera" not in (await report())["status"]
     print("PASS a new stream id resets the cursor")
     for kind, fields in [
         ("card.button", {"button": "x"}),
@@ -76,10 +111,15 @@ async def exercise(hass, a, b, root):
     a.next["GET", "events"] = (500, {"ok": False})
     a.emit("screen", on=True)
     await until(lambda: ("GET", "events") not in a.next)
+    await until(lambda: box.health.backoff == 5)
+    assert (await report())["connection"]["listener_backoff_s"] == 5
     start = time.monotonic()
     a.emit("card.button", id="recovered", button="y")
     await until(lambda: state("event", "button").attributes.get("card") == "recovered")
     assert time.monotonic() - start >= 4.8
+    health = (await report())["connection"]
+    assert health["listener_backoff_s"] == 0 and health["since_load"]["recoveries"] == 1
+    assert health["last_recovery_age_s"] <= 2
     print("PASS a lost connection backs off and recovers")
     for i in range(4):
         a.settings["device"]["name"] = str(i)

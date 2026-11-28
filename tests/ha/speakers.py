@@ -122,7 +122,25 @@ async def exercise(hass, a, b, root, restart):
     assert not res[p.entity_id]["ok"] and all(
         res[k]["ok"] for k in [q.entity_id, *(b.device_id for b in boxes)]
     )
+    from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
+    from fake_herald import until
+    async def delivery():
+        current = hass.config_entries.async_get_entry(entry.entry_id)
+        return (await async_get_config_entry_diagnostics(hass, current))["last_announcement"]
+    stats = await delivery()
+    assert stats["speaker"] == {"targeted": 2, "accepted": 1, "failed": 1, "skipped": 0,
+                                "reasons": {"request": {"speaker failed": 1}}, "playback": {"observed": 1}}
+    assert stats["tv"]["accepted"] == 2 and not stats["tv"]["playback"]
+    job = res[boxes[0].device_id]["job"]
+    a.emit("announce.ended", job="unrelated", result="played")
+    a.emit("announce.ended", job=job, result="played")
+    a.emit("announce.ended", job=job, result="played")
+    await until(lambda: hass.data["herald"]["last_announcement"].groups["tv"]["playback"]["played"] > 0)
+    assert (await delivery())["tv"]["playback"] == {"played": 1}
+    exported = str(await delivery())
+    assert all(value not in exported for value in (job, p.entity_id, boxes[0].device_id, "Fixture voice"))
     p.fail = False
+    print("PASS partial announcement counts separate observed playback from acceptance")
     print("PASS a failing speaker does not fail the boxes or other speakers")
     file = Path(__file__).resolve().parents[2] / "custom_components/herald/chime.wav"
     sound = root / "media" / "bell.wav"
@@ -141,6 +159,7 @@ async def exercise(hass, a, b, root, restart):
     p.state_as("idle")
     res = await asyncio.gather(*(first() for _ in range(7)))
     assert sum(v.get("skipped") == "busy" for v in res) == 1
+    assert (await delivery())["speaker"]["reasons"] == {"request": {"busy": 1}}
     assert [c[0] for c in p.calls[n:]] == [
         "volume_set",
         "play_media",

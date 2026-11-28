@@ -177,12 +177,12 @@ class FakeHerald:
         self.port = self.runner.addresses[0][1]
         return self
 
-    def emit(self, kind, **fields):
+    def emit(self, event_type, **fields):
         self.events.append(
             {
                 "seq": len(self.events) + 1,
                 "time": int(time.time() * 1000),
-                "type": kind,
+                "type": event_type,
                 **fields,
             }
         )

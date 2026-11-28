@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.6
+
+- Camera diagnostics show how long the TV took to display the card, show a preview and render the first live frame. Those timings remain available after the card closes. The report also explains skipped previews and shows how long Home Assistant spent preparing the source.
+- Connection diagnostics show the age of the last successful status and event responses, retries and recoveries. Announcement diagnostics show how many TVs and speakers accepted, skipped or failed an action and which reported playback.
+- Shared diagnostics summarize settings and activity while omitting household identifiers, credentials, media addresses and topic names. Downloading diagnostics uses cached observations. [Guide to sharing diagnostics](docs/HOME_ASSISTANT.md#sharing-diagnostics)
+- Install the signed APK over Herald 0.4.0 or later, update the integration in HACS, and restart Home Assistant. Existing pairings and settings carry over.
+
 ## 0.5.5
 
 - Home Assistant diagnostics now redact MQTT usernames and ntfy topic names from status and saved settings snapshots. Update Herald in HACS, restart Home Assistant, and generate a fresh diagnostics file before sharing it. Older downloads may still contain those values.

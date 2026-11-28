@@ -16,22 +16,33 @@ from homeassistant.helpers.network import NoURLAvailableError, get_url
 from .const import MAX_IMAGE
 
 
-def snapshot_timestamp(hass, entity_id):
+def snapshot_eligibility(hass, entity_id):
     state = hass.states.get(entity_id)
     if state is None or state.state in ("unknown", "unavailable"):
-        return None
+        return None, "camera_unavailable"
     stamp = state.attributes.get("timestamp")
     now = int(time.time())
-    if type(stamp) is int and now - 120 <= stamp <= now + 2:
-        return stamp
-    return None
+    if type(stamp) is not int:
+        return None, "missing_timestamp"
+    if stamp < now - 120:
+        return None, "stale_timestamp"
+    if stamp > now + 2:
+        return None, "future_timestamp"
+    return stamp, "offered"
+
+
+def snapshot_timestamp(hass, entity_id):
+    return snapshot_eligibility(hass, entity_id)[0]
 
 
 async def prepare_preview(hass, card, user_id):
     """Build the TV request without waiting for snapshot bytes."""
     video = card.get("video")
-    if not isinstance(video, dict) or "preview_camera" not in video:
-        return card
+    if not isinstance(video, dict):
+        return card, "not_requested"
+    if "preview_camera" not in video:
+        offered = "preview" in video or "image" in card
+        return card, "offered" if offered else "not_requested"
     video = dict(video)
     entity = video.pop("preview_camera")
     if not isinstance(entity, str) or not valid_entity_id(entity) or not entity.startswith("camera."):
@@ -39,21 +50,21 @@ async def prepare_preview(hass, card, user_id):
     if "preview" in video or "image" in card:
         raise ServiceValidationError("Select one still image for the video card")
     card = {**card, "video": video}
-    stamp = snapshot_timestamp(hass, entity)
-    if stamp is None:
-        return card
     if user_id:
         user = await hass.auth.async_get_user(user_id)
         if user is None or not user.permissions.check_entity(entity, POLICY_READ):
-            return card
+            return card, "permission_denied"
+    stamp, reason = snapshot_eligibility(hass, entity)
+    if stamp is None:
+        return card, reason
     try:
         base = get_url(hass, allow_external=False, allow_cloud=False)
     except NoURLAvailableError:
-        return card
+        return card, "no_internal_url"
     path = f"/api/herald/preview/{entity}/{stamp}"
     signed = async_sign_path(hass, path, timedelta(seconds=30), use_content_user=True)
     video["preview"] = {"url": base + signed, "timestamp": stamp}
-    return card
+    return card, "offered"
 
 
 class PreviewView(HomeAssistantView):

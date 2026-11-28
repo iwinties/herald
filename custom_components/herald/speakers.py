@@ -190,7 +190,7 @@ class Speakers:
                 self.records = entries
             return False
 
-    async def play(self, entity, rid, urgent, prepare):
+    async def play(self, entity, rid, urgent, prepare, *, observed=None):
         def skipped(reason):
             return {"ok": True, "stage": "request", "skipped": reason}
 
@@ -216,7 +216,7 @@ class Speakers:
                     self.hass, path, timedelta(seconds=300), use_content_user=True
                 )
                 stage = "request"
-                await self.play_one(entity, rid, url, deadline)
+                await self.play_one(entity, rid, url, deadline, observed)
                 return {"ok": True, "stage": stage}
         except Exception as exc:
             error = (
@@ -229,7 +229,7 @@ class Speakers:
         finally:
             self.count[entity] -= 1
 
-    async def play_one(self, entity, rid, url, deadline):
+    async def play_one(self, entity, rid, url, deadline, observed=None):
         state = self.hass.states.get(entity)
         old_volume = state.attributes.get("volume_level", self.last_volume.get(entity))
         if old_volume is not None:
@@ -243,14 +243,26 @@ class Speakers:
 
         finished = asyncio.Event()
         playing = state.state == "playing"
+        saw_playing = False
 
         @callback
         def changed(event):
-            nonlocal playing
+            nonlocal playing, saw_playing
             current = event.data["new_state"]
             if current and current.state == "playing":
                 playing = True
+                previous = event.data.get("old_state")
+                if previous is None or previous.state != "playing":
+                    saw_playing = True
             elif playing:
+                if (
+                    not finished.is_set()
+                    and saw_playing
+                    and current
+                    and current.state == "idle"
+                    and observed
+                ):
+                    observed()
                 finished.set()
 
         try:

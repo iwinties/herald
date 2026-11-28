@@ -76,6 +76,15 @@ final class CardBoard {
     private boolean interactive;
     private Map<String, Object> last;
 
+    // Keep measurements after expiry without retaining a card, its media or its identifier.
+    private long cameraOrder = -1;
+    private Map<String, Object> camera;
+
+    private void cameraEvent(Entry entry, String type, Map<String, Object> fields) {
+        if (cameraOrder == entry.order) fields.put("camera", new LinkedHashMap<>(camera));
+        events.add(type, fields);
+    }
+
     CardBoard(Settings settings, EventLog events, Backend backend, Display display, LongSupplier clock) {
         this.settings = settings;
         this.events = events;
@@ -121,7 +130,7 @@ final class CardBoard {
 
     private void event(Entry e, String type, Map<String, Object> fields) {
         fields.put("id", e.spec.id);
-        events.add("card." + type, fields);
+        cameraEvent(e, "card." + type, fields);
         last = Json.fields("id", e.spec.id, "category", e.spec.category, "state", e.state);
     }
 
@@ -135,6 +144,10 @@ final class CardBoard {
         e.reason = reason;
         e.deadline = until;
         // History carries only public detail, never a retained spec or image payload.
+        if (cameraOrder == e.order) {
+            camera.put("state", state);
+            camera.put("reason", reason);
+        }
         remember(e);
         event(e, state, Json.fields("reason", reason));
         display.changed();
@@ -252,6 +265,10 @@ final class CardBoard {
             view.put(id, admitted);
             changes.add(() -> {
                 active.put(id, admitted);
+                if (cameraOrder == admitted.order) {
+                    camera.put("state", admitted.state);
+                    if (update && admitted.attached) camera.put("reused_window", true);
+                }
                 if (update) event(admitted, "updated", Json.fields());
                 display.changed();
             });
@@ -284,6 +301,16 @@ final class CardBoard {
         e.minimumDurationMs = minimumDurationMs;
         Decision decision = new Decision();
         decision.changes.add(() -> { serial = e.order; pending.remove(spec.id); });
+        decision.changes.add(() -> {
+            if (spec.video != null) {
+                cameraOrder = e.order;
+                camera = Json.fields("state", e.state, "preview", spec.image == null ? "none" : "offered",
+                        "timestamped_preview", spec.previewTimestamp > 0);
+            } else if (old != null && old.order == cameraOrder) {
+                camera.put("state", "ended");
+                camera.put("reason", "replaced");
+            }
+        });
         decision.admit(e, old, interactive);
         if (spec.image != null && decision.view.containsKey(spec.id))
             decision.changes.add(() -> display.loadImage(spec));
@@ -323,7 +350,9 @@ final class CardBoard {
         Entry e = active.get(spec.id);
         if (!owns(spec) || !"showing".equals(e.state) || e.attached) return;
         e.attached = true;
-        event(e, "shown", Json.fields("category", spec.category, "ms", Math.max(0, addedAt - e.accepted)));
+        long ms = Math.max(0, addedAt - e.accepted);
+        if (cameraOrder == e.order) camera.putIfAbsent("display_ms", ms);
+        event(e, "shown", Json.fields("category", spec.category, "ms", ms));
         String sound = (String) spec.style.fields.get("sound");
         if (!sound.equals("none")) backend.playCardSound(sound, (int) spec.style.fields.get("sound_volume"));
     }
@@ -335,8 +364,16 @@ final class CardBoard {
     }
 
     synchronized void media(CardSpec spec, String state) {
-        if (owns(spec)) events.add("card.media", Json.fields("id", spec.id, "kind", "image", "state", state,
-                "ms", Math.max(0, clock.getAsLong() - active.get(spec.id).accepted)));
+        if (!owns(spec)) return;
+        Entry e = active.get(spec.id);
+        long ms = Math.max(0, clock.getAsLong() - e.accepted);
+        if (cameraOrder == e.order) {
+            if ("shown".equals(state)) {
+                camera.putIfAbsent("still_ms", ms);
+                if (!"live_first".equals(camera.get("preview"))) camera.put("preview", "displayed");
+            } else if ("offered".equals(camera.get("preview"))) camera.put("preview", "failed");
+        }
+        cameraEvent(e, "card.media", Json.fields("id", spec.id, "kind", "image", "state", state, "ms", ms));
     }
 
     synchronized long videoMedia(CardSpec spec, String state, boolean afterFirstFrame) {
@@ -345,7 +382,17 @@ final class CardBoard {
         long ms = Math.max(0, clock.getAsLong() - e.accepted);
         Map<String, Object> fields = Json.fields("id", spec.id, "kind", "video", "state", state, "ms", ms);
         if (afterFirstFrame) fields.put("after_first_frame", true);
-        events.add("card.media", fields);
+        if (cameraOrder == e.order) {
+            if ("playing".equals(state)) {
+                camera.putIfAbsent("first_frame_ms", ms);
+                camera.put("playback", "playing");
+                if ("offered".equals(camera.get("preview"))) camera.put("preview", "live_first");
+            } else {
+                camera.put("failure_ms", ms);
+                camera.put("playback", afterFirstFrame ? "failed_after_frame" : "failed_before_frame");
+            }
+        }
+        cameraEvent(e, "card.media", fields);
         return ms;
     }
 
@@ -420,6 +467,7 @@ final class CardBoard {
                 if (!e.spec.sticky()) finish(e, "ended", "expired");
                 else {
                     e.state = "waiting";
+                    if (cameraOrder == e.order) camera.put("state", "waiting");
                     e.attached = false;
                     e.position = ++serial;
                 }
@@ -513,6 +561,8 @@ final class CardBoard {
     synchronized Map<String, Object> status() {
         tick();
         int visible = showing().size();
-        return Json.fields("cards_visible", visible, "cards_queued", active.size() - visible, "last_card", last);
+        Map<String, Object> result = Json.fields("cards_visible", visible, "cards_queued", active.size() - visible, "last_card", last);
+        if (camera != null) result.put("last_camera", new LinkedHashMap<>(camera));
+        return result;
     }
 }

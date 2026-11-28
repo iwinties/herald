@@ -3437,6 +3437,7 @@ public final class PureTest {
         p.state.audioAdvancing(p.token);
         p.state.timeout(p.token);
         p.state.firstFrame(p.token);
+        eq("failed_before_frame", ((Map<?,?>)f.cards.status().get("last_camera")).get("playback"), "timeout phase");
         eq(1,p.releases,"released");
         check(!p.playing && "Live view unavailable".equals(p.caption),"still with unavailable caption");
         eq(deadline,f.cards.showing().get(0).deadline,"card and duration kept");
@@ -3447,7 +3448,7 @@ public final class PureTest {
         eq(List.of(p.token+":true",p.token+":false"),f.videoAudio,"audio balanced");
     }
 
-    static void videoEnded() {
+    static void videoEnded() throws IOException {
         Fake f = new Fake();
         Playback p = new Playback(f,false);
         long cursor = f.events.latest();
@@ -3466,6 +3467,33 @@ public final class PureTest {
         eq(47L,first.get("ms"),"time since acceptance");
         eq("failed",last.get("state"),"failed"); eq(true,last.get("after_first_frame"),"after frame");
         state(f,"cam","showing",null);
+        f.now += 1000000;
+        f.post("unrelated");
+        Map<?,?> report = (Map<?,?>)f.cards.status().get("last_camera");
+        eq("expired",report.get("reason"),"expiration survives unrelated card");
+        eq(47L,report.get("first_frame_ms"),"first frame survives expiry");
+        eq("failed_after_frame",report.get("playback"),"failure phase survives expiry");
+        check(!report.containsKey("id") && !report.containsKey("url"),"camera summary excludes identifiers");
+
+        f.images.put("sample", bitmap());
+        for (boolean liveFirst : List.of(true,false)) {
+            Map<String,Object> video = Json.fields("url","rtsp://fixture.invalid/live",
+                    "preview",Json.fields("key","sample","timestamp",1));
+            CardSpec next = videoSpec(f,video);
+            f.cards.post(next);
+            f.now += 20;
+            f.attach();
+            if (!liveFirst) f.cards.media(next,"shown");
+            f.now += 70;
+            f.cards.videoMedia(next,"playing",false);
+            f.cards.delete(next.id);
+            report = (Map<?,?>)f.cards.status().get("last_camera");
+            eq(liveFirst ? "live_first" : "displayed",report.get("preview"),"preview race");
+            eq(20L,report.get("display_ms"),"attach time");
+            eq(liveFirst ? null : Long.valueOf(20),report.get("still_ms"),"actual still");
+            eq(90L,report.get("first_frame_ms"),"first frame time");
+            eq(report,((Map<?,?>)f.since(f.events.latest()-1).get(0)).get("camera"),"final event agrees with poll");
+        }
     }
 
     static void videoLate() {

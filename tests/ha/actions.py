@@ -51,6 +51,12 @@ async def exercise(hass, a, b, root):
 
     with patch("homeassistant.components.camera.async_get_image", side_effect=get_still) as read:
         assert (await east("show_card", id="preview-test", video=live))["ok"]
+        from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
+        async def diagnostic():
+            return await async_get_config_entry_diagnostics(hass, x.entry)
+        preparation = (await diagnostic())["last_camera_preparation"]
+        assert preparation["preview"] == "offered" and preparation["prepare_ms"] >= 0
+        assert entity not in str(preparation) and live["url"] not in str(preparation)
         sent = last(a, "cards")["video"]
         assert sent["url"] == live["url"] and sent["preview"]["timestamp"] == stamp
         assert "preview_camera" not in sent
@@ -77,6 +83,9 @@ async def exercise(hass, a, b, root):
             hass.states.async_set(entity, "idle", attrs)
             assert (await east("show_card", id="preview-test", video=live))["ok"]
             assert last(a, "cards")["video"] == {"url": live["url"]}
+            expected = "missing_timestamp" if not attrs else (
+                "stale_timestamp" if attrs["timestamp"] < stamp else "future_timestamp")
+            assert (await diagnostic())["last_camera_preparation"]["preview"] == expected
         assert read.await_count == 2
     assert (await east("clear_card", id="preview-test"))["ok"]
     print("PASS video is posted before the optional signed still is fetched; stale and changed previews are skipped")
@@ -124,6 +133,10 @@ async def exercise(hass, a, b, root):
             await east("show_card", video={"camera": "camera.test", "muted": False})
         )["ok"]
     assert last(a, "cards")["video"] == {"url": "rtsp://fixture/camera", "muted": False}
+    assert (await diagnostic())["last_camera_preparation"]["source"] == "camera"
+    with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)):
+        assert (await east("show_card", video={"camera": "camera.test"}))["error"] == "no stream source"
+    assert (await diagnostic())["last_camera_preparation"]["state"] == "failed"
     print("PASS show_card video from a camera uses its stream source")
     assert (await east("clear_card", id="full"))["found"]
     assert (await east("clear_card", category="general"))["cleared"] == 3
@@ -140,6 +153,23 @@ async def exercise(hass, a, b, root):
     async def announce(**kw):
         result = await action(hass, "announce", **kw)
         return result
+
+    baseline = len(a.seen("POST", "announce"))
+    a.delays["POST", "announce"] = 0.25
+    a.next["POST", "announce"] = (200, {"ok": True, "job": "private-fast-job"})
+    pending = asyncio.create_task(east("announce", message="private phrase"))
+    await until(lambda: len(a.seen("POST", "announce")) > baseline)
+    a.emit("announce.ended", job="private-fast-job", result="played")
+    assert (await pending)["ok"]
+    del a.delays["POST", "announce"]
+    early = (await diagnostic())["last_announcement"]
+    assert early["tv"]["accepted"] == 1 and early["tv"]["playback"] == {"played": 1}
+    assert "private-" not in str(early)
+    print("PASS a fast playback receipt is matched before the HTTP reply returns")
+    a.next["POST", "announce"] = (409, {"ok": False, "error": "quiet hours"})
+    assert not (await east("announce", message="private phrase"))["ok"]
+    quiet = (await diagnostic())["last_announcement"]["tv"]
+    assert quiet["skipped"] == 1 and quiet["reasons"] == {"request": {"quiet hours": 1}}
 
     res = await announce(**args)
     assert all(v["ok"] for v in res.values()), res
@@ -572,6 +602,16 @@ async def exercise(hass, a, b, root):
     print(
         "PASS notify entity targeting, dashboard failure and partial delivery feedback"
     )
+
+    previous = await action(hass, "announce", message="first")
+    current = await east("announce", message="second")
+    a.emit("announce.ended", job=previous[x.device_id]["job"], result="played")
+    a.emit("announce.ended", job=current["job"], result="stopped")
+    await until(lambda: x.audio_receipts.latest.groups["tv"]["playback"]["stopped"] == 1)
+    prior_report = (await async_get_config_entry_diagnostics(hass, y.entry))["last_announcement"]
+    assert prior_report["tv"]["targeted"] == 2 and prior_report["tv"]["playback"] == {"played": 1}
+    assert (await diagnostic())["last_announcement"]["tv"]["playback"] == {"stopped": 1}
+    print("PASS overlapping target sets keep late playback receipts on the right action")
 
     a.settings["ntfy"] = {"token": a.token, "token_set": True, "topics": []}
     await x.snapshot()

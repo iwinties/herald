@@ -27,7 +27,7 @@ Install Herald on both the TV and Home Assistant. Each TV box and the HA integra
 
 **Manual installation.** Copy the `custom_components/herald` folder from the matching release tag into `<config>/custom_components/`. The manifest should be at `<config>/custom_components/herald/manifest.json`. Restart Home Assistant.
 
-[Upgrade instructions for existing installations](../CHANGELOG.md#055).
+[Upgrade instructions for existing installations](../CHANGELOG.md#056).
 
 ### Add a box
 
@@ -195,7 +195,26 @@ action: herald.restore_settings
 data: {device_id: ["<box-device-id>"]}
 ```
 
-Select a snapshot by its ISO timestamp in the optional snapshot field, or omit it to use the newest. HA fetches settings on setup and settings.changed. It keeps the last three distinct snapshots per box, moving a repeated snapshot to newest with its original ID. Restore omits read-only fields and preserves the stored broker password. Diagnostics redact credentials, including MQTT usernames and ntfy topic names, and strip URL user info, queries and fragments.
+Select a snapshot by its ISO timestamp in the optional snapshot field, or omit it to use the newest. HA fetches settings on setup and settings.changed. It keeps the last three distinct snapshots per box, moving a repeated snapshot to newest with its original ID. Restore omits read-only fields and preserves the stored broker password.
+
+### Sharing diagnostics
+
+In **Settings → Devices & services → Herald**, download diagnostics from the affected TV entry for connection states, permissions, queue sizes and recent media timing. For speaker or voice issues, use the **Herald settings** entry. Its report shows how many speakers are configured, their volume range, and whether a default voice and provider options are set.
+
+| If you're investigating… | Where to look |
+|---|---|
+| A slow or blank camera | `last_camera_preparation.prepare_ms` measures HA preparing the last video card for this TV. In `status.last_camera`, compare `display_ms`, `still_ms` and `first_frame_ms`, all measured from TV acceptance. The end reason survives expiry, along with any failure before or after the first frame. |
+| A missing preview | HA records whether it offered the still or skipped it because of the timestamp, camera availability, permissions or local URL. The TV records whether it displayed the still. `live_first` means live video arrived first. |
+| Stale TV state | `connection` shows seconds since the last successful status and event responses. An empty event response counts. Check the current retry delay, how recently the listener recovered or resynchronized, and the counts since the entry loaded. |
+| An announcement that reached only some rooms | `last_announcement` groups selected TVs and speakers by acceptance, skip or failure, with counts by stage and reason. Playback appears separately when a TV reports a job outcome or HA observes a speaker go from playing to idle. |
+
+The TV entry shows the latest audio action that targeted it, including that action’s other targets in the totals. The Herald settings entry shows the latest audio action across all targets. A playback observation describes what the device reported. It cannot establish whether anyone heard it.
+
+These measurements use existing requests and events. Downloading the report sends no requests to a receiver or camera. A new HA action can fail during preparation before reaching the TV, and another sender can use the TV, so its latest camera attempt and HA’s latest preparation can differ. Neither includes the time from physical motion to the HA automation. Older receivers provide partial camera timings from events HA has observed since loading.
+
+The TV report lists settings snapshots from oldest to newest. Compare `changed_groups` to see, for example, whether the MQTT configuration changed even when the connection state looks the same. A missing field means that detail was unavailable or omitted. An unfamiliar state is reported as `other`.
+
+Herald omits local names, addresses, credentials, MQTT topic prefixes and ntfy topic names and labels from its part of the download. Home Assistant adds its own system metadata and a config-entry ID to the filename. Review the file and its name before posting. On the TV, **About → More options** shows local addresses, device identity and recent events directly. Crop those details from support screenshots.
 
 ### Events
 
