@@ -728,6 +728,21 @@ delete_look:
           domain: notify
           multiple: true
 
+set_hud:
+  name: TV status overlay
+  description: Open or close the HUD on the selected TVs. Leave targets empty for all paired TVs.
+  fields:
+    device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
+    entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
+    state:
+      name: Action
+      required: true
+      selector:
+        select:
+          options:
+          - {label: Open, value: open}
+          - {label: Close, value: closed}
+
 set_display:
   name: Change TV display
   description: Change the selected clock and screen tint settings on the targeted TVs.
@@ -735,6 +750,15 @@ set_display:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
     entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
     clock_enabled: {name: Show clock, selector: {boolean: {}}}
+    clock_visibility:
+      name: Clock visibility
+      selector: &herald_status_visibility
+        select:
+          options:
+          - {label: Always, value: always}
+          - {label: With cards, value: with_cards}
+          - {label: On demand, value: on_demand}
+    chip_visibility: {name: Status chip visibility, selector: *herald_status_visibility}
     clock_format: {name: Time format, selector: {select: {options: [system, 12h, 24h]}}}
     clock_font: {name: Typeface, selector: {select: {options: [sans, condensed, serif, mono]}}}
     clock_weight: {name: Weight, selector: {select: {options: [normal, bold]}}}
@@ -808,6 +832,14 @@ show_monitor:
       name: Icon
       selector:
         text: {}
+    visibility:
+      name: Visibility
+      description: With HUD waits until you open the status overlay.
+      selector:
+        select:
+          options:
+          - {label: Independent, value: independent}
+          - {label: With HUD, value: hud}
     preload:
       name: Preload streams
       description: Keep additional camera connections open while the monitor is visible.

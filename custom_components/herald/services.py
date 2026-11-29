@@ -47,6 +47,7 @@ VOICE = {
     "chime": vol.Any(bool, str),
     "duck": bool,
 }
+VISIBILITY = vol.In(["always", "with_cards", "on_demand"])
 SPOKEN_FIELDS = {
     **VOICE,
     "announce": bool,
@@ -71,16 +72,20 @@ FIELDS = {
         "icon": str,
     },
     "show_monitor": {
+        "visibility": vol.In(["independent", "hud"]),
         "preload": vol.In(["on_demand", "next", "all"]),
         "streams": vol.All(cv.ensure_list, vol.Length(min=1, max=16), [vol.Any(str, dict)]),
         "id": KEY, "title": str, "category": str, "look": str, "icon": str, "style": dict,
     },
+    "set_hud": {"state": vol.In(["open", "closed"])},
     "focus_monitor": {"id": KEY},
     "clear_card": {"id": KEY, "category": str, "all": vol.In([True])},
     "save_look": {"id": LOOK_ID, "name": str, "style": dict},
     "delete_look": {"id": LOOK_ID},
     "set_display": {
         "clock_enabled": bool,
+        "clock_visibility": VISIBILITY,
+        "chip_visibility": VISIBILITY,
         "clock_format": vol.In(["system", "12h", "24h"]),
         "clock_font": vol.In(["sans", "condensed", "serif", "mono"]),
         "clock_weight": vol.In(["normal", "bold"]),
@@ -303,6 +308,14 @@ async def card_action(hass, box, data, preview):
 
 
 async def simple(hass, box, name, data, preview):
+    needs_hud = (name == "set_hud" or name == "show_monitor" and "visibility" in data
+                 or name == "set_display" and bool({"clock_visibility", "chip_visibility"} & data.keys()))
+    if needs_hud:
+        current = await request(box, "prepare", "GET", "settings")
+        if "clock_visibility" not in current.get("display", {}):
+            raise Failure("prepare", "update the TV app to use the HUD")
+    if name == "set_hud":
+        return await request(box, "request", "PUT", "hud", {"open": data["state"] == "open"})
     if name == "show_card":
         card = {k: v for k, v in data.items() if k not in SPOKEN_FIELDS}
         if "announce" in data:
@@ -704,7 +717,7 @@ def register(hass):
         for key, validator in fields.items():
             field = (
                 vol.Required(key)
-                if (name == "show_monitor" and key == "streams") or (
+                if (name, key) in (("show_monitor", "streams"), ("set_hud", "state")) or (
                     key == "id"
                     and name in ("set_chip", "clear_chip", "save_look", "delete_look")
                 )

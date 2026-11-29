@@ -11,6 +11,7 @@ import java.util.Map;
 final class MonitorSpec {
     final List<CardSpec> streams;
     final String preload;
+    final boolean withHud;
 
     boolean wantsWarm(int selected, int direction, int index) {
         if (index == selected) return false;
@@ -20,7 +21,7 @@ final class MonitorSpec {
 
     MonitorSpec(Map<String, Object> request, Settings settings) {
         for (String field : request.keySet())
-            if (!Arrays.asList("streams", "preload", "id", "title", "category", "look", "icon", "style").contains(field))
+            if (!Arrays.asList("streams", "preload", "visibility", "id", "title", "category", "look", "icon", "style").contains(field))
                 throw CardSpec.bad("monitor");
         Object mode = request.getOrDefault("preload", "on_demand");
         if (!Arrays.asList("on_demand", "next", "all").contains(mode)) throw CardSpec.bad("monitor");
@@ -31,13 +32,17 @@ final class MonitorSpec {
         Map<String,Object> card = new LinkedHashMap<>(request);
         card.remove("streams");
         card.remove("preload");
+        Object visibility = card.remove("visibility");
+        if (request.containsKey("visibility") && !Arrays.asList("independent", "hud").contains(visibility))
+            throw CardSpec.bad("monitor");
+        withHud = "hud".equals(visibility);
         card.putIfAbsent("id", "monitor");
         Map<String,Object> style = Json.fields("duration", 0, "sticky_cap", 0, "stacking", "stack",
                 "sound", "none", "layout", "card", "corner", "small");
         if (card.containsKey("style")) style.putAll(CardSpec.object(card.get("style"), "style"));
         card.put("style", style);
         card.put("buttons", Arrays.asList(Json.fields("id","expand","label","Expand","action","expand"),
-                Json.fields("id","dismiss","label","Dismiss","action","dismiss")));
+                Json.fields("id","dismiss","label",withHud ? "Dismiss monitor" : "Dismiss","action","dismiss")));
         List<CardSpec> parsed = new ArrayList<>();
         for (Object source : sources) {
             Map<String,Object> video = source instanceof String ? Json.fields("url", source)

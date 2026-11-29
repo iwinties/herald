@@ -80,9 +80,17 @@ Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults 
 
 Standbys are silent. Preloading costs bandwidth and may keep battery cameras awake. Multiple TVs can open separate sessions. Camera session limits, expiring URLs and available TV decoders can still delay a switch. An unavailable standby can be opened on selection. Dismissal, replacement and receiver screen-off release the players. Parking the remote leaves the monitor visible and its preload policy active.
 
-Left and Right cycle through the feeds. Down selects the action row and Up returns to browsing. Back minimizes an expanded monitor, then releases the remote to the TV program while the video remains visible. While parked the overlay receives no D-pad keys. Left, Right and OK belong to the underlying app. Send `POST /v1/monitors/focus` with `{}` to focus the last-used visible monitor, or `POST /v1/monitors/{id}/focus` for a particular monitor. This preserves the selected feed and its player. Focus returns 404 for an unknown monitor or 409 when the monitor cannot take focus. Use `GET /v1/cards/{id}` for the zero-based `stream_index`, `stream_count` and `focused` flag on active monitors. Use `DELETE /v1/cards/{id}` to dismiss.
+Left and Right cycle through the feeds. Down selects the action row and Up returns to browsing. Back minimizes an expanded monitor. From an independent corner monitor, Back releases the remote to the TV program while the video remains visible. While parked the overlay receives no D-pad keys. Left, Right and OK belong to the underlying app. Send `POST /v1/monitors/focus` with `{}` to focus the last-used visible monitor, or `POST /v1/monitors/{id}/focus` for a particular monitor. This preserves the selected feed and its player. Focus returns 404 for an unknown monitor or 409 when the monitor cannot take focus. Use `GET /v1/cards/{id}` for the zero-based `stream_index`, `stream_count` and `focused` flag on active monitors. Use `DELETE /v1/cards/{id}` to dismiss.
 
 The physical shortcut is opt-in on each TV. Once enabled, holding Back focuses the last parked monitor on supported devices. The API Focus action works independently of Android Accessibility. [Remote shortcut defaults](SETUP.md#focus-a-camera-monitor-with-the-remote)
+
+### Status overlay (HUD)
+
+Set `display.clock_visibility` and `display.chip_visibility` independently through `PUT /v1/settings`. Both accept `always` (default), `with_cards`, or `on_demand`. Enable the clock with `display.clock_enabled`.
+
+A paired client can read `GET /v1/hud` or send `PUT /v1/hud` with exactly `{"open":true}` or `{"open":false}`. For a closed HUD with an armed monitor, the response is `{"ok":true,"open":false,"monitor_state":"hidden"}`. Repeating a request is safe. `open` tracks the manual session. The monitor state is `none`, `hidden`, `waiting` for admission, or `visible`. An empty HUD, sleeping TV, missing overlay permission or unavailable focus returns 409 on open. Closing works even while asleep.
+
+Send `"visibility":"hud"` in a monitor request to arm one camera monitor per TV. Its default visibility is `independent`. A HUD monitor waits for an open session and a free slot. Back from the corner hides it and releases all streams, including preloaded ones. Opening again reconnects at the selected feed. Named focus can reveal it directly when a slot is available. Reuse the ID to replace expired URLs, or delete it before arming a different ID. Clear, Dismiss, expiry, or stopping the receiver removes the definition. [Shell example](../examples/curl.md#open-a-status-overlay)
 
 ## Pairing and device identity
 

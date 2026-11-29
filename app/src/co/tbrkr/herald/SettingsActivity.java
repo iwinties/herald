@@ -415,12 +415,18 @@ public final class SettingsActivity extends Activity {
             case "Display":
                 groupHeading("Cards");
                 group("display", "max_visible", "night_start", "night_end");
+                groupHeading("Status overlay");
+                group("display", "chip_visibility");
+                action("Try HUD", () -> {
+                    try { service.openHud(); finish(); }
+                    catch (Api.Failure unavailable) { feedback(unavailable.getMessage()); }
+                });
                 groupHeading("Status chips");
                 group("display", "chip_look", "chip_placement");
                 groupHeading("Clock");
                 group("display", "clock_enabled");
                 if (Boolean.TRUE.equals(service.settings().display().get("clock_enabled"))) {
-                    group("display", "clock_placement", "clock_font", "clock_size", "clock_color");
+                    group("display", "clock_visibility", "clock_placement", "clock_font", "clock_size", "clock_color");
                 }
                 if (moreOptions()) {
                     monitorShortcut();
@@ -1106,8 +1112,14 @@ public final class SettingsActivity extends Activity {
     private void monitorShortcut() {
         boolean authorized = MonitorShortcut.available();
         int selected = authorized ? MonitorShortcut.mode(this) : 0;
-        String label = MonitorShortcut.supported(selected) ? MonitorShortcut.MODES[selected] : "Off";
-        action("Monitor shortcut    " + label, () -> {
+        String label = !authorized ? "Accessibility required" : MonitorShortcut.supported(selected)
+                ? MonitorShortcut.MODES[selected] : "Unavailable · use Home Assistant";
+        boolean hud = MonitorShortcut.targetsHud(this);
+        action("Shortcut opens    " + (hud ? "HUD" : "Parked monitor"), () -> {
+            MonitorShortcut.targetHud(this, !hud);
+            render(rows.indexOfChild(rows.getFocusedChild()));
+        });
+        action("Remote shortcut    " + label, () -> {
             if (!MonitorShortcut.available()) {
                 new AlertDialog.Builder(this).setTitle("Allow the monitor shortcut?")
                         .setMessage(getString(R.string.monitor_shortcut_description)
@@ -1127,7 +1139,7 @@ public final class SettingsActivity extends Activity {
                 modes.add(i);
                 labels.add(MonitorShortcut.MODES[i]);
             }
-            new AlertDialog.Builder(this).setTitle("Focus a parked monitor")
+            new AlertDialog.Builder(this).setTitle(hud ? "Open HUD" : "Focus a parked monitor")
                     .setSingleChoiceItems(labels.toArray(new String[0]), modes.indexOf(selected), (dialog, item) -> {
                         MonitorShortcut.select(this, modes.get(item));
                         dialog.dismiss();
@@ -1236,7 +1248,7 @@ public final class SettingsActivity extends Activity {
             return true;
         });
         row.setOnClickListener(v -> act(() -> {
-            if ((key.startsWith("clock_") && !key.equals("clock_enabled")) || key.equals("chip_shape")
+            if ((key.startsWith("clock_") && !key.equals("clock_enabled") && !key.equals("clock_visibility")) || key.equals("chip_shape")
                     || key.equals("icon") || key.equals("icon_color")) {
                 appearancePicker(key, title, value, choices, save);
                 return;
@@ -1336,6 +1348,7 @@ public final class SettingsActivity extends Activity {
             case "clock_size": words = "small medium large"; break;
             case "clock_font": words = "sans condensed serif mono"; break;
             case "clock_weight": words = "normal bold"; break;
+            case "clock_visibility": case "chip_visibility": words = "always with_cards on_demand"; break;
             case "clock_format": words = "system 12h 24h"; break;
             case "chip_shape": words = "auto pill rounded rectangle circle"; break;
             case "icon_color": words = "auto " + COLORS; break;

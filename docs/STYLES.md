@@ -6,6 +6,16 @@ Open **Looks** on the TV and press OK on a thumbnail to preview it. Hold OK to a
 
 In **Display**, give the clock and chips the same position to group them. Set `style.backdrop_opacity` to dim the program during one alert, or `display.tint_opacity` for a persistent tint. [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip)
 
+The clock and status chips each have a visibility setting in **Display**.
+
+| Setting | When it appears |
+|---|---|
+| Always (default) | While the receiver screen is on. |
+| With cards | While a card or corner monitor is on screen, or when you open the HUD. |
+| On demand | When you open the HUD. |
+
+The clock also needs **Show clock** enabled. Fullscreen video hides both indicators. Closing the HUD restores each indicator’s chosen behavior. Chips expire on their original schedule.
+
 ## Choose an offline icon
 
 Use a Material Design Icons name such as `mdi:doorbell` for a card or chip. For larger artwork, use `"image":{"icon":"mdi:garage-open"}`. Icons from the bundled 7.4.47 set work offline. [Browse icons](https://pictogrammers.com/library/mdi/)

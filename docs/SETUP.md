@@ -29,11 +29,17 @@ For Home Assistant, [add the TV in Devices & services](HOME_ASSISTANT.md#add-a-b
 
 ## Focus a camera monitor with the remote
 
-Press **Back** to minimize a fullscreen monitor. From the corner, press **Back** to leave the feed on screen and return the remote to the program.
+Press **Back** to minimize a fullscreen monitor. From an independent corner monitor, press **Back** to leave the feed on screen and return the remote to the program.
 
-The physical shortcut starts **off on every TV**. To enable it, open **Display → More options → Monitor shortcut** in Herald and enable **Herald monitor shortcut** in Android Accessibility. On a supported TV, the default is **Hold Back**. Hold Back for the TV’s normal long-press interval to return to the last parked monitor at the same camera. While the shortcut is listening, a short Back runs Android’s standard Back action when you release the button.
+The physical shortcut starts **off on every TV**. To enable it, open **Display → More options → Remote shortcut** in Herald and enable **Herald monitor shortcut** in Android Accessibility. On a supported TV, the default is **Hold Back**. Hold Back for the TV’s normal long-press interval to return to the last parked monitor at the same camera. While the shortcut is listening, a short Back runs Android’s standard Back action when you release the button.
 
 Other choices are **Off**, **Hold OK** on supported TVs, and **Mute**. With Mute selected, one press focuses the monitor and the next controls sound. A remote that sends Mute straight to a TV or soundbar bypasses Herald. Android reserves Home. The [Home Assistant Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv) works with the physical shortcut off.
+
+### Open the clock and status chips on demand
+
+In **Display**, enable the clock and choose **On demand** for Clock visibility or Show status chips. **Try HUD** opens the view. Press Back to return to your program.
+
+To open it with the remote, choose **More options → Shortcut opens → HUD** and enable **Remote shortcut**. The same gesture can open a camera sent with **With HUD**. Back minimizes fullscreen first, then hides the monitor. **Dismiss monitor** removes it until a sender supplies it again. A TV without a supported shortcut can open the HUD from Home Assistant. [Dashboard example](../examples/home-assistant.md#open-the-tv-status-overlay)
 
 ### Install with ADB
 

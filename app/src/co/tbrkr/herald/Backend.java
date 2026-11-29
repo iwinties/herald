@@ -15,6 +15,8 @@ interface Backend {
     boolean screenOn();
     boolean overlayAllowed();
     boolean pairingAllowed();
+    default boolean pairingVisible() { return false; }
+    default boolean hasHudChips() { return false; }
     boolean showPairingCode(String client, String code, int seconds);
     void hidePairingCode();
     void showPaired(String client);

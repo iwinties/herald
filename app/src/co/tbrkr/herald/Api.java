@@ -145,6 +145,13 @@ final class Api {
                 method(req, "POST");
                 backend.stop();
                 return Json.fields("ok", true);
+            case "/v1/hud":
+                if ("GET".equals(req.method)) return cards.hudStatus();
+                method(req, "PUT");
+                Map<String,Object> session = body(req, in);
+                if (session.size() != 1 || !(session.get("open") instanceof Boolean))
+                    throw CardSpec.bad("json");
+                return cards.setHud((boolean) session.get("open"));
             case "/v1/monitors/focus":
                 method(req, "POST");
                 return cards.focusMonitor(null);

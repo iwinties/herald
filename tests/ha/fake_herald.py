@@ -129,6 +129,8 @@ class FakeHerald:
                 "max_visible": 3,
                 "chip_look": "glass",
                 "clock_enabled": False,
+                "clock_visibility": "always",
+                "chip_visibility": "always",
             },
             "audio": {
                 "speaker_at_night": "urgent",
@@ -242,6 +244,8 @@ class FakeHerald:
             "clients/self": {"DELETE"},
             "status": {"GET"},
             "events": {"GET"},
+            "monitors": {"POST"},
+            "hud": {"PUT"},
             "cards": {"GET", "POST"},
             "cards/clear": {"GET", "POST", "DELETE"},
             "chips": {"GET", "PUT"},
@@ -361,6 +365,10 @@ class FakeHerald:
                 reset=after > len(self.events),
                 events=self.events[max(after, len(self.events) - 256) :],
             )
+        if path == "hud" and method == "PUT":
+            return ok(open=body["open"], monitor_state="none")
+        if path == "monitors" and method == "POST":
+            return ok(state="hidden" if body.get("visibility") == "hud" else "showing")
         if path == "settings":
             if method == "PUT":
                 for k, v in deepcopy(body).items():

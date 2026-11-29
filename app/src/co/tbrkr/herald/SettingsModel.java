@@ -27,6 +27,8 @@ final class SettingsModel {
             case "volume_speaker": return "Announcement volume (box speaker)";
             case "allowed": return "Allow pairing";
             case "speaker_at_night": return "Speaker at night";
+            case "clock_visibility": return "Clock visibility";
+            case "chip_visibility": return "Show status chips";
             case "clock_enabled": return "Show clock";
             case "clock_font": return "Clock typeface";
             case "clock_weight": return "Clock weight";
@@ -56,6 +58,7 @@ final class SettingsModel {
             case "ntfy": return "Show messages from subscribed topics.";
             case "TvOverlay": return "Receive cards from existing TvOverlay senders.";
             case "sticky_cap": return "Seconds before sticky cards expire. Use 0 for no time limit.";
+            case "chip_visibility": case "clock_visibility": return "With cards follows notifications and monitors. On demand waits for the HUD.";
             case "pixel_shift": return "Moves persistent chips slightly to reduce burn-in.";
             case "focus_while_playing": return "Lets card buttons use the remote while media plays.";
             case "base_topic": return "Prefix shared by this TV’s MQTT topics.";
@@ -71,7 +74,7 @@ final class SettingsModel {
         if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity")) return value + "%";
         if (key.equals("status_edge_inset")) return value + " px at 1080p";
         if (key.equals("duration") || key.equals("sticky_cap")) return value.equals(0) ? "Until cleared" : value + " s";
-        if (key.equals("placement") || key.equals("chip_placement")) return fieldLabel(value.toString().replace('_', ' '));
+        if (key.endsWith("_visibility") || key.equals("placement") || key.equals("chip_placement")) return fieldLabel(value.toString().replace('_', ' '));
         return "".equals(value) ? "Not set" : String.valueOf(value);
     }
 

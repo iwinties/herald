@@ -25,7 +25,7 @@ tools/install-adb.sh '<box>:<connection-port>' --start-receiving --port 8080
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.5.7
+version=0.5.8
 apk="herald-$version.apk"
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
@@ -48,7 +48,7 @@ The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<vers
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.5.7  # Set this to the release you downloaded.
+version=0.5.8  # Set this to the release you downloaded.
 apk="herald-$version.apk"
 sha256sum -c "$apk.sha256"
 adb connect "$serial"

@@ -62,3 +62,14 @@ herald -fsS -H @<(auth) -X DELETE "$box/v1/cards/outside"
 ```
 
 [See the camera switch](../docs/EXAMPLES.md#browse-more-than-one-feed) · [Monitor fields and limits](../docs/API.md#camera-monitors)
+
+## Open a status overlay
+
+Enable an on-demand clock, then open and close it on this TV. To include cameras, add `"visibility":"hud"` to the monitor request above.
+
+```bash
+herald -fsS -H @<(auth) -X PUT "$box/v1/settings" --json '{"display":{"clock_enabled":true,"clock_visibility":"on_demand"}}'
+herald -fsS -H @<(auth) -X PUT "$box/v1/hud" --json '{"open":true}'
+herald -fsS -H @<(auth) "$box/v1/hud"
+herald -fsS -H @<(auth) -X PUT "$box/v1/hud" --json '{"open":false}'
+```

@@ -46,6 +46,7 @@ Each paired TV has a notification entity, a remote-button event entity, and sens
 | Keep one or more cameras on screen | `herald.show_monitor` and `herald.focus_monitor` · [Monitor controls](#camera-monitors) |
 | Clear a card or monitor | `herald.clear_card` with its ID. You can also clear a category or all cards. |
 | Show a status until it changes | `herald.set_chip` and `herald.clear_chip` · [Garage door example](../examples/home-assistant.md#keep-a-garage-status-chip-visible-until-the-door-closes) |
+| Open or close the TV status overlay | `herald.set_hud` · [On-demand clock and cameras](../examples/home-assistant.md#open-the-tv-status-overlay) |
 | Show a clock or tint the program | `herald.set_display` · [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip) |
 | Speak text or play a recording | `herald.announce` · [Dinner button](../examples/home-assistant.md#call-everyone-to-dinner-from-a-dashboard) · [Voice note](../examples/home-assistant.md#play-a-recorded-voice-note) |
 | Play a sound or stop box audio | `herald.play_sound` or `herald.stop` |
@@ -64,10 +65,12 @@ Choose **Herald: Show camera monitor**, select the TV, and add cameras in viewin
 |---|---|
 | Left / Right | Switch camera. The picture and title slide inside a steady frame. |
 | Down / Up | Move to Expand and Dismiss, or back to browsing. |
-| Back | Minimize fullscreen. From the corner, give the remote back to the program while the feed stays visible. |
+| Back | Minimize fullscreen. From the corner, return to the program. Independent feeds stay visible. With HUD feeds hide. |
 | Focus camera monitor (HA action) | Return to the same camera. Supply a monitor ID to choose one, or omit it for the last-used visible monitor. |
 
 The physical shortcut starts **off**. After you enable it on a supported TV, **Hold Back** is the default for returning to a parked monitor. The HA action works independently of Accessibility permission. [Physical shortcut settings](SETUP.md#focus-a-camera-monitor-with-the-remote)
+
+For a monitor you can hide and recall, select **Visibility → With HUD**. Use **TV status overlay → Open**, or choose **HUD** as the shortcut target on the TV. Back hides the corner monitor and disconnects its cameras. Opening restores the same feed. **Dismiss monitor** removes the monitor. A receiver restart also clears it.
 
 **Preload streams** defaults to **On demand**. **Next camera** warms one feed in the direction you’re browsing. **All cameras** tries to open every feed on each selected TV. Parking keeps those connections open, which can use bandwidth and camera battery. Dismissing the monitor or putting the receiver to sleep releases them.
 

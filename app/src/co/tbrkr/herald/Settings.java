@@ -34,7 +34,7 @@ final class Settings {
         groups = Json.fields("device", Json.fields("name", name, "port", 7979),
                 "pairing", Json.fields("allowed", true),
                 "display", Json.fields("max_visible", 3, "night_start", "22:00", "night_end", "07:00",
-                        "clock_enabled", false, "clock_format", "system", "clock_placement", "top_right",
+                        "clock_visibility", "always", "chip_visibility", "always", "clock_enabled", false, "clock_format", "system", "clock_placement", "top_right",
                         "clock_font", "sans", "clock_weight", "normal", "clock_size", "small", "clock_stroke", "none", "clock_shadow", "soft", "status_edge_inset", 16, "clock_color", "#FFFFFF", "tint_color", "#000000", "tint_opacity", 0,
                         "chip_look", "glass", "chip_placement", "top_left", "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true),
                 "audio", Json.fields("volume_tv", 70, "volume_speaker", 50, "speaker_at_night", "urgent", "chime", true),
@@ -307,6 +307,8 @@ final class Settings {
                     case "display.clock_color": case "display.tint_color":
                         if (!Style.validColor(v)) throw new Invalid(field);
                         break;
+                    case "display.clock_visibility": case "display.chip_visibility":
+                        v = choice(v, field, "always with_cards on_demand"); break;
                     case "display.clock_format": v = choice(v, field, "system 12h 24h"); break;
                     case "display.clock_font": v = choice(v, field, "sans condensed serif mono"); break;
                     case "display.clock_weight": v = choice(v, field, "normal bold"); break;

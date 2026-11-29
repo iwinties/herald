@@ -18,7 +18,17 @@ A camera card appears over the program. Select **Expand** for the full frame, th
 
 [![Wide meadow and square waterfall feeds in the same corner monitor](images/field-monitor.webp)](images/field-monitor.mp4)
 
-Left and Right change the camera. Down selects the controls. In the corner, Back leaves the feed visible while you use the program. The **Focus camera monitor** action returns to that feed. [Watch the switch](images/field-monitor.mp4) · [Set up a monitor and Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv)
+Left and Right change the camera. Down selects the controls. On an independent monitor, Back from the corner leaves the feed visible while you use the program. The **Focus camera monitor** action returns to that feed. [Watch the switch](images/field-monitor.mp4) · [Set up a monitor and Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv)
+
+## Bring up the clock, chips and cameras on demand
+
+![The HUD shows two status chips and the clock over a river film, with a Close HUD button](images/hud-status.webp)
+
+Set the clock and chips to **On demand** in **Display**. Open the HUD from Home Assistant or hold **Back** on a TV with the [HUD shortcut enabled](SETUP.md#open-the-clock-and-status-chips-on-demand). Press **Back** to hide it.
+
+![The same HUD with a two-feed monitor showing bison in the upper right and the status chips and clock below](images/hud-monitor.webp)
+
+Add a monitor with `visibility: hud` to bring your cameras up with the clock. Left and Right switch feeds. Back minimizes a fullscreen feed first, then hides the HUD. Reopening it returns to the selected camera. [Home Assistant example](../examples/home-assistant.md#open-the-tv-status-overlay) · [curl example](../examples/curl.md#open-a-status-overlay)
 
 ## Scroll a message
 

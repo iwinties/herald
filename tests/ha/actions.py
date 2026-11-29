@@ -663,6 +663,28 @@ async def exercise(hass, a, b, root):
 
     from custom_components.herald.client import ApiError, HeraldClient
 
+    assert (await east("set_display", clock_visibility="on_demand", chip_visibility="with_cards"))["ok"]
+    for visibility in ("hud", "independent"):
+        assert (await east("show_monitor", streams=stream, visibility=visibility))["ok"]
+        assert last(a, "monitors")["visibility"] == visibility
+    del b.settings["display"]["clock_visibility"]
+    for state in ("open", "closed", "closed"):
+        reply = await action(hass, "set_hud", state=state)
+        assert reply[x.device_id]["open"] == (state == "open")
+        assert "update the TV app" in str(reply[y.device_id])
+    assert not b.seen("PUT", "hud")
+    for service, fields in (("show_monitor", {"streams": stream, "visibility": "hud"}),
+                            ("set_display", {"chip_visibility": "on_demand"})):
+        replies = await action(hass, service, **fields)
+        assert replies[x.device_id]["ok"] and "update the TV app" in str(replies[y.device_id])
+    assert not b.seen("POST", "monitors")
+    with patch.object(type(x), "request", new_callable=AsyncMock) as send:
+        send.side_effect = [a.settings, ApiError(409, "another card has focus")]
+        denied = await east("set_hud", state="open")
+        assert denied["status"] == 409 and denied["error"] == "another card has focus"
+    b.settings["display"]["clock_visibility"] = "always"
+    print("PASS per-TV HUD capability, visibility, open and repeatable close")
+
     bootstrap = HeraldClient(hass, "127.0.0.1", b.port, token=b.token)
     await bootstrap.request("GET", "info")
     assert not b.public_auth_seen

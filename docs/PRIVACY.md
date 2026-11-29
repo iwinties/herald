@@ -14,7 +14,7 @@ If you enable MQTT, your broker can receive identifiers, state and events. If yo
 
 Herald keeps the TV’s identity, settings, paired client names and token hashes on the device. Optional features also keep broker credentials, topic subscriptions and their access token, recent subscription positions and cached media. These let the TV recognize clients, reconnect to services and reuse media.
 
-The optional monitor shortcut uses Android Accessibility to handle the selected remote button while a monitor is parked. Herald processes key events locally, requests no screen content and keeps no key history. You can turn the shortcut off in Display or revoke access in Android Accessibility.
+The optional monitor shortcut uses Android Accessibility to handle the selected remote button while a monitor is parked or the selected HUD can open. Herald processes key events locally, requests no screen content and keeps no key history. You can turn the shortcut off in Display or revoke access in Android Accessibility.
 
 Choose **Setup → Stop receiving** to stop the receiver. To revoke a client, remove it under **Pairing & clients**. To erase Herald’s stored settings, credentials and cached files, clear its app data in Android settings or uninstall it. Manage copies already held by clients, Home Assistant or your servers separately, including retained MQTT messages.
 

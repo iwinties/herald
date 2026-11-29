@@ -269,3 +269,34 @@ data:
 ```
 
 For one camera, pass `streams: camera.porch`. The default ID is `monitor`. A new Show with the same ID replaces the list and starts at the first feed. [Preloading, sleep and remote controls](../docs/HOME_ASSISTANT.md#camera-monitors)
+
+## Open the TV status overlay
+
+Replace the notify entity with your TV. Run these actions to show the clock and any active status chips when you open the HUD. The last action also works as a dashboard button.
+
+```yaml
+sequence:
+  - action: herald.set_display
+    data:
+      entity_id: notify.living_room_tv
+      clock_enabled: true
+      clock_visibility: on_demand
+      chip_visibility: on_demand
+  - action: herald.set_hud
+    data:
+      entity_id: notify.living_room_tv
+      state: open
+```
+
+To include cameras, send this once with camera entities your TV can stream. Replace the example entities with yours.
+
+```yaml
+action: herald.show_monitor
+data:
+  entity_id: notify.living_room_tv
+  id: outside
+  streams: [camera.porch, camera.driveway]
+  visibility: hud
+```
+
+Press Back from the corner, or send `herald.set_hud` with `state: closed`. Use `herald.clear_card` with `id: outside` to forget the monitor.

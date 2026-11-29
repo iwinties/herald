@@ -1154,6 +1154,16 @@ public final class PureTest {
     static void schemaPut() throws IOException {
         Fake f = new Fake();
         String token = f.issue("settings");
+        eq(401, f.settingsRequest("GET", "/v1/hud", "unknown", Json.fields()).code, "HUD requires pairing");
+        for (Map<String,Object> invalid : List.of(Json.fields(), Json.fields("open", 1),
+                Json.fields("open", false, "extra", true))) {
+            eq(400, f.settingsRequest("PUT", "/v1/hud", token, invalid).code, "strict HUD body");
+        }
+        eq(false, ok(f.settingsRequest("GET", "/v1/hud", token, Json.fields())).get("open"), "initial HUD");
+        eq(409, f.settingsRequest("PUT", "/v1/hud", token, Json.fields("open", true)).code, "empty session");
+        eq(200, f.settingsRequest("PUT", "/v1/hud", token, Json.fields("open", false)).code, "close empty");
+        badSettings(f, token, at("display.chip_visibility", "bad"), "display.chip_visibility");
+        badSettings(f, token, at("display.clock_visibility", "bad"), "display.clock_visibility");
         Map<String, Object> look = Json.fields("id", "custom", "style", Json.fields("opacity", 5));
         Map<String, Object> cat = Json.fields("id", "demo", "look", "custom", "style", Json.fields("size", "small"));
         ok(f.settingsRequest("PUT", "/v1/settings", token, Json.fields("looks", List.of(look), "categories", List.of(cat),
@@ -3426,6 +3436,48 @@ public final class PureTest {
 
     static void buttonFocus() {
         testMonitor();
+        Fake hudFake = new Fake();
+        String url = "rtsp://fixture.invalid/synthetic";
+        eq("always", hudFake.settings.display().get("chip_visibility"), "existing chip policy");
+        failure(() -> hudFake.cards.setHud(true), 409, "HUD is empty");
+        check(!hudFake.cards.showIndicator("with_cards", false), "queue cannot reveal indicators");
+        check(hudFake.cards.showIndicator("with_cards", true), "attached card reveals indicators");
+        hudFake.settings.put(at("display.max_visible", 1));
+        MonitorSpec hud = new MonitorSpec(Json.fields("streams", List.of(url, url), "visibility", "hud"), hudFake.settings);
+        hudFake.cards.postMonitor(hud);
+        eq(0, hudFake.cards.showing().size(), "armed monitor consumes no slot");
+        eq("hidden", hudFake.cards.hudStatus().get("monitor_state"), "armed");
+        failure(() -> hudFake.cards.focusMonitor(null), 404, "unknown monitor");
+        hudFake.card("id", "ordinary");
+        failure(() -> hudFake.cards.focusMonitor("monitor"), 409, "monitor unavailable");
+        eq(false, hudFake.cards.hudOpen(), "failed named focus leaves session closed");
+        eq("waiting", hudFake.cards.setHud(true).get("monitor_state"), "no eviction");
+        hudFake.cards.delete("ordinary");
+        eq("visible", hudFake.cards.hudStatus().get("monitor_state"), "slot released");
+        CardSpec firstHud = hudFake.cards.focusOwner();
+        hudFake.cards.monitorDirection(firstHud, KeyPolicy.RIGHT);
+        CardSpec secondHud = hudFake.cards.focusOwner();
+        hudFake.cards.back(secondHud, 500);
+        check(!hudFake.cards.owns(secondHud), "hide invalidates callbacks");
+        eq("hidden", hudFake.cards.hudStatus().get("monitor_state"), "Back hides");
+        hudFake.cards.focusMonitor("monitor");
+        eq(secondHud.title, hudFake.cards.focusOwner().title, "reopen preserves feed");
+        hudFake.screen = false;
+        eq(false, hudFake.cards.hudStatus().get("open"), "sleep closes");
+        hudFake.screen = true;
+        eq("hidden", hudFake.cards.hudStatus().get("monitor_state"), "wake stays hidden");
+        hudFake.cards.delete("monitor");
+        eq("none", hudFake.cards.setHud(false).get("monitor_state"), "clear forgets");
+        hudFake.cards.postMonitor(new MonitorSpec(Json.fields("streams", url, "visibility", "hud",
+                "style", Json.fields("sticky_cap", 60)), hudFake.settings));
+        failure(() -> hudFake.cards.postMonitor(new MonitorSpec(Json.fields("id", "different", "streams", url,
+                "visibility", "hud"), hudFake.settings)), 409, "clear the current HUD monitor or reuse its ID");
+        hudFake.now += 61000;
+        eq("none", hudFake.cards.hudStatus().get("monitor_state"), "hidden monitor expires on time");
+        hudFake.settings.put(at("display.clock_enabled", true));
+        eq(true, hudFake.cards.setHud(true).get("open"), "clock-only HUD");
+        check(hudFake.cards.showIndicator("on_demand", false), "manual status reveal");
+        hudFake.cards.setHud(false);
         check(KeyPolicy.focusDistance(100,0,true,22) < KeyPolicy.focusDistance(12,20,false,22),"aligned right target first");
         check(Double.isInfinite(KeyPolicy.focusDistance(100,0,true,21)), "no target behind arrow");
         check(KeyPolicy.focusDistance(0,-20,true,19) < KeyPolicy.focusDistance(0,-80,true,19),"nearest upward target");

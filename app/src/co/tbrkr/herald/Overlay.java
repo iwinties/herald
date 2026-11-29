@@ -60,6 +60,53 @@ final class Overlay implements CardBoard.Display {
     private final Point chipSize = new Point();
     private Map<String, ChipLayout.Group> groups = new HashMap<>();
     private List<Map<String, Object>> previousChips;
+    private boolean previousClock;
+    private HudClose hudClose;
+
+    private final class HudClose extends android.widget.Button {
+        private BackRegistration back;
+        HudClose() {
+            super(service);
+            setAllCaps(false);
+            setText("Close HUD  ·  Back");
+            setFocusableInTouchMode(true);
+            setOnClickListener(view -> cards.setHud(false));
+        }
+
+        @Override public void onWindowFocusChanged(boolean focused) {
+            super.onWindowFocusChanged(focused);
+            if (Build.VERSION.SDK_INT >= 33 && focused && back == null && findOnBackInvokedDispatcher() != null)
+                back = new BackRegistration(findOnBackInvokedDispatcher(), () -> cards.setHud(false));
+            if (!focused) releaseBack();
+        }
+
+        private void releaseBack() {
+            if (back != null) { back.clear(); back = null; }
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            releaseBack();
+            super.onDetachedFromWindow();
+        }
+
+        @Override public boolean dispatchKeyEvent(KeyEvent event) {
+            if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event);
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) cards.setHud(false);
+            return true;
+        }
+    }
+
+    private void syncHudClose(boolean needed, Point size) {
+        if (!needed) { remove(hudClose); hudClose = null; return; }
+        if (hudClose != null) return;
+        hudClose = new HudClose();
+        WindowManager.LayoutParams p = params(-2, -2, "bottom_center", size);
+        p.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        p.alpha = 1f;
+        try { wm.addView(hudClose, p); hudClose.requestFocus(); }
+        catch (RuntimeException denied) { remove(hudClose); hudClose = null; cards.setHud(false); }
+    }
+
     private final Runnable redraw = this::render;
 
     /** Keep API 33 callback types out of classes loaded on older systems. */
@@ -207,7 +254,7 @@ final class Overlay implements CardBoard.Display {
             } else drawFrame(next);
         }
         BackRegistration back;
-        CardSpec armed;
+        CardSpec backSpec, armed;
         int armedKey;
 
         Window(Context context, long position) {
@@ -218,9 +265,13 @@ final class Overlay implements CardBoard.Display {
 
         void syncBack() {
             if (Build.VERSION.SDK_INT < 33) return;
+            if (back != null && (view == null || backSpec != view.spec)) {
+                back.clear();
+                back = null;
+            }
             if (owner && hasWindowFocus() && isAttachedToWindow()) {
                 if (back == null && findOnBackInvokedDispatcher() != null) {
-                    CardSpec spec = view.spec;
+                    CardSpec spec = backSpec = view.spec;
                     back = new BackRegistration(findOnBackInvokedDispatcher(), () -> {
                         if (owner && hasWindowFocus()) cards.back(spec, SystemClock.uptimeMillis());
                     });
@@ -497,7 +548,11 @@ final class Overlay implements CardBoard.Display {
             List<Map<String,Object>> chipRows;
             try { chipRows = chips.rows(); }
             catch (Api.Failure unavailable) { chipRows = java.util.Collections.emptyList(); }
-            boolean clock = (boolean)display.get("clock_enabled");
+            boolean attachedCard = visible.stream().anyMatch(e -> e.attached);
+            if (!cards.showIndicator((String)display.get("chip_visibility"), attachedCard))
+                chipRows = java.util.Collections.emptyList();
+            boolean clock = Boolean.TRUE.equals(display.get("clock_enabled"))
+                    && cards.showIndicator((String)display.get("clock_visibility"), attachedCard);
             ambient.prepare(display, visible, enabled, !chipRows.isEmpty() || clock || !retiring.isEmpty()
                     || !windows.isEmpty(), service.pairingVisible());
             java.util.Set<String> positions = new java.util.HashSet<>(bars.keySet());
@@ -607,7 +662,8 @@ final class Overlay implements CardBoard.Display {
                     cards.failed(e.spec);
                 }
             }
-            renderChips(size, chipRows);
+            renderChips(size, chipRows, clock);
+            syncHudClose(enabled && cards.hudOpen() && cards.focusOwner() == null && !service.pairingVisible(), size);
             MonitorShortcut.refresh();
         }
     }
@@ -708,17 +764,17 @@ final class Overlay implements CardBoard.Display {
         return false;
     }
 
-    private void renderChips(Point size, List<Map<String,Object>> rows) {
+    private void renderChips(Point size, List<Map<String,Object>> rows, boolean clock) {
         try {
             Map<String,Object> config = settings.display();
-            String clockPosition = (boolean)config.get("clock_enabled") ? (String)config.get("clock_placement") : null;
+            String clockPosition = clock ? (String)config.get("clock_placement") : null;
             if (!service.screenOn() || !service.overlayAllowed() || (rows.isEmpty() && clockPosition == null)) {
                 clearBars();
                 return;
             }
             int revision = settings.revision();
             java.util.Locale locale = service.getResources().getConfiguration().getLocales().get(0);
-            boolean rebuild = !rows.equals(previousChips) || revision != chipRevision
+            boolean rebuild = clock != previousClock || !rows.equals(previousChips) || revision != chipRevision
                     || !size.equals(chipSize) || !locale.equals(chipLocale);
             if (rebuild) {
                 groups = ChipLayout.groups(rows, (String) config.get("chip_placement"));
@@ -729,6 +785,7 @@ final class Overlay implements CardBoard.Display {
                     remove(entry.getValue());
                     return true;
                 });
+                previousClock = clock;
                 previousChips = rows;
                 chipRevision = revision;
                 chipLocale = locale;
@@ -782,6 +839,8 @@ final class Overlay implements CardBoard.Display {
 
     void close() {
         closed = true;
+        remove(hudClose);
+        hudClose = null;
         main.removeCallbacks(tick);
         main.removeCallbacks(redraw);
         workers.shutdownNow();

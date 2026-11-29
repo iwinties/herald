@@ -83,7 +83,7 @@ final class CardBoard {
     private long selectedOrder = -1, newestAtSelection = -1;
     private long releasedThrough = -1, lastMonitor = -1;
     private long lastBackMs = -300;
-    private boolean interactive;
+    private boolean interactive, hudOpen;
     private Map<String, Object> last;
 
     // Keep measurements after expiry without retaining a card, its media or its identifier.
@@ -257,7 +257,15 @@ final class CardBoard {
             String id = e.spec.id;
             view.remove(id);
             changes.add(() -> { active.remove(id); details.remove(id); });
-            for (Entry v : victims) end(v, "ended", "replaced");
+            for (Entry v : victims) {
+                if (v.monitor == null || !v.monitor.withHud) end(v, "ended", "replaced");
+                else {
+                    Entry hidden = new Entry(v);
+                    hideMonitor(hidden);
+                    view.put(hidden.spec.id, hidden);
+                    changes.add(() -> active.put(hidden.spec.id, hidden));
+                }
+            }
             if (!("showing".equals(state) || "queued".equals(state) || "waiting".equals(state))) {
                 end(e, "skipped", state);
                 return;
@@ -360,6 +368,7 @@ final class CardBoard {
         Entry e = active.get(spec.id);
         if (!owns(spec) || !"showing".equals(e.state) || e.attached) return;
         e.attached = true;
+        display.changed();
         long ms = Math.max(0, addedAt - e.accepted);
         if (cameraOrder == e.order) camera.putIfAbsent("display_ms", ms);
         event(e, "shown", Json.fields("category", spec.category, "ms", ms));
@@ -429,8 +438,109 @@ final class CardBoard {
                 && "auto".equals(entry.spec.style.fields.get("focus"));
     }
 
+    private Entry hudMonitor() {
+        for (Entry e : active.values()) if (e.monitor != null && e.monitor.withHud) return e;
+        return null;
+    }
+
+    synchronized boolean hudOpen() { return hudOpen; }
+
+    synchronized boolean showIndicator(String policy, boolean attachedCard) {
+        return hudOpen || "always".equals(policy) || attachedCard && "with_cards".equals(policy);
+    }
+
+    private boolean hudContent(Entry monitor) {
+        return monitor != null || Boolean.TRUE.equals(settings.display().get("clock_enabled")) || backend.hasHudChips();
+    }
+
+    private String hudBlocker(Entry monitor) {
+        if (!interactive) return "screen off";
+        if (!backend.overlayAllowed()) return "overlay not allowed";
+        if (backend.pairingVisible() || pauseToUseButtons()) return "HUD focus unavailable";
+        if (hudOpen && monitor != null && monitor.expanded) {
+            for (Entry e : active.values()) if (e.order > newestAtSelection && usable(e))
+                return "another card has focus";
+        }
+        CardSpec owner = focusOwner();
+        if (owner != null && (monitor == null || monitor.spec != owner)) return "another card has focus";
+        return hudContent(monitor) ? null : "HUD is empty";
+    }
+
+    synchronized boolean canOpenHud() { return !hudOpen && hudBlocker(hudMonitor()) == null; }
+
+    synchronized Map<String,Object> hudStatus() {
+        tick();
+        Entry e = hudMonitor();
+        String state = e == null ? "none" : !hudOpen ? "hidden" : "showing".equals(e.state) ? "visible" : "waiting";
+        return Json.fields("ok", true, "open", hudOpen, "monitor_state", state);
+    }
+
+    synchronized Map<String,Object> setHud(boolean open) {
+        tick();
+        if (open && !hudOpen) {
+            String blocked = hudBlocker(hudMonitor());
+            if (blocked != null) throw new Api.Failure(409, blocked);
+            hudOpen = true;
+            display.changed();
+        } else if (!open) closeHud();
+        return hudStatus();
+    }
+
+    private void closeHud() {
+        if (!hudOpen) return;
+        hudOpen = false;
+        Entry e = hudMonitor();
+        if (e != null && !"hidden".equals(e.state)) {
+            hideMonitor(e);
+            if (selectedOrder == e.order) selectedOrder = -1;
+        }
+        display.changed();
+    }
+
+    private static void hideMonitor(Entry e) {
+        e.state = "hidden";
+        e.controls = e.attached = e.expanded = false;
+        e.spec = e.spec.withId(e.spec.id);
+    }
+
+    private boolean canReveal(Entry e) {
+        return showing().size() < setting("max_visible") && "showing".equals(eligibility(e, interactive));
+    }
+
+    private void reconcileHud() {
+        if (!hudOpen) return;
+        Entry e = hudMonitor();
+        if (hudBlocker(e) != null) { closeHud(); return; }
+        if (e == null || !"hidden".equals(e.state) || !canReveal(e)) return;
+        e.state = "showing";
+        e.position = ++serial;
+        selectedOrder = lastMonitor = e.order;
+        newestAtSelection = serial;
+        if (e.spec.image != null) display.loadImage(e.spec);
+        display.changed();
+    }
+
     synchronized Map<String,Object> postMonitor(MonitorSpec monitor) {
         CardSpec first = monitor.streams.get(0);
+        if (monitor.withHud) {
+            tick();
+            if (!backend.overlayAllowed()) throw new Api.Failure(409, "overlay not allowed");
+            Entry existing = hudMonitor();
+            if (existing != null && !first.id.equals(existing.spec.id))
+                throw new Api.Failure(409, "clear the current HUD monitor or reuse its ID");
+            Entry e = new Entry(first, clock.getAsLong(), ++serial, setting("sticky_cap"));
+            if (!first.sticky()) e.deadline = e.accepted + 1000L * (int)first.style.fields.get("duration");
+            e.monitor = monitor;
+            e.state = "hidden";
+            e.expanded = false;
+            pending.remove(first.id);
+            details.remove(first.id);
+            active.put(first.id, e);
+            promote();
+            reconcileHud();
+            display.changed();
+            return e.answer();
+        }
         Map<String,Object> reply = post(first);
         Entry e = active.get(first.id);
         if (e != null && e.spec == first) {
@@ -453,6 +563,11 @@ final class CardBoard {
             }
         }
         if (e == null || e.monitor == null) throw new Api.Failure(404, "unknown monitor");
+        if (id != null && e.monitor.withHud && "hidden".equals(e.state)) {
+            if (!canReveal(e) || !"auto".equals(e.spec.style.fields.get("focus")))
+                throw new Api.Failure(409, "monitor unavailable");
+            setHud(true);
+        }
         if (!interactive || pauseToUseButtons() || !usable(e))
             throw new Api.Failure(409, "monitor unavailable");
         for (Entry other : active.values())
@@ -538,6 +653,7 @@ final class CardBoard {
         if (e.monitor != null) {
             lastMonitor = e.order;
             if (e.expanded) e.expanded = false;
+            else if (e.monitor.withHud) closeHud();
             else {
                 releasedThrough = serial;
                 selectedOrder = -1;
@@ -572,7 +688,9 @@ final class CardBoard {
             }
             promote();
         } else {
+            closeHud();
             for (Entry e : new ArrayList<>(active.values())) {
+                if (e.monitor != null && e.monitor.withHud) continue;
                 if (!e.spec.sticky()) finish(e, "ended", "expired");
                 else {
                     e.state = "waiting";
@@ -601,6 +719,7 @@ final class CardBoard {
         screen(backend.screenOn());
         expire();
         promote();
+        reconcileHud();
     }
 
     // Ordinary /announce cards keep their existing stopped outcome (cleared), but their

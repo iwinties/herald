@@ -22,7 +22,21 @@ public final class MonitorShortcut extends AccessibilityService {
     private long heldDown, replayUntil;
     private Boolean listening;
     private CardSpec target;
-    private boolean tookFocus;
+    private boolean tookFocus, openingHud;
+
+    static boolean targetsHud(Context context) {
+        return context.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).getBoolean("hud", false);
+    }
+
+    static void targetHud(Context context, boolean enabled) {
+        context.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).edit().putBoolean("hud", enabled).apply();
+        refresh();
+    }
+
+    private static boolean hudReady() {
+        HeraldService service = HeraldService.instance();
+        return service != null && service.canOpenHud();
+    }
 
     static int mode(Context context) {
         return context.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).getInt("mode", 2);
@@ -49,7 +63,8 @@ public final class MonitorShortcut extends AccessibilityService {
         MonitorShortcut service = connected;
         if (service == null) return;
         int setting = mode(service);
-        boolean listen = service.heldKey != 0 || setting != 0 && parked() != null && supported(setting);
+        boolean listen = service.heldKey != 0 || setting != 0 && supported(setting)
+                && (targetsHud(service) ? hudReady() : parked() != null);
         if (service.listening != null && service.listening == listen) return;
         AccessibilityServiceInfo info = service.getServiceInfo();
         if (info == null) return;
@@ -69,7 +84,12 @@ public final class MonitorShortcut extends AccessibilityService {
 
     private final Runnable focus = () -> {
         HeraldService service = HeraldService.instance();
-        tookFocus = service != null && service.focusParkedMonitor(target);
+        if (openingHud != targetsHud(this) || service == null) return;
+        if (!openingHud) { tookFocus = service.focusParkedMonitor(target); return; }
+        if (service.canOpenHud()) {
+            try { service.openHud(); tookFocus = true; }
+            catch (Api.Failure noLongerAvailable) { tookFocus = false; }
+        }
     };
 
     @Override protected void onServiceConnected() { connected = this; listening = null; refresh(); }
@@ -118,8 +138,9 @@ public final class MonitorShortcut extends AccessibilityService {
         if (!(setting == 1 && key == KeyEvent.KEYCODE_VOLUME_MUTE
                 || setting == 2 && key == KeyEvent.KEYCODE_BACK
                 || setting == 3 && key == KeyEvent.KEYCODE_DPAD_CENTER) || !supported(setting)) return false;
-        target = parked();
-        if (target == null) return false;
+        openingHud = targetsHud(this);
+        target = openingHud ? null : parked();
+        if (openingHud ? !hudReady() : target == null) return false;
         heldKey = key;
         heldDevice = event.getDeviceId();
         heldDown = event.getDownTime();

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.8
+
+- Choose when the clock and status chips appear on each TV. Set each to **Always**, **With cards**, or **On demand**. Open the HUD from Home Assistant or assign it to the optional Hold Back shortcut. [See the HUD on screen](docs/EXAMPLES.md#bring-up-the-clock-chips-and-cameras-on-demand).
+- Add a camera monitor to the HUD with `visibility: hud`. Back minimizes a fullscreen camera first, then hides the HUD and stops its streams. Reopening the HUD reconnects to the camera you last selected. [Home Assistant example](examples/home-assistant.md#open-the-tv-status-overlay) · [curl example](examples/curl.md#open-a-status-overlay).
+- To upgrade from 0.5.7, install the signed APK over the existing TV app, update Herald in HACS, and restart Home Assistant. Existing settings and pairings carry over.
+
 ## 0.5.7
 
 - Open one camera or browse an ordered list in a single TV monitor. Switch feeds with Left and Right, expand for a closer look, or press Back from the corner to return the remote to the program. Open only the active stream, preload the next, or keep all feeds ready. [Camera monitor and Home Assistant Focus button](examples/home-assistant.md#browse-cameras-on-the-tv).

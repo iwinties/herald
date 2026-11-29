@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.5.7";
+    static final String VERSION = "0.5.8";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -214,6 +214,10 @@ public class HeraldService extends Service implements Backend {
     private String deviceId;
     private Api api;
     private EventLog events;
+
+    boolean canOpenHud() { return overlay != null && overlay.cards.canOpenHud(); }
+
+    void openHud() { overlay.cards.setHud(true); }
 
     CardSpec parkedMonitor() { return overlay.cards.parkedMonitor(); }
 
@@ -537,7 +541,11 @@ public class HeraldService extends Service implements Backend {
     }
 
     private boolean audioBusy() { synchronized (enqueue) { return queue.busy(); } }
-    boolean pairingVisible() { return pairingWindow != null && pairingWindow.visible(); }
+    @Override public boolean hasHudChips() {
+        try { return chips != null && !chips.rows().isEmpty(); }
+        catch (Api.Failure unavailable) { return false; }
+    }
+    @Override public boolean pairingVisible() { return pairingWindow != null && pairingWindow.visible(); }
 
     @Override public boolean screenOn() { return power.isInteractive(); }
     @Override public boolean overlayAllowed() { return android.provider.Settings.canDrawOverlays(this); }
