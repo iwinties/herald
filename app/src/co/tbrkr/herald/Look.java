@@ -17,6 +17,11 @@ final class Look {
         Set<String> keys = new LinkedHashSet<>(Arrays.asList(
             "placement", "size", "text_size", "background", "opacity", "layout", "corner", "border", "border_color",
             "shadow", "glow", "accent_style", "title_color", "text_color", "title_weight", "label", "animation"));
+        keys.add("icon");
+        keys.add("icon_color");
+        keys.add("chip_shape");
+        keys.add("backdrop_color");
+        keys.add("backdrop_opacity");
         keys.add("edge_margin");
         keys.addAll(MotionPresets.DEFAULTS.keySet());
         keys.addAll(Style.BUTTON_DEFAULTS.keySet());
@@ -32,7 +37,7 @@ final class Look {
         BASE = Collections.unmodifiableMap(base);
         Map<String, Object> classic = new LinkedHashMap<>(base);
         classic.keySet().removeAll(Arrays.asList("placement", "size", "text_size", "animation"));
-        classic.remove("edge_margin");
+        classic.keySet().removeAll(Arrays.asList("edge_margin", "icon", "icon_color", "chip_shape", "backdrop_color", "backdrop_opacity"));
         classic.keySet().removeAll(MotionPresets.DEFAULTS.keySet());
         classic.keySet().removeAll(Style.BUTTON_DEFAULTS.keySet());
         builtin("classic", classic, Json.fields("shadow", "soft"));

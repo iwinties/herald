@@ -7,6 +7,8 @@ Herald can show messages from up to four topics on one ntfy server. Receiving mu
 3. Choose **Add topic** and enter the exact topic name. Add a label for messages that arrive without a title. Choose a category and, optionally, a look. Turn on **Speak priority 5** for each topic you want to hear.
 4. Switch **Enabled** on. To change how far back Herald checks for missed messages, open **More options → Catch-up (seconds)**. **Status** shows the combined connection state. Use **Remove topic** to unsubscribe from one topic, or turn **Enabled** off to stop all streams.
 
+Try it from your phone: open the same topic in the ntfy app, publish “Dinner is ready”, and look for the card on the TV. On public ntfy.sh, keep the topic name private or use a reserved topic with access control.
+
 ## Set up through the API
 
 Send a partial document to the paired, pinned HTTPS endpoint with `PUT /v1/settings`. This example uses a placeholder server and topic. Supplying `topics` replaces the entire list. Omitting it keeps the current list.
@@ -41,7 +43,6 @@ With HTTPS, the server must present a certificate the TV trusts. Plain HTTP is a
 | `tags` | First recognized tag in publisher order supplies the icon, otherwise no icon. |
 | Category and look | Use the topic selection. Duration follows the effective category duration up to 30 seconds. A sticky category shows for 30 seconds. |
 | Speech | Silent unless the topic opts in and priority is 5. Show the card immediately and request nonurgent speech without a chime. |
-| Identity | `nt_` followed by the first 32 hexadecimal digits of SHA-256 over `canonical server\|topic\|message id`. |
 
 | Tag | Icon | Tag | Icon |
 |---|---|---|---|

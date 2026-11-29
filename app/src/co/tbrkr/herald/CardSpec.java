@@ -48,6 +48,7 @@ final class CardSpec {
     private static Map<String, Object> image(Object value) {
         Map<String, Object> m = object(value, "image");
         if (m.size() == 1) {
+            if (Mdi.known(m.get("icon"))) return m;
             if (key(m.get("key")) || url(m.get("url"), false)) return m;
             if (m.get("data") instanceof String) {
                 try {

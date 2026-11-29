@@ -11,9 +11,9 @@ final class MotionPresets {
             "transition_in", TRANSITIONS, "transition_out", TRANSITIONS,
             "attention_animation", "none pulse double_pulse glow nudge",
             "transition_expand", "morph morph_fade fade none", "transition_minimize", "morph morph_fade fade none",
-            "text_animation", "none ticker", "ticker_speed", "slow normal fast"));
+            "transition_stream", "slide fade none", "text_animation", "none ticker", "ticker_speed", "slow normal fast"));
     static final Map<String,Object> DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "transition_in", "slide_auto", "transition_out", "fade", "attention_animation", "none",
-            "transition_expand", "morph", "transition_minimize", "morph", "text_animation", "none", "ticker_speed", "normal"));
+            "transition_expand", "morph", "transition_minimize", "morph", "transition_stream", "slide", "text_animation", "none", "ticker_speed", "normal"));
     private MotionPresets() {}
 }

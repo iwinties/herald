@@ -44,6 +44,4 @@ Other HA TTS engines work through their own `tts.*` entities. Select the entity 
 
 ## Caching and fallback
 
-HA derives a clip key from the TTS entity ID, language, sorted options and spoken text. It checks every targeted box before generating audio. Cache hits play the stored clip. If a box needs a clip or a speaker needs audio, HA generates it at most once for the call, then uploads to each missing box. A box holds up to 200 clips. Repeating a phrase with the same voice settings can reuse the clip even with a fresh request ID.
-
-If generation fails, boxes with a cache hit still use it and boxes with a miss receive text for Android speech. A failed cache check or upload is reported for that box. Cast needs generated audio and a reachable internal HA URL. The box voice fallback applies only to boxes. For playback timing, target selection and per-target errors, see [Home Assistant actions](HOME_ASSISTANT.md#actions).
+Repeated phrases can reuse saved audio on the TV. If Home Assistant cannot generate speech, a TV can use a cached clip or its Android voice. Cast speakers need generated audio and a reachable internal Home Assistant URL. [Audio action options](HA_ACTIONS.md)

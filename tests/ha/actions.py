@@ -37,6 +37,33 @@ async def exercise(hass, a, b, root):
 
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+    # Exercise the registered services, source normalization, TV selection and local focus route.
+    stream = "rtsp://fixture.invalid/live"
+    with patch.object(type(x), "request", new_callable=AsyncMock) as send:
+        send.return_value = {"ok": True}
+        assert (await east("show_monitor", streams=stream))["ok"]
+        assert send.await_args.args == ("POST", "monitors", {"streams": [{"url": stream}]})
+        with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
+            assert (await east("show_monitor", streams=["camera.fixture", {"url":stream, "name":"Porch"}]))["ok"]
+        assert send.await_args.args[2]["streams"] == [{"url":stream},{"url":stream,"name":"Porch"}]
+        for mode in ("on_demand", "next", "all"):
+            assert (await east("show_monitor", streams=[stream, stream], preload=mode,
+                               style={"transition_stream":"fade"}))["ok"]
+            body = send.await_args.args[2]
+            assert body["preload"] == mode and body["style"]["transition_stream"] == "fade"
+        assert (await east("focus_monitor"))["ok"]
+        assert send.await_args.args == ("POST","monitors/focus",{})
+        assert (await east("focus_monitor", id="porch"))["ok"]
+        assert send.await_args.args == ("POST","monitors/porch/focus",{})
+        send.reset_mock()
+        try:
+            await east("show_monitor", streams=[stream, {"name":"Missing source"}])
+        except ServiceValidationError:
+            pass
+        else:
+            raise AssertionError("malformed playlist accepted")
+        send.assert_not_awaited()
+
     entity = "camera.porch_snapshot"
     stamp = int(time.time())
     hass.states.async_set(entity, "idle", {"timestamp": stamp})
@@ -146,7 +173,12 @@ async def exercise(hass, a, b, root):
         "text"
     ] == "Open"
     assert (await east("clear_chip", id="door"))["found"] and not a.chips
-    print("PASS set_chip and clear_chip")
+    assert (await east("set_chip", id="styled", icon="mdi:doorbell", style={"chip_shape": "circle", "icon_color": "#0077CC"}))["ok"]
+    assert a.chips["styled"]["style"]["chip_shape"] == "circle"
+    await east("clear_chip", id="styled")
+    assert (await east("show_card", id="art", image={"icon":"mdi:garage-open"}))["ok"]
+    assert last(a,"cards")["image"] == {"icon":"mdi:garage-open"}
+    await east("clear_card", id="art")
     speech = hass.data["speech_fixture"]
     args = {"message": "Fixture phrase", "tts": speech.entity_id}
 
@@ -619,6 +651,15 @@ async def exercise(hass, a, b, root):
     stored = await x.store.async_load()
     assert stored[-1]["settings"]["ntfy"] == {"topics": []}
     print("PASS settings snapshots drop the ntfy token")
+
+    display_reply = await east("set_display", clock_enabled=True, clock_font="mono", clock_size="large", clock_stroke="thin", clock_shadow="none", status_edge_inset=24, tint_opacity=10)
+    assert display_reply["ok"] and "mqtt" not in display_reply and "ntfy" not in display_reply
+    assert a.settings["display"]["clock_font"] == "mono"
+    for key, value in {"clock_size": "large", "clock_stroke": "thin", "clock_shadow": "none", "status_edge_inset": 24}.items():
+        assert a.settings["display"][key] == value
+    assert b.settings["display"]["clock_enabled"] is False
+    await east("set_display", clock_enabled=False, tint_opacity=0)
+    print("PASS targeted display settings, MDI artwork and styled status chips")
 
     from custom_components.herald.client import ApiError, HeraldClient
 

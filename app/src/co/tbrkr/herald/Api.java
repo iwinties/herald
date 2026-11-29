@@ -145,6 +145,12 @@ final class Api {
                 method(req, "POST");
                 backend.stop();
                 return Json.fields("ok", true);
+            case "/v1/monitors/focus":
+                method(req, "POST");
+                return cards.focusMonitor(null);
+            case "/v1/monitors":
+                method(req, "POST");
+                return cards.postMonitor(new MonitorSpec(body(req, in), settings));
             case "/v1/cards":
                 if (req.method.equals("POST")) {
                     Map<String,Object> doc = body(req, in);
@@ -175,6 +181,10 @@ final class Api {
                 method(req, "GET");
                 return poll(queryAt < 0 ? "" : req.target.substring(queryAt + 1));
             default:
+                if (path.matches("/v1/monitors/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/focus")) {
+                    method(req, "POST");
+                    return cards.focusMonitor(path.split("/")[3]);
+                }
                 if (path.matches("/v1/cards/[^/]+")) return cardItem(req, path.substring("/v1/cards/".length()));
                 if (path.startsWith("/v1/clips/") && path.indexOf('/', 10) < 0) {
                     String key = path.substring(10);

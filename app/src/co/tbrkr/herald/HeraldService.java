@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.5.6";
+    static final String VERSION = "0.5.7";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -214,6 +214,16 @@ public class HeraldService extends Service implements Backend {
     private String deviceId;
     private Api api;
     private EventLog events;
+
+    CardSpec parkedMonitor() { return overlay.cards.parkedMonitor(); }
+
+    boolean focusParkedMonitor(CardSpec expected) {
+        synchronized (overlay.cards) {
+            if (expected == null || !overlayAllowed() || overlay.cards.parkedMonitor() != expected) return false;
+            try { overlay.cards.focusMonitor(expected.id); return true; }
+            catch (Api.Failure unavailable) { return false; }
+        }
+    }
 
     static HeraldService instance() { return instance; }
     static final String STOP = "co.tbrkr.herald.action.STOP";
@@ -412,6 +422,7 @@ public class HeraldService extends Service implements Backend {
 
     @Override public void onDestroy() {
         instance = null;
+        MonitorShortcut.refresh();
         running = false;
         if (ntfy != null) ntfy.close();
         if (mqtt != null) mqtt.close();
@@ -526,6 +537,8 @@ public class HeraldService extends Service implements Backend {
     }
 
     private boolean audioBusy() { synchronized (enqueue) { return queue.busy(); } }
+    boolean pairingVisible() { return pairingWindow != null && pairingWindow.visible(); }
+
     @Override public boolean screenOn() { return power.isInteractive(); }
     @Override public boolean overlayAllowed() { return android.provider.Settings.canDrawOverlays(this); }
     @Override public boolean pairingAllowed() { return settings.pairingAllowed(); }

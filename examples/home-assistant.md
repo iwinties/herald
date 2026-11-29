@@ -2,9 +2,13 @@
 
 [Install and pair a box](../docs/HOME_ASSISTANT.md#add-a-box) first. Replace the sample entity IDs with yours. Use the Herald notification entity for your TV wherever you see `notify.living_room_tv`. Leaving TV and speaker targets empty sends an announcement to **all connected TVs and configured speakers**.
 
+## Keep a card up until dismissed
+
+Set `style.duration: 0` for a sticky card. It inherits the receiver’s time limit. Add `style.sticky_cap: 0` to remove that timer for this card, or set a cap in seconds from 60 to 86400. Use a stable card ID so an automation can clear just that card later.
+
 ## Run a full-width ticker along the bottom
 
-Send a message without a title to use the whole ticker. On Air supplies the placement, zero edge margin and overflow scrolling. This example overrides just the exit.
+On Air scrolls only when the message is wider than the screen. Leave the title blank to give the bulletin the full row. [Watch this text scroll](../docs/images/field-ticker.mp4)
 
 ```yaml
 action: herald.show_card
@@ -12,17 +16,46 @@ data:
   entity_id: notify.living_room_tv
   look: on-air
   message: >-
-    Tonight at the planetarium, the winter sky tour begins at seven. Doors open early
-    for the telescope demonstration. Meet in the main hall afterward for the observing schedule.
+    Park bulletin  •  8:30 AM — The meadow trail is open. Watch for bison near the
+    river and give wildlife room to cross.  •  10:00 AM — Meet at the visitor center
+    for the waterfall walk. Bring water and a warm layer for the overlook.  •  1:00
+    PM — Join the ranger at the boardwalk for a short talk about the hot springs.  •
+    4:30 PM — The last shuttle leaves the north entrance. Check the board at the
+    lodge for tomorrow’s walks.
   style:
-    duration: 30
-    ticker_speed: slow
+    duration: 90
+    text_size: large
+    ticker_speed: fast
     transition_out: fade
+```
+
+## Glance at motion without picking up the remote
+
+When the motion sensor turns on, show five seconds of muted video. The card clears itself and the remote keeps controlling the program. Replace the sensor, camera and TV with yours. For a text-only alert, omit `video`.
+
+```yaml
+alias: Show meadow motion on the TV
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.meadow_motion
+    from: "off"
+    to: "on"
+actions:
+  - action: herald.show_card
+    data:
+      entity_id: notify.living_room_tv
+      title: Motion detected
+      message: Meadow camera
+      icon: mdi:motion-sensor
+      look: glass
+      announce: false
+      video: {camera: camera.meadow, muted: true}
+      style: {placement: top_left, duration: 5, sound: none, transition_out: fade}
 ```
 
 ## Show the porch camera when the doorbell rings
 
-When someone rings, the TV shows the porch over the current program. Choose **Expand** beneath the picture. The camera fills the screen, and **Minimize** stays selected in a small row over the footage. Press OK again to put the playing video back in its corner. **Back** closes the card, and **Dismiss** closes it directly from the corner. The stream is muted so the program audio can continue. [Watch the illustrated delivery demo](../docs/images/porch-delivery.mp4).
+When the doorbell rings, show its muted feed over the program. Select **Expand** for fullscreen or **Dismiss** to close. [Watch the same controls with a meadow camera](../docs/images/field-camera.mp4)
 
 ```yaml
 alias: Show the live porch camera when the doorbell rings
@@ -43,11 +76,8 @@ actions:
       style:
         duration: 30
         size: large
-        transition_expand: morph
-        transition_minimize: morph_fade
       video:
         camera: camera.front_porch
-        preview_camera: camera.front_porch_snapshot
         muted: true
       buttons:
         - {id: expand, label: Expand, action: expand}
@@ -56,7 +86,7 @@ actions:
 mode: restart
 ```
 
-Replace the doorbell sensor, camera and TV with your entities. The optional `preview_camera` is a cached snapshot camera that supplies a Unix-seconds `timestamp` attribute. A recent still appears with its time until the first live frame. Omit this line if your source has no timestamp. Here, `size: large` makes the corner card 44% of the screen width. The camera must supply a stream URL the TV can reach. For a snapshot-only camera, use `image: {camera: camera.front_porch}` in place of the `video` block and remove the Expand action. The docs demo plays an illustrated delivery through Herald’s video player.
+Choose a camera that supplies a stream URL the TV can reach. If you have a snapshot camera with a Unix-seconds `timestamp` attribute, add `preview_camera: camera.front_porch_snapshot` under `video` to show a recent still while the stream starts.
 
 ## Call everyone to dinner from a dashboard
 
@@ -126,6 +156,34 @@ actions:
 mode: queued
 ```
 
+## Put a clock beside a status chip
+
+![Two status chips alongside the clock](../docs/images/field-clock.webp)
+
+Turn on the clock once, then send chips to the same position. This example shows a garage chip for three minutes.
+
+```yaml
+sequence:
+  - action: herald.set_display
+    data:
+      entity_id: notify.living_room_tv
+      clock_enabled: true
+      clock_placement: bottom_right
+      clock_font: mono
+      clock_size: large
+  - action: herald.set_chip
+    data:
+      entity_id: notify.living_room_tv
+      id: garage
+      position: bottom_right
+      icon: mdi:garage-open
+      text: Garage open
+      expires: 180
+      style: {chip_shape: rounded, icon_color: "#FFD180"}
+```
+
+Send `clock_enabled: false` to hide the clock. [Clock, chip and tint settings](../docs/STYLES.md#clock-and-tint)
+
 ## Mark a reminder done from the TV remote
 
 Create a Toggle helper named **Laundry collected** and use its entity ID below. When the dryer finishes, have its automation reset the helper with `input_boolean.turn_off` and send this card:
@@ -166,3 +224,48 @@ actions:
       entity_id: input_boolean.laundry_collected
 mode: single
 ```
+
+## Browse cameras on the TV
+
+[Watch a wide and square camera switch in one monitor](../docs/images/field-monitor.mp4). Open a corner monitor on one TV and warm the next camera. Replace the example TV and cameras with your entities. Omitting the TV targets sends to every paired TV.
+
+```yaml
+action: herald.show_monitor
+data:
+  entity_id: notify.example_tv
+  id: outside
+  streams:
+    - name: Porch
+      camera: camera.porch
+    - name: Doorbell
+      camera: camera.doorbell
+  preload: next
+  style:
+    placement: bottom_right
+    transition_stream: slide
+```
+
+**Right** shows Doorbell in the same frame. **Down** selects the buttons. **Back** minimizes fullscreen first, then parks the monitor over the program. When a supported TV has opted into the physical shortcut, hold **Back** to focus it again. Each TV starts with the shortcut off. The dashboard button below restores focus independently of Android Accessibility.
+
+```yaml
+type: button
+name: Focus outside cameras
+icon: mdi:remote-tv
+tap_action:
+  action: perform-action
+  perform_action: herald.focus_monitor
+  data:
+    entity_id: notify.example_tv
+    id: outside
+```
+
+To close the monitor and release its streams from HA:
+
+```yaml
+action: herald.clear_card
+data:
+  entity_id: notify.example_tv
+  id: outside
+```
+
+For one camera, pass `streams: camera.porch`. The default ID is `monitor`. A new Show with the same ID replaces the list and starts at the first feed. [Preloading, sleep and remote controls](../docs/HOME_ASSISTANT.md#camera-monitors)

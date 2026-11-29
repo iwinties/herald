@@ -34,6 +34,14 @@ final class CardView extends FrameLayout {
     String placement;
     int width;
     final TextureView videoTexture;
+    private TextView monitorHint;
+    private boolean hintVisible;
+    private final boolean steadyMonitor;
+    private android.animation.ValueAnimator switchMotion;
+    private FrameLayout outgoing;
+    private final Runnable beginSwitch = () -> {
+        if (switchMotion != null && !switchMotion.isStarted()) switchMotion.start();
+    };
     private final FrameLayout still;
     private final TextView caption, pauseHint, snapshotTime;
     private final Runnable expirePreview = this::expirePreview;
@@ -48,7 +56,12 @@ final class CardView extends FrameLayout {
     private final FrameLayout media;
     private boolean full;
     private final String compactPlacement;
-    private final int compactWidth;
+    private final int maxCompactWidth;
+    private int compactWidth;
+    private final boolean cameraCard;
+    private final boolean hasDismiss;
+    private final TextView live;
+    Runnable onGeometryChanged;
     private int compactMediaHeight;
     private final int screenHeight;
     private final View placeholder;
@@ -65,13 +78,28 @@ final class CardView extends FrameLayout {
     private float videoAspect;
     void videoSize(int width, int height, float pixelRatio) {
         if (width <= 0 || height <= 0 || videoTexture == null) return;
-        videoAspect = width * pixelRatio / height;
+        float aspect = width * pixelRatio / height;
+        if (!Float.isFinite(aspect) || aspect <= 0) return;
+        videoAspect = aspect;
+        fitCamera(aspect);
         // Keep the decoder texture at a stable source-sized buffer while its viewport changes.
         LayoutParams fixed = new LayoutParams(width,height,Gravity.TOP | Gravity.LEFT);
         videoTexture.setPivotX(0);
         videoTexture.setPivotY(0);
         videoTexture.setLayoutParams(fixed);
     }
+    private void fitCamera(float aspect) {
+        if (steadyMonitor) return;
+        int[] size = CardFrame.cameraSize(maxCompactWidth, screenHeight, aspect);
+        if (compactWidth == size[0] && compactMediaHeight == size[1]) return;
+        compactWidth = size[0];
+        compactMediaHeight = size[1];
+        if (!full) width = compactWidth;
+        media.getLayoutParams().height = compactMediaHeight;
+        requestLayout();
+        if (onGeometryChanged != null) onGeometryChanged.run();
+    }
+
     void presentation(float fullscreen) {
         if (presentedFull == fullscreen) return;
         presentedFull = fullscreen;
@@ -85,6 +113,10 @@ final class CardView extends FrameLayout {
         this.imageShown = imageShown;
         screenHeight = sh;
         spec = e.spec;
+        steadyMonitor = e.monitor != null && e.monitor.streams.size() > 1;
+        hasDismiss = spec.buttons.stream().anyMatch(button -> "dismiss".equals(button.get("action")));
+        cameraCard = spec.video != null || spec.image != null
+                && spec.buttons.stream().anyMatch(button -> "expand".equals(button.get("action")));
         Map<String, Object> s = e.appearance.fields;
         placement = (String) s.get("placement");
         boolean startsFullscreen = "fullscreen".equals(placement);
@@ -97,6 +129,7 @@ final class CardView extends FrameLayout {
         }
         compactPlacement = placement;
         width = "strip".equals(layout) || ("full".equals(size) && !startsFullscreen) ? sw : Math.round(sw * (size.equals("small") ? .24f : size.equals("large") ? .44f : .32f));
+        maxCompactWidth = width;
         compactWidth = width;
         compactMediaHeight = Math.min(sh / 2, width * 9 / 16);
         int accent = Color.parseColor((String) s.get("accent"));
@@ -153,7 +186,8 @@ final class CardView extends FrameLayout {
         copy = new LinearLayout(context);
         copy.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(.018f * sh);
-        copy.setPadding(pad, pad, pad, pad);
+        int copyY = cameraCard ? pad / 2 : pad;
+        copy.setPadding(pad, copyY, pad, copyY);
         String scale = (String) s.get("text_size");
         int index = java.util.Arrays.asList("small","medium","large","xlarge").indexOf(scale);
         float title = sh * new float[]{.024f,.030f,.038f,.046f}[index];
@@ -168,16 +202,18 @@ final class CardView extends FrameLayout {
         boolean messageOnly = (ticker || "strip".equals(layout)) && spec.title.trim().isEmpty();
         boolean dot = "dot".equals(accentStyle);
         View glyph = dot ? new View(context)
-                : IconViews.make(context, icon, titlePx, badge ? Color.WHITE : accent, images);
+                : IconViews.styled(context, icon, titlePx, badge ? Color.WHITE : accent, s.get("icon_color"), images);
         if (glyph != null && !messageOnly) {
             int side = dot ? Math.round(.3f * title) : titlePx;
             if (dot) glyph.setBackground(circle(accent));
             if (badge) {
-                FrameLayout disc = new FrameLayout(context);
-                disc.setBackground(circle(accent));
-                disc.addView(glyph, new LayoutParams(titlePx, titlePx, Gravity.CENTER));
-                glyph = disc;
                 side = Math.round(1.4f * title);
+                if (!icon.startsWith("emoji:")) {
+                    FrameLayout disc = new FrameLayout(context);
+                    disc.setBackground(circle(accent));
+                    disc.addView(glyph, new LayoutParams(titlePx, titlePx, Gravity.CENTER));
+                    glyph = disc;
+                }
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(side, side);
             lp.rightMargin = pad / 2;
@@ -185,7 +221,14 @@ final class CardView extends FrameLayout {
         }
         LinearLayout lines = new LinearLayout(context);
         lines.setOrientation(LinearLayout.VERTICAL);
-        header.addView(lines, new LinearLayout.LayoutParams(-2, -2));
+        header.addView(lines, spec.video == null ? new LinearLayout.LayoutParams(-2,-2)
+                : new LinearLayout.LayoutParams(0,-2,1));
+        live = spec.video == null ? null : label("Live", body * .8f, true);
+        if (live != null) {
+            live.setVisibility(INVISIBLE);
+            live.setPaddingRelative(pad/2, 0, 0, 0);
+            header.addView(live);
+        }
         if (!messageOnly && "category".equals(s.get("label"))) {
             TextView category = label(categoryName.toUpperCase(Locale.ROOT), body * .7f, false);
             category.setLetterSpacing(.12f);
@@ -235,8 +278,20 @@ final class CardView extends FrameLayout {
             lines.addView(line);
         } else if (!spec.title.isEmpty()) {
             TextView heading = label(spec.title, title, bold);
+            if (steadyMonitor) {
+                heading.setSingleLine();
+                heading.setEllipsize(TextUtils.TruncateAt.END);
+            }
             heading.setTextColor(color(s, "title_color"));
             lines.addView(heading);
+        }
+        if (e.monitor != null) {
+            int count = e.monitor.streams.size();
+            monitorHint = label(count > 1 ? "‹  " + (e.streamIndex + 1) + " / " + count + "  ›    ↓ Actions"
+                    : "↓ Actions", body * .8f, false);
+            monitorHint.setAlpha(0);
+            monitorHint.setVisibility(INVISIBLE);
+            lines.addView(monitorHint);
         }
         copy.addView(header);
         if (!single && !ticker && !spec.message.isEmpty()) copy.addView(label(spec.message, body, false));
@@ -246,9 +301,10 @@ final class CardView extends FrameLayout {
             copy.addView(from);
         }
         media = new FrameLayout(context);
+        if (steadyMonitor) media.setBackgroundColor(Color.BLACK);
         picture = new ImageView(context);
         picture.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        placeholder = spec.video != null ? IconViews.make(context, icon, pad * 3, accent, images) : null;
+        placeholder = spec.video != null ? IconViews.styled(context, icon, pad * 3, accent, s.get("icon_color"), images) : null;
         still = new FrameLayout(context);
         videoTexture = spec.video != null ? new TextureView(context) : null;
         if (videoTexture != null) {
@@ -258,6 +314,15 @@ final class CardView extends FrameLayout {
         media.addView(still, new LayoutParams(-1,-1));
         if (placeholder != null) still.addView(placeholder, new LayoutParams(pad * 3, pad * 3, Gravity.CENTER));
         still.addView(picture, new LayoutParams(-1,-1));
+        if (spec.image != null && spec.image.containsKey("icon")) {
+            int artSize = screenHeight / 7;
+            View art = IconViews.styled(context, (String)spec.image.get("icon"), artSize,
+                    accent, s.get("icon_color"), images);
+            still.addView(art, 0, new LayoutParams(artSize, artSize, Gravity.CENTER));
+            if (placeholder != null) placeholder.setVisibility(GONE);
+            imagePending = true;
+            art.post(this::reportVisibleImage);
+        }
         if (spec.previewTimestamp > 0) {
             String localTime = java.time.format.DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.MEDIUM)
                     .withLocale(Locale.getDefault()).withZone(java.time.ZoneId.systemDefault())
@@ -277,9 +342,9 @@ final class CardView extends FrameLayout {
         caption.setBackgroundColor(0xc0000000);
         caption.setVisibility(GONE);
         // Keep status in the text area so fullscreen copy cannot cover it.
-        if (spec.video == null) copy.addView(caption);
+        if (!cameraCard) copy.addView(caption);
         else media.addView(caption, new LayoutParams(-2, -2, Gravity.CENTER));
-        cameraControls = spec.video != null && !spec.buttons.isEmpty() ? new CameraControls(context, pad, bg) : null;
+        cameraControls = cameraCard && !spec.buttons.isEmpty() ? new CameraControls(context, pad, bg, Math.round(sw * .32f), spec.buttons) : null;
         buttons = new LinearLayout(context);
         if (!spec.buttons.isEmpty()) {
             String spacing = (String) s.get("button_spacing");
@@ -310,7 +375,6 @@ final class CardView extends FrameLayout {
                     label.setMinHeight(Math.round(sh * .043f));
                     label.setMaxLines(2);
                     label.setEllipsize(TextUtils.TruncateAt.END);
-                    label.setMaxWidth(Math.max(1, compactWidth - 2*pad));
                     cell = new LinearLayout.LayoutParams(-2, -1);
                 } else {
                     label.setPadding(gap, gap, gap, gap);
@@ -340,10 +404,10 @@ final class CardView extends FrameLayout {
             backHint = null;
             pauseHint = null;
         }
-        media.setVisibility(spec.video == null ? GONE : VISIBLE);
+        media.setVisibility(spec.video != null || imagePending ? VISIBLE : GONE);
         column.addView(copy);
         column.addView(media, new LinearLayout.LayoutParams(-1, compactMediaHeight));
-        if (cameraControls != null) column.addView(cameraControls, new LinearLayout.LayoutParams(-2,-2));
+        if (cameraControls != null) column.addView(cameraControls, new LinearLayout.LayoutParams(-1,-2));
         addView(column, new LayoutParams(-1,-2));
         bar = new View(context);
         bar.setBackgroundColor(accent);
@@ -437,7 +501,7 @@ final class CardView extends FrameLayout {
         float radius = "pill".equals(corner) ? h/2f : screenHeight * ("small".equals(corner) ? .012f
                 : "medium".equals(corner) ? .02f : "large".equals(corner) ? .03f : 0f);
         setFrameRadius(Math.round(radius) * (1-fraction));
-        if (videoTexture != null) {
+        if (cameraCard) {
             layoutCamera(w, h, fraction);
         } else if (presentedFull >= 0 && (fraction > 0 || full)) {
             int copyHeight = copy.getMeasuredHeight();
@@ -454,8 +518,8 @@ final class CardView extends FrameLayout {
         if (videoTexture != null && videoAspect > 0 && media.getWidth() > 0 && media.getHeight() > 0) {
             float ratio = videoAspect * media.getHeight()/media.getWidth();
             float fitX = Math.min(1,ratio), fitY = Math.min(1,1/ratio);
-            float width = media.getWidth()*CardMotion.mix(fitX,Math.max(1,ratio),fraction);
-            float height = media.getHeight()*CardMotion.mix(fitY,Math.max(1,1/ratio),fraction);
+            float width = media.getWidth()*fitX;
+            float height = media.getHeight()*fitY;
             videoTexture.setScaleX(width/videoTexture.getLayoutParams().width);
             videoTexture.setScaleY(height/videoTexture.getLayoutParams().height);
             videoTexture.setTranslationX((media.getWidth()-width)/2);
@@ -489,15 +553,20 @@ final class CardView extends FrameLayout {
         cameraControls.reveal(buttons.getChildAt(selected));
     }
 
-    private static final class CameraControls extends LinearLayout {
-        private final int gap;
+    private final class CameraControls extends LinearLayout {
+        private final int maxExpandedWidth;
+        private final java.util.List<Map<String,Object>> specs;
         private final android.widget.HorizontalScrollView actions;
+        private LinearLayout row;
 
-        CameraControls(Context context, int pad, int background) {
+        CameraControls(Context context, int pad, int background, int maxExpandedWidth,
+                java.util.List<Map<String,Object>> specs) {
             super(context);
-            gap = Math.max(2, pad/2);
-            setPadding(pad, gap, pad, gap);
-            setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            this.specs = specs;
+            this.maxExpandedWidth = maxExpandedWidth;
+            setOrientation(VERTICAL);
+            setPadding(pad/2, pad/2, pad/2, pad/2);
+            setGravity(Gravity.CENTER);
             GradientDrawable surface = new GradientDrawable();
             surface.setColor(background | 0xff000000);
             surface.setCornerRadius(pad);
@@ -505,14 +574,14 @@ final class CardView extends FrameLayout {
             setBackground(surface);
             actions = new android.widget.HorizontalScrollView(context);
             actions.setHorizontalScrollBarEnabled(false);
-            actions.setHorizontalFadingEdgeEnabled(true);
             actions.setFocusable(false);
             actions.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
         }
 
         void addButtons(LinearLayout buttons) {
+            row = buttons;
             actions.addView(buttons, new FrameLayout.LayoutParams(-2, -2));
-            addView(actions, new LinearLayout.LayoutParams(-2, -2));
+            addView(actions, new LinearLayout.LayoutParams(-1, -2));
         }
 
         void reveal(View selected) {
@@ -524,22 +593,26 @@ final class CardView extends FrameLayout {
         }
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int available = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
-            int natural = 0;
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i);
-                if (child.getVisibility() == GONE) continue;
-                child.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
-                natural += child.getMeasuredWidth() + (i == 0 ? 0 : gap);
+            int measured = MeasureSpec.getSize(widthSpec);
+            float fraction = presentedFull < 0 ? (full ? 1 : 0) : presentedFull;
+            int width = Math.round(CardMotion.mix(measured, Math.min(measured,maxExpandedWidth), fraction));
+            int available = width - getPaddingLeft() - getPaddingRight();
+            for (int i=0; i<row.getChildCount(); i++)
+                available -= ((LayoutParams)row.getChildAt(i).getLayoutParams()).getMarginStart();
+            boolean pair = specs.size() == 2 && hasDismiss
+                    && specs.stream().anyMatch(button -> "expand".equals(button.get("action")));
+            int remaining = Math.max(0, available);
+            for (int i=0; i<row.getChildCount(); i++) {
+                int share = i == row.getChildCount()-1 ? remaining : pair
+                        ? Math.round(available * ("expand".equals(specs.get(i).get("action")) ? .6f : .4f))
+                        : available / row.getChildCount();
+                TextView button = (TextView)row.getChildAt(i);
+                int limit = Math.max(1, available);
+                if (button.getMaxWidth() != limit) button.setMaxWidth(limit);
+                if (button.getMinWidth() != Math.max(0,share)) button.setMinWidth(Math.max(0,share));
+                remaining -= share;
             }
-            boolean stacked = MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED && natural > available;
-            setOrientation(stacked ? VERTICAL : HORIZONTAL);
-            for (int i = 1; i < getChildCount(); i++) {
-                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams)getChildAt(i).getLayoutParams();
-                lp.setMarginStart(stacked ? 0 : gap);
-                lp.topMargin = stacked ? gap : 0;
-            }
-            super.onMeasure(widthSpec, heightSpec);
+            super.onMeasure(MeasureSpec.makeMeasureSpec(width,MeasureSpec.EXACTLY),heightSpec);
         }
     }
 
@@ -552,24 +625,27 @@ final class CardView extends FrameLayout {
         invalidateOutline();
     }
 
+    boolean coversStatus() { return cameraCard && (full || presentedFull > 0); }
+
     void setExpanded(boolean expanded, int screenWidth) {
         if (full == expanded || "strip".equals(layout)) return;
         full = expanded;
+        if (cameraCard) media.setBackgroundColor(full || steadyMonitor ? Color.BLACK : Color.TRANSPARENT);
         placement = full ? "fullscreen" : compactPlacement;
         width = full ? screenWidth : compactWidth;
         // Only move the caption and controls. The media view stays attached to its decoder.
-        if (videoTexture == null && full) {
+        if (!cameraCard && full) {
             column.removeView(copy);
             copy.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0, 0xe6000000}));
             addView(copy, indexOfChild(bar), new LayoutParams(-1, -2, Gravity.BOTTOM));
             setFrameRadius(0);
-        } else if (videoTexture == null) {
+        } else if (!cameraCard) {
             removeView(copy);
             copy.setBackground(null);
             column.addView(copy, 0, new LinearLayout.LayoutParams(-1, -2));
         }
-        picture.setScaleType(full ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
-        if (videoTexture == null) {
+        picture.setScaleType(full && !cameraCard ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        if (!cameraCard) {
             column.setLayoutParams(new LayoutParams(-1, full ? -1 : -2));
             media.setLayoutParams(new LinearLayout.LayoutParams(-1, full ? -1 : compactMediaHeight));
         }
@@ -596,24 +672,127 @@ final class CardView extends FrameLayout {
         still.setVisibility(VISIBLE);
     }
 
-    void showVideo(boolean playing, String message) {
+    void showVideo(boolean playing, boolean liveStream, String message) {
         still.setVisibility(playing ? GONE : VISIBLE);
+        if (outgoing != null) postOnAnimation(beginSwitch);
+        if (live != null) live.setVisibility(playing && liveStream ? VISIBLE : INVISIBLE);
         reportVisibleImage();
         caption.setText(message);
         caption.setVisibility(message.isEmpty() ? GONE : VISIBLE);
     }
 
-    void buttonFocus(boolean owner, boolean paused) {
+    void buttonFocus(boolean owner, boolean paused) { buttonFocus(owner, paused, false); }
+
+    void buttonFocus(boolean owner, boolean paused, boolean browsing) {
         if (spec.buttons.isEmpty()) return;
-        canSelect = owner;
-        backHint.setVisibility(owner && !paused ? VISIBLE : GONE);
+        canSelect = owner && !browsing;
+        setHintVisible(owner && browsing);
+        backHint.setVisibility(owner && !paused && !(cameraCard && hasDismiss) ? VISIBLE : GONE);
         pauseHint.setVisibility(paused ? VISIBLE : GONE);
         buttons.setAlpha(paused ? .5f : 1f);
         highlight();
     }
 
-    void move(int direction) {
-        selected = Math.max(0, Math.min(buttons.getChildCount() - 1, selected + direction));
+    private void setHintVisible(boolean visible) {
+        if (monitorHint == null || hintVisible == visible) return;
+        hintVisible = visible;
+        monitorHint.animate().cancel();
+        float dy = visible ? 0 : screenHeight * .004f;
+        if (isLaidOut() && android.animation.ValueAnimator.areAnimatorsEnabled()
+                && !"none".equals(spec.style.fields.get("transition_stream"))) {
+            monitorHint.setVisibility(VISIBLE);
+            monitorHint.animate().alpha(visible ? 1 : 0).translationY(dy).setDuration(140)
+                    .withEndAction(() -> monitorHint.setVisibility(hintVisible ? VISIBLE : INVISIBLE)).start();
+        } else {
+            monitorHint.setAlpha(visible ? 1 : 0);
+            monitorHint.setTranslationY(dy);
+            monitorHint.setVisibility(visible ? VISIBLE : INVISIBLE);
+        }
+    }
+
+    boolean isSwitching() { return outgoing != null; }
+
+    // Both pages move inside the same window. Buttons, clipping, border and shadow stay anchored.
+    void switchFrom(CardView previous, int direction, Runnable finished) {
+        String effect = (String)spec.style.fields.get("transition_stream");
+        if ("none".equals(effect) || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
+        outgoing = new FrameLayout(getContext());
+        outgoing.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        for (View part : new View[]{previous.copy, previous.media}) {
+            int x = part.getLeft(), y = part.getTop();
+            LayoutParams lp = new LayoutParams(part.getWidth(),part.getHeight(),Gravity.LEFT | Gravity.TOP);
+            lp.leftMargin = x;
+            lp.topMargin = y;
+            previous.column.removeView(part);
+            outgoing.addView(part,lp);
+        }
+        addView(outgoing,0,new LayoutParams(-1,-1));
+        boolean slide = "slide".equals(effect);
+        int distance = slide ? direction * previous.getWidth() : 0;
+        applySwitch(0,distance,slide);
+        switchMotion = android.animation.ValueAnimator.ofFloat(0,1);
+        switchMotion.setDuration(220);
+        switchMotion.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        switchMotion.addUpdateListener(a -> applySwitch((float)a.getAnimatedValue(),distance,slide));
+        switchMotion.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(android.animation.Animator a) {
+                endSwitch();
+                finished.run();
+            }
+        });
+        // Allow the new surface to attach and produce a frame before spending the animation budget.
+        // A slow/offline camera still reveals its own loading or unavailable state promptly.
+        postDelayed(beginSwitch,250);
+    }
+
+    private void applySwitch(float fraction, int distance, boolean slide) {
+        outgoing.setTranslationX(-distance * fraction);
+        outgoing.setAlpha(slide ? 1 : 1-fraction);
+        copy.setTranslationX(distance*(1-fraction));
+        media.setTranslationX(copy.getTranslationX());
+        if (!slide) {
+            copy.setAlpha(full ? 0 : fraction);
+            media.setAlpha(fraction);
+        }
+    }
+
+    private void endSwitch() {
+        removeCallbacks(beginSwitch);
+        if (switchMotion != null) {
+            switchMotion.removeAllListeners();
+            switchMotion.removeAllUpdateListeners();
+            switchMotion.cancel();
+            switchMotion = null;
+        }
+        if (outgoing != null) {
+            removeView(outgoing);
+            outgoing = null;
+            copy.setTranslationX(0);
+            media.setTranslationX(0);
+            media.setAlpha(1);
+            copy.setAlpha(full ? 0 : 1);
+        }
+    }
+
+    boolean move(int direction) {
+        int index = selected + (getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -direction : direction);
+        if (index < 0 || index >= buttons.getChildCount()) return false;
+        selectButton(index);
+        return true;
+    }
+
+    android.graphics.Rect buttonBounds(int index) {
+        View button = buttons.getChildAt(index);
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        if (!button.isShown() || !button.getLocalVisibleRect(bounds)) return null;
+        int[] location = new int[2];
+        button.getLocationOnScreen(location);
+        bounds.offset(location[0], location[1]);
+        return bounds;
+    }
+
+    void selectButton(int index) {
+        selected = index;
         if (cameraControls != null) cameraControls.reveal(buttons.getChildAt(selected));
         highlight();
     }
@@ -631,6 +810,8 @@ final class CardView extends FrameLayout {
 
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(expirePreview);
+        endSwitch();
+        if (monitorHint != null) monitorHint.animate().cancel();
         super.onDetachedFromWindow();
     }
 
@@ -654,6 +835,7 @@ final class CardView extends FrameLayout {
     }
 
     void picture(Bitmap bitmap) {
+        if (outgoing != null) postOnAnimation(beginSwitch);
         if (snapshotTime != null) {
             long now = System.currentTimeMillis();
             if (!CardSpec.freshPreview(spec.previewTimestamp, now/1000)) return;
@@ -663,8 +845,9 @@ final class CardView extends FrameLayout {
         imagePending = true;
         picture.setImageBitmap(bitmap);
         if (placeholder != null) placeholder.setVisibility(GONE);
-        // A preview may arrive behind live video. Keep the stream viewport stable.
-        if (snapshotTime != null) {
+        if (cameraCard && videoAspect == 0) fitCamera((float)bitmap.getWidth() / bitmap.getHeight());
+        if (cameraCard) {
+            media.setVisibility(VISIBLE);
             reportVisibleImage();
             return;
         }

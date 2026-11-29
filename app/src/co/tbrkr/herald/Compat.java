@@ -95,6 +95,10 @@ final class Compat {
             Object image = src.get(key);
             if (!(image instanceof String)) throw CardSpec.bad("image");
             String s = (String)image;
+            if (Mdi.known(s)) {
+                doc.put("image", Json.fields("icon", s));
+                break;
+            }
             if (s.isEmpty() || s.startsWith("mdi:")) continue;
             boolean url = s.regionMatches(true, 0, "http://", 0, 7) || s.regionMatches(true, 0, "https://", 0, 8);
             doc.put("image", Json.fields(url ? "url" : "data", s));
@@ -102,6 +106,8 @@ final class Compat {
         }
         if (src.containsKey("video")) doc.put("video", Json.fields("url", src.get("video")));
         Map<String,Object> style = Json.fields();
+        if (Mdi.known(src.get("smallIcon"))) doc.put("icon", src.get("smallIcon"));
+        if (Style.validColor(src.get("smallIconColor"))) style.put("icon_color", src.get("smallIconColor"));
         copy(src, "duration", style, "duration");
         if (src.containsKey("corner")) {
             Object corner = src.get("corner");
@@ -135,6 +141,17 @@ final class Compat {
         copy(src, "message", doc, "text");
         copy(src, "iconColor", doc, "color");
         copy(src, "icon", doc, "icon");
+        Map<String,Object> style = Json.fields();
+        if (Style.validColor(src.get("messageColor"))) copy(src, "messageColor", style, "text_color");
+        if (Style.validColor(src.get("backgroundColor"))) copy(src, "backgroundColor", style, "background");
+        if (Style.validColor(src.get("borderColor"))) {
+            style.put("border", "thin");
+            copy(src, "borderColor", style, "border_color");
+        }
+        Object shape = src.get("shape");
+        if ("rectangular".equals(shape)) style.put("chip_shape", "rectangle");
+        if ("circle".equals(shape) || "rounded".equals(shape)) style.put("chip_shape", shape);
+        if (!style.isEmpty()) doc.put("style", style);
         chips.put(id, doc);
     }
 

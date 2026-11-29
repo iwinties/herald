@@ -11,8 +11,9 @@ from time import monotonic
 from uuid import uuid4
 
 import voluptuous as vol
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import camera, media_source, tts
-from homeassistant.core import SupportsResponse
+from homeassistant.core import SupportsResponse, valid_entity_id
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
@@ -69,9 +70,29 @@ FIELDS = {
         "priority": str,
         "icon": str,
     },
+    "show_monitor": {
+        "preload": vol.In(["on_demand", "next", "all"]),
+        "streams": vol.All(cv.ensure_list, vol.Length(min=1, max=16), [vol.Any(str, dict)]),
+        "id": KEY, "title": str, "category": str, "look": str, "icon": str, "style": dict,
+    },
+    "focus_monitor": {"id": KEY},
     "clear_card": {"id": KEY, "category": str, "all": vol.In([True])},
     "save_look": {"id": LOOK_ID, "name": str, "style": dict},
     "delete_look": {"id": LOOK_ID},
+    "set_display": {
+        "clock_enabled": bool,
+        "clock_format": vol.In(["system", "12h", "24h"]),
+        "clock_font": vol.In(["sans", "condensed", "serif", "mono"]),
+        "clock_weight": vol.In(["normal", "bold"]),
+        "clock_placement": vol.In(["top_left", "top", "top_right", "bottom_left", "bottom", "bottom_right"]),
+        "clock_stroke": vol.In(["none", "thin", "thick"]),
+        "clock_shadow": vol.In(["none", "soft", "strong"]),
+        "status_edge_inset": vol.All(int, vol.Range(min=0, max=96)),
+        "clock_size": vol.In(["small", "medium", "large"]),
+        "clock_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+        "tint_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+        "tint_opacity": vol.In(range(0, 61, 5)),
+    },
     "set_chip": {
         "look": str,
         "position": str,
@@ -81,6 +102,15 @@ FIELDS = {
         "color": str,
         "icon": str,
         "expires": int,
+        "style": vol.Schema({
+            "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
+            "icon_color": vol.Any("auto", vol.Match(r"^#[0-9a-fA-F]{6}\Z")),
+            "text_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+            "background": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+            "opacity": vol.In(range(0, 101, 5)),
+            "border": vol.In(["none", "thin", "medium", "thick"]),
+            "border_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+        }),
     },
     "clear_chip": {"id": KEY},
     "announce": {
@@ -193,7 +223,7 @@ async def prepare_card(hass, box, data):
     card = dict(data)
     if "image" in card:
         image = card["image"]
-        source = one(image, ("camera", "media", "path", "url", "key", "data"))
+        source = one(image, ("camera", "media", "path", "url", "key", "data", "icon"))
         if source in ("camera", "media", "path"):
             content = await media_bytes(hass, image, MAX_IMAGE)
             key = "img-" + sha256(content).hexdigest()[:20]
@@ -211,6 +241,36 @@ async def prepare_card(hass, box, data):
                 raise Failure("prepare", "no stream source")
         card["video"] = video
     return card
+
+
+async def prepare_monitor(hass, sources, user_id):
+    """Resolve camera references once for the entire fan-out, without opening a player."""
+    user = await hass.auth.async_get_user(user_id) if user_id else None
+    prepared = []
+    for source in sources:
+        if isinstance(source, str):
+            video = {"camera": source} if source.startswith("camera.") else {"url": source}
+        else:
+            video = dict(source)
+        if one(video, ("camera", "url")) == "camera":
+            entity = video.pop("camera")
+            if not isinstance(entity, str) or not valid_entity_id(entity) or not entity.startswith("camera."):
+                raise ServiceValidationError("Select a camera entity for the monitor")
+            if user_id and (not user or not user.permissions.check_entity(entity, POLICY_READ)):
+                raise ServiceValidationError("Camera access denied")
+            state = hass.states.get(entity)
+            if state is not None:
+                video.setdefault("name", state.name)
+            try:
+                url = await camera.async_get_stream_source(hass, entity)
+            except Exception:
+                raise ServiceValidationError("Camera stream unavailable") from None
+            if not url:
+                raise ServiceValidationError("Camera has no supported stream source")
+            video["url"] = url
+        item, _ = await prepare_preview(hass, {"video": video}, user_id)
+        prepared.append(item["video"])
+    return prepared
 
 
 async def prepare_for_tv(hass, box, card, preview):
@@ -248,6 +308,28 @@ async def simple(hass, box, name, data, preview):
         if "announce" in data:
             card["announce"] = False
         return await card_action(hass, box, card, preview)
+    if name == "show_monitor":
+        try:
+            return await request(box, "request", "POST", "monitors", data)
+        except Failure as exc:
+            if exc.reply["status"] == 404:
+                raise Failure("request", "update the TV app to use camera monitors", 404) from None
+            raise
+    if name == "focus_monitor":
+        path = "monitors/" + data["id"] + "/focus" if "id" in data else "monitors/focus"
+        return await request(box, "request", "POST", path, {})
+    if name == "set_display":
+        if not data:
+            raise Failure("prepare", "select a display option")
+        reply = await request(box, "request", "PUT", "settings", {"display": data})
+        return {"ok": reply["ok"], "revision": reply.get("revision")}
+    if name == "set_chip" and data.get("style"):
+        # Older receivers ignore unknown top-level chip fields; verify support before writing.
+        known = box.snapshots[-1]["settings"] if box.snapshots else {}
+        if "clock_enabled" not in known.get("display", {}):
+            current = await request(box, "prepare", "GET", "settings")
+            if "clock_enabled" not in current.get("display", {}):
+                raise Failure("prepare", "update the TV app to style chips")
     if name in ("save_look", "delete_look"):
         fields = dict(data)
         path = "looks/" + fields.pop("id")
@@ -580,6 +662,8 @@ def register(hass):
             if ids is None and entities is None
             else {i: available[i] for i in ids or []}
         )
+        if call.service == "show_monitor":
+            data["streams"] = await prepare_monitor(hass, data["streams"], call.context.user_id)
         if call.service in ("announce", "play_sound") or (
             call.service == "show_card" and data.get("announce")
         ):
@@ -620,7 +704,7 @@ def register(hass):
         for key, validator in fields.items():
             field = (
                 vol.Required(key)
-                if (
+                if (name == "show_monitor" and key == "streams") or (
                     key == "id"
                     and name in ("set_chip", "clear_chip", "save_look", "delete_look")
                 )

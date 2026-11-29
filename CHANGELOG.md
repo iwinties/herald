@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.7
+
+- Open one camera or browse an ordered list in a single TV monitor. Switch feeds with Left and Right, expand for a closer look, or press Back from the corner to return the remote to the program. Open only the active stream, preload the next, or keep all feeds ready. [Camera monitor and Home Assistant Focus button](examples/home-assistant.md#browse-cameras-on-the-tv).
+- Bring a parked monitor back with the Focus action or an optional physical remote shortcut. Hold Back is the default gesture after setup on supported TVs. [Remote setup](docs/SETUP.md#focus-a-camera-monitor-with-the-remote).
+- Camera controls fit the feed, and the remote can move between visible cards. Sticky cards can override the TV’s time limit, including staying on screen until dismissed.
+- Use bundled Material Design Icons for card headers, artwork and chips. Choose chip shapes and separate icon and label colors. Emoji headers display without a colored badge.
+- Add a minute clock to any status-chip position. Choose its typeface, weight, size, color and time format. [See the clock and chips together](examples/home-assistant.md#put-a-clock-beside-a-status-chip).
+- Tint the program behind a particular alert or set a persistent tint for a TV. The clock and program tint default to off. [Doorbell camera example](examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings).
+- The [embedded highlight reel](README.md#highlight-reel), [Look screenshots](docs/STYLES.md#named-looks), and [motion alert without buttons](docs/EXAMPLES.md#glance-at-motion) show what each example looks like on TV.
+- **Upgrade from 0.4.0 or later.** Install the signed APK over the existing TV app, update the Herald integration to 0.5.7 in HACS or Marketplace, and restart Home Assistant. Existing settings and pairings carry over.
+
 ## 0.5.6
 
 - Camera diagnostics show how long the TV took to display the card, show a preview and render the first live frame. Those timings remain available after the card closes. The report also explains skipped previews and shows how long Home Assistant spent preparing the source.

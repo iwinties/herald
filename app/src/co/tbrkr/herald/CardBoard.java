@@ -17,12 +17,14 @@ final class CardBoard {
     }
 
     static final class Entry {
-        final CardSpec spec;
+        CardSpec spec;
         final long accepted, order;
         String state, reason;
         Style appearance;
         long deadline, position, minimumDurationMs;
-        boolean attached, expanded;
+        boolean attached, expanded, controls;
+        MonitorSpec monitor;
+        int streamIndex, streamDirection = 1;
         String button;
 
         Entry(CardSpec spec, long accepted, long order, int stickyCap) {
@@ -32,10 +34,16 @@ final class CardBoard {
             this.position = order;
             this.appearance = spec.style;
             expanded = "fullscreen".equals(spec.style.fields.get("placement"));
-            deadline = spec.sticky() ? accepted + stickyCap * 1000L : Long.MAX_VALUE;
+            Object override = spec.style.fields.get("sticky_cap");
+            int cap = override instanceof Integer ? (int)override : stickyCap;
+            deadline = spec.sticky() && cap > 0 ? accepted + cap * 1000L : Long.MAX_VALUE;
         }
         Entry(Entry e) {
             spec = e.spec;
+            monitor = e.monitor;
+            controls = e.controls;
+            streamIndex = e.streamIndex;
+            streamDirection = e.streamDirection;
             accepted = e.accepted;
             order = e.order;
             state = e.state;
@@ -72,6 +80,8 @@ final class CardBoard {
         Reservation(CardSpec spec, long generation) { this.spec = spec; this.generation = generation; }
     }
     private final Map<String, Reservation> pending = new LinkedHashMap<>();
+    private long selectedOrder = -1, newestAtSelection = -1;
+    private long releasedThrough = -1, lastMonitor = -1;
     private long lastBackMs = -300;
     private boolean interactive;
     private Map<String, Object> last;
@@ -312,7 +322,7 @@ final class CardBoard {
             }
         });
         decision.admit(e, old, interactive);
-        if (spec.image != null && decision.view.containsKey(spec.id))
+        if (spec.image != null && !spec.image.containsKey("icon") && decision.view.containsKey(spec.id))
             decision.changes.add(() -> display.loadImage(spec));
         if (old != null && "showing".equals(old.state)) decision.promoteQueued();
         Entry result = decision.view.get(spec.id);
@@ -402,12 +412,99 @@ final class CardBoard {
 
     synchronized CardSpec focusOwner() {
         if (!interactive || pauseToUseButtons()) return null;
-        Entry newest = null;
+        Entry newest = null, selected = null, expanded = null;
         for (Entry e : active.values()) {
-            if ("showing".equals(e.state) && !e.spec.buttons.isEmpty() && "auto".equals(e.spec.style.fields.get("focus"))
-                    && (newest == null || e.order > newest.order)) newest = e;
+            if (!usable(e) || e.order <= releasedThrough && e.order != selectedOrder) continue;
+            if (newest == null || e.order > newest.order) newest = e;
+            if (e.expanded && (expanded == null || e.order > expanded.order)) expanded = e;
+            if (e.order == selectedOrder) selected = e;
         }
+        if (expanded != null) return expanded.spec;
+        if (selected != null && newest.order <= newestAtSelection) return selected.spec;
         return newest == null ? null : newest.spec;
+    }
+
+    private static boolean usable(Entry entry) {
+        return entry != null && "showing".equals(entry.state) && !entry.spec.buttons.isEmpty()
+                && "auto".equals(entry.spec.style.fields.get("focus"));
+    }
+
+    synchronized Map<String,Object> postMonitor(MonitorSpec monitor) {
+        CardSpec first = monitor.streams.get(0);
+        Map<String,Object> reply = post(first);
+        Entry e = active.get(first.id);
+        if (e != null && e.spec == first) {
+            e.monitor = monitor;
+            if ("showing".equals(e.state)) lastMonitor = e.order;
+            display.changed();
+        }
+        return reply;
+    }
+
+    synchronized Map<String,Object> focusMonitor(String id) {
+        tick();
+        Entry e = active.get(id);
+        if (id == null) {
+            for (Entry candidate : active.values()) {
+                if (candidate.monitor == null || !usable(candidate)) continue;
+                if (candidate.expanded) { e = candidate; break; }
+                if (e == null || candidate.order == lastMonitor
+                        || e.order != lastMonitor && candidate.order > e.order) e = candidate;
+            }
+        }
+        if (e == null || e.monitor == null) throw new Api.Failure(404, "unknown monitor");
+        if (!interactive || pauseToUseButtons() || !usable(e))
+            throw new Api.Failure(409, "monitor unavailable");
+        for (Entry other : active.values())
+            if (other != e && other.expanded && usable(other))
+                throw new Api.Failure(409, "another card expanded");
+        lastMonitor = e.order;
+        selectedOrder = e.order;
+        newestAtSelection = serial;
+        e.controls = false;
+        display.changed();
+        return e.answer();
+    }
+
+    synchronized CardSpec parkedMonitor() {
+        if (!interactive || focusOwner() != null || pauseToUseButtons()) return null;
+        for (Entry e : active.values()) {
+            if (e.order == lastMonitor && e.order <= releasedThrough && e.monitor != null && usable(e))
+                return e.spec;
+        }
+        return null;
+    }
+
+    synchronized boolean monitorDirection(CardSpec spec, int key) {
+        Entry old = active.get(spec.id);
+        if (old == null || old.monitor == null || focusOwner() != spec) return false;
+        if (key == KeyPolicy.DOWN && !old.controls || key == KeyPolicy.UP && old.controls) {
+            old.controls = !old.controls;
+            display.changed();
+            return true;
+        }
+        if (old.controls || key != KeyPolicy.LEFT && key != KeyPolicy.RIGHT) return false;
+        int count = old.monitor.streams.size();
+        if (count == 1) return true;
+        Entry next = new Entry(old);
+        next.streamDirection = key == KeyPolicy.RIGHT ? 1 : -1;
+        next.streamIndex = Math.floorMod(old.streamIndex + next.streamDirection, count);
+        // Give each visit its own identity so late player and still callbacks cannot win a round trip.
+        next.spec = old.monitor.streams.get(next.streamIndex).withId(spec.id);
+        active.put(spec.id, next);
+        if (next.spec.image != null) display.loadImage(next.spec);
+        display.changed();
+        return true;
+    }
+
+    synchronized boolean transferFocus(CardSpec from, CardSpec to) {
+        Entry origin = active.get(from.id), target = active.get(to.id);
+        if (focusOwner() != from || origin.expanded || !usable(target) || target.spec != to) return false;
+        if (target.monitor != null) target.controls = true;
+        selectedOrder = target.order;
+        newestAtSelection = serial;
+        display.changed();
+        return true;
     }
 
     synchronized void press(CardSpec spec, int index) {
@@ -437,7 +534,19 @@ final class CardBoard {
         tick();
         if (focusOwner() != spec || uptimeMs - lastBackMs < 300) return;
         lastBackMs = uptimeMs;
-        finish(active.get(spec.id), "ended", "dismissed");
+        Entry e = active.get(spec.id);
+        if (e.monitor != null) {
+            lastMonitor = e.order;
+            if (e.expanded) e.expanded = false;
+            else {
+                releasedThrough = serial;
+                selectedOrder = -1;
+            }
+            e.controls = false;
+            display.changed();
+            return;
+        }
+        finish(e, "ended", "dismissed");
         promote();
     }
 
@@ -546,6 +655,11 @@ final class CardBoard {
         }
         Map<String, Object> row = e.answer();
         row.put("button", e.button);
+        if (e.monitor != null) {
+            row.put("stream_index", e.streamIndex);
+            row.put("stream_count", e.monitor.streams.size());
+            row.put("focused", focusOwner() == e.spec);
+        }
         return row;
     }
 
@@ -553,7 +667,7 @@ final class CardBoard {
         tick();
         List<Map<String, Object>> rows = new ArrayList<>();
         for (Entry e : active.values()) rows.add(Json.fields("id", e.spec.id, "category", e.spec.category,
-                "state", e.state, "priority", e.spec.priority, "remaining_s", "showing".equals(e.state)
+                "state", e.state, "priority", e.spec.priority, "remaining_s", e.deadline != Long.MAX_VALUE && "showing".equals(e.state)
                         ? Math.max(0, e.deadline - clock.getAsLong() + 999) / 1000 : null));
         return rows;
     }

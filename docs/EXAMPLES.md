@@ -1,0 +1,45 @@
+# Herald on screen
+
+[![A corner camera and status indicators over a winter river film](images/field-camera.webp)](../README.md#highlight-reel)
+
+[Watch the highlight reel on GitHub](../README.md#highlight-reel) for all nine Looks, the scrolling ticker, status chips beside the clock, a motion alert, and camera controls. The clips below show each task on its own.
+
+## Glance at motion
+
+![Motion detected with a muted meadow camera feed in the upper left and no buttons](images/field-motion.webp)
+
+A motion sensor can show a five-second camera card while the remote stays with the program. [Copy the Home Assistant automation](../examples/home-assistant.md#glance-at-motion-without-picking-up-the-remote) · [Send it with curl](../examples/curl.md#show-a-motion-alert)
+
+## Peek at a camera
+
+A camera card appears over the program. Select **Expand** for the full frame, then **Minimize** to return to the corner. **Dismiss** closes it. [Watch the camera expand](images/field-camera.mp4) · [Show your doorbell camera](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings)
+
+## Browse more than one feed
+
+[![Wide meadow and square waterfall feeds in the same corner monitor](images/field-monitor.webp)](images/field-monitor.mp4)
+
+Left and Right change the camera. Down selects the controls. In the corner, Back leaves the feed visible while you use the program. The **Focus camera monitor** action returns to that feed. [Watch the switch](images/field-monitor.mp4) · [Set up a monitor and Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv)
+
+## Scroll a message
+
+[![A park bulletin fills the bottom edge of the TV](images/field-ticker.webp)](images/field-ticker.mp4)
+
+Choose **On Air**, leave the title blank, and send a message wider than the screen. It pauses briefly, then scrolls. Short messages stay still. [Watch the bulletin scroll](images/field-ticker.mp4) · [Copy the ticker](../examples/home-assistant.md#run-a-full-width-ticker-along-the-bottom)
+
+## Keep an eye on the house
+
+![Garage open and Garden watered next to the clock at the bottom right](images/field-clock.webp)
+
+Use a chip for something you want to see at a glance. Give it a stable ID so the same automation can change or clear it. Set the clock to the same corner to keep the indicators together. [Show a garage chip until the door closes](../examples/home-assistant.md#keep-a-garage-status-chip-visible-until-the-door-closes) · [Set up the clock](../examples/home-assistant.md#put-a-clock-beside-a-status-chip)
+
+## Choose a Look or reply with the remote
+
+[![Nine built-in card Looks side by side](images/default-looks.webp)](STYLES.md#named-looks)
+
+[Open individual Look screenshots](STYLES.md#named-looks).
+
+**Minimal** works for a quiet lighting update. **Alert** brings a leak warning to the center. **Paper Note** gives reminders a light background and outlined actions. Any Look can use a different placement or transition. [Compare button finishes, shapes and focus states](STYLES.md#buttons-and-playback) · [Mark a reminder done](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
+
+For audio, add a [dinner announcement button](../examples/home-assistant.md#call-everyone-to-dinner-from-a-dashboard) or [play a recorded voice note](../examples/home-assistant.md#play-a-recorded-voice-note).
+
+The recordings show Herald running on Android TV with recorded Yellowstone footage. Credit to the National Park Service: Neal Herbert for [Elk bugling](https://www.nps.gov/media/video/view.htm?id=D5715544-155D-451F-67F93D32146A9C94), [Bison grazing](https://www.nps.gov/media/video/view.htm?id=FDC8AC8C-155D-451F-6709D7392955B151) and [Firehole River](https://www.nps.gov/media/video/view.htm?id=8007D5B2-155D-451F-671C117CB0831EE1), and Jacob W. Frank for [Lower Falls](https://www.nps.gov/media/video/view.htm?id=77B87078-1DD8-B71B-0BF726FF93C0CA13).

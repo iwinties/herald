@@ -11,8 +11,26 @@ import android.widget.TextView;
 import java.io.IOException;
 
 final class IconViews {
+    static View styled(Context context, String icon, int sizePx, int fallback, Object color, ImageStore images) {
+        boolean explicit = Style.validColor(color);
+        int tint = explicit ? android.graphics.Color.parseColor((String)color) : fallback;
+        View view = make(context, icon, sizePx, tint, images);
+        if (explicit && view instanceof ImageView) ((ImageView)view).setColorFilter(tint);
+        return view;
+    }
+
     static View make(Context context, String icon, int sizePx, int tint, ImageStore images) {
         if ("none".equals(icon)) return null;
+        if (Mdi.known(icon)) {
+            TextView symbol = new TextView(context);
+            symbol.setTypeface(context.getResources().getFont(R.font.mdi));
+            symbol.setTextColor(tint);
+            symbol.setIncludeFontPadding(false);
+            symbol.setGravity(Gravity.CENTER);
+            symbol.setTextSize(TypedValue.COMPLEX_UNIT_PX, sizePx);
+            symbol.setText(Mdi.glyph(icon));
+            return symbol;
+        }
         if (icon.startsWith("emoji:")) {
             TextView emoji = new TextView(context);
             emoji.setIncludeFontPadding(false);
@@ -23,6 +41,7 @@ final class IconViews {
             return emoji;
         }
         if (icon.startsWith("image:")) {
+            if (images == null) return null;
             Bitmap bitmap;
             try {
                 bitmap = Overlay.decode(images.read(icon.substring(6)));

@@ -2,6 +2,13 @@ package co.tbrkr.herald;
 
 /** All rectangles are in display pixels, with exclusive right and bottom edges. */
 final class CardFrame {
+    /** Keep the entire source frame inside the compact look's width and media height budget. */
+    static int[] cameraSize(int limitWidth, int screenHeight, float aspect) {
+        int limitHeight = Math.max(1, screenHeight / 2);
+        int width = Math.max(1, Math.min(limitWidth, Math.round(limitHeight * aspect)));
+        return new int[]{width, Math.max(1, Math.min(limitHeight, Math.round(width / aspect)))};
+    }
+
     static int[] insets(int spread, int offset, int glow) {
         int side = Math.max(spread, glow);
         return new int[]{side, Math.max(spread - offset, glow), side, Math.max(spread + offset, glow)};

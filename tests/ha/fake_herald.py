@@ -128,6 +128,7 @@ class FakeHerald:
                 "night_end": "07:00",
                 "max_visible": 3,
                 "chip_look": "glass",
+                "clock_enabled": False,
             },
             "audio": {
                 "speaker_at_night": "urgent",

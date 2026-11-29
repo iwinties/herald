@@ -25,8 +25,13 @@ final class Style {
                 "layout", "card", "corner", "small", "border", "none", "border_color", "#FFFFFF",
                 "shadow", "none", "glow", "none", "accent_style", "bar", "title_color", "#FFFFFF",
                 "text_color", "#FFFFFF", "title_weight", "bold", "label", "none");
+        values.put("icon_color", "auto");
+        values.put("chip_shape", "auto");
+        values.put("backdrop_color", "#000000");
+        values.put("backdrop_opacity", 0);
         values.putAll(BUTTON_DEFAULTS);
         values.put("edge_margin",3);
+        values.put("sticky_cap", "inherit");
         values.putAll(MotionPresets.DEFAULTS);
         return new Style(values);
     }
@@ -35,9 +40,16 @@ final class Style {
         return value instanceof String && ((String) value).matches("#[A-Fa-f0-9]{6}");
     }
 
+    static int tintOpacity(Object value, String field) {
+        int percent = Settings.integer(value, field, 0, 60);
+        if (percent % 5 != 0) throw new Settings.Invalid(field);
+        return percent;
+    }
+
     static String icon(Object value, String field) {
         if (value instanceof String) {
             String s = (String) value;
+            if (Mdi.known(s)) return s;
             if (s.startsWith("image:") && CardSpec.key(s.substring(6))) return s;
             if (s.startsWith("emoji:")) {
                 String text = s.substring(6);
@@ -65,16 +77,23 @@ final class Style {
                 case "placement": v = Settings.choice(v, field, "top_left top top_right left center right bottom_left bottom bottom_right fullscreen"); break;
                 case "size": v = Settings.choice(v, field, "small medium large full"); break;
                 case "text_size": v = Settings.choice(v, field, "small medium large xlarge"); break;
-                case "accent": case "background": case "border_color": case "title_color": case "text_color":
+                case "accent": case "background": case "border_color": case "backdrop_color": case "title_color": case "text_color":
                 case "button_background": case "button_text_color": case "button_focus_background": case "button_focus_text_color":
                     if (!validColor(v)) throw new Settings.Invalid(field);
                     break;
+                case "backdrop_opacity": v = tintOpacity(v, field); break;
                 case "opacity":
                     v = Settings.integer(v, field, 0, 100);
                     if ((int) v % 5 != 0) throw new Settings.Invalid(field);
                     break;
+                case "icon_color":
+                    if (!"auto".equals(v) && !validColor(v)) throw new Settings.Invalid(field);
+                    break;
                 case "icon": v = icon(v, field); break;
                 case "edge_margin": v = Settings.integer(v, field, 0, 10); break;
+                case "sticky_cap":
+                    if (!"inherit".equals(v)) v = Settings.stickyCap(v, field);
+                    break;
                 case "duration":
                     v = Settings.integer(v, field, 0, 3600);
                     if ((int) v == 1 || (int) v == 2) throw new Settings.Invalid(field);
@@ -100,6 +119,7 @@ final class Style {
                 case "glow": v = Settings.choice(v, field, "none accent border"); break;
                 case "accent_style": v = Settings.choice(v, field, "bar badge dot underline none"); break;
                 case "button_style": v = Settings.choice(v, field, BUTTON_STYLES); break;
+                case "chip_shape": v = Settings.choice(v, field, "auto pill rounded rectangle circle"); break;
                 case "button_shape": v = Settings.choice(v, field, "square rounded pill"); break;
                 case "button_spacing": v = Settings.choice(v, field, "compact normal roomy"); break;
                 case "title_weight": v = Settings.choice(v, field, "bold normal"); break;

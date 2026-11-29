@@ -12,15 +12,14 @@ The mapped card uses the configured category's look, sparse style overrides and 
 | title | Applied | Card title |
 | message | Applied | Card message |
 | source | Applied | Card from |
-| image | Applied | HTTP/S image URL or base64. Empty and mdi: candidates are skipped. |
+| image | Applied | HTTP/S image URL, base64 or a bundled `mdi:name`. Empty and unknown MDI candidates fall through to largeIcon. |
 | video | Applied | Video URL, RTSP, HLS, DASH or progressive HTTP/S. RTSP uses RTP over TCP. Category video_sound determines audio. |
-| largeIcon | Applied | Same picture formats, used when image is absent, empty or mdi:. |
-| smallIcon | Ignored | Use a native built-in style icon. |
-| smallIconColor | Ignored | No separate small-icon tint. |
+| largeIcon | Applied | Same picture formats, used when image is absent, empty or an unknown MDI name. |
+| smallIcon | Applied | A recognized `mdi:name` sets the header icon. |
+| smallIconColor | Applied | #RRGGBB sets the icon tint. |
 | corner | Applied | top_start, top_end, bottom_start, bottom_end map to top_left, top_right, bottom_left, bottom_right respectively. Other values give bad style. |
 | duration | Applied | Native duration in seconds, 3–3600 or 0 until cleared/capped. |
 | SmoothStreaming video | Unsupported | No SmoothStreaming module. |
-| MDI pictures | Unsupported | Native built-in icons are available through styles. |
 
 Example live-camera payload (replace the video placeholder with your own supported URL):
 
@@ -36,13 +35,13 @@ Herald submits card preview in the configured compatibility category, labels it 
 |---|---|---|
 | id | Applied | Required chip ID. |
 | visible | Applied | Boolean false deletes immediately. True upserts unless expiration is due. |
-| icon | Applied | Native built-in name, `emoji:<text>` or `image:<cached-key>`. URL, base64 and MDI icon values give bad chip. |
+| icon | Applied | Native built-in name, `mdi:<name>`, `emoji:<text>` or `image:<cached-key>`. URL and base64 icon values give bad chip. |
 | message | Applied | Chip text. Empty requires an icon other than none. |
-| messageColor | Ignored | Standard chip text color. |
+| messageColor | Applied | #RRGGBB sets the label color. |
 | iconColor | Applied | Chip color, #RRGGBB. |
-| borderColor | Ignored | Standard chip border. |
-| backgroundColor | Ignored | Standard chip background. |
-| shape | Ignored | Uses the native pill. |
+| borderColor | Applied | #RRGGBB gives the chip a thin outline. |
+| backgroundColor | Applied | #RRGGBB sets the chip fill. |
+| shape | Applied | rectangular, rounded or circle. A labeled circle uses a pill. |
 | expiration | Applied | Integer ≥1000000000 is epoch seconds. Smaller integers are relative seconds. Ordered duration strings may contain y, w, d, h, m, s (365-day years, 7-day weeks). Cap 604800 s. Absent/zero means never, negative seconds or a due epoch deletes, malformed values give bad chip. |
 
 ### Settings routes
@@ -51,8 +50,8 @@ These POSTs acknowledge bounded payloads with `ignored by Herald`. Configure act
 
 | Route | Field | Status | Effect or native equivalent |
 |---|---|---|---|
-| /set/overlay | clockOverlayVisibility | Unsupported | No clock overlay |
-| /set/overlay | overlayVisibility | Unsupported | No screen-wide dim background |
+| /set/overlay | clockOverlayVisibility | Ignored | Display → Clock or native `display.clock_enabled` |
+| /set/overlay | overlayVisibility | Ignored | Display → More options or native `display.tint_opacity` |
 | /set/overlay | hotCorner | Ignored | Per-category placement |
 | /set/notifications | displayNotifications | Ignored | Per-category show_here |
 | /set/notifications | displayFixedNotifications | Ignored | Manage individual chips |
@@ -81,6 +80,6 @@ Migrate these options to a native Herald card or HA show_card action. Herald doe
 | fontsize | style.text_size |
 | transparency | style.opacity is percent **opaque**. Subtract transparency percent from 100 and round to a multiple of 5. |
 | background color | style.background, #RRGGBB |
-| icon | Use a built-in `style.icon`, `emoji:<text>` or `image:<cached-key>`. |
-| image | Card image (url, data or cached key); HA also accepts supported media and camera sources. |
+| icon | Use a built-in `style.icon`, `mdi:<name>`, `emoji:<text>` or `image:<cached-key>`. |
+| image | Card image (url, data, cached key or MDI artwork); HA also accepts supported media and camera sources. |
 | interactive | Interactive mode is not supported. Native cards can define explicit remote-control buttons. |

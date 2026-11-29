@@ -27,6 +27,20 @@ final class SettingsModel {
             case "volume_speaker": return "Announcement volume (box speaker)";
             case "allowed": return "Allow pairing";
             case "speaker_at_night": return "Speaker at night";
+            case "clock_enabled": return "Show clock";
+            case "clock_font": return "Clock typeface";
+            case "clock_weight": return "Clock weight";
+            case "clock_color": return "Clock color";
+            case "clock_placement": return "Clock position";
+            case "clock_stroke": return "Clock text outline";
+            case "clock_shadow": return "Clock text shadow";
+            case "status_edge_inset": return "Clock and chip edge inset";
+            case "clock_size": return "Clock size";
+            case "clock_format": return "Time format";
+            case "tint_opacity": return "Screen tint strength (%)";
+            case "tint_color": return "Screen tint color";
+            case "backdrop_opacity": return "Backdrop strength (%)";
+            case "backdrop_color": return "Backdrop color";
             case "chip_placement": return "Chip position";
             case "button_focus_text_color": return "Selected button text";
             case "button_focus_background": return "Selected button fill";
@@ -41,7 +55,7 @@ final class SettingsModel {
             case "MQTT": return "Connect a broker for messages and device discovery.";
             case "ntfy": return "Show messages from subscribed topics.";
             case "TvOverlay": return "Receive cards from existing TvOverlay senders.";
-            case "sticky_cap": return "Limits how long an untimed card can stay on screen.";
+            case "sticky_cap": return "Seconds before sticky cards expire. Use 0 for no time limit.";
             case "pixel_shift": return "Moves persistent chips slightly to reduce burn-in.";
             case "focus_while_playing": return "Lets card buttons use the remote while media plays.";
             case "base_topic": return "Prefix shared by this TV’s MQTT topics.";
@@ -55,6 +69,7 @@ final class SettingsModel {
         if (value instanceof Boolean) return (boolean) value ? "On" : "Off";
         if (key.equals("speaker_at_night") && "urgent".equals(value)) return "Urgent only";
         if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity")) return value + "%";
+        if (key.equals("status_edge_inset")) return value + " px at 1080p";
         if (key.equals("duration") || key.equals("sticky_cap")) return value.equals(0) ? "Until cleared" : value + " s";
         if (key.equals("placement") || key.equals("chip_placement")) return fieldLabel(value.toString().replace('_', ' '));
         return "".equals(value) ? "Not set" : String.valueOf(value);

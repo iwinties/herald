@@ -39,8 +39,8 @@ rm -rf "$w"
 mkdir -p "$w/test" "$w/classes" "$w/dex"
 
 javac -d "$w/test" "$p/TlsIdentity.java" "$p/Http.java" "$p/Json.java" "$p/Api.java" "$p/Auth.java" "$p/EventLog.java" "$p/Backend.java" \
-  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/Style.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
-  "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/CardSpec.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
+  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
+  "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
   "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" /src/app/test/co/tbrkr/herald/PureTest.java >&2
 keytool -genkeypair -keystore "$w/tls-test.p12" -storetype PKCS12 -storepass herald-test \
   -keypass herald-test -alias test -keyalg EC -groupname secp256r1 -dname CN=herald-test -validity 2
@@ -178,6 +178,15 @@ aapt2 dump badging "$universal" > "$w/universal-badging"
 grep -Fxq "minSdkVersion:'26'" "$w/universal-badging"
 grep -Fxq "targetSdkVersion:'36'" "$w/universal-badging"
 grep -Eq "^[[:space:]]*uses-feature: name='android[.]software[.]leanback'$" "$w/universal-badging"
+for resource in res/font/mdi.ttf res/raw/mdi_license.txt; do
+  for artifact in "$universal" /out/herald.apk "$w/herald.aab"; do
+    entry="$resource"
+    [ "$artifact" != "$w/herald.aab" ] || entry="base/$resource"
+    unzip -p "$artifact" "$entry" > "$w/resource"
+    cmp "/src/app/${resource}" "$w/resource"
+  done
+done
+echo "CHECK MDI font and license in APK, AAB and universal APK"
 echo "CHECK aab upload signature and universal apk"
 cp "$universal" /out/herald-universal.apk
 cp "$w/herald.aab" /out/herald.aab

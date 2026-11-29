@@ -27,6 +27,13 @@ final class LookPreview extends FrameLayout {
         stage.setPivotX(0);
         stage.setPivotY(0);
         stage.setBackgroundResource(R.drawable.look_scene);
+        int backdrop = (int)spec.style.fields.get("backdrop_opacity");
+        if (backdrop > 0) {
+            View tint = new View(context);
+            tint.setBackgroundColor(android.graphics.Color.parseColor((String)spec.style.fields.get("backdrop_color")));
+            tint.setAlpha(backdrop / 100f);
+            stage.addView(tint, new LayoutParams(-1,-1));
+        }
         addView(stage, new LayoutParams(screenWidth, screenHeight, Gravity.TOP | Gravity.LEFT));
 
         CardBoard.Entry entry = new CardBoard.Entry(spec, 0, 0, 0);

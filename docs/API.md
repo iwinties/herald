@@ -1,5 +1,7 @@
 # Herald HTTPS API 2
 
+For a first integration, pair using the commands below, then [send a card or open a camera monitor with curl](../examples/curl.md). To compare what the requests display, see the [visual examples](EXAMPLES.md).
+
 Use the box's LAN address and configured port (default 7979). The native listener requires HTTPS (TLS 1.2 or 1.3). Routes keep the /v1 prefix. Only the optional TvOverlay-compatible listener uses plain HTTP. All paired clients have the same access. JSON bodies are UTF-8 objects. Image and clip uploads take raw bytes. Each connection serves one request.
 
 Pair on a trusted network. Use Bash, OpenSSL, curl and jq. At first pairing, fetch the public identity without credentials and verify both reported digests against the certificate served on a second connection. Compare the displayed fingerprint with the TV before entering the code. Keep the verified public key pin alongside the token for future sessions. Keep shell tracing off.
@@ -45,6 +47,42 @@ auth() { printf 'Authorization: Bearer %s\n' "$HERALD_TOKEN"; }
 4. Resolve the route (404 `unknown path`) and method (405 `method not allowed`), then validate the request as described for that operation. A malformed JSON object returns 400 `bad json`. A short body can return 400 `bad request`. Errors use `{"ok":false,"error":"…"}` except for the separate compatibility listener. Success is HTTP 200. The two listeners share 16 connections.
 
 Card, button, chip and request IDs and image keys match `^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$`. Clip keys use the same alphabet with up to 160 characters total. Category IDs match `^[a-z0-9_]{1,32}$`.
+
+## Camera monitors
+
+Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults to one persistent, silent card with small rounded corners and Expand and Dismiss buttons. A repeated ID replaces the monitor and starts at its first source. Separate IDs can be visible together.
+
+```json
+{"streams":"rtsp://camera.example/live"}
+```
+
+```json
+{
+  "id":"outside",
+  "preload":"next",
+  "streams":[
+    {"name":"Porch","url":"rtsp://porch.example/live","tcp":true},
+    {"name":"Garden","url":"https://garden.example/live.m3u8","timeout":25}
+  ],
+  "style":{"placement":"bottom_right","transition_stream":"slide"}
+}
+```
+
+`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `tcp`, `timeout`, `muted` and timestamped `preview`, plus an optional display `name`. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
+
+`preload` controls which sources each TV opens while the monitor is visible.
+
+| Value | Connections per monitor |
+|---|---|
+| `on_demand` (default) | Opens the selected feed. Leaving a feed closes its player. |
+| `next` | Also prepares the next feed in the last browsing direction, wrapping at either end. Initially looks ahead to the right. |
+| `all` | Tries to keep every feed running. Starts the selected feed first, then prepares the others one at a time. |
+
+Standbys are silent. Preloading costs bandwidth and may keep battery cameras awake. Multiple TVs can open separate sessions. Camera session limits, expiring URLs and available TV decoders can still delay a switch. An unavailable standby can be opened on selection. Dismissal, replacement and receiver screen-off release the players. Parking the remote leaves the monitor visible and its preload policy active.
+
+Left and Right cycle through the feeds. Down selects the action row and Up returns to browsing. Back minimizes an expanded monitor, then releases the remote to the TV program while the video remains visible. While parked the overlay receives no D-pad keys. Left, Right and OK belong to the underlying app. Send `POST /v1/monitors/focus` with `{}` to focus the last-used visible monitor, or `POST /v1/monitors/{id}/focus` for a particular monitor. This preserves the selected feed and its player. Focus returns 404 for an unknown monitor or 409 when the monitor cannot take focus. Use `GET /v1/cards/{id}` for the zero-based `stream_index`, `stream_count` and `focused` flag on active monitors. Use `DELETE /v1/cards/{id}` to dismiss.
+
+The physical shortcut is opt-in on each TV. Once enabled, holding Back focuses the last parked monitor on supported devices. The API Focus action works independently of Android Accessibility. [Remote shortcut defaults](SETUP.md#focus-a-camera-monitor-with-the-remote)
 
 ## Pairing and device identity
 
@@ -175,7 +213,7 @@ herald -sS -H @<(auth) -X POST "$box/v1/cards" --json '{"id":"notice","message":
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| No fields. | `cards` array of active cards with `id`, `category`, `state`, `priority`, `remaining_s` (null while queued or waiting). | Shared checks. |
+| No fields. | `cards` array of active cards with `id`, `category`, `state`, `priority`, `remaining_s` (null while queued, waiting or showing without an expiry timer). | Shared checks. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/cards"
@@ -235,7 +273,7 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 |---|---|
 | `id`, `category` | ID defaults to random 16 hex. Category defaults to `general`; unknown valid category IDs also resolve to `general`. |
 | `title`, `message`, `from` | Strings truncated without splitting a surrogate pair at 120, 1000 and 40 UTF-16 code units. Sender displays as “From …”. |
-| `image` | Exactly one of `key`, `url` (HTTP/S, 2097152 bytes, 5 s) or `data` (base64, 1048576 decoded bytes). Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
+| `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s) or `data` (base64, 1048576 decoded bytes). Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
 | `video` | Required `url` (RTSP, HTTP/S progressive, HLS or DASH); optional booleans `tcp` (force RTP over TCP, default true. Set false to try UDP first), `muted` (defaults according to style.video_sound), and `timeout` (integer 3–60 seconds, default 12). No RTSPS or SmoothStreaming. |
 | `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url`. Omit the top-level `image` when using a preview. The TV labels the still with its local snapshot time and hides it on the first live frame. A missing or expired still leaves video running. Stills expire after 120 seconds. |
 | `buttons` | Up to three objects with unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
@@ -256,8 +294,9 @@ Defaults below are the category base before looks and overrides.
 | accent | #RRGGBB accent bar. On side and corner cards the bar faces the screen center. Other placements use the left edge. | Category accent |
 | background | #RRGGBB background color | #000000 |
 | opacity | Background opacity, 0–100 in steps of 5. At 0 the content remains visible. | 90 |
-| icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `emoji:<text>` (1–8 Unicode code points, no whitespace, space characters or ISO controls), `image:<key>` (cached image key). A missing picture draws no icon. | Category icon |
-| duration | Integer seconds 3–3600, or 0 until cleared or capped | Category duration |
+| icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `mdi:<name>` (offline Material Design Icon), `emoji:<text>` (1–8 Unicode code points, no whitespace, space characters or ISO controls), `image:<key>` (cached image key). A missing picture draws no icon. | Category icon |
+| duration | Integer seconds 3–3600, or 0 for a sticky card | Category duration |
+| sticky_cap | For a sticky card, inherit the TV cap, set 60–86400 seconds, or set 0 to remove its expiry timer. Dismissal, replacement and explicit clear still apply. | inherit |
 | stacking | replace, queue, stack | Category stacking |
 | sound | none, chime, clip:<key>. Plays through the announcement queue when the card appears, subject to night rules. Speak-and-show suppresses this sound. | none |
 | sound_volume | Integer 0–100 | 60 |
@@ -268,6 +307,7 @@ Defaults below are the category base before looks and overrides.
 | focus | auto, never | auto |
 | transition_in, transition_out | none, fade, slide_auto, slide_left, slide_right, slide_top, slide_bottom, grow, shrink. Append `_fade` to any slide, grow or shrink. | slide_auto in, fade out |
 | transition_expand, transition_minimize | morph, morph_fade, fade, none | morph |
+| transition_stream | slide, fade, none. Switches camera title and picture inside a multi-camera monitor. | slide |
 | attention_animation | none, pulse, double_pulse, glow, nudge | none |
 | text_animation | none, ticker (scrolls overflowing text only) | none |
 | ticker_speed | slow, normal, fast (1.2, 1.8 and 2.7 em per second at the displayed text size) | normal |
@@ -280,6 +320,9 @@ Defaults below are the category base before looks and overrides.
 | shadow | none, soft, strong | none |
 | glow | none, accent, border | none |
 | accent_style | bar, badge, dot, underline, none | bar |
+| icon_color | `auto` uses the contextual tint, or choose #RRGGBB for a vector icon, MDI artwork or a cached header icon. Emoji keep their own colors. | auto |
+| chip_shape | auto, pill, rounded, rectangle or circle. Applies when a chip uses this look. | auto |
+| backdrop_color, backdrop_opacity | Color behind a visible card (#RRGGBB) and opacity (0–60 in steps of 5). | #000000, 0 |
 | title_color, text_color | #RRGGBB for title and body respectively | #FFFFFF |
 | title_weight | bold, normal | bold |
 | button_style | solid, outline, underline, raised | solid |
@@ -356,7 +399,7 @@ herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","co
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| No fields. | `chips` array with `id`, `text`, `icon`, `color`, `priority`, `look`, `position`, `expires_at` (epoch seconds or null). | 500 `store failed` if expiry cleanup fails. |
+| No fields. | `chips` array with optional sparse `style` and `id`, `text`, `icon`, `color`, `priority`, `look`, `position`, `expires_at` (epoch seconds or null). | 500 `store failed` if expiry cleanup fails. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/chips"
@@ -382,7 +425,9 @@ herald -sS -H @<(auth) -X PUT "$box/v1/chips" --json '{"chips":[{"id":"status","
 herald -sS -H @<(auth) -X DELETE "$box/v1/chips/status"
 ```
 
-A chip has `text` (0–40 UTF-16 units, default empty), `icon` (same built-in, emoji and cached picture forms as cards, default `none`), `color` (#RRGGBB, default #FFFFFF), `priority` (normal by default, or high), and integer `expires` (0–604800 seconds, default 0 = never). Empty text requires a visible icon. Deletes are explicit. Up to 12 chips persist across restarts. While the screen is on, high priority then newest appear first. Each position shows up to five chips plus a count of any others there. A visible high-priority chip pulses on appearance, promotion, or a text, icon or color change while high. At night the row uses 60% opacity. Pixel shift moves it up to 6 px every 120 seconds.
+A chip has `text` (0–40 UTF-16 units, default empty), `icon` (same built-in, MDI, emoji and cached picture forms as cards, default `none`), `color` (#RRGGBB, default #FFFFFF), `priority` (normal by default, or high), and integer `expires` (0–604800 seconds, default 0 = never). Empty text requires a visible icon. Deletes are explicit. Up to 12 chips persist across restarts. While the screen is on, high priority then newest appear first. Each position shows up to five chips plus a count of any others there. A visible high-priority chip pulses on appearance, promotion, or a text, icon or color change while high. At night the row uses 60% opacity. Pixel shift moves it up to 6 px every 120 seconds.
+
+Chip `style` accepts `chip_shape`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color`. Colors use #RRGGBB. Set `icon_color` to `auto` to use the chip color. An icon-only circle stays square. A circle with a label uses a pill. Omit `style` for the existing chip appearance.
 
 A missing or null `look` inherits `display.chip_look`. A missing or null `position` inherits `display.chip_placement`. Valid positions are top_left, top, top_right, bottom_left, bottom and bottom_right. An unknown look string gives 400 `bad look`. A non-string look or invalid position gives 400 `bad chip`. Deleting a chip's named look preserves the stored name, ID and expiry. The chip draws with the display look until its named look exists again.
 
@@ -568,7 +613,9 @@ A changed document increments `revision` and emits one settings.changed event. A
 | Root | `schema` 2, `looks` (custom only, default `[]`), `revision` integer, `categories` up to 32 unique IDs including built-ins, and groups below. |
 | `device` | `name` 1–40 Unicode code points (initially Android device name or model), `port` 1024–65535 (7979). |
 | `pairing` | `allowed` true. |
-| `display` | `max_visible` 1–6 (3), `night_start` and `night_end` HH:MM local (22:00, 07:00), `chip_look` must name an existing look (default `glass`), `chip_placement` top_left (default), top, top_right, bottom_left, bottom or bottom_right. `pixel_shift` true, `sticky_cap` 60–86400 s (3600), `focus_while_playing` true. |
+| `display` | `max_visible` 1–6 (3), `night_start` and `night_end` HH:MM local (22:00, 07:00), `chip_look` must name an existing look (default `glass`), `chip_placement` top_left (default), top, top_right, bottom_left, bottom or bottom_right. `pixel_shift` true, `sticky_cap` 60–86400 s (3600 by default), or 0 for no expiry timer, `focus_while_playing` true. |
+| `display` clock | `clock_enabled` false, `clock_placement` same six positions (top_right), `clock_font` sans (default), condensed, serif or mono, `clock_weight` normal or bold, `clock_size` small, medium or large, `clock_color` #RRGGBB (white), `clock_format` system, 12h or 24h. Clock size is independent of chips. Text effects use `clock_stroke` none (default), thin or thick and `clock_shadow` none, soft (default) or strong. `status_edge_inset` sets the shared row’s distance from the edge in pixels at 1080p (0–96, default 16), scaled with screen height. |
+| `display` program tint | `tint_color` #RRGGBB (black), `tint_opacity` 0–60 in steps of 5 (0 disables). A visible card with a positive backdrop takes precedence by priority, then newest. |
 | `audio` | `volume_tv` 70, `volume_speaker` 50 (both 0–100), `chime` true. `speaker_at_night` urgent (urgent requests only), always or never. |
 | `mqtt` | `enabled` false, `host` empty, `port` 1–65535 (1883), `tls` false, `username` empty, `password` write-only (empty or absent keeps it), `base_topic` herald (matches `[A-Za-z0-9_-][A-Za-z0-9_/-]{0,63}`), `discovery` true, `discovery_prefix` homeassistant, `commands` true. |
 | `ntfy` | `enabled` false, `server` https://ntfy.sh, `catch_up` 0–600 seconds (120), `topics` up to four unique rows (default `[]`). Each row has `topic`, `label` (empty), `category` (general), `look` (null or an existing ID) and `speak` (false). |

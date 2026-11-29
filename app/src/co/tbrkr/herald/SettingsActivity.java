@@ -417,7 +417,16 @@ public final class SettingsActivity extends Activity {
                 group("display", "max_visible", "night_start", "night_end");
                 groupHeading("Status chips");
                 group("display", "chip_look", "chip_placement");
-                if (moreOptions()) group("display", "pixel_shift", "sticky_cap", "focus_while_playing");
+                groupHeading("Clock");
+                group("display", "clock_enabled");
+                if (Boolean.TRUE.equals(service.settings().display().get("clock_enabled"))) {
+                    group("display", "clock_placement", "clock_font", "clock_size", "clock_color");
+                }
+                if (moreOptions()) {
+                    monitorShortcut();
+                    group("display", "clock_weight", "clock_format", "clock_stroke", "clock_shadow", "status_edge_inset", "tint_color", "tint_opacity",
+                        "pixel_shift", "sticky_cap", "focus_while_playing");
+                }
                 break;
             case "Sound & voice":
                 group("audio", "volume_tv", "volume_speaker", "chime");
@@ -487,7 +496,7 @@ public final class SettingsActivity extends Activity {
         Map<String,Object> body = lookCard(look);
         body.put("title", "Front door");
         body.put("message", "A package has arrived.");
-        body.put("icon", "info");
+        if (!look.style.containsKey("icon")) body.put("icon", "info");
         return new LookPreview(this, new CardSpec(body, service.settings()), thumbnail);
     }
 
@@ -658,6 +667,7 @@ public final class SettingsActivity extends Activity {
         lookFields(settings, look, "background", "opacity", "corner", "button_style", "button_shape", "button_spacing");
         if (!moreOptions()) return;
         motionControls(settings,look,null);
+        lookFields(settings, look, "icon", "icon_color", "chip_shape", "backdrop_color", "backdrop_opacity");
         lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style", "title_weight",
                 "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
         action("Delete Look", () -> confirm("Delete " + look.name + "?", "Categories using this Look will use their fallback.",
@@ -690,6 +700,7 @@ public final class SettingsActivity extends Activity {
         labels.put("transition_in","Arrive"); labels.put("transition_out","Leave");
         labels.put("attention_animation","Attention"); labels.put("transition_expand","Expand");
         labels.put("transition_minimize","Minimize"); labels.put("text_animation","Text scrolling");
+        labels.put("transition_stream","Switch camera");
         labels.put("ticker_speed","Scroll speed");
         labels.put("edge_margin","Screen edge margin");
         for (String key : labels.keySet()) {
@@ -791,6 +802,7 @@ public final class SettingsActivity extends Activity {
                 categoryFields(settings, id, effective, "placement", "size", "duration", "button_style", "button_shape", "button_spacing");
                 if (!moreOptions()) return;
                 motionControls(settings,null,id);
+                categoryFields(settings, id, effective, "icon", "icon_color", "backdrop_color", "backdrop_opacity");
                 categoryFields(settings, id, effective, "accent", "corner", "border", "opacity", "button_background",
                         "button_text_color", "button_focus_background", "button_focus_text_color");
                 action("Reset to default", () -> confirm("Reset " + item.get("name") + "?",
@@ -1091,6 +1103,39 @@ public final class SettingsActivity extends Activity {
         });
     }
 
+    private void monitorShortcut() {
+        boolean authorized = MonitorShortcut.available();
+        int selected = authorized ? MonitorShortcut.mode(this) : 0;
+        String label = MonitorShortcut.supported(selected) ? MonitorShortcut.MODES[selected] : "Off";
+        action("Monitor shortcut    " + label, () -> {
+            if (!MonitorShortcut.available()) {
+                new AlertDialog.Builder(this).setTitle("Allow the monitor shortcut?")
+                        .setMessage(getString(R.string.monitor_shortcut_description)
+                                + " Enable Herald monitor shortcut in Android Accessibility to use Hold Back. You can change the button here.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Open Accessibility", (dialog, which) -> {
+                            try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                            catch (android.content.ActivityNotFoundException unavailable) {
+                                feedback("Open Android Settings → Accessibility on this TV.");
+                            }
+                        }).show();
+                return;
+            }
+            java.util.List<Integer> modes = new java.util.ArrayList<>();
+            java.util.List<String> labels = new java.util.ArrayList<>();
+            for (int i = 0; i < MonitorShortcut.MODES.length; i++) if (MonitorShortcut.supported(i)) {
+                modes.add(i);
+                labels.add(MonitorShortcut.MODES[i]);
+            }
+            new AlertDialog.Builder(this).setTitle("Focus a parked monitor")
+                    .setSingleChoiceItems(labels.toArray(new String[0]), modes.indexOf(selected), (dialog, item) -> {
+                        MonitorShortcut.select(this, modes.get(item));
+                        dialog.dismiss();
+                        render(rows.indexOfChild(rows.getFocusedChild()));
+                    }).setNegativeButton("Cancel", null).show();
+        });
+    }
+
     private void privacyRow() {
         action("Privacy", () -> new AlertDialog.Builder(this).setTitle("Privacy").setMessage(Setup.PRIVACY)
                 .setPositiveButton("Close", null).show());
@@ -1191,7 +1236,12 @@ public final class SettingsActivity extends Activity {
             return true;
         });
         row.setOnClickListener(v -> act(() -> {
-            if (choices != null && !key.equals("sound")) { step.accept(1); return; }
+            if ((key.startsWith("clock_") && !key.equals("clock_enabled")) || key.equals("chip_shape")
+                    || key.equals("icon") || key.equals("icon_color")) {
+                appearancePicker(key, title, value, choices, save);
+                return;
+            }
+            if (choices != null && !key.equals("sound") && !key.equals("icon") && !key.endsWith("_color")) { step.accept(1); return; }
             edit(title, String.valueOf(value), false, raw -> {
                 if (value instanceof Number) {
                     try { save.accept(Integer.valueOf(raw)); }
@@ -1201,13 +1251,78 @@ public final class SettingsActivity extends Activity {
         }));
     }
 
+    private void appearancePicker(String key, String title, Object value, List<Object> options, Consumer<Object> save) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(sh(.025f), sh(.015f), sh(.025f), 0);
+        ChipBar sample = new ChipBar(this);
+        panel.addView(sample);
+        boolean custom = key.equals("icon") || key.endsWith("_color");
+        EditText input = custom ? new EditText(this) : null;
+        android.widget.Spinner picker = custom ? null : new android.widget.Spinner(this);
+        TextView hint = new TextView(this);
+        if (custom) {
+            input.setSingleLine();
+            input.setText(value.toString());
+            input.setSelectAllOnFocus(true);
+            input.setHint(key.equals("icon") ? "mdi:doorbell" : "#RRGGBB");
+            panel.addView(input);
+        } else {
+            android.widget.ArrayAdapter<Object> adapter = new android.widget.ArrayAdapter<>(this,
+                    android.R.layout.simple_spinner_dropdown_item, options);
+            picker.setAdapter(adapter);
+            picker.setSelection(Math.max(0, options.indexOf(value)));
+            panel.addView(picker);
+        }
+        panel.addView(hint);
+        java.util.function.Supplier<Object> selected = () -> custom ? input.getText().toString() : picker.getSelectedItem();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(panel)
+                .setNegativeButton("Cancel", null).setPositiveButton("Save", (d,w) -> act(() -> save.accept(selected.get()))).create();
+        Runnable preview = () -> {
+            Object next = selected.get();
+            Map<String,Object> display = new LinkedHashMap<>(service.settings().display());
+            Map<String,Object> style = Json.fields();
+            String icon = "mdi:doorbell";
+            if (key.startsWith("clock_")) display.put(key, next);
+            else if (key.equals("icon")) icon = next.toString();
+            else style.put(key, next);
+            boolean valid = true;
+            try {
+                Style.icon(icon, "icon");
+                if (key.endsWith("_color") && !Style.validColor(next)
+                        && !(key.equals("icon_color") && "auto".equals(next))) valid = false;
+            } catch (Settings.Invalid invalid) { valid = false; }
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid);
+            hint.setText(valid ? "" : key.equals("icon") ? "Enter a built-in icon or a bundled mdi:name." : "Enter a six-digit hex color.");
+            sample.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
+            if (!valid) return;
+            ChipLayout.Group group = new ChipLayout.Group();
+            boolean round = "circle".equals(style.get("chip_shape"));
+            group.visible.add(Json.fields("id","sample","text",round ? "" : "Front porch","icon",icon,
+                    "color","#FFFFFF","look",editingLook,"style",style));
+            sample.render(group, service.settings(), null, new ChipPulse(), sh(1f),
+                    getResources().getDisplayMetrics().widthPixels / 2, key.startsWith("clock_") ? display : null);
+        };
+        dialog.show();
+        if (custom) input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { preview.run(); }
+            public void afterTextChanged(android.text.Editable s) { }
+        });
+        else picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+            public void onItemSelected(android.widget.AdapterView<?> parent, View v, int position, long id) { preview.run(); }
+        });
+        preview.run();
+    }
+
     private static List<Object> choices(String key, Object value) {
         List<Object> list = new ArrayList<>();
         if (value instanceof Boolean) return Arrays.asList(false, true);
         String words;
         switch (key) {
             case "placement": words = "top_left top top_right left center right bottom_left bottom bottom_right fullscreen"; break;
-            case "chip_placement": words = "top_left top top_right bottom_left bottom bottom_right"; break;
+            case "clock_placement": case "chip_placement": words = "top_left top top_right bottom_left bottom bottom_right"; break;
             case "size": words = "small medium large full"; break;
             case "text_size": words = "small medium large xlarge"; break;
             case "corner": words = "none small medium large pill"; break;
@@ -1216,6 +1331,18 @@ public final class SettingsActivity extends Activity {
             case "glow": words = "none accent border"; break;
             case "accent_style": words = "bar badge dot underline none"; break;
             case "button_style": words = Style.BUTTON_STYLES; break;
+            case "clock_stroke": words = "none thin thick"; break;
+            case "clock_shadow": words = "none soft strong"; break;
+            case "clock_size": words = "small medium large"; break;
+            case "clock_font": words = "sans condensed serif mono"; break;
+            case "clock_weight": words = "normal bold"; break;
+            case "clock_format": words = "system 12h 24h"; break;
+            case "chip_shape": words = "auto pill rounded rectangle circle"; break;
+            case "icon_color": words = "auto " + COLORS; break;
+            case "clock_color": case "tint_color": case "backdrop_color": words = COLORS; break;
+            case "backdrop_opacity": case "tint_opacity":
+                for (int i=0; i<=60; i+=5) list.add(i);
+                return list;
             case "button_shape": words = "square rounded pill"; break;
             case "button_spacing": words = "compact normal roomy"; break;
             case "button_background": case "button_text_color": case "button_focus_background": case "button_focus_text_color":

@@ -34,6 +34,8 @@ final class Settings {
         groups = Json.fields("device", Json.fields("name", name, "port", 7979),
                 "pairing", Json.fields("allowed", true),
                 "display", Json.fields("max_visible", 3, "night_start", "22:00", "night_end", "07:00",
+                        "clock_enabled", false, "clock_format", "system", "clock_placement", "top_right",
+                        "clock_font", "sans", "clock_weight", "normal", "clock_size", "small", "clock_stroke", "none", "clock_shadow", "soft", "status_edge_inset", 16, "clock_color", "#FFFFFF", "tint_color", "#000000", "tint_opacity", 0,
                         "chip_look", "glass", "chip_placement", "top_left", "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true),
                 "audio", Json.fields("volume_tv", 70, "volume_speaker", 50, "speaker_at_night", "urgent", "chime", true),
                 "mqtt", Json.fields("enabled", false, "host", "", "port", 1883, "tls", false, "username", "",
@@ -57,6 +59,12 @@ final class Settings {
     static Map<String, Object> object(Object value, String path) {
         if (!(value instanceof Map)) throw new Invalid(path);
         return (Map<String, Object>) value;
+    }
+
+    static int stickyCap(Object value, String field) {
+        int seconds = integer(value, field, 0, 86400);
+        if (seconds != 0 && seconds < 60) throw new Invalid(field);
+        return seconds;
     }
 
     static int integer(Object value, String path, int min, int max) {
@@ -296,11 +304,22 @@ final class Settings {
                         break;
                     case "device.port": v = integer(v, field, 1024, 65535); break;
                     case "display.max_visible": v = integer(v, field, 1, 6); break;
-                    case "display.chip_placement": v = choice(v, field, ChipSpec.POSITIONS); break;
+                    case "display.clock_color": case "display.tint_color":
+                        if (!Style.validColor(v)) throw new Invalid(field);
+                        break;
+                    case "display.clock_format": v = choice(v, field, "system 12h 24h"); break;
+                    case "display.clock_font": v = choice(v, field, "sans condensed serif mono"); break;
+                    case "display.clock_weight": v = choice(v, field, "normal bold"); break;
+                    case "display.clock_stroke": v = choice(v, field, "none thin thick"); break;
+                    case "display.clock_shadow": v = choice(v, field, "none soft strong"); break;
+                    case "display.status_edge_inset": v = integer(v, field, 0, 96); break;
+                    case "display.clock_size": v = choice(v, field, "small medium large"); break;
+                    case "display.tint_opacity": v = Style.tintOpacity(v, field); break;
+                    case "display.clock_placement": case "display.chip_placement": v = choice(v, field, ChipSpec.POSITIONS); break;
                     case "display.night_start": case "display.night_end":
                         if (!((String) v).matches("([01][0-9]|2[0-3]):[0-5][0-9]")) throw new Invalid(field);
                         break;
-                    case "display.sticky_cap": v = integer(v, field, 60, 86400); break;
+                    case "display.sticky_cap": v = stickyCap(v, field); break;
                     case "audio.volume_tv": case "audio.volume_speaker": v = integer(v, field, 0, 100); break;
                     case "audio.speaker_at_night": v = choice(v, field, "urgent always never"); break;
                     case "ntfy.server": v = Ntfy.canonical((String)v); break;

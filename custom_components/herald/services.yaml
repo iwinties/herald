@@ -52,7 +52,7 @@ show_card:
       description: Use url or camera for live video. Add preview_camera for a recent timestamped snapshot while it connects.
       selector:
         object: {}
-    style:
+    style: &herald_card_style
       name: Style
       selector:
         object:
@@ -118,6 +118,9 @@ show_card:
                   - {"label": "Smooth resize + fade", "value": "morph_fade"}
                   - {"label": "Fade", "value": "fade"}
                   - {"label": "None", "value": "none"}
+            transition_stream: &herald_transition_stream
+              label: Switch camera
+              selector: {select: {options: [slide, fade, none]}}
             transition_minimize: &herald_transition_minimize
               label: Minimize
               selector:
@@ -142,6 +145,10 @@ show_card:
                   - {label: Slow, value: slow}
                   - {label: Normal, value: normal}
                   - {label: Fast, value: fast}
+            icon_color: &herald_icon_color {label: Icon tint, selector: {text: {}}}
+            chip_shape: &herald_chip_shape {label: Chip shape, selector: {select: {options: [auto, pill, rounded, rectangle, circle]}}}
+            backdrop_color: &herald_backdrop_color {label: Backdrop color, selector: {text: {}}}
+            backdrop_opacity: &herald_backdrop_opacity {label: Backdrop strength, selector: {number: {min: 0, max: 60, step: 5}}}
             edge_margin: &herald_edge_margin {"label": "Screen edge margin (%)", "selector": {"number": {"min": 0, "max": 10, "step": 1, "mode": "box"}}}
             placement: &herald_placement {"label": "Placement", "selector": {"select": {"options": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "fullscreen"]}}}
             size: &herald_size {"label": "Size", "selector": {"select": {"options": ["small", "medium", "large", "full"]}}}
@@ -170,6 +177,7 @@ show_card:
             accent: {"label": "Accent", "selector": {"text": {}}}
             icon: {"label": "Icon", "selector": {"text": {}}}
             duration: {"label": "Duration", "selector": {"number": {"min": 0, "max": 3600, "step": 1, "mode": "box"}}}
+            sticky_cap: {"label": "Sticky limit (0 for unlimited)", "selector": {"number": {"min": 0, "max": 86400, "step": 60, "mode": "box"}}}
             stacking: {"label": "Stacking", "selector": {"select": {"options": ["replace", "queue", "stack"]}}}
             sound: {"label": "Sound", "selector": {"text": {}}}
             sound_volume: {"label": "Sound volume", "selector": {"number": {"min": 0, "max": 100, "step": 1, "mode": "box"}}}
@@ -355,6 +363,18 @@ set_chip:
       name: Icon
       selector:
         text: {}
+    style:
+      name: Chip appearance
+      selector:
+        object:
+          fields:
+            chip_shape: *herald_chip_shape
+            icon_color: *herald_icon_color
+            text_color: *herald_text_color
+            background: *herald_background
+            opacity: *herald_opacity
+            border: *herald_border
+            border_color: *herald_border_color
     expires:
       name: Clear after (seconds)
       selector:
@@ -637,9 +657,15 @@ save_look:
             transition_out: *herald_transition_out
             attention_animation: *herald_attention_animation
             transition_expand: *herald_transition_expand
+            transition_stream: *herald_transition_stream
             transition_minimize: *herald_transition_minimize
             text_animation: *herald_text_animation
             ticker_speed: *herald_ticker_speed
+            icon: {label: Icon, selector: {text: {}}}
+            icon_color: *herald_icon_color
+            chip_shape: *herald_chip_shape
+            backdrop_color: *herald_backdrop_color
+            backdrop_opacity: *herald_backdrop_opacity
             edge_margin: *herald_edge_margin
             placement: *herald_placement
             size: *herald_size
@@ -701,3 +727,127 @@ delete_look:
           integration: herald
           domain: notify
           multiple: true
+
+set_display:
+  name: Change TV display
+  description: Change the selected clock and screen tint settings on the targeted TVs.
+  fields:
+    device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
+    entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
+    clock_enabled: {name: Show clock, selector: {boolean: {}}}
+    clock_format: {name: Time format, selector: {select: {options: [system, 12h, 24h]}}}
+    clock_font: {name: Typeface, selector: {select: {options: [sans, condensed, serif, mono]}}}
+    clock_weight: {name: Weight, selector: {select: {options: [normal, bold]}}}
+    clock_stroke: {name: Clock text outline, selector: {select: {options: [none, thin, thick]}}}
+    clock_shadow: {name: Clock text shadow, selector: {select: {options: [none, soft, strong]}}}
+    status_edge_inset: {name: Clock and chip edge inset, selector: {number: {min: 0, max: 96, step: 1, unit_of_measurement: px at 1080p}}}
+    clock_size: {name: Clock size, selector: {select: {options: [small, medium, large]}}}
+    clock_color: {name: Clock color, selector: {text: {}}}
+    clock_placement: {name: Clock position, selector: {select: {options: [top_left, top, top_right, bottom_left, bottom, bottom_right]}}}
+    tint_color: {name: Screen tint color, selector: {text: {}}}
+    tint_opacity: {name: Screen tint strength, selector: {number: {min: 0, max: 60, step: 5}}}
+
+show_monitor:
+  name: Show camera monitor
+  description: Open one persistent card for one camera or a list of up to 16 streams.
+  fields:
+    device_id:
+      name: TVs
+      selector:
+        device:
+          integration: herald
+          multiple: true
+      description: Leave targets empty to use all connected TVs.
+    entity_id:
+      name: TV notification entities
+      description: Select by entity name instead of TV device.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
+    id:
+      name: ID
+      selector:
+        text: {}
+      description: Defaults to monitor. Use the same ID to replace or focus this monitor.
+    title:
+      name: Title
+      selector:
+        text: {}
+    category:
+      name: Category
+      selector:
+        select:
+          options:
+          - general
+          - doorbell
+          - camera
+          - alarm
+          - media
+          - announcement
+          - reminder
+          - system
+          custom_value: true
+    look:
+      name: Look
+      selector:
+        select:
+          options:
+          - classic
+          - glass
+          - minimal
+          - banner
+          - alert
+          - pill
+          - paper-note
+          - night-shift
+          - on-air
+          custom_value: true
+    icon:
+      name: Icon
+      selector:
+        text: {}
+    preload:
+      name: Preload streams
+      description: Keep additional camera connections open while the monitor is visible.
+      selector:
+        select:
+          options:
+          - {label: On demand, value: on_demand}
+          - {label: Next camera, value: next}
+          - {label: All cameras, value: all}
+    streams:
+      name: Streams
+      required: true
+      description: Choose cameras in viewing order. In YAML you can also supply one
+        URL, a list, or named source objects.
+      selector:
+        entity:
+          domain: camera
+          multiple: true
+    style: *herald_card_style
+focus_monitor:
+  name: Focus camera monitor
+  description: Give the remote back to an open monitor without restarting the stream.
+  fields:
+    device_id:
+      name: TVs
+      selector:
+        device:
+          integration: herald
+          multiple: true
+      description: Leave targets empty to use all connected TVs.
+    entity_id:
+      name: TV notification entities
+      description: Select by entity name instead of TV device.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
+    id:
+      name: ID
+      selector:
+        text: {}
+      description: Leave empty to focus the last used visible monitor on each selected TV.

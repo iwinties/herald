@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="co.tbrkr.herald" android:versionCode="11" android:versionName="0.5.6">
+    package="co.tbrkr.herald" android:versionCode="12" android:versionName="0.5.7">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -38,6 +38,11 @@
         android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
           android:value="Shows notifications and plays announcements requested by paired devices on the local network"/>
+    </service>
+    <service android:name=".MonitorShortcut" android:label="@string/monitor_shortcut_name"
+        android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/monitor_shortcut"/>
     </service>
     <receiver android:name=".BootReceiver" android:exported="true">
       <intent-filter>

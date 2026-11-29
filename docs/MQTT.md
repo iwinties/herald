@@ -1,8 +1,8 @@
 # Discovery and MQTT
 
-Herald advertises its active HTTP port via DNS-SD service type `_herald._tcp` (HA: `_herald._tcp.local.`). TXT records contain the stable device UUID in `id`, `api=2` and the app `version`. Use the UUID for identity. Android can rename the instance to resolve a conflict. Changing the device name or port updates registration.
+On the TV, open **Integrations → MQTT**, enter your broker address and credentials, then enable MQTT. Subscribe to `herald/+/availability` in your MQTT client to find the TV’s topic. With commands enabled, publish the text `Dinner is ready` to `herald/<device UUID>/cmd/notify` with **retain off**. The TV shows it as a card.
 
-Open **Integrations → MQTT** on the TV. **More options** contains the base topic, discovery settings and command switch. Enable MQTT to connect. Enter the broker host, port (default 1883), TLS preference, and credentials if required. TLS uses the platform trust store and hostname verification. The client uses a clean session, 30 s keepalive, automatic reconnect and client ID `herald-<first eight characters of id>`. On connect it renews subscriptions and publishes current availability and state. Historical events are skipped at reconnect.
+Under **More options**, you can change the base topic or turn off incoming commands for a status-only connection. Restrict publishing on command topics to trusted clients.
 
 ### Box publications
 
@@ -31,6 +31,12 @@ Set `mqtt.commands` to false for reporting only. With commands on (default), Her
 | R/cmd/notify | Plain UTF-8 text, at most 1000 UTF-16 units. Creates a general card with the text as its message and uses the category look and announce default. | 1572864 |
 
 Payload overflow reports `body too large`. Malformed UTF-8 or malformed JSON where required reports `bad json`. Overlength notify reports `message too long`. Native validation and admission errors use the same strings as HTTP. An unexpected command failure reports `command failed`.
+
+For a blue doorbell with a white label, publish this to `R/cmd/chip` with retain off. It clears after three minutes. Configure a persistent clock on the TV or with the authenticated settings API.
+
+```json
+{"id":"porch","text":"At the porch","position":"bottom_right","expires":180,"icon":"mdi:doorbell","style":{"icon_color":"#63B3FF","text_color":"#FFFFFF","chip_shape":"rounded"}}
+```
 
 ### Home Assistant MQTT discovery
 

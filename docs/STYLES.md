@@ -1,38 +1,36 @@
 # Card styles and display policy
 
-Open **Herald → Looks** to preview each look. Each thumbnail places the actual card over a sample TV scene. Press OK for the same scene at full size. OK or Back closes the preview, and it closes automatically after eight seconds. Hold OK to assign the look to a category. **More options → New look** copies a built-in so you can edit its appearance. Under **Categories**, choose a look, toggle Announce or tweak a style field. **Send test** posts a card using that category, including its speech policy. **More options → Reset to default** removes the tweaks and restores the default look and announce setting.
+Open **Looks** on the TV and press OK on a thumbnail to preview it. Hold OK to assign it to a category. To make your own, choose **More options → New look**. [Watch the highlight reel](../README.md#highlight-reel)
+
+## Clock and tint
+
+In **Display**, give the clock and chips the same position to group them. Set `style.backdrop_opacity` to dim the program during one alert, or `display.tint_opacity` for a persistent tint. [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip)
+
+## Choose an offline icon
+
+Use a Material Design Icons name such as `mdi:doorbell` for a card or chip. For larger artwork, use `"image":{"icon":"mdi:garage-open"}`. Icons from the bundled 7.4.47 set work offline. [Browse icons](https://pictogrammers.com/library/mdi/)
 
 ## How styles combine
 
-Herald applies each layer in order. Later layers override only the keys they supply.
-
-**Category base → category look → category style overrides → request look → request style → top-level icon.**
-
-For example, post `{"category":"alarm","message":"Check now","look":"classic","style":{"icon":"bell"},"icon":"emoji:🔔"}`. Alarm's alert look supplies center placement, large size and large text. Classic keeps those three and supplies its soft shadow, black background, white text, card layout, small corner, bar and no border, glow or label. The top-level bell emoji wins over the vector bell in the request style.
-
-The background opacity controls how much of the current app shows through the card background. The live picture uses the source brightness, follows the card corners, and sits inside the border. Video cards receive pointer input inside their window so Android can show the picture at full opacity. Touches outside a corner video card pass to the app underneath. Cards without video remain click-through. The shadow and glow extend outside the frame. Fullscreen cards have square corners and shade the caption area for readability.
+A category provides the starting style. Its Look and customizations apply first, followed by the Look and style on the individual card. Each layer overrides only the fields it supplies. A top-level `icon` wins over a style icon. For example, `look: glass` with `style: {placement: bottom_left}` puts a Glass card in the lower left. Background opacity affects the card surface. Camera footage keeps its source brightness.
 
 ## Named looks
 
-![The nine built-in Looks rendered over the same TV scene](images/default-looks.webp)
+Select a screenshot to see the full TV frame. The reel shows each card entering and leaving. [Watch the transitions](../README.md#highlight-reel)
 
-**Paper Note** is a cream reminder with dark text. **Night Shift** sits in the lower right with a dark teal surface. **On Air** is a full-width ticker flush with the bottom of the screen. Its title stays still while long messages scroll. Omit the title to give the message the whole row. Use `paper-note`, `night-shift`, or `on-air` in an automation.
+| Classic | Glass | Minimal |
+|---|---|---|
+| [![Classic on the TV](images/looks/classic.webp)](images/looks/classic.webp) | [![Glass on the TV](images/looks/glass.webp)](images/looks/glass.webp) | [![Minimal on the TV](images/looks/minimal.webp)](images/looks/minimal.webp) |
 
-Banner spans the screen. The gallery crops it so you can read the notification at the same scale as the other cards.
+| Banner | Alert | Pill |
+|---|---|---|
+| [![Banner on the TV](images/looks/banner.webp)](images/looks/banner.webp) | [![Alert on the TV](images/looks/alert.webp)](images/looks/alert.webp) | [![Pill on the TV](images/looks/pill.webp)](images/looks/pill.webp) |
 
-These JSON objects are the complete built-in override maps. The table below them describes the underlying category defaults. A custom look can set any subset of `placement`, `size`, `text_size`, `background`, `opacity`, `layout`, `corner`, `border`, `border_color`, `shadow`, `glow`, `accent_style`, `title_color`, `text_color`, `title_weight`, `label`, the motion fields and `edge_margin` listed below, `animation` and the seven `button_` fields in the table below. An empty map leaves the previous card layer intact. See the [Looks API](API.md#looks) to save or replace one.
+| Paper Note | Night Shift | On Air |
+|---|---|---|
+| [![Paper Note on the TV](images/looks/paper-note.webp)](images/looks/paper-note.webp) | [![Night Shift on the TV](images/looks/night-shift.webp)](images/looks/night-shift.webp) | [![On Air on the TV](images/looks/on-air.webp)](images/looks/on-air.webp) |
 
-```json
-{"classic":{"layout":"card","corner":"small","border":"none","border_color":"#FFFFFF","shadow":"soft","glow":"none","accent_style":"bar","background":"#000000","opacity":90,"title_color":"#FFFFFF","text_color":"#FFFFFF","title_weight":"bold","label":"none"},
- "glass":{"layout":"card","corner":"large","border":"thin","border_color":"#5A6272","shadow":"soft","glow":"none","accent_style":"badge","background":"#1C202A","opacity":60,"title_color":"#FFFFFF","text_color":"#FFFFFF","title_weight":"bold","label":"none"},
- "minimal":{"transition_in":"fade","transition_out":"fade","layout":"text","corner":"none","border":"none","border_color":"#FFFFFF","shadow":"none","glow":"none","accent_style":"dot","background":"#000000","opacity":0,"title_color":"#FFFFFF","text_color":"#FFFFFF","title_weight":"bold","label":"none"},
- "banner":{"transition_in":"slide_top","transition_out":"slide_top","layout":"strip","placement":"top","size":"full","corner":"none","border":"none","border_color":"#FFFFFF","shadow":"soft","glow":"none","accent_style":"underline","background":"#0C1018","opacity":80,"title_color":"#FFFFFF","text_color":"#FFFFFF","title_weight":"bold","label":"none"},
- "alert":{"layout":"card","placement":"center","size":"large","text_size":"large","corner":"medium","border":"thick","border_color":"#FF6B6B","shadow":"strong","glow":"border","accent_style":"badge","background":"#781218","opacity":85,"title_color":"#FFFFFF","text_color":"#FFE3E3","title_weight":"bold","label":"category"},
- "pill":{"layout":"pill","placement":"top","size":"medium","corner":"pill","border":"thin","border_color":"#3A404C","shadow":"soft","glow":"none","accent_style":"badge","background":"#181C24","opacity":80,"title_color":"#FFFFFF","text_color":"#FFFFFF","title_weight":"bold","label":"none"},
- "paper-note":{"layout":"card","corner":"small","border":"none","border_color":"#FFFFFF","shadow":"soft","glow":"none","accent_style":"dot","background":"#F4EAD5","opacity":100,"title_color":"#302B25","text_color":"#50473D","title_weight":"bold","label":"none","placement":"top_right","button_style":"outline","button_shape":"square","button_background":"#DFD3BB","button_text_color":"#423831","button_focus_background":"#C3AF8C","button_focus_text_color":"#28221C"},
- "night-shift":{"layout":"card","corner":"large","border":"thin","border_color":"#63817B","shadow":"soft","glow":"none","accent_style":"none","background":"#142D2B","opacity":95,"title_color":"#D7F4E7","text_color":"#BBD2CB","title_weight":"bold","label":"none","placement":"bottom_right","button_style":"raised","button_shape":"pill","button_background":"#253F3A","button_text_color":"#D1E6DB","button_focus_background":"#456658","button_focus_text_color":"#F1F8EA"},
- "on-air":{"layout":"strip","transition_in":"slide_bottom_fade","transition_out":"slide_bottom","text_animation":"ticker","edge_margin":0,"corner":"none","border":"none","border_color":"#FFFFFF","shadow":"strong","glow":"none","accent_style":"underline","background":"#222036","opacity":95,"title_color":"#FAECD5","text_color":"#DAD2E6","title_weight":"bold","label":"none","placement":"bottom","size":"full","button_style":"underline","button_shape":"square","button_background":"#39344D","button_text_color":"#DDD7E7","button_focus_background":"#635473","button_focus_text_color":"#FAF0EA"}}
-```
+To use a Look in an automation, set `look` to its lowercase ID, such as `paper-note`. You can override individual fields, including placement. [Looks API](API.md#looks)
 
 General, announcement, reminder and system start with glass. Doorbell and camera use classic, alarm uses alert and media uses pill. All eight start with Announce off. Unknown valid category IDs resolve to general. New custom categories use general's base with glass and Announce off. The limit is 32 categories including the built-ins.
 
@@ -55,7 +53,7 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | accent | #RRGGBB accent bar. On side and corner cards the bar faces the screen center. Other placements use the left edge. | Category accent |
 | background | #RRGGBB background color | #000000 |
 | opacity | Background opacity, 0–100 in steps of 5. At 0 the content remains visible. Android 12+ draws pass-through overlays at most about 80 % opaque, as seen on the onn 4K Pro and Android TV 16 emulator. | 90 |
-| icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `emoji:<text>` (1–8 Unicode code points, no whitespace, space characters or ISO controls), `image:<key>` (cached image key). A missing picture draws no icon. | Category icon |
+| icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `mdi:<name>` (offline Material Design Icon), `emoji:<text>` (1–8 Unicode code points, no whitespace, space characters or ISO controls), `image:<key>` (cached image key). A missing picture draws no icon. | Category icon |
 | duration | Integer seconds 3–3600, or 0 until cleared or capped | Category duration |
 | stacking | replace, queue, stack | Category stacking |
 | sound | none, chime, clip:<key>. Plays through the announcement queue when the card appears, subject to night rules. Speak-and-show suppresses this sound. | none |
@@ -67,6 +65,7 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | focus | auto, never | auto |
 | transition_in, transition_out | none, fade, slide_auto, slide_left, slide_right, slide_top, slide_bottom, grow, shrink. Append `_fade` to any slide, grow or shrink. | slide_auto in, fade out |
 | transition_expand, transition_minimize | morph, morph_fade, fade, none | morph |
+| transition_stream | slide, fade, none. Switches camera title and picture inside a multi-camera monitor. | slide |
 | attention_animation | none, pulse, double_pulse, glow, nudge | none |
 | text_animation | none, ticker (scrolls overflowing text only) | none |
 | ticker_speed | slow, normal, fast (1.2, 1.8 and 2.7 em per second at the displayed text size) | normal |
@@ -79,6 +78,9 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | shadow | none, soft, strong | none |
 | glow | none, accent, border | none |
 | accent_style | bar, badge, dot, underline, none | bar |
+| icon_color | `auto` uses the contextual tint, or choose #RRGGBB for a vector icon, MDI artwork or a cached header icon. Emoji keep their own colors. | auto |
+| chip_shape | auto, pill, rounded, rectangle or circle. Applies when a chip uses this look. | auto |
+| backdrop_color, backdrop_opacity | Color behind a visible card (#RRGGBB) and opacity (0–60 in steps of 5). | #000000, 0 |
 | title_color, text_color | #RRGGBB for title and body respectively | #FFFFFF |
 | title_weight | bold, normal | bold |
 | button_style | solid, outline, underline, raised | solid |
@@ -90,11 +92,11 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 
 ### Layout, decorations and placement
 
-Cards with media or buttons always use the card layout. For text-only content, `text` removes the box and adds a shadow to the text. A `strip` uses the full screen width, at the bottom for bottom placements and at the top otherwise. A `pill` uses one ellipsized line with a middle dot between title and message. Strip and pill show the icon and omit the sender line. With any layout, `accent_style:dot` replaces the icon with a dot. A badge places the icon on an accent circle, underline draws a bottom line, and none removes the accent decoration. Emoji keep their color and cached picture icons are circle-cropped.
+Cards with media or buttons always use the card layout. For text-only content, `text` removes the box and adds a shadow to the text. A `strip` uses the full screen width, at the bottom for bottom placements and at the top otherwise. A `pill` uses one ellipsized line with a middle dot between title and message. Strip and pill show the icon and omit the sender line. With any layout, `accent_style:dot` replaces the icon with a dot. A badge centers emoji on a transparent background and places other icons on an accent circle, underline draws a bottom line, and none removes the accent decoration. Emoji keep their color and cached picture icons are circle-cropped.
 
 Small, medium and large corners use 1.2%, 2% and 3% of screen height. A pill radius is half the card height. Thin, medium and thick strokes are 0.1%, 0.2% and 0.35% of screen height, at least one pixel. Soft and strong drop shadows follow the rounded edge and fade into the scene below it. Strong casts a wider, deeper shadow. The shadow stays outside the surface so translucent cards and chips keep their chosen opacity. Glow extends 0.6% in the accent or border color. Placement anchors the **content** with the configured screen edge margin (3% by default) before adding these effects. An axis filled by the content has zero margin. Decorations may clip at the screen edge. Stacking uses a 1.5% screen-height gap between content edges and centers a centered stack as a group.
 
-Chips resolve their chosen look over the base visual defaults. They use its background, opacity, border, shadow and glow. The shape is a pill except that corner `none` gives a small radius. Each chip has padding around its contents and a gap between its icon and label when both are present. Chip color tints text and vector icons and supplies accent glow. Each position has its own bar of five plus an overflow count in the display look. Visible high chips pulse three times over 1.5 seconds on appearance, promotion, or a text, color or icon change.
+Chips resolve their chosen look over the base visual defaults. They use its background, opacity, border, shadow and glow. With `chip_shape: auto`, the shape is a pill except that corner `none` gives a small radius. Select `rounded`, `rectangle`, `pill` or `circle` in a Look or in the chip’s own style. A circle becomes a pill when you add text. Each chip has padding around its contents and a gap between its icon and label when both are present. Chip color supplies the accent glow and default foreground. Set the chip’s `style.text_color` and `style.icon_color` separately to keep a label readable against its chosen fill. Each position has its own bar of five plus an overflow count in the display look. Visible high chips pulse three times over 1.5 seconds on appearance, promotion, or a text, color or icon change.
 
 ![Three Glass status chips with door, check and home icons](images/status-chips.webp)
 
@@ -102,19 +104,13 @@ Chips resolve their chosen look over the base visual defaults. They use its back
 
 Open **More options** in a custom Look or category to choose how cards arrive, leave, draw attention, expand and minimize. **Inherit** clears one override. Use **Preview motion** to try the effect. An ordinary card fades out in 180 ms. **Disappear instantly** removes it immediately. A directional slide names the edge it comes from on arrival or moves toward on exit. Attention plays once. System animation settings govern motion.
 
-On Air uses zero outer margin. A short message stays still. A longer message scrolls after a short reading pause. Omit the title for a message-only ticker. Set `text_animation: none` for static text, or increase `edge_margin` to lift the strip above the bottom edge. [Watch the ticker demo](images/on-air-motion.mp4).
+On Air uses zero outer margin. A short message stays still. A longer message scrolls after a short reading pause. Omit the title for a message-only ticker. Set `text_animation: none` for static text, or increase `edge_margin` to lift the strip above the bottom edge. [Watch the ticker demo](images/field-ticker.mp4).
 
 ### Live camera view
 
-In the corner, the title sits above the camera and the buttons sit just below it. Press OK on **Expand** and the camera fills the screen. The title fades away and **Minimize** stays selected in a small floating row near the bottom. Press OK again to return to the program, or **Back** to close the card. If several long actions share a small card, Left and Right bring the selected label into view.
+A single camera follows the source proportions. Select **Expand** to see the whole feed and **Minimize** to return to the corner. Status chips and the clock hide while the camera is expanded. **Dismiss** closes the card. [Watch it on a TV](images/field-camera.mp4)
 
-![The same playing camera in its corner and expanded with floating controls](images/camera-controls.webp)
-
-The demo uses an illustrated porch delivery playing through Herald on Android TV.
-
-[![A delivery at the front porch appears in a Herald camera card with Expand and Dismiss](images/camera-playback.webp)](images/porch-delivery.mp4)
-
-[Watch the demo](images/porch-delivery.mp4) · [Open the full-resolution screenshot](images/porch-card.png) · [Use this Home Assistant automation](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings)
+A multi-camera monitor keeps its frame steady as you switch feeds. Square and portrait feeds have side bars. Set `style.transition_stream` to `slide`, `fade` or `none`. Android’s disabled-animation setting takes precedence. [Monitor controls](HOME_ASSISTANT.md#camera-monitors) · [Compare the feeds](images/field-monitor.mp4)
 
 ### Admission and timers
 
@@ -142,6 +138,6 @@ On the TV, open **Looks** and edit a custom look, or open **Categories** and cho
 
 A single action can override any of the four palette colors through its own `style` object. Shape and spacing apply to the whole row. See the [Home Assistant example](HOME_ASSISTANT.md#actions).
 
-The most recently accepted eligible card with buttons and focus auto can take focus. With `display.focus_while_playing:false`, buttons draw at half opacity with “Pause to use buttons” during external sound and become available when it stops. Select with Left/Right then OK. Selection starts at the first button and stops at either end. A small **Back** keycap under the actions shows how to close the focused card. A focused card handles only the four D-pad directions, D-pad center, Enter, numeric Enter and Back. Other keys pass to Android, including media and volume keys supported by the active route.
+The most recently accepted eligible card with buttons and focus auto can take focus. With `display.focus_while_playing:false`, buttons draw at half opacity with “Pause to use buttons” during external sound and become available when it stops. Select with Left/Right then OK. Selection starts at the first button. At the edge of a row, press toward another card to move to its nearest usable button. Up and Down work between rows. An expanded card keeps focus until minimized or dismissed. A small **Back** keycap under the actions shows how to close the focused card. A focused card handles only the four D-pad directions, D-pad center, Enter, numeric Enter and Back. Other keys pass to Android, including media and volume keys supported by the active route.
 
 An event button emits card.button then ends the card as button. Dismiss ends it as dismissed. Expand switches to fullscreen and gives a timed card at least 60 seconds. The action becomes **Minimize**. Selecting it restores the original placement and button label while the video keeps playing. A card that starts fullscreen minimizes to the upper right. Sticky cards keep their original cap. **Back** dismisses the card at either size. See the [API](API.md) for event fields and signal timing.

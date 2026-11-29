@@ -169,6 +169,9 @@ public final class PureTest {
         statusFields();
         pass("status lists every documented field");
         settingsDefaults();
+        check(Mdi.known("mdi:garage-open") && Mdi.known("mdi:doorbell-video"), "bundled names");
+        check(!Mdi.known("mdi:unknown-herald-example") && !Mdi.known("mdi:../door"), "unknown icon");
+        check(Mdi.glyph("mdi:garage-open").codePointCount(0, Mdi.glyph("mdi:garage-open").length()) == 1, "MDI glyph");
         pass("settings defaults hold the eight built-in categories with the documented styles");
         settingsPrecedence();
         pass("settings precedence is request over category over built-in");
@@ -1717,10 +1720,10 @@ public final class PureTest {
 
         compatPost(compat, "/notify", Json.fields("id","door","message","Hi","image","mdi:bell",
                 "smallIcon","https://example.invalid/ignored"), 200, received);
-        check(f.cards.showing().get(0).spec.image == null, "ignored icons create no image");
-        compatPost(compat, "/notify", Json.fields("id","door","image","mdi:bell","largeIcon","AQI="), 200, received);
+        eq("mdi:bell", f.cards.showing().get(0).spec.image.get("icon"), "MDI main art");
+        compatPost(compat, "/notify", Json.fields("id","door","image","mdi:unknown-herald-example","largeIcon","AQI="), 200, received);
         check(Arrays.equals(new byte[]{1,2}, (byte[])f.cards.showing().get(0).spec.image.get("data")), "base64 fallback");
-        pass("compat ignores mdi icons and smallIcon");
+        pass("compat resolves MDI locally and skips unknown legacy artwork");
 
         compatPost(compat, fixed, Json.fields("id","bell","message","","icon","bell","iconColor","#AABBCC"), 200, received);
         eq(Json.fields("id","bell","text","","icon","bell","color","#AABBCC","priority","normal","expires_at",null,"look",null,"position",null),
@@ -2769,7 +2772,9 @@ public final class PureTest {
             eq(ids[i], row.get("id"), "category id");
             eq(Character.toUpperCase(ids[i].charAt(0)) + ids[i].substring(1), row.get("name"), "name");
             eq(true, row.get("builtin"), "built-in flag");
-            expected.get(i).put("edge_margin",3);
+            expected.get(i).put("sticky_cap","inherit");
+            expected.get(i).putAll(Json.fields("icon_color","auto","chip_shape","auto",
+                    "backdrop_color","#000000","backdrop_opacity",0,"edge_margin",3));
             expected.get(i).putAll(MotionPresets.DEFAULTS);
             expected.get(i).putAll(Json.fields("button_style", "solid", "button_shape", "rounded", "button_spacing", "normal",
                     "button_background", "#303A46", "button_text_color", "#DCE3EA",
@@ -2825,14 +2830,19 @@ public final class PureTest {
         Object[][] cases = {
                 {"device.port", 1023}, {"device.name", ""}, {"pairing.allowed", "true"},
                 {"display.max_visible", 7}, {"display.sticky_cap", 59}, {"display.night_start", "24:00"},
-                {"display.focus_while_playing", "yes"}, {"audio.volume_tv", 101}, {"mqtt.base_topic", "a/#"},
+                {"display.clock_stroke","wide"}, {"display.clock_shadow","light"}, {"display.status_edge_inset",-1}, {"display.status_edge_inset",97},
+                {"display.clock_size","huge"}, {"display.clock_font","missing"}, {"display.clock_enabled","yes"},
+                {"display.clock_weight","heavy"}, {"display.clock_placement","center"}, {"display.clock_format",24},
+                {"display.clock_color","#FF0"}, {"display.tint_color","blue"}, {"display.tint_opacity",7},
+                {"display.tint_opacity",65}, {"display.focus_while_playing", "yes"}, {"audio.volume_tv", 101}, {"mqtt.base_topic", "a/#"},
                 {"mqtt.base_topic", "/base"}, {"mqtt.port", 0}, {"compat.tvoverlay.port", 7979},
                 {"compat.tvoverlay.allowed", List.of("10.0.0.0/33")}, {"compat.tvoverlay.category", "nope"}
         };
         for (Object[] c : cases) badSettings(f, token, at((String) c[0], c[1]), (String) c[0]);
         badSettings(f, token, at("compat.tvoverlay.enabled", true), "compat.tvoverlay.allowed");
         Object[][] styles = {{"accent","red"}, {"background","#12345"}, {"opacity",37}, {"opacity",105},
-                {"text_size","huge"}, {"video_sound","loud"}, {"duration",3601}, {"surprise",false}};
+                {"text_size","huge"}, {"backdrop_opacity",7}, {"backdrop_color","red"}, {"icon_color","#FFF"}, {"chip_shape","square"},
+                {"video_sound","loud"}, {"duration",3601}, {"surprise",false}};
         for (Object[] c : styles) {
             Map<String, Object> row = Json.fields("id", "general", "style", Json.fields(c[0], c[1]));
             badSettings(f, token, Json.fields("categories", List.of(row)), "categories.0.style." + c[0]);
@@ -2846,6 +2856,9 @@ public final class PureTest {
     }
 
     static void settingsStyle() {
+        eq("[540, 540]", java.util.Arrays.toString(CardFrame.cameraSize(614,1080,1)), "square camera");
+        eq("[614, 345]", java.util.Arrays.toString(CardFrame.cameraSize(614,1080,16f/9)), "wide camera");
+        eq("[304, 540]", java.util.Arrays.toString(CardFrame.cameraSize(614,1080,9f/16)), "portrait camera");
         Settings s = new Fake().settings;
         for (int percent = 0; percent <= 100; percent += 5) {
             Map<String, Object> patch = Json.fields("background", "#aBc123", "opacity", percent, "text_size", "xlarge",
@@ -3168,6 +3181,16 @@ public final class PureTest {
         eq(15L,f.cards.rows().get(0).get("remaining_s"),"wall time while waiting");
         f.now+=15000;
         state(f,"a","ended","capped");
+        f.post("override","style",Json.fields("duration",0,"sticky_cap",120,"stacking","stack"));
+        f.post("unlimited","style",Json.fields("duration",0,"sticky_cap",0,"stacking","stack"));
+        f.now += 120001;
+        state(f,"override","ended","capped");
+        state(f,"unlimited","showing",null);
+        eq(null,f.cards.rows().get(0).get("remaining_s"),"uncapped card has no expiry");
+        f.settings.put(at("display.sticky_cap",0));
+        f.post("inherit","style",Json.fields("duration",0,"stacking","stack"));
+        f.now += 2L*86400000;
+        state(f,"inherit","showing",null);
     }
 
     static void cardClear() throws Exception {
@@ -3240,6 +3263,11 @@ public final class PureTest {
         eq(false,ok(f.route("DELETE","chips/n11",Json.fields())).get("found"),"delete expired");
         f.restart();
         eq("x",f.chips.rows().get(0).get("id"),"survives restart");
+        Map<String,Object> style = Json.fields("chip_shape","circle","icon_color","#124678","border","thin");
+        ok(f.route("PUT","chips/x",Json.fields("icon","mdi:doorbell","style",style)));
+        error(f.route("PUT","chips/x",Json.fields("text","discard","style",Json.fields("duration",5))),400,"bad chip");
+        f.restart();
+        eq(style, f.chips.rows().get(0).get("style"), "chip appearance restored after a rejected edit and restart");
     }
 
     static void chipBulk() throws Exception {
@@ -3345,7 +3373,62 @@ public final class PureTest {
         eq("event",buttonCard(new Fake(),"a",null).buttons.get(0).get("action"),"default");
     }
 
+    static void testMonitor() throws RuntimeException {
+        Fake f = new Fake();
+        buttonCard(f,"other","event");
+        String url = "rtsp://fixture.invalid/secret";
+        MonitorSpec playlist = new MonitorSpec(Json.fields("streams", List.of(url, Json.fields("url",url,"name","Second"))), f.settings);
+        eq("on_demand",playlist.preload,"existing monitors open only selected source");
+        check(!playlist.wantsWarm(0,1,1),"on demand does not warm");
+        for (String preload : List.of("next","all")) {
+            MonitorSpec m = new MonitorSpec(Json.fields("streams",List.of(url,url,url),"preload",preload),f.settings);
+            check(!m.wantsWarm(0,1,0),"current source is never a standby");
+            check(m.wantsWarm(0,-1,2),"previous wraps to end");
+            eq(preload.equals("all"),m.wantsWarm(0,1,2),"all includes non-neighbor");
+        }
+        failure(()->new MonitorSpec(Json.fields("streams",url,"preload",true),f.settings),400,"bad monitor");
+        eq("slide",playlist.streams.get(0).style.fields.get("transition_stream"),"default camera motion");
+        f.cards.postMonitor(playlist);
+        CardSpec first = f.cards.focusOwner();
+        check(first.sticky(), "monitor stays");
+        failure(() -> new MonitorSpec(Json.fields("streams",List.of(url,"file:///bad")),f.settings),400,"bad video");
+        eq(first, f.cards.focusOwner(),"invalid update preserved current monitor");
+        check(f.cards.monitorDirection(first,KeyPolicy.RIGHT),"next camera");
+        CardSpec second = f.cards.focusOwner();
+        eq("Second",second.title,"second shown");
+        check(!f.cards.owns(first),"previous callbacks stale");
+        f.cards.monitorDirection(second,KeyPolicy.RIGHT);
+        check(f.cards.focusOwner() != first,"loop creates a fresh playback generation");
+        CardSpec current = f.cards.focusOwner();
+        f.cards.press(current,0);
+        f.cards.back(current,500);
+        check(!f.cards.showing().stream().filter(e->e.spec==current).findFirst().get().expanded,"Back minimizes");
+        f.cards.back(current,900);
+        eq(null,f.cards.focusOwner(),"Back releases remote to program");
+        eq(current,f.cards.parkedMonitor(),"shortcut targets exactly the parked stream");
+        f.cards.focusMonitor(null);
+        eq(null,f.cards.parkedMonitor(),"focused monitor does not intercept the shortcut");
+        eq(current,f.cards.focusOwner(),"Focus leaves stream intact");
+        f.cards.postMonitor(new MonitorSpec(Json.fields("id","other-camera","streams",url),f.settings));
+        f.cards.focusMonitor("monitor");
+        f.cards.back(current,1400);
+        f.cards.focusMonitor(null);
+        eq(current,f.cards.focusOwner(),"ID-free focus restores the named monitor just parked");
+        f.cards.delete("other-camera");
+        check(!f.cards.detail("monitor").toString().contains("secret"),"safe details");
+        f.cards.postMonitor(new MonitorSpec(Json.fields("streams",url),f.settings));
+        CardSpec single = f.cards.focusOwner();
+        f.cards.monitorDirection(single,KeyPolicy.LEFT);
+        eq(single,f.cards.focusOwner(),"single feed does not restart");
+        f.cards.press(single,1);
+        failure(()->f.cards.focusMonitor("monitor"),404,"unknown monitor");
+    }
+
     static void buttonFocus() {
+        testMonitor();
+        check(KeyPolicy.focusDistance(100,0,true,22) < KeyPolicy.focusDistance(12,20,false,22),"aligned right target first");
+        check(Double.isInfinite(KeyPolicy.focusDistance(100,0,true,21)), "no target behind arrow");
+        check(KeyPolicy.focusDistance(0,-20,true,19) < KeyPolicy.focusDistance(0,-80,true,19),"nearest upward target");
         Fake f = new Fake();
         f.settings.put(Json.fields("display",Json.fields("max_visible",4)));
         CardSpec a = buttonCard(f,"a",null);
@@ -3355,6 +3438,10 @@ public final class PureTest {
         eq(b,f.cards.focusOwner(),"newest eligible");
         f.cards.press(a,0);
         state(f,"a","showing",null);
+        check(f.cards.transferFocus(b,a),"navigate to older card");
+        eq(a,f.cards.focusOwner(),"preferred card retains focus");
+        check(!f.cards.transferFocus(b,a),"stale owner cannot move focus");
+        check(f.cards.transferFocus(a,b),"navigate back");
         f.cards.delete("b");
         eq(a,f.cards.focusOwner(),"older regains focus");
         f.cards.delete("a");
@@ -3596,7 +3683,8 @@ public final class PureTest {
         error(rawImage(f,"another",png),500,"store failed");
         for (Map<String,Object> image : List.of(Json.fields("key",".bad"),Json.fields("url","file:///fixture"),
                 Json.fields("data","!"),Json.fields("data",Base64.getEncoder().encodeToString(new byte[1048577])),
-                Json.fields("key","valid","url","http://fixture.invalid")))
+                Json.fields("key","valid","url","http://fixture.invalid"), Json.fields("icon","mdi:not-a-herald-icon"),
+                Json.fields("icon","mdi:garage-open","key","valid")))
             error(f.route("POST","cards",Json.fields("image",image)),400,"bad image");
         for (Map<String,Object> image : List.of(Json.fields("key","missing"),Json.fields("data","AQ=="))) {
             long cursor=f.events.latest();

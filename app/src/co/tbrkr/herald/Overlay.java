@@ -44,6 +44,8 @@ final class Overlay implements CardBoard.Display {
     private final ChipBoard chips;
     final CardBoard cards;
     private final WindowManager wm;
+    private final AmbientDisplay ambient;
+    private float passiveAlpha = 1f;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64));
     private final File spool;
@@ -54,6 +56,7 @@ final class Overlay implements CardBoard.Display {
     private final Map<String, ChipBar> bars = new HashMap<>();
     private final ChipPulse pulses = new ChipPulse();
     private int chipRevision = -1;
+    private java.util.Locale chipLocale;
     private final Point chipSize = new Point();
     private Map<String, ChipLayout.Group> groups = new HashMap<>();
     private List<Map<String, Object>> previousChips;
@@ -83,6 +86,9 @@ final class Overlay implements CardBoard.Display {
         final long position;
         CardView view;
         VideoCard video;
+        MonitorPreload preload;
+        int streamIndex, queuedKey;
+        boolean browsing;
         WindowManager.LayoutParams layout, nextLayout;
         boolean loading, pictured, owner;
         CardMotion.Frame nextFrame, target, presented;
@@ -133,6 +139,8 @@ final class Overlay implements CardBoard.Display {
             int y = Math.max(0,Math.min(screenH-1,top-edge[1]));
             WindowManager.LayoutParams next = new WindowManager.LayoutParams();
             next.copyFrom(nextLayout);
+            if ((next.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
+                next.alpha = Math.min(next.alpha, passiveAlpha);
             if (resizeSurface) { x = 0; y = 0; }
             next.x = x; next.y = y;
             next.width = Math.max(1,Math.min(screenW,left+width+edge[2])-x);
@@ -194,6 +202,7 @@ final class Overlay implements CardBoard.Display {
                         }, () -> {
                             resizeSurface = false;
                             drawFrame(next);
+                            if (next.full == 0) changed();
                         });
             } else drawFrame(next);
         }
@@ -237,8 +246,16 @@ final class Overlay implements CardBoard.Display {
                     armed = view.spec;
                     armedKey = key;
                 }
-                if (key == KeyEvent.KEYCODE_DPAD_LEFT) view.move(-1);
-                if (key == KeyEvent.KEYCODE_DPAD_RIGHT) view.move(1);
+                boolean horizontal = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT;
+                if (horizontal || key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (horizontal && browsing && view.isSwitching()) {
+                        queuedKey = key;
+                        return true;
+                    }
+                    if (cards.monitorDirection(view.spec, key)) return true;
+                    if (!horizontal || !view.move(key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1))
+                        navigate(this, key, horizontal);
+                }
             } else if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 if (key == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT < 33) {
                     cards.back(view.spec, SystemClock.uptimeMillis());
@@ -252,7 +269,19 @@ final class Overlay implements CardBoard.Display {
             return true;
         }
 
+        void advanceQueued() {
+            int next = queuedKey;
+            queuedKey = 0;
+            if (next != 0 && owner && browsing && cards.focusOwner() == view.spec)
+                cards.monitorDirection(view.spec,next);
+        }
+
         void release() {
+            if (preload != null) {
+                preload.close();
+                preload = null;
+            }
+            queuedKey = 0;
             owner = false;
             armed = null;
             syncBack();
@@ -263,12 +292,37 @@ final class Overlay implements CardBoard.Display {
         }
     }
 
+    private void navigate(Window origin, int key, boolean horizontal) {
+        if (origin.view.coversStatus() || "fullscreen".equals(origin.view.placement)) return;
+        android.graphics.Rect from = origin.view.buttonBounds(origin.view.selected());
+        if (from == null) return;
+        Window best = null;
+        int index = -1;
+        double distance = Double.POSITIVE_INFINITY;
+        for (Window other : windows.values()) {
+            if (other == origin || other.view == null || !other.isShown()
+                    || !"auto".equals(other.view.spec.style.fields.get("focus"))) continue;
+            for (int i=0; i<other.view.spec.buttons.size(); i++) {
+                android.graphics.Rect to = other.view.buttonBounds(i);
+                if (to == null) continue;
+                boolean aligned = horizontal ? from.top < to.bottom && to.top < from.bottom
+                        : from.left < to.right && to.left < from.right;
+                double score = KeyPolicy.focusDistance(to.centerX()-from.centerX(),
+                        to.centerY()-from.centerY(), aligned, key);
+                if (score < distance) { distance = score; best = other; index = i; }
+            }
+        }
+        if (best != null && cards.transferFocus(origin.view.spec, best.view.spec))
+            best.view.selectButton(index);
+    }
+
     Overlay(HeraldService service, Settings settings, EventLog events, ChipBoard chips, ImageStore images) {
         this.service = service;
         this.settings = settings;
         this.chips = chips;
         this.images = images;
         wm = (WindowManager) service.getSystemService(Context.WINDOW_SERVICE);
+        ambient = new AmbientDisplay(service, wm);
         cards = new CardBoard(settings, events, service, this, System::currentTimeMillis);
         spool = new File(service.getCacheDir(), "card-stills");
         spool.mkdirs();
@@ -426,6 +480,7 @@ final class Overlay implements CardBoard.Display {
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(width, height,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT);
+        p.alpha = passiveAlpha;
         p.gravity = gravity(placement);
         if (placement.endsWith("left") || placement.endsWith("right")) p.x = Math.round(.03f * size.x);
         if (placement.startsWith("top") || placement.startsWith("bottom")) p.y = Math.round(.03f * size.y);
@@ -436,7 +491,33 @@ final class Overlay implements CardBoard.Display {
         if (closed) return;
         synchronized (cards) {
             if (!service.screenOn() || !service.overlayAllowed()) clearRetiring();
-            List<CardBoard.Entry> visible = service.screenOn() ? cards.showing() : new ArrayList<>();
+            boolean enabled = service.screenOn() && service.overlayAllowed();
+            List<CardBoard.Entry> visible = enabled ? cards.showing() : new ArrayList<>();
+            Map<String,Object> display = settings.display();
+            List<Map<String,Object>> chipRows;
+            try { chipRows = chips.rows(); }
+            catch (Api.Failure unavailable) { chipRows = java.util.Collections.emptyList(); }
+            boolean clock = (boolean)display.get("clock_enabled");
+            ambient.prepare(display, visible, enabled, !chipRows.isEmpty() || clock || !retiring.isEmpty()
+                    || !windows.isEmpty(), service.pairingVisible());
+            java.util.Set<String> positions = new java.util.HashSet<>(bars.keySet());
+            for (Map<String,Object> chip : chipRows) positions.add((String)(chip.get("position") == null
+                    ? display.get("chip_placement") : chip.get("position")));
+            if (clock) positions.add((String)display.get("clock_placement"));
+            // A replaced window can still be fading out beside the new window with the same ID.
+            int passiveLayers = retiring.size() + positions.size();
+            for (CardBoard.Entry entry : visible) if (entry.spec.video == null) passiveLayers++;
+            for (Map.Entry<String,Window> old : windows.entrySet()) {
+                boolean reused = false;
+                for (CardBoard.Entry entry : visible) {
+                    if (old.getKey().equals(entry.spec.id) && old.getValue().position == entry.position) {
+                        reused = true;
+                        break;
+                    }
+                }
+                if (!reused) passiveLayers++;
+            }
+            passiveAlpha = ambient.passiveAlpha(passiveLayers);
             windows.entrySet().removeIf(pair -> {
                 for (CardBoard.Entry e : visible) if (pair.getKey().equals(e.spec.id) && pair.getValue().position == e.position) return false;
                 retire(pair.getValue());
@@ -457,8 +538,25 @@ final class Overlay implements CardBoard.Display {
             for (CardBoard.Entry e : visible) {
                 Window w = windows.computeIfAbsent(e.spec.id, id -> new Window(service, e.position));
                 if (w.view == null || w.view.spec != e.spec) {
-                    if (w.view != null) w.cancelMotion();
-                    w.release();
+                    boolean switching = w.preload != null && w.preload.monitor == e.monitor;
+                    CardView previous = switching ? w.view : null;
+                    if (!switching) {
+                        if (w.view != null) w.cancelMotion();
+                        w.release();
+                        if (e.monitor != null) w.preload = new MonitorPreload(service,e.monitor);
+                    } else {
+                        if (ValueAnimator.areAnimatorsEnabled() && !"none".equals(e.appearance.fields.get("transition_stream")))
+                            previous.freezeVideo();
+                        w.preload.select(e.streamIndex,e.streamDirection);
+                        if (w.video != null) {
+                            if (e.monitor.wantsWarm(e.streamIndex,e.streamDirection,w.streamIndex))
+                                w.preload.keep(w.streamIndex,w.video.park());
+                            else w.video.close();
+                            w.video = null;
+                        }
+                    }
+                    if (!switching && w.preload != null) w.preload.select(e.streamIndex,e.streamDirection);
+                    w.streamIndex = e.streamIndex;
                     w.removeAllViews();
                     String categoryName = e.spec.category;
                     if ("category".equals(e.appearance.fields.get("label"))) {
@@ -467,14 +565,17 @@ final class Overlay implements CardBoard.Display {
                         }
                     }
                     w.view = new CardView(service, e, size.x, size.y, categoryName, images, () -> cards.media(e.spec, "shown"));
+                    w.view.onGeometryChanged = this::changed;
                     w.addView(w.view.decoration);
                     w.addView(w.view);
+                    if (previous != null) w.view.switchFrom(previous,e.streamDirection,w::advanceQueued);
                     w.loading = w.pictured = false;
                 }
                 w.appearance = e.appearance.fields;
                 w.view.setExpanded(e.expanded, size.x);
                 w.owner = e.spec == focus;
-                w.view.buttonFocus(w.owner, paused);
+                w.browsing = e.monitor != null && !e.controls;
+                w.view.buttonFocus(w.owner, paused, w.browsing);
                 w.syncBack();
                 boolean full = "fullscreen".equals(w.view.placement);
                 boolean wrap = !full && "pill".equals(w.view.layout)
@@ -492,8 +593,10 @@ final class Overlay implements CardBoard.Display {
                     w.present(w.nextFrame,fresh);
                     if (fresh) cards.attached(e.spec, System.currentTimeMillis());
                     if (e.spec.video != null && w.video == null) {
-                        w.video = new VideoCard(w.view, cards, service);
-                        w.video.start();
+                        MonitorPreload pool = w.preload;
+                        w.video = new VideoCard(w.view, cards, service,
+                                () -> { if (pool != null) pool.ready(); }, this::shedStandbys);
+                        w.video.start(pool == null ? null : pool.take(e.streamIndex));
                     }
                     restore(w);
                 } catch (RuntimeException denied) {
@@ -504,8 +607,16 @@ final class Overlay implements CardBoard.Display {
                     cards.failed(e.spec);
                 }
             }
-            renderChips(size);
+            renderChips(size, chipRows);
+            MonitorShortcut.refresh();
         }
+    }
+
+    private boolean shedStandbys() {
+        boolean released = false;
+        for (Window window : windows.values())
+            if (window.preload != null) released |= window.preload.shed();
+        return released;
     }
 
     private void position(List<Window> stack, Point size, int gap) {
@@ -533,12 +644,16 @@ final class Overlay implements CardBoard.Display {
             w.nextFrame = new CardMotion.Frame(origins[i][0],origins[i][1],width,height,1,
                     "fullscreen".equals(w.view.placement) ? 1 : 0);
             WindowManager.LayoutParams p = params(r[2] - r[0], r[3] - r[1], "top_left", size);
+            // Herald animates the content. A second WindowManager move on compact handoff
+            // briefly draws the finished video at the old fullscreen window origin.
+            if (Build.VERSION.SDK_INT >= 34) p.setCanPlayMoveAnimation(false);
             p.x = r[0];
             p.y = r[1];
             if (w.view.spec.video != null) {
                 // Android caps click-through overlay opacity. Target this window for pointer
                 // events inside its bounds and let the app underneath receive outside touches.
                 p.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+                p.alpha = 1f;
                 p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
             }
             if (w.owner) p.flags &= ~WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
@@ -579,6 +694,7 @@ final class Overlay implements CardBoard.Display {
         w.play(180,new android.view.animation.AccelerateInterpolator(),t -> w.drawFrame(from.toward(to,t)), () -> {
             retiring.remove(w.slot,w);
             remove(w);
+            if (w.view.coversStatus()) changed();
         });
     }
 
@@ -587,18 +703,26 @@ final class Overlay implements CardBoard.Display {
         retiring.clear();
     }
 
-    private void renderChips(Point size) {
+    private boolean coversStatus(Iterable<Window> candidates) {
+        for (Window w : candidates) if (w.view != null && w.view.coversStatus()) return true;
+        return false;
+    }
+
+    private void renderChips(Point size, List<Map<String,Object>> rows) {
         try {
-            List<Map<String, Object>> rows = chips.rows();
-            if (!service.screenOn() || !service.overlayAllowed() || rows.isEmpty()) {
+            Map<String,Object> config = settings.display();
+            String clockPosition = (boolean)config.get("clock_enabled") ? (String)config.get("clock_placement") : null;
+            if (!service.screenOn() || !service.overlayAllowed() || (rows.isEmpty() && clockPosition == null)) {
                 clearBars();
                 return;
             }
             int revision = settings.revision();
-            Map<String, Object> config = settings.display();
-            boolean rebuild = !rows.equals(previousChips) || revision != chipRevision || !size.equals(chipSize);
+            java.util.Locale locale = service.getResources().getConfiguration().getLocales().get(0);
+            boolean rebuild = !rows.equals(previousChips) || revision != chipRevision
+                    || !size.equals(chipSize) || !locale.equals(chipLocale);
             if (rebuild) {
                 groups = ChipLayout.groups(rows, (String) config.get("chip_placement"));
+                if (clockPosition != null) groups.computeIfAbsent(clockPosition, k -> new ChipLayout.Group());
                 pulses.update(groups, SystemClock.uptimeMillis());
                 bars.entrySet().removeIf(entry -> {
                     if (groups.containsKey(entry.getKey())) return false;
@@ -607,22 +731,35 @@ final class Overlay implements CardBoard.Display {
                 });
                 previousChips = rows;
                 chipRevision = revision;
+                chipLocale = locale;
                 chipSize.set(size.x, size.y);
             }
+            boolean fullscreenCamera = coversStatus(windows.values()) || coversStatus(retiring.values());
             for (Map.Entry<String, ChipLayout.Group> entry : groups.entrySet()) {
                 String position = entry.getKey();
                 ChipBar bar = bars.computeIfAbsent(position, key -> new ChipBar(service));
-                if (rebuild) bar.render(entry.getValue(), settings, images, pulses, size.y, size.x);
+                bar.setVisibility(fullscreenCamera ? View.INVISIBLE : View.VISIBLE);
+                if (rebuild) bar.render(entry.getValue(), settings, images, pulses, size.y, size.x, position.equals(clockPosition) ? config : null, position);
                 WindowManager.LayoutParams p = params(-2, -2, position, size);
+                p.x = p.y = 0;
                 if (Boolean.TRUE.equals(config.get("pixel_shift"))) {
                     long phase = SystemClock.elapsedRealtime() / 120000;
-                    p.x += (int)(phase % 3 - 1) * 4;
-                    p.y += (int)(phase / 3 % 3 - 1) * 4;
+                    p.x = (int)(phase % 3) * 2;
+                    p.y = (int)(phase / 3 % 3) * 2;
                 }
                 if (bar.getParent() == null) wm.addView(bar, p);
                 else {
                     WindowManager.LayoutParams old = (WindowManager.LayoutParams) bar.getLayoutParams();
                     if (old.copyFrom(p) != 0) wm.updateViewLayout(bar, old);
+                }
+                if (position.equals(clockPosition)) {
+                    List<android.graphics.Rect> bounds = new ArrayList<>();
+                    for (Window w : windows.values()) {
+                        CardMotion.Frame f = w.presented;
+                        if (f != null) bounds.add(new android.graphics.Rect((int)f.x,(int)f.y,
+                                (int)Math.ceil(f.x+f.width),(int)Math.ceil(f.y+f.height)));
+                    }
+                    bar.avoidCards(bounds);
                 }
                 bar.setAlpha(CardBoard.night(config, System.currentTimeMillis()) ? .6f : 1f);
             }
@@ -648,6 +785,7 @@ final class Overlay implements CardBoard.Display {
         main.removeCallbacks(tick);
         main.removeCallbacks(redraw);
         workers.shutdownNow();
+        ambient.close();
         clearRetiring();
         for (Window w : windows.values()) {
             w.cancelMotion();

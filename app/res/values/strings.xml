@@ -1,1 +1,5 @@
-<resources><string name="app_name">Herald</string></resources>
+<resources>
+    <string name="app_name">Herald</string>
+    <string name="monitor_shortcut_name">Herald monitor shortcut</string>
+    <string name="monitor_shortcut_description">Use your chosen remote button to focus a parked camera monitor. Key presses are processed on this TV. Herald does not read screen content, record keys or send them anywhere.</string>
+</resources>

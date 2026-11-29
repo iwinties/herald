@@ -7,6 +7,11 @@ final class ChipSpec {
     static final String POSITIONS = "top_left top top_right bottom_left bottom bottom_right";
     final String id, text, icon, color, priority, look, position;
     final long expiresAt;
+    final Map<String,Object> style;
+    private static final Style BASE_STYLE = Style.defaults("none", "#FFFFFF", 10, "queue", "medium", "normal");
+    private static final java.util.Set<String> STYLE_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
+            "icon_color", "text_color", "background", "opacity", "border", "border_color", "chip_shape"));
+
 
     private ChipSpec(String id, Map<String, Object> doc, long seconds, boolean stored, Predicate<String> knownLook) {
         this.id = id;
@@ -17,6 +22,9 @@ final class ChipSpec {
         text = (String) t;
         color = (String) c;
         try {
+            Map<String,Object> overrides = CardSpec.object(doc.getOrDefault("style", Json.fields()), "chip");
+            if (!STYLE_KEYS.containsAll(overrides.keySet())) throw CardSpec.bad("chip");
+            style = java.util.Collections.unmodifiableMap(BASE_STYLE.sparse(overrides, "chip"));
             icon = Style.icon(doc.getOrDefault("icon", "none"), "");
             position = doc.get("position") == null ? null : Settings.choice(doc.get("position"), "", POSITIONS);
             Object requested = doc.get("look");
@@ -41,7 +49,9 @@ final class ChipSpec {
     }
 
     Map<String, Object> row() {
-        return Json.fields("id", id, "text", text, "icon", icon, "color", color, "priority", priority,
+        Map<String,Object> row = Json.fields("id", id, "text", text, "icon", icon, "color", color, "priority", priority,
                 "look", look, "position", position, "expires_at", expiresAt == 0 ? null : expiresAt);
+        if (!style.isEmpty()) row.put("style", style);
+        return row;
     }
 }

@@ -9,4 +9,6 @@ tests/ha/run.sh      # Offline Home Assistant tests
 
 The TV app is written to `out/herald.apk`. For installation on a TV you use every day, download the [official APK](https://github.com/iwinties/herald/releases/latest). [Install with ADB](docs/SETUP.md#install-with-adb)
 
+The offline icon catalog is pinned to `@mdi/font` 7.4.47. To regenerate it, run `npm pack @mdi/font@7.4.47` outside the checkout and pass the resulting archive to `python3 tools/import_mdi.py /path/to/mdi-font-7.4.47.tgz`. The importer verifies the archive checksum. The build checks the font and license in both Android package formats.
+
 Bug reports and feature requests are welcome through the [issue templates](https://github.com/iwinties/herald/issues/new/choose).

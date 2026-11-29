@@ -30,7 +30,8 @@ final class PairingWindow {
     private final WindowManager windows;
     private final HandlerThread thread = new HandlerThread("herald-pairing-window");
     private final Handler handler;
-    private Panel view;
+    private volatile Panel view;
+    boolean visible() { return view != null; }
     private static final int BLUE = 0xff3ba3e0;
     private final Runnable clear = this::remove;
 
