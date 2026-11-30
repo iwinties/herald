@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+# Local release fixtures. Git uses a temporary bare repository; gh and apksigner are doubles.
+set -euo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=file
+export FIXTURE_GH="$tmp/releases" DOCKER="$tmp/bin/docker"
+mkdir -p "$tmp/bin" "$FIXTURE_GH" "$tmp/src/app" "$tmp/src/tools"
+export PATH="$tmp/bin:$PATH"
+cd "$tmp/src"
+cp "$root/tools/release.sh" tools/
+cat > "$DOCKER" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+while [[ $1 != -v ]]; do shift; done
+file=${2%:/candidate.apk:ro}
+read -r signer < "$file"
+echo "Signer #1 certificate SHA-256 digest: $signer"
+STUB
+cat > tools/build.sh <<'STUB'
+#!/usr/bin/env bash
+set -eu
+signer=3e59763a834ee2ede1b97c8b641ddc10c35cee1fe6bcfcedd0234aa4f126e5ed
+printf '%s\nstandard\n' "$signer" > out/herald.apk
+printf '%s\nshortcut\n' "${FIXTURE_SHORTCUT_SIGNER:-$signer}" > out/herald-remote-shortcut.apk
+echo 'bundle' > out/herald.aab
+STUB
+cat > "$tmp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $1 == release ]]
+action=$2
+dir=$FIXTURE_GH/$3
+shift 3
+case "$action" in
+    view)
+        [[ -f $dir/state ]]
+        shopt -s nullglob
+        files=("$dir"/assets/*)
+        jq -n --arg state "$(cat "$dir/state")" --args \
+            '{isDraft: ($state == "draft"), assets: [$ARGS.positional[]|{name:.}]}' \
+            "${files[@]##*/}"
+        ;;
+    create)
+        [[ " $* " == *" --draft "* && " $* " == *" --verify-tag "* ]]
+        mkdir "$dir"
+        mkdir "$dir/assets"
+        echo draft > "$dir/state"
+        ;;
+    upload)
+        name=$(basename "$1")
+        [[ $(cat "$dir/state") == draft && ! -e $dir/assets/$name ]]
+        [[ $name != "${INTERRUPT_UPLOAD:-}" ]]
+        cp "$1" "$dir/assets/$name"
+        ;;
+    download)
+        [[ $1 == --pattern && $3 == --dir ]]
+        cp "$dir/assets/$2" "$4/$2"
+        ;;
+    edit)
+        [[ $1 == --draft=false ]]
+        echo public > "$dir/state"
+        ;;
+    *) exit 2 ;;
+esac
+STUB
+chmod +x tools/build.sh "$tmp/bin/"*
+git init -q -b main
+git config user.name tester
+git config user.email tester@example.invalid
+git init --bare -q "$tmp/origin.git"
+git remote add origin "$tmp/origin.git"
+printf 'out/\n' > .gitignore
+set_version() {
+    version=$1
+    tag=v$version
+    apk=herald-$version.apk
+    shortcut=herald-$version-remote-shortcut.apk
+    manifest=out/herald-$version.release.json
+    echo "<manifest android:versionName=\"$version\" />" > app/AndroidManifest.xml
+    git add . && git commit -qm "Fixture $version"
+}
+reject() {
+    if "$@" > "$tmp/refusal" 2>&1; then
+        echo "Expected failure: $*" >&2
+        exit 1
+    fi
+}
+run=tools/release.sh
+# Exercise private export when running in the development repository.
+if [[ -x $root/tools/export-public.sh ]]; then
+    cp "$root/tools/export-public.sh" tools/
+    mkdir -p custom_components/herald tests
+    echo '{"version":"0.5.9"}' > custom_components/herald/manifest.json
+    touch tests/fixture
+    printf 'tools/export-public.sh\ntools/public-denylist.txt\n.public-exclude\n' > .public-exclude
+    echo '^SENSITIVE_FIXTURE_TEXT$' > tools/public-denylist.txt
+fi
+set_version 0.5.9
+reject env FIXTURE_SHORTCUT_SIGNER=wrong "$run" build
+[[ ! -e $manifest ]]
+"$run" build
+"$run" check-candidate
+cp "$manifest" "$tmp/record"
+cp "out/$shortcut" "$tmp/original"
+cp "out/$apk" "out/$shortcut"
+reject "$run" check-candidate
+cp "$tmp/original" "out/$shortcut"
+mv "out/$shortcut.sha256" "$tmp/sidecar"
+reject "$run" publish
+[[ ! -e $FIXTURE_GH/$tag ]]
+mv "$tmp/sidecar" "out/$shortcut.sha256"
+jq '.remote_shortcut_apk_sha256 = ("a"*64)' "$tmp/record" > "$manifest"
+reject "$run" check-candidate
+jq 'del(.remote_shortcut_apk_sha256)' "$tmp/record" > "$manifest"
+reject "$run" verify
+cp "$tmp/record" "$manifest"
+
+if [[ -x tools/export-public.sh ]]; then
+    mkdir -p "$tmp/iwinties"
+    git init -q --bare -b main "$tmp/iwinties/herald.git"
+    git push -q "$tmp/iwinties/herald.git" HEAD:main
+    git clone -q "$tmp/iwinties/herald.git" "$tmp/public"
+    tools/export-public.sh "$tmp/public" --release
+    for file in "$apk" "$shortcut" "$apk.sha256" "$shortcut.sha256"; do
+        cmp "out/$file" "$tmp/public/out/$file"
+    done
+    public_commit=$(git -C "$tmp/public" rev-parse HEAD)
+    jq -e --arg commit "$public_commit" --slurpfile private "$manifest" \
+        '.commit == $commit and del(.commit) == ($private[0]|del(.commit))' \
+        "$tmp/public/$manifest" >/dev/null
+    rm "out/$apk.sha256"
+    reject tools/export-public.sh "$tmp/public" --release
+    cp "$tmp/public/out/$apk.sha256" out/
+fi
+
+reject env INTERRUPT_UPLOAD="$shortcut" "$run" publish
+remote=$FIXTURE_GH/$tag
+[[ $(cat "$remote/state") == draft && -f $remote/assets/$apk && ! -e $remote/assets/$shortcut ]]
+echo conflict > "$remote/assets/$apk"
+reject "$run" publish
+[[ $(cat "$remote/state") == draft && $(cat "$remote/assets/$apk") == conflict ]]
+cp "out/$apk" "$remote/assets/$apk"
+"$run" publish
+[[ $(cat "$remote/state") == public ]]
+"$run" publish
+"$run" verify
+echo bad > "$remote/assets/$apk.sha256"
+reject "$run" verify
+reject "$run" publish
+[[ $(cat "$remote/assets/$apk.sha256") == bad ]]
+rm "$remote/assets/$shortcut.sha256"
+reject "$run" publish
+[[ ! -e $remote/assets/$shortcut.sha256 ]]
+
+set_version 0.5.8
+"$run" build
+jq 'del(.remote_shortcut_apk_sha256)' "$manifest" > "$tmp/legacy"
+cp "$tmp/legacy" "$manifest"
+git push -q origin "HEAD:refs/tags/$tag"
+mkdir -p "$FIXTURE_GH/$tag/assets"
+cp "out/$apk" "out/$apk.sha256" "$FIXTURE_GH/$tag/assets/"
+"$run" verify
+echo "PASS two-edition release, draft recovery, published conflicts and legacy verification"

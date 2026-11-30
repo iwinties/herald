@@ -68,9 +68,9 @@ Choose **Herald: Show camera monitor**, select the TV, and add cameras in viewin
 | Back | Minimize fullscreen. From the corner, return to the program. Independent feeds stay visible. With HUD feeds hide. |
 | Focus camera monitor (HA action) | Return to the same camera. Supply a monitor ID to choose one, or omit it for the last-used visible monitor. |
 
-The physical shortcut starts **off**. After you enable it on a supported TV, **Hold Back** is the default for returning to a parked monitor. The HA action works independently of Accessibility permission. [Physical shortcut settings](SETUP.md#focus-a-camera-monitor-with-the-remote)
+Both editions support `herald.focus_monitor` and `herald.set_hud` without Accessibility permission. In **Herald with remote shortcut**, you can also enable **Hold Back** to return to a parked monitor on a supported TV. [Physical shortcut settings](SETUP.md#focus-a-camera-monitor-with-the-remote)
 
-For a monitor you can hide and recall, select **Visibility → With HUD**. Use **TV status overlay → Open**, or choose **HUD** as the shortcut target on the TV. Back hides the corner monitor and disconnects its cameras. Opening restores the same feed. **Dismiss monitor** removes the monitor. A receiver restart also clears it.
+For a monitor you can hide and recall, select **Visibility → With HUD**. Use **TV status overlay → Open**, or assign **HUD** to the optional physical shortcut in the remote-shortcut edition. Back hides the corner monitor and disconnects its cameras. Opening restores the same feed. **Dismiss monitor** removes the monitor. A receiver restart also clears it.
 
 **Preload streams** defaults to **On demand**. **Next camera** warms one feed in the direction you’re browsing. **All cameras** tries to open every feed on each selected TV. Parking keeps those connections open, which can use bandwidth and camera battery. Dismissing the monitor or putting the receiver to sleep releases them.
 

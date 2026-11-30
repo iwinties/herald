@@ -8,10 +8,11 @@ From a computer with Android platform-tools (`adb` on PATH) and either `aapt2` o
 
 ```sh
 tools/install-adb.sh 192.0.2.10
-tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-<version>.apk'
+# Use this edition to keep the physical remote shortcut.
+tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-0.5.9-remote-shortcut.apk'
 ```
 
-The helper defaults to TCP 5555 for a bare host and to `out/herald.apk`. It installs or updates the package and checks the package path and installed version against the APK. When `aapt2` is unavailable, it checks that the installed APK matches the source checksum before reporting its version. An ordinary install preserves grants and your saved receiving choice.
+The helper defaults to TCP 5555 for a bare host and to `out/herald.apk`. It installs or updates the package and checks the package path and installed version against the APK. When `aapt2` is unavailable, it checks that the installed APK matches the source checksum before reporting its version. For an update, select the same edition you want to keep. Both editions use the same app ID.
 
 For full ADB setup, add `--start-receiving`. This also requires curl, OpenSSL, Python 3, sha256sum, base64 and timeout. It grants overlay access and the battery exemption, opens Setup, requests receiving and checks the running version over pinned HTTPS. For a USB serial it uses a temporary port forward. If you changed Herald's native API port, pass that port separately from the ADB connection port.
 
@@ -25,8 +26,8 @@ tools/install-adb.sh '<box>:<connection-port>' --start-receiving --port 8080
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.5.8
-apk="herald-$version.apk"
+version=0.5.9
+apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
 trap 'tools/adb.sh stop' EXIT
@@ -48,8 +49,8 @@ The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<vers
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.5.8  # Set this to the release you downloaded.
-apk="herald-$version.apk"
+version=0.5.9  # Set this to the release you downloaded.
+apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 sha256sum -c "$apk.sha256"
 adb connect "$serial"
 adb -s "$serial" install -r "$apk"

@@ -24,7 +24,7 @@ Left and Right change the camera. Down selects the controls. On an independent m
 
 ![The HUD shows two status chips and the clock over a river film, with a Close HUD button](images/hud-status.webp)
 
-Set the clock and chips to **On demand** in **Display**. Open the HUD from Home Assistant or hold **Back** on a TV with the [HUD shortcut enabled](SETUP.md#open-the-clock-and-status-chips-on-demand). Press **Back** to hide it.
+Set the clock and chips to **On demand** in **Display**. Open the HUD from Home Assistant or hold **Back** in the remote-shortcut edition with the [HUD shortcut enabled](SETUP.md#open-the-clock-and-status-chips-on-demand). Press **Back** to hide it.
 
 ![The same HUD with a two-feed monitor showing bison in the upper right and the status chips and clock below](images/hud-monitor.webp)
 

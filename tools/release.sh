@@ -1,108 +1,138 @@
-#!/bin/sh
-# Build the candidate on a clean commit. All later operations reuse its saved manifest.
-set -eu
+#!/usr/bin/env bash
+# Build once, then export, publish and verify those exact bytes.
+set -euo pipefail
 die() { echo "$*" >&2; exit 1; }
-[ "$#" -eq 1 ] || die "usage: $0 build|publish|verify"
-case "$1" in build|publish|verify) ;; *) die "usage: $0 build|publish|verify" ;; esac
+case ${1:-} in build|check-candidate|publish|verify) ;; *) die "usage: $0 build|check-candidate|publish|verify" ;; esac
+[[ $# == 1 ]] || die "expected one release operation"
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/AndroidManifest.xml)
-case "$version" in ''|*[!0-9A-Za-z.-]*) die "invalid versionName" ;; esac
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid versionName"
 tag=v$version
 apk=herald-$version.apk
+shortcut=herald-$version-remote-shortcut.apk
 aab=herald-$version.aab
 manifest=out/herald-$version.release.json
+# Public signing certificate, verified against the published 0.5.8 APK.
+release_cert=3e59763a834ee2ede1b97c8b641ddc10c35cee1fe6bcfcedd0234aa4f126e5ed
 mkdir -p out
 exec 9>out/.release.lock
-flock -n 9 || die "another release operation is active"
+if [[ $1 == check-candidate ]]; then
+    flock -sn 9 || die "another release operation is active"
+else
+    flock -n 9 || die "another release operation is active"
+fi
 stage=$(mktemp -d out/.release.XXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 
-# apksigner reads only the signed APK, including when checking a downloaded release.
 certificate() {
     ${DOCKER:-sudo docker} run --rm --network none -v "$PWD/$1:/candidate.apk:ro" \
-        herald-build:36-m3-1.11.1-bt1.18.3 apksigner verify --print-certs /candidate.apk > "$stage/certificate"
-    sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$stage/certificate"
+        herald-build:36-m3-1.11.1-bt1.18.3 apksigner verify --print-certs /candidate.apk |
+        sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p'
 }
-digest() { sha256sum "$1" > "$stage/digest" && cut -d ' ' -f 1 "$stage/digest"; }
+digest() { sha256sum "$1" | cut -d ' ' -f 1; }
+write_sidecar() { printf '%s  %s\n' "$1" "$2"; }
 
-if [ "$1" = build ]; then
-    [ -z "$(git status --porcelain)" ] || die "build requires a clean commit"
-    for file in "out/$aab" "out/$apk" "out/$apk.sha256" "$manifest"; do
-        [ ! -e "$file" ] || die "candidate already exists: $file"
+if [[ $1 == build ]]; then
+    [[ -z $(git status --porcelain) ]] || die "build requires a clean commit"
+    files=("$apk" "$shortcut" "$apk.sha256" "$shortcut.sha256" "$aab")
+    for file in "${files[@]}" "${manifest#out/}"; do
+        [[ ! -e out/$file ]] || die "candidate already exists: $file"
     done
-    commit=$(git rev-parse HEAD)
     tools/build.sh
     cp out/herald.aab "$stage/$aab"
-    aab_hash=$(digest "$stage/$aab")
     cp out/herald.apk "$stage/$apk"
-    hash=$(digest "$stage/$apk")
-    cert=$(certificate "$stage/$apk")
-    python3 - "$commit" "$version" "$hash" "$aab_hash" "$cert" > "$stage/release.json" <<'PY'
-import json
-import re
-import sys
-
-commit, version, apk_hash, aab_hash, cert_hash = sys.argv[1:]
-if not all(re.fullmatch("[0-9a-f]{64}", value) for value in (apk_hash, aab_hash, cert_hash)):
-    sys.exit("missing APK, AAB or certificate digest")
-print(json.dumps(dict(commit=commit, version=version, apk_sha256=apk_hash, aab_sha256=aab_hash, cert_sha256=cert_hash)))
-PY
-    printf '%s  %s\n' "$hash" "$apk" > "$stage/$apk.sha256"
-    mv "$stage/$aab" "$stage/$apk" "$stage/$apk.sha256" out/
+    cp out/herald-remote-shortcut.apk "$stage/$shortcut"
+    for file in "$apk" "$shortcut"; do
+        [[ $(certificate "$stage/$file") == "$release_cert" ]] || die "unexpected signer: $file"
+        write_sidecar "$(digest "$stage/$file")" "$file" > "$stage/$file.sha256"
+    done
+    apk_hash=$(digest "$stage/$apk")
+    shortcut_hash=$(digest "$stage/$shortcut")
+    [[ $apk_hash != "$shortcut_hash" ]] || die "identical APK editions"
+    jq -n --arg commit "$(git rev-parse HEAD)" --arg version "$version" \
+        --arg apk_sha256 "$apk_hash" --arg remote_shortcut_apk_sha256 "$shortcut_hash" \
+        --arg cert_sha256 "$release_cert" --arg aab_sha256 "$(digest "$stage/$aab")" \
+        '$ARGS.named' > "$stage/release.json"
+    for file in "${files[@]}"; do mv "$stage/$file" out/; done
     mv "$stage/release.json" "$manifest"
     exit 0
 fi
 
-# Validate types/lengths before using the recorded commit as a Git argument.
-commit=$(python3 - "$manifest" "$version" <<'PY'
-import json
-import re
-import sys
+# Only historical single-edition verification accepts a missing shortcut digest.
+legacy=false
+if [[ $1 == verify && $version =~ ^0\.[0-5]\.[0-9]+$ ]] && \
+   { [[ $version != 0.5.* ]] || (( 10#${version##*.} <= 8 )); } && \
+   jq -e 'has("remote_shortcut_apk_sha256") | not' "$manifest" >/dev/null; then
+    legacy=true
+fi
+jq -e --arg version "$version" --arg signer "$release_cert" --argjson legacy "$legacy" '
+    def hex($n): type == "string" and test("^[0-9a-f]{"+($n|tostring)+"}$");
+    .version == $version and (.commit|hex(40)) and .cert_sha256 == $signer
+    and (.apk_sha256|hex(64)) and ($legacy or
+      ((.aab_sha256|hex(64)) and (.remote_shortcut_apk_sha256|hex(64))
+       and .apk_sha256 != .remote_shortcut_apk_sha256))' "$manifest" >/dev/null || die "invalid release record"
+commit=$(jq -r .commit "$manifest")
+editions=("$apk")
+if [[ $legacy == false ]]; then editions+=("$shortcut"); fi
+assets=("${editions[@]}")
+for file in "${editions[@]}"; do assets+=("$file.sha256"); done
 
-with open(sys.argv[1]) as source:
-    record = json.load(source)
-for key, length in (("commit", 40), ("apk_sha256", 64), ("cert_sha256", 64)):
-    if not re.fullmatch(f"[a-f0-9]{{{length}}}", record[key]):
-        sys.exit(f"invalid {key}")
-if record["version"] != sys.argv[2]:
-    sys.exit("manifest version mismatch")
-print(record["commit"])
-PY
-)
 check_file() {
-    hash=$(digest "$1")
-    cert=$(certificate "$1")
-    python3 - "$manifest" "$hash" "$cert" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1]) as source:
-    record = json.load(source)
-if (record["apk_sha256"], record["cert_sha256"]) != tuple(sys.argv[2:]):
-    sys.exit("APK or signing certificate differs from the release manifest")
-PY
+    local dir=$1 file=$2 field=apk_sha256 expected
+    if [[ $file == "$shortcut" ]]; then field=remote_shortcut_apk_sha256; fi
+    expected=$(jq -r --arg key "$field" '.[$key]' "$manifest")
+    [[ $(digest "$dir/$file") == "$expected" ]] || die "APK digest mismatch: $file"
+    [[ $(certificate "$dir/$file") == "$release_cert" ]] || die "unexpected signer: $file"
+    write_sidecar "$expected" "$file" | cmp - "$dir/$file.sha256"
 }
 remote_commit() {
-    git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" > "$stage/tag"
-    # Annotated tags have a peeled commit in the second row.
-    awk 'END {print $1}' "$stage/tag"
+    git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | awk 'END {print $1}'
 }
-if [ "$1" = publish ]; then
-    cp "out/$apk" "out/$apk.sha256" "$stage/"
-    check_file "$stage/$apk"
-    printf '%s  %s\n' "$hash" "$apk" > "$stage/expected"
-    cmp "$stage/expected" "$stage/$apk.sha256"
+if [[ $1 != verify ]]; then
+    [[ $(git rev-parse HEAD) == "$commit" ]] || die "candidate was built from a different commit"
+    for file in "${assets[@]}"; do cp "out/$file" "$stage/"; done
+    for file in "${editions[@]}"; do check_file "$stage" "$file"; done
+    if [[ $1 == check-candidate ]]; then exit 0; fi
     remote=$(remote_commit)
-    if [ -z "$remote" ]; then
-        git push origin "$commit:refs/tags/$tag"
-    fi
-    [ "$(remote_commit)" = "$commit" ] || die "release tag has a different target"
-    gh release create "$tag" "$stage/$apk" "$stage/$apk.sha256" --verify-tag \
-        --title "Herald $version" --notes "See CHANGELOG.md for version $version."
-else
-    gh release download "$tag" --pattern "$apk" --dir "$stage"
-    check_file "$stage/$apk"
-    [ "$(remote_commit)" = "$commit" ] || die "release tag differs from the recorded commit"
-    echo "Verified $apk at $commit"
+    if [[ -z $remote ]]; then git push origin "$commit:refs/tags/$tag"; fi
 fi
+[[ $(remote_commit) == "$commit" ]] || die "release tag differs from the recorded commit"
+if [[ $1 == publish ]]; then
+    if ! gh release view "$tag" --json isDraft,assets > "$stage/github.json"; then
+        downloads="https://github.com/iwinties/herald/releases/download/$tag"
+        cat > "$stage/notes.md" <<EOF
+[Herald (recommended)]($downloads/$apk) · [Herald with remote shortcut]($downloads/$shortcut)
+
+Choose the remote-shortcut APK to keep Hold Back, Hold OK or Mute while watching another app. Install your chosen APK over Herald. Both editions use the same Home Assistant integration.
+
+[Install and permissions](https://github.com/iwinties/herald/blob/$tag/docs/SETUP.md#sideload-the-tv-app) · [Changes in $version](https://github.com/iwinties/herald/blob/$tag/CHANGELOG.md)
+EOF
+        gh release create "$tag" --draft --verify-tag --title "Herald $version" \
+            --notes-file "$stage/notes.md"
+        gh release view "$tag" --json isDraft,assets > "$stage/github.json"
+    fi
+    draft=$(jq -er '.isDraft | tostring' "$stage/github.json")
+    missing=()
+    mkdir "$stage/existing"
+    for file in "${assets[@]}"; do
+        if jq -e --arg name "$file" 'any(.assets[]; .name == $name)' "$stage/github.json" >/dev/null; then
+            gh release download "$tag" --pattern "$file" --dir "$stage/existing"
+            cmp "$stage/$file" "$stage/existing/$file" || die "release already contains conflicting bytes: $file"
+        else
+            [[ $draft == true ]] || die "published release is missing $file"
+            missing+=("$file")
+        fi
+    done
+    for file in "${missing[@]}"; do
+        gh release upload "$tag" "$stage/$file"
+    done
+fi
+mkdir "$stage/download"
+for file in "${assets[@]}"; do
+    gh release download "$tag" --pattern "$file" --dir "$stage/download"
+done
+for file in "${editions[@]}"; do check_file "$stage/download" "$file"; done
+[[ $(remote_commit) == "$commit" ]] || die "release tag changed"
+if [[ $1 == publish && $draft == true ]]; then gh release edit "$tag" --draft=false; fi
+echo "Verified ${assets[*]} at $commit"

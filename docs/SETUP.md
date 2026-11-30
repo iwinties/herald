@@ -4,9 +4,20 @@ Herald runs on Android TV and Google TV with Android 8 or later.
 
 ### Sideload the TV app
 
-1. Download the APK under **Assets** on the [official release page](https://github.com/iwinties/herald/releases/latest). Use a TV browser, or copy the APK from a computer to a USB drive and open it with a file manager on the TV.
+**Already use the remote shortcut?** Choose the remote-shortcut APK each time you update. Install it over Herald to keep your settings and pairing.
+
+| Download on the [official release page](https://github.com/iwinties/herald/releases/latest) | Choose it for |
+|---|---|
+| **Herald** · `herald-<version>.apk` | Most TVs. Includes alerts, announcements, cameras, clock, status chips and Home Assistant controls. |
+| **Herald with remote shortcut** · `herald-<version>-remote-shortcut.apk` | All of the above, plus a remote button to open the HUD or focus a parked camera while another app is active. The shortcut requires an optional Android Accessibility service. |
+
+1. Download your chosen APK in a TV browser, or transfer it to the TV and open it from a file manager.
 2. Open the APK. If prompted, allow the browser or file manager under **Install unknown apps** or **Unknown sources**, then open the APK again.
 3. Select **Install** or **Update**, then **Open**. You can turn the installer permission off afterward.
+
+To switch editions, open the other APK and choose **Update**. On Android TV 16, switching at the same version kept the pairing and settings. If you switch back to the remote-shortcut edition, open **Display → More options → Remote shortcut** and enable its Accessibility service again if prompted.
+
+Google Play Protect checks the APK separately from the **Install unknown apps** permission. Some devices may warn or block an installation. Keep Play Protect enabled.
 
 ### Set up with the remote
 
@@ -31,15 +42,15 @@ For Home Assistant, [add the TV in Devices & services](HOME_ASSISTANT.md#add-a-b
 
 Press **Back** to minimize a fullscreen monitor. From an independent corner monitor, press **Back** to leave the feed on screen and return the remote to the program.
 
-The physical shortcut starts **off on every TV**. To enable it, open **Display → More options → Remote shortcut** in Herald and enable **Herald monitor shortcut** in Android Accessibility. On a supported TV, the default is **Hold Back**. Hold Back for the TV’s normal long-press interval to return to the last parked monitor at the same camera. While the shortcut is listening, a short Back runs Android’s standard Back action when you release the button.
+In **Herald with remote shortcut**, the shortcut starts **off**. To enable it, open **Display → More options → Remote shortcut** in Herald and enable **Herald monitor shortcut** in Android Accessibility. On a supported TV, the default is **Hold Back**. Hold Back for the TV’s normal long-press interval to return to the last parked monitor at the same camera. While the shortcut is listening, a short Back runs Android’s standard Back action when you release the button.
 
-Other choices are **Off**, **Hold OK** on supported TVs, and **Mute**. With Mute selected, one press focuses the monitor and the next controls sound. A remote that sends Mute straight to a TV or soundbar bypasses Herald. Android reserves Home. The [Home Assistant Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv) works with the physical shortcut off.
+Other choices are **Off**, **Hold OK** on supported TVs, and **Mute**. With Mute selected, one press focuses the monitor and the next controls sound. A remote that sends Mute straight to a TV or soundbar bypasses Herald. Android reserves Home. The [Home Assistant Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv) works with either APK.
 
 ### Open the clock and status chips on demand
 
 In **Display**, enable the clock and choose **On demand** for Clock visibility or Show status chips. **Try HUD** opens the view. Press Back to return to your program.
 
-To open it with the remote, choose **More options → Shortcut opens → HUD** and enable **Remote shortcut**. The same gesture can open a camera sent with **With HUD**. Back minimizes fullscreen first, then hides the monitor. **Dismiss monitor** removes it until a sender supplies it again. A TV without a supported shortcut can open the HUD from Home Assistant. [Dashboard example](../examples/home-assistant.md#open-the-tv-status-overlay)
+To open the HUD from the remote-shortcut edition, choose **More options → Shortcut opens → HUD** and enable **Remote shortcut**. The same gesture can open a camera sent with **With HUD**. Back minimizes fullscreen first, then hides the monitor. **Dismiss monitor** removes it until a sender supplies it again. Home Assistant can open the HUD on either edition. [Dashboard example](../examples/home-assistant.md#open-the-tv-status-overlay)
 
 ### Install with ADB
 

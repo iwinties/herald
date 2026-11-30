@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the Herald app (co.tbrkr.herald) in a container: run the JVM tests of the pure
-# parts, then build the signed APK, upload-signed AAB and release-signed universal APK.
+# parts, then build both signed APK editions, upload-signed AAB and release-signed universal APK.
 # usage: tools/build.sh      (from any directory)
 # env:   DOCKER (default "sudo docker"), HERALD_KEYS (default $HOME/.config/herald)
 # Keep the release and upload keystores and their password files created on the first run.
@@ -22,7 +22,7 @@ fi
 
 mkdir -p "$keys" "$out"
 chmod 700 "$keys"
-rm -f "$out/herald.apk" "$out/herald.aab" "$out/herald-universal.apk"
+rm -f "$out/herald.apk" "$out/herald-remote-shortcut.apk" "$out/herald.aab" "$out/herald-universal.apk"
 
 # Signing commands read passwords from files. The build runs offline.
 $DOCKER run -i --rm --network none \
@@ -102,22 +102,37 @@ unzip -q /opt/deps/media3-exoplayer-1.11.1.aar 'res/*' -d "$w"
 mv "$w/res" "$w/exo-res"
 aapt2 compile --dir "$w/exo-res" -o "$w/exo-res.zip"
 aapt2 compile --dir /src/app/res -o "$w/app-res.zip"
+base_manifest=/src/app/AndroidManifest.xml
+shortcut_manifest=$w/shortcut-manifest.xml
+awk '
+  /^[[:space:]]*<\/application>[[:space:]]*$/ {
+    insertions++
+    while ((getline line < "/src/tools/shortcut-service.xml") > 0) print line
+  }
+  { print }
+  END { if (insertions != 1) exit 1 }
+' "$base_manifest" > "$shortcut_manifest"
 link_resources() {
-  aapt2 link --manifest /src/app/AndroidManifest.xml -I "$AJ" \
+  manifest=$1
+  shift
+  aapt2 link --manifest "$manifest" -I "$AJ" \
     -R "$w/exo-res.zip" -R "$w/app-res.zip" --auto-add-overlay \
     --extra-packages androidx.media3.exoplayer --min-sdk-version 26 --target-sdk-version 36 "$@"
 }
-link_resources -o "$w/base.apk" --java "$w/gen"
-link_resources -o "$w/base-proto.apk" --proto-format
+link_resources "$base_manifest" -o "$w/base.apk" --java "$w/gen"
+link_resources "$shortcut_manifest" -o "$w/shortcut.apk"
+link_resources "$base_manifest" -o "$w/base-proto.apk" --proto-format
 find /src/app/src "$w/gen" -name '*.java' > "$w/sources"
 javac -source 11 -target 11 -Xlint:-options -cp "$classpath" -d "$w/classes" @"$w/sources"
 jar cf "$w/app.jar" -C "$w/classes" .
 d8 --lib "$AJ" --min-api 26 --output "$w/dex" "$w/app.jar" "$@"
-(cd "$w/dex" && zip -q ../base.apk classes*.dex)
 
 descriptor=META-INF/services/org.eclipse.paho.client.mqttv3.spi.NetworkModuleFactory
 unzip -q /opt/deps/org.eclipse.paho.client.mqttv3-1.2.5.jar "$descriptor" '*.properties' -d "$w/paho"
-(cd "$w/paho" && zip -qr "$w/base.apk" .)
+for apk in "$w/base.apk" "$w/shortcut.apk"; do
+  (cd "$w/dex" && zip -q "$apk" classes*.dex)
+  (cd "$w/paho" && zip -qr "$apk" .)
+done
 dexdump "$w"/dex/classes*.dex > "$w/dexdump"
 grep -Fq "Class descriptor  : 'Landroidx/media3/exoplayer/R\$string;'" "$w/dexdump"
 echo "CHECK exoplayer R resolves"
@@ -132,11 +147,13 @@ aapt2 dump badging "$w/base.apk" > "$w/badging"
 grep -Fxq "minSdkVersion:'26'" "$w/badging"
 grep -Fxq "targetSdkVersion:'36'" "$w/badging"
 echo "CHECK min 26 target 36"
-"$BT/zipalign" -f 4 "$w/base.apk" "$w/aligned.apk"
-"$BT/apksigner" sign --ks /keys/release.jks --ks-key-alias herald \
-  --ks-pass file:/keys/release.pass --out /out/herald.apk "$w/aligned.apk" >&2
-rm -f /out/herald.apk.idsig
-"$BT/apksigner" verify /out/herald.apk >&2
+sign_apk() {
+  "$BT/zipalign" -f 4 "$1" "$w/aligned.apk"
+  "$BT/apksigner" sign --ks /keys/release.jks --ks-key-alias herald \
+    --ks-pass file:/keys/release.pass --out "$2" "$w/aligned.apk"
+}
+sign_apk "$w/base.apk" "$w/herald.apk"
+sign_apk "$w/shortcut.apk" "$w/herald-remote-shortcut.apk"
 unzip -q "$w/base-proto.apk" -d "$module"
 mv "$module/AndroidManifest.xml" "$module/manifest/"
 cp -r "$w/dex" "$module/"
@@ -178,8 +195,36 @@ aapt2 dump badging "$universal" > "$w/universal-badging"
 grep -Fxq "minSdkVersion:'26'" "$w/universal-badging"
 grep -Fxq "targetSdkVersion:'36'" "$w/universal-badging"
 grep -Eq "^[[:space:]]*uses-feature: name='android[.]software[.]leanback'$" "$w/universal-badging"
+check_shortcut_declaration() {
+  manifest_dump=$1
+  expected=$2
+  for value in '.MonitorShortcut' 'android.permission.BIND_ACCESSIBILITY_SERVICE' \
+      'android.accessibilityservice.AccessibilityService' 'android.accessibilityservice'; do
+    count=$(awk -v token="$value" 'index($0, "\"" token "\"") { n++ } END { print n+0 }' "$manifest_dump")
+    if [ "$count" != "$expected" ]; then
+      echo "Expected $expected occurrences of $value in $manifest_dump, got $count" >&2
+      exit 1
+    fi
+  done
+}
+bundletool dump manifest --bundle="$w/herald.aab" > "$w/bundle-manifest"
+check_shortcut_declaration "$w/bundle-manifest" 0
+for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal"; do
+  expected=0
+  [ "$apk" != "$w/herald-remote-shortcut.apk" ] || expected=1
+  aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$w/manifest"
+  check_shortcut_declaration "$w/manifest" "$expected"
+  "$BT/apksigner" verify --print-certs "$apk" > "$w/apk-signer"
+  grep -Fxq "Signer #1 certificate SHA-256 digest: $release_digest" "$w/apk-signer"
+  aapt2 dump badging "$apk" > "$w/apk-badging"
+  grep '^package: ' "$w/apk-badging" > "$w/apk-identity"
+  grep '^package: ' "$w/badging" > "$w/base-identity"
+  cmp "$w/base-identity" "$w/apk-identity"
+done
+echo "CHECK standard and remote-shortcut APK manifests, version identity and signing certificate"
+echo "CHECK standard AAB and universal APK omit the shortcut declaration"
 for resource in res/font/mdi.ttf res/raw/mdi_license.txt; do
-  for artifact in "$universal" /out/herald.apk "$w/herald.aab"; do
+  for artifact in "$universal" "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$w/herald.aab"; do
     entry="$resource"
     [ "$artifact" != "$w/herald.aab" ] || entry="base/$resource"
     unzip -p "$artifact" "$entry" > "$w/resource"
@@ -188,6 +233,7 @@ for resource in res/font/mdi.ttf res/raw/mdi_license.txt; do
 done
 echo "CHECK MDI font and license in APK, AAB and universal APK"
 echo "CHECK aab upload signature and universal apk"
+cp "$w/herald.apk" "$w/herald-remote-shortcut.apk" /out/
 cp "$universal" /out/herald-universal.apk
 cp "$w/herald.aab" /out/herald.aab
 BUILD

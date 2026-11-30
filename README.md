@@ -17,7 +17,7 @@ Herald shows notifications over the app you’re watching on Android TV or Googl
 
 ### Get started
 
-1. **Install the TV app.** Download the APK from the [latest release](https://github.com/iwinties/herald/releases/latest) and follow the [sideloading instructions](docs/SETUP.md#sideload-the-tv-app). You can also [install with ADB](docs/SETUP.md#install-with-adb).
+1. **Install the TV app.** Choose **Herald** from the [latest release](https://github.com/iwinties/herald/releases/latest). Choose **Herald with remote shortcut** if you want to open the HUD or recall a camera with the remote while watching another app. [Sideloading and permissions](docs/SETUP.md#sideload-the-tv-app) · [ADB install](docs/SETUP.md#install-with-adb)
 2. **Start receiving.** In **Herald → Setup**, allow cards over other apps, try **Test card**, then select **Start receiving**.
 3. **Connect a sender.** For Home Assistant, [install the integration and pair your TV](docs/HOME_ASSISTANT.md#install). To send a message from your phone, [subscribe the TV to an ntfy topic](docs/NTFY.md). For your own scripts, start with the [first curl requests](examples/curl.md). When pairing, compare the fingerprint on the TV before entering the code.
 
@@ -32,4 +32,4 @@ Herald shows notifications over the app you’re watching on Android TV or Googl
 
 Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
 
-[0.5.8 changes and upgrade notes](CHANGELOG.md#058) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+[0.5.9 changes and upgrade notes](CHANGELOG.md#059) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)

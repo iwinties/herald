@@ -82,7 +82,7 @@ Standbys are silent. Preloading costs bandwidth and may keep battery cameras awa
 
 Left and Right cycle through the feeds. Down selects the action row and Up returns to browsing. Back minimizes an expanded monitor. From an independent corner monitor, Back releases the remote to the TV program while the video remains visible. While parked the overlay receives no D-pad keys. Left, Right and OK belong to the underlying app. Send `POST /v1/monitors/focus` with `{}` to focus the last-used visible monitor, or `POST /v1/monitors/{id}/focus` for a particular monitor. This preserves the selected feed and its player. Focus returns 404 for an unknown monitor or 409 when the monitor cannot take focus. Use `GET /v1/cards/{id}` for the zero-based `stream_index`, `stream_count` and `focused` flag on active monitors. Use `DELETE /v1/cards/{id}` to dismiss.
 
-The physical shortcut is opt-in on each TV. Once enabled, holding Back focuses the last parked monitor on supported devices. The API Focus action works independently of Android Accessibility. [Remote shortcut defaults](SETUP.md#focus-a-camera-monitor-with-the-remote)
+Both editions support the focus and HUD endpoints without Android Accessibility. In the remote-shortcut edition, users can also enable Hold Back to focus the last parked monitor on supported TVs. [Remote shortcut defaults](SETUP.md#focus-a-camera-monitor-with-the-remote)
 
 ### Status overlay (HUD)
 

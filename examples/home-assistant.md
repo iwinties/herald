@@ -245,7 +245,7 @@ data:
     transition_stream: slide
 ```
 
-**Right** shows Doorbell in the same frame. **Down** selects the buttons. **Back** minimizes fullscreen first, then parks the monitor over the program. When a supported TV has opted into the physical shortcut, hold **Back** to focus it again. Each TV starts with the shortcut off. The dashboard button below restores focus independently of Android Accessibility.
+**Right** shows Doorbell in the same frame. **Down** selects the buttons. **Back** minimizes fullscreen first, then parks the monitor over the program. The dashboard button below restores focus on either edition. In **Herald with remote shortcut**, you can also enable **Hold Back** on a supported TV to recall the camera.
 
 ```yaml
 type: button

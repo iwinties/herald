@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.9
+
+- **Herald** is the recommended TV download. It includes cards, cameras, announcements and Home Assistant controls without requesting Android Accessibility access.
+- **Upgrading from 0.5.8?** If you use Hold Back, Hold OK or Mute to recall Herald while watching another app, choose **Herald with remote shortcut** for this and future updates. Open the APK over your existing installation, then update the same Herald integration in HACS and restart Home Assistant. [Installation and permissions](docs/SETUP.md#sideload-the-tv-app)
+
 ## 0.5.8
 
 - Choose when the clock and status chips appear on each TV. Set each to **Always**, **With cards**, or **On demand**. Open the HUD from Home Assistant or assign it to the optional Hold Back shortcut. [See the HUD on screen](docs/EXAMPLES.md#bring-up-the-clock-chips-and-cameras-on-demand).

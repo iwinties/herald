@@ -2,7 +2,9 @@ package co.tbrkr.herald;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.widget.FrameLayout;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -1110,6 +1112,12 @@ public final class SettingsActivity extends Activity {
     }
 
     private void monitorShortcut() {
+        try {
+            getPackageManager().getServiceInfo(new ComponentName(this, MonitorShortcut.class),
+                    PackageManager.MATCH_DISABLED_COMPONENTS);
+        } catch (PackageManager.NameNotFoundException standardEdition) {
+            return;
+        }
         boolean authorized = MonitorShortcut.available();
         int selected = authorized ? MonitorShortcut.mode(this) : 0;
         String label = !authorized ? "Accessibility required" : MonitorShortcut.supported(selected)
