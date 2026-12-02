@@ -69,6 +69,20 @@ public final class PureTest {
             check(Setup.available(section, true), section);
         }
         pass("setup: with receiving off only Setup and About are available");
+        eq("low memory · 00:00 · restarted by watchdog",
+                Setup.lastStop(Json.fields("reason", "low memory", "at", 0, "restart", "watchdog"), java.time.ZoneOffset.UTC), "last stop");
+        eq(null, Setup.lastStop(null, java.time.ZoneOffset.UTC), "no record");
+        eq(null, Setup.lastStop(Json.fields("reason", "crash"), java.time.ZoneOffset.UTC), "incomplete record");
+        pass("setup: last stop shows reason, time and restart cause");
+        eq(7980, Setup.nextPort(7979, 0, p -> true), "next port");
+        eq(7981, Setup.nextPort(7979, 7980, p -> true), "skip compat port");
+        eq(7999, Setup.nextPort(7979, 0, p -> p == 7999), "last searched port");
+        eq(0, Setup.nextPort(7979, 0, p -> p == 8000), "beyond the search window");
+        eq(65531, Setup.nextPort(65530, 0, p -> true), "near the top");
+        eq(0, Setup.nextPort(65535, 0, p -> true), "no port above 65535");
+        eq("Port 7979 in use", Setup.portInUse(7979), "status text");
+        check(Setup.portConflictText(7979).contains("7979") && Setup.portConflictText(7979).contains("PiPup"), "conflict text");
+        pass("setup: a port conflict suggests the next free port within 20, skipping the compat port");
         check(Setup.PRIVACY.contains("https://github.com/iwinties/herald/blob/main/docs/PRIVACY.md"), "policy");
         check(Setup.PRIVACY.contains("https://github.com/iwinties/herald/issues"), "contact");
         pass("setup: the privacy text names the public policy URL and the contact");
@@ -235,10 +249,24 @@ public final class PureTest {
         pass("images answer PUT and GET with the documented shapes and errors");
         videoFields();
         pass("video accepts rtsp, http and https, refuses rtsps and other schemes, and bounds timeout 3-60");
+        webrtcFields();
+        pass("video accepts exactly one of url, whep or webrtc with bounded fields");
+        webrtcSessions();
+        pass("webrtc tokens are keyed per client, signaling follows the current attempt, and tokens retire once nothing holds or plays them");
+        eventOwners();
+        pass("owned events reach only their client, never MQTT");
         buttonFields();
         pass("buttons accept at most 3 with ids, labels at most 24 and the three actions");
         buttonDefault();
         pass("buttons default to the event action");
+        buttonIcons();
+        pass("buttons accept an icon and may then omit the label");
+        monitorButtons();
+        pass("monitors take caller buttons, report their mode, and keep focus when re-posted");
+        cornersRetriesAndChipMotion();
+        pass("a monitor keeps its corner, failed feeds retry on a schedule, and chips move by their transitions");
+        fontNames();
+        pass("fonts: built-ins, system families and Google Fonts by name, with weights, for clocks, looks, cards and chips");
         buttonFocus();
         pass("focus goes to the newest buttoned card only, and never with focus never");
         buttonEvent();
@@ -249,10 +277,21 @@ public final class PureTest {
         pass("video without a first frame by timeout releases the player, reports failed and keeps the card");
         videoEnded();
         pass("video error after the first frame shows Live view ended and keeps the card");
+        stallWatch();
+        pass("video: no new frame for 4 s reports a stall, new frames clear it, 30 s ends it");
         videoLate();
         pass("video callbacks from a released player are ignored");
         videoSound();
         pass("video sound follows the category video_sound unless the request sets muted");
+        for (String name : new String[]{"OMX.google.h264.decoder", "c2.android.avc.decoder", "c2.google.av1.decoder",
+                "OMX.vendor.sw.avc", "x.software.y"})
+            check(MediaState.softwareDecoder(name, false), name);
+        check(MediaState.softwareDecoder("OMX.MTK.VIDEO.DECODER.AVC", true), "flagged software");
+        check(MediaState.softwareDecoder(null, true), "flag without a name");
+        check(!MediaState.softwareDecoder("OMX.MTK.VIDEO.DECODER.AVC", false), "vendor hardware");
+        check(!MediaState.softwareDecoder("c2.amlogic.avc.decoder", false), "amlogic hardware");
+        check(!MediaState.softwareDecoder(null, false), "no name, no flag");
+        pass("video software decoders match by flag or by OMX.google/c2.android/c2.google/.sw./.software. name");
         buttonBack();
         pass("back counts one dismissal per press across both paths");
         buttonPaused();
@@ -417,7 +456,7 @@ public final class PureTest {
                 "Integrations", "Status", "About"), SettingsModel.SECTIONS, "sections");
         eq(Arrays.asList("Version  0.2", "Address  host:7979", "Address  [::1]:7979",
                 "API  TLS unavailable", "Paired clients  2 · One, Two", "Last card  —", "Last audio  played chime",
-                "Sound playing  false", "Screen on  true", "MQTT  off", "ntfy  —", "Compatibility  listening",
+                "Last stop  —", "Sound playing  false", "Screen on  true", "MQTT  off", "ntfy  —", "Compatibility  listening",
                 "Overlay permission  true", "Battery exemption  —", "Receiving  On"),
                 SettingsModel.statusRows(Json.fields("version", "0.2", "api_status", "TLS unavailable", "last_audio", "played chime",
                         "sound_playing", false, "screen_on", true, "mqtt", "off", "compat", "listening",
@@ -427,7 +466,7 @@ public final class PureTest {
         eq("3 s", SettingsModel.fieldValue("duration", 3), "duration unit");
         eq("Top left", SettingsModel.fieldValue("chip_placement", "top_left"), "placement");
         eq("my_Look", SettingsModel.fieldValue("chip_look", "my_Look"), "literal look id");
-        eq(6, SettingsModel.statusRows(Json.fields(), List.of(), List.of(), false).size(), "compact status");
+        eq(7, SettingsModel.statusRows(Json.fields(), List.of(), List.of(), false).size(), "compact status");
         pass("settings app: the sections and the Status rows, with — for unknown values");
         Settings tileSettings = new Fake().settings;
         tileSettings.putLook("kids", Json.fields("name", "Kids", "style", Json.fields()));
@@ -1164,6 +1203,13 @@ public final class PureTest {
         eq(200, f.settingsRequest("PUT", "/v1/hud", token, Json.fields("open", false)).code, "close empty");
         badSettings(f, token, at("display.chip_visibility", "bad"), "display.chip_visibility");
         badSettings(f, token, at("display.clock_visibility", "bad"), "display.clock_visibility");
+        badSettings(f, token, at("display.hud_close_visibility", "with_cards"), "display.hud_close_visibility");
+        badSettings(f, token, at("display.clock_size", "giant"), "display.clock_size");
+        badSettings(f, token, at("display.clock_font", "script"), "display.clock_font");
+        ok(f.settingsRequest("PUT", "/v1/settings", token, Json.fields("display", Json.fields("clock_font", "thin", "clock_size", "huge"))));
+        eq("thin", f.settings.display().get("clock_font"), "thin clock typeface");
+        eq("huge", f.settings.display().get("clock_size"), "huge clock");
+        ok(f.settingsRequest("PUT", "/v1/settings", token, Json.fields("display", Json.fields("clock_font", "sans", "clock_size", "small"))));
         Map<String, Object> look = Json.fields("id", "custom", "style", Json.fields("opacity", 5));
         Map<String, Object> cat = Json.fields("id", "demo", "look", "custom", "style", Json.fields("size", "small"));
         ok(f.settingsRequest("PUT", "/v1/settings", token, Json.fields("looks", List.of(look), "categories", List.of(cat),
@@ -1237,6 +1283,22 @@ public final class PureTest {
         ok(f.route("PUT", "chips/placed", Json.fields("text", "Chip", "position", null, "look", null)));
         eq(null, f.chips.rows().get(0).get("look"), "inherit look");
         eq(null, f.chips.rows().get(0).get("position"), "inherit position");
+        eq(false, f.chips.rows().get(0).containsKey("visibility"), "chip follows the TV by default");
+        error(f.route("PUT", "chips/placed", Json.fields("text", "Chip", "visibility", "hud")), 400, "bad chip");
+        ok(f.route("PUT", "chips/summary", Json.fields("text", "All closed", "visibility", "on_demand")));
+        ok(f.route("PUT", "chips/alert", Json.fields("text", "Door open", "visibility", "always")));
+        List<Map<String, Object>> mixed = f.chips.rows();
+        List<String> shown = new ArrayList<>();
+        for (Map<String, Object> row : f.cards.visibleChips(mixed, "with_cards", false)) shown.add((String) row.get("id"));
+        eq(List.of("alert"), shown, "own visibility overrides the TV policy");
+        shown.clear();
+        for (Map<String, Object> row : f.cards.visibleChips(mixed, "with_cards", true)) shown.add((String) row.get("id"));
+        eq(List.of("alert", "placed"), shown, "chips without their own follow the TV with a card");
+        f.restart();
+        eq("on_demand", f.chips.rows().stream().filter(r -> "summary".equals(r.get("id"))).findFirst().get().get("visibility"),
+                "visibility persists");
+        f.chips.delete("summary");
+        f.chips.delete("alert");
         Map<String, Object> custom = Json.fields("id", "custom", "text", "Keep me", "position", "bottom",
                 "look", "mine", "expires", 360, "priority", "high");
         ok(f.route("PUT", "chips", Json.fields("chips", List.of(custom, Json.fields("id", "second", "icon", "bell")))));
@@ -2188,6 +2250,7 @@ public final class PureTest {
         public String certSha256() { return fixtureIdentity.fingerprint(); }
         public String pinSha256() { return fixtureIdentity.pin(); }
         public int tlsFailures() { return failures.get(); }
+        public EventLog events() { return events; }
         boolean enabled = true, screen = true, overlay = true, show = true;
         long now = 1800000000123L;
         String saved, displayed, shownName, paired;
@@ -2275,6 +2338,7 @@ public final class PureTest {
         Fake() { restart(); }
 
         void restart() {
+            WebRtcSessions.reset();
             spokenJobs.clear();
             jobs.stop(job -> {});
             jobs.finished();
@@ -2783,6 +2847,7 @@ public final class PureTest {
             eq(Character.toUpperCase(ids[i].charAt(0)) + ids[i].substring(1), row.get("name"), "name");
             eq(true, row.get("builtin"), "built-in flag");
             expected.get(i).put("sticky_cap","inherit");
+            expected.get(i).putAll(Json.fields("font", "sans", "font_weight", "normal"));
             expected.get(i).putAll(Json.fields("icon_color","auto","chip_shape","auto",
                     "backdrop_color","#000000","backdrop_opacity",0,"edge_margin",3));
             expected.get(i).putAll(MotionPresets.DEFAULTS);
@@ -2841,7 +2906,7 @@ public final class PureTest {
                 {"device.port", 1023}, {"device.name", ""}, {"pairing.allowed", "true"},
                 {"display.max_visible", 7}, {"display.sticky_cap", 59}, {"display.night_start", "24:00"},
                 {"display.clock_stroke","wide"}, {"display.clock_shadow","light"}, {"display.status_edge_inset",-1}, {"display.status_edge_inset",97},
-                {"display.clock_size","huge"}, {"display.clock_font","missing"}, {"display.clock_enabled","yes"},
+                {"display.clock_size","giant"}, {"display.clock_font","missing"}, {"display.clock_enabled","yes"},
                 {"display.clock_weight","heavy"}, {"display.clock_placement","center"}, {"display.clock_format",24},
                 {"display.clock_color","#FF0"}, {"display.tint_color","blue"}, {"display.tint_opacity",7},
                 {"display.tint_opacity",65}, {"display.focus_while_playing", "yes"}, {"audio.volume_tv", 101}, {"mqtt.base_topic", "a/#"},
@@ -3356,6 +3421,261 @@ public final class PureTest {
             failure(() -> videoSpec(f, Json.fields("url","http://fixture.invalid","timeout",seconds)),400,"bad video");
     }
 
+    static void stallWatch() {
+        StallWatch w = new StallWatch(4000, 30000);
+        eq(-1, w.sample(0, 5), "first sample sets the baseline");
+        eq(-1, w.sample(3999, 5), "quiet under 4 s");
+        eq(StallWatch.STALLED, w.sample(4000, 5), "4 s without a frame");
+        eq(-1, w.sample(5000, 5), "stall reported once");
+        eq(StallWatch.LIVE, w.sample(6000, 9), "new frames clear it");
+        eq(-1, w.sample(9999, 9), "quiet under 4 s again");
+        eq(StallWatch.STALLED, w.sample(10000, 9), "second stall");
+        eq(StallWatch.ENDED, w.sample(36000, 9), "30 s without a frame ends");
+        eq(-1, w.sample(37000, 12), "ended is final");
+        eq(StallWatch.ENDED, w.state(), "ended state");
+        StallWatch quiet = new StallWatch(4000, 30000);
+        eq(-1, quiet.sample(0, 1), "baseline");
+        eq(StallWatch.ENDED, quiet.sample(30000, 1), "end without a prior stall sample");
+    }
+
+    static void webrtcFields() {
+        Fake f = new Fake();
+        String token = "1~abcdefghijklmnopqrstuv";
+        failure(() -> videoSpec(f, Json.fields("webrtc", Json.fields("token", "abcdefghijklmnopqrstuv"))), 400, "bad video");
+        check(CardSpec.web(videoSpec(f, Json.fields("whep", "https://fixture.invalid/api/webrtc?src=a"))), "whep accepted");
+        failure(() -> videoSpec(f, Json.fields("whep", "rtsp://fixture.invalid/a")), 400, "bad video");
+        Map<String,Object> brokered = Json.fields("token", token, "ice_servers", List.of(Json.fields("urls", List.of("stun:x"))));
+        eq(brokered, videoSpec(f, Json.fields("webrtc", brokered)).video.get("webrtc"), "webrtc accepted");
+        failure(() -> videoSpec(f, Json.fields("webrtc", Json.fields("token", "1~" + token.substring(3)))), 400, "bad video");
+        failure(() -> videoSpec(f, Json.fields("url", "rtsp://fixture.invalid/a", "whep", "https://fixture.invalid/w")), 400, "bad video");
+        List<Object> nine = new ArrayList<>();
+        for (int i = 0; i < 9; i++) nine.add(Json.fields("urls", "stun:x"));
+        failure(() -> videoSpec(f, Json.fields("webrtc", Json.fields("token", token, "ice_servers", nine))), 400, "bad video");
+        failure(() -> videoSpec(f, Json.fields("webrtc", Json.fields("token", token, "extra", 1))), 400, "bad video");
+    }
+
+    static void webrtcSessions() throws IOException {
+        Fake f = new Fake();
+        String a = f.issue("a"), b = f.issue("b");
+        String token = "tokentokentokentokento";
+        java.util.function.BiFunction<String, String, Reply> get = (who, path) -> {
+            try { return f.request("GET", path, bearer(who), ""); } catch (IOException e) { throw new AssertionError(e); }
+        };
+        java.util.function.Function<String, String> key = raw -> WebRtcSessions.keys().stream()
+                .filter(k -> k.endsWith("~" + raw)).findFirst().orElse(null);
+        failure(() -> WebRtcSessions.offer(token, null), 404, "unknown token");
+        check(WebRtcSessions.register(token, s -> {}) == null, "no player for a token no client sent");
+        Map<String,Object> card = Json.fields("id","cam","title","Cam","video",Json.fields("webrtc",Json.fields("token",token)));
+        eq(200, f.settingsRequest("POST", "/v1/cards", a, card).code, "card accepted");
+        String mine = key.apply(token);
+        check(mine != null && mine.matches("[0-9]+~" + token), "the TV keys the token by its client");
+        check(WebRtcSessions.register("9" + mine, s -> {}) == null, "a key no client holds opens no player");
+        List<String> scripts = new ArrayList<>();
+        WebRtcSessions.Session session = WebRtcSessions.register(mine, scripts::add);
+        check(session != null && token.equals(session.token), "player opens for the owner");
+        eq(409, get.apply(a, "/v1/webrtc/" + token).code, "try later before the offer");
+        eq(404, get.apply(b, "/v1/webrtc/" + token).code, "another client cannot read the offer");
+        eq(Json.fields(token, null), ok(get.apply(a, "/v1/webrtc")).get("tokens"), "an attempt without an offer lists null");
+        session.offer = "v=0";
+        Map<String,Object> offer = ok(get.apply(a, "/v1/webrtc/" + token));
+        eq("v=0", offer.get("sdp"), "offer served");
+        eq((double) session.attempt, offer.get("attempt"), "offer names its attempt");
+        eq(200, f.settingsRequest("POST", "/v1/webrtc/" + token, a, Json.fields("answer", "v=1", "attempt", session.attempt)).code, "answer");
+        eq(200, f.settingsRequest("POST", "/v1/webrtc/" + token, a, Json.fields("candidate", "candidate:1", "sdpMid", "0",
+                "sdpMLineIndex", 0, "attempt", session.attempt)).code, "candidate");
+        eq("answer(\"v=1\")", scripts.get(0), "answer forwarded first");
+        check(scripts.get(1).startsWith("candidate(") && !scripts.get(1).contains("attempt"), "candidate forwarded second");
+        eq(200, f.settingsRequest("POST", "/v1/webrtc/" + token, a, Json.fields("answer", "v=1", "attempt", session.attempt)).code,
+                "a resent answer (lost acknowledgement) is accepted");
+        eq(2, scripts.size(), "but not applied to the page twice");
+        eq(409, f.settingsRequest("POST", "/v1/webrtc/" + token, a, Json.fields("answer", "v=1", "attempt", session.attempt - 1)).code,
+                "an older attempt's answer is refused");
+        eq(400, f.settingsRequest("POST", "/v1/webrtc/" + token, a, Json.fields("answer", "v=1")).code, "attempt required");
+        eq(400, f.settingsRequest("POST", "/v1/webrtc/" + token, a, Json.fields("answer", "v=1", "extra", 1, "attempt", session.attempt)).code,
+                "bad webrtc");
+        eq(404, f.settingsRequest("POST", "/v1/webrtc/" + token, b, Json.fields("answer", "v=1", "attempt", session.attempt)).code,
+                "another client cannot answer");
+        eq(Json.fields(token, (double) session.attempt), ok(get.apply(a, "/v1/webrtc")).get("tokens"), "owner lists the ready attempt");
+        eq(Json.fields(), ok(get.apply(b, "/v1/webrtc")).get("tokens"), "other clients list nothing");
+        // The same value from another client is that client's own token: no conflict, nothing revealed.
+        eq(200, f.settingsRequest("POST", "/v1/cards", b, Json.fields("id","other","title","Cam",
+                "video",Json.fields("webrtc",Json.fields("token",token)))).code, "another client's equal token is its own");
+        eq(404, get.apply(b, "/v1/webrtc/" + token).code, "and it still cannot reach the first client's player");
+        long cursor = f.events.latest();
+        f.events.add("video.offer", Json.fields("id", "cam", "token", token, "attempt", session.attempt), session.owner);
+        java.util.function.Function<String, String> seen = who -> get.apply(who, "/v1/events?after=" + cursor).body;
+        check(seen.apply(a).contains("video.offer"), "owner sees the offer event");
+        check(!seen.apply(b).contains("video.offer") && f.since(cursor).isEmpty(), "other clients and MQTT do not");
+        WebRtcSessions.remove(session);
+        eq(Json.fields(token, null), ok(get.apply(a, "/v1/webrtc")).get("tokens"), "closed player leaves the token live");
+        check(f.cards.delete("cam"), "card cleared");
+        check(seen.apply(a).contains("video.retired"), "clearing retires the token");
+        check(!seen.apply(b).contains("video.retired"), "retirement goes only to the owner");
+        check(WebRtcSessions.register(mine, s -> {}) == null, "a retired token opens no player");
+        eq(Json.fields(), ok(get.apply(a, "/v1/webrtc")).get("tokens"), "retired token no longer listed");
+        check(f.cards.delete("other"), "other client's card cleared");
+
+        String one = "monitortokenmonitortok1", two = "monitortokenmonitortok2";
+        Map<String,Object> cams = Json.fields("id", "cams", "mode", "rotate", "interval", 5,
+                "streams", List.of(Json.fields("webrtc", Json.fields("token", one)), Json.fields("webrtc", Json.fields("token", two))));
+        eq(200, f.settingsRequest("POST", "/v1/monitors", a, cams).code, "monitor accepted");
+        long before = f.events.latest();
+        f.cards.tick();
+        f.now += 5000;
+        f.cards.tick();
+        eq(1, f.cards.detail("cams").get("stream_index"), "monitor advanced");
+        check(!get.apply(a, "/v1/events?after=" + before).body.contains("video.retired"), "rotation keeps every source's token");
+        eq(200, f.settingsRequest("POST", "/v1/monitors", a, Json.parse(Json.stringify(cams))).code, "same monitor posted again");
+        check(!get.apply(a, "/v1/events?after=" + before).body.contains("video.retired"), "replacing a monitor keeps the tokens both share");
+        eq(2, ((Map<?,?>) ok(get.apply(a, "/v1/webrtc")).get("tokens")).size(), "both monitor tokens live");
+        check(f.cards.delete("cams"), "monitor cleared");
+        String retired = get.apply(a, "/v1/events?after=" + before).body;
+        check(retired.contains(one) && retired.contains(two), "ending the monitor retires all its tokens");
+
+        // A request the TV refuses or skips never leaves a token behind.
+        String refused = "refusedtokenrefusedtok1", skipped = "skippedtokenskippedtok1";
+        before = f.events.latest();
+        eq(400, f.settingsRequest("POST", "/v1/cards", a, Json.fields("id","bad","category","Bad!","title","Cam",
+                "video",Json.fields("webrtc",Json.fields("token",refused)))).code, "invalid card refused");
+        f.screen = false; f.cards.screen(false);
+        Map<String,Object> late = ok(f.settingsRequest("POST", "/v1/cards", a, Json.fields("id","late","title","Cam",
+                "video",Json.fields("webrtc",Json.fields("token",skipped)))));
+        f.screen = true; f.cards.screen(true);
+        eq("skipped", late.get("state"), "a nonsticky camera card skips with the screen off");
+        retired = get.apply(a, "/v1/events?after=" + before).body;
+        check(retired.contains(refused) && retired.contains(skipped), "refused and skipped requests retire their tokens");
+        check(key.apply(refused) == null && key.apply(skipped) == null, "and the TV forgets them");
+
+        // A spoken card's reservation and a queued announcement keep their tokens until they end.
+        Object client = new Object();
+        String spoken = "spokentokenspokentoken1";
+        Map<String,Object> doc = Json.fields("id","spoken","title","Cam","video",Json.fields("webrtc",Json.fields("token",spoken)));
+        WebRtcSessions.Claim request = WebRtcSessions.claim(doc, client);
+        CardSpec reserved = new CardSpec(doc, f.settings);
+        long generation = f.cards.reserve(reserved);
+        f.cards.settle(request);
+        check(key.apply(spoken) != null, "a reservation keeps its token after the request");
+        f.cards.release("spoken", generation);
+        check(key.apply(spoken) == null, "releasing the reservation retires it");
+        String queued = "queuedtokenqueuedtoken1";
+        request = WebRtcSessions.claim(Json.fields("card", Json.fields("video", Json.fields("webrtc", Json.fields("token", queued)))), client);
+        WebRtcSessions.Claim job = request.hold();
+        f.cards.settle(request);
+        check(key.apply(queued) != null, "a queued announcement holds its card's token");
+        f.cards.settle(job);
+        f.cards.settle(job);
+        check(key.apply(queued) == null, "the job's end retires it, once");
+
+        check(WebRtcSessions.sameOrigin("https://whep.invalid:8443/s/1", "https://whep.invalid:8443/api/whep?src=a"), "same origin");
+        check(WebRtcSessions.sameOrigin("http://whep.invalid/s/1", "http://WHEP.invalid:80/w"), "default port and host case");
+        check(!WebRtcSessions.sameOrigin("https://other.invalid/s/1", "https://whep.invalid/w"), "another host");
+        check(!WebRtcSessions.sameOrigin("http://whep.invalid/s/1", "https://whep.invalid/w"), "another scheme");
+        check(!WebRtcSessions.sameOrigin("https://whep.invalid:9/s/1", "https://whep.invalid/w"), "another port");
+        check(!WebRtcSessions.sameOrigin("javascript:alert(1)", "https://whep.invalid/w"), "not http");
+        check(!WebRtcSessions.sameOrigin(null, "https://whep.invalid/w"), "missing");
+
+        // MQTT is not a paired client: it can name neither a token nor the TV's internal key for one.
+        eq(200, f.settingsRequest("POST", "/v1/cards", a, Json.fields("id", "held", "title", "Cam",
+                "video", Json.fields("webrtc", Json.fields("token", token)))).code, "HTTP card holds the token");
+        for (String named : List.of(token, "1~" + token, "2~" + token))
+            failure(() -> MqttTopics.run("card", bytes(Json.stringify(Json.fields("title", "mqtt", "announce", false,
+                    "video", Json.fields("webrtc", Json.fields("token", named))))), f, f.settings, f.cards, f.chips,
+                    f.requestIds), 400, "bad video");
+        failure(() -> MqttTopics.run("announce", bytes(Json.stringify(Json.fields("text", "hi", "card",
+                Json.fields("video", Json.fields("webrtc", Json.fields("token", "1~" + token)))))), f, f.settings,
+                f.cards, f.chips, f.requestIds), 400, "bad card");
+        check(f.cards.delete("held"), "held card cleared");
+
+        // A client with no keys left is forgotten; returning, it gets a fresh prefix, never a reused one.
+        Object first = new Object(), second = new Object();
+        java.util.function.BiFunction<Object, String, String> keyFor = (holder, value) -> {
+            Map<String, Object> asked = Json.fields("video", Json.fields("webrtc", Json.fields("token", value)));
+            WebRtcSessions.Claim claim = WebRtcSessions.claim(asked, holder);
+            claim.release();
+            @SuppressWarnings("unchecked") Map<String, Object> video = (Map<String, Object>) asked.get("video");
+            @SuppressWarnings("unchecked") Map<String, Object> webrtc = (Map<String, Object>) video.get("webrtc");
+            return (String) webrtc.get("token");
+        };
+        String once = keyFor.apply(first, "prefixtokenprefixtoken1");
+        java.util.Set<String> others = new java.util.HashSet<>(WebRtcSessions.keys());
+        others.remove(once);
+        eq(List.of("prefixtokenprefixtoken1"), WebRtcSessions.retire(others).get(first), "unheld key retired to its owner");
+        String again = keyFor.apply(first, "prefixtokenprefixtoken1");
+        String other = keyFor.apply(second, "prefixtokenprefixtoken1");
+        String prefixOnce = once.split("~")[0], prefixAgain = again.split("~")[0], prefixOther = other.split("~")[0];
+        check(!prefixOnce.equals(prefixAgain) && !prefixOther.equals(prefixOnce) && !prefixOther.equals(prefixAgain),
+                "a forgotten client returns with a new prefix and no prefix is reused");
+        others = new java.util.HashSet<>(WebRtcSessions.keys());
+        others.remove(again);
+        others.remove(other);
+        WebRtcSessions.retire(others);
+
+        // A client whose keys retired while its player was open is forgotten when the player closes.
+        Object lingering = new Object();
+        String lateKey = keyFor.apply(lingering, "latetokenlatetokenlate1");
+        WebRtcSessions.Session open = WebRtcSessions.register(lateKey, s -> {});
+        others = new java.util.HashSet<>(WebRtcSessions.keys());
+        others.remove(lateKey);
+        WebRtcSessions.retire(others);
+        String still = keyFor.apply(lingering, "latetokenlatetokenlate2");
+        eq(lateKey.split("~")[0], still.split("~")[0], "a client with an open player keeps its prefix");
+        others = new java.util.HashSet<>(WebRtcSessions.keys());
+        others.remove(still);
+        WebRtcSessions.retire(others);
+        WebRtcSessions.remove(open);
+        check(!keyFor.apply(lingering, "latetokenlatetokenlate3").split("~")[0].equals(lateKey.split("~")[0]),
+                "closing its last player forgets the client");
+
+        // Screen wake admits waiting cards as one step: the card that replaces another keeps its token.
+        f.screen = false;
+        f.cards.tick();
+        for (String[] waiting : new String[][]{{"wake1", "waketokenwaketokenwake1"}, {"wake2", "waketokenwaketokenwake2"}})
+            eq(200, f.settingsRequest("POST", "/v1/cards", a, Json.fields("id", waiting[0], "title", "Cam",
+                    "style", Json.fields("duration", 0, "stacking", "replace"),
+                    "video", Json.fields("webrtc", Json.fields("token", waiting[1])))).code, "a camera card waits for the screen");
+        long beforeWake = f.events.latest();
+        f.screen = true;
+        f.cards.tick();
+        String shown = "showing".equals(f.cards.detail("wake2").get("state")) ? "waketokenwaketokenwake2" : "waketokenwaketokenwake1";
+        check("showing".equals(f.cards.detail("wake1").get("state")) != "showing".equals(f.cards.detail("wake2").get("state")),
+                "one of the two cards shows after wake");
+        check(((Map<?, ?>) ok(get.apply(a, "/v1/webrtc")).get("tokens")).containsKey(shown), "the shown card keeps its token");
+        check(!get.apply(a, "/v1/events?after=" + beforeWake).body.contains(shown), "and it is not retired");
+        f.cards.delete("wake1");
+        f.cards.delete("wake2");
+
+        // A new receiver run starts with an empty registry.
+        WebRtcSessions.reset();
+        eq(Json.fields(), ok(get.apply(a, "/v1/webrtc")).get("tokens"), "reset forgets every key");
+        eq(f.events.stream, ok(get.apply(a, "/v1/webrtc")).get("stream"), "the list names its receiver run");
+
+        // A request from the previous run settling late cannot retire the new run's camera tokens.
+        CardBoard oldBoard = f.cards;
+        WebRtcSessions.Claim oldClaim = WebRtcSessions.claim(Json.fields("video", Json.fields("webrtc",
+                Json.fields("token", "oldrunoldrunoldrunoldr1"))), new Object());
+        f.restart();
+        String b2 = f.issue("b2");
+        eq(200, f.settingsRequest("POST", "/v1/cards", b2, Json.fields("id", "newrun", "title", "Cam",
+                "style", Json.fields("duration", 0), "video", Json.fields("webrtc",
+                Json.fields("token", "newrunnewrunnewrunnew1")))).code, "a card in the new run");
+        oldBoard.settle(oldClaim);
+        oldBoard.delete("wake1");
+        check(((Map<?, ?>) ok(get.apply(b2, "/v1/webrtc")).get("tokens")).containsKey("newrunnewrunnewrunnew1"),
+                "the old board retires nothing of the new run");
+        f.cards.delete("newrun");
+    }
+
+    static void eventOwners() {
+        EventLog log = new EventLog(() -> 0, new java.security.SecureRandom());
+        Object alice = new Object(), bob = new Object();
+        log.add("screen", Json.fields("on", true));
+        log.add("video.offer", Json.fields("token", "t"), alice);
+        eq(2, ((List<?>) log.await(0, 0, alice).get("events")).size(), "owner sees shared and own events");
+        eq(1, ((List<?>) log.await(0, 0, bob).get("events")).size(), "another client sees shared events only");
+        eq(1, ((List<?>) log.await(0, 0).get("events")).size(), "MQTT and Setup see shared events only");
+        eq(2L, log.await(0, 0, bob).get("seq"), "the cursor still advances past hidden events");
+    }
+
     static void buttonFields() {
         Fake f = new Fake();
         List<Object> buttons = new ArrayList<>();
@@ -3367,6 +3687,136 @@ public final class PureTest {
         for (Map<String,Object> b : List.of(Json.fields("label","x"),Json.fields("id","x","label","x".repeat(25)),
                 Json.fields("id","x","label","x","action","open")))
             failure(() -> f.post("a","buttons",List.of(b)),400,"bad buttons");
+    }
+
+    static void buttonIcons() {
+        Fake f = new Fake();
+        f.post("icons", "buttons", List.of(Json.fields("id", "grid", "icon", "mdi:view-grid"),
+                Json.fields("id", "both", "icon", "emoji:🔁", "label", "Cycle"),
+                Json.fields("id", "stay", "label", "Mark", "keep", true)));
+        for (Map<String,Object> b : List.of(Json.fields("id", "bare"), Json.fields("id", "x", "icon", "mdi:no-such-icon-x"),
+                Json.fields("id", "x", "icon", "camera"), Json.fields("id", "x", "label", "x", "keep", true, "action", "dismiss"),
+                Json.fields("id", "x", "label", "x", "keep", "yes"), Json.fields("id", "x", "label", "x", "extra", 1)))
+            failure(() -> f.post("bad", "buttons", List.of(b)), 400, "bad buttons");
+        f.cards.clear(Json.fields("all", true));
+        CardSpec kept = new CardSpec(Json.fields("id", "kept", "title", "t", "style", Json.fields("stacking", "stack"),
+                "buttons", List.of(Json.fields("id", "stay", "label", "Mark", "keep", true))), f.settings);
+        f.cards.post(kept);
+        eq(kept, f.cards.focusOwner(), "the kept-button card has focus");
+        long cursor = f.events.latest();
+        f.cards.press(kept, 0);
+        check(f.cards.owns(kept), "a kept event button leaves the card up");
+        check(f.since(cursor).toString().contains("card.button"), "and reports the press");
+    }
+
+    static void monitorButtons() {
+        Fake f = new Fake();
+        String url = "rtsp://fixture.invalid/synthetic";
+        List<Object> custom = List.of(Json.fields("id", "expand", "label", "Expand", "action", "expand"),
+                Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"),
+                Json.fields("id", "cycle_mode", "icon", "mdi:view-grid"));
+        for (List<Object> bad : List.of(List.<Object>of(Json.fields("id", "c", "icon", "mdi:view-grid")),
+                List.<Object>of(Json.fields("id", "d1", "label", "A", "action", "dismiss"), Json.fields("id", "d2", "label", "B", "action", "dismiss"))))
+            failure(() -> new MonitorSpec(Json.fields("streams", List.of(url, url), "buttons", bad), f.settings), 400, "bad monitor");
+        f.cards.postMonitor(new MonitorSpec(Json.fields("id", "cams", "mode", "wall", "max", 2,
+                "streams", List.of(url, url, url), "buttons", custom), f.settings));
+        CardSpec wall = f.cards.focusOwner();
+        eq("cams", wall.id, "monitor focused");
+        eq(3, wall.buttons.size(), "caller buttons");
+        long cursor = f.events.latest();
+        f.cards.press(wall, 2);
+        String pressed = f.since(cursor).toString();
+        check(pressed.contains("button=cycle_mode") && pressed.contains("mode=wall") && pressed.contains("stream_index=0"),
+                "the press names the monitor's mode and page: " + pressed);
+        check(f.cards.owns(wall), "a cycle press leaves the monitor up");
+        f.cards.press(wall, 0); // expand
+        f.cards.postMonitor(new MonitorSpec(Json.fields("id", "cams", "mode", "rotate",
+                "streams", List.of(url, url, url), "buttons", custom), f.settings));
+        CardSpec rotate = f.cards.focusOwner();
+        eq("cams", rotate.id, "the re-posted monitor keeps focus");
+        check(f.cards.showing().stream().anyMatch(e -> e.spec == rotate && e.expanded), "and stays expanded");
+
+        Fake hud = new Fake();
+        hud.cards.postMonitor(new MonitorSpec(Json.fields("id", "entry", "visibility", "hud",
+                "streams", List.of(url, url), "buttons", custom), hud.settings));
+        hud.cards.setHud(true);
+        eq("visible", hud.cards.hudStatus().get("monitor_state"), "HUD monitor open");
+        hud.cards.postMonitor(new MonitorSpec(Json.fields("id", "entry", "visibility", "hud", "mode", "wall",
+                "streams", List.of(url, url), "buttons", custom), hud.settings));
+        eq("visible", hud.cards.hudStatus().get("monitor_state"), "a re-posted open HUD monitor stays open");
+        eq("entry", hud.cards.focusOwner().id, "and keeps focus");
+    }
+
+    static void cornersRetriesAndChipMotion() throws IOException {
+        Fake f = new Fake();
+        String url = "rtsp://fixture.invalid/synthetic";
+        f.cards.postMonitor(new MonitorSpec(Json.fields("id", "cams", "streams", List.of(url)), f.settings));
+        f.cards.post(new CardSpec(Json.fields("id", "battery", "title", "Low battery",
+                "style", Json.fields("stacking", "stack")), f.settings));
+        List<CardBoard.Entry> corner = f.cards.showing();
+        corner.sort(CardBoard.STACK_ORDER);
+        List<String> order = new ArrayList<>();
+        for (CardBoard.Entry e : corner) order.add(e.spec.id);
+        eq(List.of("cams", "battery"), order, "a later card stacks beyond the monitor instead of moving it");
+        check(f.cards.showingMonitor(corner.get(0).spec) && !f.cards.showingMonitor(corner.get(1).spec),
+                "only a showing monitor's feed retries");
+
+        eq(List.of(5000L, 15000L, 30000L, 60000L, 60000L),
+                List.of(StallWatch.retryMs(0), StallWatch.retryMs(1), StallWatch.retryMs(2), StallWatch.retryMs(3),
+                        StallWatch.retryMs(9)), "retry waits 5 s, 15 s, 30 s, then every minute");
+
+        check(CardMotion.chip("none", true, false) == null && CardMotion.chip("none", false, false) == null, "none");
+        eq(List.of(0f, -.5f, 1f, 1f), floats(CardMotion.chip("slide_auto", true, false)), "top rows arrive from above");
+        eq(List.of(0f, .5f, 1f, 1f), floats(CardMotion.chip("slide_auto", true, true)), "bottom rows from below");
+        eq(List.of(-.5f, 0f, 1f, 1f), floats(CardMotion.chip("slide_left_fade", false, false)), "leave to the left");
+        eq(List.of(0f, 0f, .8f, 0f), floats(CardMotion.chip("grow", true, false)), "grow without fade");
+        eq(List.of(0f, 0f, 1.15f, 1f), floats(CardMotion.chip("grow", false, false)), "a leaving chip always fades");
+        eq(List.of(0f, 0f, 1f, 1f), floats(CardMotion.chip(null, false, false)), "default leave fades");
+
+        ok(f.route("PUT", "chips/moving", Json.fields("text", "Moving",
+                "style", Json.fields("transition_in", "slide_left_fade", "transition_out", "shrink"))));
+        eq("slide_left_fade", ((Map<?, ?>) f.chips.rows().get(0).get("style")).get("transition_in"), "chip transition kept");
+        error(f.route("PUT", "chips/moving", Json.fields("text", "Moving", "style", Json.fields("transition_in", "spin"))),
+                400, "bad chip");
+    }
+
+    static void fontNames() throws IOException {
+        for (String ok : List.of("sans", "thin", "google:Rubik", "google:Rubik:500", "google:Plus Jakarta Sans:600", "system:sans-serif-medium"))
+            eq(ok, FontNames.validate(ok, "font"), "valid font " + ok);
+        for (Object bad : new Object[]{"comic", "google:", "google:Rubik:450", "google:Ru/bik", "system:Sans", "system:", 5}) {
+            boolean refused = false;
+            try { FontNames.validate(bad, "font"); } catch (Settings.Invalid expected) { refused = true; }
+            check(refused, "font rejects " + bad);
+        }
+        eq("https://fonts.googleapis.com/css2?family=Plus%20Jakarta%20Sans:wght@600", FontNames.cssUrl("Plus Jakarta Sans", 600), "css url");
+        eq("https://fonts.gstatic.com/s/rubik/v1/abc.ttf", FontNames.ttfUrl("@font-face {\n  src: url(https://fonts.gstatic.com/s/rubik/v1/abc.ttf) format('truetype');\n}"),
+                "TrueType url from the CSS");
+        eq(null, FontNames.ttfUrl("src: url(https://evil.invalid/x.ttf)"), "only Google's font host");
+        check(FontNames.fontData(new byte[]{0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) && FontNames.fontData("OTTO........".getBytes(StandardCharsets.US_ASCII))
+                && !FontNames.fontData("<html>.......".getBytes(StandardCharsets.US_ASCII)), "font file magic");
+        eq("plus-jakarta-sans-600.ttf", FontNames.fileName("Plus Jakarta Sans", 600), "cache file name");
+        eq(List.of("sans-serif", "sans-serif-medium", "serif"), FontNames.families("<familyset><family name=\"sans-serif\"><font>x</font></family>"
+                + "<alias name=\"sans-serif-medium\" to=\"sans-serif\" weight=\"500\"/><family lang=\"und-Arab\"/><family name=\"serif\"/></familyset>"),
+                "families and aliases from fonts.xml");
+        eq(List.of(100, 400, 500, 700, 900, 400), List.of(FontNames.weightValue("thin"), FontNames.weightValue("normal"),
+                FontNames.weightValue("medium"), FontNames.weightValue("bold"), FontNames.weightValue("black"), FontNames.weightValue(null)), "weights");
+        Fake f = new Fake();
+        f.settings.putLook("rubik", Json.fields("style", Json.fields("font", "google:Rubik", "font_weight", "medium")));
+        eq("google:Rubik", f.settings.chipVisual("rubik").get("font"), "a look sets the font for its chips and cards");
+        CardSpec card = new CardSpec(Json.fields("id", "f", "title", "Hi", "look", "rubik", "style", Json.fields("font_weight", "bold")), f.settings);
+        eq(List.of("google:Rubik", "bold"), List.of(card.style.fields.get("font"), card.style.fields.get("font_weight")), "card font from its look, weight overridden");
+        failure(() -> new CardSpec(Json.fields("id", "g", "title", "Hi", "style", Json.fields("font", "papyrus")), f.settings), 400, "bad style");
+        ok(f.route("PUT", "chips/styled", Json.fields("text", "Font", "style", Json.fields("font", "system:serif", "font_weight", "light"))));
+        eq("system:serif", ((Map<?, ?>) f.chips.rows().get(0).get("style")).get("font"), "chip font kept");
+        f.settings.put(at("display.clock_font", "google:Rubik:500"));
+        f.settings.put(at("display.clock_weight", "medium"));
+        eq("google:Rubik:500", f.settings.display().get("clock_font"), "clock Google Font");
+    }
+
+    static List<Float> floats(float[] values) {
+        List<Float> list = new ArrayList<>();
+        for (float v : values) list.add(v);
+        return list;
     }
 
     static CardSpec buttonCard(Fake f, String id, String action, Object... styleFields) {
@@ -3397,6 +3847,34 @@ public final class PureTest {
             eq(preload.equals("all"),m.wantsWarm(0,1,2),"all includes non-neighbor");
         }
         failure(()->new MonitorSpec(Json.fields("streams",url,"preload",true),f.settings),400,"bad monitor");
+        MonitorSpec rotating = new MonitorSpec(Json.fields("streams",List.of(url,url),"mode","rotate"),f.settings);
+        eq(15,rotating.interval,"rotate default interval");
+        eq("next",rotating.preload,"rotate warms the next feed");
+        MonitorSpec wall = new MonitorSpec(Json.fields("streams",List.of(url,url,url,url,url,url),"mode","wall","max",4),f.settings);
+        eq(2,wall.streams.size(),"six feeds in pages of four");
+        eq(4,wall.streams.get(0).wall.size(),"first page");
+        eq(2,wall.streams.get(1).wall.size(),"second page");
+        eq(null,wall.streams.get(0).video,"a page has no video of its own");
+        eq("Cameras",wall.streams.get(0).title,"page title");
+        eq("large",wall.streams.get(0).style.fields.get("size"),"wall default size");
+        eq(0,wall.interval,"wall pages manually by default");
+        MonitorSpec expanded = new MonitorSpec(Json.fields("streams",List.of(url,url),"mode","wall","start","expanded"),f.settings);
+        eq("fullscreen",expanded.streams.get(0).style.fields.get("placement"),"start expanded");
+        for (Map<String,Object> bad : List.of(Json.fields("mode","grid"), Json.fields("mode","rotate","interval",4),
+                Json.fields("mode","rotate","interval",601), Json.fields("interval",10), Json.fields("mode","wall","max",10),
+                Json.fields("mode","rotate","max",2), Json.fields("start","big"), Json.fields("mode","wall","preload","next"))) {
+            Map<String,Object> request = new java.util.LinkedHashMap<>(bad);
+            request.put("streams", List.of(url,url));
+            failure(()->new MonitorSpec(request,f.settings),400,"bad monitor");
+        }
+        MonitorSpec parsed = new MonitorSpec(Json.parse("{\"mode\":\"wall\",\"max\":2,\"start\":\"expanded\",\"streams\":[\""
+                + url + "\",\"" + url + "\",\"" + url + "\"]}"), f.settings);
+        eq(2, parsed.max, "JSON max (a Double) accepted");
+        eq(2, parsed.streams.size(), "three feeds in pages of two");
+        eq(10, new MonitorSpec(Json.parse("{\"mode\":\"rotate\",\"interval\":10,\"streams\":[\"" + url + "\",\"" + url + "\"]}"),
+                f.settings).interval, "JSON interval accepted");
+        failure(()->new MonitorSpec(Json.parse("{\"mode\":\"wall\",\"max\":2.5,\"streams\":[\"" + url + "\"]}"),f.settings),400,"bad monitor");
+        pass("monitor modes: rotate defaults, wall pages of max cells, start expanded, and bad monitor for invalid combinations");
         eq("slide",playlist.streams.get(0).style.fields.get("transition_stream"),"default camera motion");
         f.cards.postMonitor(playlist);
         CardSpec first = f.cards.focusOwner();
@@ -3415,6 +3893,18 @@ public final class PureTest {
         check(!f.cards.showing().stream().filter(e->e.spec==current).findFirst().get().expanded,"Back minimizes");
         f.cards.back(current,900);
         eq(null,f.cards.focusOwner(),"Back releases remote to program");
+        Fake r = new Fake();
+        r.cards.postMonitor(new MonitorSpec(Json.fields("id","rot","mode","rotate","interval",5,"streams",List.of(url,url,url)),r.settings));
+        r.cards.tick();
+        r.now += 4999; r.cards.tick();
+        eq(0, r.cards.detail("rot").get("stream_index"), "not yet");
+        r.now += 1; r.cards.tick();
+        eq(1, r.cards.detail("rot").get("stream_index"), "first advance");
+        r.now += 5000; r.cards.tick();
+        eq(2, r.cards.detail("rot").get("stream_index"), "second advance");
+        r.now += 5000; r.cards.tick();
+        eq(0, r.cards.detail("rot").get("stream_index"), "wraps");
+        pass("monitor rotation advances every interval and wraps");
         eq(current,f.cards.parkedMonitor(),"shortcut targets exactly the parked stream");
         f.cards.focusMonitor(null);
         eq(null,f.cards.parkedMonitor(),"focused monitor does not intercept the shortcut");
@@ -3439,6 +3929,10 @@ public final class PureTest {
         Fake hudFake = new Fake();
         String url = "rtsp://fixture.invalid/synthetic";
         eq("always", hudFake.settings.display().get("chip_visibility"), "existing chip policy");
+        eq("always", hudFake.settings.display().get("hud_close_visibility"), "Close HUD hint shown by default");
+        hudFake.settings.put(at("display.hud_close_visibility", "briefly"));
+        eq("briefly", hudFake.settings.display().get("hud_close_visibility"), "Close HUD hint may fade");
+        hudFake.settings.put(at("display.hud_close_visibility", "always"));
         failure(() -> hudFake.cards.setHud(true), 409, "HUD is empty");
         check(!hudFake.cards.showIndicator("with_cards", false), "queue cannot reveal indicators");
         check(hudFake.cards.showIndicator("with_cards", true), "attached card reveals indicators");

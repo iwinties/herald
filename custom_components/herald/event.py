@@ -17,8 +17,10 @@ class Button(BoxEntity, EventEntity):
         if data["entry_id"] != self.coordinator.entry.entry_id:
             return
         if data["type"] == "card.button":
+            # A monitor's press also names its layout and feed (PLAN-20261201-monitor-buttons).
+            extra = {k: data[k] for k in ("mode", "stream_index") if k in data}
             self._trigger_event(
-                "button", {"card": data["id"], "button": data["button"]}
+                "button", {"card": data["id"], "button": data["button"], **extra}
             )
         elif data["type"] == "card.ended" and data.get("reason") == "dismissed":
             self._trigger_event("dismissed", {"card": data["id"]})

@@ -2,6 +2,7 @@ package co.tbrkr.herald;
 
 import java.net.URI;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
@@ -16,6 +17,8 @@ final class CardSpec {
     final Style style;
     final boolean idGiven;
     final long previewTimestamp;
+    /** Cells of a camera wall page (PLAN-20261201-camera-wall); null for every other card. */
+    final List<CardSpec> wall;
     static final long PREVIEW_AGE_SECONDS = 120;
 
     static boolean freshPreview(long timestamp, long nowSeconds) {
@@ -65,29 +68,75 @@ final class CardSpec {
         return Settings.object(value, error);
     }
 
+    /** A webrtc token as WebRtcSessions.claim rewrote it: "<client>~<token>". Raw tokens never reach a spec. */
+    private static final java.util.regex.Pattern TOKEN = java.util.regex.Pattern.compile("[0-9]{1,9}~[A-Za-z0-9_-]{22,64}");
+
+    /** Exactly one source: url (ExoPlayer), whep or webrtc (WebView; PLAN-20261201-webrtc-via-ha). */
     private static Map<String, Object> video(Map<String, Object> m) {
         Object tcp = m.getOrDefault("tcp", true);
-        if (!url(m.get("url"), true) || !(tcp instanceof Boolean)
+        int sources = (m.containsKey("url") ? 1 : 0) + (m.containsKey("whep") ? 1 : 0) + (m.containsKey("webrtc") ? 1 : 0);
+        if (sources != 1 || !(tcp instanceof Boolean)
                 || !(m.getOrDefault("muted", true) instanceof Boolean)) throw bad("video");
+        if (m.containsKey("url") && !url(m.get("url"), true)) throw bad("video");
+        if (m.containsKey("whep") && !url(m.get("whep"), false)) throw bad("video");
+        Map<String, Object> webrtc = m.containsKey("webrtc") ? webrtc(m.get("webrtc")) : null;
         try {
             int timeout = Settings.integer(m.getOrDefault("timeout", 12), "", 3, 60);
-            Map<String, Object> result = Json.fields("url", m.get("url"), "tcp", tcp, "timeout", timeout);
+            Map<String, Object> result = Json.fields("tcp", tcp, "timeout", timeout);
+            if (m.containsKey("url")) result.put("url", m.get("url"));
+            if (m.containsKey("whep")) result.put("whep", m.get("whep"));
+            if (webrtc != null) result.put("webrtc", webrtc);
             if (m.containsKey("muted")) result.put("muted", m.get("muted"));
             return result;
         } catch (Settings.Invalid invalid) { throw bad("video"); }
     }
 
-    private static List<Map<String, Object>> buttons(Object value) {
+    private static Map<String, Object> webrtc(Object value) {
+        Map<String, Object> w = object(value, "video");
+        for (String key : w.keySet())
+            if (!key.equals("token") && !key.equals("ice_servers") && !key.equals("data_channel")) throw bad("video");
+        if (!(w.get("token") instanceof String) || !TOKEN.matcher((String) w.get("token")).matches()) throw bad("video");
+        Object servers = w.getOrDefault("ice_servers", new ArrayList<>());
+        if (!(servers instanceof List) || ((List<?>) servers).size() > 8) throw bad("video");
+        for (Object server : (List<?>) servers) if (!(server instanceof Map)) throw bad("video");
+        Object channel = w.get("data_channel");
+        if (channel != null && (!(channel instanceof String) || ((String) channel).length() > 64)) throw bad("video");
+        Map<String, Object> result = Json.fields("token", w.get("token"), "ice_servers", servers);
+        if (channel != null) result.put("data_channel", channel);
+        return result;
+    }
+
+    /** True when the source plays in the WebView rather than ExoPlayer. */
+    static boolean web(CardSpec spec) {
+        return spec.video != null && (spec.video.containsKey("whep") || spec.video.containsKey("webrtc"));
+    }
+
+    /**
+     * Up to three buttons. Each has an id, an action (event, expand or dismiss), and a label, an icon
+     * (`mdi:` or `emoji:`) or both; `keep: true` on an event button reports the press without ending the
+     * card (PLAN-20261201-monitor-buttons).
+     */
+    static List<Map<String, Object>> buttons(Object value) {
         if (!(value instanceof List) || ((List<?>) value).size() > 3) throw bad("buttons");
         List<Map<String, Object>> result = new ArrayList<>();
         Set<Object> ids = new HashSet<>();
         for (Object item : (List<?>) value) {
             Map<String, Object> b = object(item, "buttons");
+            for (String field : b.keySet())
+                if (!Arrays.asList("id", "label", "action", "icon", "keep", "style").contains(field)) throw bad("buttons");
             Object label = b.get("label"), id = b.get("id"), action = b.getOrDefault("action", "event");
-            if (!key(id) || !ids.add(id) || !(label instanceof String) || ((String) label).isEmpty()
-                    || ((String) label).length() > 24 || !("event".equals(action) || "expand".equals(action)
+            Object icon = b.get("icon"), keep = b.get("keep");
+            boolean labelled = b.containsKey("label");
+            if (!key(id) || !ids.add(id) || labelled && (!(label instanceof String) || ((String) label).isEmpty()
+                    || ((String) label).length() > 24) || !labelled && icon == null
+                    || b.containsKey("icon") && !buttonIcon(icon)
+                    || b.containsKey("keep") && (!(keep instanceof Boolean) || !"event".equals(action))
+                    || !("event".equals(action) || "expand".equals(action)
                     || "dismiss".equals(action))) throw bad("buttons");
-            Map<String, Object> button = Json.fields("id", id, "label", label, "action", action);
+            Map<String, Object> button = Json.fields("id", id, "action", action);
+            if (labelled) button.put("label", label);
+            if (icon != null) button.put("icon", icon);
+            if (Boolean.TRUE.equals(keep)) button.put("keep", true);
             if (b.containsKey("style")) {
                 Map<String, Object> colors = object(b.get("style"), "buttons");
                 for (Map.Entry<String, Object> entry : colors.entrySet()) {
@@ -105,7 +154,20 @@ final class CardSpec {
         return result;
     }
 
+    /** Button icons are drawn as text, so only the font forms: `mdi:<name>` and `emoji:<1-8 code points>`. */
+    static boolean buttonIcon(Object icon) {
+        if (!(icon instanceof String)) return false;
+        String s = (String) icon;
+        if (Mdi.known(s)) return true;
+        if (!s.startsWith("emoji:")) return false;
+        String text = s.substring(6);
+        int length = text.codePointCount(0, text.length());
+        return length >= 1 && length <= 8 && text.codePoints().noneMatch(cp ->
+                Character.isWhitespace(cp) || Character.isSpaceChar(cp) || Character.isISOControl(cp));
+    }
+
     CardSpec(Map<String, Object> doc, Settings settings) {
+        wall = null;
         title = text(doc, "title", 120);
         message = text(doc, "message", 1000);
         from = text(doc, "from", 40);
@@ -151,21 +213,31 @@ final class CardSpec {
     }
 
     private CardSpec(CardSpec source, String id, Style style) {
+        this(source, id, style, source.title, source.video, source.wall);
+    }
+
+    private CardSpec(CardSpec source, String id, Style style, String title, Map<String, Object> video, List<CardSpec> wall) {
         this.id = id;
         this.style = style;
+        this.title = title;
+        this.video = video;
+        this.wall = wall;
         idGiven = source.idGiven;
         category = source.category;
-        title = source.title;
         message = source.message;
         from = source.from;
         priority = source.priority;
-        previewTimestamp = source.previewTimestamp;
-        image = source.image;
-        video = source.video;
+        previewTimestamp = wall != null ? 0 : source.previewTimestamp;
+        image = wall != null ? null : source.image;
         buttons = source.buttons;
     }
 
     CardSpec withId(String id) { return new CardSpec(this, id, style); }
+
+    /** A camera wall page: this card's identity, style and buttons with the given cells and no video of its own. */
+    CardSpec asWall(List<CardSpec> cells, String title) {
+        return new CardSpec(this, id, style, title, null, java.util.Collections.unmodifiableList(new ArrayList<>(cells)));
+    }
 
     CardSpec silent() { return new CardSpec(this, id, style.merge(Json.fields("sound", "none"), "style")); }
 

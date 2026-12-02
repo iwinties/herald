@@ -272,7 +272,7 @@ For one camera, pass `streams: camera.porch`. The default ID is `monitor`. A new
 
 ## Open the TV status overlay
 
-Replace the notify entity with your TV. Run these actions to show the clock and any active status chips when you open the HUD. The last action also works as a dashboard button.
+Replace the notify entity with your TV. Run these actions to show the clock and any active status chips when you open the HUD. The last action also works as a dashboard button. With `hud_close_visibility: briefly`, the **Close HUD · Back** hint fades after 4 seconds; Back still closes the HUD.
 
 ```yaml
 sequence:
@@ -282,6 +282,7 @@ sequence:
       clock_enabled: true
       clock_visibility: on_demand
       chip_visibility: on_demand
+      hud_close_visibility: briefly
   - action: herald.set_hud
     data:
       entity_id: notify.living_room_tv
@@ -300,3 +301,87 @@ data:
 ```
 
 Press Back from the corner, or send `herald.set_hud` with `state: closed`. Use `herald.clear_card` with `id: outside` to forget the monitor.
+
+## Show every camera on one screen
+
+Show up to four cameras at once, full screen. Press Back to return to the corner, or Dismiss to close it.
+
+```yaml
+action: herald.show_monitor
+target:
+  entity_id: notify.living_room_tv
+data:
+  id: wall
+  mode: wall
+  max: 4
+  start: expanded
+  streams:
+    - camera.driveway
+    - camera.front_door
+    - camera.yard
+```
+
+To cycle through the cameras one at a time instead, use `mode: rotate` with `interval: 15`. A TV decodes a limited number of streams at once (nine on an onn 4K Pro, one of them used by what is playing), so keep walls to cameras' sub-streams when you show more than four.
+
+### Cycle a monitor between single, rotating and wall
+
+Give the monitor a third, icon-only button. Its press reaches Home Assistant with the monitor's current mode, and an automation shows the same monitor again in the next mode. The monitor stays on screen and keeps the remote's focus on that button, so you can press it again.
+
+```yaml
+action: herald.show_monitor
+target:
+  entity_id: notify.living_room_tv
+data:
+  id: cameras
+  mode: single
+  streams: [camera.driveway, camera.front_door, camera.yard, camera.garage]
+  buttons:
+    - {id: expand, label: Expand, action: expand}
+    - {id: dismiss, label: Dismiss, action: dismiss}
+    - {id: cycle_mode, icon: mdi:cctv}
+```
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: herald_event
+    event_data: {type: card.button, id: cameras, button: cycle_mode}
+actions:
+  - variables:
+      next: "{{ {'single': 'rotate', 'rotate': 'wall', 'wall': 'single'}[trigger.event.data.mode] }}"
+      icon: "{{ {'single': 'mdi:cctv', 'rotate': 'mdi:autorenew', 'wall': 'mdi:view-grid'}[next] }}"
+  - action: herald.show_monitor
+    data:
+      device_id: "{{ trigger.event.data.device_id }}"
+      id: cameras
+      mode: "{{ next }}"
+      streams: [camera.driveway, camera.front_door, camera.yard, camera.garage]
+      buttons:
+        - {id: expand, label: Expand, action: expand}
+        - {id: dismiss, label: Dismiss, action: dismiss}
+        - {id: cycle_mode, icon: "{{ icon }}"}
+```
+
+### Page through more cameras than fit
+
+With more cameras than `max`, the wall shows them a page at a time. Left and Right turn the page. Add `interval` to turn it on a timer. A camera with a snapshot camera (a Unix-seconds `timestamp` attribute) can add `preview_camera` to show that still while its stream starts. After the first round, each cell that plays a stream URL shows the frame it last showed until its live picture returns. A WebRTC or WHEP cell shows its snapshot while that is recent, and Connecting… after it.
+
+```yaml
+action: herald.show_monitor
+target:
+  entity_id: notify.living_room_tv
+data:
+  id: wall
+  mode: wall
+  max: 4
+  interval: 20
+  streams:
+    - camera: camera.driveway
+      preview_camera: camera.driveway_snapshot
+    - camera.front_door
+    - camera.yard
+    - camera.garage
+    - camera.patio
+    - camera.side_gate
+```
+

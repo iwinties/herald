@@ -25,6 +25,8 @@ final class Style {
                 "layout", "card", "corner", "small", "border", "none", "border_color", "#FFFFFF",
                 "shadow", "none", "glow", "none", "accent_style", "bar", "title_color", "#FFFFFF",
                 "text_color", "#FFFFFF", "title_weight", "bold", "label", "none");
+        values.put("font", "sans");
+        values.put("font_weight", "normal");
         values.put("icon_color", "auto");
         values.put("chip_shape", "auto");
         values.put("backdrop_color", "#000000");
@@ -123,6 +125,8 @@ final class Style {
                 case "button_shape": v = Settings.choice(v, field, "square rounded pill"); break;
                 case "button_spacing": v = Settings.choice(v, field, "compact normal roomy"); break;
                 case "title_weight": v = Settings.choice(v, field, "bold normal"); break;
+                case "font": v = FontNames.validate(v, field); break;
+                case "font_weight": v = FontNames.weight(v, field); break;
                 case "label": v = Settings.choice(v, field, "none category"); break;
                 default:
                     if (!MotionPresets.OPTIONS.containsKey(key)) throw new AssertionError(key);

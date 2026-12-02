@@ -10,6 +10,8 @@ Other data goes only to clients you pair and to the Home Assistant, MQTT, ntfy a
 
 If you enable MQTT, your broker can receive identifiers, state and events. If you subscribe to ntfy, the server receives the topic names you request and any access token you configure. A server you use for pictures, audio or video receives the media request and sees the TV’s connection. These servers may be outside your network. Their operators control access and retention. Transport depends on your choices, including MQTT with or without TLS, private-address HTTP for ntfy and cleartext media URLs. The optional TvOverlay-compatible input also uses plain HTTP with a sender allowlist.
 
+If you choose a Google Font (`google:<Family>`) for the clock, a card, a chip or a Look, the TV downloads that font once over HTTPS from Google Fonts (`fonts.googleapis.com` and `fonts.gstatic.com`) and keeps it. Google receives the TV’s address and the font requested, under [Google’s privacy policy](https://policies.google.com/privacy). Built-in fonts and fonts the TV already has make no request.
+
 ## What stays on the TV and how to remove it
 
 Herald keeps the TV’s identity, settings, paired client names and token hashes on the device. Optional features also keep broker credentials, topic subscriptions and their access token, recent subscription positions and cached media. These let the TV recognize clients, reconnect to services and reuse media.

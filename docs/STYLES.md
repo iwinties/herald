@@ -14,6 +14,8 @@ The clock and status chips each have a visibility setting in **Display**.
 | With cards | While a card or corner monitor is on screen, or when you open the HUD. |
 | On demand | When you open the HUD. |
 
+In **Display**, choose the clock's font, weight (thin to black) and size (small to huge). A font is a built-in (sans, condensed, serif, mono, light or thin), a family the TV already has (`system:<family>`), or a Google Font set from Home Assistant or the API (`google:<Family>`, optionally with a weight such as `google:Rubik:500`). The TV downloads a Google Font once and keeps it. Until it arrives, the clock uses sans. [Font values](API.md#get-v1fonts) · [Privacy](PRIVACY.md)
+
 The clock also needs **Show clock** enabled. Fullscreen video hides both indicators. Closing the HUD restores each indicator’s chosen behavior. Chips expire on their original schedule.
 
 ## Choose an offline icon
@@ -93,6 +95,7 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | backdrop_color, backdrop_opacity | Color behind a visible card (#RRGGBB) and opacity (0–60 in steps of 5). | #000000, 0 |
 | title_color, text_color | #RRGGBB for title and body respectively | #FFFFFF |
 | title_weight | bold, normal | bold |
+| font, font_weight | The text font for cards, notifications and chips, with the same values as the clock font, and a weight from thin to black. Bold text such as a bold title uses at least bold. Built-in looks keep the defaults. | sans, normal |
 | button_style | solid, outline, underline, raised | solid |
 | button_shape | square, rounded, pill | rounded |
 | button_spacing | compact, normal, roomy | normal |
@@ -118,7 +121,10 @@ On Air uses zero outer margin. A short message stays still. A longer message scr
 
 ### Live camera view
 
-A single camera follows the source proportions. Select **Expand** to see the whole feed and **Minimize** to return to the corner. Status chips and the clock hide while the camera is expanded. **Dismiss** closes the card. [Watch it on a TV](images/field-camera.mp4)
+A camera wall shows up to nine feeds in a grid inside one monitor, defaults to the large card size, and fills the screen with Expand. While a feed connects, its cell shows a snapshot or, for a stream URL, the frame it last showed, labelled with its time. [Watch a wall](images/field-wall.mp4) · [Watch it page on a timer](images/field-wall-rotate.mp4)
+
+
+A single camera follows the source proportions. Select **Expand** to see the whole feed and **Minimize** to return to the corner. Status chips and the clock hide while the camera is expanded. **Dismiss** closes the card. If the feed stops, **Live** gives way to **Reconnecting…**, and the card shows **Live view ended** after 30 seconds without a picture. [Watch it on a TV](images/field-camera.mp4)
 
 A multi-camera monitor keeps its frame steady as you switch feeds. Square and portrait feeds have side bars. Set `style.transition_stream` to `slide`, `fade` or `none`. Android’s disabled-animation setting takes precedence. [Monitor controls](HOME_ASSISTANT.md#camera-monitors) · [Compare the feeds](images/field-monitor.mp4)
 
@@ -150,4 +156,4 @@ A single action can override any of the four palette colors through its own `sty
 
 The most recently accepted eligible card with buttons and focus auto can take focus. With `display.focus_while_playing:false`, buttons draw at half opacity with “Pause to use buttons” during external sound and become available when it stops. Select with Left/Right then OK. Selection starts at the first button. At the edge of a row, press toward another card to move to its nearest usable button. Up and Down work between rows. An expanded card keeps focus until minimized or dismissed. A small **Back** keycap under the actions shows how to close the focused card. A focused card handles only the four D-pad directions, D-pad center, Enter, numeric Enter and Back. Other keys pass to Android, including media and volume keys supported by the active route.
 
-An event button emits card.button then ends the card as button. Dismiss ends it as dismissed. Expand switches to fullscreen and gives a timed card at least 60 seconds. The action becomes **Minimize**. Selecting it restores the original placement and button label while the video keeps playing. A card that starts fullscreen minimizes to the upper right. Sticky cards keep their original cap. **Back** dismisses the card at either size. See the [API](API.md) for event fields and signal timing.
+An event button emits card.button then ends the card as button, unless it has `keep: true`. A button with an `icon` and no label is drawn as a compact icon-only button. Dismiss ends it as dismissed. Expand switches to fullscreen and gives a timed card at least 60 seconds. The action becomes **Minimize**. Selecting it restores the original placement and button label while the video keeps playing. A card that starts fullscreen minimizes to the upper right. Sticky cards keep their original cap. **Back** dismisses the card at either size. See the [API](API.md) for event fields and signal timing.

@@ -117,6 +117,12 @@ class FakeHerald:
         self.clips = {}
         self.jobs = {}
         self.announce_supported = True
+        self.webrtc_offers = {}
+        self.webrtc_attempts = {}
+        self.webrtc_live = {}
+        self.webrtc_list_stream = None
+        self.webrtc_posts = []
+        self.version = "0.2.0" if plain else "0.3.0"
         self.password = "SENTINEL-MQTT"
         self.settings = {
             "schema": 2,
@@ -131,6 +137,7 @@ class FakeHerald:
                 "clock_enabled": False,
                 "clock_visibility": "always",
                 "chip_visibility": "always",
+                "hud_close_visibility": "always",
             },
             "audio": {
                 "speaker_at_night": "urgent",
@@ -254,6 +261,7 @@ class FakeHerald:
             "looks": {"GET"},
             "announce": {"POST"},
             "stop": {"POST"},
+            "webrtc": {"GET"},
         }.get(path)
         if allowed is None and sep and key and "/" not in key:
             allowed = {
@@ -263,6 +271,7 @@ class FakeHerald:
                 "categories": {"DELETE", "PUT"},
                 "looks": {"DELETE", "PUT"},
                 "chips": {"DELETE", "PUT"},
+                "webrtc": {"GET", "POST"},
             }.get(group)
         if not allowed:
             return fail(404, "unknown path")
@@ -300,7 +309,7 @@ class FakeHerald:
             return ok(
                 app="herald",
                 api=1 if self.plain else 2,
-                version="0.2.0" if self.plain else "0.3.0",
+                version=self.version,
                 id=self.identity,
                 name=self.name,
                 model="Fixture",
@@ -331,7 +340,7 @@ class FakeHerald:
                 id=self.identity,
                 api=1 if self.plain else 2,
                 name=self.name,
-                version="0.2.0" if self.plain else "0.3.0",
+                version=self.version,
                 stream=self.stream,
                 event_seq=len(self.events),
                 quiet_seconds=4,
@@ -367,6 +376,18 @@ class FakeHerald:
             )
         if path == "hud" and method == "PUT":
             return ok(open=body["open"], monitor_state="none")
+        if path == "webrtc":
+            return ok(stream=self.webrtc_list_stream or self.stream, tokens=self.webrtc_live)
+        if group == "webrtc":
+            if key not in self.webrtc_offers:
+                return fail(404, "unknown token")
+            attempt = self.webrtc_attempts.get(key, 1)
+            if method == "GET":
+                return ok(sdp=self.webrtc_offers[key], attempt=attempt)
+            if body.get("attempt") != attempt:
+                return fail(409, "stale attempt")
+            self.webrtc_posts.append((key, {k: v for k, v in body.items() if k != "attempt"}))
+            return ok()
         if path == "monitors" and method == "POST":
             return ok(state="hidden" if body.get("visibility") == "hud" else "showing")
         if path == "settings":
@@ -572,7 +593,7 @@ async def environment(root, *, cast=False, port=18123):
     shutil.copytree(
         ROOT / "custom_components/herald", target / "herald", dirs_exist_ok=True
     )
-    fixtures = ["herald_test_tts"] + (["fake_cast"] if cast else [])
+    fixtures = ["herald_test_tts", "herald_test_camera"] + (["fake_cast"] if cast else [])
     for component in fixtures:
         shutil.copytree(
             Path(__file__).parent / "fixtures" / component,

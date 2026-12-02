@@ -23,6 +23,15 @@ final class MediaState {
         muted = muted(spec);
     }
 
+    /** True for a software decoder, by flag or by name, since some Android 10 OMX builds misreport the flag. */
+    static boolean softwareDecoder(String name, boolean softwareOnly) {
+        if (softwareOnly) return true;
+        if (name == null) return false;
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        return n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.startsWith("c2.google.")
+                || n.contains(".sw.") || n.contains(".software.");
+    }
+
     static boolean muted(CardSpec spec) {
         return (boolean) spec.video.getOrDefault("muted", !"on".equals(spec.style.fields.get("video_sound")));
     }

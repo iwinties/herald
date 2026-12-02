@@ -65,4 +65,6 @@ Open Herald and follow [Set up with the remote](#set-up-with-the-remote). For wi
 
 ### Ports and removal
 
-The native API uses HTTPS on port 7979 by default. The optional TvOverlay listener uses a separate port, normally 5001. To stop incoming notifications, select **Setup → Stop receiving**. Uninstalling Herald removes its settings and pairings.
+The native API uses HTTPS on port 7979 by default. If another app already uses the port, Setup says so and offers **Use port** with the next free port. PiPup uses 7979 by default. After the port changes, Home Assistant finds the TV again and offers to update its address. The optional TvOverlay listener uses a separate port, normally 5001. To stop incoming notifications, select **Setup → Stop receiving**. Uninstalling Herald removes its settings and pairings.
+
+**Keep receiving.** If Android stops Herald, opening Herald starts it again, and a background check restarts it the next time Android runs it: at most every 15 minutes, sometimes much later. On Android 12 and later that check needs **Battery (optional) → Exempt** in Setup's More options. A force stop keeps Herald off until you open it. **Status → Last stop** shows why it last stopped.

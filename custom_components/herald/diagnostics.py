@@ -35,6 +35,13 @@ def fields(source, *, flags="", numbers="", **choices):
 
 
 CONNECTION = ("off", "connecting", "connected", "error")
+EXIT_REASONS = (
+    "exited", "killed by system", "low memory", "crash", "native crash", "not responding",
+    "init failure", "permission change", "resources", "force stopped", "stopped by user",
+    "dependency died", "other", "frozen", "package changed", "package updated", "unknown",
+    "stopped unexpectedly",
+)
+RESTART_CAUSES = ("boot", "update", "setup", "shell", "open", "watchdog", "system")
 NIGHT_POLICY = ("urgent", "always", "never")
 CATEGORIES = [
     "general",
@@ -99,6 +106,9 @@ def receiver_status(source):
             result["version"] = match[1]
             if match[1] != version:
                 result["version_has_suffix"] = True
+    stop = source.get("last_stop")
+    if isinstance(stop, Mapping):
+        result["last_stop"] = fields(stop, reason=EXIT_REASONS, restart=RESTART_CAUSES)
     if "outputs" in source:
         result["outputs"] = [
             out for out in ("speaker", "tv") if out in rows(source["outputs"])

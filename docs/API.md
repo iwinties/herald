@@ -68,7 +68,23 @@ Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults 
 }
 ```
 
-`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `tcp`, `timeout`, `muted` and timestamped `preview`, plus an optional display `name`. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
+`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `whep` or `webrtc` (exactly one source), `tcp`, `timeout`, `muted` and timestamped `preview`, plus an optional display `name`. WebRTC sources are never preloaded. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
+
+A monitor shows its feeds in one of three modes.
+
+| Field | Values | Default |
+|---|---|---|
+| `mode` | `single` shows one feed, `rotate` advances to the next feed on its own, `wall` shows several feeds at once in a grid | `single` |
+| `interval` | 5–600 seconds between automatic advances. Not with `single`. | 15 for `rotate`; manual for `wall` |
+| `max` | 1–9 feeds per wall page. Wall only. | 4 |
+| `buttons` | 1–3 card buttons replacing Expand and Dismiss, with exactly one `dismiss` and at most one `expand`. Event buttons keep the monitor open (unless `keep: false`) and their `card.button` adds `mode` and `stream_index`. | Expand, Dismiss |
+| `start` | `minimized` (corner) or `expanded` (full screen). HUD monitors open minimized. | `minimized` |
+
+A wall shows up to `max` feeds in a grid (1×1, 2×1, 2×2, 3×2 or 3×3) and defaults to the large card size. With more feeds than `max`, Left and Right page through them, and an `interval` pages automatically. Wall feeds are always muted and may be URL, `whep` or `webrtc` sources. Until a feed's first live frame its cell shows a still: the source's timestamped `preview` (fetched when the wall arrives and shown for up to 120 seconds) or, for a URL feed whose page has been on screen, the frame it showed when the page left, labelled **Last seen** with its time. A `whep` or `webrtc` cell has no last frame until it plays, so it shows its preview while that is recent and Connecting… otherwise. While a feed plays, the cell keeps a small copy of a healthy frame every 5 seconds (a `whep` or `webrtc` page sends one when it can count frames). A feed that stops delivering frames shows Reconnecting… after 4 seconds over that frame, labelled **Last seen** with its time, so a frozen or half-decoded picture is never left on screen; after 30 seconds the attempt ends. A failed feed keeps its still and tries again after 5, 15 and 30 seconds, then every minute, while the monitor stays open; the others keep playing. A rotating monitor restarts its timer when you press Left or Right. `preload` must be `on_demand` for a wall and defaults to `next` for `rotate`. A TV decodes a limited number of streams at once (nine on an onn 4K Pro, one of them used by the program you are watching), so use camera sub-streams for walls of more than four.
+
+```json
+{"id":"outside","mode":"wall","max":4,"start":"expanded","streams":["rtsp://porch.example/live","rtsp://garden.example/live","rtsp://drive.example/live"]}
+```
 
 `preload` controls which sources each TV opens while the monitor is visible.
 
@@ -88,9 +104,25 @@ Both editions support the focus and HUD endpoints without Android Accessibility.
 
 Set `display.clock_visibility` and `display.chip_visibility` independently through `PUT /v1/settings`. Both accept `always` (default), `with_cards`, or `on_demand`. Enable the clock with `display.clock_enabled`.
 
+While the HUD is open and no card has the remote, a **Close HUD · Back** hint holds the remote at the bottom of the screen. Set `display.hud_close_visibility` to `briefly` to fade it 4 seconds after it appears (default `always`). Back still closes the HUD. Another key only shows the hint again, so a faded hint never acts.
+
 A paired client can read `GET /v1/hud` or send `PUT /v1/hud` with exactly `{"open":true}` or `{"open":false}`. For a closed HUD with an armed monitor, the response is `{"ok":true,"open":false,"monitor_state":"hidden"}`. Repeating a request is safe. `open` tracks the manual session. The monitor state is `none`, `hidden`, `waiting` for admission, or `visible`. An empty HUD, sleeping TV, missing overlay permission or unavailable focus returns 409 on open. Closing works even while asleep.
 
-Send `"visibility":"hud"` in a monitor request to arm one camera monitor per TV. Its default visibility is `independent`. A HUD monitor waits for an open session and a free slot. Back from the corner hides it and releases all streams, including preloaded ones. Opening again reconnects at the selected feed. Named focus can reveal it directly when a slot is available. Reuse the ID to replace expired URLs, or delete it before arming a different ID. Clear, Dismiss, expiry, or stopping the receiver removes the definition. [Shell example](../examples/curl.md#open-a-status-overlay)
+Send `"visibility":"hud"` in a monitor request to arm one camera monitor per TV. Its default visibility is `independent`. A HUD monitor waits for an open session and a free slot. Back from the corner hides it and releases all streams, including preloaded ones. Opening again reconnects at the selected feed. Named focus can reveal it directly when a slot is available. Reuse the ID to replace expired URLs or change the mode: an open monitor (independent or HUD) stays open, expanded if it was, focused if it was, with the same button selected. Delete it before arming a different ID. Clear, Dismiss, expiry, or stopping the receiver removes the definition. [Shell example](../examples/curl.md#open-a-status-overlay)
+
+### WebRTC sources
+
+`video.whep` is an http(s) WHEP endpoint (go2rtc `/api/webrtc?src=<name>`, Frigate, MediaMTX). The TV posts its offer there and plays the answer in the system WebView. The page posts from another origin, so the server must allow cross-origin requests (go2rtc: `api: origin: "*"`). When the server returns a session `Location` the page can read, on the same scheme, host and port as `video.whep`, the TV sends DELETE to it (without following redirects) when the player closes, also when the player closed while the POST was still waiting for its answer (up to 20 seconds). A relative `Location` is resolved against the URL that answered. `video.webrtc` lets a paired client broker a camera session: `token` (22–64 characters of `A–Z a–z 0–9 _ -`), `ice_servers` (up to 8 RTCIceServer objects) and an optional `data_channel` name. When the player is ready the TV emits `video.offer`. The client reads the offer and posts the camera's answer and candidates in order, each with the offer's `attempt`. Home Assistant's integration does this for `video.camera` entities that support WebRTC. Candidates that arrive before the answer wait on the TV until the answer is applied.
+
+A token belongs to the paired client whose card, monitor or announcement request carried it. Each client's tokens are separate: the same value from another client is that client's own token, and the signaling routes answer 404 for a token the asking client did not send. The `video.offer`, `video.closed` and `video.retired` events go only to that client, never to MQTT. Cards and announcements sent over MQTT or ntfy cannot carry a `webrtc` source. Each time a player opens for the token it gets a new `attempt`, so an answer meant for an earlier attempt gets 409 `stale attempt`. When no card or monitor can play the token any more, the TV emits `video.retired`; close its camera session and forget the token. That includes a request the TV refuses or a card it skips, so their tokens retire at once. A monitor keeps its sources' tokens until the monitor ends, also when it is replaced under the same ID; an announcement keeps its card's tokens until its job ends. A TV holds up to 256 tokens across all clients and answers 429 `too many cameras` beyond that.
+
+| Route | Request | Success | Errors |
+|---|---|---|---|
+| `GET /v1/webrtc` | — | `ok`, `stream` (the receiver run, as in status), `tokens`: each live token this client owns, with the `attempt` whose offer is ready or null | — |
+| `GET /v1/webrtc/<token>` | — | `ok`, `sdp`, `attempt` | 404 `unknown token`, 409 `try later` before the offer exists |
+| `POST /v1/webrtc/<token>` | `attempt` plus one of `answer` (sdp), `candidate` with `sdpMid` and `sdpMLineIndex`, or `error` (code) | `ok` | 404 `unknown token`, 409 `stale attempt`, 400 `bad webrtc` |
+
+A TV older than this API answers 404 to GET /v1/webrtc; clients skip reconciling with it.
 
 ## Pairing and device identity
 
@@ -172,6 +204,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `sound_playing`, `quiet_seconds` | Advisory external sound and whole seconds since the latest eligible true sample (initially since startup). |
 | `cards_visible`, `cards_queued`, `last_card` | Showing count, queued plus waiting count, and latest card lifecycle summary with id, category and state. |
 | `last_camera` | Latest video card since receiver start. Includes card state and end reason, elapsed milliseconds to window display, visible still, first frame and failure when observed, and preview and playback outcomes. |
+| `last_stop` | null, or the latest unexpected end of the service: `reason` (Android exit reason such as `low memory`, `crash`, `force stopped`, or `stopped unexpectedly` before Android 11), `at` (epoch seconds) and `restart` (`boot`, `update`, `setup`, `shell`, `open`, `watchdog`, `system`). |
 | `ntfy` | Worst subscription status: `unauthorized`, `error`, `connecting`, `connected`, or `off` when there are no active subscriptions. |
 | `settings_revision`, `mqtt`, `compat` | Current revision, broker status (`off`, `connecting`, `connected`, `error`), compatibility listener (`off`, `listening`, `port in use`). |
 
@@ -197,8 +230,11 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `card.updated` | `id` |
 | `card.ended` | `id`, `reason` = expired, cleared, replaced, dismissed, button, capped, stopped or failed |
 | `card.skipped` | `id`, `reason` = screen_off, hidden, night or over_playback (disabled is reserved) |
-| `card.button` | `id`, `button` (selected button ID) |
+| `card.button` | `id`, `button` (selected button ID); a monitor's also `mode` and `stream_index` |
 | `card.media` | `id`, `kind` image or video, `state` shown (image), playing (first video frame) or failed, `ms` since acceptance. Video failure after rendering includes `after_first_frame:true`. |
+| `video.offer` | `id`, `token`, `attempt`: a `webrtc` source has a WebRTC offer ready at `GET /v1/webrtc/<token>`. Sent only to the client that owns the token. |
+| `video.closed` | `id`, `token`, `attempt`: the player for that attempt was released. Close the camera session. A monitor may open the token again. Owner only. |
+| `video.retired` | `tokens`: no card or monitor can play these tokens any more. Close their sessions and forget them. Owner only. |
 | `announce.started` | `job` |
 | `announce.ended` | `job`, `result` = played, error or stopped, `voice_at` = epoch milliseconds when voice playback started or null if it never started |
 | `screen`, `sound` | `on` (screen) or `playing` (sound), boolean |
@@ -282,9 +318,9 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 | `id`, `category` | ID defaults to random 16 hex. Category defaults to `general`; unknown valid category IDs also resolve to `general`. |
 | `title`, `message`, `from` | Strings truncated without splitting a surrogate pair at 120, 1000 and 40 UTF-16 code units. Sender displays as “From …”. |
 | `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s) or `data` (base64, 1048576 decoded bytes). Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
-| `video` | Required `url` (RTSP, HTTP/S progressive, HLS or DASH); optional booleans `tcp` (force RTP over TCP, default true. Set false to try UDP first), `muted` (defaults according to style.video_sound), and `timeout` (integer 3–60 seconds, default 12). No RTSPS or SmoothStreaming. |
+| `video` | Exactly one source: `url` (RTSP, HTTP/S progressive, HLS or DASH), `whep` or `webrtc` (see [WebRTC sources](#webrtc-sources)). Optional booleans `tcp` (force RTP over TCP, default true. Set false to try UDP first), `muted` (defaults according to style.video_sound), and `timeout` (integer 3–60 seconds, default 12). No RTSPS or SmoothStreaming. |
 | `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url`. Omit the top-level `image` when using a preview. The TV labels the still with its local snapshot time and hides it on the first live frame. A missing or expired still leaves video running. Stills expire after 120 seconds. |
-| `buttons` | Up to three objects with unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
+| `buttons` | Up to three objects with unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `icon` (`mdi:<name>` or `emoji:<1–8 code points>`) draws before the label; with an icon the label may be omitted, which makes a compact icon-only button. `keep: true` on an event button reports `card.button` without ending the card. Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
 | `priority` | low, normal (default), high, critical |
 | `look` | Optional existing look ID. Omit to keep the category appearance. An unknown ID, null or a non-string returns 400 `bad look`. |
 | `announce` | Boolean or speech options. See [Spoken cards](#spoken-cards). |
@@ -305,7 +341,7 @@ Defaults below are the category base before looks and overrides.
 | icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `mdi:<name>` (offline Material Design Icon), `emoji:<text>` (1–8 Unicode code points, no whitespace, space characters or ISO controls), `image:<key>` (cached image key). A missing picture draws no icon. | Category icon |
 | duration | Integer seconds 3–3600, or 0 for a sticky card | Category duration |
 | sticky_cap | For a sticky card, inherit the TV cap, set 60–86400 seconds, or set 0 to remove its expiry timer. Dismissal, replacement and explicit clear still apply. | inherit |
-| stacking | replace, queue, stack | Category stacking |
+| stacking | replace, queue, stack | Category stacking. In a corner a monitor keeps the slot nearest the edge; later cards stack beyond it. |
 | sound | none, chime, clip:<key>. Plays through the announcement queue when the card appears, subject to night rules. Speak-and-show suppresses this sound. | none |
 | sound_volume | Integer 0–100 | 60 |
 | video_sound | on, off. An explicit video.muted boolean overrides it. Audible video mixes without requesting audio focus. | off |
@@ -344,7 +380,7 @@ Posting an existing ID replaces its whole spec. A showing card that remains elig
 
 Video uses the card’s `style.size` and retains its source aspect ratio. Expanding reuses the playing stream. Encoded resolution and bitrate come from the source.
 
-Pictures decode within 1920 px on the longest side and 2073600 pixels, then scale to at most 1280 px. The still or icon placeholder remains until the first frame. Video timeout starts with visible playback. Early error, end or timeout shows “Live view unavailable”. After the first frame, error or end restores the still with “Live view ended”. The card keeps its timer. An image loaded behind active video reports shown when uncovered.
+Pictures decode within 1920 px on the longest side and 2073600 pixels, then scale to at most 1280 px. The still or icon placeholder remains until the first frame. Video timeout starts with visible playback. Early error, end or timeout shows “Live view unavailable”. After the first frame, error or end restores the still with “Live view ended”. After the first frame, a feed that shows no new frame for 4 seconds hides **Live** and shows “Reconnecting…” until frames return (for `whep` and `webrtc` sources, when the WebView can count frames), over the last healthy frame kept every 5 seconds and labelled **Last seen**. After 30 seconds without a new frame it ends with “Live view ended”. A monitor's feed then tries again after 5, 15 and 30 seconds, then every minute, while the monitor is on screen; a notification's video does not. Sources below one frame every 4 seconds read as stalled. The card keeps its timer. An image loaded behind active video reports shown when uncovered.
 
 ## Spoken cards
 
@@ -403,11 +439,19 @@ Card validation runs first, followed by the speech wrapper, announcement member 
 herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","color":"#FFFFFF"}'
 ```
 
+### `GET /v1/fonts`
+
+| Request | Reply | Errors |
+|---|---|---|
+| No fields. | `system` (font families this TV declares, for `system:<family>`) and `downloaded` (Google Font files kept on the TV). | — |
+
+Cards, notifications, chips and looks take `font` and `font_weight` in `style` with the same values as `clock_font` and `clock_weight`; built-in looks leave them at sans, normal.
+
 ### `GET /v1/chips`
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| No fields. | `chips` array with optional sparse `style` and `id`, `text`, `icon`, `color`, `priority`, `look`, `position`, `expires_at` (epoch seconds or null). | 500 `store failed` if expiry cleanup fails. |
+| No fields. | `chips` array with optional sparse `style`, optional `visibility` and `id`, `text`, `icon`, `color`, `priority`, `look`, `position`, `expires_at` (epoch seconds or null). | 500 `store failed` if expiry cleanup fails. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/chips"
@@ -434,6 +478,10 @@ herald -sS -H @<(auth) -X DELETE "$box/v1/chips/status"
 ```
 
 A chip has `text` (0–40 UTF-16 units, default empty), `icon` (same built-in, MDI, emoji and cached picture forms as cards, default `none`), `color` (#RRGGBB, default #FFFFFF), `priority` (normal by default, or high), and integer `expires` (0–604800 seconds, default 0 = never). Empty text requires a visible icon. Deletes are explicit. Up to 12 chips persist across restarts. While the screen is on, high priority then newest appear first. Each position shows up to five chips plus a count of any others there. A visible high-priority chip pulses on appearance, promotion, or a text, icon or color change while high. At night the row uses 60% opacity. Pixel shift moves it up to 6 px every 120 seconds.
+
+Chip `style.transition_in` and `style.transition_out` take the card transition names; a chip uses its look's otherwise. A corner row stops short of a card in its band (for example a corner monitor), so chips narrow instead of running under it. When chips change, chips that stay slide to their new places, new chips arrive and removed chips leave with those transitions (slides travel half a chip and fade). `none` switches instantly.
+
+Chip `visibility` (`always`, `with_cards` or `on_demand`) overrides `display.chip_visibility` for that chip; omit it or send null to follow the TV. An open-door alert can show always while a summary waits for the HUD.
 
 Chip `style` accepts `chip_shape`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color`. Colors use #RRGGBB. Set `icon_color` to `auto` to use the chip color. An icon-only circle stays square. A circle with a label uses a pill. Omit `style` for the existing chip appearance.
 
@@ -622,7 +670,7 @@ A changed document increments `revision` and emits one settings.changed event. A
 | `device` | `name` 1–40 Unicode code points (initially Android device name or model), `port` 1024–65535 (7979). |
 | `pairing` | `allowed` true. |
 | `display` | `max_visible` 1–6 (3), `night_start` and `night_end` HH:MM local (22:00, 07:00), `chip_look` must name an existing look (default `glass`), `chip_placement` top_left (default), top, top_right, bottom_left, bottom or bottom_right. `pixel_shift` true, `sticky_cap` 60–86400 s (3600 by default), or 0 for no expiry timer, `focus_while_playing` true. |
-| `display` clock | `clock_enabled` false, `clock_placement` same six positions (top_right), `clock_font` sans (default), condensed, serif or mono, `clock_weight` normal or bold, `clock_size` small, medium or large, `clock_color` #RRGGBB (white), `clock_format` system, 12h or 24h. Clock size is independent of chips. Text effects use `clock_stroke` none (default), thin or thick and `clock_shadow` none, soft (default) or strong. `status_edge_inset` sets the shared row’s distance from the edge in pixels at 1080p (0–96, default 16), scaled with screen height. |
+| `display` clock | `clock_enabled` false, `clock_placement` same six positions (top_right), `clock_font` sans (default), condensed, serif, mono, light, thin, `system:<family>` (a family the TV's fonts.xml declares; `GET /v1/fonts` lists them) or `google:<Family>[:<weight>]` (any Google Font; the TV downloads its TrueType file once over HTTPS from Google Fonts and keeps it, drawing the default sans until it arrives), `clock_weight` thin, extralight, light, normal, medium, semibold, bold, extrabold or black, `clock_size` small, medium, large, xlarge or huge (2.2 %, 3 %, 4 %, 7 % or 10 % of the screen height), `clock_color` #RRGGBB (white), `clock_format` system, 12h or 24h. Clock size is independent of chips. Text effects use `clock_stroke` none (default), thin or thick and `clock_shadow` none, soft (default) or strong. `status_edge_inset` sets the shared row’s distance from the edge in pixels at 1080p (0–96, default 16), scaled with screen height. |
 | `display` program tint | `tint_color` #RRGGBB (black), `tint_opacity` 0–60 in steps of 5 (0 disables). A visible card with a positive backdrop takes precedence by priority, then newest. |
 | `audio` | `volume_tv` 70, `volume_speaker` 50 (both 0–100), `chime` true. `speaker_at_night` urgent (urgent requests only), always or never. |
 | `mqtt` | `enabled` false, `host` empty, `port` 1–65535 (1883), `tls` false, `username` empty, `password` write-only (empty or absent keeps it), `base_topic` herald (matches `[A-Za-z0-9_-][A-Za-z0-9_/-]{0,63}`), `discovery` true, `discovery_prefix` homeassistant, `commands` true. |

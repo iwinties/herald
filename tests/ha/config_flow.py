@@ -189,6 +189,11 @@ async def exercise(hass, a, b, root):
         hass.config_entries.flow.async_abort(flow["flow_id"])
         flow = await begin(hass, "127.0.0.1", 1)
         assert flow["errors"]["base"] == "cannot_connect"
+        plain = await extra_box(plain=True)
+        flow = await begin(hass, "127.0.0.1", plain.port)
+        assert flow["errors"]["base"] == "other_app"
+        hass.config_entries.flow.async_abort(flow["flow_id"])
+        print("PASS a plain-HTTP answer names another app")
         print("PASS errors map to form errors")
         old = entry.runtime_data
         b.next["GET", "status"] = (401, {"ok": False, "error": "unauthorized"})

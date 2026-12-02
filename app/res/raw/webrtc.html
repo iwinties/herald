@@ -1,0 +1,156 @@
+<!doctype html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain;display:block}</style>
+</head><body><video id="v" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+<script>
+// Herald WebRTC player (PLAN-20261201-webrtc-via-ha). WHEP or HA-brokered offer/answer.
+// Candidates that arrive before the answer wait until the remote description is set.
+// Audio counts as playing only while the unmuted element is playing and the receiver's decoded samples
+// advance, checked every second. A WHEP POST reports its answer's session Location before anything else,
+// so a player released mid-POST can still delete the session the server created.
+var pc = null, framed = false, chain = Promise.resolve(), answered = false, early = [], media = null;
+var playing = false, stopped = false, gotAnswer = false;
+function first(v) {
+  if (framed) return;
+  framed = true;
+  if (v.videoWidth && v.videoHeight) herald.size(v.videoWidth, v.videoHeight);
+  herald.firstFrame();
+  count(v);
+}
+// Reports frames shown so far once a second, so the TV can tell a stalled feed (PLAN-20261201-video-stall).
+// Without a frame counter the page reports nothing, and the TV runs no stall watch for it. Every five seconds
+// that frames advanced, it also sends a small JPEG of the picture, which the TV shows if the feed then stalls.
+function count(v) {
+  var n = 0, shown;
+  if (v.requestVideoFrameCallback) {
+    var tick = function () { n++; v.requestVideoFrameCallback(tick); };
+    v.requestVideoFrameCallback(tick);
+    shown = function () { return n; };
+  } else if (v.getVideoPlaybackQuality) {
+    shown = function () { var q = v.getVideoPlaybackQuality(); return q.totalVideoFrames - q.droppedVideoFrames; };
+  } else return;
+  var ticks = 0, kept = -1, canvas = null;
+  var timer = setInterval(function () {
+    if (stopped || !pc) { clearInterval(timer); return; }
+    var now = shown();
+    herald.frames(now);
+    if (++ticks % 5 || now <= kept || !v.videoWidth || !v.videoHeight) return;
+    kept = now;
+    try {
+      var w = Math.min(480, v.videoWidth), h = Math.max(1, Math.round(w * v.videoHeight / v.videoWidth));
+      canvas = canvas || document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(v, 0, 0, w, h);
+      herald.still(canvas.toDataURL('image/jpeg', 0.7));
+    } catch (e) {}
+  }, 1000);
+}
+function listen() {
+  var last = -1;
+  var timer = setInterval(function () {
+    if (!pc) { clearInterval(timer); return; }
+    pc.getStats().then(function (stats) {
+      var v = document.getElementById('v'), total = -1;
+      stats.forEach(function (r) {
+        if (r.type !== 'inbound-rtp' || (r.kind || r.mediaType) !== 'audio') return;
+        // Decoded samples only: packets arrive whether or not anything is played.
+        if (r.totalSamplesReceived !== undefined) total = Math.max(total, 0) + r.totalSamplesReceived;
+      });
+      // Packets arrive whether or not anything plays them; only a playing, unmuted element is heard.
+      if (total < 0 || !playing || v.paused || v.muted) { last = -1; return; }
+      if (last >= 0 && total > last) { clearInterval(timer); herald.audible(); }
+      last = total;
+    }).catch(function () {});
+  }, 1000);
+}
+function watch(v) {
+  var f = function () { first(v); };
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(f); else v.addEventListener('playing', f, {once: true});
+}
+function gather(p) {
+  return new Promise(function (done) {
+    if (p.iceGatheringState === 'complete') return done();
+    var t = setTimeout(done, 2000);
+    p.addEventListener('icegatheringstatechange', function () {
+      if (p.iceGatheringState === 'complete') { clearTimeout(t); done(); }
+    });
+  });
+}
+async function start(kind, url, servers, channel, muted) {
+  try {
+    var v = document.getElementById('v');
+    v.muted = muted;
+    v.addEventListener('playing', function () { playing = true; });
+    v.addEventListener('pause', function () { playing = false; });
+    v.addEventListener('emptied', function () { playing = false; });
+    pc = new RTCPeerConnection({iceServers: servers || []});
+    pc.addTransceiver('video', {direction: 'recvonly'});
+    pc.addTransceiver('audio', {direction: 'recvonly'});
+    if (channel) pc.createDataChannel(channel);
+    // One stream for every track, whether the sender groups audio and video or not. A new stream per
+    // track restarts the element, so the first-frame watch is armed again; first() runs once.
+    pc.ontrack = function (e) {
+      var tracks = media ? media.getTracks() : [];
+      if (tracks.indexOf(e.track) < 0) tracks.push(e.track);
+      media = new MediaStream(tracks);
+      v.srcObject = media;
+      v.play().catch(function () {});
+      if (media.getVideoTracks().length) watch(v);
+    };
+    if (!muted) listen();
+    pc.onconnectionstatechange = function () {
+      herald.log('pc ' + pc.connectionState);
+      if (pc.connectionState === 'failed') herald.failed('connection failed');
+    };
+    await pc.setLocalDescription(await pc.createOffer());
+    await gather(pc);
+    if (kind === 'webrtc') { herald.offer(pc.localDescription.sdp); return; }
+    if (stopped) return;
+    herald.posting();
+    var r;
+    try {
+      r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/sdp'}, body: pc.localDescription.sdp});
+    } catch (e) {
+      herald.session(''); // The POST is over: nothing to drain.
+      throw e;
+    }
+    // A relative Location belongs to the answering URL, which differs from url after a redirect.
+    var where = r.headers.get('Location');
+    // Only a created session (an ok answer) is deleted later; an error reply's Location names nothing of ours.
+    herald.session(r.ok && where ? new URL(where, r.url || url).href : '');
+    if (stopped) return;
+    if (!r.ok) { herald.failed('whep ' + r.status); return; }
+    await pc.setRemoteDescription({type: 'answer', sdp: await r.text()});
+  } catch (e) { herald.failed(String(e)); }
+}
+function add(c) {
+  return pc.addIceCandidate({candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex})
+    .catch(function (e) { herald.log('candidate ' + e); });
+}
+function answer(sdp) {
+  // A resent answer (its acknowledgement was lost) must not be applied twice: that fails a working player.
+  if (gotAnswer) { herald.log('duplicate answer ignored'); return; }
+  gotAnswer = true;
+  chain = chain.then(function () { return pc.setRemoteDescription({type: 'answer', sdp: sdp}); })
+    .then(function () {
+      answered = true;
+      var waiting = early;
+      early = [];
+      return waiting.reduce(function (p, c) { return p.then(function () { return add(c); }); }, Promise.resolve());
+    })
+    .catch(function (e) { herald.failed('answer ' + e); });
+}
+function candidate(c) {
+  if (!answered) { early.push(c); return; }
+  chain = chain.then(function () { return add(c); });
+}
+function remoteError(code) { herald.failed('remote ' + code); }
+// Released while a WHEP POST is in flight: play nothing, but let the POST finish to report its session.
+function stop() {
+  stopped = true;
+  if (pc) { try { pc.close(); } catch (e) {} }
+  var v = document.getElementById('v');
+  v.srcObject = null;
+}
+</script></body></html>

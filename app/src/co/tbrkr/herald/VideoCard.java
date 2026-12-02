@@ -9,24 +9,50 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.rtsp.RtspMediaSource;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
+import java.util.ArrayList;
+import java.util.List;
 
 final class VideoCard implements MediaState.Output {
     private final CardView view;
     private final CardBoard cards;
-    private final MediaState state;
+    private MediaState state;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Runnable timeout;
+    private Runnable timeout;
+    /** A showing monitor's failed feed tries again (PLAN-20261201-monitor-buttons T09); pop-ups end. */
+    private int failures;
+    private Runnable retry;
+    private boolean closed;
     private ExoPlayer player;
     private Player.Listener listener;
     private AnalyticsListener audioListener;
     private final Runnable ready;
     private final java.util.function.BooleanSupplier shedStandbys;
     private boolean retried;
+    private final Backend backend;
+    private WebRtcPlayer web;
+    private boolean software;
+    private boolean framed;
+    private Runnable stall;
+    /** Rendered frames of the current attempt and the stall watch over them (PLAN-20261201-video-stall). */
+    private final java.util.concurrent.atomic.AtomicLong frames = new java.util.concurrent.atomic.AtomicLong();
+    private androidx.media3.exoplayer.video.VideoFrameMetadataListener frameCounter;
+    private Runnable framePoll;
+    static final long STALL_BEFORE_READY_MS = 10500, STALL_AFTER_READY_MS = 3000;
+    /** Software decoders only, falling back to every decoder when none matches (PiPup #100). */
+    private static final MediaCodecSelector SOFTWARE = (mime, secure, tunneling) -> {
+        List<MediaCodecInfo> all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneling);
+        List<MediaCodecInfo> soft = new ArrayList<>();
+        for (MediaCodecInfo info : all) if (MediaState.softwareDecoder(info.name, info.softwareOnly)) soft.add(info);
+        return soft.isEmpty() ? all : soft;
+    };
 
     VideoCard(CardView view, CardBoard cards, Backend backend, Runnable ready,
             java.util.function.BooleanSupplier shedStandbys) {
@@ -34,19 +60,34 @@ final class VideoCard implements MediaState.Output {
         this.shedStandbys = shedStandbys;
         this.view = view;
         this.cards = cards;
-        state = new MediaState(view.spec, backend, this);
-        long generation = state.generation;
-        timeout = () -> state.timeout(generation);
+        this.backend = backend;
+        attempt();
+    }
+
+    /** Fresh playback state for one attempt; the software retry reuses it. */
+    private void attempt() {
+        MediaState next = new MediaState(view.spec, backend, this);
+        state = next;
+        long generation = next.generation;
+        timeout = () -> next.timeout(generation);
+        software = false;
+        retried = false;
     }
 
     static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted) {
+        return create(context, spec, muted, false);
+    }
+
+    static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted, boolean software) {
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF);
         Uri uri = Uri.parse((String) spec.video.get("url")).normalizeScheme();
         MediaSource.Factory factory = "rtsp".equals(uri.getScheme())
                 ? new RtspMediaSource.Factory().setForceUseRtpTcp((boolean) spec.video.get("tcp"))
                 : new DefaultMediaSourceFactory(context);
         MediaSource source = factory.createMediaSource(MediaItem.fromUri(uri));
-        ExoPlayer player = new ExoPlayer.Builder(context)
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(context).setEnableDecoderFallback(true);
+        if (software) renderers.setMediaCodecSelector(SOFTWARE);
+        ExoPlayer player = new ExoPlayer.Builder(context, renderers)
                 .setLoadControl(new DefaultLoadControl.Builder().setBufferDurationsMs(500, 2000, 250, 500).build())
                 .build();
         try {
@@ -67,8 +108,11 @@ final class VideoCard implements MediaState.Output {
     void start(ExoPlayer prepared) {
         CardSpec spec = view.spec;
         long generation = state.generation;
+        framed = false;
+        frames.set(0);
+        if (CardSpec.web(spec)) { startWeb(generation); return; }
         try {
-            player = prepared == null ? create(view.getContext(),spec,MediaState.muted(spec)) : prepared;
+            player = prepared == null ? create(view.getContext(),spec,MediaState.muted(spec),software) : prepared;
             if (prepared != null) audio(player,MediaState.muted(spec));
             listener = new Player.Listener() {
                 @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) {
@@ -76,22 +120,41 @@ final class VideoCard implements MediaState.Output {
                         view.videoSize(size.width,size.height,size.pixelWidthHeightRatio);
                 }
                 @Override public void onRenderedFirstFrame() {
-                    if (listener == this && state.owns(generation)) state.firstFrame(generation);
+                    if (listener != this) return;
+                    framed = true;
+                    if (stall != null) main.removeCallbacks(stall);
+                    if (state.owns(generation)) {
+                        state.firstFrame(generation);
+                        watchFrames(generation); // also after a software retry, which shows no new first frame
+                    }
                 }
                 @Override public void onPlayerError(PlaybackException ignored) {
                     if (listener != this || !state.owns(generation)) return;
-                    if (!retried && ignored.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                    int code = ignored.errorCode;
+                    if (!retried && code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                             && shedStandbys.getAsBoolean()) {
                         retried = true;
                         releasePlayer();
                         start(null);
+                    } else if (!software && (code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
+                            || code == PlaybackException.ERROR_CODE_DECODING_FAILED
+                            || code == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
+                            || code == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)) {
+                        softwareRetry(generation, "error " + code);
                     } else state.failed(generation);
                 }
                 @Override public void onPlaybackStateChanged(int playbackState) {
-                    if (listener == this && state.owns(generation) && playbackState == Player.STATE_ENDED) state.failed(generation);
+                    if (listener != this || !state.owns(generation)) return;
+                    if (playbackState == Player.STATE_READY && !framed && !software && stall != null) {
+                        main.removeCallbacks(stall);
+                        main.postDelayed(stall, STALL_AFTER_READY_MS);
+                    }
+                    if (playbackState == Player.STATE_ENDED) state.failed(generation);
                 }
             };
             player.addListener(listener);
+            frameCounter = (presentationTimeUs, releaseTimeNs, format, mediaFormat) -> frames.incrementAndGet();
+            player.setVideoFrameMetadataListener(frameCounter);
             audioListener = new AnalyticsListener() {
                 @Override public void onAudioPositionAdvancing(EventTime time, long startMs) {
                     if (audioListener == this) state.audioAdvancing(generation);
@@ -102,16 +165,46 @@ final class VideoCard implements MediaState.Output {
             if (size.height > 0) view.videoSize(size.width,size.height,size.pixelWidthHeightRatio);
             player.setVideoTextureView(view.videoTexture);
             main.postDelayed(timeout, (int) spec.video.get("timeout") * 1000L);
+            // The software attempt reuses this card's MediaState, whose timeout ends after the first
+            // rendered frame, so it gets its own first-frame deadline (Astra review 2026-12-01).
+            stall = software ? () -> { if (!framed) state.failed(generation); }
+                    : () -> { if (!framed) softwareRetry(generation, "no frame"); };
+            main.postDelayed(stall, software ? (int) spec.video.get("timeout") * 1000L : STALL_BEFORE_READY_MS);
             if (prepared == null) player.prepare();
             player.play();
         } catch (RuntimeException unavailable) { state.failed(generation); }
     }
 
+    /** whep or HA-brokered webrtc in the WebView (PLAN-20261201-webrtc-via-ha). */
+    private void startWeb(long generation) {
+        CardSpec spec = view.spec;
+        try {
+            WebRtcPlayer page = new WebRtcPlayer(view.getContext(), spec, state, backend, new WebRtcPlayer.Surface() {
+                @Override public void attach(android.webkit.WebView web) { view.addVideoView(web); }
+                @Override public void size(int width, int height) { view.videoSize(width, height, 1f); }
+                @Override public void frames(long count) {
+                    VideoCard.this.frames.set(count);
+                    watchFrames(state.generation);
+                }
+                @Override public void still(android.graphics.Bitmap frame) { view.rememberFrame(frame); }
+            }, MediaState.muted(spec));
+            web = page;
+            main.postDelayed(timeout, (int) spec.video.get("timeout") * 1000L);
+            page.start();
+        } catch (java.io.IOException | RuntimeException unavailable) { state.failed(generation); }
+    }
+
     ExoPlayer park() {
+        if (web != null) {
+            close();
+            return null;
+        }
         ExoPlayer saved = player;
         if (saved != null) {
             saved.removeListener(listener);
             saved.removeAnalyticsListener(audioListener);
+            if (frameCounter != null) saved.clearVideoFrameMetadataListener(frameCounter);
+            frameCounter = null;
             audio(saved,true);
             saved.clearVideoTextureView(view.videoTexture);
             player = null;
@@ -120,28 +213,112 @@ final class VideoCard implements MediaState.Output {
         return saved;
     }
 
-    void close() { state.release(); }
+    void close() {
+        closed = true;
+        if (retry != null) main.removeCallbacks(retry);
+        retry = null;
+        state.release();
+    }
+
+    /** The next attempt for a showing monitor's failed feed: an HA restart or a camera hiccup heals. */
+    private void scheduleRetry() {
+        if (closed || retry != null || !cards.showingMonitor(view.spec)) return;
+        long delay = StallWatch.retryMs(failures++);
+        Log.i("Herald", "video " + view.spec.id + " retry in " + delay / 1000 + " s");
+        view.stalled(true);
+        retry = () -> {
+            retry = null;
+            if (closed || !cards.showingMonitor(view.spec)) return;
+            attempt();
+            start(null);
+        };
+        main.postDelayed(retry, delay);
+    }
+
+    private void softwareRetry(long generation, String reason) {
+        if (software || !state.owns(generation)) return;
+        software = true;
+        Log.i("Herald", "video " + view.spec.id + " software decoder retry (" + reason + ")");
+        releasePlayer();
+        start(null);
+    }
 
     @Override public void releasePlayer() {
         main.removeCallbacks(timeout);
+        if (web != null) {
+            WebRtcPlayer page = web;
+            web = null;
+            page.release();
+        }
+        if (stall != null) main.removeCallbacks(stall);
+        if (framePoll != null) main.removeCallbacks(framePoll);
+        framePoll = null;
         if (player != null) {
             if (listener != null) player.removeListener(listener);
             if (audioListener != null) player.removeAnalyticsListener(audioListener);
+            if (frameCounter != null) player.clearVideoFrameMetadataListener(frameCounter);
             listener = null;
             audioListener = null;
+            frameCounter = null;
             player.release();
             player = null;
         }
     }
 
     @Override public void show(boolean playing, String caption) {
-        boolean liveStream = playing && (player != null && player.isCurrentMediaItemLive()
-                || "rtsp".equalsIgnoreCase(Uri.parse((String)view.spec.video.get("url")).getScheme()));
+        Object url = view.spec.video.get("url");
+        boolean liveStream = playing && (player != null && player.isCurrentMediaItemLive() || CardSpec.web(view.spec)
+                || url instanceof String && "rtsp".equalsIgnoreCase(Uri.parse((String) url).getScheme()));
         view.showVideo(playing, liveStream, caption);
-        if (playing) ready.run();
+        if (playing) {
+            failures = 0;
+            ready.run();
+            // WebRTC pages start the watch with their first frame report; a page without a counter has none.
+            if (!CardSpec.web(view.spec)) watchFrames(state.generation);
+        }
+    }
+
+    /** After the first frame: Reconnecting… after 4 s without a new frame, Live view ended after 30 s. */
+    private void watchFrames(long generation) {
+        if (framePoll != null || !state.owns(generation)) return;
+        StallWatch watch = new StallWatch(StallWatch.SHOW_MS, StallWatch.END_MS);
+        // A new attempt (software retry) clears a notice the previous one left, and counts from now.
+        view.stalled(false);
+        watch.sample(android.os.SystemClock.elapsedRealtime(), frames.get());
+        framePoll = new Runnable() {
+            private int ticks;
+            private long kept = -1;
+            @Override public void run() {
+                if (framePoll != this || !state.owns(generation)) return;
+                long count = frames.get();
+                int change = watch.sample(android.os.SystemClock.elapsedRealtime(), count);
+                // Texture feeds: keep a healthy frame every few seconds (page players send their own).
+                if (++ticks % StallWatch.STILL_EVERY == 0 && count > kept && watch.state() == StallWatch.LIVE
+                        && !CardSpec.web(view.spec)) {
+                    kept = count;
+                    view.rememberFrame(view.captureFrame());
+                }
+                if (change == StallWatch.STALLED) {
+                    view.stalled(true);
+                    Log.i("Herald", "video " + view.spec.id + " stalled");
+                } else if (change == StallWatch.LIVE) {
+                    view.stalled(false);
+                } else if (change == StallWatch.ENDED) {
+                    Log.i("Herald", "video " + view.spec.id + " ended after a 30 s stall");
+                    state.failed(generation);
+                    return;
+                }
+                main.postDelayed(this, 1000);
+            }
+        };
+        main.postDelayed(framePoll, 1000);
     }
 
     @Override public void receipt(String status, boolean afterFirstFrame) {
+        boolean first = failures == 0 && retry == null;
+        if ("failed".equals(status)) scheduleRetry();
+        // Retries report only a recovery, not every failed attempt.
+        if (!first && !"playing".equals(status)) return;
         long ms = cards.videoMedia(view.spec, status, afterFirstFrame);
         if (ms >= 0) Log.i("Herald", "video " + view.spec.id + " " + (afterFirstFrame ? "ended" : status) + " " + ms);
     }

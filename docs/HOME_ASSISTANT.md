@@ -24,6 +24,8 @@ Install Herald on both the TV and Home Assistant. Each TV box and the HA integra
 2. In **Settings → Devices & services**, select the discovered TV by name and address. For manual setup, choose **Add integration → Herald → Add a Herald box** and enter the host and port separately.
 3. Wake the TV and continue. Compare the fingerprint on both screens, then enter the six-digit code. Home Assistant saves the pairing for future calls.
 
+If the form says something other than Herald answered, another app such as PiPup holds the port. On the TV, open **Herald → Setup**, choose **Use port**, then enter that port.
+
 To try it, select **Developer tools → Actions** and send a message to the new TV notification entity.
 
 ```yaml
@@ -36,7 +38,13 @@ data:
 
 ### What the integration provides
 
-Each paired TV has a notification entity, a remote-button event entity, and sensors for screen state, sound, overlay permission, quiet time and recent cards or audio.
+When a TV's Herald app starts (an update, a reboot) or Home Assistant first reaches it, the integration fires a `herald_event` of type `receiver.started`; the app has forgotten its cards, monitors and HUD monitor, so an automation can set them up again.
+
+Camera sources from `webrtc` cameras keep working when Home Assistant restarts: the integration saves which camera each TV token belongs to, and a monitor's feed reconnects on its own once Home Assistant is back.
+
+Each paired TV has a notification entity, a remote-button event entity, sensors for screen state, sound, overlay permission, quiet time and recent cards or audio, and an update entity that shows when the TV app is older than the integration (it links the release and never installs).
+
+If a TV that was on stops answering for 15 minutes, Home Assistant shows a repair asking you to open Herald on that TV. It clears when the TV answers.
 
 ### Actions
 
@@ -57,9 +65,32 @@ Each paired TV has a notification entity, a remote-button event entity, and sens
 
 [Speech timing, retries, delivery results and other action options](HA_ACTIONS.md)
 
+### WebRTC cameras
+
+Cameras without a stream source, such as Home Assistant's Ring cameras, play over WebRTC. Home Assistant brokers the session through the paired TV API, so the TV needs no route to Home Assistant, but it does need internet access for cloud cameras. `video.transport` chooses the path: `auto` (default) uses the camera's stream when it has one and WebRTC otherwise, `stream` requires a stream source, and `webrtc` requires WebRTC. A camera that offers both may play faster over WebRTC.
+
+A card, announcement card or monitor that shows a camera, live or as a still `image`, needs read access to that camera for the user who runs the action.
+
 ### Camera monitors
 
-Choose **Herald: Show camera monitor**, select the TV, and add cameras in viewing order. By default the monitor stays until dismissed or cleared. Each camera needs a playable stream URL the TV can reach. Reopen the monitor to refresh an expired URL.
+`herald.show_monitor` takes `mode` (`single`, `rotate` or `wall`), `interval` (5–600 seconds), `max` (wall cameras per screen, 1–9) and `start` (`minimized` or `expanded`). `buttons` replaces Expand and Dismiss with your own (keep one Dismiss); a press of an event button arrives as a `herald_event` of type `card.button` with the monitor's `mode`, and on the TV's `event.<name>_button` entity with `card`, `button`, `mode` and `stream_index` attributes; the monitor stays open. [Cycle a monitor's layout from the TV](../examples/home-assistant.md#cycle-a-monitor-between-single-rotating-and-wall)
+
+```yaml
+action: herald.show_monitor
+data:
+  id: outside
+  mode: wall
+  max: 4
+  start: expanded
+  streams: [camera.driveway, camera.front_door, camera.yard]
+```
+
+
+Choose **Herald: Show camera monitor**, select the TV, and add cameras in viewing order. By default the monitor stays until dismissed or cleared. Each camera needs a playable stream URL the TV can reach or WebRTC support, in a single feed or a wall. Reopen the monitor to refresh an expired URL.
+
+A wall with more cameras than `max` shows a page at a time: Left and Right turn the page, and `interval` turns it on a timer. Add `preview_camera` to a source for a timestamped snapshot while it connects. After a page has been on screen, cells that play a stream URL show their last frames until the live pictures return; WebRTC and WHEP cells show their snapshot only while it is recent. [Page through more cameras](../examples/home-assistant.md#page-through-more-cameras-than-fit)
+
+Cameras the calling user cannot read are refused, for cards, announcement cards and monitors alike.
 
 | Remote | Result |
 |---|---|

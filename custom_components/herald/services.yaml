@@ -41,6 +41,7 @@ show_card:
         text: {}
     buttons:
       name: Buttons
+      description: Up to three buttons with id, action (event, expand or dismiss), and a label, an icon (mdi:... or emoji:...) or both. keep true on an event button reports the press without closing the card.
       selector:
         object: {}
     image:
@@ -165,6 +166,8 @@ show_card:
             title_color: &herald_title_color {"label": "Title color", "selector": {"text": {}}}
             text_color: &herald_text_color {"label": "Text color", "selector": {"text": {}}}
             title_weight: &herald_title_weight {"label": "Title weight", "selector": {"select": {"options": ["bold", "normal"]}}}
+            font: &herald_style_font {"label": "Font", "selector": {"select": {"custom_value": true, "options": ["sans", "condensed", "serif", "mono", "light", "thin", "google:Rubik", "google:Outfit:200"]}}}
+            font_weight: &herald_style_font_weight {"label": "Font weight", "selector": {"select": {"options": ["thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black"]}}}
             label: &herald_label {"label": "Label", "selector": {"select": {"options": ["none", "category"]}}}
             button_style: &herald_button_style {"label": "Button style", "selector": {"select": {"options": ["solid", "outline", "underline", "raised"]}}}
             button_shape: &herald_button_shape {"label": "Button shape", "selector": {"select": {"options": ["rounded", "square", "pill"]}}}
@@ -363,6 +366,15 @@ set_chip:
       name: Icon
       selector:
         text: {}
+    visibility:
+      name: When it shows
+      description: Overrides the TV's status chip visibility for this chip. Leave empty to follow the TV.
+      selector:
+        select:
+          options:
+          - {label: Always, value: always}
+          - {label: With cards, value: with_cards}
+          - {label: On demand (HUD), value: on_demand}
     style:
       name: Chip appearance
       selector:
@@ -375,6 +387,10 @@ set_chip:
             opacity: *herald_opacity
             border: *herald_border
             border_color: *herald_border_color
+            transition_in: *herald_transition_in
+            transition_out: *herald_transition_out
+            font: *herald_style_font
+            font_weight: *herald_style_font_weight
     expires:
       name: Clear after (seconds)
       selector:
@@ -682,6 +698,8 @@ save_look:
             title_color: *herald_title_color
             text_color: *herald_text_color
             title_weight: *herald_title_weight
+            font: *herald_style_font
+            font_weight: *herald_style_font_weight
             label: *herald_label
             button_style: *herald_button_style
             button_shape: *herald_button_shape
@@ -759,13 +777,24 @@ set_display:
           - {label: With cards, value: with_cards}
           - {label: On demand, value: on_demand}
     chip_visibility: {name: Status chip visibility, selector: *herald_status_visibility}
+    hud_close_visibility:
+      name: Close HUD hint
+      description: Briefly fades the hint 4 seconds after the HUD opens; Back still closes the HUD.
+      selector:
+        select:
+          options:
+          - {label: Always, value: always}
+          - {label: Briefly, value: briefly}
     clock_format: {name: Time format, selector: {select: {options: [system, 12h, 24h]}}}
-    clock_font: {name: Typeface, selector: {select: {options: [sans, condensed, serif, mono]}}}
-    clock_weight: {name: Weight, selector: {select: {options: [normal, bold]}}}
+    clock_font:
+      name: Typeface
+      description: A built-in name, system:<family> for a font on the TV, or google:<Family>[:<weight>] for any Google Font (the TV downloads it once).
+      selector: &herald_font {select: {custom_value: true, options: [sans, condensed, serif, mono, light, thin, "google:Rubik", "google:Outfit:200"]}}
+    clock_weight: {name: Weight, selector: &herald_font_weight {select: {options: [thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
     clock_stroke: {name: Clock text outline, selector: {select: {options: [none, thin, thick]}}}
     clock_shadow: {name: Clock text shadow, selector: {select: {options: [none, soft, strong]}}}
     status_edge_inset: {name: Clock and chip edge inset, selector: {number: {min: 0, max: 96, step: 1, unit_of_measurement: px at 1080p}}}
-    clock_size: {name: Clock size, selector: {select: {options: [small, medium, large]}}}
+    clock_size: {name: Clock size, selector: {select: {options: [small, medium, large, xlarge, huge]}}}
     clock_color: {name: Clock color, selector: {text: {}}}
     clock_placement: {name: Clock position, selector: {select: {options: [top_left, top, top_right, bottom_left, bottom, bottom_right]}}}
     tint_color: {name: Screen tint color, selector: {text: {}}}
@@ -849,11 +878,44 @@ show_monitor:
           - {label: On demand, value: on_demand}
           - {label: Next camera, value: next}
           - {label: All cameras, value: all}
+    mode:
+      name: Mode
+      description: Show one camera, rotate through them, or show several at once as a wall.
+      selector:
+        select:
+          options:
+          - {label: One camera, value: single}
+          - {label: Rotate, value: rotate}
+          - {label: Wall, value: wall}
+    interval:
+      name: Rotate every
+      description: Seconds before the next camera (rotate) or the next page of the wall. Leave empty to change only with the remote on a wall.
+      selector:
+        number: {min: 5, max: 600, unit_of_measurement: s}
+    max:
+      name: Cameras per screen
+      description: Wall only. Up to nine; a TV decodes a limited number of streams at once.
+      selector:
+        number: {min: 1, max: 9}
+    start:
+      name: Start
+      description: Open in the corner or fill the screen.
+      selector:
+        select:
+          options:
+          - {label: Minimized, value: minimized}
+          - {label: Expanded, value: expanded}
+    buttons:
+      name: Buttons
+      description: Replace Expand and Dismiss with up to three buttons (exactly one dismiss). Event buttons keep the monitor open and report the press with its mode.
+      selector:
+        object: {}
     streams:
       name: Streams
       required: true
       description: Choose cameras in viewing order. In YAML you can also supply one
-        URL, a list, or named source objects.
+        URL, a list, or named source objects; a source object can add preview_camera
+        for a timestamped snapshot while it connects.
       selector:
         entity:
           domain: camera

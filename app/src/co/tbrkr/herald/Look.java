@@ -16,7 +16,8 @@ final class Look {
     static {
         Set<String> keys = new LinkedHashSet<>(Arrays.asList(
             "placement", "size", "text_size", "background", "opacity", "layout", "corner", "border", "border_color",
-            "shadow", "glow", "accent_style", "title_color", "text_color", "title_weight", "label", "animation"));
+            "shadow", "glow", "accent_style", "title_color", "text_color", "title_weight", "label", "animation",
+            "font", "font_weight"));
         keys.add("icon");
         keys.add("icon_color");
         keys.add("chip_shape");
@@ -38,6 +39,8 @@ final class Look {
         Map<String, Object> classic = new LinkedHashMap<>(base);
         classic.keySet().removeAll(Arrays.asList("placement", "size", "text_size", "animation"));
         classic.keySet().removeAll(Arrays.asList("edge_margin", "icon", "icon_color", "chip_shape", "backdrop_color", "backdrop_opacity"));
+        // Built-in looks leave the typeface to the defaults; a custom look may set font and font_weight.
+        classic.keySet().removeAll(Arrays.asList("font", "font_weight"));
         classic.keySet().removeAll(MotionPresets.DEFAULTS.keySet());
         classic.keySet().removeAll(Style.BUTTON_DEFAULTS.keySet());
         builtin("classic", classic, Json.fields("shadow", "soft"));

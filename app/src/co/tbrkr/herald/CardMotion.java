@@ -37,6 +37,30 @@ final class CardMotion {
         return f.transformed(dx, dy, scale, preset.contains("fade") ? 0 : f.opacity);
     }
 
+    /**
+     * A chip's transition from its look's transition_in or transition_out: {dx, dy} in chip widths and
+     * heights, scale, and 1 when it fades; null for none. Slides travel half a chip and always fade, since a
+     * chip row is its own small window and a full slide would be cut at its edge (PLAN-20261201-monitor-buttons T10).
+     */
+    static float[] chip(String preset, boolean entering, boolean bottom) {
+        if (preset == null) preset = entering ? "slide_auto" : "fade";
+        String id = preset.replace("_fade", "");
+        if (id.equals("slide_auto")) id = bottom ? "slide_bottom" : "slide_top";
+        float dx = 0, dy = 0, scale = 1;
+        switch (id) {
+            case "none": return null;
+            case "slide_left": dx = -.5f; break;
+            case "slide_right": dx = .5f; break;
+            case "slide_top": dy = -.5f; break;
+            case "slide_bottom": dy = .5f; break;
+            case "grow": scale = entering ? .8f : 1.15f; break;
+            case "shrink": scale = entering ? 1.15f : .8f; break;
+            default: break; // fade
+        }
+        boolean fade = !entering || preset.contains("fade") || id.startsWith("slide") || id.equals("fade");
+        return new float[]{dx, dy, scale, fade ? 1 : 0};
+    }
+
     static Frame resize(Frame from, Frame to, String preset, float t) {
         if ("fade".equals(preset)) {
             Frame base = t < .5f ? from : to;

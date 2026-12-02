@@ -1,8 +1,10 @@
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import issue_registry as ir
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
+from . import webrtc
 from .coordinator import Box
 from .preview import PreviewView
 from .services import register, update_snapshots
@@ -54,6 +56,7 @@ async def async_setup_entry(hass, entry):
     box = Box(hass, entry)
     await box.async_config_entry_first_refresh()
     box.snapshots = await box.store.async_load() or []
+    await webrtc.restore(box)
     try:
         await box.snapshot()
     except ApiError as exc:
@@ -76,8 +79,10 @@ async def async_unload_entry(hass, entry):
         return True
     if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         box = entry.runtime_data
+        ir.async_delete_issue(hass, DOMAIN, box.issue_id())
         if box.event_task:
             box.event_task.cancel()
+        await webrtc.shutdown(box)
         hass.data[DOMAIN]["boxes"].pop(box.device_id, None)
         update_snapshots(hass)
         return True

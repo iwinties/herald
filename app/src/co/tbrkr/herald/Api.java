@@ -140,7 +140,13 @@ final class Api {
                 return status;
             case "/v1/announce":
                 method(req, "POST");
-                return backend.announce(new AnnounceSpec(body(req, in), settings));
+                Map<String,Object> spoken = body(req, in);
+                WebRtcSessions.Claim cameras = WebRtcSessions.claim(spoken, client);
+                try {
+                    AnnounceSpec announcement = new AnnounceSpec(spoken, settings);
+                    if (announcement.card != null && !cameras.keys.isEmpty()) announcement.cameras = cameras;
+                    return backend.announce(announcement);
+                } finally { cards.settle(cameras); }
             case "/v1/stop":
                 method(req, "POST");
                 backend.stop();
@@ -152,17 +158,26 @@ final class Api {
                 if (session.size() != 1 || !(session.get("open") instanceof Boolean))
                     throw CardSpec.bad("json");
                 return cards.setHud((boolean) session.get("open"));
+            case "/v1/webrtc":
+                method(req, "GET");
+                return Json.fields("ok", true, "stream", events.stream, "tokens", WebRtcSessions.list(client));
             case "/v1/monitors/focus":
                 method(req, "POST");
                 return cards.focusMonitor(null);
             case "/v1/monitors":
                 method(req, "POST");
-                return cards.postMonitor(new MonitorSpec(body(req, in), settings));
+                Map<String,Object> monitor = body(req, in);
+                WebRtcSessions.Claim streams = WebRtcSessions.claim(monitor, client);
+                try { return cards.postMonitor(new MonitorSpec(monitor, settings)); }
+                finally { cards.settle(streams); }
             case "/v1/cards":
                 if (req.method.equals("POST")) {
                     Map<String,Object> doc = body(req, in);
-                    return SpokenCards.post(new CardSpec(doc, settings), doc.containsKey("announce"), doc.get("announce"),
-                            settings, backend, cards, ids);
+                    WebRtcSessions.Claim camera = WebRtcSessions.claim(doc, client);
+                    try {
+                        return SpokenCards.post(new CardSpec(doc, settings), doc.containsKey("announce"), doc.get("announce"),
+                                settings, backend, cards, ids);
+                    } finally { cards.settle(camera); }
                 }
                 method(req, "GET");
                 return Json.fields("ok", true, "cards", cards.rows());
@@ -170,6 +185,9 @@ final class Api {
                 if (req.method.equals("POST"))
                     return Json.fields("ok", true, "cleared", cards.clear(body(req, in)));
                 return cardItem(req, "clear");
+            case "/v1/fonts":
+                method(req, "GET");
+                return Json.fields("ok", true, "system", FontNames.systemFamilies(), "downloaded", backend.downloadedFonts());
             case "/v1/chips":
                 if (req.method.equals("GET")) return Json.fields("ok", true, "chips", chips.rows());
                 method(req, "PUT");
@@ -186,7 +204,7 @@ final class Api {
                 return Json.fields("ok", true, "categories", settings.categories());
             case "/v1/events":
                 method(req, "GET");
-                return poll(queryAt < 0 ? "" : req.target.substring(queryAt + 1));
+                return poll(queryAt < 0 ? "" : req.target.substring(queryAt + 1), client);
             default:
                 if (path.matches("/v1/monitors/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/focus")) {
                     method(req, "POST");
@@ -245,6 +263,12 @@ final class Api {
                     settings.deleteCategory(key);
                     return Json.fields("ok", true);
                 }
+                if (path.matches("/v1/webrtc/[A-Za-z0-9_-]{22,64}")) {
+                    String webrtcToken = path.substring("/v1/webrtc/".length());
+                    if (req.method.equals("GET")) return WebRtcSessions.offer(webrtcToken, client);
+                    method(req, "POST");
+                    return WebRtcSessions.post(webrtcToken, client, body(req, in));
+                }
                 throw new Failure(404, "unknown path");
         }
     }
@@ -255,7 +279,7 @@ final class Api {
         return Json.fields("ok", true, "found", cards.delete(id));
     }
 
-    private Map<String, Object> poll(String query) {
+    private Map<String, Object> poll(String query, Auth.Client client) {
         long after = 0, seconds = 0;
         if (!query.isEmpty()) {
             for (String field : query.split("&", -1)) {
@@ -272,7 +296,7 @@ final class Api {
                 else throw new Failure(400, "bad query");
             }
         }
-        return events.await(after, seconds * 1000);
+        return events.await(after, seconds * 1000, client);
     }
 
     static Map<String, Object> body(Http.Request req, InputStream in) throws IOException {

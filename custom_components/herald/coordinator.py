@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -14,6 +15,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import ApiError, HeraldClient
+from . import const, webrtc
 from .const import DOMAIN
 from .services import update_snapshots
 from .support import AudioReceipts, CameraEvents, ConnectionHealth
@@ -58,6 +60,15 @@ class Box(DataUpdateCoordinator):
         self.camera_prepare = None
         self.audio_receipts = AudioReceipts()
         self.snapshot_lock = asyncio.Lock()
+        self.unreachable_since = None
+        self.webrtc = webrtc.tokens()
+        self.webrtc_store = webrtc.store_for(hass, entry.unique_id)
+        self.webrtc_tasks = set()
+        self.event_stream = None
+        self.webrtc_closed = False
+
+    def issue_id(self):
+        return f"not_receiving_{self.entry.entry_id}"
 
     async def request(self, *args, **kwargs):
         if self.auth_failed:
@@ -69,6 +80,8 @@ class Box(DataUpdateCoordinator):
                 self.auth_failed = True
                 if self.event_task and self.event_task is not asyncio.current_task():
                     self.event_task.cancel()
+                # Without pairing no answer, close or retirement can reach this integration.
+                webrtc.close_all(self)
                 # HA handles ConfigEntryAuthFailed during setup. A loaded entry
                 # can also lose auth in an action or long poll, outside refresh.
                 if self.event_task is not None:
@@ -80,10 +93,29 @@ class Box(DataUpdateCoordinator):
         try:
             data = await self.request("GET", "status")
             self.health.status_at = time.monotonic()
+            self.unreachable_since = None
+            ir.async_delete_issue(self.hass, DOMAIN, self.issue_id())
             return data
         except ApiError as exc:
             if exc.requires_reauth and self.event_task is None:
                 raise ConfigEntryAuthFailed("Pairing required") from None
+            now = time.monotonic()
+            if self.unreachable_since is None:
+                self.unreachable_since = now
+            if (
+                now - self.unreachable_since >= const.NOT_RECEIVING_AFTER
+                and (self.data or {}).get("screen_on") is True
+            ):
+                ir.async_create_issue(
+                    self.hass,
+                    DOMAIN,
+                    self.issue_id(),
+                    is_fixable=False,
+                    is_persistent=False,
+                    severity=ir.IssueSeverity.WARNING,
+                    translation_key="not_receiving",
+                    translation_placeholders={"name": self.entry.title},
+                )
             raise UpdateFailed(exc.error) from None
 
     async def snapshot(self):
@@ -104,8 +136,12 @@ class Box(DataUpdateCoordinator):
 
     async def events(self):
         cursor, stream = self.data["event_seq"], self.data["stream"]
+        self.event_stream = stream
         delay = 5
         recovering = False
+        # Camera sessions are reconciled here only, one at a time, after a gap, a restart or a recovery,
+        # for the receiver run this loop follows; a failed reconcile stays due and is retried.
+        reconcile_due = False
         while not self.auth_failed:
             try:
                 batch = await self.request("GET", "events", after=cursor, wait=25)
@@ -121,11 +157,22 @@ class Box(DataUpdateCoordinator):
                             self.health.counts[name] += 1
                     if batch["stream"] != stream:
                         self.camera_events = CameraEvents()
+                        # A restarted receiver has no players: no close event will come for them.
+                        # Requests it accepted since starting keep their tokens; reconcile finds them.
+                        webrtc.receiver_restarted(self)
+                        # A new receiver run (or this integration's first look at it) forgot every card,
+                        # monitor and HUD definition: automations can set them up again.
+                        self.hass.bus.async_fire(
+                            "herald_event",
+                            {"type": "receiver.started", "device_id": self.device_id, "entry_id": self.entry.entry_id},
+                        )
                     else:
                         self.camera_events.pending.clear()
                     self.health.resync_at = time.monotonic()
                     self.async_set_updated_data(fresh)
                     cursor, stream = fresh["event_seq"], fresh["stream"]
+                    self.event_stream = stream
+                    reconcile_due = True
                 else:
                     for event in batch["events"]:
                         await self.process_event(event)
@@ -135,6 +182,11 @@ class Box(DataUpdateCoordinator):
                     self.health.counts["recoveries"] += 1
                     self.health.recovery_at = time.monotonic()
                     recovering = False
+                    # A request whose reply was lost meanwhile may or may not have reached the TV.
+                    reconcile_due = True
+                if reconcile_due:
+                    await webrtc.reconcile(self)
+                    reconcile_due = False
                 delay = 5
             except ConfigEntryAuthFailed:
                 return
@@ -152,6 +204,15 @@ class Box(DataUpdateCoordinator):
 
     async def process_event(self, event):
         kind = event["type"]
+        if kind == "video.offer":
+            webrtc.start_offer(self, event)
+            return
+        if kind == "video.closed":
+            webrtc.handle_closed(self, event)
+            return
+        if kind == "video.retired":
+            webrtc.handle_retired(self, event)
+            return
         if kind == "settings.changed":
             await self.snapshot()
         data = dict(self.data)

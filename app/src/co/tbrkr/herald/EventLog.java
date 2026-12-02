@@ -9,11 +9,15 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
-/** A fresh cursor namespace per service instance. No lock is held during a socket write. */
+/**
+ * A fresh cursor namespace per service instance. No lock is held during a socket write.
+ * An event with an owner (a paired client) is served only to that client, never to MQTT or Setup.
+ */
 final class EventLog {
     final String stream;
     private final LongSupplier clock;
     private final Deque<Map<String, Object>> ring = new ArrayDeque<>();
+    private final Deque<Object> owners = new ArrayDeque<>();
     private long seq;
     private int waiters;
 
@@ -24,17 +28,27 @@ final class EventLog {
 
     synchronized long latest() { return seq; }
 
-    synchronized void add(String type, Map<String, Object> fields) {
+    void add(String type, Map<String, Object> fields) { add(type, fields, null); }
+
+    synchronized void add(String type, Map<String, Object> fields, Object owner) {
         Map<String, Object> event = new java.util.LinkedHashMap<>(fields);
         event.put("seq", ++seq);
         event.put("type", type);
         event.put("time", clock.getAsLong());
-        if (ring.size() == 256) ring.removeFirst();
+        if (ring.size() == 256) {
+            ring.removeFirst();
+            owners.removeFirst();
+        }
         ring.addLast(java.util.Collections.unmodifiableMap(event));
+        owners.addLast(owner == null ? NONE : owner);
         notifyAll();
     }
 
-    synchronized Map<String, Object> await(long after, long waitMs) {
+    private static final Object NONE = new Object();
+
+    Map<String, Object> await(long after, long waitMs) { return await(after, waitMs, null); }
+
+    synchronized Map<String, Object> await(long after, long waitMs, Object viewer) {
         if (after == seq && waitMs > 0) {
             if (waiters == 4) throw new Api.Failure(429, "too many waiters");
             long remaining = TimeUnit.MILLISECONDS.toNanos(waitMs);
@@ -52,8 +66,10 @@ final class EventLog {
             }
         }
         List<Object> events = new ArrayList<>();
+        java.util.Iterator<Object> owner = owners.iterator();
         for (Map<String, Object> event : ring) {
-            if ((long) event.get("seq") > after) events.add(event);
+            Object by = owner.next();
+            if ((long) event.get("seq") > after && (by == NONE || by == viewer)) events.add(event);
         }
         return Json.fields("ok", true, "stream", stream, "seq", seq, "events", events,
                 "gap", after < seq - ring.size(), "reset", after > seq);

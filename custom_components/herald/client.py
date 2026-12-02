@@ -164,6 +164,9 @@ class HeraldClient:
                 return data
         except aiohttp.ServerFingerprintMismatch:
             raise ApiError(0, "certificate changed") from None
+        except aiohttp.ClientSSLError:
+            # A plain-HTTP app (PiPup also uses 7979) on the port fails the TLS handshake.
+            raise ApiError(0, "not https") from None
         except aiohttp.ConnectionTimeoutError:
             raise ApiError() from None
         except (

@@ -18,13 +18,33 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * One chip position's row in its own overlay window. On a rebuild, chips that stay slide from where they
+ * were, new ones arrive and removed ones leave with their look's transition_in / transition_out, while the
+ * window keeps its larger size so nothing is cut (PLAN-20261201-monitor-buttons T10).
+ */
 final class ChipBar extends LinearLayout {
+    private static final String CLOCK = "~clock";
+    static final long MOVE_MS = 300, ENTER_MS = 260, LEAVE_MS = 150;
+    /** A chip that stays waits this long while removed chips fade, so it never slides beneath one of them. */
+    static final long MAKE_ROOM_MS = 110;
     private android.widget.TextClock clock;
+    /** The current children by chip id (the clock and the overflow count included). */
+    private final Map<String, View> keyed = new java.util.HashMap<>();
+    private int heldWidth, heldHeight;
+    private boolean holding;
+    private final Runnable release = () -> { holding = false; requestLayout(); };
 
     ChipBar(Context context) {
         super(context);
         setClipChildren(false);
         setClipToPadding(false);
+    }
+
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        super.onMeasure(widthSpec, heightSpec);
+        // During a transition the window keeps the larger of its old and new sizes, anchored at its edge.
+        if (holding) setMeasuredDimension(Math.max(getMeasuredWidth(), heldWidth), Math.max(getMeasuredHeight(), heldHeight));
     }
 
     private static final class ClockText extends android.widget.TextClock {
@@ -73,22 +93,40 @@ final class ChipBar extends LinearLayout {
 
     void render(ChipLayout.Group group, Settings settings, ImageStore images, ChipPulse pulses,
             int height, int width, Map<String,Object> clockSettings, String groupPosition) {
+        // Where each child is on screen now (mid-transition included), before the rebuild moves it.
+        Map<String, int[]> was = new java.util.HashMap<>();
+        Map<String, View> previous = new java.util.HashMap<>(keyed);
+        boolean shown = isAttachedToWindow() && isLaidOut() && isShown();
+        if (shown) {
+            for (Map.Entry<String, View> entry : keyed.entrySet()) {
+                View child = entry.getValue();
+                if (child.getParent() != this) continue;
+                int[] at = new int[2];
+                child.getLocationOnScreen(at);
+                was.put(entry.getKey(), at);
+            }
+            removeCallbacks(release);
+            heldWidth = Math.max(holding ? heldWidth : 0, getWidth());
+            heldHeight = Math.max(holding ? heldHeight : 0, getHeight());
+            holding = true;
+        }
         removeAllViews();
+        keyed.clear();
         List<Slot> slots = new ArrayList<>();
-        for (Map<String, Object> row : group.visible) {
-            slots.add(new Slot(getContext(), row, settings.chipVisual((String) row.get("look")),
-                    images, pulses.start((String) row.get("id")), height));
-        }
+        for (Map<String, Object> row : group.visible)
+            slots.add(slot(previous, row, settings.chipVisual((String) row.get("look")), images,
+                    pulses.start((String) row.get("id")), height));
         if (group.hidden > 0) {
-            Map<String, Object> count = Json.fields("text", "+" + group.hidden, "icon", "none", "color", "#FFFFFF");
-            slots.add(new Slot(getContext(), count, settings.chipVisual(null), images, -1, height));
+            Map<String, Object> count = Json.fields("id", "~more", "text", "+" + group.hidden, "icon", "none", "color", "#FFFFFF");
+            slots.add(slot(previous, count, settings.chipVisual(null), images, -1, height));
         }
+        for (Slot slot : slots) keyed.put(slot.id, slot);
         int gap = Math.max(1, Math.round(7f * height / 1080));
         int inset = Math.round((int)settings.display().get("status_edge_inset") * height / 1080f);
         // The row owns the edge inset. Decorative bounds of neighboring chips may overlap.
         int reserve = inset;
         for (Slot slot : slots) {
-            int[] room = ChipLayout.room(slot.content.getMeasuredWidth(), slot.content.getMeasuredHeight());
+            int[] room = ChipLayout.room(slot.naturalWidth, slot.naturalHeight);
             for (int edge : slot.edges) reserve = Math.max(reserve, edge + Math.max(room[0], room[1]));
         }
         setPadding(groupPosition.endsWith("left") ? inset : reserve, groupPosition.startsWith("top") ? inset : reserve,
@@ -104,16 +142,12 @@ final class ChipBar extends LinearLayout {
             String longTime = android.text.format.DateFormat.getBestDateTimePattern(locale, "Hm");
             clock.setFormat12Hour("24h".equals(format) ? longTime : shortTime);
             clock.setFormat24Hour("12h".equals(format) ? shortTime : longTime);
-            String font = (String)display.get("clock_font");
-            String family = "serif".equals(font) ? "serif" : "mono".equals(font) ? "monospace"
-                    : "condensed".equals(font) ? "sans-serif-condensed" : "sans-serif";
-            clock.setTypeface(android.graphics.Typeface.create(family, "bold".equals(display.get("clock_weight"))
-                    ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL));
+            clock.setTypeface(Fonts.face((String) display.get("clock_font"), FontNames.weightValue(display.get("clock_weight"))));
             clock.setSingleLine();
             clock.setTextColor(Color.parseColor((String)display.get("clock_color")));
             String size = (String)display.get("clock_size");
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, height *
-                    ("large".equals(size) ? .04f : "medium".equals(size) ? .03f : .022f));
+            clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, height * ("huge".equals(size) ? .10f : "xlarge".equals(size) ? .07f
+                    : "large".equals(size) ? .04f : "medium".equals(size) ? .03f : .022f));
 
             clock.measure(0,0);
             // Reserve the widest digit for each digit position, and space for the longer day period.
@@ -134,13 +168,14 @@ final class ChipBar extends LinearLayout {
         }
         // Short labels leave their unused share to longer neighbors.
         List<Slot> shortestFirst = new ArrayList<>(slots);
-        shortestFirst.sort(Comparator.comparingInt(s -> s.content.getMeasuredWidth()));
+        shortestFirst.sort(Comparator.comparingInt(s -> s.naturalWidth));
         int remaining = slots.size();
         for (Slot slot : shortestFirst) {
             slot.fit(available / remaining--);
             available -= slot.getMeasuredWidth();
         }
-        setGravity(Gravity.CENTER_VERTICAL);
+        setGravity((groupPosition.endsWith("left") ? Gravity.LEFT : groupPosition.endsWith("right") ? Gravity.RIGHT
+                : Gravity.CENTER_HORIZONTAL) | Gravity.CENTER_VERTICAL);
         for (Slot slot : slots) {
             LayoutParams lp = new LayoutParams(slot.getMeasuredWidth(), slot.getMeasuredHeight());
             if (getChildCount() > 0) lp.leftMargin = gap;
@@ -151,6 +186,89 @@ final class ChipBar extends LinearLayout {
             if (!slots.isEmpty()) lp.leftMargin = gap;
             addView(clock, lp);
         }
+        if (clock != null) keyed.put(CLOCK, clock);
+        transition(previous, was, groupPosition.startsWith("bottom"), shown);
+    }
+
+    /** After the rebuilt row is laid out: slide kept children from their old spots, bring new chips in, let removed ones leave. */
+    private void transition(Map<String, View> previous, Map<String, int[]> was, boolean bottom, boolean shown) {
+        List<Slot> leaving = new ArrayList<>();
+        for (Map.Entry<String, View> entry : previous.entrySet()) {
+            if (shown && !keyed.containsKey(entry.getKey()) && was.containsKey(entry.getKey())
+                    && entry.getValue() instanceof Slot) leaving.add((Slot) entry.getValue());
+        }
+        for (Slot ghost : leaving) getOverlay().add(ghost);
+        getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            @Override public boolean onPreDraw() {
+                getViewTreeObserver().removeOnPreDrawListener(this);
+                int[] origin = new int[2];
+                getLocationOnScreen(origin);
+                // A reused chip may be mid-transition: settle it where its new layout puts it, then measure.
+                Map<String, int[]> now = new java.util.HashMap<>();
+                for (Map.Entry<String, View> entry : keyed.entrySet()) {
+                    View child = entry.getValue();
+                    child.animate().cancel();
+                    child.setTranslationX(0);
+                    child.setTranslationY(0);
+                    child.setScaleX(1);
+                    child.setScaleY(1);
+                    child.setAlpha(1);
+                    int[] at = new int[2];
+                    child.getLocationOnScreen(at);
+                    now.put(entry.getKey(), at);
+                    int[] old = was.get(entry.getKey());
+                }
+                for (Map.Entry<String, View> entry : keyed.entrySet()) {
+                    View child = entry.getValue();
+                    int[] old = was.get(entry.getKey()), at = now.get(entry.getKey());
+                    if (old != null) {
+                        if (old[0] == at[0] && old[1] == at[1]) continue;
+                        child.setTranslationX(old[0] - at[0]);
+                        child.setTranslationY(old[1] - at[1]);
+                        child.animate().translationX(0).translationY(0).setDuration(MOVE_MS).withLayer()
+                                .setStartDelay(leaving.isEmpty() ? 0 : MAKE_ROOM_MS)
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                    } else if (child instanceof Slot) {
+                        float[] m = CardMotion.chip(((Slot) child).in, true, bottom);
+                        if (m == null) continue;
+                        child.setTranslationX(m[0] * child.getWidth());
+                        child.setTranslationY(m[1] * child.getHeight());
+                        child.setScaleX(m[2]);
+                        child.setScaleY(m[2]);
+                        if (m[3] > 0) child.setAlpha(0);
+                        child.animate().translationX(0).translationY(0).scaleX(1).scaleY(1).alpha(1)
+                                .setStartDelay(0).setDuration(ENTER_MS).withLayer()
+                                .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+                    }
+                }
+                for (Slot ghost : leaving) {
+                    int[] old = was.get(ghost.id);
+                    // An overlay child keeps its last bounds in this row; the row itself may have moved.
+                    float x = old[0] - origin[0] - ghost.getLeft(), y = old[1] - origin[1] - ghost.getTop();
+                    float[] m = CardMotion.chip(ghost.out, false, bottom);
+                    if (m == null) {
+                        getOverlay().remove(ghost);
+                        continue;
+                    }
+                    ghost.setTranslationX(x);
+                    ghost.setTranslationY(y);
+                    ghost.animate().translationX(x + m[0] * ghost.getWidth()).translationY(y + m[1] * ghost.getHeight())
+                            .scaleX(m[2]).scaleY(m[2]).alpha(0).setDuration(LEAVE_MS).withLayer()
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                            .withEndAction(() -> getOverlay().remove(ghost)).start();
+                }
+                if (holding) postDelayed(release, MAKE_ROOM_MS + Math.max(MOVE_MS, ENTER_MS) + 60);
+                return true;
+            }
+        });
+    }
+
+    /** The chip's existing view when nothing it shows changed (no new text layout, shadow mask or upload), else a new one. */
+    private Slot slot(Map<String, View> previous, Map<String, Object> row, Map<String, Object> visual, ImageStore images,
+            long started, int height) {
+        View old = previous.get(String.valueOf(row.get("id")));
+        if (old instanceof Slot && ((Slot) old).shows(row, visual, started, height)) return (Slot) old;
+        return new Slot(getContext(), row, visual, images, started, height);
     }
 
     void avoidCards(List<android.graphics.Rect> bounds) {
@@ -165,6 +283,12 @@ final class ChipBar extends LinearLayout {
     }
 
     private static final class Slot extends FrameLayout {
+        final String id, in, out;
+        /** What this view shows, to reuse it on a rebuild that changes nothing about it. */
+        private final Map<String, Object> row, visual;
+        private final int screenHeight;
+        /** Unconstrained content size; fit() narrows the content, so later rebuilds start from these. */
+        final int naturalWidth, naturalHeight;
         final LinearLayout content;
         final DropShadow shadow;
         final int glow, glowColor;
@@ -180,8 +304,14 @@ final class ChipBar extends LinearLayout {
                 long started, int h) {
             super(context);
             this.started = started;
+            this.row = new java.util.HashMap<>(row);
+            this.visual = new java.util.HashMap<>(style);
+            this.screenHeight = h;
             Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
             style.putAll(overrides);
+            id = String.valueOf(row.get("id"));
+            in = (String) style.get("transition_in");
+            out = (String) style.get("transition_out");
             String color = (String) row.get("color");
             int tint = Color.parseColor(color);
             String resolvedGlow = ChipLayout.glowColor(style, color);
@@ -220,6 +350,7 @@ final class ChipBar extends LinearLayout {
                 label.setEllipsize(TextUtils.TruncateAt.END);
                 label.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
                 label.setTextColor(overrides.containsKey("text_color") ? Color.parseColor((String)overrides.get("text_color")) : tint);
+                label.setTypeface(Fonts.face((String) style.get("font"), FontNames.weightValue(style.get("font_weight"))));
                 label.setText(text);
                 LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
                         LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -227,11 +358,17 @@ final class ChipBar extends LinearLayout {
                 content.addView(label, labelParams);
             }
             content.measure(0, 0);
+            naturalWidth = content.getMeasuredWidth();
+            naturalHeight = content.getMeasuredHeight();
             addView(content);
         }
 
+        boolean shows(Map<String, Object> row, Map<String, Object> style, long started, int h) {
+            return this.started == started && screenHeight == h && this.row.equals(row) && visual.equals(style);
+        }
+
         void fit(int available) {
-            int width = Math.min(content.getMeasuredWidth(), Math.max(1, available));
+            int width = Math.min(naturalWidth, Math.max(1, available));
             content.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                     circle ? MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY) : 0);
             int height = content.getMeasuredHeight();

@@ -21,6 +21,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 
+from . import webrtc
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
 from .preview import prepare_preview
@@ -48,6 +49,19 @@ VOICE = {
     "duck": bool,
 }
 VISIBILITY = vol.In(["always", "with_cards", "on_demand"])
+# FontNames in the TV app: a built-in, system:<family> on the TV, or google:<Family>[:<weight>].
+FONT = vol.Any(
+    vol.In(["sans", "condensed", "serif", "mono", "light", "thin"]),
+    vol.Match(r"^google:[A-Za-z0-9][A-Za-z0-9 ]{0,63}(:[1-9]00)?\Z"),
+    vol.Match(r"^system:[a-z0-9][a-z0-9-]{0,63}\Z"),
+)
+WEIGHT = vol.In(["thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black"])
+# MotionPresets.TRANSITIONS in the TV app.
+TRANSITIONS = vol.In([
+    "none", "fade", "slide_auto", "slide_left", "slide_right", "slide_top", "slide_bottom",
+    "slide_auto_fade", "slide_left_fade", "slide_right_fade", "slide_top_fade", "slide_bottom_fade",
+    "grow", "shrink", "grow_fade", "shrink_fade",
+])
 SPOKEN_FIELDS = {
     **VOICE,
     "announce": bool,
@@ -74,7 +88,12 @@ FIELDS = {
     "show_monitor": {
         "visibility": vol.In(["independent", "hud"]),
         "preload": vol.In(["on_demand", "next", "all"]),
+        "mode": vol.In(["single", "rotate", "wall"]),
+        "interval": vol.All(int, vol.Range(min=5, max=600)),
+        "max": vol.All(int, vol.Range(min=1, max=9)),
+        "start": vol.In(["minimized", "expanded"]),
         "streams": vol.All(cv.ensure_list, vol.Length(min=1, max=16), [vol.Any(str, dict)]),
+        "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=3), [dict]),
         "id": KEY, "title": str, "category": str, "look": str, "icon": str, "style": dict,
     },
     "set_hud": {"state": vol.In(["open", "closed"])},
@@ -86,14 +105,15 @@ FIELDS = {
         "clock_enabled": bool,
         "clock_visibility": VISIBILITY,
         "chip_visibility": VISIBILITY,
+        "hud_close_visibility": vol.In(["always", "briefly"]),
         "clock_format": vol.In(["system", "12h", "24h"]),
-        "clock_font": vol.In(["sans", "condensed", "serif", "mono"]),
-        "clock_weight": vol.In(["normal", "bold"]),
+        "clock_font": FONT,
+        "clock_weight": WEIGHT,
         "clock_placement": vol.In(["top_left", "top", "top_right", "bottom_left", "bottom", "bottom_right"]),
         "clock_stroke": vol.In(["none", "thin", "thick"]),
         "clock_shadow": vol.In(["none", "soft", "strong"]),
         "status_edge_inset": vol.All(int, vol.Range(min=0, max=96)),
-        "clock_size": vol.In(["small", "medium", "large"]),
+        "clock_size": vol.In(["small", "medium", "large", "xlarge", "huge"]),
         "clock_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
         "tint_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
         "tint_opacity": vol.In(range(0, 61, 5)),
@@ -107,6 +127,7 @@ FIELDS = {
         "color": str,
         "icon": str,
         "expires": int,
+        "visibility": VISIBILITY,
         "style": vol.Schema({
             "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
             "icon_color": vol.Any("auto", vol.Match(r"^#[0-9a-fA-F]{6}\Z")),
@@ -115,6 +136,10 @@ FIELDS = {
             "opacity": vol.In(range(0, 101, 5)),
             "border": vol.In(["none", "thin", "medium", "thick"]),
             "border_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+            "transition_in": TRANSITIONS,
+            "transition_out": TRANSITIONS,
+            "font": FONT,
+            "font_weight": WEIGHT,
         }),
     },
     "clear_chip": {"id": KEY},
@@ -134,7 +159,8 @@ FIELDS = {
 
 
 class Failure(Exception):
-    def __init__(self, stage, error, status=0):
+    def __init__(self, stage, error, status=0, lost=False):
+        self.lost = lost
         self.reply = {"ok": False, "stage": stage, "error": error, "status": status}
         if status == 409 and error == "output not available":
             self.reply["terminal"] = True
@@ -168,7 +194,7 @@ async def request(box, stage, method, path, body=None, retry=False):
                 raise
             return await box.request(method, path, body)
     except ApiError as exc:
-        raise Failure(stage, exc.error, exc.status) from None
+        raise Failure(stage, exc.error, exc.status, exc.lost) from None
 
 
 async def cached(box, path):
@@ -238,41 +264,56 @@ async def prepare_card(hass, box, data):
             card["image"] = {"key": key}
     if "video" in card:
         video = dict(card["video"])
-        if one(video, ("url", "camera")) == "camera":
-            video["url"] = await camera.async_get_stream_source(
-                hass, video.pop("camera")
-            )
-            if not video["url"]:
-                raise Failure("prepare", "no stream source")
+        transport = video.pop("transport", "auto")
+        if one(video, ("url", "camera", "whep")) == "camera":
+            entity = video.pop("camera")
+            try:
+                resolved = await webrtc.resolve(hass, entity, transport)
+            except ServiceValidationError:
+                if transport == "auto":
+                    raise Failure("prepare", "no stream source") from None
+                raise
+            try:
+                video.update(webrtc.bind(box, resolved))
+            except webrtc.Full:
+                raise Failure("prepare", "too many cameras") from None
+            except webrtc.Closed:
+                raise Failure("prepare", "TV unloaded") from None
         card["video"] = video
     return card
 
 
+async def check_camera(hass, entity, user_id):
+    """Refuse a live camera the calling user cannot read, before resolving it or minting a token."""
+    if not isinstance(entity, str) or not valid_entity_id(entity) or not entity.startswith("camera."):
+        raise ServiceValidationError("Select a camera entity")
+    if user_id:
+        user = await hass.auth.async_get_user(user_id)
+        if not user or not user.permissions.check_entity(entity, POLICY_READ):
+            raise ServiceValidationError("Camera access denied")
+
+
 async def prepare_monitor(hass, sources, user_id):
     """Resolve camera references once for the entire fan-out, without opening a player."""
-    user = await hass.auth.async_get_user(user_id) if user_id else None
     prepared = []
     for source in sources:
         if isinstance(source, str):
             video = {"camera": source} if source.startswith("camera.") else {"url": source}
         else:
             video = dict(source)
-        if one(video, ("camera", "url")) == "camera":
+        transport = video.pop("transport", "auto")
+        if one(video, ("camera", "url", "whep")) == "camera":
             entity = video.pop("camera")
-            if not isinstance(entity, str) or not valid_entity_id(entity) or not entity.startswith("camera."):
-                raise ServiceValidationError("Select a camera entity for the monitor")
-            if user_id and (not user or not user.permissions.check_entity(entity, POLICY_READ)):
-                raise ServiceValidationError("Camera access denied")
+            await check_camera(hass, entity, user_id)
             state = hass.states.get(entity)
             if state is not None:
                 video.setdefault("name", state.name)
             try:
-                url = await camera.async_get_stream_source(hass, entity)
+                video.update(await webrtc.resolve(hass, entity, transport))
+            except ServiceValidationError:
+                raise
             except Exception:
                 raise ServiceValidationError("Camera stream unavailable") from None
-            if not url:
-                raise ServiceValidationError("Camera has no supported stream source")
-            video["url"] = url
         item, _ = await prepare_preview(hass, {"video": video}, user_id)
         prepared.append(item["video"])
     return prepared
@@ -300,11 +341,39 @@ async def prepare_for_tv(hass, box, card, preview):
     return result
 
 
+async def send_bound(box, path, body, retry=False):
+    """POST a request that may carry camera tokens and record its outcome for them.
+
+    Accepted: the tokens are held. Refused (4xx) before any copy could have arrived: forgotten.
+    Anything else, including cancellation or a refused retry after a lost reply: loose, so only
+    they can be evicted when the table is full. An unloaded TV refuses before every attempt.
+    """
+    outcome, maybe_delivered = "unknown", False
+    try:
+        for again in (retry, False):
+            if box.webrtc_closed:
+                outcome = "refused"
+                raise Failure("prepare", "TV unloaded")
+            try:
+                reply = await request(box, "request", "POST", path, body)
+            except Failure as exc:
+                if exc.lost:
+                    maybe_delivered = True
+                    if again:
+                        continue
+                if 400 <= exc.reply["status"] < 500 and not maybe_delivered:
+                    outcome = "refused"
+                raise
+            outcome = "accepted"
+            return reply
+        raise AssertionError("unreachable")
+    finally:
+        webrtc.sent(box, body, outcome)
+
+
 async def card_action(hass, box, data, preview):
     card = await prepare_for_tv(hass, box, data, preview)
-    return await request(
-        box, "request", "POST", "cards", card, retry="announce" in card
-    )
+    return await send_bound(box, "cards", card, retry="announce" in card)
 
 
 async def simple(hass, box, name, data, preview):
@@ -314,6 +383,10 @@ async def simple(hass, box, name, data, preview):
         current = await request(box, "prepare", "GET", "settings")
         if "clock_visibility" not in current.get("display", {}):
             raise Failure("prepare", "update the TV app to use the HUD")
+    if name == "set_display" and "hud_close_visibility" in data:
+        current = await request(box, "prepare", "GET", "settings")
+        if "hud_close_visibility" not in current.get("display", {}):
+            raise Failure("prepare", "update the TV app to change the Close HUD hint")
     if name == "set_hud":
         return await request(box, "request", "PUT", "hud", {"open": data["state"] == "open"})
     if name == "show_card":
@@ -323,7 +396,11 @@ async def simple(hass, box, name, data, preview):
         return await card_action(hass, box, card, preview)
     if name == "show_monitor":
         try:
-            return await request(box, "request", "POST", "monitors", data)
+            return await send_bound(box, "monitors", webrtc.bind_monitor(box, data))
+        except webrtc.Full:
+            raise Failure("prepare", "too many cameras") from None
+        except webrtc.Closed:
+            raise Failure("prepare", "TV unloaded") from None
         except Failure as exc:
             if exc.reply["status"] == 404:
                 raise Failure("request", "update the TV app to use camera monitors", 404) from None
@@ -343,6 +420,11 @@ async def simple(hass, box, name, data, preview):
             current = await request(box, "prepare", "GET", "settings")
             if "clock_enabled" not in current.get("display", {}):
                 raise Failure("prepare", "update the TV app to style chips")
+    if name == "set_chip" and "visibility" in data:
+        # Older receivers ignore the field and would show the chip by the TV's policy.
+        current = await request(box, "prepare", "GET", "settings")
+        if "hud_close_visibility" not in current.get("display", {}):
+            raise Failure("prepare", "update the TV app to set chip visibility")
     if name in ("save_look", "delete_look"):
         fields = dict(data)
         path = "looks/" + fields.pop("id")
@@ -571,9 +653,9 @@ async def audio(hass, name, data, boxes, speaker_ids, preview):
                     answer.get("status", 200),
                 )
             return answer
-        if isinstance(speech.get("card"), dict) and "video" in speech["card"]:
+        if isinstance(speech.get("card"), dict) and ("video" in speech["card"] or "image" in speech["card"]):
             speech["card"] = await prepare_for_tv(hass, box, speech["card"], preview)
-        return await request(box, "request", "POST", "announce", speech, retry=True)
+        return await send_bound(box, "announce", speech, retry=True)
 
     async def send_tv(target, box):
         reply = await guarded(send(target, box))
@@ -639,6 +721,12 @@ def register(hass):
             data, preview = await prepare_preview(hass, data, call.context.user_id)
         elif call.service == "announce" and isinstance(data.get("card"), dict):
             data["card"], preview = await prepare_preview(hass, data["card"], call.context.user_id)
+        # Every camera a card reads, live or still, gets the same read check as monitor sources.
+        card = data if call.service == "show_card" else data.get("card") if call.service == "announce" else None
+        for field in ("video", "image"):
+            source = card.get(field) if isinstance(card, dict) else None
+            if isinstance(source, dict) and "camera" in source:
+                await check_camera(hass, source["camera"], call.context.user_id)
         ids = data.pop("device_id", None)
         if ids is not None and (not ids or any(i not in available for i in ids)):
             raise ServiceValidationError("Select a loaded Herald box")

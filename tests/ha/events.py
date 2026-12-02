@@ -33,6 +33,44 @@ async def exercise(hass, a, b, root):
         )
     )
     print("PASS events update sound_playing and screen_on at once")
+    from homeassistant.loader import async_get_integration
+
+    latest = str((await async_get_integration(hass, "herald")).version)
+    update = state("update", "herald_app")
+    assert update.state == "on"
+    assert update.attributes["installed_version"] == "0.3.0"
+    assert update.attributes["latest_version"] == latest
+    assert (
+        update.attributes["release_url"]
+        == f"https://github.com/iwinties/herald/releases/tag/v{latest}"
+    )
+    a.version = latest
+    await box.async_refresh()
+    await until(lambda: state("update", "herald_app").state == "off")
+    print("PASS the update entity compares the TV app with the integration")
+    from custom_components.herald import const as herald_const
+    from custom_components.herald.diagnostics import receiver_status
+    from homeassistant.helpers import issue_registry as ir
+
+    report = receiver_status(
+        {"last_stop": {"reason": "low memory", "at": 5, "restart": "watchdog"}}
+    )
+    assert report["last_stop"] == {"reason": "low memory", "restart": "watchdog"}
+    report = receiver_status({"last_stop": {"reason": "x", "restart": "open"}})
+    assert report["last_stop"] == {"reason": "other", "restart": "open"}
+    print("PASS diagnostics report the last stop reason and restart cause")
+    await box.async_refresh()
+    herald_const.NOT_RECEIVING_AFTER = 0
+    try:
+        a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+        await box.async_refresh()
+        issue = ir.async_get(hass).async_get_issue("herald", box.issue_id())
+        assert issue is not None and issue.translation_key == "not_receiving"
+        await box.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", box.issue_id()) is None
+    finally:
+        herald_const.NOT_RECEIVING_AFTER = 900
+    print("PASS a TV that stops answering while on raises a repair that clears when it answers")
     a.emit("card.button", id="new", button="ok")
     await until(
         lambda: state("event", "button").attributes.get("event_type") == "button"
@@ -40,6 +78,11 @@ async def exercise(hass, a, b, root):
     assert state("event", "button").attributes["card"] == "new"
     assert [e["id"] for e in observed if e["type"] == "card.button"] == ["new"]
     print("PASS a button event fires herald_event and changes the event entity's state")
+    a.emit("card.button", id="cams", button="cycle_mode", mode="wall", stream_index=1)
+    await until(lambda: state("event", "button").attributes.get("card") == "cams")
+    attrs = state("event", "button").attributes
+    assert (attrs["button"], attrs["mode"], attrs["stream_index"]) == ("cycle_mode", "wall", 1), attrs
+    print("PASS a monitor button event entity carries the monitor's mode and feed")
     from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
 
     async def report():
@@ -98,7 +141,8 @@ async def exercise(hass, a, b, root):
     assert (await report())["connection"]["last_resync_age_s"] <= 2
     assert counts["gaps"] >= 1 and counts["resets"] >= 1 and counts["receiver_restarts"] == 1
     assert "last_camera" not in (await report())["status"]
-    print("PASS a new stream id resets the cursor")
+    assert any(e["type"] == "receiver.started" for e in observed), "automations hear about a new receiver run"
+    print("PASS a new stream id resets the cursor and fires receiver.started")
     for kind, fields in [
         ("card.button", {"button": "x"}),
         ("card.ended", {"reason": "dismissed"}),

@@ -108,6 +108,7 @@ final class MonitorPreload {
 
     private final Runnable fill = this::warmOne;
     private void warmOne() {
+        if (monitor.wall()) return; // A wall page is never warmed (PLAN-20261201-camera-wall).
         for (Spare spare : spares.values()) if (spare.preparing) return;
         for (int offset = 1; offset < monitor.streams.size(); offset++) {
             int index = Math.floorMod(selected + offset * direction, monitor.streams.size());

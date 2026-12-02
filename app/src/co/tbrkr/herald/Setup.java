@@ -43,4 +43,32 @@ final class Setup {
         if (error) return "Could not start";
         return on ? "On" : "Off";
     }
+
+    static final String RESUMED = "Herald had stopped and is receiving again.";
+
+    /** Status row text for the latest unexpected stop, or null without a complete record. */
+    static String lastStop(Object value, java.time.ZoneId zone) {
+        if (!(value instanceof java.util.Map)) return null;
+        java.util.Map<?, ?> m = (java.util.Map<?, ?>) value;
+        Object reason = m.get("reason"), at = m.get("at"), restart = m.get("restart");
+        if (!(reason instanceof String) || !(at instanceof Number) || !(restart instanceof String)) return null;
+        String time = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+                .format(java.time.Instant.ofEpochSecond(((Number) at).longValue()).atZone(zone));
+        return reason + " · " + time + " · restarted by " + restart;
+    }
+
+    static final int PORT_SEARCH = 20;
+
+    static String portInUse(int port) { return "Port " + port + " in use"; }
+
+    static String portConflictText(int port) {
+        return "Another app is using port " + port + ", so Herald can't receive. PiPup uses this port by default.";
+    }
+
+    /** First port after {@code port}, within PORT_SEARCH and 65535, that is not {@code avoid} and is free; 0 if none. */
+    static int nextPort(int port, int avoid, java.util.function.IntPredicate free) {
+        for (int p = port + 1; p <= Math.min(65535, port + PORT_SEARCH); p++)
+            if (p != avoid && free.test(p)) return p;
+        return 0;
+    }
 }

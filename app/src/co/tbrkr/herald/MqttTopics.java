@@ -51,7 +51,7 @@ final class MqttTopics {
             if (name.equals("notify")) {
                 if (text.length() > 1000) throw new Api.Failure(400, "message too long");
                 body = Json.fields("category", "general", "message", text);
-            } else body = Json.parse(text);
+            } else body = WebRtcSessions.refuse(Json.parse(text));
         } catch (CharacterCodingException | IllegalArgumentException e) { throw CardSpec.bad("json"); }
 
         switch (name) {

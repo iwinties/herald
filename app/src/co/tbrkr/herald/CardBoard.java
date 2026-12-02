@@ -25,6 +25,8 @@ final class CardBoard {
         boolean attached, expanded, controls;
         MonitorSpec monitor;
         int streamIndex, streamDirection = 1;
+        /** Epoch ms of the next automatic advance for a rotating monitor; 0 until first shown. */
+        long rotateAt;
         String button;
 
         Entry(CardSpec spec, long accepted, long order, int stickyCap) {
@@ -44,6 +46,7 @@ final class CardBoard {
             controls = e.controls;
             streamIndex = e.streamIndex;
             streamDirection = e.streamDirection;
+            rotateAt = e.rotateAt;
             accepted = e.accepted;
             order = e.order;
             state = e.state;
@@ -106,6 +109,47 @@ final class CardBoard {
 
     private int setting(String key) { return (int) settings.display().get(key); }
 
+    /** The camera registry's receiver run this board belongs to (WebRtcSessions.reset precedes each board). */
+    private final long registry = WebRtcSessions.generation();
+
+    /** Above zero while a multi-step change runs, so a card leaving and re-entering keeps its tokens. */
+    private int holding;
+
+    /** Redraws, and tells each paired client which of its camera tokens no card can use any more. */
+    private void changed() {
+        if (holding == 0) retire();
+        display.changed();
+    }
+
+    /**
+     * Retires every camera key that no request holds and no card can still play: showing, queued or
+     * HUD-hidden cards, every monitor source (on screen or not) and spoken-card reservations.
+     */
+    private void retire() {
+        java.util.Set<String> live = new java.util.HashSet<>();
+        for (Entry e : active.values()) {
+            tokens(e.spec, live);
+            if (e.monitor != null) for (CardSpec page : e.monitor.streams) tokens(page, live);
+        }
+        for (Reservation r : pending.values()) tokens(r.spec, live);
+        for (Map.Entry<Object, List<String>> owner : WebRtcSessions.retire(live, registry).entrySet())
+            events.add("video.retired", Json.fields("tokens", owner.getValue()), owner.getKey());
+    }
+
+    /** Ends a request's or announcement's hold on its camera keys; keys no card took are retired now. */
+    synchronized void settle(WebRtcSessions.Claim claim) {
+        claim.release();
+        if (holding == 0) retire();
+    }
+
+    static void tokens(CardSpec spec, java.util.Set<String> into) {
+        if (spec == null) return;
+        Object webrtc = spec.video == null ? null : spec.video.get("webrtc");
+        if (webrtc instanceof Map && ((Map<?, ?>) webrtc).get("token") instanceof String)
+            into.add((String) ((Map<?, ?>) webrtc).get("token"));
+        if (spec.wall != null) for (CardSpec cell : spec.wall) tokens(cell, into);
+    }
+
     static boolean night(Map<String, Object> config, long now) {
         LocalTime time = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalTime();
         LocalTime start = LocalTime.parse((String) config.get("night_start"));
@@ -160,7 +204,7 @@ final class CardBoard {
         }
         remember(e);
         event(e, state, Json.fields("reason", reason));
-        display.changed();
+        changed();
     }
 
     private static final class Detail {
@@ -288,7 +332,7 @@ final class CardBoard {
                     if (update && admitted.attached) camera.put("reused_window", true);
                 }
                 if (update) event(admitted, "updated", Json.fields());
-                display.changed();
+                changed();
             });
         }
 
@@ -340,7 +384,17 @@ final class CardBoard {
 
     synchronized void apply(Transition transition) {
         if (serial >= transition.order) return; // Already applied under the prepare/apply monitor.
-        transition.changes.forEach(Runnable::run);
+        run(transition.changes);
+    }
+
+    /**
+     * Runs a decision's changes as one step: an admitted card may leave the board and return within
+     * them (a replacement takes its victim's place), so retirement waits until all have run.
+     */
+    private void run(List<Runnable> changes) {
+        holding++;
+        try { changes.forEach(Runnable::run); }
+        finally { if (--holding == 0) retire(); }
     }
 
     synchronized long reserve(CardSpec spec) {
@@ -350,12 +404,16 @@ final class CardBoard {
     synchronized void consume(String id, long gen, long minimumMs) {
         Reservation r = pending.get(id);
         if (r == null || r.generation != gen) return;
-        pending.remove(id);
-        try { post(r.spec, minimumMs); } catch (Api.Failure refused) { /* speech continues */ }
+        holding++;
+        try {
+            pending.remove(id);
+            try { post(r.spec, minimumMs); } catch (Api.Failure refused) { /* speech continues */ }
+        } finally { if (--holding == 0) retire(); }
     }
     synchronized void release(String id, long gen) {
         Reservation r = pending.get(id);
         if (r != null && r.generation == gen) pending.remove(id);
+        if (holding == 0) retire();
     }
     synchronized void removeOwned(CardSpec owned, long gen) {
         release(owned.id, gen);
@@ -368,7 +426,7 @@ final class CardBoard {
         Entry e = active.get(spec.id);
         if (!owns(spec) || !"showing".equals(e.state) || e.attached) return;
         e.attached = true;
-        display.changed();
+        changed();
         long ms = Math.max(0, addedAt - e.accepted);
         if (cameraOrder == e.order) camera.putIfAbsent("display_ms", ms);
         event(e, "shown", Json.fields("category", spec.category, "ms", ms));
@@ -445,8 +503,28 @@ final class CardBoard {
 
     synchronized boolean hudOpen() { return hudOpen; }
 
+    /** This spec is a monitor's card on screen now: its failed feed retries instead of staying ended. */
+    synchronized boolean showingMonitor(CardSpec spec) {
+        Entry e = active.get(spec.id);
+        return e != null && e.spec == spec && e.monitor != null && "showing".equals(e.state);
+    }
+
+    /** Stack order in a corner: monitors keep the corner slot and later cards stack beyond them, newest first. */
+    static final Comparator<Entry> STACK_ORDER = Comparator.comparing((Entry e) -> e.monitor == null)
+            .thenComparing(Comparator.comparingLong((Entry e) -> e.position).reversed());
+
     synchronized boolean showIndicator(String policy, boolean attachedCard) {
         return hudOpen || "always".equals(policy) || attachedCard && "with_cards".equals(policy);
+    }
+
+    /** The chips to draw now: each chip's own visibility, or the TV's chip policy when it has none. */
+    synchronized List<Map<String,Object>> visibleChips(List<Map<String,Object>> rows, String policy, boolean attachedCard) {
+        List<Map<String,Object>> shown = new ArrayList<>();
+        for (Map<String,Object> row : rows) {
+            Object own = row.get("visibility");
+            if (showIndicator(own == null ? policy : (String) own, attachedCard)) shown.add(row);
+        }
+        return shown;
     }
 
     private boolean hudContent(Entry monitor) {
@@ -481,7 +559,7 @@ final class CardBoard {
             String blocked = hudBlocker(hudMonitor());
             if (blocked != null) throw new Api.Failure(409, blocked);
             hudOpen = true;
-            display.changed();
+            changed();
         } else if (!open) closeHud();
         return hudStatus();
     }
@@ -494,7 +572,7 @@ final class CardBoard {
             hideMonitor(e);
             if (selectedOrder == e.order) selectedOrder = -1;
         }
-        display.changed();
+        changed();
     }
 
     private static void hideMonitor(Entry e) {
@@ -517,10 +595,17 @@ final class CardBoard {
         selectedOrder = lastMonitor = e.order;
         newestAtSelection = serial;
         if (e.spec.image != null) display.loadImage(e.spec);
-        display.changed();
+        changed();
     }
 
     synchronized Map<String,Object> postMonitor(MonitorSpec monitor) {
+        // Replacing a monitor with the same ID keeps the tokens both versions share.
+        holding++;
+        try { return placeMonitor(monitor); }
+        finally { if (--holding == 0) retire(); }
+    }
+
+    private Map<String,Object> placeMonitor(MonitorSpec monitor) {
         CardSpec first = monitor.streams.get(0);
         if (monitor.withHud) {
             tick();
@@ -531,22 +616,36 @@ final class CardBoard {
             Entry e = new Entry(first, clock.getAsLong(), ++serial, setting("sticky_cap"));
             if (!first.sticky()) e.deadline = e.accepted + 1000L * (int)first.style.fields.get("duration");
             e.monitor = monitor;
-            e.state = "hidden";
-            e.expanded = false;
+            // Re-posting an open HUD monitor (a client switching its mode) keeps it open where it was.
+            boolean open = existing != null && "showing".equals(existing.state);
+            e.state = open ? "showing" : "hidden";
+            e.expanded = open && existing.expanded;
+            if (open) {
+                e.position = existing.position;
+                e.attached = existing.attached;
+                if (selectedOrder == existing.order) {
+                    selectedOrder = e.order;
+                    newestAtSelection = serial;
+                }
+            }
             pending.remove(first.id);
             details.remove(first.id);
             active.put(first.id, e);
             promote();
             reconcileHud();
-            display.changed();
+            changed();
             return e.answer();
         }
+        Entry before = active.get(first.id);
+        boolean wasExpanded = before != null && before.monitor != null && "showing".equals(before.state) && before.expanded;
         Map<String,Object> reply = post(first);
         Entry e = active.get(first.id);
         if (e != null && e.spec == first) {
             e.monitor = monitor;
+            // A same-ID re-post (a mode switch) stays expanded if it was.
+            if (wasExpanded && "showing".equals(e.state)) e.expanded = true;
             if ("showing".equals(e.state)) lastMonitor = e.order;
-            display.changed();
+            changed();
         }
         return reply;
     }
@@ -577,7 +676,7 @@ final class CardBoard {
         selectedOrder = e.order;
         newestAtSelection = serial;
         e.controls = false;
-        display.changed();
+        changed();
         return e.answer();
     }
 
@@ -595,20 +694,21 @@ final class CardBoard {
         if (old == null || old.monitor == null || focusOwner() != spec) return false;
         if (key == KeyPolicy.DOWN && !old.controls || key == KeyPolicy.UP && old.controls) {
             old.controls = !old.controls;
-            display.changed();
+            changed();
             return true;
         }
         if (old.controls || key != KeyPolicy.LEFT && key != KeyPolicy.RIGHT) return false;
         int count = old.monitor.streams.size();
         if (count == 1) return true;
         Entry next = new Entry(old);
+        if (old.monitor.interval > 0) next.rotateAt = clock.getAsLong() + old.monitor.interval * 1000L;
         next.streamDirection = key == KeyPolicy.RIGHT ? 1 : -1;
         next.streamIndex = Math.floorMod(old.streamIndex + next.streamDirection, count);
         // Give each visit its own identity so late player and still callbacks cannot win a round trip.
         next.spec = old.monitor.streams.get(next.streamIndex).withId(spec.id);
         active.put(spec.id, next);
         if (next.spec.image != null) display.loadImage(next.spec);
-        display.changed();
+        changed();
         return true;
     }
 
@@ -618,7 +718,7 @@ final class CardBoard {
         if (target.monitor != null) target.controls = true;
         selectedOrder = target.order;
         newestAtSelection = serial;
-        display.changed();
+        changed();
         return true;
     }
 
@@ -631,11 +731,17 @@ final class CardBoard {
             case "expand":
                 e.expanded = !e.expanded;
                 if (e.expanded && !spec.sticky()) e.deadline = Math.max(e.deadline, clock.getAsLong() + 60000);
-                display.changed();
+                changed();
                 return;
             case "event":
                 e.button = (String) button.get("id");
-                events.add("card.button", Json.fields("id", spec.id, "button", e.button));
+                Map<String, Object> pressed = Json.fields("id", spec.id, "button", e.button);
+                if (e.monitor != null) {
+                    pressed.put("mode", e.monitor.mode);
+                    pressed.put("stream_index", e.streamIndex);
+                }
+                events.add("card.button", pressed);
+                if (Boolean.TRUE.equals(button.get("keep"))) return; // reported; the card stays
                 finish(e, "ended", "button");
                 break;
             case "dismiss":
@@ -659,7 +765,7 @@ final class CardBoard {
                 selectedOrder = -1;
             }
             e.controls = false;
-            display.changed();
+            changed();
             return;
         }
         finish(e, "ended", "dismissed");
@@ -671,7 +777,7 @@ final class CardBoard {
         if (in("queued").isEmpty()) return;
         Decision decision = new Decision();
         decision.promoteQueued();
-        decision.changes.forEach(Runnable::run);
+        run(decision.changes);
     }
 
     synchronized void screen(boolean on) {
@@ -681,12 +787,16 @@ final class CardBoard {
         if (on) {
             List<Entry> waiting = in("waiting");
             waiting.sort(NEXT);
-            for (Entry e : waiting) {
-                Decision decision = new Decision();
-                decision.admit(e, e, true);
-                decision.changes.forEach(Runnable::run);
-            }
-            promote();
+            // Wake admits each waiting card as one step (PLAN-20261201-camera-link-lifecycle review fix).
+            holding++;
+            try {
+                for (Entry e : waiting) {
+                    Decision decision = new Decision();
+                    decision.admit(e, e, true);
+                    run(decision.changes);
+                }
+                promote();
+            } finally { if (--holding == 0) retire(); }
         } else {
             closeHud();
             for (Entry e : new ArrayList<>(active.values())) {
@@ -703,7 +813,7 @@ final class CardBoard {
             wait.sort(WEAKEST);
             for (int i = 0; i < wait.size() - 16; i++) finish(wait.get(i), "ended", "capped");
         }
-        display.changed();
+        changed();
     }
 
     private void expire() {
@@ -714,10 +824,33 @@ final class CardBoard {
         details.values().removeIf(d -> now >= d.until);
     }
 
+    /** Advances showing monitors that rotate (PLAN-20261201-camera-wall). A manual press resets the timer. */
+    private void rotate() {
+        long now = clock.getAsLong();
+        for (Entry e : new ArrayList<>(active.values())) {
+            if (e.monitor == null || e.monitor.interval <= 0 || e.monitor.streams.size() < 2 || !"showing".equals(e.state))
+                continue;
+            if (e.rotateAt == 0) {
+                e.rotateAt = now + e.monitor.interval * 1000L;
+                continue;
+            }
+            if (now < e.rotateAt) continue;
+            Entry next = new Entry(e);
+            next.streamDirection = 1;
+            next.streamIndex = Math.floorMod(e.streamIndex + 1, e.monitor.streams.size());
+            next.spec = e.monitor.streams.get(next.streamIndex).withId(e.spec.id);
+            next.rotateAt = now + e.monitor.interval * 1000L;
+            active.put(e.spec.id, next);
+            if (next.spec.image != null) display.loadImage(next.spec);
+            changed();
+        }
+    }
+
     synchronized void tick() {
         // A request may reach the service before delivery of the screen broadcast.
         screen(backend.screenOn());
         expire();
+        rotate();
         promote();
         reconcileHud();
     }
@@ -736,7 +869,10 @@ final class CardBoard {
         tick();
         Entry e = active.get(id);
         boolean reserved = pending.remove(id) != null;
-        if (e == null) return reserved;
+        if (e == null) {
+            if (reserved && holding == 0) retire();
+            return reserved;
+        }
         finish(e, "ended", "cleared");
         promote();
         return true;
@@ -761,6 +897,7 @@ final class CardBoard {
             }
         }
         promote();
+        if (holding == 0) retire(); // Cleared reservations change nothing on screen.
         return cleared.size();
     }
 

@@ -8,6 +8,7 @@ interface Backend {
     String pinSha256();
     int tlsFailures();
     Map<String, Object> statusFields();
+    EventLog events();
     boolean soundPlaying();
     void ownVideoAudio(long generation, boolean playing);
     void playCardSound(String sound, int volume);
@@ -17,6 +18,8 @@ interface Backend {
     boolean pairingAllowed();
     default boolean pairingVisible() { return false; }
     default boolean hasHudChips() { return false; }
+    /** Google Fonts this TV has downloaded, by file name. */
+    default java.util.List<String> downloadedFonts() { return java.util.Collections.emptyList(); }
     boolean showPairingCode(String client, String code, int seconds);
     void hidePairingCode();
     void showPaired(String client);

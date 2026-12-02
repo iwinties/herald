@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fake_herald import action, pair, run, until
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 
 
@@ -51,6 +51,24 @@ async def exercise(hass, a, b, root):
                                style={"transition_stream":"fade"}))["ok"]
             body = send.await_args.args[2]
             assert body["preload"] == mode and body["style"]["transition_stream"] == "fade"
+        assert (await east("show_monitor", streams=[stream, stream, stream], mode="wall", max=2,
+                           start="expanded", interval=10))["ok"]
+        body = send.await_args.args[2]
+        assert (body["mode"], body["max"], body["start"], body["interval"]) == ("wall", 2, "expanded", 10)
+        for bad in ({"mode": "grid"}, {"mode": "wall", "max": 10}):
+            try:
+                await east("show_monitor", streams=[stream, stream], **bad)
+            except Exception as rejected:
+                assert "invalid" in type(rejected).__name__.lower() or isinstance(rejected, ServiceValidationError)
+            else:
+                raise AssertionError(f"accepted {bad}")
+        print("PASS show_monitor passes mode, interval, max and start")
+        cycle = [{"id": "expand", "label": "Expand", "action": "expand"},
+                 {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
+                 {"id": "cycle_mode", "icon": "mdi:view-grid"}]
+        assert (await east("show_monitor", streams=[stream, stream], buttons=cycle))["ok"]
+        assert send.await_args.args[2]["buttons"] == cycle
+        print("PASS show_monitor passes caller buttons")
         assert (await east("focus_monitor"))["ok"]
         assert send.await_args.args == ("POST","monitors/focus",{})
         assert (await east("focus_monitor", id="porch"))["ok"]
@@ -165,6 +183,408 @@ async def exercise(hass, a, b, root):
         assert (await east("show_card", video={"camera": "camera.test"}))["error"] == "no stream source"
     assert (await diagnostic())["last_camera_preparation"]["state"] == "failed"
     print("PASS show_card video from a camera uses its stream source")
+    import sys as _sys
+    fixture = _sys.modules["custom_components.herald_test_camera.camera"]
+    entity = "camera.herald_fixture_camera"
+    assert (await east("show_card", id="ring", title="Ring", video={"camera": entity}))["ok"]
+    webrtc = last(a, "cards")["video"]["webrtc"]
+    token = webrtc["token"]
+    assert len(token) >= 22 and isinstance(webrtc["ice_servers"], list) and "url" not in last(a, "cards")["video"]
+    a.webrtc_offers[token] = "v=0 tv-offer"
+    a.emit("video.offer", id="ring", token=token, attempt=1)
+    await until(lambda: len([p for p in a.webrtc_posts if p[0] == token]) >= 2)
+    posts = [body for key, body in a.webrtc_posts if key == token]
+    assert posts[0] == {"answer": "v=0 fixture-answer"}
+    assert posts[1]["candidate"].startswith("candidate:1") and posts[1]["sdpMLineIndex"] == 0
+    assert fixture.OFFERS[-1][0] == "v=0 tv-offer"
+    a.emit("video.closed", id="ring", token=token, attempt=1)
+    await until(lambda: fixture.OFFERS[-1][1] in fixture.CLOSED)
+    assert token in x.webrtc, "a closed player keeps its token until the TV retires it"
+    a.emit("video.retired", tokens=[token])
+    await until(lambda: token not in x.webrtc)
+    print("PASS a retired token is forgotten")
+
+    # A player that closes while its offer is in flight never opens the camera.
+    assert (await east("show_card", id="race", title="Ring", video={"camera": entity}))["ok"]
+    raced = last(a, "cards")["video"]["webrtc"]["token"]
+    a.webrtc_offers[raced] = "v=0 raced"
+    opened = len(fixture.OFFERS)
+    a.delays["GET", "webrtc/" + raced] = 0.2
+    a.emit("video.offer", id="race", token=raced, attempt=1)
+    await until(lambda: a.seen("GET", "webrtc/" + raced))
+    a.emit("video.closed", id="race", token=raced, attempt=1)
+    await asyncio.sleep(0.6)
+    assert len(fixture.OFFERS) == opened and not x.webrtc[raced]["session"]
+    # A replay of the attempt already handled changes nothing.
+    a.emit("video.offer", id="race", token=raced, attempt=1)
+    await asyncio.sleep(0.3)
+    assert len(a.seen("GET", "webrtc/" + raced)) == 1
+    # Unloading cancels an offer still waiting for the TV.
+    a.webrtc_attempts[raced] = 2
+    a.emit("video.offer", id="race", token=raced, attempt=2)
+    await until(lambda: len(a.seen("GET", "webrtc/" + raced)) >= 2)
+    from custom_components.herald import webrtc as broker
+    broker.close_all(x)
+    await asyncio.sleep(0.6)
+    assert len(fixture.OFFERS) == opened and not x.webrtc and not x.webrtc_tasks
+    del a.delays["GET", "webrtc/" + raced]
+    print("PASS an offer that outlives its player or entry opens no camera")
+
+    # An answer is tied to the attempt the TV announced.
+    assert (await east("show_card", id="again", title="Ring", video={"camera": entity}))["ok"]
+    again = last(a, "cards")["video"]["webrtc"]["token"]
+    a.webrtc_offers[again] = "v=0 again"
+    a.webrtc_attempts[again] = 2
+    a.emit("video.offer", id="again", token=again, attempt=1)
+    await asyncio.sleep(0.3)
+    assert not [p for p in a.webrtc_posts if p[0] == again], "a superseded attempt is not answered"
+    a.emit("video.offer", id="again", token=again, attempt=2)
+    await until(lambda: len([p for p in a.webrtc_posts if p[0] == again]) >= 2)
+    session = x.webrtc[again]["session"]
+    assert session and x.webrtc[again]["attempt"] == 2
+    # After an event gap, sessions the TV no longer plays close; tokens stay until the TV retires them.
+    a.webrtc_live = {again: None}
+    await broker.reconcile(x)
+    assert session in fixture.CLOSED and again in x.webrtc and not x.webrtc[again]["session"]
+    a.webrtc_live = {}
+    await broker.reconcile(x)
+    assert again in x.webrtc
+    print("PASS answers follow the TV's attempt and a gap closes sessions but keeps tokens")
+
+    # A gap can hide a close: reconciling ends the attempt still fetching its offer, so it opens no camera.
+    assert (await east("show_card", id="gap", title="Ring", video={"camera": entity}))["ok"]
+    gap = last(a, "cards")["video"]["webrtc"]["token"]
+    a.webrtc_offers[gap] = "v=0 gap"
+    opened = len(fixture.OFFERS)
+    a.delays["GET", "webrtc/" + gap] = 0.3
+    a.emit("video.offer", id="gap", token=gap, attempt=1)
+    await until(lambda: a.seen("GET", "webrtc/" + gap))
+    a.webrtc_live = {token: None for token in x.webrtc}
+    await broker.reconcile(x)
+    await asyncio.sleep(0.6)
+    assert len(fixture.OFFERS) == opened and not x.webrtc[gap]["session"] and x.webrtc[gap]["attempt"] is None
+    del a.delays["GET", "webrtc/" + gap]
+    # A gap can also hide an offer: reconciling starts the attempt the TV has ready (the next player, 2), once.
+    a.webrtc_attempts[gap] = 2
+    a.webrtc_live = {**{token: None for token in x.webrtc}, gap: 2}
+    await broker.reconcile(x)
+    await until(lambda: len([p for p in a.webrtc_posts if p[0] == gap]) >= 2)
+    a.emit("video.offer", id="gap", token=gap, attempt=2)
+    await broker.reconcile(x)
+    await asyncio.sleep(0.3)
+    assert len(fixture.OFFERS) == opened + 1 and x.webrtc[gap]["attempt"] == 2 and x.webrtc[gap]["session"]
+    print("PASS a gap that hid an offer or a close reconciles the attempt")
+
+    # Losing the pairing closes camera sessions: no answer, close or retirement can arrive any more.
+    from custom_components.herald.client import ApiError
+    from custom_components.herald.coordinator import Box
+
+    class Unpaired:
+        async def request(self, *args, **kwargs):
+            raise ApiError(401, "unauthorized")
+
+    session = x.webrtc[gap]["session"]
+    probe = SimpleNamespace(hass=hass, client=Unpaired(), auth_failed=False, event_task=None,
+                            webrtc={gap: x.webrtc.pop(gap)}, webrtc_tasks=set())
+    try:
+        await Box.request(probe, "GET", "status")
+        raise AssertionError("an unpaired request succeeded")
+    except ApiError:
+        pass
+    assert probe.auth_failed and session in fixture.CLOSED and not probe.webrtc
+    print("PASS losing the pairing closes camera sessions")
+
+    # A request the TV refuses gives its tokens back.
+    held = len(x.webrtc)
+    a.next["POST", "cards"] = (409, {"ok": False, "error": "overlay not allowed"})
+    refused = await east("show_card", id="refused", title="Ring", video={"camera": entity})
+    assert refused["error"] == "overlay not allowed" and len(x.webrtc) == held, refused
+    print("PASS a refused card forgets its camera token")
+
+    # A lost reply may still have reached the TV: the token stays, also through a list that lacks it.
+    a.drop_after_read.add(("POST", "cards"))
+    lost = await east("show_card", id="lost", title="Ring", video={"camera": entity})
+    lost_token = last(a, "cards")["video"]["webrtc"]["token"]
+    assert not lost.get("ok") and lost_token in x.webrtc, lost
+    a.webrtc_live = {token: None for token in x.webrtc}
+    await broker.reconcile(x)
+    assert lost_token in x.webrtc
+    a.webrtc_live = {token: None for token in x.webrtc if token != lost_token}
+    await broker.reconcile(x)
+    assert lost_token in x.webrtc
+    print("PASS a lost reply keeps the camera token")
+
+    # A token bound while a reconcile waits for the TV's list is not judged by that older list.
+    a.webrtc_live = {token: None for token in x.webrtc}
+    a.delays["GET", "webrtc"] = 0.2
+    listed = len(a.seen("GET", "webrtc"))
+    pending = asyncio.create_task(broker.reconcile(x))
+    await until(lambda: len(a.seen("GET", "webrtc")) > listed)
+    assert (await east("show_card", id="during", title="Ring", video={"camera": entity}))["ok"]
+    during = last(a, "cards")["video"]["webrtc"]["token"]
+    await pending
+    del a.delays["GET", "webrtc"]
+    assert during in x.webrtc
+    print("PASS a camera bound during a reconcile survives it")
+
+    # Bindings outlive a Home Assistant restart: saved on change and at unload, restored loose at setup.
+    assert x.webrtc_store.key == f"herald.webrtc.{x.entry.unique_id}"
+    store = broker.store_for(hass, "restart-probe")
+    before = SimpleNamespace(hass=hass, webrtc=broker.tokens(), webrtc_tasks=set(), webrtc_closed=False,
+                             webrtc_store=store)
+    video = broker.bind(before, {"webrtc": {"camera": entity, "ice_servers": []}})
+    kept = video["webrtc"]["token"]
+    await broker.shutdown(before)
+    assert not before.webrtc
+    after = SimpleNamespace(hass=hass, webrtc=broker.tokens(), webrtc_tasks=set(), webrtc_closed=False,
+                            webrtc_store=broker.store_for(hass, "restart-probe"))
+    await broker.restore(after)
+    assert list(after.webrtc) == [kept] and after.webrtc[kept]["entity_id"] == entity, after.webrtc
+    assert after.webrtc[kept]["state"] == "loose" and after.webrtc[kept]["session"] is None
+    await broker.restore(after)
+    assert len(after.webrtc) == 1, "restoring twice adds nothing"
+    print("PASS camera bindings outlive a Home Assistant restart")
+
+    # An older attempt replayed after a newer one changes nothing; a failed list closes nothing and raises.
+    a.webrtc_offers[during] = "v=0 during"
+    a.webrtc_attempts[during] = 2
+    a.emit("video.offer", id="during", token=during, attempt=2)
+    await until(lambda: len([p for p in a.webrtc_posts if p[0] == during]) >= 2)
+    current = x.webrtc[during]["session"]
+    a.emit("video.offer", id="during", token=during, attempt=1)
+    await asyncio.sleep(0.3)
+    assert x.webrtc[during]["session"] == current and x.webrtc[during]["attempt"] == 2 and current not in fixture.CLOSED
+    a.next["GET", "webrtc"] = (500, {"ok": False, "error": "request failed"})
+    try:
+        await broker.reconcile(x)
+        raise AssertionError("a failed list reconciled")
+    except ApiError:
+        pass
+    assert x.webrtc[during]["session"] == current and current not in fixture.CLOSED
+    print("PASS a replayed older offer and a failed list keep the current session")
+
+
+    # A close reaches the camera object that opened the session, even if a lookup by ID now fails.
+    with patch("custom_components.herald.webrtc.get_camera_from_entity_id", side_effect=HomeAssistantError("off")):
+        a.emit("video.closed", id="during", token=during, attempt=2)
+        await until(lambda: current in fixture.CLOSED)
+    assert current not in fixture.OPEN
+    # A provider that allocates its session late and then fails still gets the close.
+    fixture.DELAY, fixture.RAISE = 0.3, True
+    a.webrtc_attempts[during] = 3
+    a.emit("video.offer", id="during", token=during, attempt=3)
+    await until(lambda: len(fixture.OFFERS) and fixture.OFFERS[-1][0] == "v=0 during" and x.webrtc[during]["session"])
+    late = x.webrtc[during]["session"]
+    a.emit("video.closed", id="during", token=during, attempt=3)
+    await asyncio.sleep(0.6)
+    fixture.DELAY, fixture.RAISE = 0, False
+    assert late not in fixture.OPEN
+    print("PASS closes reach the opening camera, also after a late provider failure")
+
+    # A list requested before a newer attempt opened cannot close that attempt.
+    a.webrtc_attempts[during] = 4
+    a.emit("video.offer", id="during", token=during, attempt=4)
+    await until(lambda: x.webrtc[during]["attempt"] == 4 and x.webrtc[during]["session"])
+    older = x.webrtc[during]["session"]
+    a.webrtc_attempts[during] = 5
+    a.webrtc_live = {during: 4}
+    a.delays["GET", "webrtc"] = 0.2
+    listed = len(a.seen("GET", "webrtc"))
+    stale = asyncio.create_task(broker.reconcile(x))
+    await until(lambda: len(a.seen("GET", "webrtc")) > listed)
+    a.emit("video.offer", id="during", token=during, attempt=5)
+    await until(lambda: x.webrtc[during]["attempt"] == 5 and x.webrtc[during]["session"])
+    newer = x.webrtc[during]["session"]
+    await stale
+    del a.delays["GET", "webrtc"]
+    assert older in fixture.CLOSED and x.webrtc[during]["session"] == newer and newer not in fixture.CLOSED
+    print("PASS an older list cannot close a newer camera session")
+
+    # A TV without the list route (older receiver) is skipped instead of stalling the event stream.
+    a.next["GET", "webrtc"] = (404, {"ok": False, "error": "unknown path"})
+    assert await broker.reconcile(x) is None and x.webrtc[during]["session"] == newer
+    print("PASS an older TV without the token list skips reconcile")
+
+    # A list from another receiver run (the TV restarted after the event poll) changes nothing and raises.
+    a.webrtc_list_stream = "another-run"
+    a.webrtc_live = {}
+    try:
+        await broker.reconcile(x)
+        raise AssertionError("a list from another receiver run was used")
+    except ValueError:
+        pass
+    a.webrtc_list_stream = None
+    assert x.webrtc[during]["session"] == newer and x.webrtc[during]["state"] == "held"
+    print("PASS a token list from another receiver run is not used")
+
+    # A failed offer fetch frees the attempt for a reconcile; a failed answer POST is resent.
+    a.emit("video.closed", id="during", token=during, attempt=5)
+    await until(lambda: newer in fixture.CLOSED)
+    a.webrtc_attempts[during] = 6
+    a.next["GET", "webrtc/" + during] = (500, {"ok": False, "error": "request failed"})
+    fetches = len(a.seen("GET", "webrtc/" + during))
+    a.emit("video.offer", id="during", token=during, attempt=6)
+    await until(lambda: len(a.seen("GET", "webrtc/" + during)) > fetches and x.webrtc[during]["attempt"] is None)
+    posted = len([p for p in a.webrtc_posts if p[0] == during])
+    a.next["POST", "webrtc/" + during] = (500, {"ok": False, "error": "request failed"})
+    a.webrtc_live = {during: 6}
+    await broker.reconcile(x)
+    await until(lambda: len([p for p in a.webrtc_posts if p[0] == during]) >= posted + 2)
+    assert x.webrtc[during]["attempt"] == 6 and x.webrtc[during]["session"]
+    assert [p for p in a.webrtc_posts if p[0] == during][posted][1].get("answer")
+    print("PASS a failed offer fetch is retried by reconcile and a failed answer POST is resent")
+
+    # After unload no new camera is bound or sent.
+    x.webrtc_closed = True
+    try:
+        unloaded = await east("show_card", id="unloaded", title="Ring", video={"camera": entity})
+    finally:
+        x.webrtc_closed = False
+    assert unloaded["error"] == "TV unloaded", unloaded
+    for card_id in ("lost", "during"):
+        await east("clear_card", id=card_id)
+    print("PASS an unloaded TV binds no new camera")
+
+    from custom_components.herald import services as herald_services
+    spoken = broker.bind(x, {"webrtc": {"camera": entity, "ice_servers": []}})
+    spoken_token = spoken["webrtc"]["token"]
+
+    async def lost_then_unloaded(*args, **kwargs):
+        x.webrtc_closed = True
+        raise ApiError(0, "cannot connect", lost=True)
+
+    try:
+        with patch.object(x, "request", side_effect=lost_then_unloaded):
+            await herald_services.send_bound(x, "cards", {"title": "Ring", "announce": False, "video": spoken}, retry=True)
+        raise AssertionError("a retry after unload was sent")
+    except herald_services.Failure as exc:
+        assert exc.reply["error"] == "TV unloaded" and spoken_token not in x.webrtc, exc.reply
+    finally:
+        x.webrtc_closed = False
+    print("PASS a lost-reply retry after unload is refused")
+
+    # A retry refused after a lost reply keeps the token: the first copy may be on screen.
+    retried = broker.bind(x, {"webrtc": {"camera": entity, "ice_servers": []}})
+    retried_token = retried["webrtc"]["token"]
+    replies = [ApiError(0, "cannot connect", lost=True), ApiError(409, "overlay not allowed")]
+
+    async def lost_then_refused(*args, **kwargs):
+        raise replies.pop(0)
+
+    try:
+        with patch.object(x, "request", side_effect=lost_then_refused):
+            await herald_services.send_bound(x, "cards", {"title": "Ring", "announce": False, "video": retried}, retry=True)
+        raise AssertionError("a refused retry succeeded")
+    except herald_services.Failure as exc:
+        assert exc.reply["status"] == 409 and x.webrtc[retried_token]["state"] == "loose", exc.reply
+    x.webrtc.pop(retried_token)
+    print("PASS a retry refused after a lost reply keeps the camera token")
+
+    # After a receiver restart an older offer still opening cannot close the new attempt's session.
+    assert (await east("show_card", id="restart", title="Ring", video={"camera": entity}))["ok"]
+    restart = last(a, "cards")["video"]["webrtc"]["token"]
+    a.webrtc_offers[restart] = "v=0 restart"
+    a.webrtc_attempts[restart] = 1
+    fixture.PLAN[:] = [(0.4, True), (0, False)]
+    a.emit("video.offer", id="restart", token=restart, attempt=1)
+    await until(lambda: fixture.OFFERS[-1][0] == "v=0 restart" and x.webrtc[restart]["session"])
+    old = x.webrtc[restart]["session"]
+    broker.receiver_restarted(x)
+    a.emit("video.offer", id="restart", token=restart, attempt=1)
+    await until(lambda: x.webrtc[restart]["session"] not in (None, old))
+    replacement = x.webrtc[restart]["session"]
+    await asyncio.sleep(0.6)
+    assert x.webrtc[restart]["session"] == replacement and replacement not in fixture.CLOSED and old not in fixture.OPEN
+    fixture.PLAN.clear()
+    await east("clear_card", id="restart")
+    print("PASS an older offer finishing after a restart leaves the new session alone")
+
+    # A failed answer POST waiting to retry stops when a restart ends its session.
+    assert (await east("show_card", id="backoff", title="Ring", video={"camera": entity}))["ok"]
+    backoff = last(a, "cards")["video"]["webrtc"]["token"]
+    a.webrtc_offers[backoff] = "v=0 backoff"
+    a.webrtc_attempts[backoff] = 1
+    a.next["POST", "webrtc/" + backoff] = (500, {"ok": False, "error": "request failed"})
+    tried = len(a.seen("POST", "webrtc/" + backoff))
+    a.emit("video.offer", id="backoff", token=backoff, attempt=1)
+    await until(lambda: len(a.seen("POST", "webrtc/" + backoff)) > tried)
+    broker.receiver_restarted(x)
+    await asyncio.sleep(1.8)
+    assert not [p for p in a.webrtc_posts if p[0] == backoff], "a retry reached the TV after its session ended"
+    await east("clear_card", id="backoff")
+    print("PASS a retry waiting in backoff stops when its session ends")
+
+    # A monitor that cannot bind every source releases the ones it bound.
+    saved = dict(x.webrtc)
+    x.webrtc.clear()
+    for n in range(broker.MAX_TOKENS - 1):
+        x.webrtc[f"held{n:018d}"] = {"entity_id": entity, "session": None, "queue": None, "attempt": None,
+                                     "camera": None, "seen": 0, "opened": 0.0, "state": "held",
+                                     "held_at": 0.0, "run": None, "bound_at": time.monotonic()}
+    two = {"streams": [{"webrtc": {"camera": entity, "ice_servers": []}}, {"webrtc": {"camera": entity, "ice_servers": []}}]}
+    try:
+        broker.bind_monitor(x, two)
+        raise AssertionError("a monitor bound past a full table")
+    except broker.Full:
+        pass
+    assert len(x.webrtc) == broker.MAX_TOKENS - 1, len(x.webrtc)
+    x.webrtc.clear()
+    x.webrtc.update(saved)
+    print("PASS a monitor that cannot bind every source releases the rest")
+
+    # A restricted user cannot put a camera on a TV through a card or an announcement card.
+    from homeassistant.core import Context
+    # HA makes the first user created the owner, so create one before the restricted user.
+    await hass.auth.async_create_user("Herald owner")
+    restricted = await hass.auth.async_create_user("Herald restricted", group_ids=[])
+    assert not restricted.is_admin
+    for service, fields in (("show_card", {"title": "Ring", "video": {"camera": entity}}),
+                            ("show_card", {"title": "Ring", "image": {"camera": entity}}),
+                            ("announce", {"message": "Door", "card": {"video": {"camera": entity}}}),
+                            ("announce", {"message": "Door", "card": {"image": {"camera": entity}}})):
+        try:
+            await hass.services.async_call("herald", service, {"device_id": x.device_id, **fields},
+                                           blocking=True, return_response=True, context=Context(user_id=restricted.id))
+            raise AssertionError(service + " accepted a camera the user cannot read")
+        except ServiceValidationError as err:
+            assert "access denied" in str(err).lower(), err
+    print("PASS card and announcement cameras, live or still, need read permission")
+
+    # Every slot belongs to something that can still play: refuse instead of evicting it.
+    saved = dict(x.webrtc)
+    x.webrtc.clear()
+
+    def filler(state):
+        return {"entity_id": entity, "session": None, "queue": None, "attempt": None, "camera": None,
+                "seen": 0, "opened": 0.0, "state": state, "held_at": 0.0, "run": None,
+                "bound_at": time.monotonic()}
+
+    # The oldest binding is a monitor's off-screen source the TV holds; the rest are leftovers.
+    x.webrtc["monitorsource000000000"] = filler("held")
+    for n in range(broker.MAX_TOKENS - 1):
+        x.webrtc[f"fill{n:018d}"] = filler("loose")
+    roomy = await east("show_card", id="full-ring", title="Ring", video={"camera": entity})
+    assert roomy["ok"] and len(x.webrtc) == broker.MAX_TOKENS, roomy
+    assert "monitorsource000000000" in x.webrtc and f"fill{0:018d}" not in x.webrtc
+    print("PASS a full table evicts the oldest loose camera token, never one the TV holds")
+    x.webrtc.clear()
+    for n in range(broker.MAX_TOKENS):
+        x.webrtc[f"busy{n:018d}"] = filler("held")
+    full = await east("show_card", id="full-ring", title="Ring", video={"camera": entity})
+    assert full["error"] == "too many cameras" and len(x.webrtc) == broker.MAX_TOKENS
+    x.webrtc.clear()
+    x.webrtc.update(saved)
+    print("PASS a table full of camera tokens the TV holds refuses a new camera")
+    await east("clear_card", id="full-ring")
+    for card_id in ("race", "again", "gap"):
+        assert (await east("clear_card", id=card_id))["found"]
+    try:
+        refused = await east("show_card", video={"camera": entity, "transport": "stream"})
+    except ServiceValidationError:
+        refused = {"error": "raised"}
+    assert not refused.get("ok") and refused.get("error"), refused
+    assert (await east("clear_card", id="ring"))["found"]
+    print("PASS WebRTC cameras are brokered over the TV API in order and closed")
     assert (await east("clear_card", id="full"))["found"]
     assert (await east("clear_card", category="general"))["cleared"] == 3
     assert (await east("clear_card", all=True))["cleared"] == 0
@@ -176,6 +596,15 @@ async def exercise(hass, a, b, root):
     assert (await east("set_chip", id="styled", icon="mdi:doorbell", style={"chip_shape": "circle", "icon_color": "#0077CC"}))["ok"]
     assert a.chips["styled"]["style"]["chip_shape"] == "circle"
     await east("clear_chip", id="styled")
+    assert (await east("set_chip", id="summary", text="All closed", visibility="on_demand"))["ok"]
+    assert a.chips["summary"]["visibility"] == "on_demand"
+    await east("clear_chip", id="summary")
+    del b.settings["display"]["hud_close_visibility"]
+    replies = await action(hass, "set_chip", id="summary", text="All closed", visibility="on_demand")
+    assert replies[x.device_id]["ok"] and "update the TV app" in str(replies[y.device_id]) and "summary" not in b.chips
+    b.settings["display"]["hud_close_visibility"] = "always"
+    await east("clear_chip", id="summary")
+    print("PASS set_chip passes a per-chip visibility where the TV app supports it")
     assert (await east("show_card", id="art", image={"icon":"mdi:garage-open"}))["ok"]
     assert last(a,"cards")["image"] == {"icon":"mdi:garage-open"}
     await east("clear_card", id="art")
@@ -185,6 +614,16 @@ async def exercise(hass, a, b, root):
     async def announce(**kw):
         result = await action(hass, "announce", **kw)
         return result
+
+    # An announcement card with only a camera still gets the same image preparation as show_card.
+    with patch(
+        "homeassistant.components.camera.async_get_image",
+        new=AsyncMock(return_value=SimpleNamespace(content=b"image")),
+    ):
+        still = await east("announce", message="Door", tts=speech.entity_id, card={"image": {"camera": "camera.test"}})
+    assert still["ok"] and set(last(a, "announce")["card"]["image"]) == {"key"}, still
+    print("PASS an announcement card with a camera still sends a cached image")
+    speech.calls = 0  # later checks count TTS calls from here
 
     baseline = len(a.seen("POST", "announce"))
     a.delays["POST", "announce"] = 0.25
@@ -684,6 +1123,31 @@ async def exercise(hass, a, b, root):
         assert denied["status"] == 409 and denied["error"] == "another card has focus"
     b.settings["display"]["clock_visibility"] = "always"
     print("PASS per-TV HUD capability, visibility, open and repeatable close")
+    assert (await east("set_display", clock_font="thin", clock_size="xlarge"))["ok"]
+    assert (a.settings["display"]["clock_font"], a.settings["display"]["clock_size"]) == ("thin", "xlarge")
+    assert (await east("set_display", clock_font="google:Rubik:500", clock_weight="medium"))["ok"]
+    assert a.settings["display"]["clock_font"] == "google:Rubik:500" and a.settings["display"]["clock_weight"] == "medium"
+    import voluptuous as vol
+
+    for bad in ("google:Rubik:450", "papyrus"):
+        try:
+            await east("set_display", clock_font=bad)
+        except (vol.Invalid, ServiceValidationError):
+            continue
+        raise AssertionError(f"{bad} accepted")
+    assert (await east("set_chip", id="font", text="Font", style={"font": "system:serif", "font_weight": "light"}))["ok"]
+    assert a.chips["font"]["style"] == {"font": "system:serif", "font_weight": "light"}
+    await east("clear_chip", id="font")
+    print("PASS set_display and set_chip take fonts by name and weight")
+    assert (await east("set_display", hud_close_visibility="briefly"))["ok"]
+    assert a.settings["display"]["hud_close_visibility"] == "briefly"
+    del b.settings["display"]["hud_close_visibility"]
+    before = len(b.seen("PUT", "settings"))
+    replies = await action(hass, "set_display", hud_close_visibility="always")
+    assert replies[x.device_id]["ok"] and a.settings["display"]["hud_close_visibility"] == "always"
+    assert "update the TV app" in str(replies[y.device_id]) and len(b.seen("PUT", "settings")) == before
+    b.settings["display"]["hud_close_visibility"] = "always"
+    print("PASS set_display changes the Close HUD hint where the TV app supports it")
 
     bootstrap = HeraldClient(hass, "127.0.0.1", b.port, token=b.token)
     await bootstrap.request("GET", "info")

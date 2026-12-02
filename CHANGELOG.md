@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.6.0
+
+**Cameras**
+
+- **WebRTC cameras through Home Assistant.** Cameras with no stream source, such as Home Assistant's Ring cameras, now play on the TV. Home Assistant brokers the session over the paired TV connection, so the TV needs no route to Home Assistant and no Home Assistant credential. In testing, the first picture arrived about 1.5 seconds sooner than RTSP through ring-mqtt. Direct WHEP sources (go2rtc, Frigate, MediaMTX) work too. [WebRTC cameras](docs/HOME_ASSISTANT.md#webrtc-cameras) · [WebRTC sources](docs/API.md#webrtc-sources)
+- **Monitor modes.** A camera monitor can show one feed (`single`), advance through its feeds on a timer (`rotate`, every 5–600 seconds), or show up to nine feeds at once (`wall`). Left and Right page a wall with more feeds than fit, and an `interval` pages it on a timer. Any monitor can start expanded. [Watch a wall](docs/EXAMPLES.md#watch-several-cameras-at-once) · [Home Assistant example](examples/home-assistant.md#show-every-camera-on-one-screen)
+- **Your own buttons.** Card and monitor buttons can show an icon, alone or before the label. A monitor can replace Expand and Dismiss with up to three buttons, and its button events report the current mode and feed, so an automation can cycle a monitor between layouts. [Cycle a monitor](examples/home-assistant.md#cycle-a-monitor-between-single-rotating-and-wall)
+- **Feeds that stall or fail.** After 4 seconds without a new frame, a feed shows **Reconnecting…** over its last good frame instead of a frozen picture. A failed monitor feed retries on its own after 5, 15 and 30 seconds, then every minute. If the TV's hardware decoder fails or shows nothing, Herald retries once in software.
+- Camera links survive a Home Assistant restart. Cameras the calling user cannot read are refused.
+- A monitor in a corner keeps its place, and later cards stack beyond it. Expand, minimize and arrival are smooth, with no stretched or stale first frame, and cameras start once the card has arrived. The gray play symbol no longer shows behind a connecting feed.
+
+**HUD, chips, clock and fonts**
+
+- Each status chip can choose its own visibility: `always`, `with_cards` or `on_demand` (only in the HUD). [Chip fields](docs/API.md#put-v1chipsid)
+- Chips can have their own enter and leave transitions, the other chips slide out of the way, and a row of chips stops short of a card in its corner.
+- The **Close HUD · Back** hint can fade after 4 seconds (`hud_close_visibility: briefly`).
+- The clock gains xlarge and huge sizes and weights from thin to black. The clock, cards, notifications, chips and Looks can use built-in fonts, fonts the TV already has, or Google Fonts, which the TV downloads once. `GET /v1/fonts` lists the TV's fonts. [Clock and fonts](docs/STYLES.md#clock-and-tint) · [Privacy](docs/PRIVACY.md)
+
+**Staying up**
+
+- **Keep receiving.** Opening Herald restarts it if Android stopped it, the TV records why it last stopped (`last_stop`, **Status → Last stop**), and a background check restarts it at most every 15 minutes. Home Assistant shows a repair when a TV that was on stops answering for 15 minutes. [Keep receiving](docs/SETUP.md#ports-and-removal)
+- If another app such as PiPup holds port 7979, Setup says so and offers **Use port**. Home Assistant's add-TV form says another app answered.
+- Each TV has a Home Assistant update entity showing its app version against the integration's. It never installs anything. When a TV's Herald app starts, the integration fires a `receiver.started` event so automations can show their monitors and chips again. [What the integration provides](docs/HOME_ASSISTANT.md#what-the-integration-provides)
+
+**For integrators**
+
+- New routes `/v1/webrtc` and `GET /v1/fonts`. New events `video.offer`, `video.closed` and `video.retired`. Monitor fields `mode`, `interval`, `max`, `start` and `buttons`. Button fields `icon` and `keep`. Chip `visibility` and style `transition_in`, `transition_out`, `font` and `font_weight`. Display fields `hud_close_visibility`, `clock_font` and `clock_weight`. Status `last_stop`. A TV app older than 0.6.0 answers 404 to `/v1/webrtc` and is skipped. [API reference](docs/API.md)
+
+**Upgrade.** Install the signed APK over Herald 0.4.0 or later, choosing the same edition as before, then update Herald in HACS and restart Home Assistant. Settings and pairings carry over. On Android 12 and later, set **Setup → More options → Battery (optional) → Exempt** so the background check can restart Herald.
+
 ## 0.5.9
 
 - **Herald** is the recommended TV download. It includes cards, cameras, announcements and Home Assistant controls without requesting Android Accessibility access.

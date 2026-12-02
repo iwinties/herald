@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.5.9";
+    static final String VERSION = "0.6.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -129,6 +129,8 @@ public class HeraldService extends Service implements Backend {
         final AnnounceSpec spec;
         final String id, output;
         final SpokenCards.JobCard spoken;
+        /** Keeps the announcement card's camera keys from retiring before the card can show. */
+        final WebRtcSessions.Claim cameras;
         Long voiceAt;
         final long accepted = SystemClock.elapsedRealtime();
         long chimeMs, voiceMs, playbackDeadline;
@@ -149,6 +151,7 @@ public class HeraldService extends Service implements Backend {
                 File speechDir, File cacheDir, SpokenCards.JobCard spoken) {
             this.spoken = spoken;
             this.spec = spec;
+            cameras = spec.cameras == null ? null : spec.cameras.hold();
             this.id = id;
             this.output = output;
             this.device = device;
@@ -184,6 +187,8 @@ public class HeraldService extends Service implements Backend {
     private volatile int listenerPort;
     private volatile TlsIdentity tlsIdentity;
     private volatile boolean tlsUnavailable;
+    private volatile int portConflict;
+    private volatile int suggestedPort;
     private final AtomicInteger tlsFailures = new AtomicInteger();
     private int listenerRevision;
     private Settings settings;
@@ -233,6 +238,31 @@ public class HeraldService extends Service implements Backend {
     static final String STOP = "co.tbrkr.herald.action.STOP";
     // Requests, service lifecycle and Setup run on this process's main thread.
     static boolean startPending, startRefused;
+    String startCause;
+    private Map<String,Object> pendingStop;
+
+    /** Fixed vocabulary for Android's process exit reasons (PLAN-20261201-keep-receiving). */
+    static String exitReason(int reason) {
+        switch (reason) {
+            case android.app.ApplicationExitInfo.REASON_EXIT_SELF: return "exited";
+            case android.app.ApplicationExitInfo.REASON_SIGNALED: return "killed by system";
+            case android.app.ApplicationExitInfo.REASON_LOW_MEMORY: return "low memory";
+            case android.app.ApplicationExitInfo.REASON_CRASH: return "crash";
+            case android.app.ApplicationExitInfo.REASON_CRASH_NATIVE: return "native crash";
+            case android.app.ApplicationExitInfo.REASON_ANR: return "not responding";
+            case android.app.ApplicationExitInfo.REASON_INITIALIZATION_FAILURE: return "init failure";
+            case android.app.ApplicationExitInfo.REASON_PERMISSION_CHANGE: return "permission change";
+            case android.app.ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "resources";
+            case android.app.ApplicationExitInfo.REASON_USER_REQUESTED: return "force stopped";
+            case android.app.ApplicationExitInfo.REASON_USER_STOPPED: return "stopped by user";
+            case android.app.ApplicationExitInfo.REASON_DEPENDENCY_DIED: return "dependency died";
+            case android.app.ApplicationExitInfo.REASON_OTHER: return "other";
+            case android.app.ApplicationExitInfo.REASON_FREEZER: return "frozen";
+            case android.app.ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE: return "package changed";
+            case android.app.ApplicationExitInfo.REASON_PACKAGE_UPDATED: return "package updated";
+            default: return "unknown";
+        }
+    }
     private boolean screenRegistered;
 
     static boolean receiving(Context c) {
@@ -243,9 +273,9 @@ public class HeraldService extends Service implements Backend {
         return on;
     }
 
-    static boolean tryStart(Context c) {
+    static boolean tryStart(Context c, String cause) {
         try {
-            c.startForegroundService(new Intent(c, HeraldService.class));
+            c.startForegroundService(new Intent(c, HeraldService.class).putExtra("cause", cause));
             startPending = instance == null;
             startRefused = false;
             return true;
@@ -257,17 +287,17 @@ public class HeraldService extends Service implements Backend {
         }
     }
 
-    static boolean requestStart(Context c, boolean before) {
+    static boolean requestStart(Context c, boolean before, String cause) {
         SharedPreferences p = c.getSharedPreferences("herald", MODE_PRIVATE);
         p.edit().putBoolean("receiving", true).commit();
-        if (tryStart(c)) return true;
+        if (tryStart(c, cause)) return true;
         p.edit().putBoolean("receiving", Setup.afterStart(before, true)).commit();
         return false;
     }
 
     Auth auth() { return auth; }
     Settings settings() { return settings; }
-    EventLog events() { return events; }
+    @Override public EventLog events() { return events; }
     String deviceId() { return deviceId; }
     @Override public String certSha256() {
         TlsIdentity identity = tlsIdentity;
@@ -279,6 +309,17 @@ public class HeraldService extends Service implements Backend {
     }
     @Override public int tlsFailures() { return tlsFailures.get(); }
     String assignedName() { return discovery.assignedName(); }
+    int portConflict() { return portConflict; }
+    int suggestedPort() { return suggestedPort; }
+
+    private static boolean portFree(int port) {
+        try (ServerSocket probe = new ServerSocket()) {
+            probe.bind(new InetSocketAddress(port));
+            return true;
+        } catch (IOException taken) {
+            return false;
+        }
+    }
 
     void changeSettings(Map<String,Object> patch) {
         synchronized (settings) {
@@ -349,6 +390,25 @@ public class HeraldService extends Service implements Backend {
             stopSelf();
             return;
         }
+        if (prefs.getBoolean("service_running", false)) {
+            String reason = "stopped unexpectedly";
+            long at = System.currentTimeMillis() / 1000;
+            if (Build.VERSION.SDK_INT >= 30) {
+                try {
+                    long since = prefs.getLong("service_started_at", 0);
+                    for (android.app.ApplicationExitInfo e : getSystemService(android.app.ActivityManager.class)
+                            .getHistoricalProcessExitReasons(getPackageName(), 0, 5)) {
+                        if (e.getTimestamp() < since) continue;
+                        reason = exitReason(e.getReason());
+                        at = e.getTimestamp() / 1000;
+                        break;
+                    }
+                } catch (RuntimeException unavailable) { /* keep the generic reason */ }
+            }
+            pendingStop = Json.fields("reason", reason, "at", at);
+        }
+        prefs.edit().putBoolean("service_running", true).putLong("service_started_at", System.currentTimeMillis()).commit();
+        Watchdog.schedule(this);
         main = new Handler(Looper.getMainLooper());
         power = (PowerManager) getSystemService(Context.POWER_SERVICE);
         audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -389,6 +449,7 @@ public class HeraldService extends Service implements Backend {
         advertisedName = settings.name();
         chips = new ChipBoard(new File(getFilesDir(), "chips.json"), System::currentTimeMillis, settings::hasLook);
         ImageStore images = new ImageStore(new File(getCacheDir(), "images"), Overlay::decodes);
+        WebRtcSessions.reset(); // A new receiver run: no camera keys from a previous board survive.
         overlay = new Overlay(this, settings, events, chips, images);
         api = new Api(this, auth, events, settings, this::rebind, id, Build.MODEL, VERSION, overlay.cards, chips, images, requestIds);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
@@ -398,7 +459,8 @@ public class HeraldService extends Service implements Backend {
         running = true;
         mqtt = new MqttLink(this, prefs, events, id, settings.mqttPrivate());
         ntfy = new NtfyLink(getSharedPreferences("ntfy", MODE_PRIVATE), settings, doc ->
-                SpokenCards.post(new CardSpec(doc, settings), true, doc.get("announce"), settings, this, overlay.cards, requestIds));
+                SpokenCards.post(new CardSpec(WebRtcSessions.refuse(doc), settings), true, doc.get("announce"), settings,
+                        this, overlay.cards, requestIds));
         compat = new Compat(settings, overlay.cards, chips, System::currentTimeMillis, this, requestIds);
         configureCompat(settings.document());
         new Thread(this::listenCompat, "herald-compat").start();
@@ -415,8 +477,20 @@ public class HeraldService extends Service implements Backend {
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
+        boolean stopping = i != null && STOP.equals(i.getAction());
+        if (!stopping) {
+            startCause = i == null || i.getStringExtra("cause") == null ? "system" : i.getStringExtra("cause");
+            Log.i(TAG, "service start: " + startCause);
+        }
+        if (!stopping && pendingStop != null) {
+            pendingStop.put("restart", startCause);
+            prefs.edit().putString("last_stop", Json.stringify(pendingStop)).commit();
+            Log.w(TAG, "previous run ended: " + pendingStop.get("reason") + ", restarted by " + startCause);
+            pendingStop = null;
+        }
         if (i != null && STOP.equals(i.getAction()) && !receiving(this)) {
             prefs.edit().putBoolean("receiving", false).commit();
+            Watchdog.cancel(this);
             stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return START_NOT_STICKY;
@@ -426,6 +500,7 @@ public class HeraldService extends Service implements Backend {
 
     @Override public void onDestroy() {
         instance = null;
+        if (prefs != null) prefs.edit().putBoolean("service_running", false).commit();
         MonitorShortcut.refresh();
         running = false;
         if (ntfy != null) ntfy.close();
@@ -485,6 +560,12 @@ public class HeraldService extends Service implements Backend {
         }
         fields.put("mqtt", mqtt.status());
         fields.put("ntfy", ntfy.status());
+        String stop = prefs.getString("last_stop", null);
+        Object lastStop = null;
+        if (stop != null) {
+            try { lastStop = Json.parse(stop); } catch (RuntimeException malformed) { lastStop = null; }
+        }
+        fields.put("last_stop", lastStop);
         fields.put("compat", compatStatus);
         return fields;
     }
@@ -524,7 +605,8 @@ public class HeraldService extends Service implements Backend {
         status.put("version", VERSION);
         synchronized (listenerLock) {
             status.put("api_status", tlsUnavailable ? "TLS unavailable"
-                    : server != null && !server.isClosed() ? "HTTPS" : "Waiting");
+                    : server != null && !server.isClosed() ? "HTTPS"
+                    : portConflict != 0 ? Setup.portInUse(portConflict) : "Waiting");
         }
         status.put("screen_on", screenOn());
         status.put("overlay_allowed", overlayAllowed());
@@ -541,6 +623,9 @@ public class HeraldService extends Service implements Backend {
     }
 
     private boolean audioBusy() { synchronized (enqueue) { return queue.busy(); } }
+    @Override public java.util.List<String> downloadedFonts() {
+        return overlay == null ? java.util.Collections.emptyList() : overlay.fonts.downloaded();
+    }
     @Override public boolean hasHudChips() {
         try { return chips != null && !chips.rows().isEmpty(); }
         catch (Api.Failure unavailable) { return false; }
@@ -662,6 +747,7 @@ public class HeraldService extends Service implements Backend {
     private void endJobCard(Job j, String outcome) {
         if (j.spoken != null) j.spoken.end(overlay.cards, outcome);
         else j.spec.endCard(overlay.cards, outcome);
+        if (j.cameras != null) overlay.cards.settle(j.cameras);
     }
 
     /** "speaker": the built-in speaker; "tv": the first HDMI output by type. null: none now. */
@@ -1124,7 +1210,17 @@ public class HeraldService extends Service implements Backend {
                     refreshDiscovery();
                 }
                 Log.i(TAG, "listening on port " + port);
+                portConflict = 0;
+                suggestedPort = 0;
                 accept(s, false);
+            } catch (java.net.BindException e) {
+                if (running && port == listenerPort) {
+                    int avoid;
+                    synchronized (listenerLock) { avoid = compatPort; }
+                    suggestedPort = Setup.nextPort(port, avoid, HeraldService::portFree);
+                    portConflict = port;
+                    Log.w(TAG, "port " + port + " in use; trying again in 5 s");
+                }
             } catch (IOException e) {
                 if (running && port == listenerPort) Log.w(TAG, "listener failed; trying again in 5 s", e);
             } finally {

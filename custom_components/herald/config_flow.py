@@ -19,6 +19,7 @@ def form_error(exc):
         "too many clients": "too_many_clients",
         "wrong code": "wrong_code",
         "pairing expired": "expired",
+        "not https": "other_app",
         "no pairing": "expired",
     }.get(exc.error, "cannot_connect")
 

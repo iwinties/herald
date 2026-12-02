@@ -2,7 +2,7 @@
 
 [![A corner camera and status indicators over a winter river film](images/field-camera.webp)](../README.md#highlight-reel)
 
-[Watch the highlight reel on GitHub](../README.md#highlight-reel) for all nine Looks, the scrolling ticker, status chips beside the clock, a motion alert, and camera controls. The clips below show each task on its own.
+[Watch the highlight reel on GitHub](../README.md#highlight-reel) for all nine Looks, the scrolling ticker, status chips beside the clock, a motion alert, camera controls and a camera wall. The clips below show each task on its own.
 
 ## Glance at motion
 
@@ -19,6 +19,16 @@ A camera card appears over the program. Select **Expand** for the full frame, th
 [![Wide meadow and square waterfall feeds in the same corner monitor](images/field-monitor.webp)](images/field-monitor.mp4)
 
 Left and Right change the camera. Down selects the controls. On an independent monitor, Back from the corner leaves the feed visible while you use the program. The **Focus camera monitor** action returns to that feed. [Watch the switch](images/field-monitor.mp4) · [Set up a monitor and Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv)
+
+## Watch several cameras at once
+
+[![Four feeds in a corner wall over a river film, then expanded to fill the screen](images/field-wall.webp)](images/field-wall.mp4)
+
+A camera wall shows up to nine feeds in one monitor. **Expand** fills the screen and **Minimize** returns the wall to the corner. [Watch the wall](images/field-wall.mp4) · [Copy the camera wall](../examples/home-assistant.md#show-every-camera-on-one-screen)
+
+[![A two-feed wall turns to the next two feeds every five seconds](images/field-wall-rotate.webp)](images/field-wall-rotate.mp4)
+
+With more feeds than fit, Left and Right turn the page, and an `interval` turns it on a timer. Until a feed's live picture arrives, its cell shows a still: a timestamped snapshot when you supply one, then, for stream URL feeds, the frame it showed the last time its page was on screen. [Watch the wall turn its pages](images/field-wall-rotate.mp4) · [Page through more cameras](../examples/home-assistant.md#page-through-more-cameras-than-fit)
 
 ## Bring up the clock, chips and cameras on demand
 

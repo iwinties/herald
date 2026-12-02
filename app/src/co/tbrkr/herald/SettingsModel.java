@@ -29,6 +29,7 @@ final class SettingsModel {
             case "speaker_at_night": return "Speaker at night";
             case "clock_visibility": return "Clock visibility";
             case "chip_visibility": return "Show status chips";
+            case "hud_close_visibility": return "Close HUD hint";
             case "clock_enabled": return "Show clock";
             case "clock_font": return "Clock typeface";
             case "clock_weight": return "Clock weight";
@@ -59,6 +60,7 @@ final class SettingsModel {
             case "TvOverlay": return "Receive cards from existing TvOverlay senders.";
             case "sticky_cap": return "Seconds before sticky cards expire. Use 0 for no time limit.";
             case "chip_visibility": case "clock_visibility": return "With cards follows notifications and monitors. On demand waits for the HUD.";
+            case "hud_close_visibility": return "Briefly fades the hint after 4 seconds. Back still closes the HUD; another key shows the hint again.";
             case "pixel_shift": return "Moves persistent chips slightly to reduce burn-in.";
             case "focus_while_playing": return "Lets card buttons use the remote while media plays.";
             case "base_topic": return "Prefix shared by this TV’s MQTT topics.";
@@ -111,6 +113,7 @@ final class SettingsModel {
                 + (clients.isEmpty() ? "" : " · " + String.join(", ", clients))));
         rows.add(row("Last card", status.get("last_card")));
         rows.add(row("Last audio", status.get("last_audio")));
+        rows.add(row("Last stop", Setup.lastStop(status.get("last_stop"), java.time.ZoneId.systemDefault())));
         if (!details) return rows;
         rows.add(row("Sound playing", status.get("sound_playing")));
         rows.add(row("Screen on", status.get("screen_on")));

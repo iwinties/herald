@@ -6,11 +6,14 @@ import java.util.function.Predicate;
 final class ChipSpec {
     static final String POSITIONS = "top_left top top_right bottom_left bottom bottom_right";
     final String id, text, icon, color, priority, look, position;
+    /** Null follows display.chip_visibility; otherwise always, with_cards or on_demand for this chip. */
+    final String visibility;
     final long expiresAt;
     final Map<String,Object> style;
     private static final Style BASE_STYLE = Style.defaults("none", "#FFFFFF", 10, "queue", "medium", "normal");
     private static final java.util.Set<String> STYLE_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "icon_color", "text_color", "background", "opacity", "border", "border_color", "chip_shape"));
+            "icon_color", "text_color", "background", "opacity", "border", "border_color", "chip_shape",
+            "transition_in", "transition_out", "font", "font_weight"));
 
 
     private ChipSpec(String id, Map<String, Object> doc, long seconds, boolean stored, Predicate<String> knownLook) {
@@ -27,6 +30,8 @@ final class ChipSpec {
             style = java.util.Collections.unmodifiableMap(BASE_STYLE.sparse(overrides, "chip"));
             icon = Style.icon(doc.getOrDefault("icon", "none"), "");
             position = doc.get("position") == null ? null : Settings.choice(doc.get("position"), "", POSITIONS);
+            visibility = doc.get("visibility") == null ? null
+                    : Settings.choice(doc.get("visibility"), "", "always with_cards on_demand");
             Object requested = doc.get("look");
             if (requested != null && !(requested instanceof String)) throw CardSpec.bad("chip");
             look = (String) requested;
@@ -52,6 +57,7 @@ final class ChipSpec {
         Map<String,Object> row = Json.fields("id", id, "text", text, "icon", icon, "color", color, "priority", priority,
                 "look", look, "position", position, "expires_at", expiresAt == 0 ? null : expiresAt);
         if (!style.isEmpty()) row.put("style", style);
+        if (visibility != null) row.put("visibility", visibility);
         return row;
     }
 }

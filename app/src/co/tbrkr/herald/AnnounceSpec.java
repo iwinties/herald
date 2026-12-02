@@ -13,6 +13,8 @@ final class AnnounceSpec {
     final CardSpec card;
     private final Integer volume;
     final boolean spokenCard;
+    /** The request's claim on its card's camera keys; a queued job holds them until it ends. */
+    WebRtcSessions.Claim cameras;
 
     AnnounceSpec(Map<String, Object> doc, Settings settings) {
         this(doc, settings, null);

@@ -34,6 +34,8 @@ final class CardView extends FrameLayout {
     String placement;
     int width;
     final TextureView videoTexture;
+    /** Grid of a camera wall page; null otherwise (PLAN-20261201-camera-wall). */
+    final WallGrid wallGrid;
     private TextView monitorHint;
     private boolean hintVisible;
     private final boolean steadyMonitor;
@@ -44,6 +46,11 @@ final class CardView extends FrameLayout {
     };
     private final FrameLayout still;
     private final TextView caption, pauseHint, snapshotTime;
+    /** "Last seen · time" over a video feed's last healthy frame once it stalls or fails; null without video. */
+    private final TextView seenTime;
+    private Bitmap lastSeen;
+    private long lastSeenAt;
+    private boolean showingLastSeen, feedPlaying;
     private final Runnable expirePreview = this::expirePreview;
     private final View backHint;
     private final LinearLayout buttons, copy, column;
@@ -58,7 +65,7 @@ final class CardView extends FrameLayout {
     private final String compactPlacement;
     private final int maxCompactWidth;
     private int compactWidth;
-    private final boolean cameraCard;
+    final boolean cameraCard;
     private final boolean hasDismiss;
     private final TextView live;
     Runnable onGeometryChanged;
@@ -75,7 +82,37 @@ final class CardView extends FrameLayout {
     private final int textColor;
     private float frameRadius;
     private float presentedFull = -1, attentionGlow;
+    private final int screenWidth;
+    /** The WebView player, laid out once at the screen's size and fitted by transform, so it never resizes. */
+    private View webVideo;
+    /** A resize motion drawn over the compact layout (PLAN-20261201-monitor-buttons T14): fraction and window scale. */
+    private boolean morphing;
+    private float morphFraction, morphSx = 1, morphSy = 1;
     private float videoAspect;
+    TextureView wallTexture(int i) { return wallGrid.texture(i); }
+
+    void wallCell(int i, boolean playing, String caption) { if (wallGrid != null) wallGrid.cell(i, playing, caption); }
+
+    void wallLastSeen(int i, WallGrid.Still frame) { if (wallGrid != null) wallGrid.lastSeen(i, frame); }
+
+    /** Cell i's live texture frame, scaled down; null for a page player or before a frame. */
+    WallGrid.Still wallCapture(int i) { return wallGrid == null ? null : wallGrid.capture(i, System.currentTimeMillis() / 1000); }
+
+    void wallVideoSize(int i, int width, int height, float pixelRatio) { if (wallGrid != null) wallGrid.videoSize(i, width, height, pixelRatio); }
+
+    void wallAttach(int i, View player) { if (wallGrid != null) wallGrid.attach(i, player); }
+
+    /**
+     * A WebView player above the texture and below the still (PLAN-20261201-webrtc-via-ha). It keeps the screen's
+     * size and is scaled to the media like the texture: a WebView that resizes shows its old picture cropped to the
+     * new size for a frame or two, which a resize motion then magnifies (PLAN-20261201-monitor-buttons T14).
+     */
+    void addVideoView(View view) {
+        webVideo = view;
+        media.addView(view, Math.max(0, media.indexOfChild(still)),
+                new LayoutParams(screenWidth, screenHeight, Gravity.TOP | Gravity.LEFT));
+    }
+
     void videoSize(int width, int height, float pixelRatio) {
         if (width <= 0 || height <= 0 || videoTexture == null) return;
         float aspect = width * pixelRatio / height;
@@ -112,10 +149,11 @@ final class CardView extends FrameLayout {
         super(context);
         this.imageShown = imageShown;
         screenHeight = sh;
+        screenWidth = sw;
         spec = e.spec;
-        steadyMonitor = e.monitor != null && e.monitor.streams.size() > 1;
+        steadyMonitor = e.monitor != null && (e.monitor.streams.size() > 1 || e.spec.wall != null);
         hasDismiss = spec.buttons.stream().anyMatch(button -> "dismiss".equals(button.get("action")));
-        cameraCard = spec.video != null || spec.image != null
+        cameraCard = spec.video != null || spec.wall != null || spec.image != null
                 && spec.buttons.stream().anyMatch(button -> "expand".equals(button.get("action")));
         Map<String, Object> s = e.appearance.fields;
         placement = (String) s.get("placement");
@@ -132,6 +170,10 @@ final class CardView extends FrameLayout {
         maxCompactWidth = width;
         compactWidth = width;
         compactMediaHeight = Math.min(sh / 2, width * 9 / 16);
+        if (spec.wall != null) {
+            int n = spec.wall.size();
+            compactMediaHeight = Math.min(sh / 2, Math.round(width * WallGrid.rows(n) * 9f / (WallGrid.columns(n) * 16f)));
+        }
         int accent = Color.parseColor((String) s.get("accent"));
         int bg = Color.parseColor((String) s.get("background")) & 0xffffff;
         bg |= Math.round(255 * (int) s.get("opacity") / 100f) << 24;
@@ -311,6 +353,11 @@ final class CardView extends FrameLayout {
             media.addView(videoTexture, new LayoutParams(-1,-1));
             still.setBackgroundColor(0xff181818);
         }
+        wallGrid = spec.wall != null ? new WallGrid(context, spec.wall, body, sw, sh) : null;
+        if (wallGrid != null) {
+            media.addView(wallGrid, 0, new LayoutParams(-1,-1));
+            still.setVisibility(GONE);
+        }
         media.addView(still, new LayoutParams(-1,-1));
         if (placeholder != null) still.addView(placeholder, new LayoutParams(pad * 3, pad * 3, Gravity.CENTER));
         still.addView(picture, new LayoutParams(-1,-1));
@@ -337,6 +384,17 @@ final class CardView extends FrameLayout {
             badgePosition.setMarginStart(pad/2);
             still.addView(snapshotTime, badgePosition);
         } else snapshotTime = null;
+        if (videoTexture != null) {
+            seenTime = label("", body * .8f, true);
+            seenTime.setTextColor(Color.WHITE);
+            seenTime.setBackgroundColor(0xcc151515);
+            seenTime.setPadding(pad/2, pad/4, pad/2, pad/4);
+            seenTime.setVisibility(GONE);
+            LayoutParams seenPosition = new LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+            seenPosition.topMargin = pad/2;
+            seenPosition.setMarginStart(pad/2);
+            still.addView(seenTime, seenPosition);
+        } else seenTime = null;
         caption = label("", body, true);
         caption.setGravity(Gravity.CENTER);
         caption.setBackgroundColor(0xc0000000);
@@ -355,7 +413,9 @@ final class CardView extends FrameLayout {
             String buttonShape = (String) s.get("button_shape");
             float radius = "pill".equals(buttonShape) ? sh : "square".equals(buttonShape) ? 0 : pad / 2f;
             for (Map<String, Object> button : spec.buttons) {
-                TextView label = label((String) button.get("label"), body, true);
+                TextView label = label("", body, true);
+                label.setText(buttonText(button, (String) button.get("label")));
+                label.setContentDescription(button.containsKey("label") ? (String) button.get("label") : (String) button.get("id"));
                 label.setGravity(Gravity.CENTER);
                 Map<String, Object> colors = button.containsKey("style")
                         ? Settings.object(button.get("style"), "buttons") : java.util.Collections.emptyMap();
@@ -375,6 +435,9 @@ final class CardView extends FrameLayout {
                     label.setMinHeight(Math.round(sh * .043f));
                     label.setMaxLines(2);
                     label.setEllipsize(TextUtils.TruncateAt.END);
+                    cell = new LinearLayout.LayoutParams(-2, -1);
+                } else if (!button.containsKey("label")) {
+                    label.setPadding(pad, gap, pad, gap); // icon-only: its own width
                     cell = new LinearLayout.LayoutParams(-2, -1);
                 } else {
                     label.setPadding(gap, gap, gap, gap);
@@ -404,7 +467,7 @@ final class CardView extends FrameLayout {
             backHint = null;
             pauseHint = null;
         }
-        media.setVisibility(spec.video != null || imagePending ? VISIBLE : GONE);
+        media.setVisibility(spec.video != null || spec.wall != null || imagePending ? VISIBLE : GONE);
         column.addView(copy);
         column.addView(media, new LinearLayout.LayoutParams(-1, compactMediaHeight));
         if (cameraControls != null) column.addView(cameraControls, new LinearLayout.LayoutParams(-1,-2));
@@ -498,9 +561,7 @@ final class CardView extends FrameLayout {
         super.onLayout(changed,l,t,r,b);
         int w = r-l, h = b-t;
         float fraction = presentedFull < 0 ? (full ? 1 : 0) : presentedFull;
-        float radius = "pill".equals(corner) ? h/2f : screenHeight * ("small".equals(corner) ? .012f
-                : "medium".equals(corner) ? .02f : "large".equals(corner) ? .03f : 0f);
-        setFrameRadius(Math.round(radius) * (1-fraction));
+        setFrameRadius(Math.round(cornerRadius(h)) * (1-fraction));
         if (cameraCard) {
             layoutCamera(w, h, fraction);
         } else if (presentedFull >= 0 && (fraction > 0 || full)) {
@@ -515,16 +576,127 @@ final class CardView extends FrameLayout {
                     MeasureSpec.makeMeasureSpec(mediaHeight, MeasureSpec.EXACTLY));
             media.layout(0,mediaTop,w,h);
         } else copy.setTranslationZ(0);
-        if (videoTexture != null && videoAspect > 0 && media.getWidth() > 0 && media.getHeight() > 0) {
-            float ratio = videoAspect * media.getHeight()/media.getWidth();
-            float fitX = Math.min(1,ratio), fitY = Math.min(1,1/ratio);
-            float width = media.getWidth()*fitX;
-            float height = media.getHeight()*fitY;
-            videoTexture.setScaleX(width/videoTexture.getLayoutParams().width);
-            videoTexture.setScaleY(height/videoTexture.getLayoutParams().height);
-            videoTexture.setTranslationX((media.getWidth()-width)/2);
-            videoTexture.setTranslationY((media.getHeight()-height)/2);
+        fitVideo(1, 1);
+        if (morphing) morphCamera(morphFraction, morphSx, morphSy);
+    }
+
+    private float cornerRadius(float h) {
+        return "pill".equals(corner) ? h/2f : screenHeight * ("small".equals(corner) ? .012f
+                : "medium".equals(corner) ? .02f : "large".equals(corner) ? .03f : 0f);
+    }
+
+    /** Fits the video players in the media at the video's shape as seen through screen scales kx, ky. */
+    private void fitVideo(float kx, float ky) {
+        if (media.getWidth() <= 0 || media.getHeight() <= 0) return;
+        if (videoTexture != null && videoAspect > 0)
+            fit(videoTexture, 0, 0, videoTexture.getLayoutParams().width, videoTexture.getLayoutParams().height,
+                    videoAspect, kx, ky);
+        if (webVideo != null && webVideo.getParent() == media) {
+            // The page shows the video at its own shape inside the screen-sized box; fit that picture.
+            float aspect = videoAspect > 0 ? videoAspect : media.getWidth() * kx / (media.getHeight() * ky);
+            float w = Math.min(screenWidth, screenHeight * aspect), h = w / aspect;
+            fit(webVideo, (screenWidth - w) / 2, (screenHeight - h) / 2, w, h, aspect, kx, ky);
         }
+    }
+
+    /**
+     * Places view v, whose content occupies (x, y, w, h) of its own layout, so that content shows at the given shape,
+     * as large as fits and centered in the media, when media pixels reach the screen scaled by kx, ky.
+     */
+    private void fit(View v, float x, float y, float w, float h, float aspect, float kx, float ky) {
+        float mediaW = media.getWidth() * kx, mediaH = media.getHeight() * ky;
+        float shownW = Math.min(mediaW, mediaH * aspect), shownH = shownW / aspect;
+        float localW = shownW / kx, localH = shownH / ky;
+        float sx = localW / Math.max(1f, w), sy = localH / Math.max(1f, h);
+        place(v, sx, sy, (media.getWidth() - localW) / 2 - x * sx - v.getLeft(),
+                (media.getHeight() - localH) / 2 - y * sy - v.getTop());
+    }
+
+    private static void place(View v, float sx, float sy, float tx, float ty) {
+        v.setPivotX(0);
+        v.setPivotY(0);
+        v.setScaleX(sx);
+        v.setScaleY(sy);
+        v.setTranslationX(tx);
+        v.setTranslationY(ty);
+    }
+
+    /**
+     * Draws a camera card at a fullscreen fraction (0 compact, 1 fullscreen) while it stays laid out compact and its
+     * window scales it by sx, sy (PLAN-20261201-monitor-buttons T14). Header, media, picture and buttons take the
+     * places the layout would give them at that fraction by transforms alone: the picture keeps its shape, the header
+     * slides and fades, the buttons keep their size, and nothing is laid out per frame.
+     */
+    void morphCamera(float fraction, float sx, float sy) {
+        morphing = true;
+        morphFraction = fraction;
+        morphSx = sx;
+        morphSy = sy;
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0 || media.getHeight() <= 0) return;
+        float rest = 1 - fraction;
+        int header = copy.getMeasuredHeight();
+        int controlsHeight = cameraControls == null ? 0 : cameraControls.getMeasuredHeight();
+        copy.setTranslationY(-header * fraction);
+        // The header is drawn at the window's scale, so it fades in late rather than show stretched.
+        copy.setAlpha(rest * rest);
+        bar.setAlpha(rest);
+        float top = header * rest, bottom = Math.max(top + 1, h - controlsHeight * rest / sy);
+        float mediaScale = (bottom - top) / media.getHeight();
+        place(media, 1, mediaScale, 0, top - media.getTop());
+        float kx = sx, ky = sy * mediaScale;
+        fitVideo(kx, ky);
+        fit(still, 0, 0, media.getWidth(), media.getHeight(), media.getWidth() / (float) media.getHeight(), kx, ky);
+        // Badges and cell labels keep their real size while the picture under them scales.
+        badgeScale(1 / (still.getScaleX() * kx));
+        if (wallGrid != null) {
+            fit(wallGrid, 0, 0, media.getWidth(), media.getHeight(), media.getWidth() / (float) media.getHeight(), kx, ky);
+            wallGrid.labelScale(1 / (wallGrid.getScaleX() * kx));
+        }
+        // A status over the picture ("Reconnecting…") keeps its size at the media's center.
+        caption.setPivotX(caption.getWidth() / 2f);
+        caption.setPivotY(caption.getHeight() / 2f);
+        caption.setScaleX(1 / kx);
+        caption.setScaleY(1 / ky);
+        if (!steadyMonitor) media.setBackgroundColor(Math.round(255 * fraction) << 24);
+        if (cameraControls != null) {
+            float width = w * sx, height = h * sy;
+            int controlsWidth = cameraControls.getMeasuredWidth();
+            boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
+            float left = CardMotion.mix(rtl ? width - controlsWidth : 0, (width - controlsWidth) / 2f, fraction);
+            float baseline = height - screenHeight * .035f * fraction;
+            place(cameraControls, 1 / sx, 1 / sy, left / sx - cameraControls.getLeft(),
+                    (baseline - controlsHeight) / sy - cameraControls.getTop());
+            cameraControls.getBackground().setAlpha(Math.round(232 * fraction));
+        }
+        setFrameRadius(Math.round(cornerRadius(h * sy)) * rest / (float) Math.sqrt(sx * sy));
+        decoration.setAlpha(rest);
+    }
+
+    private void badgeScale(float s) {
+        float side = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 1 : 0;
+        if (seenTime != null) WallGrid.hang(seenTime, s, side, 0);
+        if (snapshotTime != null) WallGrid.hang(snapshotTime, s, side, 0);
+    }
+
+    /** Ends morphCamera: the children return to their layout, which runs again. */
+    void endCameraMorph() {
+        if (!morphing) return;
+        morphing = false;
+        copy.setTranslationY(0);
+        place(media, 1, 1, 0, 0);
+        place(still, 1, 1, 0, 0);
+        badgeScale(1);
+        if (wallGrid != null) {
+            place(wallGrid, 1, 1, 0, 0);
+            wallGrid.labelScale(1);
+        }
+        if (cameraControls != null) place(cameraControls, 1, 1, 0, 0);
+        caption.setScaleX(1);
+        caption.setScaleY(1);
+        media.setBackgroundColor(full || steadyMonitor ? Color.BLACK : Color.TRANSPARENT);
+        decoration.setAlpha(1);
+        requestLayout();
     }
 
     /** Keep a single media hierarchy through a resize, including when the remote reverses it. */
@@ -599,13 +771,26 @@ final class CardView extends FrameLayout {
             int available = width - getPaddingLeft() - getPaddingRight();
             for (int i=0; i<row.getChildCount(); i++)
                 available -= ((LayoutParams)row.getChildAt(i).getLayoutParams()).getMarginStart();
-            boolean pair = specs.size() == 2 && hasDismiss
-                    && specs.stream().anyMatch(button -> "expand".equals(button.get("action")));
-            int remaining = Math.max(0, available);
+            // Icon-only buttons keep a compact, square-ish width; labelled buttons share the rest.
+            java.util.List<Integer> labelled = new java.util.ArrayList<>();
             for (int i=0; i<row.getChildCount(); i++) {
-                int share = i == row.getChildCount()-1 ? remaining : pair
+                if (specs.get(i).containsKey("label")) { labelled.add(i); continue; }
+                TextView icon = (TextView)row.getChildAt(i);
+                icon.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                int side = Math.max(icon.getMeasuredWidth(), icon.getMinHeight());
+                if (icon.getMinWidth() != side) icon.setMinWidth(side);
+                if (icon.getMaxWidth() != side) icon.setMaxWidth(side);
+                available -= side;
+            }
+            boolean pair = labelled.size() == 2 && hasDismiss
+                    && labelled.stream().anyMatch(i -> "expand".equals(specs.get(i).get("action")));
+            int remaining = Math.max(0, available);
+            for (int k=0; k<labelled.size(); k++) {
+                int i = labelled.get(k);
+                int share = k == labelled.size()-1 ? remaining : pair
                         ? Math.round(available * ("expand".equals(specs.get(i).get("action")) ? .6f : .4f))
-                        : available / row.getChildCount();
+                        : available / labelled.size();
                 TextView button = (TextView)row.getChildAt(i);
                 int limit = Math.max(1, available);
                 if (button.getMaxWidth() != limit) button.setMaxWidth(limit);
@@ -651,8 +836,8 @@ final class CardView extends FrameLayout {
         }
         for (int i = 0; i < spec.buttons.size(); i++) {
             Map<String, Object> button = spec.buttons.get(i);
-            if ("expand".equals(button.get("action"))) {
-                ((TextView) buttons.getChildAt(i)).setText(full ? "Minimize" : (String) button.get("label"));
+            if ("expand".equals(button.get("action")) && button.containsKey("label")) {
+                ((TextView) buttons.getChildAt(i)).setText(buttonText(button, full ? "Minimize" : (String) button.get("label")));
             }
         }
     }
@@ -672,13 +857,67 @@ final class CardView extends FrameLayout {
         still.setVisibility(VISIBLE);
     }
 
+    /** Whether showVideo last showed the Live label; stalled(false) restores it (PLAN-20261201-video-stall). */
+    private boolean liveBadge;
+
+    /** Keeps a healthy frame of the playing feed; it covers the feed if it stalls or fails. */
+    void rememberFrame(Bitmap frame) {
+        if (frame == null || seenTime == null) return;
+        lastSeen = frame;
+        lastSeenAt = System.currentTimeMillis() / 1000;
+    }
+
+    /** The live texture's frame, scaled down; null for a page player or before a frame. */
+    Bitmap captureFrame() {
+        if (videoTexture == null || !videoTexture.isAvailable() || videoTexture.getWidth() <= 0
+                || videoTexture.getHeight() <= 0) return null;
+        int width = Math.min(480, videoTexture.getWidth());
+        int height = Math.max(1, Math.round(width * (float) videoTexture.getHeight() / videoTexture.getWidth()));
+        return videoTexture.getBitmap(width, height);
+    }
+
+    /** Hides a stalled or failed feed's frozen frame: its last healthy frame and time, else the existing still. */
+    private void coverFeed() {
+        if (lastSeen != null && seenTime != null) {
+            removeCallbacks(expirePreview);
+            if (snapshotTime != null) snapshotTime.setVisibility(GONE);
+            picture.setImageBitmap(lastSeen);
+            if (placeholder != null) placeholder.setVisibility(GONE);
+            seenTime.setText("Last seen · " + java.time.format.DateTimeFormatter.ofLocalizedTime(
+                    java.time.format.FormatStyle.MEDIUM).withLocale(Locale.getDefault())
+                    .withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochSecond(lastSeenAt)));
+            seenTime.setVisibility(VISIBLE);
+            showingLastSeen = true;
+        }
+        still.setVisibility(VISIBLE);
+    }
+
     void showVideo(boolean playing, boolean liveStream, String message) {
+        liveBadge = playing && liveStream;
+        feedPlaying = playing;
         still.setVisibility(playing ? GONE : VISIBLE);
+        if (playing) {
+            showingLastSeen = false;
+            if (seenTime != null) seenTime.setVisibility(GONE);
+        } else if (lastSeen != null) coverFeed();
         if (outgoing != null) postOnAnimation(beginSwitch);
         if (live != null) live.setVisibility(playing && liveStream ? VISIBLE : INVISIBLE);
         reportVisibleImage();
         caption.setText(message);
         caption.setVisibility(message.isEmpty() ? GONE : VISIBLE);
+    }
+
+    /** A started feed with no new frame: hide Live, cover the frozen frame with the last healthy one, say so. */
+    void stalled(boolean on) {
+        if (live != null) live.setVisibility(liveBadge && !on ? VISIBLE : INVISIBLE);
+        caption.setText(on ? "Reconnecting…" : "");
+        caption.setVisibility(on ? VISIBLE : GONE);
+        if (on) coverFeed();
+        else if (feedPlaying) {
+            still.setVisibility(GONE);
+            showingLastSeen = false;
+            if (seenTime != null) seenTime.setVisibility(GONE);
+        }
     }
 
     void buttonFocus(boolean owner, boolean paused) { buttonFocus(owner, paused, false); }
@@ -799,6 +1038,43 @@ final class CardView extends FrameLayout {
 
     int selected() { return selected; }
 
+    /** The selected button's id, so a same-ID replacement can select the same button again. */
+    String selectedButtonId() {
+        return selected >= 0 && selected < spec.buttons.size() ? (String) spec.buttons.get(selected).get("id") : null;
+    }
+
+    void selectButtonId(String id) {
+        for (int i = 0; i < spec.buttons.size(); i++)
+            if (spec.buttons.get(i).get("id").equals(id)) { selectButton(i); return; }
+    }
+
+    /** A button's text: its icon glyph (mdi or emoji) before its label; either part may be absent. */
+    private CharSequence buttonText(Map<String, Object> button, String label) {
+        android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder();
+        Object icon = button.get("icon");
+        if (icon instanceof String) {
+            String name = (String) icon;
+            if (Mdi.known(name)) {
+                text.append(Mdi.glyph(name));
+                text.setSpan(new Glyph(getContext().getResources().getFont(R.font.mdi)), 0, text.length(),
+                        android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else text.append(name.substring(6));
+            text.setSpan(new android.text.style.RelativeSizeSpan(1.25f), 0, text.length(),
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (label != null) text.append("  ");
+        }
+        if (label != null) text.append(label);
+        return text;
+    }
+
+    /** Draws a span in another typeface; TypefaceSpan(Typeface) needs API 28. */
+    private static final class Glyph extends android.text.style.MetricAffectingSpan {
+        private final Typeface face;
+        Glyph(Typeface face) { this.face = face; }
+        @Override public void updateDrawState(android.text.TextPaint paint) { paint.setTypeface(face); }
+        @Override public void updateMeasureState(android.text.TextPaint paint) { paint.setTypeface(face); }
+    }
+
     private void highlight() {
         for (int i = 0; i < buttons.getChildCount(); i++) {
             TextView button = (TextView) buttons.getChildAt(i);
@@ -828,6 +1104,7 @@ final class CardView extends FrameLayout {
     }
 
     private void expirePreview() {
+        if (showingLastSeen) return; // the still shows the feed's own last frame, not the preview
         imagePending = false;
         picture.setImageDrawable(null);
         snapshotTime.setVisibility(GONE);
@@ -872,7 +1149,8 @@ final class CardView extends FrameLayout {
         t.setTextColor(textColor);
         if ("text".equals(layout)) t.setShadowLayer(.004f * screenHeight, 0, .001f * screenHeight, 0xE6000000);
         t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
-        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        int weight = FontNames.weightValue(spec.style.fields.get("font_weight"));
+        t.setTypeface(Fonts.face((String) spec.style.fields.get("font"), bold ? Math.max(700, weight) : weight));
         return t;
     }
 }

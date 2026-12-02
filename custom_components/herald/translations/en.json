@@ -35,6 +35,7 @@
       "too_many_clients": "The client list is full",
       "expired": "The code expired",
       "cannot_connect": "Cannot connect to Herald",
+      "other_app": "Something other than Herald answered on this port without HTTPS. PiPup also uses port 7979. On the TV, open Herald → Setup, choose Use port, then enter that port here.",
       "existing_code": "A code is already on the TV. Use it if you started pairing on the TV or from Home Assistant. If another app requested it, wait two minutes and restart pairing.",
       "overlay_required": "On the TV, open Herald → Setup and allow Show cards over other apps.",
       "pairing_locked": "Pairing is temporarily locked. Try again in one minute."
@@ -90,6 +91,7 @@
     }
   },
   "issues": {
+    "not_receiving": {"title": "Herald on {name} stopped answering", "description": "Home Assistant has not reached Herald on {name} for 15 minutes while the TV was on. On the TV, open Herald; it starts receiving again by itself. If Setup still shows Start receiving, select it. Status → Last stop shows why it stopped."},
     "new_address": {
       "title": "Herald {name} appeared at {host}:{port}",
       "fix_flow": {

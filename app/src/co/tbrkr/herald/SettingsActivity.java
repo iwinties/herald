@@ -62,6 +62,10 @@ public final class SettingsActivity extends Activity {
     private View previewTile;
     private final Runnable endPreview = this::dismissLookPreview;
     private HeraldService service;
+    private boolean resumedOnOpen;
+    private int shownConflict;
+    /** Replacement port offered with the conflict; it changes when the suggestion is taken meanwhile. */
+    private int shownSuggestion;
     private int section;
     private boolean rendering;
     private String category, lastPairing;
@@ -147,6 +151,9 @@ public final class SettingsActivity extends Activity {
     @Override public void onStart() {
         super.onStart();
         started = true;
+        if (HeraldService.instance() == null && !HeraldService.startPending && HeraldService.receiving(this)
+                && !getSharedPreferences("herald", MODE_PRIVATE).getBoolean("start_error", false))
+            resumedOnOpen = HeraldService.tryStart(this, "open");
         poll.run();
     }
 
@@ -157,6 +164,7 @@ public final class SettingsActivity extends Activity {
 
     @Override public void onStop() {
         started = false;
+        resumedOnOpen = false;
         dismissLookPreview();
         if (testCard != null) testCard.dismiss();
         if (pairingStatus != null) pairingStatus.setText("");
@@ -171,10 +179,15 @@ public final class SettingsActivity extends Activity {
             boolean on = HeraldService.receiving(SettingsActivity.this);
             boolean error = HeraldService.startRefused || getSharedPreferences("herald", MODE_PRIVATE).getBoolean("start_error", false);
             String status = Setup.receivingStatus(on, HeraldService.startPending, error);
-            if (current != service || on != receiving || !status.equals(receivingStatus)) {
+            int conflict = current == null ? 0 : current.portConflict();
+            int suggestion = current == null || conflict == 0 ? 0 : current.suggestedPort();
+            if (current != service || on != receiving || !status.equals(receivingStatus) || conflict != shownConflict
+                    || suggestion != shownSuggestion) {
                 int focused = rows.indexOfChild(rows.getFocusedChild());
                 receiving = on;
                 receivingStatus = status;
+                shownConflict = conflict;
+                shownSuggestion = suggestion;
                 service = current;
                 render(focused);
             }
@@ -418,7 +431,7 @@ public final class SettingsActivity extends Activity {
                 groupHeading("Cards");
                 group("display", "max_visible", "night_start", "night_end");
                 groupHeading("Status overlay");
-                group("display", "chip_visibility");
+                group("display", "chip_visibility", "hud_close_visibility");
                 action("Try HUD", () -> {
                     try { service.openHud(); finish(); }
                     catch (Api.Failure unavailable) { feedback(unavailable.getMessage()); }
@@ -1055,10 +1068,11 @@ public final class SettingsActivity extends Activity {
         });
         if (receivingStatus != null && !"On".equals(receivingStatus) && !"Off".equals(receivingStatus))
             line("Receiving    " + receivingStatus);
+        if (resumedOnOpen && receiving && service != null) line(Setup.RESUMED);
         if (!receiving || (service == null && !HeraldService.startPending)) {
             action("3. Start receiving", () -> {
                 Runnable start = () -> {
-                    HeraldService.requestStart(this, HeraldService.receiving(this));
+                    HeraldService.requestStart(this, HeraldService.receiving(this), "setup");
                     refreshSetup();
                 };
                 if (android.provider.Settings.canDrawOverlays(this)) start.run();
@@ -1069,10 +1083,20 @@ public final class SettingsActivity extends Activity {
             getSharedPreferences("herald", MODE_PRIVATE).edit().putBoolean("receiving", false).remove("start_error").commit();
             HeraldService.startRefused = false;
             HeraldService.startPending = false;
+            Watchdog.cancel(this);
             if (HeraldService.instance() != null) startService(new Intent(this, HeraldService.class).setAction(HeraldService.STOP));
             refreshSetup();
         });
-        if (receiving && service != null && "On".equals(receivingStatus)) {
+        if (receiving && service != null && shownConflict != 0) {
+            line(Setup.portConflictText(shownConflict));
+            int next = shownSuggestion;
+            if (next != 0) action("Use port " + next, () -> {
+                service.changeSettings(Json.fields("device", Json.fields("port", next)));
+                refreshSetup();
+            });
+            else line("Choose another port in About → More options.");
+        }
+        if (receiving && service != null && "On".equals(receivingStatus) && shownConflict == 0) {
             List<String> hosts = addresses();
             if (hosts.isEmpty()) line("Connect this TV to your network to pair Home Assistant.");
             else {
@@ -1353,10 +1377,16 @@ public final class SettingsActivity extends Activity {
             case "button_style": words = Style.BUTTON_STYLES; break;
             case "clock_stroke": words = "none thin thick"; break;
             case "clock_shadow": words = "none soft strong"; break;
-            case "clock_size": words = "small medium large"; break;
-            case "clock_font": words = "sans condensed serif mono"; break;
-            case "clock_weight": words = "normal bold"; break;
+            case "clock_size": words = "small medium large xlarge huge"; break;
+            case "clock_font": case "font":
+                // Built-ins, then the TV's own families; a Google Font set from Home Assistant stays selectable.
+                list.addAll(Arrays.asList(FontNames.BUILTIN.split(" ")));
+                for (String family : FontNames.systemFamilies()) list.add("system:" + family);
+                if (value instanceof String && !list.contains(value)) list.add(value);
+                return list;
+            case "clock_weight": case "font_weight": words = FontNames.WEIGHTS; break;
             case "clock_visibility": case "chip_visibility": words = "always with_cards on_demand"; break;
+            case "hud_close_visibility": words = "always briefly"; break;
             case "clock_format": words = "system 12h 24h"; break;
             case "chip_shape": words = "auto pill rounded rectangle circle"; break;
             case "icon_color": words = "auto " + COLORS; break;
