@@ -691,6 +691,7 @@ public final class SettingsActivity extends Activity {
         lookFields(settings, look, "icon", "icon_color", "chip_shape", "backdrop_color", "backdrop_opacity");
         lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style", "title_weight",
                 "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
+        lookFields(settings, look, Style.CHIP_FOCUS_DEFAULTS.keySet().toArray(new String[0]));
         action("Delete Look", () -> confirm("Delete " + look.name + "?", "Categories using this Look will use their fallback.",
                 "Delete", () -> { settings.deleteLook(id); editingLook = null; render(0); }));
     }
@@ -1363,6 +1364,16 @@ public final class SettingsActivity extends Activity {
     private static List<Object> choices(String key, Object value) {
         List<Object> list = new ArrayList<>();
         if (value instanceof Boolean) return Arrays.asList(false, true);
+        if (Style.CHIP_FOCUS_DEFAULTS.containsKey(key)) {
+            if (key.endsWith("_color") || key.endsWith("_background")) {
+                list.addAll(Arrays.asList(COLORS.split(" ")));
+                for (Object candidate : new Object[]{Style.CHIP_FOCUS_DEFAULTS.get(key), value})
+                    if (!list.contains(candidate)) list.add(candidate);
+                return list;
+            }
+            if (key.equals("chip_tooltip_size")) return Arrays.asList("small", "medium", "large");
+            key = key.equals("chip_tooltip_padding") ? "button_spacing" : key.substring("chip_tooltip_".length());
+        }
         String words;
         switch (key) {
             case "placement": words = "top_left top top_right left center right bottom_left bottom bottom_right fullscreen"; break;

@@ -1,0 +1,303 @@
+<!doctype html><meta charset="utf-8"><title>Camera playback fixture</title>
+<style>
+html,body { margin:0; background:#202020; color:white; font:16px sans-serif }
+main { width:96vw; height:92vh; display:grid; gap:2px }
+iframe, .shared-video { border:0; width:100%; height:100%; min-width:0; min-height:0; object-fit:contain; background:black }
+</style>
+<main></main>
+<script type="module">
+const grid = document.querySelector("main");
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+const clock = () => performance.now();
+const rounded = n => Math.round(n);
+const seed = 2602;
+
+function producer(slot, withAudio, mixed) {
+  const canvas = document.createElement("canvas");
+  [canvas.width,canvas.height]=mixed?[[1280,720],[960,720],[720,720],[720,1280]][slot]:[1280,720];
+  const ctx = canvas.getContext("2d", {alpha:false});
+  let number = 0, lastTime = 0;
+  const started = clock();
+  function draw() {
+    ctx.fillStyle = ["#14213d","#17432d","#46192c","#402d15"][slot % 4];
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#fffaed";
+    for (const x of [0, canvas.width-44]) for (const y of [0, canvas.height-44]) ctx.fillRect(x,y,44,44);
+    ctx.beginPath(); ctx.arc(canvas.width/2,canvas.height/2,Math.min(canvas.width,canvas.height)*110/720,0,Math.PI*2); ctx.strokeStyle="#ffff40"; ctx.lineWidth=8; ctx.stroke();
+    ctx.fillRect((number*17+slot*149+seed)%(canvas.width-80),185,80,45);
+    ctx.font="46px monospace"; ctx.fillText(slot + " / " + number,88,350);
+    for(let bit=0;bit<16;bit++) {
+      ctx.fillStyle=(number & (1<<bit))?"white":"black";
+      ctx.fillRect(canvas.width*(80+bit*48)/1280,canvas.height*550/720,canvas.width*46/1280,canvas.height/12);
+    }
+    number++; lastTime = clock();
+  }
+  draw();
+  const stream = canvas.captureStream(15);
+  const timer = setInterval(draw,1000/15);
+  // An optional silent audio track exercises a second ontrack event from the same fixture peer.
+  const audioContext=withAudio ? new AudioContext() : null;
+  let audio=null;
+  if(audioContext) {
+    const oscillator=audioContext.createOscillator(), gain=audioContext.createGain();
+    gain.gain.value=0;
+    const output=audioContext.createMediaStreamDestination();
+    oscillator.connect(gain).connect(output); oscillator.start();
+    audio=output.stream.getAudioTracks()[0];
+  }
+  return {track:stream.getVideoTracks()[0], audio, resize(){canvas.width=720;canvas.height=1280;draw();}, count:()=>number, time:()=>lastTime-started,
+          close(){clearInterval(timer); stream.getTracks().forEach(t=>t.stop());
+            if(audio) audio.stop();
+            if(audioContext) audioContext.close().catch(()=>{});
+          }};
+}
+
+async function gathering(peer) {
+  if (peer.iceGatheringState === "complete") return;
+  await new Promise(resolve => {
+    function done() { clearTimeout(timer); peer.removeEventListener("icegatheringstatechange",changed); resolve(); }
+    function changed() { if (peer.iceGatheringState === "complete") done(); }
+    const timer=setTimeout(done,2000);
+    peer.addEventListener("icegatheringstatechange",changed);
+  });
+}
+
+// Compile the same local player into an independently owned scope for each element in one document.
+const sharedFactories=new Map();
+async function sharedPlayer(path, video, bridge) {
+  if(!sharedFactories.has(path)) sharedFactories.set(path,(async()=>{
+    const html=await (await fetch(path)).text();
+    const script=new DOMParser().parseFromString(html,"text/html").querySelector("script").textContent;
+    return new Function("document","herald","setInterval","clearInterval","setTimeout","clearTimeout",
+      script+"\nreturn {start,stop,answer,get pc(){return pc;}};");
+  })());
+  const factory=await sharedFactories.get(path);
+  const intervals=new Set(), timeouts=new Set();
+  const doc={getElementById:()=>video, querySelector:()=>video,
+    createElement:tag=>document.createElement(tag),
+    addEventListener:(...a)=>document.addEventListener(...a),removeEventListener:(...a)=>document.removeEventListener(...a)};
+  const instance=factory(doc,bridge,(fn,ms)=>{const k=setInterval(fn,ms);intervals.add(k);return k;},
+    k=>{clearInterval(k);intervals.delete(k);},(fn,ms)=>{const k=setTimeout(()=>{timeouts.delete(k);fn();},ms);timeouts.add(k);return k;},
+    k=>{clearTimeout(k);timeouts.delete(k);});
+  const stop=instance.stop;
+  instance.stop=()=>{stop(); intervals.forEach(clearInterval);timeouts.forEach(clearTimeout);intervals.clear();timeouts.clear();};
+  instance.document=doc;
+  return instance;
+}
+
+function newAttempt(slot,source,job,silent,origin,life) {
+  const started=clock(), emitted=source.count();
+  const shared=job.treatment==="shared";
+  const path="/player/"+job.variant+(job.treatment==="no_still"?"/no-still":"");
+  const page=document.createElement(shared?"video":"iframe");
+  if(shared){page.className="shared-video";page.autoplay=true;page.playsInline=true;page.muted=true;}
+  let playerScope=null;
+  life.opened++;life.peak_open=Math.max(life.peak_open,life.opened-life.closed);
+  const sender=new RTCPeerConnection({iceServers:[]});
+  let closed=false, problem=false, reader, frameId;
+  let offerCandidates=0,answerCandidates=0, first=null, submitted=0, answered=null, inbound=null, decoded=null, presented=null;
+  let firstPacketAt=null, firstDecodeAt=null, framesReceived=null, packets=null, keyframes=null;
+  let sent=null, encoded=null;
+  let codec=null, highestPresented=null, lastCallback=null, gapMax=0;
+  const gaps=new Uint32Array(2002);
+  let maxSampleInterval=0,previousSample=null, steady=null, stalls=0, missed=0;
+  function beginSteady() {
+    steady={emitted:source.count(),presented:highestPresented,decoded,received:framesReceived,
+      sent,encoded,width:reader.videoWidth,height:reader.videoHeight,started:clock()};
+    stalls=missed=0;
+    gaps.fill(0);gapMax=0;lastCallback=null;
+  }
+  const stage=()=>rounded(clock()-origin);
+  const current=()=>shared?playerScope:page.contentWindow;
+  function recordFrame(now,meta) {
+    if(closed) return;
+    // rVFC reports time relative to its video document. All deadlines and sample
+    // boundaries use the outer fixture clock, including the final gap after playback.
+    now += reader.ownerDocument.defaultView.performance.timeOrigin - performance.timeOrigin;
+    if(lastCallback!==null || steady) {
+      const gap=now-(lastCallback??steady.started);
+      if(gap>=4000)stalls++;
+      gaps[Math.min(2001,Math.max(0,rounded(gap)))]++; gapMax=Math.max(gapMax,gap);
+    }
+    lastCallback=now;
+    if(highestPresented!==null)missed+=Math.max(0,meta.presentedFrames-highestPresented-1);
+    highestPresented=Math.max(highestPresented||0,meta.presentedFrames);
+    frameId=reader.requestVideoFrameCallback(recordFrame);
+  }
+  async function sample() {
+    if(closed || !current()?.pc) return;
+    const [report,outbound]=await Promise.all([current().pc.getStats(),sender.getStats()]);
+    if(!closed) for(const row of outbound.values()){
+      if(row.type==="outbound-rtp" && (row.kind||row.mediaType)==="video"){
+        sent=row.framesSent??null;encoded=row.framesEncoded??null;
+      }
+    }
+    if(closed) return;
+    const now=clock();
+    if(previousSample!==null) maxSampleInterval=Math.max(maxSampleInterval,now-previousSample);
+    previousSample=now;
+    for(const row of report.values()){
+      if(row.type!=="inbound-rtp" || (row.kind||row.mediaType)!=="video") continue;
+      inbound=true;
+      packets=row.packetsReceived??null; decoded=row.framesDecoded??null;
+      framesReceived=row.framesReceived??null; keyframes=row.keyFramesDecoded??null;
+      if(packets>0 && firstPacketAt===null) firstPacketAt=stage();
+      if(decoded>0 && firstDecodeAt===null) firstDecodeAt=stage();
+      const mime=report.get(row.codecId)?.mimeType?.toLowerCase();
+      if(["video/vp8","video/vp9","video/h264","video/av1","video/h265"].includes(mime)) codec=mime.slice(6);
+    }
+  }
+  async function load(){
+    if(closed) return;
+    const bridge={
+      async offer(sdp) {
+        try{
+          submitted++; offerCandidates=(sdp.match(/^a=candidate:/gm)||[]).length;
+          await sender.setRemoteDescription({type:"offer",sdp});
+          for(const tx of sender.getTransceivers()){
+            if(tx.receiver.track.kind==="video"){
+              tx.direction="sendonly";
+              if(!silent) await tx.sender.replaceTrack(source.track);
+            } else if(source.audio && tx.receiver.track.kind==="audio"){
+              tx.direction="sendonly"; await tx.sender.replaceTrack(source.audio);
+            } else tx.direction="inactive";
+          }
+          await sender.setLocalDescription(await sender.createAnswer());
+          await gathering(sender);
+          if (closed) return;
+          answerCandidates=(sender.localDescription.sdp.match(/^a=candidate:/gm)||[]).length;
+          answered=stage(); current().answer(sender.localDescription.sdp);
+        } catch(e){ if(!closed) problem=true; }
+      },
+      firstFrame(){ if(!closed && first===null) first=stage(); },
+      frames(n){ if(!closed) presented=n; },
+      failed(){if(!closed) problem=true;},
+      log(){}, size(){}, still(){life.stills++;}, audible(){},
+      perfStage(){},perfSample(payload){JSON.parse(payload);}
+    };
+    if(shared){
+      playerScope=await sharedPlayer(path,page,bridge);
+      if(closed){playerScope.stop();return;}
+    }else current().herald=bridge;
+    reader=current().document.querySelector("video");
+    if(reader.requestVideoFrameCallback) frameId=reader.requestVideoFrameCallback(recordFrame);
+    current().start("webrtc","",[],null,true,Boolean(job.perf));
+  }
+  if(!shared){page.onload=()=>load().catch(()=>{problem=true;});page.src=path;}
+  grid.append(page);
+  if(shared)load().catch(()=>{problem=true;});
+  function summary() {
+    let total=0; for(const n of gaps) total+=n;
+    let left=Math.ceil(total*.95), p95=null;
+    if(total) for(let i=0;i<gaps.length;i++){left-=gaps[i];if(left<=0){p95=i;break;}}
+    return {slot, offer_candidates:offerCandidates,answer_candidates:answerCandidates,peer_state:current()?.pc?.connectionState??"new",start_ms:rounded(started-origin),answer_ms:answered,first_ms:first,
+      first_packet_ms:firstPacketAt,first_decode_ms:firstDecodeAt, observed_inbound:inbound===true,
+      packets,received:framesReceived,decoded,keyframes,codec,sent,encoded,presented:highestPresented,
+      page_callbacks:presented,starts:submitted,emitted:source.count()-emitted,
+      sender_ms:rounded(source.time()),duration_ms:rounded(clock()-started),
+      steady_emitted:steady?source.count()-steady.emitted:null,
+      steady_presented:steady && steady.presented!==null && highestPresented!==null?highestPresented-steady.presented:null,
+      initial_width:steady?.width??null,initial_height:steady?.height??null,
+      final_width:reader?.videoWidth??null,final_height:reader?.videoHeight??null,
+      steady_decoded:steady && steady.decoded!==null && decoded!==null && decoded>=steady.decoded ? decoded-steady.decoded:null,
+      steady_received:steady && steady.received!==null && framesReceived!==null && framesReceived>=steady.received ? framesReceived-steady.received:null,
+      steady_sent:steady && steady.sent!==null && sent!==null && sent>=steady.sent ? sent-steady.sent:null,
+      steady_encoded:steady && steady.encoded!==null && encoded!==null && encoded>=steady.encoded ? encoded-steady.encoded:null,
+      tail_gap_ms:steady && reader.requestVideoFrameCallback ? rounded(Math.max(0,clock()-(lastCallback??steady.started))):null,
+      steady_stalls:steady && reader.requestVideoFrameCallback ? stalls+Number(clock()-(lastCallback??steady.started)>=4000):null,
+      steady_missed_callbacks:steady ? missed:null,
+      steady_duration_ms:steady?rounded(clock()-steady.started):null,
+      gap_p95_ms:p95,gap_max_ms:total?rounded(gapMax):null,sample_max_ms:rounded(maxSampleInterval),
+      failed:problem};
+  }
+  return {page,sample,summary,beginSteady,started,ready:()=>first!==null,failed:()=>problem,close(){
+    if(closed)return;
+    closed=true;
+    if(reader && frameId!==undefined) reader.cancelVideoFrameCallback(frameId);
+    const receiver=current()?.pc;
+    if(current()?.stop) current().stop();
+    sender.close();
+    if(sender.connectionState!=="closed" || (receiver && receiver.connectionState!=="closed"))life.unclosed++;
+    page.remove();playerScope=null;life.closed++;
+  }};
+}
+
+async function run(job) {
+  const order=Array.from({length:job.count},(_,i)=>i);
+  if(job.reverse) order.reverse();
+  grid.style.gridTemplateColumns="repeat("+ Math.ceil(Math.sqrt(job.count)) +",1fr)";
+  const sources=order.map(slot=>producer(slot,job.with_audio,job.treatment==="mixed"));
+  const active=[],warm=[], retired=[];
+  const life={opened:0,closed:0,peak_open:0,unclosed:0,stills:0};
+  const target=order.indexOf(0);
+  const sleepSample=async (peers, interval=125)=>{
+    await Promise.all(peers.map(p=>p.sample())); await wait(interval);
+  };
+  try {
+    if(job.warm){
+      const warmStart=clock();
+      order.forEach((slot,i)=>warm.push(newAttempt(slot,sources[i],job,false,warmStart,life)));
+      while(!warm.every(p=>p.ready())){
+        if(clock()-warmStart>45000 || warm.some(p=>p.failed())) throw Error("warmup");
+        await sleepSample(warm);
+      }
+      // The producer already serves an independent viewer. Keep that viewer through admission.
+    }
+    const start=clock(); const began=()=>rounded(clock()-start);
+    let next=0;
+    function admit() {
+      while(next<order.length){
+        const busy=active.filter(p=>p && !p.ready() && !p.failed() && clock()-p.started<750).length;
+        if(job.treatment==="stagger" && busy>=2)break;
+        const i=next++;active[i]=newAttempt(order[i],sources[i],job,job.fault && i===target,start,life);
+      }
+    }
+    admit();
+    let failedAttempt=null,siblingCounts=null,siblingGain=null,releaseAt=null;
+    let allReady=null, steadyAt=null;
+    while(began()<(job.fault?90000:45000)+job.steady_ms){
+      await sleepSample(active.filter(Boolean), allReady!==null && job.steady_ms>=60000 ? 1000 : 125);
+      admit();
+      if(job.fault && !failedAttempt && began()>=35000){
+        const trial=active[target];
+        failedAttempt=trial.summary();
+        siblingCounts=active.map((p,i)=>i===target?null:p.summary().decoded);
+        trial.close();active[target]=null;releaseAt=began();
+        retired.push(failedAttempt);
+      }
+      if(job.fault && failedAttempt && !active[target] && began()>=releaseAt+5000){
+        siblingGain=active.map((p,i)=>i===target?null:(p.summary().decoded??0)-(siblingCounts[i]??0));
+        active[target]=newAttempt(0,sources[target],job,false,start,life);
+      }
+      if(next===order.length && active.every(p=>p?.ready()) && allReady===null) {
+        allReady=Math.max(...active.map(p=>p.summary().first_ms));
+        for(const p of warm.splice(0)) p.close();
+        await Promise.all(active.map(p=>p.sample()));
+        active.forEach(p=>p.beginSteady()); steadyAt=began();
+        if(job.treatment==="resize")sources[0].resize();
+      }
+      if(steadyAt!==null && began()>=steadyAt+job.steady_ms) break;
+      if(allReady===null && began()>=(job.fault?90000:45000)) break;
+      if(active.some(p=>p?.failed())) break;
+    }
+    await Promise.all(active.filter(Boolean).map(p=>p.sample()));
+    const slots=active.filter(Boolean).map(p=>p.summary());
+    return {slots,retired,lifecycle:life,sibling_gain:siblingGain,all_ready_ms:allReady,
+      status:allReady===null?"timeout":"ready",elapsed_ms:began(),attempts:slots.length+retired.length};
+  } finally{
+    for(const p of [...active,...warm]) p?.close();
+    sources.forEach(s=>s.close()); grid.replaceChildren();
+  }
+}
+
+try{
+  for(;;){
+    const job=await (await fetch("/job",{cache:"no-store"})).json();
+    if(!job) break;
+    let result;
+    try{result=await run(job);}catch(e){result={fixture_error:"browser_trial"};}
+    const done=await fetch("/result",{method:"POST",body:JSON.stringify(result)});
+    if(!done.ok || result.fixture_error) break;
+  }
+}catch(e){ await fetch("/result",{method:"POST",body:'{"fixture_error":"driver"}'}); }
+</script>

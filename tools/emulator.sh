@@ -141,10 +141,15 @@ quiet() {
         loads=$(cut -d' ' -f1-3 /proc/loadavg)
         available=$(free -g | awk '/^Mem:/ {print $7}')
         containers=$(d ps --no-trunc --format '{{.Names}} {{.Image}} {{.Command}}')
-        # tools/adb.sh runs a persistent ADB daemon from the build image. Verify
-        # its process list before omitting that idle daemon from the workload scan.
-        if [[ $containers == *herald-adb* ]] &&
-           [[ $(d top herald-adb -eo pid,comm 2>/dev/null | awk 'NR>1 {print $2}') == adb ]]; then
+        # The shared ADB daemon may have quiet logcat readers, including on a physical TV.
+        # Keep busy readers, installs, shells and other commands in the workload scan.
+        if [[ $containers == *herald-adb* ]] && d top herald-adb -eo pid,pcpu,comm,args 2>/dev/null | awk '
+            NR == 1 { next }
+            $3 == "adb" && $0 ~ / adb -P [0-9]+ nodaemon server$/ { servers++; next }
+            $3 == "adb" && $2+0 < 1 && $0 ~ / adb (-P [0-9]+ )?-s [^ ]+ logcat( |$)/ { next }
+            { busy++ }
+            END { exit !(servers == 1 && !busy) }
+        '; then
             containers=$(sed '/^herald-adb herald-build:[^ ]* .*adb -P 5038 nodaemon server"$/d' <<<"$containers")
         fi
         processes=$(ps -eo comm,args)
@@ -225,7 +230,8 @@ if [[ $cmd == start ]]; then
 fi
 printf 'Emulator revision %s, android-36 android-tv x86_64 revision %s, renderer %s.\n\n' \
     "$emu_revision" "$tv_revision" "$renderer" >> "$evidence"
-{ printf '%s\n' "$reader_py"; cat <<'PY'; } | d exec -i "$cid" python3 - "/apk/${apk#"$root/out/"}" >>"$evidence"
+readings_rc=0
+{ printf '%s\n' "$reader_py"; cat <<'PY'; } | d exec -i "$cid" python3 - "/apk/${apk#"$root/out/"}" >>"$evidence" || readings_rc=$?
 import base64
 import hashlib
 import http.client
@@ -317,6 +323,9 @@ def request(path, method="GET", body=None):
 def key(name):
     shell("input", "keyevent", "KEYCODE_" + name)
     time.sleep(0.45)
+
+def hold(name):
+    shell("input", "keyevent", "--longpress", "KEYCODE_" + name)
 
 def ui():
     # uiautomator writes XML separately from its informational stdout.
@@ -516,8 +525,309 @@ def render():
         words = " ".join(ocr(frame, 11).casefold().split())
         if "copper lantern" in words and "silver bell" in words:
             break
+    request("cards/render-test","DELETE")
+    request("chips/render-test","DELETE")
     require("copper lantern" in words and "silver bell" in words, "card and chip text not both visible in screencap")
     return f"same {frame.width}×{frame.height} screencap contains Copper Lantern and Silver Bell, SHA-256 {hashlib.sha256(png).hexdigest()}"
+
+def chip_motion():
+    """Sample the composited pill face and the shadow immediately under it during insertion."""
+    look = "shadow_check"
+    def put(key, caption, fill, high=False):
+        request("chips/"+key,"PUT",{"text":caption, "look":look, "position":"top_left",
+            "priority":"high" if high else "normal", "style":{"background":fill, "opacity":100}})
+    def green(frame):
+        # Search only the synthetic strip. Use channel differences to allow for Android overlay opacity.
+        region = frame.crop((0,0,frame.width//2,min(frame.height,background.height//8)))
+        r,g,b = region.split()
+        return ImageChops.darker(ImageChops.subtract(g,r),ImageChops.subtract(g,b)).point(
+            lambda value: 255 if value > 70 else 0).getbbox()
+    def strip():
+        # Avoid PNG encoding full 1080p frames during a 300 ms move. The native
+        # screencap header on this API 36 fixture includes the color space.
+        w, h = background.size
+        rows = h // 8
+        count = 16 + 4 * w * rows
+        pixels = command(adb + ["exec-out", f"screencap | head -c {count}"])
+        require(len(pixels) == count and int.from_bytes(pixels[:4],"little") == w
+                and int.from_bytes(pixels[4:8],"little") == h
+                and int.from_bytes(pixels[8:12],"little") == 1, "unexpected RGBA screencap")
+        return Image.frombytes("RGBA",(w,rows),pixels[16:]).convert("RGB")
+    def strength(background,frame,box):
+        cx,y = (box[0]+box[2])//2,box[3]+3
+        return background.convert("L").getpixel((cx,y)) - frame.convert("L").getpixel((cx,y))
+    measured = []
+    display = request("settings")["display"]
+    scale = shell("settings","get","global","animator_duration_scale")
+    try:
+        shell("settings","put","global","animator_duration_scale","4")
+        request("settings","PUT",{"display":{"night_start":"00:00","night_end":"00:00","pixel_shift":False}})
+        request("cards","POST",{"id":"shadow-backdrop","message":"Shadow test","style":{"placement":"fullscreen",
+            "background":"#F5F5F5","opacity":100,"focus":"never","duration":0}})
+        time.sleep(.8)
+        _, background = screenshot()
+        for shadow in ("soft","strong"):
+            request("looks/"+look,"PUT",{"name":"Shadow check","style":{"shadow":shadow,"transition_in":"fade","transition_out":"fade"}})
+            put("shadow-c","Charlie","#555566")
+            put("shadow-b","Bravo","#00FF00")
+            time.sleep(3)
+            _, still = screenshot()
+            still.crop((0,0,still.width//2,still.height//6)).save("/tmp/herald-chip-shadow-"+shadow+".png")
+            box = green(still)
+            require(box is not None, shadow+" shadow reference face missing")
+            initial_x, rest = box[0], strength(background,still,box)
+            require(rest > 2, "resting shadow missing")
+            # Sample the uncompressed top strip immediately after publishing. Repeat
+            # the same transition if the host missed the moving frames entirely.
+            for attempt in range(3):
+                put("shadow-a","Alpha","#FF2255",True)
+                frames = [strip() for _ in range(20)]
+                time.sleep(2.5)
+                end = green(screenshot()[1])
+                require(end is not None, "settled chip missing")
+                moving = [(img,b) for img in frames if (b := green(img)) and initial_x+2 < b[0] < end[0]-2]
+                if moving:
+                    break
+                request("chips/shadow-a","DELETE")
+                time.sleep(2.5)
+            require(moving, f"no intermediate moving face between {initial_x} and {end[0]}; sample x={[green(img)[0] for img in frames if green(img)]}")
+            require(any(strength(background,img,b) >= max(2,rest//3) for img,b in moving),
+                    "moving chip lost its exterior shadow")
+            measured.append(f"{shadow} rest {rest}, travel {max(strength(background,img,b) for img,b in moving)}")
+            request("chips/shadow-a","DELETE")
+            time.sleep(.05)
+            put("shadow-a","Alpha","#FF2255",True)
+            time.sleep(.9)
+            for ident in ("shadow-a","shadow-b","shadow-c"):
+                request("chips/"+ident,"DELETE")
+            time.sleep(.6)
+        return "chip-insert-shadow: " + ", ".join(measured)
+    finally:
+        request("settings","PUT",{"display":{k:display[k] for k in ("night_start","night_end","pixel_shift")}})
+        if scale == "null":
+            shell("settings","delete","global","animator_duration_scale")
+        else:
+            shell("settings","put","global","animator_duration_scale",scale)
+        for ident in ("shadow-a","shadow-b","shadow-c"):
+            request("chips/"+ident,"DELETE")
+        request("cards/shadow-backdrop","DELETE")
+        request("looks/"+look,"DELETE")
+
+def chip_tooltips():
+    look = "reading_room"
+    chip_id = "tip-example"
+    before = request("settings")["display"]
+    color = (39, 50, 65)
+    labels = ("Unloaded", "View front door camera", "Open the camera and review this delivery")
+    require(len(labels[-1]) == 40, "invalid maximum-label fixture")
+    samples = []
+    def frame_box(frame, idle, default):
+        # A default hint is charcoal at 95% opacity. The custom look below uses a solid fill.
+        surface = Image.new("RGB", frame.size, (39, 41, 44) if default else color)
+        expected = Image.blend(idle, surface, .95) if default else surface
+        diff = ImageChops.difference(frame, expected)
+        r, g, b = diff.split()
+        fill = ImageChops.lighter(ImageChops.lighter(r,g), b).point(lambda n: 255 if n <= 1 else 0)
+        changed = ImageChops.difference(frame,idle).convert("L").point(lambda n: 255 if n > 3 else 0)
+        return ImageChops.darker(fill,changed).getbbox()
+    try:
+        request("settings","PUT",{"display":{"night_start":"00:00","night_end":"00:00","pixel_shift":False}})
+        request("looks/"+look,"PUT",{"name":"Reading room","style":{"chip_tooltip_background":"#273241","chip_tooltip_opacity":100}})
+        for index, position in enumerate(("bottom_left","bottom_left","top_right","top_left","bottom_left","bottom_right")):
+            label = labels[min(index,2)]
+            request("hud","PUT",{"open":False})
+            request("chips/"+chip_id,"PUT",{**({"look":look} if index else {}),"visibility":"on_demand","position":position,
+                "text":"Delivery","icon":"mdi:package",
+                "style":{"chip_tooltip_corner":"pill"} if index else {},
+                "button":{"id":"confirm","label":label}})
+            request("hud","PUT",{"open":True})
+            time.sleep(1)
+            _, rest = screenshot()
+            if index == 0:
+                crop = (0, int(.885*rest.height), int(.38*rest.height), rest.height)
+                samples.append(rest.crop(crop))
+            key("DPAD_UP" if position.startswith("top") else "DPAD_LEFT" if position.endswith("left") else "DPAD_RIGHT")
+            time.sleep(1)
+            _, frame = screenshot()
+            half_w, half_h = frame.width//2, frame.height//2
+            x = 0 if position.endswith("left") else half_w
+            y = 0 if position.startswith("top") else half_h
+            region = (x,y,x+half_w,y+half_h)
+            box = frame_box(frame.crop(region),rest.crop(region),index == 0)
+            if box:
+                box = (box[0]+x,box[1]+y,box[2]+x,box[3]+y)
+            require(box is not None and box[0] >= 0 and box[2] <= frame.width, "tooltip fill missing")
+            require((box[1] < frame.height/2) == position.startswith("top"), f"tooltip on wrong edge: {position}, bounds {box}")
+            width = box[2]-box[0]
+            if index == 0:
+                short = width
+            elif index == 1:
+                require(width > short * 1.4, "different action labels occupy a uniform tooltip width")
+            if index < 2:
+                samples.append(frame.crop(crop))
+        gallery = Image.new("RGB",(samples[0].width,sum(pic.height for pic in samples)))
+        for index,pic in enumerate(samples):
+            gallery.paste(pic,(0,index*pic.height))
+        gallery.save("/tmp/herald-hud-chip-focus.webp",lossless=True)
+        return "measured short/long tooltips, 40-character label and mirrored edge placement"
+    finally:
+        request("hud","PUT",{"open":False})
+        request("chips/"+chip_id,"DELETE")
+        request("looks/"+look,"DELETE")
+        request("settings","PUT",{"display":{k:before[k] for k in ("night_start","night_end","pixel_shift")}})
+
+def chip_hud():
+    # Keep all scene ids local to this synthetic fixture. Test the public API and normal remote path.
+    ident = "hud-check-action"
+    others = ["hud-check-%d" % i for i in range(5)]
+    monitor = "hud-check-monitor"
+    cursor = request("status")["event_seq"]
+    display = request("settings")["display"]
+    created_monitor = False
+    def presses():
+        return [e for e in request(f"events?after={cursor}&wait=0")["events"]
+                if e["type"] == "chip.button" and e["id"] == ident]
+    try:
+        request("hud","PUT",{"open":False})
+        request("settings","PUT",{"display":{"hud_close_visibility":"briefly","night_start":"00:00","night_end":"00:00"}})
+        request("chips/"+ident,"PUT",{"text":"Library books","position":"top_right","visibility":"on_demand",
+            "button":{"id":"return","label":"Mark books returned","keep":True},"occurrence":"loan-1"})
+        for item in others:
+            request("chips/"+item,"PUT",{"text":"Ready","position":"top_right","priority":"high","visibility":"on_demand"})
+        request("hud","PUT",{"open":True})
+        time.sleep(4.5)
+        key("DPAD_UP")
+        time.sleep(1)
+        _, frame = screenshot()
+        corner = frame.crop((frame.width//2,0,frame.width,frame.height//4))
+        corner.save("/tmp/herald-chip-overflow.png")
+        def readable_hint():
+            for image in (corner,corner.resize((corner.width*2,corner.height*2))):
+                words = " ".join(ocr(image,11).lower().split())
+                if "books returned" in words:
+                    return True
+            return False
+        hold("DPAD_CENTER")
+        require(not presses(), "held OK triggered a chip action")
+        key("DPAD_CENTER")
+        require([(e["button"],e.get("occurrence")) for e in presses()] == [("return","loan-1")], "chip-overflow wrong action")
+        require(readable_hint(), "chip button worked; tooltip text missing from the corner capture")
+        key("BACK")
+        require(not request("hud")["open"], "chip-hud-close left the HUD open")
+        request("monitors","POST",{"id":monitor,"visibility":"hud","streams":"http://127.0.0.1:9/synthetic.mp4",
+                "style":{"placement":"bottom_left","focus":"auto"}})
+        created_monitor = True
+        request("chips/"+ident,"PUT",{"text":"Library books","position":"top_right","visibility":"on_demand",
+            "style":{"chip_tooltip_background":"#25A96F","chip_tooltip_opacity":100},
+            "button":{"id":"return","label":"Mark books returned","keep":True},"occurrence":"loan-1"})
+        request("hud","PUT",{"open":True})
+        time.sleep(1)
+        key("DPAD_DOWN")
+        key("DPAD_DOWN")
+        key("DPAD_CENTER")
+        require(len(presses()) == 2 and request("hud")["open"], "chip-hud-monitor swallowed a press")
+        marker = (37,169,111)
+        def has_hint_color():
+            frame = screenshot()[1]
+            diff = ImageChops.difference(frame,Image.new("RGB",frame.size,marker))
+            r,g,b = diff.split()
+            return ImageChops.lighter(ImageChops.lighter(r,g),b).histogram()[0] > 800
+        for _ in range(10):
+            if has_hint_color():
+                break
+            time.sleep(.25)
+        else:
+            _, image = screenshot()
+            detail = " ".join(ocr(image.crop((image.width//2,0,image.width,image.height//4)),11).split())
+            raise ReadingError(f"monitor chip tooltip missing before expansion (corner text: {detail})")
+        key("DPAD_UP")
+        key("DPAD_CENTER")
+        labels = [node.get("text","") for node in ui().iter("node")]
+        require(any("Minimize" in label for label in labels), "monitor did not expand")
+        require(not has_hint_color() and len(presses()) == 2,
+                "expanded monitor retained the hint or activated its chip")
+        key("BACK")
+        require(request("hud")["open"], "monitor control did not regain focus for expansion")
+        return "faded Close HUD, chip-overflow, edge tooltip, monitor actions and Back verified"
+    finally:
+        if created_monitor:
+            request("cards/"+monitor,"DELETE")
+        request("hud","PUT",{"open":False})
+        for item in others + [ident]:
+            request("chips/"+item,"DELETE")
+        request("settings","PUT",{"display":{k:display[k] for k in ("hud_close_visibility","night_start","night_end")}})
+
+def chip_navigation():
+    display = request("settings")["display"]
+    request("settings","PUT",{"display":{"hud_close_visibility":"always"}})
+    ids = ["nav-west","nav-east","nav-expiry"]
+    cursor = request("status")["event_seq"]
+    def put(ident, position, **extra):
+        request("chips/"+ident,"PUT",{"text":ident,"position":position,"visibility":"on_demand",
+                "button":{"id":"choose","label":"Select "+ident,"keep":True}, **extra})
+    def presses():
+        return [e["id"] for e in request(f"events?after={cursor}&wait=0")["events"]
+                if e["type"] == "chip.button" and e["id"] in ids]
+    def close_face():
+        frame = screenshot()[1]
+        return frame.crop((frame.width*2//5,frame.height*9//10,frame.width*3//5,frame.height))
+    def timed_enter():
+        # Bracket Android's single key-down/key-up gesture with its own wall clock.
+        output = shell("sh","-c","date +%s%3N; input keyevent --duration 320 KEYCODE_ENTER && date +%s%3N")
+        return [int(stamp) for stamp in output.splitlines()]
+    try:
+        put(ids[0],"top_left")
+        put(ids[1],"top_right")
+        request("hud","PUT",{"open":True})
+        time.sleep(1)
+        focused = close_face()
+        key("DPAD_LEFT")
+        idle = close_face()
+        key("DPAD_CENTER")
+        key("DPAD_RIGHT")
+        key("DPAD_CENTER")
+        key("DPAD_DOWN")
+        key("DPAD_CENTER")
+        require(presses() == [ids[0],ids[1],ids[0]], "wrong chip after direction change")
+        key("DPAD_UP")
+        restored = close_face()
+        def changed_pixels(a,b):
+            return sum(ImageChops.difference(a,b).convert("L").histogram()[9:])
+        require(changed_pixels(focused,idle) > 100 and changed_pixels(restored,idle) > 100
+                and changed_pixels(restored,focused) < changed_pixels(restored,idle),
+                "Close HUD focus decoration did not leave and return")
+        # An empty HUD closes by design. Keep passive content to isolate the expiry gesture.
+        request("chips/nav-status","PUT",{"text":"Ready","position":"bottom_left","visibility":"on_demand"})
+        for ident in ids[:2]:
+            request("chips/"+ident,"DELETE")
+        put(ids[2],"top_left", expires=12)
+        time.sleep(1)
+        key("DPAD_LEFT")
+        timed_enter()
+        time.sleep(.2)
+        before = presses()
+        require(before == [ids[0],ids[1],ids[0],ids[2]], f"short Enter did not activate the expiring chip: {before}")
+        deadline = next(row["expires_at"] for row in request("chips")["chips"] if row["id"] == ids[2])
+        remaining = deadline - int(shell("date","+%s%3N")) / 1000
+        require(remaining > .3, "missed the expiry fixture's input window")
+        time.sleep(remaining - .18)
+        earliest_down, latest_up = timed_enter()
+        # Even allowing all command overhead on either side of the gesture, the
+        # deadline falls strictly after down and before up.
+        require(latest_up - 320 < deadline*1000 < earliest_down + 320,
+                f"gesture missed expiry: bracket={earliest_down},{latest_up} deadline={deadline*1000}")
+        require(all(row["id"] != ids[2] for row in request("chips")["chips"]), "chip still present after expiry")
+        require(presses() == before, f"expired press fired: {presses()}")
+        require(request("hud")["open"], "expired key-up closed HUD")
+        time.sleep(.7)  # Let the display reconcile its expired selection.
+        key("DPAD_CENTER")
+        require(not request("hud")["open"], "expiry did not return control to Close HUD")
+        return "Close HUD highlight leaves and returns, direction selects both chips, expiry between Enter down/up is ignored"
+    finally:
+        request("hud","PUT",{"open":False})
+        for ident in ids + ["nav-status"]:
+            request("chips/"+ident,"DELETE")
+        request("settings","PUT",{"display":{"hud_close_visibility":display["hud_close_visibility"]}})
 
 def tls():
     info = request("info")
@@ -592,8 +902,9 @@ def stop_receiving():
     key("DPAD_RIGHT")
     move_down_to("Stop receiving")
     key("DPAD_CENTER")
-    require(any(n.get("text", "").split() == ["Receiving", "Off"] for n in ui().iter("node")),
-            "Setup did not show Receiving Off")
+    labels = {n.get("text", "") for n in ui().iter("node")}
+    require("3. Start receiving" in labels and "Stop receiving" not in labels,
+            "Setup did not switch back to Start receiving")
 
 def boot_checks():
     reboot()
@@ -681,11 +992,15 @@ def when(ready, k, fn):
 installed = check("E01", install)
 secure = when(installed, "E07", tls)
 paired = when(secure, "E08", pair)
+when(paired, "E16", chip_navigation)
 when(paired, "E02", lambda: card_back(False))
 when(paired, "E03", lambda: card_back(True))
 when(installed, "E04", navigation)
 when(installed, "E05", insets)
 when(paired, "E06", render)
+when(paired, "E13", chip_hud)
+when(paired, "E14", chip_tooltips)
+when(paired, "E15", chip_motion)
 fresh = when(paired, "E09", fresh_state)
 enabled = when(fresh, "E10", boot_checks)
 when(enabled, "E11", ntfy)
@@ -693,3 +1008,15 @@ when(enabled, "E12", update)
 private.cleanup()
 sys.exit(int(bool(failures)))
 PY
+for style in soft strong; do
+    if inside test -s "/tmp/herald-chip-shadow-$style.png"; then
+        inside cat "/tmp/herald-chip-shadow-$style.png" > "$root/out/hud-chip-shadow-$style.png"
+    fi
+done
+if inside test -s /tmp/herald-chip-overflow.png; then
+    inside cat /tmp/herald-chip-overflow.png > "$root/out/hud-chip-overflow.png"
+fi
+if inside test -s /tmp/herald-hud-chip-focus.webp; then
+    inside cat /tmp/herald-hud-chip-focus.webp > "$root/out/hud-chip-focus.webp"
+fi
+exit "$readings_rc"

@@ -14,6 +14,8 @@ If you choose a Google Font (`google:<Family>`) for the clock, a card, a chip or
 
 ## What stays on the TV and how to remove it
 
+Optional camera performance sampling writes stage names, elapsed times, slot numbers and numeric media counters to local Android logs. The Home Assistant integration can separately emit preparation and signaling timings through its camera-performance debug logger. A short-lived digest and an attempt number can link the two sides of a brokered session. Sampling is off by default. The diagnostic records exclude camera names, URLs, credentials, raw session tokens, signaling content, images and audio. They use the existing log systems on each host and have no separate Herald retention store. Restoring the previous log levels ends collection for new tests; retained or exported logs follow each host's retention and access settings.
+
 Herald keeps the TV’s identity, settings, paired client names and token hashes on the device. Optional features also keep broker credentials, topic subscriptions and their access token, recent subscription positions and cached media. These let the TV recognize clients, reconnect to services and reuse media.
 
 The standard edition declares no Android Accessibility service. In **Herald with remote shortcut**, enabling the shortcut lets Herald use Android Accessibility to handle the selected remote button while a monitor is parked or the selected HUD can open. Herald processes key events locally, requests no screen content and keeps no key history. You can turn the shortcut off in Display or revoke access in Android Accessibility.

@@ -44,6 +44,8 @@ Camera sources from `webrtc` cameras keep working when Home Assistant restarts: 
 
 Each paired TV has a notification entity, a remote-button event entity, sensors for screen state, sound, overlay permission, quiet time and recent cards or audio, and an update entity that shows when the TV app is older than the integration (it links the release and never installs).
 
+The screen-state binary sensor exposes `chip_actions_v1`. When that attribute is true, the TV supports actionable chips, temporary reminder windows, and focus and tooltip styling. Automations can send a plain chip to a TV that still runs an older version.
+
 If a TV that was on stops answering for 15 minutes, Home Assistant shows a repair asking you to open Herald on that TV. It clears when the TV answers.
 
 ### Actions
@@ -53,6 +55,7 @@ If a TV that was on stops answering for 15 minutes, Home Assistant shows a repai
 | Show a notification, picture or video | `herald.show_card` · [Doorbell automation](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings) |
 | Keep one or more cameras on screen | `herald.show_monitor` and `herald.focus_monitor` · [Monitor controls](#camera-monitors) |
 | Clear a card or monitor | `herald.clear_card` with its ID. You can also clear a category or all cards. |
+| Acknowledge a reminder with the TV remote | Add a button to `herald.set_chip` and listen for `herald_event` · [Actionable reminder](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud) |
 | Show a status until it changes | `herald.set_chip` and `herald.clear_chip` · [Garage door example](../examples/home-assistant.md#keep-a-garage-status-chip-visible-until-the-door-closes) |
 | Open or close the TV status overlay | `herald.set_hud` · [On-demand clock and cameras](../examples/home-assistant.md#open-the-tv-status-overlay) |
 | Show a clock or tint the program | `herald.set_display` · [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip) |
@@ -70,6 +73,26 @@ If a TV that was on stops answering for 15 minutes, Home Assistant shows a repai
 Cameras without a stream source, such as Home Assistant's Ring cameras, play over WebRTC. Home Assistant brokers the session through the paired TV API, so the TV needs no route to Home Assistant, but it does need internet access for cloud cameras. `video.transport` chooses the path: `auto` (default) uses the camera's stream when it has one and WebRTC otherwise, `stream` requires a stream source, and `webrtc` requires WebRTC. A camera that offers both may play faster over WebRTC.
 
 A card, announcement card or monitor that shows a camera, live or as a still `image`, needs read access to that camera for the user who runs the action.
+
+#### Diagnose a slow or uneven camera
+
+A wall's first `playing` receipt means a cell has shown video. Other cells may still be connecting or retrying. For ordinary alerts use the existing card events and Home Assistant device diagnostics. For a per-cell investigation, use a generated source with continuous numbered motion.
+
+On an authorized receiver with local ADB access, save the current `log.tag.HeraldCameraPerf` property, set it to `DEBUG` before opening the fixture, and filter logcat to that tag. The receiver selects sampling when a camera presentation opens. Close the fixture and restore the previous property afterward. Start with one stream and repeat with the same source, codec, dimensions and rate on a wall.
+
+```sh
+adb shell getprop log.tag.HeraldCameraPerf
+adb shell setprop log.tag.HeraldCameraPerf DEBUG
+adb logcat -v brief -s HeraldCameraPerf:D
+# If the saved value was empty, restore it after closing the fixture.
+adb shell "setprop log.tag.HeraldCameraPerf ''"
+```
+
+For the HA side, use the `logger.set_level` action with `custom_components.herald.camera_performance: debug` for the test. Restore that logger's prior level afterward (`notset` restores inheritance when it was previously unset). Keep the setting limited to this child logger. The receiver and HA switches work independently.
+
+Read one page/slot and attempt at a time. Look for offer dispatch and answer, then changes in video packets, complete frames received, decoded frames and presented frames. A first-observed packet or decode is bounded by the sample interval. Browser origin 1 uses video-frame callback metadata; 2 is a playback-quality estimate. Media3 origin 3 counts frame releases. Origin 0 and null counters mean unavailable. A callback gap can include missed callbacks; these measures end before physical display scanout. Compare the last successful tile with the first, and retain any timeout in the attempt count. For brokered WebRTC, the short-lived join digest and attempt number match receiver and HA rows. Compare elapsed durations on each host's own monotonic clock.
+
+If only the wall has poor pacing, reduce `max` to show fewer cells per page and compare again. An explicitly configured lower-resolution camera source can reduce the bytes and pixels the TV must handle. Changing the size of the card affects display geometry. The practical number of simultaneous streams depends on actual encoded dimensions, codec, frame rate and other work on the TV.
 
 ### Camera monitors
 
@@ -120,6 +143,8 @@ Select **On Air** and leave the title blank for a full-width scrolling message. 
 ### Events
 
 Use the TV’s **Button** event entity to act on a remote reply or dismissal. Match the card ID and button ID so another reminder cannot trigger the automation. [Mark laundry collected](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
+
+To handle a **chip** press, listen for `herald_event` with `type: chip.button`. It carries the chip `id`, chosen `button`, optional `occurrence`, and the originating `device_id` and `entry_id`. The Button entity is for card replies and dismissals. Home Assistant drops presses older than 30 seconds. [Acknowledge a reminder in the HUD](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)
 
 ### Sharing diagnostics
 

@@ -56,6 +56,32 @@ FONT = vol.Any(
     vol.Match(r"^system:[a-z0-9][a-z0-9-]{0,63}\Z"),
 )
 WEIGHT = vol.In(["thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black"])
+def integer(value):
+    if type(value) is not int:
+        raise vol.Invalid("expected an integer")
+    return value
+
+
+COLOR = vol.Match(r"^#[0-9a-fA-F]{6}\Z")
+CHIP_FOCUS_STYLE = {
+    "chip_focus_background": COLOR, "chip_focus_text_color": COLOR, "chip_focus_border_color": COLOR,
+    "chip_tooltip_font": FONT, "chip_tooltip_font_weight": WEIGHT,
+    "chip_tooltip_size": vol.In(["small", "medium", "large"]),
+    "chip_tooltip_text_color": COLOR, "chip_tooltip_background": COLOR, "chip_tooltip_border_color": COLOR,
+    "chip_tooltip_opacity": vol.All(integer, vol.In(range(0, 101, 5))),
+    "chip_tooltip_corner": vol.In(["none", "small", "medium", "large", "pill"]),
+    "chip_tooltip_border": vol.In(["none", "thin", "medium", "thick"]),
+    "chip_tooltip_padding": vol.In(["compact", "normal", "roomy"]),
+    "chip_tooltip_shadow": vol.In(["none", "soft", "strong"]),
+}
+
+
+def button_label(value):
+    if (not isinstance(value, str) or not value.strip() or len(value) > 40
+            or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value)):
+        raise vol.Invalid("use a single-line chip action label of 1 to 40 characters")
+    return value
+
 # MotionPresets.TRANSITIONS in the TV app.
 TRANSITIONS = vol.In([
     "none", "fade", "slide_auto", "slide_left", "slide_right", "slide_top", "slide_bottom",
@@ -99,7 +125,7 @@ FIELDS = {
     "set_hud": {"state": vol.In(["open", "closed"])},
     "focus_monitor": {"id": KEY},
     "clear_card": {"id": KEY, "category": str, "all": vol.In([True])},
-    "save_look": {"id": LOOK_ID, "name": str, "style": dict},
+    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema(CHIP_FOCUS_STYLE, extra=vol.ALLOW_EXTRA)},
     "delete_look": {"id": LOOK_ID},
     "set_display": {
         "clock_enabled": bool,
@@ -128,7 +154,11 @@ FIELDS = {
         "icon": str,
         "expires": int,
         "visibility": VISIBILITY,
+        "button": vol.Schema({vol.Required("id"): KEY, vol.Required("label"): button_label, "keep": bool}),
+        "occurrence": KEY,
+        "outside_until": vol.All(integer, vol.Range(min=0, max=253402300799)),
         "style": vol.Schema({
+            **CHIP_FOCUS_STYLE,
             "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
             "icon_color": vol.Any("auto", vol.Match(r"^#[0-9a-fA-F]{6}\Z")),
             "text_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
@@ -296,26 +326,36 @@ async def check_camera(hass, entity, user_id):
 async def prepare_monitor(hass, sources, user_id):
     """Resolve camera references once for the entire fan-out, without opening a player."""
     prepared = []
-    for source in sources:
-        if isinstance(source, str):
-            video = {"camera": source} if source.startswith("camera.") else {"url": source}
-        else:
-            video = dict(source)
-        transport = video.pop("transport", "auto")
-        if one(video, ("camera", "url", "whep")) == "camera":
-            entity = video.pop("camera")
-            await check_camera(hass, entity, user_id)
-            state = hass.states.get(entity)
-            if state is not None:
-                video.setdefault("name", state.name)
-            try:
-                video.update(await webrtc.resolve(hass, entity, transport))
-            except ServiceValidationError:
-                raise
-            except Exception:
-                raise ServiceValidationError("Camera stream unavailable") from None
-        item, _ = await prepare_preview(hass, {"video": video}, user_id)
-        prepared.append(item["video"])
+    for index, source in enumerate(sources):
+        started = webrtc.perf_start()
+        try:
+            if isinstance(source, str):
+                video = {"camera": source} if source.startswith("camera.") else {"url": source}
+            else:
+                video = dict(source)
+            transport = video.pop("transport", "auto")
+            if one(video, ("camera", "url", "whep")) == "camera":
+                entity = video.pop("camera")
+                await check_camera(hass, entity, user_id)
+                state = hass.states.get(entity)
+                if state is not None:
+                    video.setdefault("name", state.name)
+                resolving = webrtc.perf_start()
+                try:
+                    video.update(await webrtc.resolve(hass, entity, transport))
+                except ServiceValidationError:
+                    webrtc.prepare_span("resolve_failed", resolving, index)
+                    raise
+                except Exception:
+                    webrtc.prepare_span("resolve_failed", resolving, index)
+                    raise ServiceValidationError("Camera stream unavailable") from None
+                webrtc.prepare_span("resolve", resolving, index)
+            item, _ = await prepare_preview(hass, {"video": video}, user_id)
+            prepared.append(item["video"])
+        except Exception:
+            webrtc.prepare_span("prepare_failed", started, index)
+            raise
+        webrtc.prepare_span("prepare", started, index)
     return prepared
 
 
@@ -413,6 +453,12 @@ async def simple(hass, box, name, data, preview):
             raise Failure("prepare", "select a display option")
         reply = await request(box, "request", "PUT", "settings", {"display": data})
         return {"ok": reply["ok"], "revision": reply.get("revision")}
+    if name in ("set_chip", "save_look") and (
+        {"button", "occurrence", "outside_until"} & data.keys() or CHIP_FOCUS_STYLE.keys() & data.get("style", {}).keys()
+    ):
+        status = await request(box, "prepare", "GET", "status")
+        if status.get("chip_actions_v1") is not True:
+            raise Failure("prepare", "Update the TV app to use chip actions and reminder windows")
     if name == "set_chip" and data.get("style"):
         # Older receivers ignore unknown top-level chip fields; verify support before writing.
         known = box.snapshots[-1]["settings"] if box.snapshots else {}
@@ -714,6 +760,8 @@ def update_snapshots(hass):
 def register(hass):
     async def handle(call):
         data = dict(call.data)
+        if call.service == "set_chip" and "occurrence" in data and "button" not in data:
+            raise ServiceValidationError("A chip occurrence requires a button")
         available = hass.data[DOMAIN]["boxes"]
         options = hass.data[DOMAIN]["speakers"].options
         preview = "not_requested"

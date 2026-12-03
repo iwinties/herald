@@ -375,11 +375,42 @@ set_chip:
           - {label: Always, value: always}
           - {label: With cards, value: with_cards}
           - {label: On demand (HUD), value: on_demand}
+    button:
+      name: HUD action
+      description: Select this chip and press OK to send its action to Home Assistant.
+      selector:
+        object:
+          fields:
+            id: {label: Action ID, required: true, selector: {text: {}}}
+            label: {label: Tooltip, required: true, selector: {text: {}}}
+            keep: {label: Keep chip after pressing OK, selector: {boolean: {}}}
+    occurrence:
+      name: Reminder occurrence
+      description: An identifier for this particular reminder. Requires a button and returns with its action.
+      selector: {text: {}}
+    outside_until:
+      name: Also show until
+      description: Unix timestamp in whole seconds when an on-demand chip returns to HUD-only.
+      selector: {number: {min: 0, max: 253402300799, mode: box}}
     style:
       name: Chip appearance
       selector:
         object:
           fields:
+            chip_focus_background: &herald_chip_focus_background {label: Focus background, selector: {text: {}}}
+            chip_focus_text_color: &herald_chip_focus_text_color {label: Focus text color, selector: {text: {}}}
+            chip_focus_border_color: &herald_chip_focus_border_color {label: Focus border color, selector: {text: {}}}
+            chip_tooltip_font: &herald_chip_tooltip_font {label: Tooltip font, selector: {text: {}}}
+            chip_tooltip_font_weight: &herald_chip_tooltip_font_weight {label: Tooltip font weight, selector: {select: {options: [thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
+            chip_tooltip_size: &herald_chip_tooltip_size {label: Tooltip size, selector: {select: {options: [small, medium, large]}}}
+            chip_tooltip_text_color: &herald_chip_tooltip_text_color {label: Tooltip text color, selector: {text: {}}}
+            chip_tooltip_background: &herald_chip_tooltip_background {label: Tooltip background, selector: {text: {}}}
+            chip_tooltip_border_color: &herald_chip_tooltip_border_color {label: Tooltip border color, selector: {text: {}}}
+            chip_tooltip_opacity: &herald_chip_tooltip_opacity {label: Tooltip opacity, selector: {number: {min: 0, max: 100, step: 5}}}
+            chip_tooltip_corner: &herald_chip_tooltip_corner {label: Tooltip corner, selector: {select: {options: [none, small, medium, large, pill]}}}
+            chip_tooltip_border: &herald_chip_tooltip_border {label: Tooltip border, selector: {select: {options: [none, thin, medium, thick]}}}
+            chip_tooltip_padding: &herald_chip_tooltip_padding {label: Tooltip padding, selector: {select: {options: [compact, normal, roomy]}}}
+            chip_tooltip_shadow: &herald_chip_tooltip_shadow {label: Tooltip shadow, selector: {select: {options: [none, soft, strong]}}}
             chip_shape: *herald_chip_shape
             icon_color: *herald_icon_color
             text_color: *herald_text_color
@@ -679,6 +710,20 @@ save_look:
             ticker_speed: *herald_ticker_speed
             icon: {label: Icon, selector: {text: {}}}
             icon_color: *herald_icon_color
+            chip_focus_background: *herald_chip_focus_background
+            chip_focus_text_color: *herald_chip_focus_text_color
+            chip_focus_border_color: *herald_chip_focus_border_color
+            chip_tooltip_font: *herald_chip_tooltip_font
+            chip_tooltip_font_weight: *herald_chip_tooltip_font_weight
+            chip_tooltip_size: *herald_chip_tooltip_size
+            chip_tooltip_text_color: *herald_chip_tooltip_text_color
+            chip_tooltip_background: *herald_chip_tooltip_background
+            chip_tooltip_border_color: *herald_chip_tooltip_border_color
+            chip_tooltip_opacity: *herald_chip_tooltip_opacity
+            chip_tooltip_corner: *herald_chip_tooltip_corner
+            chip_tooltip_border: *herald_chip_tooltip_border
+            chip_tooltip_padding: *herald_chip_tooltip_padding
+            chip_tooltip_shadow: *herald_chip_tooltip_shadow
             chip_shape: *herald_chip_shape
             backdrop_color: *herald_backdrop_color
             backdrop_opacity: *herald_backdrop_opacity

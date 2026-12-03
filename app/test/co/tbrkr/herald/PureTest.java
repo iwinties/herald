@@ -93,7 +93,38 @@ public final class PureTest {
         pass("setup: a refused start keeps the saved choice from before the request (Off stays Off, On stays On)");
     }
 
+    static void cameraPerfTests() {
+        long[] ms = {100};
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        CameraPerf.Window window = new CameraPerf.Window(() -> ms[0], lines::add);
+        ++ms[0]; window.attach(); window.attach();
+        CameraPerf.Tile tile = new CameraPerf.Tile(window, 2, 1, 9, "broker", "wall");
+        ms[0] += 200;
+        CameraPerf perf = tile.start();
+        String raw = "PRIVATE_SENTINEL_random_binding";
+        perf.bind(raw, 33);
+        perf.stage(raw);
+        perf.stage("answer"); perf.stage("answer");
+        perf.sample(Json.fields("packets", 1, "decoded", null));
+        perf.sample(Json.fields("packets", 1));
+        ms[0] += 1000;
+        perf.sample(Json.fields("url", raw)); perf.sample(Json.fields("shown", raw));
+        perf.sample(Json.fields("shown", null));
+        perf.close(); perf.close(); perf.stage("packet"); perf.sample(Json.fields("bytes", 14));
+        eq(10, lines.size(), "two window records, four startup stages, answer, two intervals, one terminal");
+        check(lines.stream().noneMatch(line -> line.contains(raw) || line.length() > 1024), "no raw strings");
+        java.util.Map<String,Object> answer = Json.parse(lines.get(6));
+        eq("eea015a7e26a67b9", answer.get("join"), "raw-token hash shared with HA");
+        eq(33, ((Number)answer.get("broker_attempt")).intValue(), "actual session attempt");
+        check(!perf.hasFirst(), "answer alone is not presentation");
+        tile.retry(); ms[0] += 5000;
+        CameraPerf retry = tile.start(); retry.stage("first_release"); retry.close();
+        check(retry.hasFirst() && lines.get(13).contains("\"retry_wait_ms\":5000"), "new attempt and actual wait");
+        pass("camera performance stages, privacy, interval bounds, joins, retries and closure");
+    }
+
     static void runTests() throws Exception {
+        cameraPerfTests();
         tlsTests();
         setupTests();
         httpNoBody();
@@ -238,6 +269,8 @@ public final class PureTest {
         cardLatency();
         pass("cards card.shown carries ms since acceptance");
         chipFields();
+        chipFocusLayout();
+        chipActions();
         pass("chips validate (empty text needs an icon), cap at 12, expire, delete expired, and order high priority first");
         chipBulk();
         pass("chips delete only explicitly and the whole set is replaced with PUT /v1/chips");
@@ -273,6 +306,7 @@ public final class PureTest {
         pass("button event ends the card with reason button and keeps it for GET");
         buttonExpand();
         pass("expand restarts the timer at max(remaining, 60 s); back then ends it as dismissed");
+        cameraAttemptReplacements();
         videoTimeout();
         pass("video without a first frame by timeout releases the player, reports failed and keeps the card");
         videoEnded();
@@ -1689,6 +1723,8 @@ public final class PureTest {
         eq(Json.fields("event_type","dismissed","card","a"),
                 MqttTopics.button(Json.fields("type","card.ended","reason","dismissed","id","a")), "dismiss payload");
         eq(null,MqttTopics.button(Json.fields("type","card.ended","reason","cleared")), "no synthetic dismissal");
+        eq(null,MqttTopics.button(Json.fields("type","chip.button","id","load","button","done")),
+                "chip actions stay on the raw event topic");
         pass("mqtt discovery payloads hold the documented entities and device");
 
         MqttTopics moved = new MqttTopics("house/custom", "device", true, () -> f.now);
@@ -2754,8 +2790,9 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued last_card "
-                + "chips clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
+        eq(true, status.get("chip_actions_v1"), "actionable chip capability");
         eq(1.0, status.get("event_seq"), "current cursor");
         eq(f.events.stream, status.get("stream"), "same stream as events");
     }
@@ -2854,6 +2891,7 @@ public final class PureTest {
             expected.get(i).putAll(Json.fields("button_style", "solid", "button_shape", "rounded", "button_spacing", "normal",
                     "button_background", "#303A46", "button_text_color", "#DCE3EA",
                     "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8"));
+            expected.get(i).putAll(Style.CHIP_FOCUS_DEFAULTS);
             eq(expected.get(i), row.get("effective"), "resolved " + ids[i]);
             eq(Json.fields(), row.get("style"), "sparse " + ids[i]);
         }
@@ -3343,6 +3381,126 @@ public final class PureTest {
         error(f.route("PUT","chips/x",Json.fields("text","discard","style",Json.fields("duration",5))),400,"bad chip");
         f.restart();
         eq(style, f.chips.rows().get(0).get("style"), "chip appearance restored after a rejected edit and restart");
+    }
+
+    static void chipFocusLayout() throws Exception {
+        List<Map<String,Object>> rows = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            Map<String,Object> row = Json.fields("id","item-"+i);
+            if (i > 3) row.put("button",Json.fields("id","finish","label","Finish"));
+            rows.add(row);
+        }
+        Map<String,ChipLayout.Group> groups = ChipLayout.groups(rows,"bottom_right");
+        ChipLayout.Group group = groups.get("bottom_right");
+        eq(3,ChipLayout.actions(groups).size(),"overflow actions remain reachable");
+        group.reveal("item-6",0);
+        eq(2,group.offset,"page only far enough to show selected item");
+        eq(2,group.hidden,"one count for all off-page rows");
+        group.reveal(null,0);
+        eq(rows.subList(0,5),group.visible,"restore the idle page");
+        eq(0,ChipLayout.tooltipX(10,90,500),"clamp a tip near the left edge");
+        eq(410,ChipLayout.tooltipX(480,90,500),"clamp a tip near the right edge");
+        int[][] centers = {null, {7,2}, {20,2}, {3,11}};
+        eq(1,ChipLayout.nearest(KeyPolicy.UP,true,7,9,centers),"closest in requested direction");
+        eq(-1,ChipLayout.nearest(KeyPolicy.DOWN,true,0,20,centers),"no chip beyond Close HUD");
+        eq(1,ChipLayout.nearest(KeyPolicy.DOWN,false,7,6,centers),"monitor can enter chips above it");
+        rows.get(6).put("position","top_left");
+        groups = ChipLayout.groups(rows,"bottom_right");
+        List<Map<String,Object>> ordered = ChipLayout.actions(groups);
+        eq(Arrays.asList(rows.get(6),rows.get(4),rows.get(5)),ordered,"placement order omits passive chips");
+        eq(2,ChipLayout.move(groups,ordered,1,KeyPolicy.RIGHT),"next chip");
+        eq(1,ChipLayout.move(groups,ordered,2,KeyPolicy.LEFT),"previous chip");
+        eq(2,ChipLayout.move(groups,ordered,2,KeyPolicy.RIGHT),"right edge stays put");
+        eq(0,ChipLayout.move(groups,ordered,0,KeyPolicy.LEFT),"left edge stays put");
+        eq(0,ChipLayout.move(groups,ordered,1,KeyPolicy.DOWN),"down wraps to next group");
+        eq(1,ChipLayout.move(groups,ordered,0,KeyPolicy.DOWN),"down enters first chip of next group");
+        Map<String,Object> captured = new java.util.LinkedHashMap<>(rows.get(4));
+        eq(true,ChipLayout.keepsPress(ordered,1,captured),"unrelated redraw preserves the held OK");
+        Map<String,Object> changed = new java.util.LinkedHashMap<>(captured);
+        changed.put("occurrence","next-cycle");
+        eq(false,ChipLayout.keepsPress(ordered,1,changed),"another occurrence cancels the held OK");
+        eq(false,ChipLayout.keepsPress(ordered,-1,captured),"empty strip cancels the held OK");
+        ordered.remove(1);
+        eq(1,ChipLayout.survivor(ordered,rows.get(4),1),"selection passes to next surviving chip");
+        eq(0,ChipLayout.survivor(ordered,rows.get(6),1),"retained chip keeps selection");
+        ordered.clear();
+        eq(-1,ChipLayout.survivor(ordered,rows.get(4),1),"empty strip returns to owner");
+        Fake receiver = new Fake();
+        Settings settings = receiver.settings;
+        settings.putLook("chores",Json.fields("name","Chores","style",Json.fields(
+                "chip_focus_text_color","#FF9911","chip_tooltip_background","#173321","chip_tooltip_font","mono")));
+        ChipSpec chip = ChipSpec.parse("task",Json.fields("text","Laundry","look","chores",
+                "style",Json.fields("chip_tooltip_corner","pill")),0,false,settings::hasLook);
+        Map<String,Object> visual = settings.chipVisual(chip.look);
+        visual.putAll(chip.style);
+        eq("#173321",visual.get("chip_tooltip_background"),"look controls tooltip fill");
+        eq("mono",visual.get("chip_tooltip_font"),"chip inherits the look font");
+        eq("pill",visual.get("chip_tooltip_corner"),"individual chip controls its tooltip corner");
+        eq("small",settings.chipVisual("chores").get("chip_tooltip_corner"),"sibling keeps subtle default corner");
+        eq("#FF9911",visual.get("chip_focus_text_color"),"partial tooltip override preserves look focus text");
+        for (Map<String,Object> invalid : List.of(Json.fields("chip_focus_background","#FFF"),
+                Json.fields("chip_focus_text_color","orange"), Json.fields("chip_tooltip_opacity",94),
+                Json.fields("chip_tooltip_size","full"), Json.fields("chip_tooltip_padding","wide"),
+                Json.fields("chip_tooltip_shadow","bright"), Json.fields("chip_tooltip_corner",12))) {
+            error(receiver.route("PUT","chips/task",Json.fields("text","Task","style",invalid)),400,"bad chip");
+        }
+        Map<String,Object> task = Json.fields("text","Laundry","button",Json.fields("id","done","label","Done"));
+        receiver.chips.put("earlier",task);
+        receiver.chips.put("later",Json.fields("text","Delivery"));
+        receiver.chips.put("earlier",task);
+        eq("later",receiver.chips.rows().get(0).get("id"),"renewal preserves neighbor order");
+    }
+
+    static void chipActions() throws Exception {
+        Fake f = new Fake();
+        Map<String,Object> action = Json.fields("id","check","label","Check the status");
+        long until = f.now / 1000 + 300;
+        Map<String,Object> request = Json.fields("text","Ready","button",action,"occurrence","round1",
+                "visibility","on_demand","outside_until",until);
+        f.chips.put("item",request);
+        f.restart();
+        Map<String,Object> row = f.chips.rows().get(0);
+        eq(action,row.get("button"),"restored custom action");
+        eq(until,row.get("outside_until"),"restored promotion");
+        eq(1,f.cards.visibleChips(List.of(row),"always",false).size(),"outside window");
+        f.now = until * 1000;
+        eq(0,f.cards.visibleChips(List.of(row),"always",false).size(),"outside deadline is exclusive");
+        ChipSpec stale = f.chips.capture(row);
+        f.chips.put("item",request);
+        check(!f.chips.press(stale,f.events),"identical replacement invalidates an armed key");
+        ChipSpec current = f.chips.capture(row);
+        long cursor = f.events.latest();
+        check(f.chips.press(current,f.events) && !f.chips.press(current,f.events),"one dismiss");
+        Map<?,?> event = (Map<?,?>)f.since(cursor).get(0);
+        eq("chip.button",event.get("type"),"receiver action");
+        eq("round1",event.get("occurrence"),"specific occurrence");
+        eq("check",event.get("button"),"stable button id");
+        eq(0,f.chips.rows().size(),"dismissed locally");
+
+        action.put("keep",true);
+        f.chips.put("item",Json.fields("text","Keep","button",action,"expires",1));
+        current = f.chips.capture(f.chips.rows().get(0));
+        check(f.chips.press(current,f.events) && f.chips.press(current,f.events),"separate presses on retained chip");
+        check(!((Map<?,?>)f.since(cursor).get(1)).containsKey("occurrence"),"occurrence optional");
+        f.now += 1000;
+        check(!f.chips.press(current,f.events),"expired chip cannot fire");
+
+        for (Map<String,Object> invalid : List.of(Json.fields("button",Json.fields("id","bad key","label","X")),
+                Json.fields("occurrence","orphan"),Json.fields("button",Json.fields("id","a","label","X","url","anything")),
+                Json.fields("button",Json.fields("id","a","label","x\ny")),Json.fields("outside_until",1.5),
+                Json.fields("outside_until",253402300800L))) {
+            invalid.put("text","X");
+            error(f.route("PUT","chips/x",invalid),400,"bad chip");
+        }
+        action.remove("keep");
+        f.chips.put("item",request);
+        ChipSpec failing = f.chips.capture(f.chips.rows().get(0));
+        java.io.File store = new java.io.File(f.directory,"chips.json");
+        check(store.delete() && store.mkdir(),"inject failure");
+        cursor = f.events.latest();
+        failure(() -> f.chips.press(failing,f.events),500,"store failed");
+        eq(cursor,f.events.latest(),"no action event on failed removal");
+        check(store.delete(),"remove failure");
     }
 
     static void chipBulk() throws Exception {
@@ -4061,6 +4219,25 @@ public final class PureTest {
         public void show(boolean live, String text) { playing = live; caption = text; }
         public void releasePlayer() { releases++; }
         public void receipt(String value, boolean after) { f.cards.videoMedia(spec,value,after); }
+    }
+
+    static void cameraAttemptReplacements() {
+        Fake receiver = new Fake();
+        Playback last = null;
+        for (int i = 0; i < 30; i++) {
+            Playback current = new Playback(receiver, true);
+            if (last != null) {
+                last.state.firstFrame(last.token);
+                last.state.failed(last.token);
+                current.state.firstFrame(last.token);
+                check(!current.playing && !last.playing, "a late frame cannot paint the next occurrence");
+            }
+            current.state.release();
+            current.state.release();
+            eq(1, current.releases, "one decoder release per occurrence");
+            last = current;
+        }
+        pass("camera replacement rejects late frames and releases exactly once across 30 cycles");
     }
 
     static void videoTimeout() {

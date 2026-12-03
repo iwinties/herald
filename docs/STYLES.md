@@ -157,3 +157,21 @@ A single action can override any of the four palette colors through its own `sty
 The most recently accepted eligible card with buttons and focus auto can take focus. With `display.focus_while_playing:false`, buttons draw at half opacity with “Pause to use buttons” during external sound and become available when it stops. Select with Left/Right then OK. Selection starts at the first button. At the edge of a row, press toward another card to move to its nearest usable button. Up and Down work between rows. An expanded card keeps focus until minimized or dismissed. A small **Back** keycap under the actions shows how to close the focused card. A focused card handles only the four D-pad directions, D-pad center, Enter, numeric Enter and Back. Other keys pass to Android, including media and volume keys supported by the active route.
 
 An event button emits card.button then ends the card as button, unless it has `keep: true`. A button with an `icon` and no label is drawn as a compact icon-only button. Dismiss ends it as dismissed. Expand switches to fullscreen and gives a timed card at least 60 seconds. The action becomes **Minimize**. Selecting it restores the original placement and button label while the video keeps playing. A card that starts fullscreen minimizes to the upper right. Sticky cards keep their original cap. **Back** dismisses the card at either size. See the [API](API.md) for event fields and signal timing.
+
+### Chip focus and tooltip
+
+Set these in a Look to share them, or in an individual chip’s `style` to override just the fields you choose. The tooltip fits its action label and shows an outlined OK key.
+
+| Field | Choices | Default |
+|---|---|---|
+| `chip_focus_background`, `chip_focus_text_color`, `chip_focus_border_color` | Hex colors | `#283B4A`, `#F3F8FF`, `#C7EAFF` |
+| `chip_tooltip_font`, `chip_tooltip_font_weight` | Same font names and weights as cards | `sans`, `normal` |
+| `chip_tooltip_size` | small, medium, large | small |
+| `chip_tooltip_background`, `chip_tooltip_text_color` | Hex colors | `#27292C`, `#EBEBEB` |
+| `chip_tooltip_opacity` | 0–100 in steps of 5 | 95 |
+| `chip_tooltip_corner` | none, small, medium, large, pill | small |
+| `chip_tooltip_border`, `chip_tooltip_border_color` | none, thin, medium or thick and a hex color | none, `#667078` |
+| `chip_tooltip_padding` | compact, normal, roomy | normal |
+| `chip_tooltip_shadow` | none, soft, strong | soft |
+
+For example, give your Look `style: {chip_tooltip_font: mono, chip_tooltip_background: "#273241"}`. A chip using that Look can set `style: {chip_tooltip_corner: pill}` and inherit both the font and color.

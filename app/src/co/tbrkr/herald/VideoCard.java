@@ -21,6 +21,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class VideoCard implements MediaState.Output {
+    private final CameraPerf.Tile tile;
+    private CameraPerf perf;
+    private VideoCard.DecoderSample perfPoll;
     private final CardView view;
     private final CardBoard cards;
     private MediaState state;
@@ -55,7 +58,8 @@ final class VideoCard implements MediaState.Output {
     };
 
     VideoCard(CardView view, CardBoard cards, Backend backend, Runnable ready,
-            java.util.function.BooleanSupplier shedStandbys) {
+            java.util.function.BooleanSupplier shedStandbys, CameraPerf.Tile tile) {
+        this.tile = tile;
         this.ready = ready;
         this.shedStandbys = shedStandbys;
         this.view = view;
@@ -69,7 +73,10 @@ final class VideoCard implements MediaState.Output {
         MediaState next = new MediaState(view.spec, backend, this);
         state = next;
         long generation = next.generation;
-        timeout = () -> next.timeout(generation);
+        timeout = () -> {
+            if (perf != null && !perf.hasFirst()) perf.stage("timeout");
+            next.timeout(generation);
+        };
         software = false;
         retried = false;
     }
@@ -110,6 +117,7 @@ final class VideoCard implements MediaState.Output {
         long generation = state.generation;
         framed = false;
         frames.set(0);
+        perf = tile == null ? null : tile.start();
         if (CardSpec.web(spec)) { startWeb(generation); return; }
         try {
             player = prepared == null ? create(view.getContext(),spec,MediaState.muted(spec),software) : prepared;
@@ -122,6 +130,7 @@ final class VideoCard implements MediaState.Output {
                 @Override public void onRenderedFirstFrame() {
                     if (listener != this) return;
                     framed = true;
+                    if (perf != null) perf.stage("first_release");
                     if (stall != null) main.removeCallbacks(stall);
                     if (state.owns(generation)) {
                         state.firstFrame(generation);
@@ -130,6 +139,7 @@ final class VideoCard implements MediaState.Output {
                 }
                 @Override public void onPlayerError(PlaybackException ignored) {
                     if (listener != this || !state.owns(generation)) return;
+                    if (perf != null) perf.stage("failure");
                     int code = ignored.errorCode;
                     if (!retried && code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                             && shedStandbys.getAsBoolean()) {
@@ -155,6 +165,7 @@ final class VideoCard implements MediaState.Output {
             player.addListener(listener);
             frameCounter = (presentationTimeUs, releaseTimeNs, format, mediaFormat) -> frames.incrementAndGet();
             player.setVideoFrameMetadataListener(frameCounter);
+            if (perf != null) perfPoll = VideoCard.sampleDecoder(player, frames, main, perf);
             audioListener = new AnalyticsListener() {
                 @Override public void onAudioPositionAdvancing(EventTime time, long startMs) {
                     if (audioListener == this) state.audioAdvancing(generation);
@@ -187,11 +198,86 @@ final class VideoCard implements MediaState.Output {
                     watchFrames(state.generation);
                 }
                 @Override public void still(android.graphics.Bitmap frame) { view.rememberFrame(frame); }
-            }, MediaState.muted(spec));
+            }, MediaState.muted(spec), perf);
             web = page;
             main.postDelayed(timeout, (int) spec.video.get("timeout") * 1000L);
             page.start();
         } catch (java.io.IOException | RuntimeException unavailable) { state.failed(generation); }
+    }
+
+    /** Media3 counters measure decoder output and frame releases, not display presentation. */
+    static DecoderSample sampleDecoder(ExoPlayer player, java.util.concurrent.atomic.AtomicLong releases,
+            Handler handler, CameraPerf perf) {
+        return new DecoderSample(player, releases, handler, perf);
+    }
+
+    static final class DecoderSample implements Runnable, AnalyticsListener {
+        final ExoPlayer player;
+        final java.util.concurrent.atomic.AtomicLong releases;
+        final Handler handler;
+        final CameraPerf perf;
+        Integer hardware;
+
+        DecoderSample(ExoPlayer player, java.util.concurrent.atomic.AtomicLong releases, Handler handler, CameraPerf perf) {
+            this.player = player;
+            this.releases = releases;
+            this.handler = handler;
+            this.perf = perf;
+            last = android.os.SystemClock.elapsedRealtime();
+            count = releases.get();
+            player.addAnalyticsListener(this);
+            handler.postDelayed(this, 1000);
+        }
+
+        @Override public void onVideoDecoderInitialized(EventTime time, String name, long initializedMs, long durationMs) {
+            hardware = null;
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                try {
+                    for (android.media.MediaCodecInfo info : new android.media.MediaCodecList(
+                            android.media.MediaCodecList.ALL_CODECS).getCodecInfos()) {
+                        if (info.getName().equals(name)) {
+                            hardware = info.isHardwareAccelerated() ? 1 : info.isSoftwareOnly() ? Integer.valueOf(0) : null;
+                            break;
+                        }
+                    }
+                } catch (RuntimeException unavailable) { /* Keep unknown on vendor query failure. */ }
+            } else if (MediaState.softwareDecoder(name, false)) hardware = 0;
+        }
+
+        void close() {
+            handler.removeCallbacks(this);
+            player.removeAnalyticsListener(this);
+        }
+
+        androidx.media3.exoplayer.DecoderCounters previous;
+        int rendered, dropped;
+        long count, last;
+        @Override public void run() {
+            long now = android.os.SystemClock.elapsedRealtime(), current = releases.get();
+            androidx.media3.exoplayer.DecoderCounters counters = player.getVideoDecoderCounters();
+            androidx.media3.common.Format format = player.getVideoFormat();
+            if (counters != null) counters.ensureUpdated();
+            boolean same = counters != null && counters == previous
+                    && counters.renderedOutputBufferCount >= rendered && counters.droppedBufferCount >= dropped;
+            Integer out = same ? counters.renderedOutputBufferCount - rendered : null;
+            Integer drops = same ? counters.droppedBufferCount - dropped : null;
+            String mime = format == null ? null : format.sampleMimeType;
+            int codec = java.util.Arrays.asList("video/avc", "video/x-vnd.on2.vp8", "video/x-vnd.on2.vp9",
+                    "video/av01", "video/hevc").indexOf(mime) + 1;
+            perf.sample(Json.fields("dt", now - last, "origin", 3, "released", current - count,
+                    "output", out, "dropped", drops, "width", format == null || format.width < 0 ? null : format.width,
+                    "height", format == null || format.height < 0 ? null : format.height,
+                    "fps", format == null || format.frameRate < 0 ? null : Math.round(format.frameRate),
+                    "codec", codec == 0 ? null : codec, "hw", hardware, "packets", null, "decoded", null,
+                    "shown", null, "reset", same ? 0 : 1));
+            previous = counters;
+            if (counters != null) {
+                rendered = counters.renderedOutputBufferCount;
+                dropped = counters.droppedBufferCount;
+            }
+            last = now; count = current;
+            handler.postDelayed(this, 1000);
+        }
     }
 
     ExoPlayer park() {
@@ -223,6 +309,7 @@ final class VideoCard implements MediaState.Output {
     /** The next attempt for a showing monitor's failed feed: an HA restart or a camera hiccup heals. */
     private void scheduleRetry() {
         if (closed || retry != null || !cards.showingMonitor(view.spec)) return;
+        if (tile != null) tile.retry();
         long delay = StallWatch.retryMs(failures++);
         Log.i("Herald", "video " + view.spec.id + " retry in " + delay / 1000 + " s");
         view.stalled(true);
@@ -244,6 +331,9 @@ final class VideoCard implements MediaState.Output {
     }
 
     @Override public void releasePlayer() {
+        if (perf != null) perf.close();
+        if (perfPoll != null) perfPoll.close();
+        perfPoll = null;
         main.removeCallbacks(timeout);
         if (web != null) {
             WebRtcPlayer page = web;
@@ -298,12 +388,14 @@ final class VideoCard implements MediaState.Output {
                     kept = count;
                     view.rememberFrame(view.captureFrame());
                 }
+                if (change == StallWatch.STALLED && perf != null) perf.stage("stall");
                 if (change == StallWatch.STALLED) {
                     view.stalled(true);
                     Log.i("Herald", "video " + view.spec.id + " stalled");
                 } else if (change == StallWatch.LIVE) {
                     view.stalled(false);
                 } else if (change == StallWatch.ENDED) {
+                    if (perf != null) perf.stage("stall_end");
                     Log.i("Herald", "video " + view.spec.id + " ended after a 30 s stall");
                     state.failed(generation);
                     return;

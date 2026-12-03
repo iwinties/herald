@@ -522,7 +522,10 @@ final class CardBoard {
         List<Map<String,Object>> shown = new ArrayList<>();
         for (Map<String,Object> row : rows) {
             Object own = row.get("visibility");
-            if (showIndicator(own == null ? policy : (String) own, attachedCard)) shown.add(row);
+            String visibility = own == null ? policy : (String)own;
+            Number until = (Number)row.get("outside_until");
+            boolean promoted = "on_demand".equals(visibility) && until != null && until.longValue() > clock.getAsLong() / 1000;
+            if (promoted || showIndicator(visibility, attachedCard)) shown.add(row);
         }
         return shown;
     }

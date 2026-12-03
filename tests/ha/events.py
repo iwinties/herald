@@ -83,6 +83,23 @@ async def exercise(hass, a, b, root):
     attrs = state("event", "button").attributes
     assert (attrs["button"], attrs["mode"], attrs["stream_index"]) == ("cycle_mode", "wall", 1), attrs
     print("PASS a monitor button event entity carries the monitor's mode and feed")
+    assert state("binary_sensor","screen_on").attributes["chip_actions_v1"] is True
+    for flag in (None, False):
+        if flag is None:
+            del a.flags["chip_actions_v1"]
+        else:
+            a.flags["chip_actions_v1"] = flag
+        await box.async_refresh()
+        assert state("binary_sensor","screen_on").attributes["chip_actions_v1"] is False
+    a.flags["chip_actions_v1"] = True
+    a.emit("chip.button", id="old-load", button="done", time=int(time.time()*1000)-31000)
+    a.emit("chip.button", id="load", button="done", occurrence="load-203")
+    await until(lambda: any(e.get("id") == "load" for e in observed))
+    receipt, = [e for e in observed if e["type"] == "chip.button"]
+    assert (receipt["button"],receipt["occurrence"],receipt["entry_id"],receipt["device_id"]) == (
+        "done","load-203",box.entry.entry_id,box.device_id)
+    assert isinstance(receipt["seq"],int) and state("event","button").attributes["card"] == "cams"
+    print("PASS only fresh chip actions reach the HA bus with TV identity and leave the card button entity alone")
     from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
 
     async def report():

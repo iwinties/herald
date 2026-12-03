@@ -9,6 +9,9 @@ final class ChipSpec {
     /** Null follows display.chip_visibility; otherwise always, with_cards or on_demand for this chip. */
     final String visibility;
     final long expiresAt;
+    final Long outsideUntil;
+    final Map<String,Object> button;
+    final String occurrence;
     final Map<String,Object> style;
     private static final Style BASE_STYLE = Style.defaults("none", "#FFFFFF", 10, "queue", "medium", "normal");
     private static final java.util.Set<String> STYLE_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -16,8 +19,15 @@ final class ChipSpec {
             "transition_in", "transition_out", "font", "font_weight"));
 
 
+    static { STYLE_KEYS.addAll(Style.CHIP_FOCUS_DEFAULTS.keySet()); }
+
     private ChipSpec(String id, Map<String, Object> doc, long seconds, boolean stored, Predicate<String> knownLook) {
         this.id = id;
+        button = doc.containsKey("button") ? parseButton(doc.get("button")) : null;
+        if (doc.containsKey("occurrence") && (button == null || !CardSpec.key(doc.get("occurrence"))))
+            throw CardSpec.bad("chip");
+        occurrence = (String) doc.get("occurrence");
+        outsideUntil = doc.containsKey("outside_until") ? unixSeconds(doc.get("outside_until")) : null;
         Object t = doc.getOrDefault("text", "");
         Object c = doc.getOrDefault("color", "#FFFFFF");
         if (!(t instanceof String) || ((String) t).length() > 40 || !(c instanceof String)
@@ -48,6 +58,27 @@ final class ChipSpec {
         } catch (Settings.Invalid invalid) { throw CardSpec.bad("chip"); }
     }
 
+    private static Map<String,Object> parseButton(Object raw) {
+        Map<String,Object> fields = CardSpec.object(raw, "chip");
+        if (!java.util.Arrays.asList("id", "label", "keep").containsAll(fields.keySet())
+                || !CardSpec.key(fields.get("id")) || !(fields.get("label") instanceof String)
+                || !(fields.getOrDefault("keep", false) instanceof Boolean)) throw CardSpec.bad("chip");
+        String label = (String)fields.get("label");
+        if (label.codePointCount(0, label.length()) > 40
+                || label.codePoints().allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))
+                || label.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029))
+            throw CardSpec.bad("chip");
+        return java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(fields));
+    }
+
+    private static long unixSeconds(Object value) {
+        if (!(value instanceof Number)) throw CardSpec.bad("chip");
+        double seconds = ((Number)value).doubleValue();
+        if (seconds != Math.rint(seconds) || seconds < 0 || seconds > 253402300799L)
+            throw CardSpec.bad("chip");
+        return (long)seconds;
+    }
+
     static ChipSpec parse(String id, Map<String, Object> doc, long seconds, boolean stored, Predicate<String> knownLook) {
         if (!CardSpec.key(id)) throw CardSpec.bad("chip");
         return new ChipSpec(id, doc, seconds, stored, knownLook);
@@ -56,6 +87,9 @@ final class ChipSpec {
     Map<String, Object> row() {
         Map<String,Object> row = Json.fields("id", id, "text", text, "icon", icon, "color", color, "priority", priority,
                 "look", look, "position", position, "expires_at", expiresAt == 0 ? null : expiresAt);
+        if (outsideUntil != null) row.put("outside_until", outsideUntil);
+        if (button != null) row.put("button", button);
+        if (occurrence != null) row.put("occurrence", occurrence);
         if (!style.isEmpty()) row.put("style", style);
         if (visibility != null) row.put("visibility", visibility);
         return row;

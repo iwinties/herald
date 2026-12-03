@@ -46,6 +46,9 @@ final class SettingsModel {
             case "backdrop_color": return "Backdrop color";
             case "chip_placement": return "Chip position";
             case "button_focus_text_color": return "Selected button text";
+            case "chip_focus_background": return "Selected chip fill";
+            case "chip_focus_border_color": return "Selected chip outline";
+            case "chip_focus_text_color": return "Selected chip text";
             case "button_focus_background": return "Selected button fill";
             case "Allowed senders (comma-separated)": return "Allowed senders";
             case "tls": return "TLS";
@@ -73,7 +76,7 @@ final class SettingsModel {
     static String fieldValue(String key, Object value) {
         if (value instanceof Boolean) return (boolean) value ? "On" : "Off";
         if (key.equals("speaker_at_night") && "urgent".equals(value)) return "Urgent only";
-        if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity")) return value + "%";
+        if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")) return value + "%";
         if (key.equals("status_edge_inset")) return value + " px at 1080p";
         if (key.equals("duration") || key.equals("sticky_cap")) return value.equals(0) ? "Until cleared" : value + " s";
         if (key.endsWith("_visibility") || key.equals("placement") || key.equals("chip_placement")) return fieldLabel(value.toString().replace('_', ' '));

@@ -191,8 +191,47 @@ async def exercise(hass, a, b, root):
     token = webrtc["token"]
     assert len(token) >= 22 and isinstance(webrtc["ice_servers"], list) and "url" not in last(a, "cards")["video"]
     a.webrtc_offers[token] = "v=0 tv-offer"
-    a.emit("video.offer", id="ring", token=token, attempt=1)
-    await until(lambda: len([p for p in a.webrtc_posts if p[0] == token]) >= 2)
+    from custom_components.herald import webrtc as perf_broker
+    import hashlib
+    import logging
+    from unittest import TestCase
+    case = TestCase()
+    with case.assertNoLogs(perf_broker._PERF, logging.INFO):
+        assert perf_broker.perf_start() is None
+        perf_broker.prepare_span("resolve", None, 0)
+    with case.assertLogs(perf_broker._PERF, logging.DEBUG) as captured:
+        assert (await east("show_monitor", streams=[{"url": stream + "?signed=PRIVATE_SENTINEL",
+                                                     "name": "PRIVATE_SENTINEL"}]))["ok"]
+        a.emit("video.offer", id="ring", token=token, attempt=1)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == token]) >= 2)
+        a.emit("video.offer", id="ring", token=token, attempt=1)
+        await asyncio.sleep(.1)
+    rows = [json.loads(record.getMessage()) for record in captured.records]
+    assert rows[0]["stage"] == "prepare" and rows[0]["source"] == 0
+    joined = [r for r in rows if "join" in r]
+    assert set(r["stage"] for r in joined) == {
+        "offer_fetch", "offer_fetched", "provider_call", "provider_return", "provider_answer", "answer_send", "answer_ack"}
+    assert len(joined) == 7 and all(set(r) == {"schema","stage","ms","join","broker_attempt"} for r in joined)
+    digest = hashlib.sha256(("herald.perf.v1/" + token).encode()).hexdigest()[:16]
+    assert all(r["join"] == digest and r["broker_attempt"] == 1 and r["ms"] >= 0 for r in joined)
+    assert not any(secret in str(rows) for secret in (token, entity, stream, "PRIVATE_SENTINEL", "v=0"))
+    print("PASS opt-in camera spans join one attempt and exclude names, signed URLs, SDP and raw tokens")
+
+    # A legacy monitor has no telemetry capability bit. Enabling the HA child logger
+    # must preserve the request fields and values.
+    compatible = {"streams": [{"url": stream}], "mode": "wall", "max": 1}
+    assert (await east("show_monitor", streams=stream, mode="wall", max=1))["ok"]
+    assert last(a, "monitors") == compatible
+    with case.assertLogs(perf_broker._PERF, logging.DEBUG):
+        assert (await east("show_monitor", streams=stream, mode="wall", max=1))["ok"]
+    assert last(a, "monitors") == compatible
+    a.emit("card.shown", id="fixture-wall", ms=9)
+    a.emit("card.media", id="fixture-wall", kind="video", state="playing", ms=1234)
+    await until(lambda: (x.camera_events.last or {}).get("first_frame_ms") == 1234)
+    assert (await diagnostic())["status"]["last_camera"]["playback"] == "playing"
+    assert all(set(e).isdisjoint({"cam_perf_v1","join","broker_attempt"}) for e in a.events)
+    print("PASS legacy monitor requests and playing receipts work with HA camera logging off and on")
+
     posts = [body for key, body in a.webrtc_posts if key == token]
     assert posts[0] == {"answer": "v=0 fixture-answer"}
     assert posts[1]["candidate"].startswith("candidate:1") and posts[1]["sdpMLineIndex"] == 0
@@ -605,6 +644,39 @@ async def exercise(hass, a, b, root):
     b.settings["display"]["hud_close_visibility"] = "always"
     await east("clear_chip", id="summary")
     print("PASS set_chip passes a per-chip visibility where the TV app supports it")
+    import voluptuous as vol
+    action_chip = {"text": "Unload", "occurrence": "load-203", "button": {"id": "done", "label": "Unloaded"},
+                   "outside_until": 1797000000, "style": {"chip_focus_border_color": "#667078"}}
+    del b.flags["chip_actions_v1"]
+    replies = await action(hass, "set_chip", id="load", **action_chip)
+    assert replies[x.device_id]["ok"] and {k: a.chips["load"][k] for k in action_chip} == action_chip
+    assert replies[y.device_id]["error"] == "Update the TV app to use chip actions and reminder windows"
+    assert not b.seen("PUT", "chips/load")
+    for flag in (False, 1):
+        b.flags["chip_actions_v1"] = flag
+        result = await action(hass, "save_look", id="prompt", style={"chip_tooltip_font": "mono"})
+        assert result[x.device_id]["ok"] and result[y.device_id]["stage"] == "prepare"
+        assert not b.seen("PUT", "looks/prompt")
+    assert (await action(hass,"set_chip", id="legacy", text="Ready"))[y.device_id]["ok"]
+    b.flags["chip_actions_v1"] = True
+    await east("set_chip", id="camera", text="Porch", button={"id":"watch","label":"View camera","keep":True})
+    assert a.chips["camera"]["button"]["keep"] is True and "occurrence" not in a.chips["camera"]
+    for invalid in ({"occurrence": "alone"}, {"button": {"id":"ok","label":"one\ntwo"}},
+                    {"button":{"id":"ok","label":" "*5}}, {"outside_until":True}, {"outside_until":253402300800},
+                    {"button":{"id":"ok","label":"OK","service":"bad"}}, {"style":{"chip_tooltip_opacity":True}},
+                    {"button":{"id":"ok","label":"OK"},"occurrence":"a"*65},
+                    {"button":{"id":"ok","label":"OK"},"occurrence":"2026-12-03T23:00:00+00:00"}):
+        try:
+            await east("set_chip", id="invalid", text="Ready", **invalid)
+        except (vol.Invalid, ServiceValidationError):
+            pass
+        else:
+            raise AssertionError(f"accepted invalid chip fields: {invalid}")
+    assert not a.seen("PUT", "chips/invalid")
+    for ident in ("camera","load","legacy"):
+        await action(hass,"clear_chip",id=ident)
+    await east("delete_look",id="prompt")
+    print("PASS chip actions, windows and sparse focus styles gate each target and preserve legacy writes")
     assert (await east("show_card", id="art", image={"icon":"mdi:garage-open"}))["ok"]
     assert last(a,"cards")["image"] == {"icon":"mdi:garage-open"}
     await east("clear_card", id="art")

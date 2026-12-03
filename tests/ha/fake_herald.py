@@ -158,6 +158,7 @@ class FakeHerald:
             ],
         }
         self.flags = {
+            "chip_actions_v1": True,
             "screen_on": True,
             "sound_playing": False,
             "overlay_allowed": True,

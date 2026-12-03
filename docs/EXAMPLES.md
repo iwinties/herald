@@ -63,3 +63,9 @@ Use a chip for something you want to see at a glance. Give it a stable ID so the
 For audio, add a [dinner announcement button](../examples/home-assistant.md#call-everyone-to-dinner-from-a-dashboard) or [play a recorded voice note](../examples/home-assistant.md#play-a-recorded-voice-note).
 
 The recordings show Herald running on Android TV with recorded Yellowstone footage. Credit to the National Park Service: Neal Herbert for [Elk bugling](https://www.nps.gov/media/video/view.htm?id=D5715544-155D-451F-67F93D32146A9C94), [Bison grazing](https://www.nps.gov/media/video/view.htm?id=FDC8AC8C-155D-451F-6709D7392955B151) and [Firehole River](https://www.nps.gov/media/video/view.htm?id=8007D5B2-155D-451F-671C117CB0831EE1), and Jacob W. Frank for [Lower Falls](https://www.nps.gov/media/video/view.htm?id=77B87078-1DD8-B71B-0BF726FF93C0CA13).
+
+### Select a reminder in the HUD
+
+![A resting chip, its default focused tooltip and an individual style override](images/hud-chip-focus.webp)
+
+From Close HUD, press toward a reminder. From the monitor controls, press Down. Press OK for the selected action or Back to close the HUD. Left and Right move between actions, Down changes chip groups, and Up returns to the monitor controls or Close HUD. [Home Assistant example](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)

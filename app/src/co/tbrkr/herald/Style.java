@@ -11,6 +11,12 @@ final class Style {
             "button_shape", "rounded", "button_spacing", "normal", "button_style", "solid",
             "button_background", "#303A46", "button_text_color", "#DCE3EA",
             "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8"));
+    static final Map<String, Object> CHIP_FOCUS_DEFAULTS = Collections.unmodifiableMap(Json.fields(
+            "chip_focus_background", "#283B4A", "chip_focus_text_color", "#F3F8FF", "chip_focus_border_color", "#C7EAFF",
+            "chip_tooltip_font", "sans", "chip_tooltip_font_weight", "normal", "chip_tooltip_size", "small",
+            "chip_tooltip_text_color", "#EBEBEB", "chip_tooltip_background", "#27292C", "chip_tooltip_opacity", 95,
+            "chip_tooltip_corner", "small", "chip_tooltip_border", "none", "chip_tooltip_border_color", "#667078",
+            "chip_tooltip_padding", "normal", "chip_tooltip_shadow", "soft"));
     final Map<String, Object> fields;
 
     private Style(Map<String, Object> fields) {
@@ -32,6 +38,7 @@ final class Style {
         values.put("backdrop_color", "#000000");
         values.put("backdrop_opacity", 0);
         values.putAll(BUTTON_DEFAULTS);
+        values.putAll(CHIP_FOCUS_DEFAULTS);
         values.put("edge_margin",3);
         values.put("sticky_cap", "inherit");
         values.putAll(MotionPresets.DEFAULTS);
@@ -77,14 +84,17 @@ final class Style {
             String field = path + "." + key;
             switch (key) {
                 case "placement": v = Settings.choice(v, field, "top_left top top_right left center right bottom_left bottom bottom_right fullscreen"); break;
+                case "chip_tooltip_size": v = Settings.choice(v, field, "small medium large"); break;
                 case "size": v = Settings.choice(v, field, "small medium large full"); break;
                 case "text_size": v = Settings.choice(v, field, "small medium large xlarge"); break;
+                case "chip_focus_background": case "chip_focus_text_color": case "chip_focus_border_color":
+                case "chip_tooltip_background": case "chip_tooltip_text_color": case "chip_tooltip_border_color":
                 case "accent": case "background": case "border_color": case "backdrop_color": case "title_color": case "text_color":
                 case "button_background": case "button_text_color": case "button_focus_background": case "button_focus_text_color":
                     if (!validColor(v)) throw new Settings.Invalid(field);
                     break;
                 case "backdrop_opacity": v = tintOpacity(v, field); break;
-                case "opacity":
+                case "chip_tooltip_opacity": case "opacity":
                     v = Settings.integer(v, field, 0, 100);
                     if ((int) v % 5 != 0) throw new Settings.Invalid(field);
                     break;
@@ -115,18 +125,18 @@ final class Style {
                 case "focus": v = Settings.choice(v, field, "auto never"); break;
                 case "animation": v = Settings.choice(v, field, "slide fade none"); break;
                 case "layout": v = Settings.choice(v, field, "card text strip pill"); break;
-                case "corner": v = Settings.choice(v, field, "none small medium large pill"); break;
-                case "border": v = Settings.choice(v, field, "none thin medium thick"); break;
-                case "shadow": v = Settings.choice(v, field, "none soft strong"); break;
+                case "chip_tooltip_corner": case "corner": v = Settings.choice(v, field, "none small medium large pill"); break;
+                case "chip_tooltip_border": case "border": v = Settings.choice(v, field, "none thin medium thick"); break;
+                case "chip_tooltip_shadow": case "shadow": v = Settings.choice(v, field, "none soft strong"); break;
                 case "glow": v = Settings.choice(v, field, "none accent border"); break;
                 case "accent_style": v = Settings.choice(v, field, "bar badge dot underline none"); break;
                 case "button_style": v = Settings.choice(v, field, BUTTON_STYLES); break;
                 case "chip_shape": v = Settings.choice(v, field, "auto pill rounded rectangle circle"); break;
                 case "button_shape": v = Settings.choice(v, field, "square rounded pill"); break;
-                case "button_spacing": v = Settings.choice(v, field, "compact normal roomy"); break;
+                case "chip_tooltip_padding": case "button_spacing": v = Settings.choice(v, field, "compact normal roomy"); break;
                 case "title_weight": v = Settings.choice(v, field, "bold normal"); break;
-                case "font": v = FontNames.validate(v, field); break;
-                case "font_weight": v = FontNames.weight(v, field); break;
+                case "chip_tooltip_font": case "font": v = FontNames.validate(v, field); break;
+                case "chip_tooltip_font_weight": case "font_weight": v = FontNames.weight(v, field); break;
                 case "label": v = Settings.choice(v, field, "none category"); break;
                 default:
                     if (!MotionPresets.OPTIONS.containsKey(key)) throw new AssertionError(key);

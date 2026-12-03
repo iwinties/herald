@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.1
+
+- **Act on a reminder from the TV.** Select a status chip in the HUD to see its action, then press OK. A reminder can appear briefly over a program and stay available in the HUD afterward. [Remote controls and screenshots](docs/EXAMPLES.md#select-a-reminder-in-the-hud)
+- **Connect chips to Home Assistant.** Use a chip to acknowledge a dishwasher cycle across paired TVs or open a camera on the TV where you pressed OK. Automations can match the reminder occurrence so an old press cannot clear a newer reminder. [Example automations](examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)
+- **Style the focus and tooltip.** Set the outline, text, background, padding, corners and shadow in a look, then override individual chips. Moving chips keep their shadows as the row rearranges. [Chip styles](docs/STYLES.md)
+- **Diagnose slow camera feeds.** Optional per-tile logging helps trace connection setup, incoming video, decoding and presentation. The camera guide explains how to read a wall’s first playing event and choose a lighter wall layout. [Camera diagnostics](docs/HOME_ASSISTANT.md#webrtc-cameras)
+
+**Upgrade.** Install the same APK edition over your existing installation. Update Herald in HACS and restart Home Assistant to use the new chip actions.
+
 ## 0.6.0
 
 **Cameras**

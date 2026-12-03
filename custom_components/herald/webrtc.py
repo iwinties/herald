@@ -17,6 +17,8 @@ Assistant restarts can open a new attempt for it; the startup reconcile with the
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import secrets
 import time
@@ -32,6 +34,31 @@ from homeassistant.util.ulid import ulid_now
 from .client import ApiError
 
 _LOGGER = logging.getLogger(__name__)
+_PERF = logging.getLogger(__package__ + ".camera_performance")
+
+
+def perf_start():
+    """Enabling general integration debug must not start per-camera diagnostics."""
+    if _PERF.level == logging.DEBUG and _PERF.isEnabledFor(logging.DEBUG):
+        return time.monotonic()
+    return None
+
+
+def _span(stage, started, *, source=None, join=None, attempt=None):
+    if started is None:
+        return
+    row = {"schema": "cam_perf_v1", "stage": stage, "ms": round(1000 * (time.monotonic() - started))}
+    if source is not None:
+        row["source"] = source
+    if join is not None:
+        row.update(join=join, broker_attempt=attempt)
+    _PERF.debug("%s", json.dumps(row, separators=(",", ":")))
+
+
+def prepare_span(stage, started, source):
+    if stage in ("prepare", "resolve", "prepare_failed", "resolve_failed"):
+        _span(stage, started, source=source)
+
 # The TV holds at most 256 tokens across clients; idle bindings beyond that are leftovers.
 MAX_TOKENS = 256
 SENDING_LIMIT = 120
@@ -199,11 +226,23 @@ def start_offer(box, event):
 
 
 async def handle_offer(box, token, entry, attempt, run):
+    started = perf_start()
+    join = (hashlib.sha256(("herald.perf.v1/" + token).encode()).hexdigest()[:16]
+            if started is not None else None)
+    seen = set() if started is not None else None
+
+    def span(stage):
+        if seen is not None and stage not in seen and _current(box, token, entry, run):
+            seen.add(stage)
+            _span(stage, started, join=join, attempt=attempt)
+
     try:
+        span("offer_fetch")
         reply = await box.request("GET", f"webrtc/{token}")
         # The player may have closed, or the entry unloaded, while the offer was in flight.
         if reply.get("attempt") != attempt or not _current(box, token, entry, run):
             return
+        span("offer_fetched")
         entity = get_camera_from_entity_id(box.hass, entry["entity_id"])
         queue = asyncio.Queue()
         session_id = ulid_now()
@@ -218,7 +257,11 @@ async def handle_offer(box, token, entry, attempt, run):
                     if not _current(box, token, entry, run):
                         break  # closed during a retry's backoff (e.g. a receiver restart)
                     try:
+                        if "answer" in body:
+                            span("answer_send")
                         await box.request("POST", f"webrtc/{token}", {**body, "attempt": attempt})
+                        if "answer" in body:
+                            span("answer_ack")
                         break
                     except ApiError as err:
                         # 404: the player is gone; 409: a newer attempt. Neither improves with a retry.
@@ -238,6 +281,7 @@ async def handle_offer(box, token, entry, attempt, run):
             data = message.as_dict()
             kind = data.get("type")
             if kind == "answer":
+                span("provider_answer")
                 queue.put_nowait({"answer": data["answer"]})
             elif kind == "candidate":
                 found = data.get("candidate") or {}
@@ -252,7 +296,9 @@ async def handle_offer(box, token, entry, attempt, run):
                 queue.put_nowait({"error": str(data.get("code") or "error")})
 
         try:
+            span("provider_call")
             await entity.async_handle_async_webrtc_offer(reply["sdp"], session_id, send_message)
+            span("provider_return")
         finally:
             if entry["session"] != session_id:
                 # Closed while the camera was still opening, whether the open finished or failed:

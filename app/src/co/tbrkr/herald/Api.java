@@ -134,6 +134,7 @@ final class Api {
                         "mqtt", "off", "ntfy", "off", "compat", "off");
                 status.putAll(backend.statusFields());
                 status.putAll(cards.status());
+                status.put("chip_actions_v1", true);
                 status.put("chips", chips.rows().size());
                 status.put("images", images.count());
                 status.put("event_seq", events.latest());

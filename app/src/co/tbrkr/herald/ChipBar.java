@@ -208,6 +208,7 @@ final class ChipBar extends LinearLayout {
                 for (Map.Entry<String, View> entry : keyed.entrySet()) {
                     View child = entry.getValue();
                     child.animate().cancel();
+                    child.setVisibility(VISIBLE);
                     child.setTranslationX(0);
                     child.setTranslationY(0);
                     child.setScaleX(1);
@@ -216,7 +217,6 @@ final class ChipBar extends LinearLayout {
                     int[] at = new int[2];
                     child.getLocationOnScreen(at);
                     now.put(entry.getKey(), at);
-                    int[] old = was.get(entry.getKey());
                 }
                 for (Map.Entry<String, View> entry : keyed.entrySet()) {
                     View child = entry.getValue();
@@ -225,19 +225,29 @@ final class ChipBar extends LinearLayout {
                         if (old[0] == at[0] && old[1] == at[1]) continue;
                         child.setTranslationX(old[0] - at[0]);
                         child.setTranslationY(old[1] - at[1]);
-                        child.animate().translationX(0).translationY(0).setDuration(MOVE_MS).withLayer()
+                        child.animate().translationX(0).translationY(0).setDuration(MOVE_MS)
                                 .setStartDelay(leaving.isEmpty() ? 0 : MAKE_ROOM_MS)
                                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
                     } else if (child instanceof Slot) {
                         float[] m = CardMotion.chip(((Slot) child).in, true, bottom);
-                        if (m == null) continue;
+                        boolean occupied = false;
+                        for (Map.Entry<String,int[]> earlier : was.entrySet()) {
+                            View sibling = previous.get(earlier.getKey());
+                            if (sibling == null || entry.getKey().equals(earlier.getKey())) continue;
+                            int x = earlier.getValue()[0];
+                            if (x < at[0] + child.getWidth() && x + sibling.getWidth() > at[0]) occupied = true;
+                        }
+                        if (m == null && !occupied) continue;
+                        if (m == null) m = new float[]{0,0,1,0};
+                        if (occupied) child.setVisibility(INVISIBLE);
                         child.setTranslationX(m[0] * child.getWidth());
                         child.setTranslationY(m[1] * child.getHeight());
                         child.setScaleX(m[2]);
                         child.setScaleY(m[2]);
                         if (m[3] > 0) child.setAlpha(0);
                         child.animate().translationX(0).translationY(0).scaleX(1).scaleY(1).alpha(1)
-                                .setStartDelay(0).setDuration(ENTER_MS).withLayer()
+                                .setStartDelay(occupied ? MOVE_MS + (leaving.isEmpty() ? 0 : MAKE_ROOM_MS) : 0)
+                                .withStartAction(() -> child.setVisibility(VISIBLE)).setDuration(ENTER_MS)
                                 .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
                     }
                 }
@@ -253,7 +263,7 @@ final class ChipBar extends LinearLayout {
                     ghost.setTranslationX(x);
                     ghost.setTranslationY(y);
                     ghost.animate().translationX(x + m[0] * ghost.getWidth()).translationY(y + m[1] * ghost.getHeight())
-                            .scaleX(m[2]).scaleY(m[2]).alpha(0).setDuration(LEAVE_MS).withLayer()
+                            .scaleX(m[2]).scaleY(m[2]).alpha(0).setDuration(LEAVE_MS)
                             .setInterpolator(new android.view.animation.DecelerateInterpolator())
                             .withEndAction(() -> getOverlay().remove(ghost)).start();
                 }
@@ -269,6 +279,15 @@ final class ChipBar extends LinearLayout {
         View old = previous.get(String.valueOf(row.get("id")));
         if (old instanceof Slot && ((Slot) old).shows(row, visual, started, height)) return (Slot) old;
         return new Slot(getContext(), row, visual, images, started, height);
+    }
+
+    View face(String id) { return keyed.get(id); }
+
+    void highlight(String selected) {
+        for (View v : keyed.values()) if (v instanceof Slot) {
+            Slot slot = (Slot)v;
+            slot.focus(slot.id.equals(selected));
+        }
     }
 
     void avoidCards(List<android.graphics.Rect> bounds) {
@@ -290,6 +309,7 @@ final class ChipBar extends LinearLayout {
         /** Unconstrained content size; fit() narrows the content, so later rebuilds start from these. */
         final int naturalWidth, naturalHeight;
         final LinearLayout content;
+        private TextView label;
         final DropShadow shadow;
         final int glow, glowColor;
         final int[] edges;
@@ -345,7 +365,7 @@ final class ChipBar extends LinearLayout {
             if (glyph != null) content.addView(glyph, size, size);
             String text = (String) row.get("text");
             if (!text.isEmpty()) {
-                TextView label = new TextView(context);
+                label = new TextView(context);
                 label.setSingleLine(true);
                 label.setEllipsize(TextUtils.TruncateAt.END);
                 label.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
@@ -361,6 +381,27 @@ final class ChipBar extends LinearLayout {
             naturalWidth = content.getMeasuredWidth();
             naturalHeight = content.getMeasuredHeight();
             addView(content);
+        }
+
+        private boolean focused;
+        private void focus(boolean value) {
+            if (focused == value) return;
+            focused = value;
+            Map<String,Object> resolved = new java.util.HashMap<>(visual);
+            Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
+            resolved.putAll(overrides);
+            int normalFill = Color.parseColor((String)resolved.get("background")) & 0xffffff
+                    | Math.round(2.55f * (int)resolved.get("opacity")) << 24;
+            shape.setColor(value ? Color.parseColor((String)resolved.get("chip_focus_background")) : normalFill);
+            String border = (String)resolved.get("border");
+            int stroke = "none".equals(border) ? 0 : Math.max(1,Math.round(screenHeight * ("thin".equals(border)
+                    ? .001f : "medium".equals(border) ? .002f : .0035f)));
+            shape.setStroke(value ? Math.max(stroke,Math.max(1,Math.round(.0018f*screenHeight))) : stroke,
+                    Color.parseColor((String)resolved.get(value ? "chip_focus_border_color" : "border_color")));
+            if (label != null) label.setTextColor(Color.parseColor((String)(value ? resolved.get("chip_focus_text_color")
+                    : overrides.getOrDefault("text_color",row.get("color")))));
+            setSelected(value);
+            setContentDescription(value ? row.get("text") + ", " + ((Map<?,?>)row.get("button")).get("label") + ", OK" : null);
         }
 
         boolean shows(Map<String, Object> row, Map<String, Object> style, long started, int h) {

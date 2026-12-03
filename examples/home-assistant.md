@@ -321,7 +321,7 @@ data:
     - camera.yard
 ```
 
-To cycle through the cameras one at a time instead, use `mode: rotate` with `interval: 15`. A TV decodes a limited number of streams at once (nine on an onn 4K Pro, one of them used by what is playing), so keep walls to cameras' sub-streams when you show more than four.
+To cycle through the cameras one at a time instead, use `mode: rotate` with `interval: 15`. How many feeds play smoothly depends on the TV, the video format, and what else is playing. If a wall stutters, try fewer cameras or use their lower-resolution substreams.
 
 ### Cycle a monitor between single, rotating and wall
 
@@ -385,3 +385,68 @@ data:
     - camera.side_gate
 ```
 
+
+## Acknowledge a reminder in the HUD
+
+Assume an `input_text.dishwasher_cycle` helper holds the current cycle ID, such as `load-204`, or `idle` when acknowledged. Run this action when the cycle finishes. The reminder appears for five minutes and then stays available in the HUD.
+
+```yaml
+action: herald.set_chip
+data:
+  id: dishwasher
+  text: Dishwasher done
+  visibility: on_demand
+  outside_until: "{{ (as_timestamp(now()) | int) + 300 }}"
+  occurrence: "{{ states('input_text.dishwasher_cycle') }}"
+  button:
+    id: unload
+    label: Unloaded
+  style:
+    chip_focus_border_color: "#A8C3C0"
+```
+
+On any paired TV, open the HUD, select the chip and press OK. This automation updates the helper and clears the matching household reminder on the TVs. The occurrence check protects a new cycle from a delayed press. Both actions target all paired TVs by default.
+
+```yaml
+alias: Acknowledge dishwasher
+triggers:
+  - trigger: event
+    event_type: herald_event
+    event_data:
+      type: chip.button
+      id: dishwasher
+      button: unload
+conditions:
+  - condition: template
+    value_template: "{{ trigger.event.data.get('occurrence') == states('input_text.dishwasher_cycle') }}"
+actions:
+  - action: input_text.set_value
+    target:
+      entity_id: input_text.dishwasher_cycle
+    data:
+      value: idle
+  - action: herald.clear_chip
+    data:
+      id: dishwasher
+mode: queued
+```
+
+To keep a camera shortcut available after each press, publish a chip with `id: porch`, `text: Front porch` and `button: {id: watch, label: View porch camera, keep: true}`. This automation opens the feed on the TV that received the press.
+
+```yaml
+alias: View porch camera from the HUD
+triggers:
+  - trigger: event
+    event_type: herald_event
+    event_data:
+      type: chip.button
+      id: porch
+      button: watch
+actions:
+  - action: herald.show_monitor
+    data:
+      device_id: "{{ trigger.event.data.device_id }}"
+      streams: camera.porch
+```
+
+A press is applied locally even while Home Assistant is disconnected. Home Assistant drops button presses more than 30 seconds old. Keep pending work in a helper or sensor if another controller needs to reconcile it later.

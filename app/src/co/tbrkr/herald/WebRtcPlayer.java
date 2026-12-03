@@ -40,6 +40,7 @@ final class WebRtcPlayer {
     private final Backend backend;
     private final Surface surface;
     private final boolean muted;
+    private final CameraPerf perf;
     private final long generation;
     private final Handler main = new Handler(Looper.getMainLooper());
     private WebView web;
@@ -52,7 +53,8 @@ final class WebRtcPlayer {
     private Runnable drainLimit;
     static final long DRAIN_MS = 20000;
 
-    WebRtcPlayer(Context context, CardSpec spec, MediaState state, Backend backend, Surface surface, boolean muted) {
+    WebRtcPlayer(Context context, CardSpec spec, MediaState state, Backend backend, Surface surface, boolean muted, CameraPerf perf) {
+        this.perf = perf;
         this.context = context;
         this.spec = spec;
         this.state = state;
@@ -82,6 +84,7 @@ final class WebRtcPlayer {
         if (brokered != null) {
             session = WebRtcSessions.register((String) brokered.get("token"), this::deliver);
             if (session == null) throw new IOException("no paired client sent this camera");
+            if (perf != null) perf.bind(session.token, session.attempt);
         }
         String html;
         try (InputStream in = context.getResources().openRawResource(R.raw.webrtc)) { html = read(in); }
@@ -89,7 +92,7 @@ final class WebRtcPlayer {
                 + "," + Json.stringify(video.getOrDefault("whep", ""))
                 + "," + Json.stringify(brokered == null ? new ArrayList<>() : brokered.getOrDefault("ice_servers", new ArrayList<>()))
                 + "," + Json.stringify(brokered == null ? "" : brokered.getOrDefault("data_channel", ""))
-                + "," + muted + ")";
+                + "," + muted + "," + (perf != null) + ")";
         WebView page = new WebView(context);
         web = page;
         WebSettings settings = page.getSettings();
@@ -107,7 +110,10 @@ final class WebRtcPlayer {
         });
         page.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView v, String url) {
-                if (web == page) page.evaluateJavascript(call, null);
+                if (web == page) {
+                    if (perf != null) perf.stage("page");
+                    page.evaluateJavascript(call, null);
+                }
             }
         });
         surface.attach(page);
@@ -171,12 +177,27 @@ final class WebRtcPlayer {
     }
 
     private final class Bridge {
+        @JavascriptInterface public void perfStage(String stage) {
+            if (perf == null || stage == null || stage.length() > 24) return;
+            main.post(() -> { if (!released && state.owns(generation)) perf.stage(stage); });
+        }
+        @JavascriptInterface public void perfSample(String data) {
+            if (perf == null || data == null || data.length() > 1024) return;
+            main.post(() -> {
+                if (released || !state.owns(generation)) return;
+                try { perf.sample(Json.parse(data)); }
+                catch (IllegalArgumentException invalid) { /* Discard malformed diagnostics. */ }
+            });
+        }
         @JavascriptInterface public void firstFrame() {
             main.post(() -> { if (state.owns(generation)) state.firstFrame(generation); });
         }
         @JavascriptInterface public void failed(String reason) {
             Log.w("Herald", "webrtc " + spec.id + " failed: " + reason);
-            main.post(() -> { if (state.owns(generation)) state.failed(generation); });
+            main.post(() -> { if (!released && state.owns(generation)) {
+                if (perf != null) perf.stage("failure");
+                state.failed(generation);
+            } });
         }
         @JavascriptInterface public void offer(String sdp) {
             main.post(() -> {

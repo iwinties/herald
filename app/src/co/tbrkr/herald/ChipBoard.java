@@ -74,7 +74,10 @@ final class ChipBoard {
         checkId(id);
         ChipSpec chip = ChipSpec.parse(id, doc, clock.getAsLong() / 1000, false, knownLook);
         Map<String, ChipSpec> next = live();
-        next.remove(id);
+        // Renewing a reminder lease preserves its place while still invalidating any armed press.
+        ChipSpec previous = next.get(id);
+        if (previous != null && (!previous.text.equals(chip.text)
+                || !java.util.Objects.equals(previous.occurrence, chip.occurrence))) next.remove(id);
         next.put(id, chip);
         save(next);
     }
@@ -87,6 +90,22 @@ final class ChipBoard {
         boolean found = next.remove(id) != null;
         if (next.size() != chips.size()) save(next);
         return found;
+    }
+
+    /** Capture the actual stored instance on key-down. A later upsert can reuse even an identical ID and label. */
+    synchronized ChipSpec capture(Map<String,Object> displayed) {
+        ChipSpec chip = chips.get(displayed.get("id"));
+        return chip != null && chip.button != null && chip.row().equals(displayed) ? chip : null;
+    }
+
+    synchronized boolean press(ChipSpec selected, EventLog events) {
+        if (selected == null || selected.button == null || chips.get(selected.id) != selected
+                || selected.expiresAt != 0 && selected.expiresAt <= clock.getAsLong() / 1000) return false;
+        if (!Boolean.TRUE.equals(selected.button.get("keep")) && !delete(selected.id)) return false;
+        Map<String,Object> fields = Json.fields("id", selected.id, "button", selected.button.get("id"));
+        if (selected.occurrence != null) fields.put("occurrence", selected.occurrence);
+        events.add("chip.button", fields);
+        return true;
     }
 
     synchronized List<Map<String, Object>> rows() {

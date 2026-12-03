@@ -235,7 +235,7 @@ class Box(DataUpdateCoordinator):
         # Pushes update entities without postponing the independent 30-second poll.
         self.data = data
         self.async_update_listeners()
-        button = kind == "card.button" or (
+        button = kind in ("card.button", "chip.button") or (
             kind == "card.ended" and event.get("reason") == "dismissed"
         )
         if button and time.time() * 1000 - event["time"] > 30000:

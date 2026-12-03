@@ -13,7 +13,7 @@ Let `R` be `<base_topic>/<device UUID>`, where base_topic defaults to `herald`. 
 | R/availability | 1 | Yes | Plain `online` at connect, `offline` on disconnect or last will |
 | R/state | 1 | Yes | JSON with cards_visible, cards_queued, last_card, screen_on, overlay_allowed, and sound_playing. Published on connection, then on a changed state at the 2 s sample or a refresh after 60 s since the last state publication. |
 | R/quiet | 0 | Yes | Plain decimal quiet_seconds, in seconds. Published on every connection, then only for a changed value at least 30 s after the last successful quiet publication. Intermediate values coalesce. |
-| R/event | 0 | No | One native event with seq, time, type and event-specific fields from the [HTTP event table](API.md#get-v1events). |
+| R/event | 0 | No | One native event with seq, time, type and event-specific fields from the [HTTP event table](API.md#get-v1events). A chip press includes `id`, `button` and optional `occurrence`. |
 | R/button | 0 | No | `{"event_type":"button","card":"notice","button":"ack"}` or `{"event_type":"dismissed","card":"notice"}`. |
 | R/result | 0 | No | `{"cmd":"card","ok":true,"error":null}` or e.g. `{"cmd":"chip","ok":false,"error":"bad chip"}`. A card result includes the native `announce` object when speech was attempted, including a nested refusal. Plain notify retains only `cmd`, `ok`, `error`. Result means command handling completed. Later display and playback outcomes use events. |
 
