@@ -69,6 +69,8 @@ final class Overlay implements CardBoard.Display {
 
     private Map<String,Object> selectedChip;
     private int selectedIndex, armedChipKey;
+    /** LEFT or RIGHT when the chips were entered sideways from a monitor's buttons, else 0. */
+    private int chipEntryKey;
     private ChipSpec armedChip;
     private View chipOwner;
     private ChipTooltip tooltip;
@@ -87,6 +89,7 @@ final class Overlay implements CardBoard.Display {
     private void leaveChips() {
         armedChip = null;
         armedChipKey = 0;
+        chipEntryKey = 0;
         if (chipOwner instanceof HudClose) ((HudClose)chipOwner).chipSelected(false);
         chipOwner = null;
         if (selectedChip != null) {
@@ -114,6 +117,15 @@ final class Overlay implements CardBoard.Display {
             int[] at = new int[2];
             owner.getLocationOnScreen(at);
             int cx = at[0] + owner.getWidth()/2, cy = at[1] + owner.getHeight()/2;
+            boolean sideways = owner instanceof Window && (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT);
+            if (sideways) {
+                // Leave a monitor sideways from its selected button, toward chips on that side only.
+                CardView view = ((Window)owner).view;
+                android.graphics.Rect from = view.buttonBounds(view.selected());
+                if (from == null) return false;
+                cx = from.centerX();
+                cy = from.centerY();
+            }
             int[][] centers = new int[actions.size()][];
             for (int i = 0; i < actions.size(); i++) {
                 Map<String,Object> item = actions.get(i);
@@ -124,10 +136,13 @@ final class Overlay implements CardBoard.Display {
                 target.getLocationOnScreen(at);
                 centers[i] = new int[]{at[0]+target.getWidth()/2,at[1]+target.getHeight()/2};
             }
-            selectedIndex = ChipLayout.nearest(key, owner instanceof HudClose, cx, cy, centers);
+            selectedIndex = ChipLayout.nearest(key, owner instanceof HudClose || sideways, cx, cy, centers);
+            // Nothing on that side of the monitor: wrap around to the chip at the far side.
+            if (selectedIndex < 0 && sideways) selectedIndex = ChipLayout.wrap(key, cy, centers);
             if (selectedIndex < 0) return false;
             if (owner instanceof HudClose) ((HudClose)owner).chipSelected(true);
             chipOwner = owner;
+            chipEntryKey = sideways ? key : 0;
         } else {
             if (chipOwner != owner || actions.isEmpty()) { leaveChips(); return true; }
             if (ok) {
@@ -152,7 +167,13 @@ final class Overlay implements CardBoard.Display {
             armedChip = null;
             if (key == KeyPolicy.UP) { leaveChips(); return true; }
             int index = ChipLayout.survivor(actions,selectedChip,selectedIndex);
-            selectedIndex = ChipLayout.move(groups,actions,index,key);
+            int moved = ChipLayout.move(groups,actions,index,key);
+            if (ChipLayout.returns(chipEntryKey, key, index, moved)) {
+                ((Window)chipOwner).view.selectEdge(key);
+                leaveChips();
+                return true;
+            }
+            selectedIndex = moved;
         }
         Map<String,Object> next = actions.get(selectedIndex);
         if (next == selectedChip) return true;
@@ -646,8 +667,9 @@ final class Overlay implements CardBoard.Display {
                         return true;
                     }
                     if (cards.monitorDirection(view.spec, key)) return true;
-                    if (!horizontal || !view.move(key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1))
-                        navigate(this, key, horizontal);
+                    if ((!horizontal || !view.move(key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1))
+                            && !navigate(this, key, horizontal) && horizontal && isMonitor && !browsing
+                            && chipKey(this, event, true)) armed = null;
                 }
             } else if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 if (key == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT < 33) {
@@ -693,10 +715,10 @@ final class Overlay implements CardBoard.Display {
         }
     }
 
-    private void navigate(Window origin, int key, boolean horizontal) {
-        if (origin.view.coversStatus() || "fullscreen".equals(origin.view.placement)) return;
+    private boolean navigate(Window origin, int key, boolean horizontal) {
+        if (origin.view.coversStatus() || "fullscreen".equals(origin.view.placement)) return false;
         android.graphics.Rect from = origin.view.buttonBounds(origin.view.selected());
-        if (from == null) return;
+        if (from == null) return false;
         Window best = null;
         int index = -1;
         double distance = Double.POSITIVE_INFINITY;
@@ -713,8 +735,9 @@ final class Overlay implements CardBoard.Display {
                 if (score < distance) { distance = score; best = other; index = i; }
             }
         }
-        if (best != null && cards.transferFocus(origin.view.spec, best.view.spec))
-            best.view.selectButton(index);
+        if (best == null || !cards.transferFocus(origin.view.spec, best.view.spec)) return false;
+        best.view.selectButton(index);
+        return true;
     }
 
     Overlay(HeraldService service, Settings settings, EventLog events, ChipBoard chips, ImageStore images) {
@@ -1056,7 +1079,7 @@ final class Overlay implements CardBoard.Display {
                     if (e.spec.wall != null && w.wall == null) {
                         CardSpec page = e.spec;
                         WallCell.Report report = new WallCell.Report(() -> cards.videoMedia(page, "playing", false),
-                                () -> cards.videoMedia(page, "failed", false), page.wall.size());
+                                failure -> cards.videoMedia(page, "failed", false, failure), page.wall.size());
                         w.wall = new ArrayList<>();
                         for (int i = 0; i < page.wall.size(); i++) {
                             if (e.monitor != null && w.view.wallGrid != null)

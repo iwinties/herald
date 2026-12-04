@@ -68,7 +68,7 @@ Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults 
 }
 ```
 
-`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `whep` or `webrtc` (exactly one source), `tcp`, `timeout`, `muted` and timestamped `preview`, plus an optional display `name`. WebRTC sources are never preloaded. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
+`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `whep` or `webrtc` (exactly one source), `tcp`, `timeout`, `muted`, `cert_sha256` and timestamped `preview`, plus an optional display `name`. WebRTC sources are never preloaded. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
 
 A monitor shows its feeds in one of three modes.
 
@@ -197,6 +197,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 |---|---|
 | `id`, `name` | Stable Herald receiver UUID and configured TV name. Use these locally to match a paired receiver. |
 | `chip_actions_v1` | True when the receiver supports chip buttons, focus and tooltip styling, and `outside_until`. |
+| `video_schemes` | URL schemes a card `video` or monitor source may use: `http`, `https`, `rtsp` and, from 0.6.2, `rtsps`. |
 | `api`, `tls_failures` | API version 2 and number of failed or timed-out native TLS handshakes since service start. |
 | `stream`, `event_seq` | Random 16-hex service-start ID and latest event sequence. Use together as a cursor. |
 | `screen_on`, `overlay_allowed`, `battery_exempt`, `tts_ready` | Screen interactive, permission to draw, exemption from battery optimization and speech engine readiness. |
@@ -204,7 +205,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `temp_files`, `clips`, `images`, `chips` | Temporary speech/voice files and counts of cached clips, cached pictures and unexpired chips. |
 | `sound_playing`, `quiet_seconds` | Advisory external sound and whole seconds since the latest eligible true sample (initially since startup). |
 | `cards_visible`, `cards_queued`, `last_card` | Showing count, queued plus waiting count, and latest card lifecycle summary with id, category and state. |
-| `last_camera` | Latest video card since receiver start. Includes card state and end reason, elapsed milliseconds to window display, visible still, first frame and failure when observed, and preview and playback outcomes. |
+| `last_camera` | Latest video card since receiver start. Includes card state and end reason, elapsed milliseconds to window display, visible still, first frame and failure when observed, the `failure` reason as in `card.media`, and preview and playback outcomes. |
 | `last_stop` | null, or the latest unexpected end of the service: `reason` (Android exit reason such as `low memory`, `crash`, `force stopped`, or `stopped unexpectedly` before Android 11), `at` (epoch seconds) and `restart` (`boot`, `update`, `setup`, `shell`, `open`, `watchdog`, `system`). |
 | `ntfy` | Worst subscription status: `unauthorized`, `error`, `connecting`, `connected`, or `off` when there are no active subscriptions. |
 | `settings_revision`, `mqtt`, `compat` | Current revision, broker status (`off`, `connecting`, `connected`, `error`), compatibility listener (`off`, `listening`, `port in use`). |
@@ -233,7 +234,7 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `card.skipped` | `id`, `reason` = screen_off, hidden, night or over_playback (disabled is reserved) |
 | `chip.button` | `id` (chip), `button` (action), optional `occurrence` from the publisher |
 | `card.button` | `id`, `button` (selected button ID); a monitor's also `mode` and `stream_index` |
-| `card.media` | `id`, `kind` image or video, `state` shown (image), playing (first video frame) or failed, `ms` since acceptance. Video failure after rendering includes `after_first_frame:true`. |
+| `card.media` | `id`, `kind` image or video, `state` shown (image), playing (first video frame) or failed, `ms` since acceptance. Video failure after rendering includes `after_first_frame:true`. A video failure with a known cause includes `failure`: host, connect, timeout, login, not_found, status, format, decode, no_picture, webrtc, relay, certificate (an `rtsps` certificate was refused) or tls (the TLS connection failed). |
 | `video.offer` | `id`, `token`, `attempt`: a `webrtc` source has a WebRTC offer ready at `GET /v1/webrtc/<token>`. Sent only to the client that owns the token. |
 | `video.closed` | `id`, `token`, `attempt`: the player for that attempt was released. Close the camera session. A monitor may open the token again. Owner only. |
 | `video.retired` | `tokens`: no card or monitor can play these tokens any more. Close their sessions and forget them. Owner only. |
@@ -320,7 +321,7 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 | `id`, `category` | ID defaults to random 16 hex. Category defaults to `general`; unknown valid category IDs also resolve to `general`. |
 | `title`, `message`, `from` | Strings truncated without splitting a surrogate pair at 120, 1000 and 40 UTF-16 code units. Sender displays as “From …”. |
 | `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s) or `data` (base64, 1048576 decoded bytes). Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
-| `video` | Exactly one source: `url` (RTSP, HTTP/S progressive, HLS or DASH), `whep` or `webrtc` (see [WebRTC sources](#webrtc-sources)). Optional booleans `tcp` (force RTP over TCP, default true. Set false to try UDP first), `muted` (defaults according to style.video_sound), and `timeout` (integer 3–60 seconds, default 12). No RTSPS or SmoothStreaming. |
+| `video` | Exactly one source: `url` (RTSP, RTSPS, HTTP/S progressive, HLS or DASH), `whep` or `webrtc` (see [WebRTC sources](#webrtc-sources)). Optional booleans `tcp` (force RTP over TCP, default true. Set false to try UDP first; RTSPS always carries RTP inside its TLS connection), `muted` (defaults according to style.video_sound), and `timeout` (integer 3–60 seconds, default 12). An `rtsps` URL uses port 322 when it names none. Its certificate must chain to the TV's trusted authorities and name the URL's host, unless `cert_sha256` (64 lowercase hex digits, SHA-256 of the camera's DER certificate) names the one certificate to accept. No SmoothStreaming. |
 | `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url`. Omit the top-level `image` when using a preview. The TV labels the still with its local snapshot time and hides it on the first live frame. A missing or expired still leaves video running. Stills expire after 120 seconds. |
 | `buttons` | Up to three objects with unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `icon` (`mdi:<name>` or `emoji:<1–8 code points>`) draws before the label; with an icon the label may be omitted, which makes a compact icon-only button. `keep: true` on an event button reports `card.button` without ending the card. Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
 | `priority` | low, normal (default), high, critical |

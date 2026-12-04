@@ -126,6 +126,7 @@ public final class PureTest {
     static void runTests() throws Exception {
         cameraPerfTests();
         tlsTests();
+        cameraTls();
         setupTests();
         httpNoBody();
         pass("http reads a request with no body");
@@ -281,8 +282,9 @@ public final class PureTest {
         imageRoutes();
         pass("images answer PUT and GET with the documented shapes and errors");
         videoFields();
-        pass("video accepts rtsp, http and https, refuses rtsps and other schemes, and bounds timeout 3-60");
+        pass("video accepts rtsp, rtsps, http and https, refuses other schemes, and bounds timeout 3-60");
         webrtcFields();
+        rtspsFields();
         pass("video accepts exactly one of url, whep or webrtc with bounded fields");
         webrtcSessions();
         pass("webrtc tokens are keyed per client, signaling follows the current attempt, and tokens retire once nothing holds or plays them");
@@ -311,6 +313,8 @@ public final class PureTest {
         pass("video without a first frame by timeout releases the player, reports failed and keeps the card");
         videoEnded();
         pass("video error after the first frame shows Live view ended and keeps the card");
+        playbackFailures();
+        pass("a failed feed names its reason: host, connection, timeout, login, missing stream, format, decoder, WebRTC");
         stallWatch();
         pass("video: no new frame for 4 s reports a stall, new frames clear it, 30 s ends it");
         videoLate();
@@ -2473,6 +2477,15 @@ public final class PureTest {
         return Json.parse(r.body);
     }
 
+    static void illegal(Runnable action, String what) {
+        try {
+            action.run();
+        } catch (IllegalArgumentException expected) {
+            return;
+        }
+        throw new AssertionError(what + ": no IllegalArgumentException");
+    }
+
     static void failure(Runnable action, int status, String message) {
         try {
             action.run();
@@ -2790,9 +2803,10 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued last_card "
-                + "chips chip_actions_v1 clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 video_schemes clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(true, status.get("chip_actions_v1"), "actionable chip capability");
+        eq(List.of("http", "https", "rtsp", "rtsps"), status.get("video_schemes"), "playable video schemes");
         eq(1.0, status.get("event_seq"), "current cursor");
         eq(f.events.stream, status.get("stream"), "same stream as events");
     }
@@ -3110,7 +3124,7 @@ public final class PureTest {
         for (String field : List.of("title","message","from"))
             error(f.route("POST","cards", Json.fields(field, 5)),400,"bad json");
         error(f.route("POST","cards",Json.fields("title","  ","message"," ","buttons",false)),400,"empty card");
-        error(f.route("POST","cards",Json.fields("video",Json.fields("url","rtsps://fixture.invalid/v"))),400,"bad video");
+        error(f.route("POST","cards",Json.fields("video",Json.fields("url","rtmp://fixture.invalid/v"))),400,"bad video");
         Map<String,Object> b = Json.fields("id","action","label","x");
         for (Object invalid : List.of(List.of(b,b), List.of(Json.fields("id","action","label","")),
                 List.of(Json.fields("id","action","label","a".repeat(23) + "😀")), List.of(Json.fields("id","action","label",1))))
@@ -3400,10 +3414,25 @@ public final class PureTest {
         eq(rows.subList(0,5),group.visible,"restore the idle page");
         eq(0,ChipLayout.tooltipX(10,90,500),"clamp a tip near the left edge");
         eq(410,ChipLayout.tooltipX(480,90,500),"clamp a tip near the right edge");
+        eq(4,ChipLayout.inkX(30,1,21),"OK keycap centers the glyph ink, not the advance width");
+        int inkX = ChipLayout.inkX(31,2,20);
+        eq(true,Math.abs((inkX+2) - (31-(inkX+20))) <= 1,"an odd remainder leaves at most 1 px between the keycap gaps");
+        eq(6,ChipLayout.inkX(30,-1,19),"a glyph overhanging its origin still centers");
         int[][] centers = {null, {7,2}, {20,2}, {3,11}};
         eq(1,ChipLayout.nearest(KeyPolicy.UP,true,7,9,centers),"closest in requested direction");
         eq(-1,ChipLayout.nearest(KeyPolicy.DOWN,true,0,20,centers),"no chip beyond Close HUD");
         eq(1,ChipLayout.nearest(KeyPolicy.DOWN,false,7,6,centers),"monitor can enter chips above it");
+        eq(3,ChipLayout.nearest(KeyPolicy.LEFT,true,15,12,centers),"Left from a monitor button picks the nearest chip on its left");
+        eq(-1,ChipLayout.nearest(KeyPolicy.RIGHT,true,25,2,centers),"Right from a monitor button finds no chip beyond it");
+        eq(3,ChipLayout.wrap(KeyPolicy.RIGHT,2,centers),"Right with nothing beyond wraps to the leftmost chip");
+        eq(2,ChipLayout.wrap(KeyPolicy.LEFT,2,centers),"Left with nothing beyond wraps to the rightmost chip");
+        eq(1,ChipLayout.wrap(KeyPolicy.RIGHT,2,new int[][]{{3,20},{3,2}}),"a wrap between equally far chips keeps the row");
+        eq(-1,ChipLayout.wrap(KeyPolicy.RIGHT,2,new int[][]{null}),"no chip to wrap to");
+        eq(true,ChipLayout.returns(KeyPolicy.LEFT,KeyPolicy.RIGHT,2,2),"Right at the last chip returns to the monitor");
+        eq(true,ChipLayout.returns(KeyPolicy.RIGHT,KeyPolicy.LEFT,0,0),"Left at the first chip wraps back to the monitor");
+        eq(false,ChipLayout.returns(KeyPolicy.LEFT,KeyPolicy.RIGHT,1,2),"Right moves on while chips remain");
+        eq(false,ChipLayout.returns(KeyPolicy.LEFT,KeyPolicy.DOWN,1,1),"Down keeps its group behavior");
+        eq(false,ChipLayout.returns(0,KeyPolicy.RIGHT,2,2),"chips entered downward stay at the edge");
         rows.get(6).put("position","top_left");
         groups = ChipLayout.groups(rows,"bottom_right");
         List<Map<String,Object>> ordered = ChipLayout.actions(groups);
@@ -3567,13 +3596,13 @@ public final class PureTest {
 
     static void videoFields() {
         Fake f = new Fake();
-        for (String scheme : List.of("rtsp","http","https")) {
+        for (String scheme : List.of("rtsp","rtsps","http","https")) {
             for (int seconds : List.of(3,60)) {
                 Map<String,Object> video = Json.fields("url",scheme + "://fixture.invalid/live","timeout",seconds,"tcp",true);
                 eq(video, videoSpec(f, video).video, "accepted video");
             }
         }
-        for (String scheme : List.of("rtsps","ftp","file"))
+        for (String scheme : List.of("rtmp","ftp","file"))
             failure(() -> videoSpec(f, Json.fields("url", scheme + "://fixture.invalid/live")),400,"bad video");
         for (Object seconds : List.of(2,61,3.5,"12"))
             failure(() -> videoSpec(f, Json.fields("url","http://fixture.invalid","timeout",seconds)),400,"bad video");
@@ -3594,6 +3623,27 @@ public final class PureTest {
         StallWatch quiet = new StallWatch(4000, 30000);
         eq(-1, quiet.sample(0, 1), "baseline");
         eq(StallWatch.ENDED, quiet.sample(30000, 1), "end without a prior stall sample");
+    }
+
+    static void rtspsFields() {
+        Fake f = new Fake();
+        String pin = "ab".repeat(32);
+        CardSpec spec = videoSpec(f, Json.fields("url", "rtsps://192.0.2.10:7441/abc", "cert_sha256", pin));
+        eq("rtsps://192.0.2.10:7441/abc", spec.video.get("url"), "rtsps URL kept");
+        eq(pin, spec.video.get("cert_sha256"), "certificate pin kept");
+        check(!videoSpec(f, Json.fields("url", "rtsps://camera.example/abc")).video.containsKey("cert_sha256"), "no pin");
+        failure(() -> videoSpec(f, Json.fields("url", "rtsp://192.0.2.10/abc", "cert_sha256", pin)), 400, "bad video");
+        failure(() -> videoSpec(f, Json.fields("url", "rtsps://192.0.2.10/abc", "cert_sha256", "AB".repeat(32))), 400, "bad video");
+        failure(() -> videoSpec(f, Json.fields("url", "rtsps://192.0.2.10/abc", "cert_sha256", 5)), 400, "bad video");
+        failure(() -> videoSpec(f, Json.fields("url", "rtsps:///abc")), 400, "bad video");
+        MonitorSpec monitor = new MonitorSpec(Json.fields("streams", List.of(
+                Json.fields("url", "rtsps://192.0.2.10:7441/abc", "cert_sha256", pin))), f.settings);
+        eq(pin, monitor.streams.get(0).video.get("cert_sha256"), "monitor stream pin");
+        eq("rtsp://192.0.2.10:7441/abc?x=1", CameraTls.sessionUrl("rtsps://192.0.2.10:7441/abc?x=1"), "explicit port");
+        eq("rtsp://camera.example:322/live", CameraTls.sessionUrl("rtsps://camera.example/live"), "default rtsps port");
+        eq("rtsp://u:p%40ss@[fe80::1]:322/a", CameraTls.sessionUrl("RTSPS://u:p%40ss@[fe80::1]/a"), "user info and IPv6");
+        illegal(() -> CameraTls.sessionUrl("rtsp://camera.example/live"), "rtsp is not rewritten");
+        pass("rtsps: cards and monitors accept rtsps with an optional certificate pin; Media3 gets rtsp://host:port");
     }
 
     static void webrtcFields() {
@@ -4218,7 +4268,7 @@ public final class PureTest {
         }
         public void show(boolean live, String text) { playing = live; caption = text; }
         public void releasePlayer() { releases++; }
-        public void receipt(String value, boolean after) { f.cards.videoMedia(spec,value,after); }
+        public void receipt(String value, boolean after, String failure) { f.cards.videoMedia(spec,value,after,failure); }
     }
 
     static void cameraAttemptReplacements() {
@@ -4249,13 +4299,124 @@ public final class PureTest {
         p.state.firstFrame(p.token);
         eq("failed_before_frame", ((Map<?,?>)f.cards.status().get("last_camera")).get("playback"), "timeout phase");
         eq(1,p.releases,"released");
-        check(!p.playing && "Live view unavailable".equals(p.caption),"still with unavailable caption");
+        eq("Live view unavailable\nNo picture from the camera",p.caption,"still with unavailable caption and reason");
         eq(deadline,f.cards.showing().get(0).deadline,"card and duration kept");
         eq(1,f.since(start).size(),"one failure");
         Map<?,?> event = (Map<?,?>) f.since(start).get(0);
         eq("failed",event.get("state"),"failure");
+        eq("no_picture",event.get("failure"),"timeout reason in the event");
+        eq("no_picture",((Map<?,?>)f.cards.status().get("last_camera")).get("failure"),"timeout reason in the camera status");
         check(!event.containsKey("after_first_frame"),"no after-frame flag");
         eq(List.of(p.token+":true",p.token+":false"),f.videoAudio,"audio balanced");
+    }
+
+    static void playbackFailures() {
+        String frigate = "rtsp://user:secret@ccab4aaf-frigate:8554/front";
+        PlaybackFailure f = PlaybackFailure.of(2000, new IOException("x", new java.net.UnknownHostException("Unable to resolve host")), frigate);
+        eq("host", f.reason, "unknown host");
+        eq("Live view unavailable\nCan't find ccab4aaf-frigate", f.caption(false), "host caption drops the port and user info");
+        f = PlaybackFailure.of(2001, new IOException("open", new java.net.ConnectException("refused")), "rtsp://192.0.2.10:8554/x");
+        eq("connect", f.reason, "refused port");
+        eq("Live view ended\nCan't connect to 192.0.2.10:8554", f.caption(true), "connect caption after a frame");
+        eq("connect", PlaybackFailure.of(2001, null, null).reason, "connection code alone");
+        eq("Can't connect to the camera", PlaybackFailure.of(2001, null, null).detail, "no URL");
+        eq("timeout", PlaybackFailure.of(2000, new java.net.SocketTimeoutException(), "http://cam.example:81/a.m3u8").reason, "socket timeout");
+        eq("No answer from cam.example:81", PlaybackFailure.of(2002, null, "http://cam.example:81/a.m3u8").detail, "timeout code");
+        // Media3 RTSP: onSessionTimelineRequestFailed wraps RtspPlaybackException("DESCRIBE 404") in an IOException.
+        f = PlaybackFailure.of(2000, new IOException("DESCRIBE 404", new IOException("DESCRIBE 404")), "rtsp://h/x");
+        eq("not_found", f.reason, "RTSP 404"); eq("Stream not found", f.detail, "RTSP 404 text");
+        eq("login", PlaybackFailure.of(2000, new IOException("DESCRIBE 401"), "rtsp://h/x").reason, "RTSP 401");
+        eq("login", PlaybackFailure.of(2004, new IOException("Response code: 403"), "http://h/x.m3u8").reason, "HTTP 403");
+        f = PlaybackFailure.of(2004, new IOException("Response code: 500"), "http://h/x.m3u8");
+        eq("status", f.reason, "HTTP 500"); eq("The camera replied 500", f.detail, "status text");
+        eq("format", PlaybackFailure.of(2000, new IOException("No playable track."), "rtsp://h/x").reason, "no playable RTSP track");
+        eq("format", PlaybackFailure.of(3003, null, "http://h/x").reason, "unsupported container");
+        eq("format", PlaybackFailure.of(4005, null, "http://h/x").reason, "unsupported video format");
+        eq("decode", PlaybackFailure.of(4003, null, "http://h/x").reason, "decoder failure");
+        f = PlaybackFailure.of(2000, new IOException("something else"), "rtsp://h/x");
+        check(f.reason == null, "an unknown cause has no reason");
+        eq("Live view unavailable", f.caption(false), "unknown cause keeps the plain caption");
+        eq("Can't find [fe80::1]", PlaybackFailure.of(2000, new java.net.UnknownHostException(), "rtsp://[fe80::1]:8554/x").detail, "IPv6 host");
+        String longHost = "rtsp://" + "a".repeat(70) + ".example/x";
+        String where = PlaybackFailure.where(longHost);
+        check(where.length() == 64 && where.endsWith("…"), "a long host is shortened: " + where);
+        check(PlaybackFailure.where("not a url") == null && PlaybackFailure.where(null) == null, "no host, no place");
+        eq("webrtc", PlaybackFailure.web("connection failed", null).reason, "ICE failure");
+        eq("not_found", PlaybackFailure.web("whep 404", "https://h/whep").reason, "WHEP 404");
+        eq("login", PlaybackFailure.web("whep 401", "https://h/whep").reason, "WHEP 401");
+        f = PlaybackFailure.web("remote go2rtc_webrtc_offer_failed", null);
+        eq("relay", f.reason, "HA relay error"); eq("Home Assistant could not open the camera", f.detail, "relay text");
+        eq("webrtc", PlaybackFailure.web("TypeError: Failed to fetch", "https://h/whep").reason, "script error");
+        eq("Stream not found", PlaybackFailure.detailOf("Live view unavailable\nStream not found"), "detail line");
+        eq("", PlaybackFailure.detailOf("Live view unavailable"), "no detail line");
+        eq("", PlaybackFailure.detailOf(null), "no caption");
+    }
+
+    /** CameraTls against a fixture camera (SAN 127.0.0.1): pinned, wrong pin, system trust, and a trusted certificate's host. */
+    static void cameraTls() throws Exception {
+        char[] password = "herald-test".toCharArray();
+        KeyStore store = KeyStore.getInstance("PKCS12");
+        try (InputStream in = Files.newInputStream(new File(System.getProperty("herald.camera.fixture")).toPath())) {
+            store.load(in, password);
+        }
+        javax.net.ssl.KeyManagerFactory keys = javax.net.ssl.KeyManagerFactory.getInstance(
+                javax.net.ssl.KeyManagerFactory.getDefaultAlgorithm());
+        keys.init(store, password);
+        SSLContext context = SSLContext.getInstance("TLS");
+        context.init(keys.getKeyManagers(), null, null);
+        String pin = CameraTls.sha256(store.getCertificate("test").getEncoded());
+        InetAddress addr = InetAddress.getByName("127.0.0.1");
+        try (SSLServerSocket server = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(0, 4, addr)) {
+            Thread camera = new Thread(() -> {
+                while (!server.isClosed()) {
+                    try (Socket peer = server.accept()) {
+                        peer.setSoTimeout(5000);
+                        int b = peer.getInputStream().read();
+                        if (b >= 0) peer.getOutputStream().write(b + 1);
+                    } catch (IOException closedOrRefused) { /* a refused handshake ends that peer */ }
+                }
+            });
+            camera.setDaemon(true);
+            camera.start();
+            String url = "rtsps://127.0.0.1:" + server.getLocalPort() + "/front";
+            try (Socket s = new CameraTls(pin).createSocket("127.0.0.1", server.getLocalPort())) {
+                check(((SSLSocket) s).getSession().isValid(), "pinned handshake done before the player writes");
+                s.getOutputStream().write(41);
+                eq(42, s.getInputStream().read(), "data through the pinned socket");
+            }
+            for (String wrong : new String[] {"0".repeat(64), null}) {
+                try {
+                    new CameraTls(wrong).createSocket("127.0.0.1", server.getLocalPort()).close();
+                    throw new AssertionError("a camera certificate was accepted without its pin");
+                } catch (javax.net.ssl.SSLException refused) {
+                    PlaybackFailure why = PlaybackFailure.of(2000, new IOException("open", refused), url);
+                    eq("certificate", why.reason, wrong == null ? "self-signed under system trust" : "wrong pin");
+                    eq("Live view unavailable\nCamera certificate not trusted", why.caption(false), "certificate caption");
+                }
+            }
+            illegal(() -> new CameraTls("AB".repeat(32)), "upper-case pin");
+            // Without a pin a trusted certificate must also name the host the TV dialled.
+            KeyStore anchors = KeyStore.getInstance("PKCS12");
+            anchors.load(null, null);
+            anchors.setCertificateEntry("camera", store.getCertificate("test"));
+            TrustManagerFactory managers = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            managers.init(anchors);
+            SSLContext trusting = SSLContext.getInstance("TLS");
+            trusting.init(null, managers.getTrustManagers(), null);
+            try (Socket s = new CameraTls(null, trusting.getSocketFactory()).createSocket("127.0.0.1", server.getLocalPort())) {
+                s.getOutputStream().write(1);
+                eq(2, s.getInputStream().read(), "trusted certificate naming 127.0.0.1");
+            }
+            try {
+                new CameraTls(null, trusting.getSocketFactory()).createSocket("localhost", server.getLocalPort()).close();
+                throw new AssertionError("a trusted certificate for another host was accepted");
+            } catch (javax.net.ssl.SSLException refused) {
+                eq("certificate", PlaybackFailure.of(2000, refused, "rtsps://localhost/front").reason, "host mismatch");
+            }
+        }
+        eq("tls", PlaybackFailure.of(2000, new IOException("x", new javax.net.ssl.SSLException("Unsupported or unrecognized SSL message")), "rtsps://h/x").reason, "plain RTSP on a TLS URL");
+        eq("Secure connection failed", PlaybackFailure.TLS.detail, "tls caption");
+        pass("rtsps: CameraTls accepts the pinned certificate, refuses another, and without a pin checks trust and the host name");
     }
 
     static void videoEnded() throws IOException {
@@ -4276,6 +4437,7 @@ public final class PureTest {
         eq("video",first.get("kind"),"kind"); eq("playing",first.get("state"),"first frame");
         eq(47L,first.get("ms"),"time since acceptance");
         eq("failed",last.get("state"),"failed"); eq(true,last.get("after_first_frame"),"after frame");
+        check(!last.containsKey("failure"),"an unknown cause adds no failure key");
         state(f,"cam","showing",null);
         f.now += 1000000;
         f.post("unrelated");

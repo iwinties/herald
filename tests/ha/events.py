@@ -129,6 +129,17 @@ async def exercise(hass, a, b, root):
     a.wake = asyncio.Event()
     await until(lambda: ("GET", "events") not in a.next and box.health.events_at > before)
     print("PASS expired legacy camera retains all three timings and idle polls count as fresh")
+    a.emit("card.shown", id="private-failing", ms=5)
+    a.emit("card.media", id="private-failing", kind="video", state="failed", ms=900, failure="host")
+    await until(lambda: (box.camera_events.last or {}).get("failure") == "host")
+    camera = (await report())["status"]["last_camera"]
+    assert (camera["playback"], camera["failure"], camera["failure_ms"]) == ("failed_before_frame", "host", 900), camera
+    a.emit("card.shown", id="private-odd", ms=6)
+    a.emit("card.media", id="private-odd", kind="video", state="failed", ms=901, failure="private detail")
+    await until(lambda: (box.camera_events.last or {}).get("failure_ms") == 901)
+    assert (await report())["status"]["last_camera"]["failure"] == "other"
+    assert "private-" not in str(await report()) and "private detail" not in str(await report())
+    print("PASS a camera failure reason reaches diagnostics, and an unknown one reads other")
 
     for flag in ("gap", "reset"):
         before = len(a.seen("GET", "status"))

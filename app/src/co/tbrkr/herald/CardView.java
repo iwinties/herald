@@ -908,9 +908,12 @@ final class CardView extends FrameLayout {
     }
 
     /** A started feed with no new frame: hide Live, cover the frozen frame with the last healthy one, say so. */
-    void stalled(boolean on) {
+    void stalled(boolean on) { stalled(on, ""); }
+
+    /** detail: why the last attempt failed (PlaybackFailure), kept under Reconnecting… until a frame plays. */
+    void stalled(boolean on, String detail) {
         if (live != null) live.setVisibility(liveBadge && !on ? VISIBLE : INVISIBLE);
-        caption.setText(on ? "Reconnecting…" : "");
+        caption.setText(on ? detail.isEmpty() ? "Reconnecting…" : "Reconnecting…\n" + detail : "");
         caption.setVisibility(on ? VISIBLE : GONE);
         if (on) coverFeed();
         else if (feedPlaying) {
@@ -1037,6 +1040,14 @@ final class CardView extends FrameLayout {
     }
 
     int selected() { return selected; }
+
+    /** Select the outer button reached by pressing key toward this card from beside it. */
+    void selectEdge(int key) {
+        int count = buttons.getChildCount();
+        if (count == 0) return;
+        boolean leftmost = key == KeyPolicy.RIGHT;
+        selectButton(leftmost != (getLayoutDirection() == LAYOUT_DIRECTION_RTL) ? 0 : count - 1);
+    }
 
     /** The selected button's id, so a same-ID replacement can select the same button again. */
     String selectedButtonId() {

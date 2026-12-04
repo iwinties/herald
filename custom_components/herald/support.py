@@ -71,6 +71,7 @@ class CameraEvents:
             if event.get("state") == "playing":
                 row.setdefault("first_frame_ms", ms)
                 row["playback"] = "playing"
+                row.pop("failure", None)
             elif event.get("state") == "failed":
                 row.update(
                     failure_ms=ms,
@@ -78,6 +79,8 @@ class CameraEvents:
                     if event.get("after_first_frame") is True
                     else "failed_before_frame",
                 )
+                if isinstance(event.get("failure"), str):
+                    row["failure"] = event["failure"]
             if start >= self.latest_seq:
                 self.latest_seq, self.last = start, row
 

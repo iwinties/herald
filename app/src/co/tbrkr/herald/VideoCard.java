@@ -31,6 +31,8 @@ final class VideoCard implements MediaState.Output {
     private Runnable timeout;
     /** A showing monitor's failed feed tries again (PLAN-20261201-monitor-buttons T09); pop-ups end. */
     private int failures;
+    /** The last failed attempt's reason line (PlaybackFailure), shown under Reconnecting… while it retries. */
+    private String failureDetail = "";
     private Runnable retry;
     private boolean closed;
     private ExoPlayer player;
@@ -87,10 +89,17 @@ final class VideoCard implements MediaState.Output {
 
     static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted, boolean software) {
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF);
-        Uri uri = Uri.parse((String) spec.video.get("url")).normalizeScheme();
-        MediaSource.Factory factory = "rtsp".equals(uri.getScheme())
-                ? new RtspMediaSource.Factory().setForceUseRtpTcp((boolean) spec.video.get("tcp"))
-                : new DefaultMediaSourceFactory(context);
+        String url = (String) spec.video.get("url");
+        Uri uri = Uri.parse(url).normalizeScheme();
+        MediaSource.Factory factory;
+        if (CameraTls.secure(url)) {
+            // rtsps: Media3 opens rtsp://host:port over a TLS socket, with RTP inside it (PLAN-20261204-rtsps-direct).
+            uri = Uri.parse(CameraTls.sessionUrl(url));
+            factory = new RtspMediaSource.Factory().setForceUseRtpTcp(true)
+                    .setSocketFactory(new CameraTls((String) spec.video.get("cert_sha256")));
+        } else if ("rtsp".equals(uri.getScheme())) {
+            factory = new RtspMediaSource.Factory().setForceUseRtpTcp((boolean) spec.video.get("tcp"));
+        } else factory = new DefaultMediaSourceFactory(context);
         MediaSource source = factory.createMediaSource(MediaItem.fromUri(uri));
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(context).setEnableDecoderFallback(true);
         if (software) renderers.setMediaCodecSelector(SOFTWARE);
@@ -137,10 +146,10 @@ final class VideoCard implements MediaState.Output {
                         watchFrames(generation); // also after a software retry, which shows no new first frame
                     }
                 }
-                @Override public void onPlayerError(PlaybackException ignored) {
+                @Override public void onPlayerError(PlaybackException error) {
                     if (listener != this || !state.owns(generation)) return;
                     if (perf != null) perf.stage("failure");
-                    int code = ignored.errorCode;
+                    int code = error.errorCode;
                     if (!retried && code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                             && shedStandbys.getAsBoolean()) {
                         retried = true;
@@ -151,7 +160,7 @@ final class VideoCard implements MediaState.Output {
                             || code == PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES
                             || code == PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED)) {
                         softwareRetry(generation, "error " + code);
-                    } else state.failed(generation);
+                    } else state.failed(generation, PlaybackFailure.of(code, error, (String) spec.video.get("url")));
                 }
                 @Override public void onPlaybackStateChanged(int playbackState) {
                     if (listener != this || !state.owns(generation)) return;
@@ -178,7 +187,7 @@ final class VideoCard implements MediaState.Output {
             main.postDelayed(timeout, (int) spec.video.get("timeout") * 1000L);
             // The software attempt reuses this card's MediaState, whose timeout ends after the first
             // rendered frame, so it gets its own first-frame deadline (Astra review 2026-12-01).
-            stall = software ? () -> { if (!framed) state.failed(generation); }
+            stall = software ? () -> { if (!framed) state.failed(generation, PlaybackFailure.NO_PICTURE); }
                     : () -> { if (!framed) softwareRetry(generation, "no frame"); };
             main.postDelayed(stall, software ? (int) spec.video.get("timeout") * 1000L : STALL_BEFORE_READY_MS);
             if (prepared == null) player.prepare();
@@ -312,7 +321,7 @@ final class VideoCard implements MediaState.Output {
         if (tile != null) tile.retry();
         long delay = StallWatch.retryMs(failures++);
         Log.i("Herald", "video " + view.spec.id + " retry in " + delay / 1000 + " s");
-        view.stalled(true);
+        view.stalled(true, failureDetail);
         retry = () -> {
             retry = null;
             if (closed || !cards.showingMonitor(view.spec)) return;
@@ -356,9 +365,11 @@ final class VideoCard implements MediaState.Output {
     }
 
     @Override public void show(boolean playing, String caption) {
+        failureDetail = playing ? "" : PlaybackFailure.detailOf(caption);
         Object url = view.spec.video.get("url");
         boolean liveStream = playing && (player != null && player.isCurrentMediaItemLive() || CardSpec.web(view.spec)
-                || url instanceof String && "rtsp".equalsIgnoreCase(Uri.parse((String) url).getScheme()));
+                || url instanceof String && ("rtsp".equalsIgnoreCase(Uri.parse((String) url).getScheme())
+                        || CameraTls.secure((String) url)));
         view.showVideo(playing, liveStream, caption);
         if (playing) {
             failures = 0;
@@ -406,12 +417,12 @@ final class VideoCard implements MediaState.Output {
         main.postDelayed(framePoll, 1000);
     }
 
-    @Override public void receipt(String status, boolean afterFirstFrame) {
+    @Override public void receipt(String status, boolean afterFirstFrame, String failure) {
         boolean first = failures == 0 && retry == null;
         if ("failed".equals(status)) scheduleRetry();
         // Retries report only a recovery, not every failed attempt.
         if (!first && !"playing".equals(status)) return;
-        long ms = cards.videoMedia(view.spec, status, afterFirstFrame);
+        long ms = cards.videoMedia(view.spec, status, afterFirstFrame, failure);
         if (ms >= 0) Log.i("Herald", "video " + view.spec.id + " " + (afterFirstFrame ? "ended" : status) + " " + ms);
     }
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.2
+
+- **Frigate camera entities are relayed through Home Assistant.** A camera whose stream address names a host that usually resolves only inside Home Assistant, such as `ccab4aaf-frigate` from the Frigate app or an address on its app network (172.30.32.0/23), is now relayed over WebRTC by Home Assistant when the camera offers it. Before, the TV received an address it could not reach and showed no picture. [WebRTC cameras](docs/HOME_ASSISTANT.md#webrtc-cameras)
+- **The TV opens `rtsps` camera streams itself.** Cameras such as UniFi Protect's stream over `rtsps`. The TV now connects to them directly, with the video inside the TLS connection, and checks the camera's certificate as strictly as Home Assistant does: for UniFi Protect's self-signed certificate, it accepts exactly the certificate Home Assistant reads from the camera. A typed `rtsps` URL takes `verify_ssl: false` for a self-signed camera. TVs with an older app get `rtsps` cameras relayed over WebRTC through Home Assistant instead of refusing them with "bad streams". [rtsps cameras](docs/HOME_ASSISTANT.md#rtsps-cameras)
+- **Cameras say why they don't play.** When a feed fails, the TV's caption names the reason: a host it can't find, a port it can't reach, a refused login, a missing stream, a certificate it doesn't trust or a format it can't decode. A monitor keeps the reason under Reconnecting… while it retries. `card.media` events and diagnostics carry the same reason, and Home Assistant's error names a camera it can't play and says why. [If a camera does not play](docs/HOME_ASSISTANT.md#if-a-camera-does-not-play)
+- **Reach reminders sideways from a camera monitor.** In the HUD, Left or Right past a monitor's last button selects the nearest reminder on that side, or wraps around to the far side of the screen. Left or Right past either end of the reminders returns to the monitor. Down still works. [Remote controls](docs/EXAMPLES.md#select-a-reminder-in-the-hud)
+- The OK hint in a chip tooltip is centered, with its letters whole, on Android 14 and earlier. These versions had shifted it right and cut off the K.
+
+**Upgrade.** Install the same APK edition over your existing installation for direct `rtsps` cameras, the new captions and remote navigation. Update Herald in HACS and restart Home Assistant for the camera relays, `rtsps` certificates and clearer errors.
+
 ## 0.6.1
 
 - **Act on a reminder from the TV.** Select a status chip in the HUD to see its action, then press OK. A reminder can appear briefly over a program and stay available in the HUD afterward. [Remote controls and screenshots](docs/EXAMPLES.md#select-a-reminder-in-the-hud)

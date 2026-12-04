@@ -50,7 +50,7 @@ show_card:
         object: {}
     video:
       name: Video
-      description: Use url or camera for live video. Add preview_camera for a recent timestamped snapshot while it connects.
+      description: Use url or camera for live video. Add preview_camera for a recent timestamped snapshot while it connects, or verify_ssl false for an rtsps URL with a self-signed certificate.
       selector:
         object: {}
     style: &herald_card_style
@@ -960,7 +960,9 @@ show_monitor:
       required: true
       description: Choose cameras in viewing order. In YAML you can also supply one
         URL, a list, or named source objects; a source object can add preview_camera
-        for a timestamped snapshot while it connects.
+        for a timestamped snapshot while it connects, transport auto, stream or webrtc,
+        or verify_ssl false for an rtsps URL with a self-signed certificate. The visual
+        editor lists a URL as an unknown entity; it still plays.
       selector:
         entity:
           domain: camera

@@ -42,6 +42,11 @@ EXIT_REASONS = (
     "stopped unexpectedly",
 )
 RESTART_CAUSES = ("boot", "update", "setup", "shell", "open", "watchdog", "system")
+# Why a camera feed failed on the TV (PlaybackFailure.java).
+PLAYBACK_FAILURES = (
+    "host", "connect", "timeout", "login", "not_found", "status", "format", "decode", "no_picture",
+    "webrtc", "relay", "certificate", "tls",
+)
 NIGHT_POLICY = ("urgent", "always", "never")
 CATEGORIES = [
     "general",
@@ -123,6 +128,7 @@ def receiver_status(source):
             state=CARD_STATES,
             kind=("image", "video"),
             reason=CARD_REASONS,
+            failure=PLAYBACK_FAILURES,
         )
     camera = source.get("last_camera")
     if isinstance(camera, Mapping):
@@ -134,6 +140,7 @@ def receiver_status(source):
             reason=CARD_REASONS,
             preview=("none", "offered", "displayed", "live_first", "failed"),
             playback=("playing", "failed_before_frame", "failed_after_frame"),
+            failure=PLAYBACK_FAILURES,
         )
     audio = source.get("last_audio")
     if isinstance(audio, str):

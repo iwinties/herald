@@ -15,25 +15,31 @@ import androidx.media3.exoplayer.ExoPlayer;
 final class WallCell implements MediaState.Output {
     /** Reports the page once: playing on the first rendered cell, failed when every cell failed first. */
     static final class Report {
-        private final Runnable played, failedAll;
+        private final Runnable played;
+        private final java.util.function.Consumer<String> failedAll;
         private final int cells;
         private int failures;
+        private String firstFailure;
         private boolean done;
 
-        Report(Runnable played, Runnable failedAll, int cells) {
+        /** failedAll receives the first cell's failure reason, or null. */
+        Report(Runnable played, java.util.function.Consumer<String> failedAll, int cells) {
             this.played = played;
             this.failedAll = failedAll;
             this.cells = cells;
         }
 
-        void cell(String status) {
+        void cell(String status, String failure) {
             if (done) return;
             if ("playing".equals(status)) {
                 done = true;
                 played.run();
-            } else if (++failures >= cells) {
+                return;
+            }
+            if (firstFailure == null) firstFailure = failure;
+            if (++failures >= cells) {
                 done = true;
-                failedAll.run();
+                failedAll.accept(firstFailure);
             }
         }
     }
@@ -100,7 +106,7 @@ final class WallCell implements MediaState.Output {
                 @Override public void onPlayerError(PlaybackException error) {
                     if (listener == this) {
                         if (perf != null) perf.stage("failure");
-                        state.failed(generation);
+                        state.failed(generation, PlaybackFailure.of(error.errorCode, error, (String) cell.video.get("url")));
                     }
                 }
                 @Override public void onPlaybackStateChanged(int playbackState) {
@@ -167,7 +173,9 @@ final class WallCell implements MediaState.Output {
 
     @Override public void show(boolean playing, String caption) {
         if (playing) failures = 0;
-        view.wallCell(index, playing, playing ? "" : closed ? "Unavailable" : "Reconnecting…");
+        String detail = PlaybackFailure.detailOf(caption);
+        String head = closed ? "Unavailable" : "Reconnecting…";
+        view.wallCell(index, playing, playing ? "" : detail.isEmpty() ? head : head + "\n" + detail);
         if (playing && !CardSpec.web(cell)) watchFrames(state.generation);
     }
 
@@ -218,10 +226,10 @@ final class WallCell implements MediaState.Output {
         main.postDelayed(framePoll, 1000);
     }
 
-    @Override public void receipt(String status, boolean afterFirstFrame) {
+    @Override public void receipt(String status, boolean afterFirstFrame, String failure) {
         boolean first = failures == 0 && retry == null;
         if ("failed".equals(status)) scheduleRetry();
         // The page report counts each cell once: a retry reports only that it plays.
-        if (!afterFirstFrame && (first || "playing".equals(status))) report.cell(status);
+        if (!afterFirstFrame && (first || "playing".equals(status))) report.cell(status, failure);
     }
 }

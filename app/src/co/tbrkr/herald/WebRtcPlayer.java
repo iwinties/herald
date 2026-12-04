@@ -196,7 +196,8 @@ final class WebRtcPlayer {
             Log.w("Herald", "webrtc " + spec.id + " failed: " + reason);
             main.post(() -> { if (!released && state.owns(generation)) {
                 if (perf != null) perf.stage("failure");
-                state.failed(generation);
+                Object whep = spec.video.get("whep");
+                state.failed(generation, PlaybackFailure.web(reason, whep instanceof String ? (String) whep : null));
             } });
         }
         @JavascriptInterface public void offer(String sdp) {

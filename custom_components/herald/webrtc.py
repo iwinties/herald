@@ -18,17 +18,21 @@ Assistant restarts can open a new attempt for it; the startup reconcile with the
 
 import asyncio
 import hashlib
+import ipaddress
 import json
 import logging
 import secrets
 import time
 from collections import OrderedDict
+from urllib.parse import urlsplit
 
 from homeassistant.components import camera
 from homeassistant.components.camera import StreamType
 from homeassistant.components.camera.helper import get_camera_from_entity_id
+from homeassistant.const import CONF_VERIFY_SSL
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util.ssl import get_default_no_verify_context
 from homeassistant.util.ulid import ulid_now
 
 from .client import ApiError
@@ -63,6 +67,16 @@ def prepare_span(stage, started, source):
 MAX_TOKENS = 256
 SENDING_LIMIT = 120
 TRANSPORTS = ("auto", "stream", "webrtc")
+# Video schemes every TV app plays (CardSpec.url); other camera streams go through WebRTC.
+PLAYABLE = ("rtsp", "http", "https")
+# rtsps plays on TVs whose status lists it in video_schemes (Herald 0.6.2, CameraTls).
+SECURE = "rtsps"
+RTSPS_PORT = 322
+CERTIFICATE_TIMEOUT = 5
+# The Supervisor's network for Home Assistant and its apps; the TV cannot route to it.
+APP_NETWORK = ipaddress.ip_network("172.30.32.0/23")
+# Entity and host pairs already warned about, so a looping automation logs once.
+_WARNED = set()
 STORE_VERSION = 1
 
 
@@ -115,26 +129,175 @@ class Closed(Exception):
     """The entry for this TV has unloaded; no offer for a new token would reach a listener."""
 
 
-async def resolve(hass, entity_id, transport="auto"):
-    """Return {"url": source} or {"webrtc": {"camera", "ice_servers", "data_channel"?}}."""
+def home_only(source):
+    """True when a stream address names a host that usually resolves only inside Home Assistant.
+
+    Loopback, localhost, Home Assistant's app network (172.30.32.0/23) and bare names such as the
+    Frigate app's ccab4aaf-frigate or a Compose service name; Home Assistant can still relay those
+    cameras over WebRTC (issue 3).
+    """
+    try:
+        host = urlsplit(source).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host
+    return address.is_loopback or address in APP_NETWORK
+
+
+def tv_plays(source, schemes=PLAYABLE):
+    """True for an address the TV's player accepts: one of schemes, with a host (CardSpec.url)."""
+    try:
+        parts = urlsplit(source)
+        return parts.scheme.lower() in schemes and bool(parts.hostname)
+    except ValueError:
+        return False
+
+
+def schemes_of(boxes):
+    """The video schemes every one of these TVs plays: PLAYABLE, and rtsps when each TV's status lists it."""
+    boxes = list(boxes)
+    if boxes and all(SECURE in ((box.data or {}).get("video_schemes") or ()) for box in boxes):
+        return (*PLAYABLE, SECURE)
+    return PLAYABLE
+
+
+class Unreadable(Exception):
+    """Home Assistant could not read an rtsps camera's certificate."""
+
+
+async def certificate(source):
+    """The SHA-256 (hex) of the certificate an rtsps camera shows Home Assistant.
+
+    Read without checking it, as Home Assistant's own stream does when verify_ssl is off. The TV then
+    accepts exactly this certificate (cert_sha256), so it never trusts an unchecked one.
+    """
+    try:
+        parts = urlsplit(source)
+        host, port = parts.hostname, parts.port or RTSPS_PORT
+    except ValueError:
+        host = None
+    if not host:
+        raise Unreadable("Home Assistant could not read the camera's address")
+    place = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+    try:
+        async with asyncio.timeout(CERTIFICATE_TIMEOUT):
+            _, writer = await asyncio.open_connection(host, port, ssl=get_default_no_verify_context())
+    except (OSError, TimeoutError):
+        raise Unreadable(f"Home Assistant could not read the certificate of {place}") from None
+    try:
+        der = writer.get_extra_info("ssl_object").getpeercert(binary_form=True)
+    finally:
+        writer.transport.abort()
+    if not der:
+        raise Unreadable(f"Home Assistant could not read the certificate of {place}")
+    return hashlib.sha256(der).hexdigest()
+
+
+def _verifies(hass, entity_id):
+    """Whether Home Assistant's stream checks this camera's TLS certificate (stream maps verify_ssl to tls_verify)."""
+    try:
+        return bool(get_camera_from_entity_id(hass, entity_id).stream_options.get(CONF_VERIFY_SSL))
+    except Exception:  # noqa: BLE001 - a camera that is gone sets nothing
+        return False
+
+
+async def _direct(hass, entity_id, source):
+    """The URL for the TV; an rtsps camera Home Assistant does not verify also gets its certificate's pin."""
+    if _scheme(source) != SECURE or _verifies(hass, entity_id):
+        return {"url": source}
+    return {"url": source, "cert_sha256": await certificate(source)}
+
+
+async def typed(video, schemes):
+    """A typed stream URL: verify_ssl (default true) false pins the rtsps certificate Home Assistant reads."""
+    verify = video.pop(CONF_VERIFY_SSL, True)
+    if not isinstance(verify, bool):
+        raise ServiceValidationError("verify_ssl must be true or false")
+    url = video.get("url")
+    secure = isinstance(url, str) and _scheme(url) == SECURE
+    if not verify and not secure:
+        raise ServiceValidationError("verify_ssl false applies only to an rtsps stream URL")
+    if secure and SECURE not in schemes:
+        raise ServiceValidationError("Update the TV app to play rtsps streams")
+    if not verify:
+        try:
+            video["cert_sha256"] = await certificate(url)
+        except Unreadable as exc:
+            raise ServiceValidationError(str(exc)) from None
+    return video
+
+
+def _scheme(source):
+    return source.partition(":")[0].lower() or "unknown"
+
+
+async def resolve(hass, entity_id, transport="auto", schemes=PLAYABLE):
+    """Return {"url": source, "cert_sha256"?} or {"webrtc": {"camera", "ice_servers", "data_channel"?}}.
+
+    auto plays the stream source on the TV when the TV can play it (schemes: what every target TV
+    plays) and reach its host. Otherwise Home Assistant brokers WebRTC when the camera offers it;
+    without WebRTC a playable address is still sent (with one warning), and an unplayable one is
+    refused by name. An rtsps source Home Assistant does not verify carries its certificate's pin.
+    """
     if transport not in TRANSPORTS:
         raise ServiceValidationError("Select transport auto, stream or webrtc")
+    source = None
+    unreadable = None
+    playable = False
     if transport != "webrtc":
         source = await camera.async_get_stream_source(hass, entity_id)
-        if source:
-            return {"url": source}
+        playable = bool(source) and tv_plays(source, schemes)
+        if playable and (transport == "stream" or not home_only(source)):
+            try:
+                return await _direct(hass, entity_id, source)
+            except Unreadable as exc:
+                if transport == "stream":
+                    raise ServiceValidationError(f"{exc} for {entity_id}") from None
+                # auto: relay it over WebRTC like a stream the TV cannot play.
+                unreadable, playable = exc, False
         if transport == "stream":
-            raise ServiceValidationError("Camera has no stream source")
+            raise ServiceValidationError(
+                f"The TV cannot play the {_scheme(source)} stream of {entity_id}; use transport auto or webrtc"
+                if source
+                else f"{entity_id} has no stream source"
+            )
     try:
         entity = get_camera_from_entity_id(hass, entity_id)
         webrtc = StreamType.WEB_RTC in entity.camera_capabilities.frontend_stream_types
     except Exception:  # noqa: BLE001 - a missing or off camera has no WebRTC either
         webrtc = False
     if not webrtc:
+        if transport == "webrtc":
+            raise ServiceValidationError(f"{entity_id} does not support WebRTC in Home Assistant")
+        if playable:
+            host = urlsplit(source).hostname
+            if (entity_id, host) not in _WARNED:
+                _WARNED.add((entity_id, host))
+                _LOGGER.warning(
+                    "%s streams from %s, which TVs usually cannot resolve, and Home Assistant offers no "
+                    "WebRTC for it; enable go2rtc or give the camera an address the TV can reach",
+                    entity_id,
+                    host,
+                )
+            try:
+                return await _direct(hass, entity_id, source)
+            except Unreadable as exc:
+                unreadable = exc
+        if unreadable:
+            raise ServiceValidationError(
+                f"{unreadable} for {entity_id}, and Home Assistant offers no WebRTC for it"
+            )
         raise ServiceValidationError(
-            "Camera does not support WebRTC"
-            if transport == "webrtc"
-            else "Camera has no supported stream source"
+            f"The TV cannot play the {_scheme(source)} stream of {entity_id}, and Home Assistant offers no WebRTC for it"
+            if source
+            else f"{entity_id} has no live stream in Home Assistant: no stream URL and no WebRTC"
         )
     config = entity.async_get_webrtc_client_configuration().to_frontend_dict()
     result = {

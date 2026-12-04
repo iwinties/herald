@@ -454,19 +454,28 @@ final class CardBoard {
     }
 
     synchronized long videoMedia(CardSpec spec, String state, boolean afterFirstFrame) {
+        return videoMedia(spec, state, afterFirstFrame, null);
+    }
+
+    /** failure: a PlaybackFailure reason key for a failed video, or null. */
+    synchronized long videoMedia(CardSpec spec, String state, boolean afterFirstFrame, String failure) {
         Entry e = active.get(spec.id);
         if (e == null || e.spec != spec || !"showing".equals(e.state)) return -1;
         long ms = Math.max(0, clock.getAsLong() - e.accepted);
         Map<String, Object> fields = Json.fields("id", spec.id, "kind", "video", "state", state, "ms", ms);
         if (afterFirstFrame) fields.put("after_first_frame", true);
+        if (failure != null && !"playing".equals(state)) fields.put("failure", failure);
         if (cameraOrder == e.order) {
             if ("playing".equals(state)) {
+                camera.remove("failure");
                 camera.putIfAbsent("first_frame_ms", ms);
                 camera.put("playback", "playing");
                 if ("offered".equals(camera.get("preview"))) camera.put("preview", "live_first");
             } else {
                 camera.put("failure_ms", ms);
                 camera.put("playback", afterFirstFrame ? "failed_after_frame" : "failed_before_frame");
+                if (failure != null) camera.put("failure", failure);
+                else camera.remove("failure");
             }
         }
         cameraEvent(e, "card.media", fields);

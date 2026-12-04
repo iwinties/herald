@@ -44,7 +44,7 @@ final class CardSpec {
         try {
             URI u = URI.create((String) v);
             return u.getHost() != null && ("https".equalsIgnoreCase(u.getScheme()) || "http".equalsIgnoreCase(u.getScheme())
-                    || video && "rtsp".equalsIgnoreCase(u.getScheme()));
+                    || video && ("rtsp".equalsIgnoreCase(u.getScheme()) || "rtsps".equalsIgnoreCase(u.getScheme())));
         } catch (IllegalArgumentException invalid) { return false; }
     }
 
@@ -71,13 +71,17 @@ final class CardSpec {
     /** A webrtc token as WebRtcSessions.claim rewrote it: "<client>~<token>". Raw tokens never reach a spec. */
     private static final java.util.regex.Pattern TOKEN = java.util.regex.Pattern.compile("[0-9]{1,9}~[A-Za-z0-9_-]{22,64}");
 
-    /** Exactly one source: url (ExoPlayer), whep or webrtc (WebView; PLAN-20261201-webrtc-via-ha). */
+    /** Exactly one source: url (ExoPlayer; rtsps through CameraTls), whep or webrtc (WebView; PLAN-20261201-webrtc-via-ha). */
     private static Map<String, Object> video(Map<String, Object> m) {
         Object tcp = m.getOrDefault("tcp", true);
         int sources = (m.containsKey("url") ? 1 : 0) + (m.containsKey("whep") ? 1 : 0) + (m.containsKey("webrtc") ? 1 : 0);
         if (sources != 1 || !(tcp instanceof Boolean)
                 || !(m.getOrDefault("muted", true) instanceof Boolean)) throw bad("video");
         if (m.containsKey("url") && !url(m.get("url"), true)) throw bad("video");
+        // The SHA-256 of an rtsps camera's certificate, read by Home Assistant (CameraTls).
+        Object pin = m.get("cert_sha256");
+        if (m.containsKey("cert_sha256") && !(pin instanceof String && CameraTls.PIN.matcher((String) pin).matches()
+                && CameraTls.secure((String) m.get("url")))) throw bad("video");
         if (m.containsKey("whep") && !url(m.get("whep"), false)) throw bad("video");
         Map<String, Object> webrtc = m.containsKey("webrtc") ? webrtc(m.get("webrtc")) : null;
         try {
@@ -87,6 +91,7 @@ final class CardSpec {
             if (m.containsKey("whep")) result.put("whep", m.get("whep"));
             if (webrtc != null) result.put("webrtc", webrtc);
             if (m.containsKey("muted")) result.put("muted", m.get("muted"));
+            if (pin != null) result.put("cert_sha256", pin);
             return result;
         } catch (Settings.Invalid invalid) { throw bad("video"); }
     }

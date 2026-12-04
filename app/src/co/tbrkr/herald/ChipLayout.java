@@ -87,6 +87,28 @@ final class ChipLayout {
         return index;
     }
 
+    /** The chip at the far side of the screen, for a sideways press with nothing in its direction. */
+    static int wrap(int key, int y, int[][] centers) {
+        int index = -1;
+        for (int i = 0; i < centers.length; i++) {
+            if (centers[i] == null) continue;
+            if (index < 0) { index = i; continue; }
+            int dx = (centers[i][0] - centers[index][0]) * (key == KeyPolicy.RIGHT ? -1 : 1);
+            if (dx > 0 || dx == 0 && Math.abs(centers[i][1] - y) < Math.abs(centers[index][1] - y)) index = i;
+        }
+        return index;
+    }
+
+    /** Chips entered sideways from a monitor form a loop with its buttons: Left or Right past either end returns there. */
+    static boolean returns(int entryKey, int key, int index, int moved) {
+        return entryKey != 0 && moved == index && (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT);
+    }
+
+    /** The text x that centers glyph bounds (left and right relative to that x) in a box this wide. */
+    static int inkX(int width, int left, int right) {
+        return (width - (right - left)) / 2 - left;
+    }
+
     static int tooltipX(int center, int width, int screenWidth) {
         return Math.max(0, Math.min(center - width / 2, screenWidth - width));
     }

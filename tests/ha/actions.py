@@ -180,12 +180,174 @@ async def exercise(hass, a, b, root):
     assert last(a, "cards")["video"] == {"url": "rtsp://fixture/camera", "muted": False}
     assert (await diagnostic())["last_camera_preparation"]["source"] == "camera"
     with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)):
-        assert (await east("show_card", video={"camera": "camera.test"}))["error"] == "no stream source"
+        assert (await east("show_card", video={"camera": "camera.test"}))["error"] == (
+            "camera.test has no live stream in Home Assistant: no stream URL and no WebRTC")
     assert (await diagnostic())["last_camera_preparation"]["state"] == "failed"
     print("PASS show_card video from a camera uses its stream source")
     import sys as _sys
     fixture = _sys.modules["custom_components.herald_test_camera.camera"]
     entity = "camera.herald_fixture_camera"
+    from custom_components.herald import webrtc as reach
+    for host, brokered in (("ccab4aaf-frigate:8554", True), ("localhost", True), ("127.0.0.1:8554", True),
+                           ("[::1]:8554", True), ("172.30.33.4:8554", True), ("172.30.31.255", False),
+                           ("172.30.34.1", False), ("192.0.2.10:8554", False), ("frigate.lan", False)):
+        source = f"rtsp://user:secret@{host}/porch"
+        with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=source)):
+            got = await reach.resolve(hass, entity)
+            assert (got["webrtc"]["camera"] == entity) if brokered else got == {"url": source}, (host, got)
+            assert await reach.resolve(hass, entity, "stream") == {"url": source}, host
+            assert await reach.resolve(hass, "camera.test") == {"url": source}, host
+    assert not any(reach.home_only(s) for s in ("ffmpeg:porch#video=h264", "rtsp://[bad/x", "", "rtsp:///x"))
+    print("PASS a camera address only Home Assistant can reach plays over WebRTC when the camera offers it")
+    for source in ("rtsps://192.0.2.1:7441/porch", "rtmp://192.0.2.1/live/porch", "rtsp:///porch"):
+        with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=source)):
+            assert (await reach.resolve(hass, entity))["webrtc"]["camera"] == entity, source
+            scheme = source.partition(":")[0]
+            for camera_id, transport, want in (
+                ("camera.test", "auto", f"The TV cannot play the {scheme} stream of camera.test, and Home Assistant offers no WebRTC for it"),
+                (entity, "stream", f"The TV cannot play the {scheme} stream of {entity}; use transport auto or webrtc"),
+            ):
+                try:
+                    await reach.resolve(hass, camera_id, transport)
+                    raise AssertionError(f"expected a refusal for {camera_id} {transport} {source}")
+                except ServiceValidationError as exc:
+                    assert str(exc) == want, str(exc)
+    with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)):
+        for transport, want in (("stream", "camera.test has no stream source"),
+                                ("webrtc", "camera.test does not support WebRTC in Home Assistant")):
+            try:
+                await reach.resolve(hass, "camera.test", transport)
+                raise AssertionError("expected a refusal for " + transport)
+            except ServiceValidationError as exc:
+                assert str(exc) == want, str(exc)
+    with patch("homeassistant.components.camera.async_get_stream_source",
+               new=AsyncMock(return_value="rtsps://192.0.2.1:7441/porch")):
+        try:
+            await east("show_monitor", streams=["camera.test"])
+            raise AssertionError("expected show_monitor to refuse an rtsps camera without WebRTC")
+        except ServiceValidationError as exc:
+            assert "The TV cannot play the rtsps stream of camera.test" in str(exc), str(exc)
+    print("PASS a camera stream the TV cannot play is relayed or refused by name")
+
+    # PLAN-20261204-rtsps-direct: TVs that list rtsps play it directly; an unverified camera certificate travels as its pin.
+    import datetime
+    import hashlib as _hashlib
+    import ssl
+    import tempfile
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    from homeassistant.components.camera.helper import get_camera_from_entity_id
+
+    def camera_tls():
+        key = ec.generate_private_key(ec.SECP256R1())
+        name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "camera")])
+        now = datetime.datetime.now(datetime.UTC)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+                .not_valid_after(now + datetime.timedelta(days=1)).sign(key, hashes.SHA256()))
+        folder = tempfile.mkdtemp()
+        with open(f"{folder}/cert.pem", "wb") as out:
+            out.write(cert.public_bytes(serialization.Encoding.PEM))
+        with open(f"{folder}/key.pem", "wb") as out:
+            out.write(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                        serialization.NoEncryption()))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(f"{folder}/cert.pem", f"{folder}/key.pem")
+        return context, _hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+    tls_context, pin = await hass.async_add_executor_job(camera_tls)
+
+    async def hold(reader, writer):
+        try:
+            await reader.read(1)
+        except (ConnectionError, ssl.SSLError):
+            pass
+        finally:
+            writer.close()
+
+    camera_server = await asyncio.start_server(hold, "127.0.0.1", 0, ssl=tls_context)
+    port = camera_server.sockets[0].getsockname()[1]
+    assert await reach.certificate(f"rtsps://127.0.0.1:{port}/porch") == pin
+    try:
+        await reach.certificate("rtsps://127.0.0.1:1/porch")
+        raise AssertionError("read a certificate from a closed port")
+    except reach.Unreadable as exc:
+        assert str(exc) == "Home Assistant could not read the certificate of 127.0.0.1:1", str(exc)
+
+    unifi = "rtsps://192.0.2.1:7441/porchalias"
+    with_rtsps = (*reach.PLAYABLE, "rtsps")
+    # The WebRTC fixture camera stands in for UniFi Protect, which sets verify_ssl false.
+    options = get_camera_from_entity_id(hass, entity).stream_options
+    read = AsyncMock(return_value=pin)
+    with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=unifi)), \
+            patch.object(reach, "certificate", new=read):
+        for setting in (False, None):
+            if setting is None:
+                options.pop("verify_ssl", None)
+            else:
+                options["verify_ssl"] = setting
+            assert await reach.resolve(hass, entity, "auto", with_rtsps) == {"url": unifi, "cert_sha256": pin}
+        options["verify_ssl"] = True
+        read.reset_mock()
+        for transport in ("auto", "stream"):
+            assert await reach.resolve(hass, entity, transport, with_rtsps) == {"url": unifi}
+        assert not read.called, "a camera Home Assistant verifies is not probed"
+        options["verify_ssl"] = False
+        assert (await reach.resolve(hass, entity, "auto"))["webrtc"]["camera"] == entity
+        read.side_effect = reach.Unreadable("Home Assistant could not read the certificate of 192.0.2.1:7441")
+        assert (await reach.resolve(hass, entity, "auto", with_rtsps))["webrtc"]["camera"] == entity
+        for camera_id, transport, want in (
+            ("camera.test", "stream", "Home Assistant could not read the certificate of 192.0.2.1:7441 for camera.test"),
+            ("camera.test", "auto", "Home Assistant could not read the certificate of 192.0.2.1:7441 for camera.test, "
+                                    "and Home Assistant offers no WebRTC for it"),
+        ):
+            try:
+                await reach.resolve(hass, camera_id, transport, with_rtsps)
+                raise AssertionError(f"expected a refusal for {transport}")
+            except ServiceValidationError as exc:
+                assert str(exc) == want, str(exc)
+        read.side_effect = None
+
+        # Service calls: only TVs that list rtsps get it, and a monitor needs every target to list it.
+        assert reach.schemes_of([x]) == reach.PLAYABLE
+        a.flags["video_schemes"] = ["http", "https", "rtsp", "rtsps"]
+        await x.async_refresh()
+        assert reach.schemes_of([x]) == with_rtsps and reach.schemes_of([x, y]) == reach.PLAYABLE
+        assert (await east("show_card", id="unifi", title="Porch", video={"camera": entity}))["ok"]
+        assert last(a, "cards")["video"] == {"url": unifi, "cert_sha256": pin}
+        assert (await east("show_monitor", streams=[entity, {"url": unifi, "verify_ssl": False},
+                                                     {"url": unifi}]))["ok"]
+        sent = [{k: v for k, v in stream.items() if k != "name"} for stream in last(a, "monitors")["streams"]]
+        assert sent == [{"url": unifi, "cert_sha256": pin}, {"url": unifi, "cert_sha256": pin}, {"url": unifi}], sent
+        from custom_components.herald.services import prepare_monitor
+        shared = await prepare_monitor(hass, [entity], None, reach.schemes_of([x, y]))
+        assert shared[0]["webrtc"]["camera"] == entity and "url" not in shared[0], shared
+        for bad, want in (
+            ({"url": unifi, "verify_ssl": "no"}, "verify_ssl must be true or false"),
+            ({"url": "rtsp://192.0.2.1/x", "verify_ssl": False}, "verify_ssl false applies only to an rtsps stream URL"),
+            ({"camera": entity, "verify_ssl": False}, "verify_ssl applies to a stream URL; a camera follows its Home Assistant stream settings"),
+        ):
+            try:
+                await east("show_monitor", streams=[bad])
+                raise AssertionError(f"accepted {bad}")
+            except ServiceValidationError as exc:
+                assert str(exc) == want, str(exc)
+        try:
+            await action(hass, "show_monitor", streams=[{"url": unifi}])
+            raise AssertionError("sent rtsps to a TV that does not list it")
+        except ServiceValidationError as exc:
+            assert str(exc) == "Update the TV app to play rtsps streams", str(exc)
+        replies = await action(hass, "show_card", id="unifi", title="Porch", video={"url": unifi, "verify_ssl": False})
+        assert replies[x.device_id]["ok"] and last(a, "cards")["video"] == {"url": unifi, "cert_sha256": pin}
+        assert replies[y.device_id]["error"] == "Update the TV app to play rtsps streams", replies
+        await east("clear_card", id="unifi")
+        del a.flags["video_schemes"]
+        await x.async_refresh()
+    options.pop("verify_ssl", None)
+    camera_server.close()
+    print("PASS an rtsps camera plays on TVs that list rtsps, with the pin of the certificate Home Assistant sees")
     assert (await east("show_card", id="ring", title="Ring", video={"camera": entity}))["ok"]
     webrtc = last(a, "cards")["video"]["webrtc"]
     token = webrtc["token"]

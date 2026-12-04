@@ -68,4 +68,4 @@ The recordings show Herald running on Android TV with recorded Yellowstone foota
 
 ![A resting chip, its default focused tooltip and an individual style override](images/hud-chip-focus.webp)
 
-From Close HUD, press toward a reminder. From the monitor controls, press Down. Press OK for the selected action or Back to close the HUD. Left and Right move between actions, Down changes chip groups, and Up returns to the monitor controls or Close HUD. [Home Assistant example](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)
+From Close HUD, press toward a reminder. From the monitor controls, press Down, or press Left or Right past the last control: Herald selects the nearest reminder on that side, or wraps around to the far side of the screen. Press OK for the selected action or Back to close the HUD. Left and Right move between actions, Down changes chip groups, and Up returns to the monitor controls or Close HUD. After entering from the side, Left or Right past either end of the reminders returns to the monitor controls. [Home Assistant example](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)

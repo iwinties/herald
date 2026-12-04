@@ -16,6 +16,6 @@ Use **Developer tools → Actions** to see the fields for each action. Start wit
 
 ## Diagnose a camera or announcement
 
-If the TV's hardware decoder fails or shows no picture, Herald retries once with a software decoder. The TV log then contains `software decoder retry`. A camera without a stream source plays over WebRTC. Set `video.transport` to `stream` or `webrtc` to force one path.
+If the TV's hardware decoder fails or shows no picture, Herald retries once with a software decoder. The TV log then contains `software decoder retry`. A camera without a stream source, or whose stream the TV cannot play or usually cannot reach, plays over WebRTC. Set `video.transport` to `stream` or `webrtc` to force one path. TVs running 0.6.2 or later play `rtsps` cameras directly; for a typed `rtsps` URL with a self-signed certificate, add `verify_ssl: false` (see [rtsps cameras](HOME_ASSISTANT.md#rtsps-cameras)).
 
 Download diagnostics from the affected TV or **Herald settings** entry. For a delayed camera, compare HA preparation time with the receiver’s first-frame time. A missing still can mean the snapshot was stale or live video arrived first. For a missed announcement, compare target acceptance, skip reason and any observed playback. [Download and share diagnostics](HOME_ASSISTANT.md#sharing-diagnostics)

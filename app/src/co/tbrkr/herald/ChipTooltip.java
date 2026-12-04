@@ -5,10 +5,12 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
 import android.view.Gravity;
 import android.util.TypedValue;
+import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -61,22 +63,14 @@ final class ChipTooltip extends FrameLayout {
         action.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize);
         face.addView(action, new LinearLayout.LayoutParams(-2, -2, 1f));
 
-        TextView ok = new TextView(context);
-        ok.setText("OK");
-        ok.setSingleLine();
-        ok.setGravity(Gravity.CENTER);
-        ok.setIncludeFontPadding(false);
-        ok.setTypeface(typeface);
-        ok.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize * .74f);
-        ok.setTextColor((foreground & 0xffffff) | 0xd0000000);
+        int keyX = Math.max(3, Math.round(textSize * .28f));
+        int keyY = Math.max(2, Math.round(textSize * .11f));
+        KeyCap ok = new KeyCap(context, "OK", typeface, textSize * .74f, (foreground & 0xffffff) | 0xd0000000, keyX, keyY);
         GradientDrawable outline = new GradientDrawable();
         outline.setColor(Color.TRANSPARENT);
         outline.setStroke(Math.max(1, Math.round(h * .001f)), (foreground & 0xffffff) | 0x73000000);
         outline.setCornerRadius(Math.max(2f, textSize * .22f));
         ok.setBackground(outline);
-        int keyX = Math.max(3, Math.round(textSize * .28f));
-        int keyY = Math.max(2, Math.round(textSize * .11f));
-        ok.setPadding(keyX, keyY, keyX, keyY);
         LinearLayout.LayoutParams keyParams = new LinearLayout.LayoutParams(-2, -2);
         keyParams.setMarginStart(Math.round(textSize * .46f));
         face.addView(ok, keyParams);
@@ -92,6 +86,40 @@ final class ChipTooltip extends FrameLayout {
         face.setBackground(fill);
         addView(face, new FrameLayout.LayoutParams(-2,-2));
         setContentDescription(label + ", OK");
+    }
+
+    /**
+     * The OK hint, centered horizontally on its glyph bounds. Before Android 15 a TextView sizes by advance
+     * widths, which clipped the K's arm and set the letters right of center on Android 14 TVs. The baseline
+     * stays where a TextView without font padding puts it.
+     */
+    private static final class KeyCap extends View {
+        private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+        private final Rect bounds = new Rect();
+        private final String text;
+        private final int width, height, baseline;
+
+        KeyCap(Context context, String text, Typeface typeface, float size, int color, int padX, int padY) {
+            super(context);
+            this.text = text;
+            ink.setTypeface(typeface);
+            ink.setTextSize(size);
+            ink.setColor(color);
+            ink.getTextBounds(text, 0, text.length(), bounds);
+            Paint.FontMetricsInt metrics = ink.getFontMetricsInt();
+            width = Math.max((int)Math.ceil(ink.measureText(text)), bounds.width()) + 2 * padX;
+            height = metrics.descent - metrics.ascent + 2 * padY;
+            baseline = padY - metrics.ascent;
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            setMeasuredDimension(resolveSize(width, widthSpec), resolveSize(height, heightSpec));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            canvas.drawText(text, ChipLayout.inkX(getWidth(), bounds.left, bounds.right),
+                    baseline + (getHeight() - height) / 2, ink);
+        }
     }
 
     int gap(boolean above) { return (above ? getPaddingBottom() : getPaddingTop()) - tip; }

@@ -70,9 +70,44 @@ If a TV that was on stops answering for 15 minutes, Home Assistant shows a repai
 
 ### WebRTC cameras
 
-Cameras without a stream source, such as Home Assistant's Ring cameras, play over WebRTC. Home Assistant brokers the session through the paired TV API, so the TV needs no route to Home Assistant, but it does need internet access for cloud cameras. `video.transport` chooses the path: `auto` (default) uses the camera's stream when it has one and WebRTC otherwise, `stream` requires a stream source, and `webrtc` requires WebRTC. A camera that offers both may play faster over WebRTC.
+Cameras without a stream source, such as Home Assistant's Ring cameras, play over WebRTC. Home Assistant brokers the session through the paired TV API, so the TV needs no route to Home Assistant, but it does need internet access for cloud cameras. `transport` on a card's `video` or a monitor source chooses the path: `auto` (default) plays the camera's stream on the TV when it has one and WebRTC otherwise, `stream` requires a stream source, and `webrtc` requires WebRTC. `auto` also uses WebRTC, when the camera offers it, if the stream address uses a scheme the TV cannot play, or names `localhost`, a loopback IP, an address on Home Assistant's app network (172.30.32.0/23) or a name without a dot, such as `ccab4aaf-frigate` from the Frigate app. Those names usually resolve only inside Home Assistant; set `transport: stream` for a camera whose name your TV can resolve. A camera that offers both may play faster over WebRTC.
+
+### rtsps cameras
+
+TVs running Herald 0.6.2 or later play `rtsps` streams, such as UniFi Protect's, directly, with the video inside the TLS connection. Older TV apps cannot, so `auto` relays `rtsps` cameras to them over WebRTC, and a monitor plays `rtsps` directly only when every TV it is sent to can.
+
+The TV checks the camera's certificate as strictly as Home Assistant does. If the camera's Home Assistant stream settings verify TLS (`verify_ssl`), the TV requires a certificate that your TV trusts and that names the camera's host. Otherwise, as with UniFi Protect's self-signed certificate, Home Assistant reads the certificate the camera presents and the TV accepts exactly that one. For an `rtsps` URL you type into a card or monitor, the TV checks the certificate unless you add `verify_ssl: false`:
+
+```yaml
+action: herald.show_monitor
+data:
+  streams:
+    - url: rtsps://192.0.2.10:7441/abcdef
+      verify_ssl: false
+```
 
 A card, announcement card or monitor that shows a camera, live or as a still `image`, needs read access to that camera for the user who runs the action.
+
+#### If a camera does not play
+
+Open the camera in Home Assistant first. If it does not play live there, Herald cannot play it either; fix it in the camera's integration. A Frigate camera needs a go2rtc stream named like the camera or listed in its `live.streams`.
+
+If it plays in Home Assistant but not on the TV, the TV cannot reach or play its stream address. The TV's caption says why:
+
+| Caption | Usual cause |
+|---|---|
+| Can't find *host* | The address names a host only Home Assistant can look up |
+| Can't connect to *host:port* | Another network or firewall, or the port is not published |
+| No answer from *host* | The camera or network is not answering |
+| Login refused | The address needs a user name and password |
+| Stream not found | The path names no stream, such as a go2rtc stream with another name |
+| Unsupported video format, Can't decode this video | The TV cannot decode the codec or resolution; try a substream |
+| No picture from the camera | Connected, but no video arrived in time |
+| WebRTC connection failed, Home Assistant could not open the camera | The relay through Home Assistant failed; check Home Assistant's log |
+| Camera certificate not trusted | An `rtsps` camera's certificate is self-signed or names another host, or changed after Home Assistant read it; see [rtsps cameras](#rtsps-cameras) |
+| Secure connection failed | The `rtsps` address answers without TLS; try `rtsp` or the camera's TLS port |
+
+For an address the TV cannot reach, set `transport: webrtc` on that camera so Home Assistant relays it. Over WebRTC an H.265 camera may not play; use its H.264 stream.
 
 #### Diagnose a slow or uneven camera
 
@@ -109,7 +144,7 @@ data:
 ```
 
 
-Choose **Herald: Show camera monitor**, select the TV, and add cameras in viewing order. By default the monitor stays until dismissed or cleared. Each camera needs a playable stream URL the TV can reach or WebRTC support, in a single feed or a wall. Reopen the monitor to refresh an expired URL.
+Choose **Herald: Show camera monitor**, select the TV, and add cameras in viewing order. By default the monitor stays until dismissed or cleared. Each camera needs a playable stream URL the TV can reach or WebRTC support, in a single feed or a wall. To choose the path for one camera, list it as `{camera: camera.driveway, transport: webrtc}`. Reopen the monitor to refresh an expired URL. The visual editor lists a stream URL as an unknown entity; the action still plays it.
 
 A wall with more cameras than `max` shows a page at a time: Left and Right turn the page, and `interval` turns it on a timer. Add `preview_camera` to a source for a timestamped snapshot while it connects. After a page has been on screen, cells that play a stream URL show their last frames until the live pictures return; WebRTC and WHEP cells show their snapshot only while it is recent. [Page through more cameras](../examples/home-assistant.md#page-through-more-cameras-than-fit)
 

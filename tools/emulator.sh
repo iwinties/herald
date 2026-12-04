@@ -230,6 +230,8 @@ if [[ $cmd == start ]]; then
 fi
 printf 'Emulator revision %s, android-36 android-tv x86_64 revision %s, renderer %s.\n\n' \
     "$emu_revision" "$tv_revision" "$renderer" >> "$evidence"
+# E19 streams this H.264 clip over RTSPS (tools/emulator/testsrc.h264).
+d cp "$root/tools/emulator/testsrc.h264" "$cid:/tmp/herald-testsrc.h264"
 readings_rc=0
 { printf '%s\n' "$reader_py"; cat <<'PY'; } | d exec -i "$cid" python3 - "/apk/${apk#"$root/out/"}" >>"$evidence" || readings_rc=$?
 import base64
@@ -829,6 +831,355 @@ def chip_navigation():
             request("chips/"+ident,"DELETE")
         request("settings","PUT",{"display":{"hud_close_visibility":display["hud_close_visibility"]}})
 
+def chip_monitor_sides():
+    # A top-right HUD monitor and top-left reminders: Left and Right leave the monitor buttons
+    # for the chips and loop back, without pressing Expand or Dismiss.
+    monitor = "sides-monitor"
+    ids = ["sides-washer", "sides-dogs"]
+    display = request("settings")["display"]
+    cursor = request("status")["event_seq"]
+    def presses():
+        return [e["id"] for e in request(f"events?after={cursor}&wait=0")["events"]
+                if e["type"] == "chip.button" and e["id"] in ids]
+    try:
+        request("settings","PUT",{"display":{"hud_close_visibility":"briefly","night_start":"00:00","night_end":"00:00"}})
+        request("monitors","POST",{"id":monitor,"visibility":"hud","streams":"http://127.0.0.1:9/synthetic.mp4",
+                "style":{"placement":"top_right","focus":"auto"}})
+        for ident in ids:
+            request("chips/"+ident,"PUT",{"text":ident,"position":"top_left","visibility":"on_demand",
+                    "button":{"id":"done","label":"Done "+ident,"keep":True}})
+        request("chips/sides-status","PUT",{"text":"Passive","position":"top_left","visibility":"on_demand"})
+        # A row draws newest first: left to right in the board's order.
+        left, right = [row["id"] for row in request("chips")["chips"] if row["id"] in ids]
+        request("hud","PUT",{"open":True})
+        time.sleep(2)
+        key("DPAD_DOWN")    # picture -> Expand
+        key("DPAD_LEFT")    # Expand -> nearest chip on the left
+        key("DPAD_CENTER")
+        require(presses() == [right], f"Left from Expand did not select the nearest chip: {presses()}")
+        key("DPAD_RIGHT")   # last chip -> back to Expand
+        key("DPAD_RIGHT")   # Expand -> Dismiss
+        key("DPAD_RIGHT")   # Dismiss, nothing to the right -> wraps to the leftmost chip
+        key("DPAD_CENTER")
+        require(presses() == [right, left], f"Right from Dismiss did not wrap to the first chip: {presses()}")
+        key("DPAD_LEFT")    # first chip -> back to Dismiss
+        key("DPAD_LEFT")    # Dismiss -> Expand
+        key("DPAD_LEFT")    # Expand -> nearest chip on the left
+        key("DPAD_CENTER")
+        require(presses() == [right, left, right], f"chips did not loop back through the monitor: {presses()}")
+        labels = [node.get("text","") for node in ui().iter("node")]
+        require(any("Expand" in label for label in labels) and not any("Minimize" in label for label in labels),
+                "a sideways press expanded the monitor")
+        require(request("cards/"+monitor)["focused"] and request("hud")["open"], "monitor lost the remote or the HUD closed")
+        return "Left from Expand, Right wrapping past Dismiss and both returns pressed only chips; monitor stayed minimized"
+    finally:
+        request("hud","PUT",{"open":False})
+        request("cards/"+monitor,"DELETE")
+        for ident in ids + ["sides-status"]:
+            request("chips/"+ident,"DELETE")
+        request("settings","PUT",{"display":{k:display[k] for k in ("hud_close_visibility","night_start","night_end")}})
+
+def camera_failures():
+    # Real Media3 failures name their reason on the TV and in card.media (PLAN-20261204-camera-host-reach T04).
+    address = socket.gethostbyname(socket.gethostname())
+    stop = threading.Event()
+    rtsp = socket.socket()
+    rtsp.bind((address, 0))
+    rtsp.listen(8)
+    rtsp.settimeout(0.5)
+
+    def answer(conn):
+        with conn:
+            conn.settimeout(15)
+            data = b""
+            try:
+                while not stop.is_set():
+                    while b"\r\n\r\n" not in data:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            return
+                        data += chunk
+                    head, data = data.split(b"\r\n\r\n", 1)
+                    lines = head.decode("latin-1").split("\r\n")
+                    method, target = lines[0].split(" ")[:2]
+                    cseq = next((l.split(":", 1)[1].strip() for l in lines[1:] if l.lower().startswith("cseq:")), "0")
+                    if method == "OPTIONS":
+                        reply = f"RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nPublic: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n\r\n"
+                    elif target.endswith("/locked"):
+                        reply = f'RTSP/1.0 401 Unauthorized\r\nCSeq: {cseq}\r\nWWW-Authenticate: Basic realm="herald"\r\n\r\n'
+                    else:
+                        reply = f"RTSP/1.0 404 Not Found\r\nCSeq: {cseq}\r\n\r\n"
+                    conn.sendall(reply.encode())
+            except OSError:
+                return
+
+    def accept():
+        while not stop.is_set():
+            try:
+                conn, _ = rtsp.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return  # The scene closed the socket.
+            threading.Thread(target=answer, args=(conn,), daemon=True).start()
+
+    class Missing(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_error(404)
+
+    rtsp_port = rtsp.getsockname()[1]
+    readings = []
+    with ThreadingHTTPServer((address, 0), Missing) as web:
+        threads = [threading.Thread(target=accept, daemon=True), threading.Thread(target=web.serve_forever, daemon=True)]
+        for thread in threads:
+            thread.start()
+        try:
+            # (card id, source, failure key, caption line, word the screen must show)
+            cases = [
+                ("fail-host", "rtsp://no-such-camera.invalid:8554/front", "host", "Can't find no-such-camera.invalid", "find"),
+                ("fail-port", f"rtsp://{address}:1/front", "connect", f"Can't connect to {address}:1", "connect"),
+                ("fail-rtsp-404", f"rtsp://{address}:{rtsp_port}/missing", "not_found", "Stream not found", "not found"),
+                ("fail-rtsp-401", f"rtsp://{address}:{rtsp_port}/locked", "login", "Login refused", "login refused"),
+                ("fail-http-404", f"http://{address}:{web.server_port}/missing.mp4", "not_found", "Stream not found", "not found"),
+                ("fail-monitor", "rtsp://no-such-camera.invalid:8554/front", "host", "Can't find no-such-camera.invalid", "find"),
+            ]
+            for ident, url, reason, line, keyword in cases:
+                cursor = request("status")["event_seq"]
+                if ident == "fail-monitor":
+                    request("monitors", "POST", {"id": ident, "streams": [{"url": url, "timeout": 60}]})
+                else:
+                    request("cards", "POST", {"id": ident, "title": "Camera check", "video": {"url": url, "timeout": 60},
+                                              "style": {"duration": 0}})
+                try:
+                    failed = None
+                    for _ in range(90):
+                        failed = next((e for e in request(f"events?after={cursor}&wait=0")["events"]
+                                       if e["type"] == "card.media" and e.get("id") == ident and e.get("state") == "failed"), None)
+                        if failed:
+                            break
+                        time.sleep(0.5)
+                    require(failed, f"{ident}: no card.media failure")
+                    require(failed.get("failure") == reason, f"{ident}: failure {failed.get('failure')!r}, want {reason}")
+                    if ident == "fail-monitor":
+                        # A monitor's window is in the accessibility tree: read its caption exactly.
+                        shown = []
+                        for _ in range(10):
+                            shown = [n.get("text", "") for n in ui().iter("node") if line in n.get("text", "")]
+                            if "Reconnecting…\n" + line in shown:
+                                break
+                            time.sleep(0.5)
+                        require("Reconnecting…\n" + line in shown, f"{ident}: caption {shown!r}")
+                    else:
+                        # A pop-up card's window is not: read its caption from the screen.
+                        words = ""
+                        for _ in range(6):
+                            _, frame = screenshot()
+                            words = " ".join(re.sub(r"[^a-z0-9.:\- ]", "", ocr(frame.crop(
+                                (frame.width // 2, 0, frame.width, frame.height // 2)), 11).casefold()).split())
+                            if "unavailable" in words and keyword in words:
+                                break
+                            time.sleep(0.5)
+                        require("unavailable" in words and keyword in words, f"{ident}: screen text {words!r}")
+                    readings.append(f"{ident} {reason}")
+                finally:
+                    request("cards/" + ident, "DELETE")
+            camera = request("status").get("last_camera") or {}
+            require(camera.get("failure") == "host", f"camera status failure {camera.get('failure')!r}")
+            return "captions and card.media failure: " + ", ".join(readings) + "; monitor keeps the reason under Reconnecting…"
+        finally:
+            stop.set()
+            web.shutdown()
+            rtsp.close()
+
+def camera_rtsps():
+    # rtsps plays on the TV through CameraTls: pinned to the certificate, or under the system's trust
+    # (PLAN-20261204-rtsps-direct). The server streams tools/emulator/testsrc.h264
+    # (ffmpeg testsrc, 320x180, 10 fps, baseline, repeat-headers) as RTP inside the TLS connection,
+    # and names itself rtsps:// in Content-Base and RTP-Info, which Media3 must still match.
+    require("rtsps" in request("status").get("video_schemes", []), "status does not list rtsps")
+    address = socket.gethostbyname(socket.gethostname())
+    folder = tempfile.mkdtemp()
+    command(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+             "-subj", "/CN=camera", "-days", "2", "-keyout", f"{folder}/key.pem", "-out", f"{folder}/cert.pem"],
+            b"", timeout=30)
+    with open(f"{folder}/cert.pem") as pem:
+        pin = hashlib.sha256(ssl.PEM_cert_to_DER_cert(pem.read())).hexdigest()
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(f"{folder}/cert.pem", f"{folder}/key.pem")
+    with open("/tmp/herald-testsrc.h264", "rb") as clip:
+        nals = [n for n in re.split(b"\x00\x00\x00\x01|\x00\x00\x01", clip.read()) if n]
+    units, unit = [], []
+    for nal in nals:
+        unit.append(nal)
+        if nal[0] & 0x1F in (1, 5):
+            units.append(unit)
+            unit = []
+    sps = next(n for n in nals if n[0] & 0x1F == 7)
+    pps = next(n for n in nals if n[0] & 0x1F == 8)
+    sdp = ("v=0\r\no=- 0 0 IN IP4 {a}\r\ns=Herald camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\na=control:*\r\n"
+           "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n"
+           "a=fmtp:96 packetization-mode=1;profile-level-id={p};sprop-parameter-sets={s},{q}\r\n"
+           "a=control:trackID=0\r\n").format(a=address, p=sps[1:4].hex(), s=base64.b64encode(sps).decode(),
+                                              q=base64.b64encode(pps).decode())
+    stop = threading.Event()
+    server = socket.socket()
+    server.bind((address, 0))
+    server.listen(8)
+    server.settimeout(0.5)
+    port = server.getsockname()[1]
+    base = f"rtsps://{address}:{port}/front/"
+    plays = []
+
+    def packets(unit, seq, stamp):
+        out = []
+        for i, nal in enumerate(unit):
+            last = i == len(unit) - 1
+            if len(nal) <= 1400:
+                parts = [nal]
+            else:
+                body = nal[1:]
+                chunks = [body[o:o + 1398] for o in range(0, len(body), 1398)]
+                parts = [bytes([(nal[0] & 0xE0) | 28, (nal[0] & 0x1F) | (0x80 if j == 0 else 0)
+                                | (0x40 if j == len(chunks) - 1 else 0)]) + c for j, c in enumerate(chunks)]
+            for j, part in enumerate(parts):
+                marker = 0x80 if last and j == len(parts) - 1 else 0
+                header = bytes([0x80, marker | 96]) + seq.to_bytes(2, "big") + stamp.to_bytes(4, "big") + b"HRLD"
+                out.append(b"$\x00" + len(header + part).to_bytes(2, "big") + header + part)
+                seq = (seq + 1) & 0xFFFF
+        return out, seq
+
+    def stream(conn, lock, done):
+        seq, stamp = 1, 0
+        while not stop.is_set() and not done.is_set():
+            for unit in units:
+                frames, seq = packets(unit, seq, stamp)
+                stamp = (stamp + 9000) & 0xFFFFFFFF
+                with lock:
+                    for frame in frames:
+                        conn.sendall(frame)
+                time.sleep(0.1)
+                if stop.is_set() or done.is_set():
+                    return
+
+    def answer(raw):
+        try:
+            conn = context.wrap_socket(raw, server_side=True)
+        except (ssl.SSLError, OSError):
+            raw.close()
+            return
+        lock, done = threading.Lock(), threading.Event()
+        with conn:
+            conn.settimeout(30)
+            data = b""
+            try:
+                while not stop.is_set():
+                    while True:
+                        if data[:1] == b"$":
+                            if len(data) >= 4 and len(data) >= 4 + int.from_bytes(data[2:4], "big"):
+                                data = data[4 + int.from_bytes(data[2:4], "big"):]  # RTCP from the player
+                                continue
+                        elif b"\r\n\r\n" in data:
+                            break
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            return
+                        data += chunk
+                    head, data = data.split(b"\r\n\r\n", 1)
+                    lines = head.decode("latin-1").split("\r\n")
+                    method, target = lines[0].split(" ")[:2]
+                    cseq = next((l.split(":", 1)[1].strip() for l in lines[1:] if l.lower().startswith("cseq:")), "0")
+                    extra, body = "", ""
+                    if method == "DESCRIBE" and not target.rstrip("/").endswith("/front"):
+                        reply = f"RTSP/1.0 404 Not Found\r\nCSeq: {cseq}\r\n\r\n"
+                        with lock:
+                            conn.sendall(reply.encode())
+                        continue
+                    if method == "OPTIONS":
+                        extra = "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER\r\n"
+                    elif method == "DESCRIBE":
+                        body = sdp
+                        extra = f"Content-Base: {base}\r\nContent-Type: application/sdp\r\n"
+                    elif method == "SETUP":
+                        extra = "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nSession: 4F2A91;timeout=60\r\n"
+                    elif method == "PLAY":
+                        extra = f"Session: 4F2A91\r\nRange: npt=0.000-\r\nRTP-Info: url={base}trackID=0;seq=1;rtptime=0\r\n"
+                    elif method == "TEARDOWN":
+                        done.set()
+                    reply = f"RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n{extra}Content-Length: {len(body)}\r\n\r\n{body}"
+                    with lock:
+                        conn.sendall(reply.encode())
+                    if method == "PLAY":
+                        plays.append(target)
+                        threading.Thread(target=stream, args=(conn, lock, done), daemon=True).start()
+            except (OSError, ValueError):
+                return
+            finally:
+                done.set()
+
+    def accept():
+        while not stop.is_set():
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return  # The scene closed the socket.
+            threading.Thread(target=answer, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    readings = []
+    url = f"rtsps://{address}:{port}/front"
+    try:
+        # (card id, video source, expected state, failure key)
+        cases = [
+            ("rtsps-pinned", {"url": url, "cert_sha256": pin}, "playing", None),
+            ("rtsps-monitor", {"url": url, "cert_sha256": pin}, "playing", None),
+            ("rtsps-wrong-pin", {"url": url, "cert_sha256": "0" * 64}, "failed", "certificate"),
+            ("rtsps-unchecked", {"url": url}, "failed", "certificate"),
+        ]
+        for ident, video, state, reason in cases:
+            cursor = request("status")["event_seq"]
+            if ident == "rtsps-monitor":
+                request("monitors", "POST", {"id": ident, "streams": [dict(video, timeout=60)]})
+            else:
+                request("cards", "POST", {"id": ident, "title": "Camera check", "video": dict(video, timeout=60),
+                                          "style": {"duration": 0}})
+            try:
+                seen = None
+                for _ in range(120):
+                    seen = next((e for e in request(f"events?after={cursor}&wait=0")["events"]
+                                 if e["type"] == "card.media" and e.get("id") == ident
+                                 and e.get("state") in ("playing", "failed")), None)
+                    if seen:
+                        break
+                    time.sleep(0.5)
+                require(seen, f"{ident}: no card.media playing or failed event")
+                require(seen["state"] == state and seen.get("failure") == reason,
+                        f"{ident}: {seen.get('state')} {seen.get('failure')!r}, want {state} {reason}")
+                if ident == "rtsps-wrong-pin":
+                    words = ""
+                    for _ in range(6):
+                        _, frame = screenshot()
+                        words = " ".join(re.sub(r"[^a-z0-9.:\- ]", "", ocr(frame.crop(
+                            (frame.width // 2, 0, frame.width, frame.height // 2)), 11).casefold()).split())
+                        if "unavailable" in words and "certificate" in words:
+                            break
+                        time.sleep(0.5)
+                    require("unavailable" in words and "certificate" in words, f"{ident}: screen text {words!r}")
+                readings.append(f"{ident} {state}" + (f" {reason}" if reason else f" in {seen.get('ms')} ms"))
+            finally:
+                request("cards/" + ident, "DELETE")
+        # Under TLS 1.3 the server finishes its handshake before the TV refuses the certificate, so only
+        # the pinned players reach PLAY.
+        require(len(plays) >= 2, f"PLAY requests {plays!r}")
+        return "rtsps over TLS with RTP inside: " + ", ".join(readings)
+    finally:
+        stop.set()
+        server.close()
+
 def tls():
     info = request("info")
     for flag in ("-tls1_2", "-tls1_3"):  # Both supported by the API 36 image.
@@ -993,6 +1344,9 @@ installed = check("E01", install)
 secure = when(installed, "E07", tls)
 paired = when(secure, "E08", pair)
 when(paired, "E16", chip_navigation)
+when(paired, "E17", chip_monitor_sides)
+when(paired, "E18", camera_failures)
+when(paired, "E19", camera_rtsps)
 when(paired, "E02", lambda: card_back(False))
 when(paired, "E03", lambda: card_back(True))
 when(installed, "E04", navigation)

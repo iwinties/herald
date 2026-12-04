@@ -13,6 +13,7 @@ from uuid import uuid4
 import voluptuous as vol
 from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import camera, media_source, tts
+from homeassistant.const import CONF_VERIFY_SSL
 from homeassistant.core import SupportsResponse, valid_entity_id
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -196,6 +197,10 @@ class Failure(Exception):
             self.reply["terminal"] = True
 
 
+# A camera's certificate check follows its own Home Assistant stream options (webrtc._verifies).
+CAMERA_VERIFY = "verify_ssl applies to a stream URL; a camera follows its Home Assistant stream settings"
+
+
 def one(data, keys):
     selected = [k for k in keys if k in data]
     if len(selected) != 1:
@@ -295,13 +300,16 @@ async def prepare_card(hass, box, data):
     if "video" in card:
         video = dict(card["video"])
         transport = video.pop("transport", "auto")
+        schemes = webrtc.schemes_of([box])
         if one(video, ("url", "camera", "whep")) == "camera":
             entity = video.pop("camera")
+            if CONF_VERIFY_SSL in video:
+                raise ServiceValidationError(CAMERA_VERIFY)
             try:
-                resolved = await webrtc.resolve(hass, entity, transport)
-            except ServiceValidationError:
+                resolved = await webrtc.resolve(hass, entity, transport, schemes)
+            except ServiceValidationError as exc:
                 if transport == "auto":
-                    raise Failure("prepare", "no stream source") from None
+                    raise Failure("prepare", str(exc)) from None
                 raise
             try:
                 video.update(webrtc.bind(box, resolved))
@@ -309,6 +317,11 @@ async def prepare_card(hass, box, data):
                 raise Failure("prepare", "too many cameras") from None
             except webrtc.Closed:
                 raise Failure("prepare", "TV unloaded") from None
+        else:
+            try:
+                video = await webrtc.typed(video, schemes)
+            except ServiceValidationError as exc:
+                raise Failure("prepare", str(exc)) from None
         card["video"] = video
     return card
 
@@ -323,8 +336,11 @@ async def check_camera(hass, entity, user_id):
             raise ServiceValidationError("Camera access denied")
 
 
-async def prepare_monitor(hass, sources, user_id):
-    """Resolve camera references once for the entire fan-out, without opening a player."""
+async def prepare_monitor(hass, sources, user_id, schemes=webrtc.PLAYABLE):
+    """Resolve camera references once for the entire fan-out, without opening a player.
+
+    schemes: the video schemes every target TV plays (webrtc.schemes_of).
+    """
     prepared = []
     for index, source in enumerate(sources):
         started = webrtc.perf_start()
@@ -334,15 +350,19 @@ async def prepare_monitor(hass, sources, user_id):
             else:
                 video = dict(source)
             transport = video.pop("transport", "auto")
-            if one(video, ("camera", "url", "whep")) == "camera":
+            if one(video, ("camera", "url", "whep")) != "camera":
+                video = await webrtc.typed(video, schemes)
+            else:
                 entity = video.pop("camera")
+                if CONF_VERIFY_SSL in video:
+                    raise ServiceValidationError(CAMERA_VERIFY)
                 await check_camera(hass, entity, user_id)
                 state = hass.states.get(entity)
                 if state is not None:
                     video.setdefault("name", state.name)
                 resolving = webrtc.perf_start()
                 try:
-                    video.update(await webrtc.resolve(hass, entity, transport))
+                    video.update(await webrtc.resolve(hass, entity, transport, schemes))
                 except ServiceValidationError:
                     webrtc.prepare_span("resolve_failed", resolving, index)
                     raise
@@ -812,7 +832,9 @@ def register(hass):
             else {i: available[i] for i in ids or []}
         )
         if call.service == "show_monitor":
-            data["streams"] = await prepare_monitor(hass, data["streams"], call.context.user_id)
+            data["streams"] = await prepare_monitor(
+                hass, data["streams"], call.context.user_id, webrtc.schemes_of(boxes.values())
+            )
         if call.service in ("announce", "play_sound") or (
             call.service == "show_card" and data.get("announce")
         ):

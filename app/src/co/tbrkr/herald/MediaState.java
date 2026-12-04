@@ -7,7 +7,8 @@ final class MediaState {
     interface Output {
         void releasePlayer();
         void show(boolean playing, String caption);
-        void receipt(String state, boolean afterFirstFrame);
+        /** failure is a PlaybackFailure reason key, or null when unknown or playing. */
+        void receipt(String state, boolean afterFirstFrame, String failure);
     }
 
     private static final AtomicLong generations = new AtomicLong();
@@ -42,7 +43,7 @@ final class MediaState {
         if (!owns(token) || rendered) return;
         rendered = true;
         output.show(true, "");
-        output.receipt("playing", false);
+        output.receipt("playing", false, null);
     }
 
     void audioAdvancing(long token) {
@@ -53,14 +54,18 @@ final class MediaState {
     }
 
     void timeout(long token) {
-        if (!rendered) failed(token);
+        if (!rendered) failed(token, PlaybackFailure.NO_PICTURE);
     }
 
     void failed(long token) {
+        failed(token, PlaybackFailure.UNKNOWN);
+    }
+
+    void failed(long token, PlaybackFailure why) {
         if (!owns(token)) return;
         release();
-        output.show(false, rendered ? "Live view ended" : "Live view unavailable");
-        output.receipt("failed", rendered);
+        output.show(false, why.caption(rendered));
+        output.receipt("failed", rendered, why.reason);
     }
 
     void release() {
