@@ -3,3 +3,9 @@ contact_links:
   - name: Share your first-install result
     url: https://github.com/iwinties/herald/issues/1
     about: Tell us which TV you used and where setup worked or got stuck.
+  - name: Ask a question
+    url: https://github.com/iwinties/herald/discussions/categories/q-a
+    about: Setup help and how-to questions.
+  - name: Show your setup
+    url: https://github.com/iwinties/herald/discussions/categories/show-and-tell
+    about: Share what Herald shows on your TV.

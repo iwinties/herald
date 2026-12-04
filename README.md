@@ -21,6 +21,8 @@ Herald shows notifications over the app you’re watching on Android TV or Googl
 2. **Start receiving.** In **Herald → Setup**, allow cards over other apps, try **Test card**, then select **Start receiving**.
 3. **Connect a sender.** For Home Assistant, [install the integration and pair your TV](docs/HOME_ASSISTANT.md#install). To send a message from your phone, [subscribe the TV to an ntfy topic](docs/NTFY.md). For your own scripts, start with the [first curl requests](examples/curl.md). When pairing, compare the fingerprint on the TV before entering the code.
 
+   [![Open Herald in your Home Assistant Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add the Herald integration to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
+
 | Connect with | Guide |
 |---|---|
 | Local HTTPS clients | [Routes, bounds and event stream](docs/API.md) |
@@ -30,6 +32,6 @@ Herald shows notifications over the app you’re watching on Android TV or Googl
 | Box voice, Piper and other Home Assistant voices | [Voice setup and caching](docs/VOICE.md) |
 | TvOverlay senders and migrating Android TV notifications | [Compatibility](docs/COMPAT.md) |
 
-Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
+Questions, setups and ideas go in [Discussions](https://github.com/iwinties/herald/discussions). Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
 
 [0.6.2 changes and upgrade notes](CHANGELOG.md#062) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
