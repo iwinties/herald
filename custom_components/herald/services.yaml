@@ -169,6 +169,67 @@ show_card:
             font: &herald_style_font {"label": "Font", "selector": {"select": {"custom_value": true, "options": ["sans", "condensed", "serif", "mono", "light", "thin", "google:Rubik", "google:Outfit:200"]}}}
             font_weight: &herald_style_font_weight {"label": "Font weight", "selector": {"select": {"options": ["thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black"]}}}
             label: &herald_label {"label": "Label", "selector": {"select": {"options": ["none", "category"]}}}
+            padding: &herald_padding {"label": "Card padding", "selector": {"select": {"options": ["compact", "normal", "roomy"]}}}
+            image_position: &herald_image_position
+              label: Image position
+              selector:
+                select:
+                  options:
+                  - {"label": "Below text", "value": "bottom"}
+                  - {"label": "Left thumbnail", "value": "left"}
+                  - {"label": "Right thumbnail", "value": "right"}
+            max_lines: &herald_max_lines
+              label: Max message lines (0 unlimited)
+              selector: {"number": {"min": 0, "max": 10, "step": 1, "mode": "box"}}
+            text_align: &herald_text_align
+              label: Text alignment
+              selector: {"select": {"options": ["start", "center"]}}
+            progress_bar: &herald_progress_bar
+              label: Countdown bar
+              selector: {"select": {"options": ["none", "bottom"]}}
+            camera_header: &herald_camera_header
+              label: Camera header
+              selector:
+                select:
+                  options:
+                  - {"label": "Bar above video", "value": "bar"}
+                  - {"label": "Overlay on video", "value": "overlay"}
+                  - {"label": "Brief flash on switch", "value": "brief"}
+                  - {"label": "None", "value": "none"}
+            live_badge: &herald_live_badge
+              label: Live badge
+              selector:
+                select:
+                  options:
+                  - {"label": "Live text", "value": "show"}
+                  - {"label": "Dot only", "value": "dot"}
+                  - {"label": "Dot + Live", "value": "dot_live"}
+                  - {"label": "Hide", "value": "hide"}
+            live_badge_color: &herald_live_badge_color
+              label: Live badge color
+              selector: {"text": {}}
+            camera_buttons: &herald_camera_buttons
+              label: Camera buttons
+              selector:
+                select:
+                  options:
+                  - {"label": "Always", "value": "always"}
+                  - {"label": "Only when focused", "value": "on_focus"}
+            wall_labels: &herald_wall_labels
+              label: Wall camera labels
+              selector:
+                select:
+                  options:
+                  - {"label": "Bottom left", "value": "show"}
+                  - {"label": "Top left", "value": "top"}
+                  - {"label": "Hide", "value": "hide"}
+            media_fit: &herald_media_fit
+              label: Media framing
+              selector:
+                select:
+                  options:
+                  - {"label": "Fit (no crop)", "value": "fit"}
+                  - {"label": "Crop to fill", "value": "crop"}
             button_style: &herald_button_style {"label": "Button style", "selector": {"select": {"options": ["solid", "outline", "underline", "raised"]}}}
             button_shape: &herald_button_shape {"label": "Button shape", "selector": {"select": {"options": ["rounded", "square", "pill"]}}}
             button_spacing: &herald_button_spacing {"label": "Button spacing", "selector": {"select": {"options": ["compact", "normal", "roomy"]}}}
@@ -412,6 +473,12 @@ set_chip:
             chip_tooltip_padding: &herald_chip_tooltip_padding {label: Tooltip padding, selector: {select: {options: [compact, normal, roomy]}}}
             chip_tooltip_shadow: &herald_chip_tooltip_shadow {label: Tooltip shadow, selector: {select: {options: [none, soft, strong]}}}
             chip_shape: *herald_chip_shape
+            chip_size: &herald_chip_size
+              label: Chip size
+              selector: {"select": {"options": ["small", "medium", "large"]}}
+            chip_padding: &herald_chip_padding
+              label: Chip padding
+              selector: {"select": {"options": ["compact", "normal", "roomy"]}}
             icon_color: *herald_icon_color
             text_color: *herald_text_color
             background: *herald_background
@@ -746,6 +813,22 @@ save_look:
             font: *herald_style_font
             font_weight: *herald_style_font_weight
             label: *herald_label
+            padding: *herald_padding
+            image_position: *herald_image_position
+            max_lines: *herald_max_lines
+            text_align: *herald_text_align
+            progress_bar: *herald_progress_bar
+            camera_header: *herald_camera_header
+            live_badge: *herald_live_badge
+            live_badge_color: *herald_live_badge_color
+            camera_buttons: *herald_camera_buttons
+            wall_labels: *herald_wall_labels
+            media_fit: *herald_media_fit
+            chip_size: *herald_chip_size
+            chip_padding: *herald_chip_padding
+            chip_gap:
+              label: Chip spacing
+              selector: {"select": {"options": ["compact", "normal", "roomy"]}}
             button_style: *herald_button_style
             button_shape: *herald_button_shape
             button_spacing: *herald_button_spacing
@@ -824,13 +907,41 @@ set_display:
     chip_visibility: {name: Status chip visibility, selector: *herald_status_visibility}
     hud_close_visibility:
       name: Close HUD hint
-      description: Briefly fades the hint 4 seconds after the HUD opens; Back still closes the HUD.
+      description: Briefly fades the hint 4 seconds after the HUD opens; Never keeps it hidden while Back still closes the HUD.
       selector:
         select:
           options:
           - {label: Always, value: always}
           - {label: Briefly, value: briefly}
+          - {label: Never, value: never}
+    hud_on_card:
+      name: HUD when a card arrives
+      description: Pause temporarily hides the HUD while an interactive card is shown and restores it afterward; Keep leaves the HUD open alongside the card; Close dismisses the HUD.
+      selector:
+        select:
+          options:
+          - {label: Pause and restore, value: pause}
+          - {label: Keep open, value: keep}
+          - {label: Close HUD, value: close}
+    chip_max_visible: {name: Visible chips per bar, selector: {number: {min: 1, max: 10, step: 1, mode: box}}}
+    chip_layout:
+      name: Chip bar layout
+      selector:
+        select:
+          options:
+          - {label: Horizontal row, value: row}
+          - {label: Vertical column, value: column}
     clock_format: {name: Time format, selector: {select: {options: [system, 12h, 24h]}}}
+    clock_pill: {name: Clock pill background, selector: {boolean: {}}}
+    clock_date:
+      name: Clock date
+      selector:
+        select:
+          options:
+          - {label: None, value: none}
+          - {label: "Short (Fri, Dec 4)", value: short}
+          - {label: "Full (Friday, December 4)", value: full}
+    clock_seconds: {name: Show seconds on clock, selector: {boolean: {}}}
     clock_font:
       name: Typeface
       description: A built-in name, system:<family> for a font on the TV, or google:<Family>[:<weight>] for any Google Font (the TV downloads it once).

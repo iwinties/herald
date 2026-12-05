@@ -229,19 +229,46 @@ final class Overlay implements CardBoard.Display {
     static final long HUD_CLOSE_HINT_MS = 4000;
 
     /** Holds the remote while the HUD is open: Back (or OK while shown) closes it. With display.hud_close_visibility
-     *  "briefly" the hint fades after {@link #HUD_CLOSE_HINT_MS}; it keeps focus, and another key shows it again. */
+     *  "briefly" the hint fades after {@link #HUD_CLOSE_HINT_MS}; "never" keeps it hidden while holding Back/chip focus. */
     private final class HudClose extends android.widget.Button {
         private BackRegistration back;
-        private boolean brief;
+        private String mode;
         private final Runnable fade = () -> animate().alpha(0f).setDuration(300);
-        HudClose(boolean brief) {
+        HudClose(String mode, Map<String, Object> style, int screenHeight) {
             super(service);
             setAllCaps(false);
             setText("Close HUD  ·  Back");
             setFocusableInTouchMode(true);
             setOnClickListener(view -> cards.setHud(false));
-            this.brief = brief;
+            applyLook(style, screenHeight);
+            this.mode = mode;
             reveal();
+        }
+
+        private void applyLook(Map<String, Object> style, int h) {
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            int opacity = (int) style.get("opacity");
+            int fill = (android.graphics.Color.parseColor((String) style.get("background")) & 0xffffff)
+                    | (Math.round(255 * Math.max(opacity, 70) / 100f) << 24);
+            bg.setColor(fill);
+            String border = (String) style.get("border");
+            int stroke = "none".equals(border) ? Math.max(1, Math.round(.001f * h))
+                    : Math.max(1, Math.round(h * ("thin".equals(border) ? .001f : "medium".equals(border) ? .002f : .0035f)));
+            bg.setStroke(stroke, android.graphics.Color.parseColor((String) style.get("border_color")));
+            String corner = (String) style.get("corner");
+            float radius = "none".equals(corner) ? 0f : "small".equals(corner) ? .012f * h
+                    : "medium".equals(corner) ? .02f * h : "large".equals(corner) ? .03f * h : h / 2f;
+            bg.setCornerRadius(radius);
+            setBackground(bg);
+            setTextColor(android.graphics.Color.parseColor((String) style.get("text_color")));
+            setTypeface(Fonts.face((String) style.get("font"), FontNames.weightValue(style.get("font_weight"))));
+            float textPx = Math.max(12f, h * .020f);
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textPx);
+            int px = Math.max(10, Math.round(textPx * 1.1f));
+            int py = Math.max(6, Math.round(textPx * .45f));
+            setPadding(px, py, px, py);
+            setMinHeight(0);
+            setMinimumHeight(0);
         }
 
         private boolean selectingChip;
@@ -263,17 +290,21 @@ final class Overlay implements CardBoard.Display {
         }
 
         /** Renders call this often: only a changed setting shows the hint again. */
-        void brief(boolean brief) {
-            if (this.brief == brief) return;
-            this.brief = brief;
+        void mode(String mode) {
+            if (this.mode.equals(mode)) return;
+            this.mode = mode;
             reveal();
         }
 
         private void reveal() {
             removeCallbacks(fade);
             animate().cancel();
+            if ("never".equals(mode)) {
+                setAlpha(0f);
+                return;
+            }
             setAlpha(1f);
-            if (brief) postDelayed(fade, HUD_CLOSE_HINT_MS);
+            if ("briefly".equals(mode)) postDelayed(fade, HUD_CLOSE_HINT_MS);
         }
 
         @Override public void onWindowFocusChanged(boolean focused) {
@@ -295,8 +326,14 @@ final class Overlay implements CardBoard.Display {
 
         @Override public boolean dispatchKeyEvent(KeyEvent event) {
             if (chipKey(this,event,true)) return true;
-            if (event.getKeyCode() != KeyEvent.KEYCODE_BACK) {
-                if (!brief) return super.dispatchKeyEvent(event);
+            int code = event.getKeyCode();
+            if (code != KeyEvent.KEYCODE_BACK) {
+                if ("never".equals(mode)) {
+                    if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                            || code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_SPACE) return true;
+                    return super.dispatchKeyEvent(event);
+                }
+                if (!"briefly".equals(mode)) return super.dispatchKeyEvent(event);
                 // A faded hint never acts: the first key only shows it again.
                 boolean hidden = getAlpha() < 1f;
                 if (event.getAction() == KeyEvent.ACTION_DOWN) reveal();
@@ -307,10 +344,10 @@ final class Overlay implements CardBoard.Display {
         }
     }
 
-    private void syncHudClose(boolean needed, boolean brief, Point size) {
+    private void syncHudClose(boolean needed, String visibility, Point size) {
         if (!needed) { remove(hudClose); hudClose = null; return; }
-        if (hudClose != null) { hudClose.brief(brief); return; }
-        hudClose = new HudClose(brief);
+        if (hudClose != null) { hudClose.mode(visibility); return; }
+        hudClose = new HudClose(visibility, settings.chipVisual(null), size.y);
         WindowManager.LayoutParams p = params(-2, -2, "bottom_center", size);
         p.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
         p.alpha = 1f;
@@ -1103,7 +1140,7 @@ final class Overlay implements CardBoard.Display {
             }
             renderChips(size, chipRows, clock);
             syncHudClose(enabled && cards.hudOpen() && cards.focusOwner() == null && !service.pairingVisible(),
-                    "briefly".equals(display.get("hud_close_visibility")), size);
+                    (String) display.get("hud_close_visibility"), size);
             MonitorShortcut.refresh();
         }
     }
@@ -1276,7 +1313,8 @@ final class Overlay implements CardBoard.Display {
             if (selectedChip != null && (fullscreenCamera || !cards.hudOpen() || service.pairingVisible()
                     || chipOwner == null || !chipOwner.hasWindowFocus())) { leaveChips(); rebuild = true; }
             if (rebuild) {
-                Map<String,ChipLayout.Group> updated = ChipLayout.groups(rows, (String) config.get("chip_placement"));
+                int maxChips = (int) config.get("chip_max_visible");
+                Map<String,ChipLayout.Group> updated = ChipLayout.groups(rows, (String) config.get("chip_placement"), maxChips);
                 if (selectedChip != null) {
                     List<Map<String,Object>> actions = ChipLayout.actions(updated);
                     int at = ChipLayout.survivor(actions,selectedChip,selectedIndex);
@@ -1287,7 +1325,7 @@ final class Overlay implements CardBoard.Display {
                         selectedChip = actions.get(at);
                         String position = ChipLayout.positionOf(updated,selectedChip);
                         ChipLayout.Group group = updated.get(position);
-                        group.reveal((String)selectedChip.get("id"),chipOffsets.getOrDefault(position,0));
+                        group.reveal((String)selectedChip.get("id"),chipOffsets.getOrDefault(position,0), maxChips);
                         chipOffsets.put(position,group.offset);
                         tipSettledAt = SystemClock.uptimeMillis()+ChipBar.MOVE_MS+ChipBar.ENTER_MS+120;
                         hideTip();

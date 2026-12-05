@@ -28,7 +28,7 @@ final class ChipBar extends LinearLayout {
     static final long MOVE_MS = 300, ENTER_MS = 260, LEAVE_MS = 150;
     /** A chip that stays waits this long while removed chips fade, so it never slides beneath one of them. */
     static final long MAKE_ROOM_MS = 110;
-    private android.widget.TextClock clock;
+    private View clock;
     /** The current children by chip id (the clock and the overflow count included). */
     private final Map<String, View> keyed = new java.util.HashMap<>();
     private int heldWidth, heldHeight;
@@ -121,7 +121,12 @@ final class ChipBar extends LinearLayout {
             slots.add(slot(previous, count, settings.chipVisual(null), images, -1, height));
         }
         for (Slot slot : slots) keyed.put(slot.id, slot);
-        int gap = Math.max(1, Math.round(7f * height / 1080));
+        Map<String, Object> chipBase = settings.chipVisual(null);
+        String gapStyle = (String) chipBase.get("chip_gap");
+        float gapBase = "compact".equals(gapStyle) ? 4f : "roomy".equals(gapStyle) ? 12f : 7f;
+        int gap = Math.max(1, Math.round(gapBase * height / 1080f));
+        boolean vertical = "column".equals(settings.display().get("chip_layout"));
+        setOrientation(vertical ? VERTICAL : HORIZONTAL);
         int inset = Math.round((int)settings.display().get("status_edge_inset") * height / 1080f);
         // The row owns the edge inset. Decorative bounds of neighboring chips may overlap.
         int reserve = inset;
@@ -131,59 +136,124 @@ final class ChipBar extends LinearLayout {
         }
         setPadding(groupPosition.endsWith("left") ? inset : reserve, groupPosition.startsWith("top") ? inset : reserve,
                 groupPosition.endsWith("right") ? inset : reserve, groupPosition.startsWith("bottom") ? inset : reserve);
-        int available = width - getPaddingLeft() - getPaddingRight() - gap * Math.max(0, slots.size() - 1);
+        int available = width - getPaddingLeft() - getPaddingRight() - (vertical ? 0 : gap * Math.max(0, slots.size() - 1));
         clock = null;
         if (clockSettings != null) {
             Map<String,Object> display = clockSettings;
-            clock = new ClockText(getContext(), display, height);
+            ClockText timeView = new ClockText(getContext(), display, height);
             String format = (String)display.get("clock_format");
+            boolean seconds = Boolean.TRUE.equals(display.get("clock_seconds"));
             java.util.Locale locale = getResources().getConfiguration().getLocales().get(0);
-            String shortTime = android.text.format.DateFormat.getBestDateTimePattern(locale, "hm");
-            String longTime = android.text.format.DateFormat.getBestDateTimePattern(locale, "Hm");
-            clock.setFormat12Hour("24h".equals(format) ? longTime : shortTime);
-            clock.setFormat24Hour("12h".equals(format) ? shortTime : longTime);
-            clock.setTypeface(Fonts.face((String) display.get("clock_font"), FontNames.weightValue(display.get("clock_weight"))));
-            clock.setSingleLine();
-            clock.setTextColor(Color.parseColor((String)display.get("clock_color")));
+            String shortTime = android.text.format.DateFormat.getBestDateTimePattern(locale, seconds ? "hms" : "hm");
+            String longTime = android.text.format.DateFormat.getBestDateTimePattern(locale, seconds ? "Hms" : "Hm");
+            timeView.setFormat12Hour("24h".equals(format) ? longTime : shortTime);
+            timeView.setFormat24Hour("12h".equals(format) ? shortTime : longTime);
+            android.graphics.Typeface clockFace = Fonts.face((String) display.get("clock_font"),
+                    FontNames.weightValue(display.get("clock_weight")));
+            timeView.setTypeface(clockFace);
+            timeView.setSingleLine();
+            int clockColor = Color.parseColor((String)display.get("clock_color"));
+            timeView.setTextColor(clockColor);
             String size = (String)display.get("clock_size");
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_PX, height * ("huge".equals(size) ? .10f : "xlarge".equals(size) ? .07f
-                    : "large".equals(size) ? .04f : "medium".equals(size) ? .03f : .022f));
-
-            clock.measure(0,0);
+            float clockPx = height * ("huge".equals(size) ? .10f : "xlarge".equals(size) ? .07f
+                    : "large".equals(size) ? .04f : "medium".equals(size) ? .03f : .022f);
+            timeView.setTextSize(TypedValue.COMPLEX_UNIT_PX, clockPx);
+            timeView.measure(0,0);
             // Reserve the widest digit for each digit position, and space for the longer day period.
             float digit = 0;
-            for (int i = 0; i < 10; i++) digit = Math.max(digit, clock.getPaint().measureText(String.valueOf(i)));
-            float extra = 2 * digit;
+            for (int i = 0; i < 10; i++) digit = Math.max(digit, timeView.getPaint().measureText(String.valueOf(i)));
+            float extra = (seconds ? 3 : 2) * digit;
             if (!"24h".equals(format)) {
                 String[] periods = new java.text.DateFormatSymbols(locale).getAmPmStrings();
-                extra += Math.abs(clock.getPaint().measureText(periods[0]) - clock.getPaint().measureText(periods[1]));
+                extra += Math.abs(timeView.getPaint().measureText(periods[0]) - timeView.getPaint().measureText(periods[1]));
             }
-            int reserved = Math.min(available / 2, clock.getMeasuredWidth() + (int)Math.ceil(extra));
-            available -= reserved + gap;
             boolean right = ((String)display.get("clock_placement")).endsWith("right");
-            clock.setGravity((right ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL);
-            clock.setMaxWidth(reserved);
-            clock.setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
-            if (!right) addView(clock);
+            int clockGravity = (right ? Gravity.RIGHT : Gravity.LEFT) | Gravity.CENTER_VERTICAL;
+            timeView.setGravity(clockGravity);
+            String dateMode = (String) display.getOrDefault("clock_date", "none");
+            boolean showDate = "short".equals(dateMode) || "full".equals(dateMode);
+            boolean pill = Boolean.TRUE.equals(display.get("clock_pill"));
+            View clockView = timeView;
+            if (showDate || pill) {
+                LinearLayout box = new LinearLayout(getContext());
+                box.setOrientation(VERTICAL);
+                box.setGravity(right ? Gravity.END : Gravity.START);
+                box.addView(timeView, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+                if (showDate) {
+                    timeView.setIncludeFontPadding(false);
+                    ClockText dateView = new ClockText(getContext(), display, height);
+                    dateView.setIncludeFontPadding(false);
+                    String pattern = android.text.format.DateFormat.getBestDateTimePattern(locale,
+                            "full".equals(dateMode) ? "EEEE MMMM d" : "EEE MMM d");
+                    dateView.setFormat12Hour(pattern);
+                    dateView.setFormat24Hour(pattern);
+                    dateView.setTypeface(clockFace);
+                    dateView.setSingleLine();
+                    dateView.setTextColor(clockColor);
+                    dateView.setAlpha(.85f);
+                    dateView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, clockPx * .52f));
+                    dateView.setGravity(clockGravity);
+                    LayoutParams dateLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+                    dateLp.topMargin = Math.max(1, Math.round(clockPx * .06f));
+                    box.addView(dateView, dateLp);
+                }
+                if (pill) {
+                    GradientDrawable bgShape = new GradientDrawable();
+                    int pillAlpha = Math.round(255 * (int) chipBase.get("opacity") / 100f);
+                    bgShape.setColor((Color.parseColor((String) chipBase.get("background")) & 0xffffff) | (pillAlpha << 24));
+                    String pillBorder = (String) chipBase.get("border");
+                    if (!"none".equals(pillBorder)) {
+                        float bf = "thin".equals(pillBorder) ? .001f : "medium".equals(pillBorder) ? .002f : .0035f;
+                        bgShape.setStroke(Math.max(1, Math.round(bf * height)),
+                                Color.parseColor((String) chipBase.get("border_color")));
+                    }
+                    String corner = (String) chipBase.get("corner");
+                    float radius = "none".equals(corner) ? 0f : "small".equals(corner) ? .012f * height
+                            : "medium".equals(corner) ? .02f * height : "large".equals(corner) ? .03f * height : height / 2f;
+                    bgShape.setCornerRadius(radius);
+                    box.setBackground(bgShape);
+                    int px = Math.max(4, Math.round(clockPx * .55f));
+                    int py = Math.max(2, Math.round(clockPx * .22f));
+                    box.setPadding(px, py, px, py);
+                }
+                clockView = box;
+            }
+            clockView.measure(0, 0);
+            int reserved = Math.min(vertical ? available : available / 2, clockView.getMeasuredWidth() + (int)Math.ceil(extra));
+            if (!vertical) available -= reserved + gap;
+            timeView.setMaxWidth(reserved);
+            clockView.setLayoutParams(new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT));
+            clock = clockView;
+            if (!right || vertical) addView(clock);
         }
         // Short labels leave their unused share to longer neighbors.
-        List<Slot> shortestFirst = new ArrayList<>(slots);
-        shortestFirst.sort(Comparator.comparingInt(s -> s.naturalWidth));
-        int remaining = slots.size();
-        for (Slot slot : shortestFirst) {
-            slot.fit(available / remaining--);
-            available -= slot.getMeasuredWidth();
+        if (vertical) {
+            for (Slot slot : slots) slot.fit(available);
+        } else {
+            List<Slot> shortestFirst = new ArrayList<>(slots);
+            shortestFirst.sort(Comparator.comparingInt(s -> s.naturalWidth));
+            int remaining = slots.size();
+            for (Slot slot : shortestFirst) {
+                slot.fit(available / remaining--);
+                available -= slot.getMeasuredWidth();
+            }
         }
         setGravity((groupPosition.endsWith("left") ? Gravity.LEFT : groupPosition.endsWith("right") ? Gravity.RIGHT
-                : Gravity.CENTER_HORIZONTAL) | Gravity.CENTER_VERTICAL);
+                : Gravity.CENTER_HORIZONTAL) | (vertical ? Gravity.TOP : Gravity.CENTER_VERTICAL));
         for (Slot slot : slots) {
             LayoutParams lp = new LayoutParams(slot.getMeasuredWidth(), slot.getMeasuredHeight());
-            if (getChildCount() > 0) lp.leftMargin = gap;
+            if (getChildCount() > 0) {
+                if (vertical) lp.topMargin = gap;
+                else lp.leftMargin = gap;
+            }
             addView(slot, lp);
         }
         if (clock != null && clock.getParent() == null) {
             LayoutParams lp = (LayoutParams)clock.getLayoutParams();
-            if (!slots.isEmpty()) lp.leftMargin = gap;
+            if (!slots.isEmpty()) {
+                if (vertical) lp.topMargin = gap;
+                else lp.leftMargin = gap;
+            }
             addView(clock, lp);
         }
         if (clock != null) keyed.put(CLOCK, clock);
@@ -346,7 +416,9 @@ final class ChipBar extends LinearLayout {
                     : "rounded".equals(chipShape) || "auto".equals(chipShape) && "none".equals(style.get("corner"))
                             ? .012f * h : -1;
 
-            int size = Math.max(1, Math.round(.022f * h));
+            String chipSize = (String) style.get("chip_size");
+            float sizeFactor = "small".equals(chipSize) ? .017f : "large".equals(chipSize) ? .028f : .022f;
+            int size = Math.max(1, Math.round(sizeFactor * h));
             content = new LinearLayout(context);
             content.setGravity(Gravity.CENTER_VERTICAL);
             int alpha = Math.round(255 * (int) style.get("opacity") / 100f);
@@ -357,8 +429,10 @@ final class ChipBar extends LinearLayout {
                 shape.setStroke(Math.max(1, Math.round(factor * h)), Color.parseColor((String) style.get("border_color")));
             }
             content.setBackground(shape);
-            int horizontalPadding = circle ? size / 3 : 3 * size / 4;
-            int verticalPadding = size / 3;
+            String chipPad = (String) style.get("chip_padding");
+            float padScale = "compact".equals(chipPad) ? .6f : "roomy".equals(chipPad) ? 1.4f : 1f;
+            int horizontalPadding = Math.max(1, Math.round((circle ? size / 3f : 3f * size / 4f) * padScale));
+            int verticalPadding = Math.max(1, Math.round((size / 3f) * padScale));
             content.setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding);
             String icon = (String) row.get("icon");
             View glyph = IconViews.styled(context, icon, size, tint, style.get("icon_color"), images);

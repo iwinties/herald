@@ -1166,7 +1166,14 @@ public final class PureTest {
                 {"button_style","solid outline underline raised"}, {"button_shape","square rounded pill"}, {"button_spacing","compact normal roomy"},
                 {"button_background","#654321"}, {"button_text_color","#13579A"},
                 {"button_focus_background","#ABCDEF"}, {"button_focus_text_color","#010203"},
-                {"label","none category"}, {"size","full"}};
+                {"label","none category"}, {"size","full"},
+                {"camera_header","bar overlay brief none"}, {"live_badge","show dot dot_live hide"},
+                {"live_badge_color","auto #FF5252"}, {"camera_buttons","always on_focus"},
+                {"wall_labels","show top hide"}, {"media_fit","fit crop"},
+                {"padding","compact normal roomy"}, {"image_position","bottom left right"},
+                {"text_align","start center"}, {"progress_bar","none bottom"},
+                {"chip_size","small medium large"}, {"chip_padding","compact normal roomy"},
+                {"chip_gap","compact normal roomy"}};
         for (String[] row : values) {
             for (String value : row[1].split(" ")) eq(value, s.resolve("general", Json.fields(row[0], value)).fields.get(row[0]), row[0]);
             try {
@@ -1174,6 +1181,86 @@ public final class PureTest {
                 throw new AssertionError("accepted invalid " + row[0]);
             } catch (Settings.Invalid invalid) { eq("style." + row[0], invalid.field, "field"); }
         }
+        eq(0, s.resolve("general", Json.fields("max_lines", 0)).fields.get("max_lines"), "max_lines 0");
+        eq(4, s.resolve("general", Json.fields("max_lines", 4)).fields.get("max_lines"), "max_lines 4");
+        try {
+            s.resolve("general", Json.fields("max_lines", 11));
+            throw new AssertionError("accepted invalid max_lines");
+        } catch (Settings.Invalid invalid) { eq("style.max_lines", invalid.field, "max_lines bound"); }
+        // Camera, card, chip style & display options propagate Look -> Category -> Card/Monitor/Chip and restore cleanly from legacy JSON.
+        Fake f = new Fake();
+        f.settings.putLook("clean_cam", Json.fields("name", "Clean Cam", "style", Json.fields(
+                "camera_header", "brief", "live_badge", "dot_live", "live_badge_color", "#FF4040",
+                "camera_buttons", "on_focus", "wall_labels", "top", "media_fit", "crop",
+                "padding", "compact", "image_position", "left", "max_lines", 3,
+                "text_align", "center", "progress_bar", "bottom",
+                "chip_size", "large", "chip_padding", "roomy", "chip_gap", "compact")));
+        f.settings.putCategory("camera", Json.fields("look", "clean_cam"));
+        f.settings.put(Json.fields("display", Json.fields(
+                "hud_close_visibility", "never", "hud_on_card", "keep", "clock_pill", true, "clock_date", "short",
+                "clock_seconds", true, "chip_max_visible", 8, "chip_layout", "column")));
+        f.restart();
+        Map<String, Object> fromCat = new CardSpec(Json.fields("category", "camera",
+                "video", Json.fields("url", "rtsp://fixture.invalid/v")), f.settings).style.fields;
+        eq("brief", fromCat.get("camera_header"), "look propagates camera_header to card");
+        eq("dot_live", fromCat.get("live_badge"), "look propagates live_badge to card");
+        eq("#FF4040", fromCat.get("live_badge_color"), "look propagates live_badge_color to card");
+        eq("compact", fromCat.get("padding"), "look propagates padding to card");
+        eq("on_focus", fromCat.get("camera_buttons"), "look propagates camera_buttons to card");
+        eq("top", fromCat.get("wall_labels"), "look propagates wall_labels to card");
+        eq("crop", fromCat.get("media_fit"), "look propagates media_fit to card");
+        eq("left", fromCat.get("image_position"), "look propagates image_position to card");
+        eq(3, fromCat.get("max_lines"), "look propagates max_lines to card");
+        eq("center", fromCat.get("text_align"), "look propagates text_align to card");
+        eq("bottom", fromCat.get("progress_bar"), "look propagates progress_bar to card");
+        MonitorSpec inherited = new MonitorSpec(Json.fields("category", "camera",
+                "streams", List.of("rtsp://fixture.invalid/a", "rtsp://fixture.invalid/b")), f.settings);
+        eq("brief", inherited.streams.get(0).style.fields.get("camera_header"), "look propagates camera_header to monitor");
+        eq("on_focus", inherited.streams.get(1).style.fields.get("camera_buttons"), "look propagates camera_buttons to monitor");
+        eq("crop", inherited.streams.get(0).style.fields.get("media_fit"), "look propagates media_fit to monitor");
+        MonitorSpec overridden = new MonitorSpec(Json.fields("category", "camera",
+                "streams", List.of("rtsp://fixture.invalid/a"),
+                "style", Json.fields("camera_header", "overlay", "camera_buttons", "always")), f.settings);
+        eq("overlay", overridden.streams.get(0).style.fields.get("camera_header"), "monitor style overrides look camera_header");
+        eq("always", overridden.streams.get(0).style.fields.get("camera_buttons"), "monitor style overrides look camera_buttons");
+        f.chips.put("sized", Json.fields("text", "Door", "style", Json.fields("chip_size", "small", "chip_padding", "compact")));
+        Map<String, Object> chipStyle = Settings.object(f.chips.rows().get(0).get("style"), "style");
+        eq("small", chipStyle.get("chip_size"), "per-chip chip_size");
+        eq("compact", chipStyle.get("chip_padding"), "per-chip chip_padding");
+        failure(() -> f.chips.put("bad_gap", Json.fields("text", "Door", "style", Json.fields("chip_gap", "roomy"))),
+                400, "bad chip");
+        eq("never", f.settings.display().get("hud_close_visibility"), "display hud_close_visibility never");
+        eq("keep", f.settings.display().get("hud_on_card"), "display hud_on_card keep");
+        eq(true, f.settings.display().get("clock_pill"), "display clock_pill");
+        eq("short", f.settings.display().get("clock_date"), "display clock_date");
+        eq(true, f.settings.display().get("clock_seconds"), "display clock_seconds");
+        eq(8, f.settings.display().get("chip_max_visible"), "display chip_max_visible");
+        eq("column", f.settings.display().get("chip_layout"), "display chip_layout");
+        List<Map<String, Object>> many = new ArrayList<>();
+        for (int i = 0; i < 9; i++) many.add(Json.fields("id", "c" + i, "position", "top_left"));
+        ChipLayout.Group wide = ChipLayout.groups(many, "top_left", 8).get("top_left");
+        eq(8, wide.visible.size(), "custom chip_max_visible");
+        eq(1, wide.hidden, "custom chip_max_visible overflow");
+        String legacy = "{\"schema\":2,\"revision\":1,\"categories\":[{\"id\":\"camera\",\"look\":\"classic\",\"style\":{}}],\"looks\":[]}";
+        Settings restored = new Settings("TV", legacy, doc -> {}, f.events);
+        eq("bar", restored.effective("camera").get("camera_header"), "legacy settings default camera_header");
+        eq("show", restored.effective("camera").get("live_badge"), "legacy settings default live_badge");
+        eq("auto", restored.effective("camera").get("live_badge_color"), "legacy settings default live_badge_color");
+        eq("normal", restored.effective("camera").get("padding"), "legacy settings default padding");
+        eq("always", restored.effective("camera").get("camera_buttons"), "legacy settings default camera_buttons");
+        eq("show", restored.effective("camera").get("wall_labels"), "legacy settings default wall_labels");
+        eq("fit", restored.effective("camera").get("media_fit"), "legacy settings default media_fit");
+        eq("bottom", restored.effective("camera").get("image_position"), "legacy settings default image_position");
+        eq(0, restored.effective("camera").get("max_lines"), "legacy settings default max_lines");
+        eq("start", restored.effective("camera").get("text_align"), "legacy settings default text_align");
+        eq("none", restored.effective("camera").get("progress_bar"), "legacy settings default progress_bar");
+        eq("medium", restored.effective("camera").get("chip_size"), "legacy settings default chip_size");
+        eq(5, restored.display().get("chip_max_visible"), "legacy display default chip_max_visible");
+        eq("row", restored.display().get("chip_layout"), "legacy display default chip_layout");
+        eq(false, restored.display().get("clock_pill"), "legacy display default clock_pill");
+        eq("none", restored.display().get("clock_date"), "legacy display default clock_date");
+        eq(false, restored.display().get("clock_seconds"), "legacy display default clock_seconds");
+        eq("pause", restored.display().get("hud_on_card"), "legacy display default hud_on_card");
     }
 
     static void iconValues() {
@@ -1242,6 +1329,7 @@ public final class PureTest {
         badSettings(f, token, at("display.chip_visibility", "bad"), "display.chip_visibility");
         badSettings(f, token, at("display.clock_visibility", "bad"), "display.clock_visibility");
         badSettings(f, token, at("display.hud_close_visibility", "with_cards"), "display.hud_close_visibility");
+        badSettings(f, token, at("display.hud_on_card", "ignore"), "display.hud_on_card");
         badSettings(f, token, at("display.clock_size", "giant"), "display.clock_size");
         badSettings(f, token, at("display.clock_font", "script"), "display.clock_font");
         ok(f.settingsRequest("PUT", "/v1/settings", token, Json.fields("display", Json.fields("clock_font", "thin", "clock_size", "huge"))));
@@ -2803,9 +2891,10 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued last_card "
-                + "chips chip_actions_v1 video_schemes clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 video_schemes clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(true, status.get("chip_actions_v1"), "actionable chip capability");
+        eq(true, status.get("style_v2"), "style v2 capability");
         eq(List.of("http", "https", "rtsp", "rtsps"), status.get("video_schemes"), "playable video schemes");
         eq(1.0, status.get("event_seq"), "current cursor");
         eq(f.events.stream, status.get("stream"), "same stream as events");
@@ -2906,6 +2995,9 @@ public final class PureTest {
                     "button_background", "#303A46", "button_text_color", "#DCE3EA",
                     "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8"));
             expected.get(i).putAll(Style.CHIP_FOCUS_DEFAULTS);
+            expected.get(i).putAll(Style.CAMERA_DEFAULTS);
+            expected.get(i).putAll(Style.CARD_STYLE_DEFAULTS);
+            expected.get(i).putAll(Style.CHIP_STYLE_DEFAULTS);
             eq(expected.get(i), row.get("effective"), "resolved " + ids[i]);
             eq(Json.fields(), row.get("style"), "sparse " + ids[i]);
         }
@@ -4180,6 +4272,91 @@ public final class PureTest {
         eq(true, hudFake.cards.setHud(true).get("open"), "clock-only HUD");
         check(hudFake.cards.showIndicator("on_demand", false), "manual status reveal");
         hudFake.cards.setHud(false);
+        // HUD behavior when an interactive card arrives (pause / keep / close) and monitor protection from same-category replace.
+        Fake hudCard = new Fake();
+        hudCard.settings.put(at("display.clock_enabled", true));
+        eq("pause", hudCard.settings.display().get("hud_on_card"), "hud_on_card defaults to pause");
+        hudCard.cards.postMonitor(new MonitorSpec(Json.fields("id", "hud_cam", "category", "camera",
+                "visibility", "hud", "streams", List.of(
+                        Json.fields("url", url, "name", "Front"),
+                        Json.fields("url", url, "name", "Back"))), hudCard.settings));
+        hudCard.cards.setHud(true);
+        eq("visible", hudCard.cards.hudStatus().get("monitor_state"), "HUD monitor visible");
+        hudCard.cards.monitorDirection(hudCard.cards.focusOwner(), KeyPolicy.RIGHT);
+        eq("Back", hudCard.cards.focusOwner().title, "switched HUD monitor to second feed");
+        // Non-focusable same-category replace card must not evict or pause the HUD monitor, while queue still waits behind it.
+        hudCard.post("cam_note", "category", "camera", "style", Json.fields("stacking", "replace"));
+        eq(true, hudCard.cards.hudStatus().get("open"), "non-focusable camera card keeps HUD open");
+        eq("visible", hudCard.cards.hudStatus().get("monitor_state"), "same-category replace does not evict monitor");
+        hudCard.cards.delete("cam_note");
+        hudCard.post("cam_q", "category", "camera", "style", Json.fields("stacking", "queue"));
+        state(hudCard, "cam_q", "queued", null);
+        hudCard.cards.delete("cam_q");
+        // Expand HUD monitor, then deliver an interactive camera card in pause mode.
+        hudCard.cards.press(hudCard.cards.focusOwner(), 0);
+        check(hudCard.cards.showing().stream().filter(e -> "hud_cam".equals(e.spec.id)).findFirst().get().expanded, "expanded HUD monitor");
+        CardSpec alertCam = new CardSpec(Json.fields("id", "door_cam", "category", "camera", "title", "Front",
+                "style", Json.fields("stacking", "replace"),
+                "buttons", List.of(Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), hudCard.settings);
+        hudCard.cards.post(alertCam);
+        eq(false, hudCard.cards.hudStatus().get("open"), "pause mode hides HUD during interactive card");
+        eq(true, hudCard.cards.hudStatus().get("paused"), "pause mode reports paused");
+        eq("hidden", hudCard.cards.hudStatus().get("monitor_state"), "pause mode hides HUD monitor");
+        eq(alertCam, hudCard.cards.focusOwner(), "incoming card owns focus");
+        hudCard.cards.back(alertCam, 2000);
+        eq(true, hudCard.cards.hudStatus().get("open"), "pause mode restores HUD after card clears");
+        eq(false, hudCard.cards.hudStatus().get("paused"), "pause flag cleared on restore");
+        eq("visible", hudCard.cards.hudStatus().get("monitor_state"), "HUD monitor restored");
+        eq("Back", hudCard.cards.focusOwner().title, "restored HUD monitor preserves feed");
+        check(hudCard.cards.showing().stream().filter(e -> "hud_cam".equals(e.spec.id)).findFirst().get().expanded,
+                "restored HUD monitor preserves expanded state");
+        // Cancel pause via setHud(false) and via screen sleep.
+        CardSpec alert2 = new CardSpec(Json.fields("id", "door_cam2", "category", "camera", "title", "Front",
+                "style", Json.fields("stacking", "replace"),
+                "buttons", List.of(Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), hudCard.settings);
+        hudCard.cards.post(alert2);
+        eq(true, hudCard.cards.hudStatus().get("paused"), "paused again");
+        hudCard.cards.setHud(false);
+        eq(false, hudCard.cards.hudStatus().get("paused"), "explicit close cancels pause");
+        hudCard.cards.delete(alert2.id);
+        eq(false, hudCard.cards.hudStatus().get("open"), "stays closed after cancelled pause");
+        hudCard.cards.setHud(true);
+        CardSpec alertSleep = new CardSpec(Json.fields("id", "door_sleep", "category", "camera", "title", "Front",
+                "style", Json.fields("stacking", "replace"),
+                "buttons", List.of(Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), hudCard.settings);
+        hudCard.cards.post(alertSleep);
+        eq(true, hudCard.cards.hudStatus().get("paused"), "paused before sleep");
+        hudCard.cards.screen(false);
+        eq(false, hudCard.cards.hudStatus().get("paused"), "sleep cancels paused HUD");
+        hudCard.cards.screen(true);
+        hudCard.cards.delete(alertSleep.id);
+        eq(false, hudCard.cards.hudStatus().get("open"), "HUD stays closed after sleep cancelled pause");
+        // Keep mode: HUD and monitor stay visible alongside the incoming card; Back dismisses card first.
+        hudCard.settings.put(at("display.hud_on_card", "keep"));
+        hudCard.cards.setHud(true);
+        eq("visible", hudCard.cards.hudStatus().get("monitor_state"), "reopened for keep mode");
+        CardSpec keepAlert = new CardSpec(Json.fields("id", "door_keep", "category", "camera", "title", "Front",
+                "style", Json.fields("stacking", "replace"),
+                "buttons", List.of(Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), hudCard.settings);
+        hudCard.cards.post(keepAlert);
+        eq(true, hudCard.cards.hudStatus().get("open"), "keep mode leaves HUD open");
+        eq(false, hudCard.cards.hudStatus().get("paused"), "keep mode never pauses");
+        eq("visible", hudCard.cards.hudStatus().get("monitor_state"), "keep mode keeps HUD monitor visible");
+        eq(2, hudCard.cards.showing().size(), "both monitor and incoming card visible");
+        eq(keepAlert, hudCard.cards.focusOwner(), "incoming card takes focus in keep mode");
+        hudCard.cards.back(keepAlert, 3000);
+        eq(true, hudCard.cards.hudStatus().get("open"), "Back dismissed incoming card without closing HUD");
+        eq("hud_cam", hudCard.cards.focusOwner().id, "focus returned to HUD monitor");
+        // Close mode: HUD closes permanently when an interactive card arrives.
+        hudCard.settings.put(at("display.hud_on_card", "close"));
+        CardSpec closeAlert = new CardSpec(Json.fields("id", "door_close", "category", "camera", "title", "Front",
+                "style", Json.fields("stacking", "replace"),
+                "buttons", List.of(Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), hudCard.settings);
+        hudCard.cards.post(closeAlert);
+        eq(false, hudCard.cards.hudStatus().get("open"), "close mode closes HUD");
+        eq(false, hudCard.cards.hudStatus().get("paused"), "close mode does not pause");
+        hudCard.cards.delete(closeAlert.id);
+        eq(false, hudCard.cards.hudStatus().get("open"), "close mode stays closed after card clears");
         check(KeyPolicy.focusDistance(100,0,true,22) < KeyPolicy.focusDistance(12,20,false,22),"aligned right target first");
         check(Double.isInfinite(KeyPolicy.focusDistance(100,0,true,21)), "no target behind arrow");
         check(KeyPolicy.focusDistance(0,-20,true,19) < KeyPolicy.focusDistance(0,-80,true,19),"nearest upward target");

@@ -44,7 +44,7 @@ Camera sources from `webrtc` cameras keep working when Home Assistant restarts: 
 
 Each paired TV has a notification entity, a remote-button event entity, sensors for screen state, sound, overlay permission, quiet time and recent cards or audio, and an update entity that shows when the TV app is older than the integration (it links the release and never installs).
 
-The screen-state binary sensor exposes `chip_actions_v1`. When that attribute is true, the TV supports actionable chips, temporary reminder windows, and focus and tooltip styling. Automations can send a plain chip to a TV that still runs an older version.
+The screen-state binary sensor exposes `chip_actions_v1`. When that attribute is true, the TV supports actionable chips, temporary reminder windows, and focus and tooltip styling. Automations can send a plain chip to a TV that still runs an older version. Similarly, Home Assistant checks the receiver's `style_v2` capability before sending the newer camera, card, chip or display options (`camera_header`, `live_badge`, `camera_buttons`, `wall_labels`, `media_fit`, `padding`, `image_position`, `max_lines`, `text_align`, `progress_bar`, `chip_size`/`chip_padding`/`chip_gap`, `clock_pill`, `clock_date`, `clock_seconds`, `chip_max_visible`, `chip_layout`, `hud_close_visibility: never`, `hud_on_card`) and returns a clear update prompt rather than a raw error if a TV is still on an older release.
 
 If a TV that was on stops answering for 15 minutes, Home Assistant shows a repair asking you to open Herald on that TV. It clears when the TV answers.
 
@@ -131,7 +131,7 @@ If only the wall has poor pacing, reduce `max` to show fewer cells per page and 
 
 ### Camera monitors
 
-`herald.show_monitor` takes `mode` (`single`, `rotate` or `wall`), `interval` (5–600 seconds), `max` (wall cameras per screen, 1–9) and `start` (`minimized` or `expanded`). `buttons` replaces Expand and Dismiss with your own (keep one Dismiss); a press of an event button arrives as a `herald_event` of type `card.button` with the monitor's `mode`, and on the TV's `event.<name>_button` entity with `card`, `button`, `mode` and `stream_index` attributes; the monitor stays open. [Cycle a monitor's layout from the TV](../examples/home-assistant.md#cycle-a-monitor-between-single-rotating-and-wall)
+`herald.show_monitor` takes `mode` (`single`, `rotate` or `wall`), `interval` (5–600 seconds), `max` (wall cameras per screen, 1–9) and `start` (`minimized` or `expanded`). `buttons` replaces Expand and Dismiss with your own (keep one Dismiss); a press of an event button arrives as a `herald_event` of type `card.button` with the monitor's `mode`, and on the TV's `event.<name>_button` entity with `card`, `button`, `mode` and `stream_index` attributes; the monitor stays open. Use `style.camera_header` (`bar`, `overlay`, `brief`, `none`), `style.live_badge` (`show`, `dot`, `dot_live`, `hide`), `style.live_badge_color`, `style.wall_labels` (`show`, `top`, `hide`), `style.media_fit` (`fit`, `crop`), `style.padding` (`compact`, `normal`, `roomy`) and `style.camera_buttons` (`always`, `on_focus`) — in a Look, category or per-call `style` — for minimal or frameless corner feeds. [Cycle a monitor's layout from the TV](../examples/home-assistant.md#cycle-a-monitor-between-single-rotating-and-wall)
 
 ```yaml
 action: herald.show_monitor

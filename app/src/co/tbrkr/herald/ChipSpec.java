@@ -19,7 +19,11 @@ final class ChipSpec {
             "transition_in", "transition_out", "font", "font_weight"));
 
 
-    static { STYLE_KEYS.addAll(Style.CHIP_FOCUS_DEFAULTS.keySet()); }
+    static {
+        STYLE_KEYS.addAll(Style.CHIP_FOCUS_DEFAULTS.keySet());
+        STYLE_KEYS.addAll(Style.CHIP_STYLE_DEFAULTS.keySet());
+        STYLE_KEYS.remove("chip_gap");
+    }
 
     private ChipSpec(String id, Map<String, Object> doc, long seconds, boolean stored, Predicate<String> knownLook) {
         this.id = id;

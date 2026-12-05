@@ -16,7 +16,7 @@ The clock and status chips each have a visibility setting in **Display**.
 
 In **Display**, choose the clock's font, weight (thin to black) and size (small to huge). A font is a built-in (sans, condensed, serif, mono, light or thin), a family the TV already has (`system:<family>`), or a Google Font set from Home Assistant or the API (`google:<Family>`, optionally with a weight such as `google:Rubik:500`). The TV downloads a Google Font once and keeps it. Until it arrives, the clock uses sans. [Font values](API.md#get-v1fonts) · [Privacy](PRIVACY.md)
 
-The clock also needs **Show clock** enabled. Fullscreen video hides both indicators. Closing the HUD restores each indicator’s chosen behavior. Chips expire on their original schedule.
+The clock also needs **Show clock** enabled. Optional clock display settings in **Display** include `clock_pill` (wraps the clock in a pill styled with `display.chip_look`), `clock_date` (`none`, `short`, `full`), and `clock_seconds`. For the HUD, `hud_close_visibility` (`always`, `briefly`, `never`) controls the **Close HUD · Back** hint, and `hud_on_card` (`pause` default, `keep`, `close`) chooses whether an incoming interactive card temporarily pauses and restores the HUD, keeps the HUD visible alongside the card, or closes the HUD. Fullscreen video hides both indicators. Closing the HUD restores each indicator’s chosen behavior. Chips expire on their original schedule.
 
 ## Choose an offline icon
 
@@ -102,6 +102,18 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | button_background, button_text_color | #RRGGBB fill and label for an unselected action | #303A46, #DCE3EA |
 | button_focus_background, button_focus_text_color | #RRGGBB fill and label for the action selected with the remote | #526579, #F3F6F8 |
 | label | none, category (uppercase category name) | none |
+| padding | compact, normal, roomy. Inner spacing around card text and headers. | normal |
+| image_position | bottom, left, right. Stacks still images below copy or places a thumbnail beside copy on non-camera image cards. | bottom |
+| max_lines | Integer 0–10 (0 = unlimited). Caps card message lines with ellipsis. | 0 |
+| text_align | start, center. Horizontal alignment of card header, title, message and sender. | start |
+| progress_bar | none, bottom. Draws a thin accent countdown bar along the bottom edge of timed cards. | none |
+| camera_header | bar (above video), overlay (translucent top scrim over video), brief (overlay that fades out after 3 s on arrival and camera switch), none (hides the top bar on camera cards and monitors; focused monitors float a compact hint pill over the video while browsing). | bar |
+| live_badge | show (`Live` text), dot (colored circle), dot_live (`● Live`), hide. If hidden on a video card with no title, message, sender, icon or category label, the empty header bar collapses. | show |
+| live_badge_color | `auto` (uses text color for text, `#FF5252` red for dot) or `#RRGGBB`. | auto |
+| camera_buttons | always, on_focus. Controls action buttons on camera cards and monitors. `on_focus` floats buttons over the bottom of the video and slides/fades them in only while focused. | always |
+| wall_labels | show (bottom-left of each cell), top (top-left, moving stamps to bottom-left), hide. Controls per-cell camera name labels in wall monitors. | show |
+| media_fit | fit (letterbox/pillarbox, full frame), crop (center-crop to fill without black bars). | fit |
+| chip_size, chip_padding, chip_gap | Chip text/icon size (`small`, `medium`, `large`), inner padding (`compact`, `normal`, `roomy`), and bar-level gap between chips (`compact`, `normal`, `roomy`, read from `display.chip_look`). | medium, normal, normal |
 
 ### Layout, decorations and placement
 
@@ -109,7 +121,7 @@ Cards with media or buttons always use the card layout. For text-only content, `
 
 Small, medium and large corners use 1.2%, 2% and 3% of screen height. A pill radius is half the card height. Thin, medium and thick strokes are 0.1%, 0.2% and 0.35% of screen height, at least one pixel. Soft and strong drop shadows follow the rounded edge and fade into the scene below it. Strong casts a wider, deeper shadow. The shadow stays outside the surface so translucent cards and chips keep their chosen opacity. Glow extends 0.6% in the accent or border color. Placement anchors the **content** with the configured screen edge margin (3% by default) before adding these effects. An axis filled by the content has zero margin. Decorations may clip at the screen edge. Stacking uses a 1.5% screen-height gap between content edges and centers a centered stack as a group.
 
-Chips resolve their chosen look over the base visual defaults. They use its background, opacity, border, shadow and glow. With `chip_shape: auto`, the shape is a pill except that corner `none` gives a small radius. Select `rounded`, `rectangle`, `pill` or `circle` in a Look or in the chip’s own style. A circle becomes a pill when you add text. Each chip has padding around its contents and a gap between its icon and label when both are present. Chip color supplies the accent glow and default foreground. Set the chip’s `style.text_color` and `style.icon_color` separately to keep a label readable against its chosen fill. Each position has its own bar of five plus an overflow count in the display look. Visible high chips pulse three times over 1.5 seconds on appearance, promotion, or a text, color or icon change.
+Chips resolve their chosen look over the base visual defaults. They use its background, opacity, border, shadow and glow. With `chip_shape: auto`, the shape is a pill except that corner `none` gives a small radius. Select `rounded`, `rectangle`, `pill` or `circle` in a Look or in the chip’s own style. A circle becomes a pill when you add text. Each chip has padding around its contents and a gap between its icon and label when both are present. Chip color supplies the accent glow and default foreground. Set the chip’s `style.text_color` and `style.icon_color` separately to keep a label readable against its chosen fill. Each position has its own row or column bar (`display.chip_layout`, default `row`) of up to `display.chip_max_visible` chips (1–10, default `5`) plus an overflow count in the display look. Visible high chips pulse three times over 1.5 seconds on appearance, promotion, or a text, color or icon change.
 
 ![Three Glass status chips with door, check and home icons](images/status-chips.webp)
 
@@ -126,13 +138,13 @@ A camera wall shows up to nine feeds in a grid inside one monitor, defaults to t
 
 A single camera follows the source proportions. Select **Expand** to see the whole feed and **Minimize** to return to the corner. Status chips and the clock hide while the camera is expanded. **Dismiss** closes the card. If the feed stops, **Live** gives way to **Reconnecting…**, and the card shows **Live view ended** after 30 seconds without a picture. [Watch it on a TV](images/field-camera.mp4)
 
-A multi-camera monitor keeps its frame steady as you switch feeds. Square and portrait feeds have side bars. Set `style.transition_stream` to `slide`, `fade` or `none`. Android’s disabled-animation setting takes precedence. [Monitor controls](HOME_ASSISTANT.md#camera-monitors) · [Compare the feeds](images/field-monitor.mp4)
+A multi-camera monitor keeps its frame steady as you switch feeds. Square and portrait feeds have side bars. Set `style.transition_stream` to `slide`, `fade` or `none`. Android’s disabled-animation setting takes precedence. For a minimal or frameless feed, set `camera_header` to `overlay` or `none`, `live_badge` to `hide`, and `camera_buttons` to `on_focus` in a Look, category or card style; when `camera_header` is `none`, a focused monitor still floats a translucent camera/action hint while browsing and hides it again when unfocused. [Monitor controls](HOME_ASSISTANT.md#camera-monitors) · [Compare the feeds](images/field-monitor.mp4)
 
 ### Admission and timers
 
 Priority is a top-level card field (low, normal, high, critical). For each arrival or promotion, Herald evaluates same-ID updates, eligibility, category stacking, then the visible cap. Skip reasons take precedence in the order screen_off, hidden, night, over_playback. Critical bypasses hidden, night hide and playback skip.
 
-- **Replace** ends visible cards in the same category. A noncritical arrival queues behind a critical card of that category. A critical arrival can replace any same-category card.
+- **Replace** ends visible cards in the same category (open camera monitors are never evicted by same-category `replace`). A noncritical arrival queues behind a critical card of that category. A critical arrival can replace any same-category card.
 - **Queue** waits for all showing cards of that category to finish. **Stack** displays alongside them. At one placement the newest is nearest the top or bottom edge; center and side positions put newest on top, with 1.5% screen-height spacing.
 - At the visible cap, the lowest-priority oldest noncritical card is replaced. If all are critical the arrival queues. Up to 32 queued and 16 waiting cards are admitted; higher priority then earlier arrival is served first.
 

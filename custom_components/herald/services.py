@@ -75,6 +75,24 @@ CHIP_FOCUS_STYLE = {
     "chip_tooltip_padding": vol.In(["compact", "normal", "roomy"]),
     "chip_tooltip_shadow": vol.In(["none", "soft", "strong"]),
 }
+STYLE_V2 = {
+    "camera_header": vol.In(["bar", "overlay", "brief", "none"]),
+    "live_badge": vol.In(["show", "dot", "dot_live", "hide"]),
+    "live_badge_color": vol.Any("auto", COLOR),
+    "camera_buttons": vol.In(["always", "on_focus"]),
+    "wall_labels": vol.In(["show", "top", "hide"]),
+    "media_fit": vol.In(["fit", "crop"]),
+    "padding": vol.In(["compact", "normal", "roomy"]),
+    "image_position": vol.In(["bottom", "left", "right"]),
+    "max_lines": vol.All(integer, vol.Range(min=0, max=10)),
+    "text_align": vol.In(["start", "center"]),
+    "progress_bar": vol.In(["none", "bottom"]),
+    "chip_size": vol.In(["small", "medium", "large"]),
+    "chip_padding": vol.In(["compact", "normal", "roomy"]),
+    "chip_gap": vol.In(["compact", "normal", "roomy"]),
+}
+CHIP_STYLE_V2 = {k: STYLE_V2[k] for k in ("chip_size", "chip_padding")}
+DISPLAY_V2_KEYS = {"clock_pill", "clock_date", "clock_seconds", "chip_max_visible", "chip_layout", "hud_on_card"}
 
 
 def button_label(value):
@@ -108,7 +126,7 @@ FIELDS = {
         "buttons": [dict],
         "image": dict,
         "video": dict,
-        "style": dict,
+        "style": vol.Schema(STYLE_V2, extra=vol.ALLOW_EXTRA),
         "priority": str,
         "icon": str,
     },
@@ -121,24 +139,31 @@ FIELDS = {
         "start": vol.In(["minimized", "expanded"]),
         "streams": vol.All(cv.ensure_list, vol.Length(min=1, max=16), [vol.Any(str, dict)]),
         "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=3), [dict]),
-        "id": KEY, "title": str, "category": str, "look": str, "icon": str, "style": dict,
+        "id": KEY, "title": str, "category": str, "look": str, "icon": str,
+        "style": vol.Schema(STYLE_V2, extra=vol.ALLOW_EXTRA),
     },
     "set_hud": {"state": vol.In(["open", "closed"])},
     "focus_monitor": {"id": KEY},
     "clear_card": {"id": KEY, "category": str, "all": vol.In([True])},
-    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema(CHIP_FOCUS_STYLE, extra=vol.ALLOW_EXTRA)},
+    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **STYLE_V2}, extra=vol.ALLOW_EXTRA)},
     "delete_look": {"id": LOOK_ID},
     "set_display": {
         "clock_enabled": bool,
         "clock_visibility": VISIBILITY,
         "chip_visibility": VISIBILITY,
-        "hud_close_visibility": vol.In(["always", "briefly"]),
+        "hud_close_visibility": vol.In(["always", "briefly", "never"]),
+        "hud_on_card": vol.In(["pause", "keep", "close"]),
         "clock_format": vol.In(["system", "12h", "24h"]),
         "clock_font": FONT,
         "clock_weight": WEIGHT,
         "clock_placement": vol.In(["top_left", "top", "top_right", "bottom_left", "bottom", "bottom_right"]),
         "clock_stroke": vol.In(["none", "thin", "thick"]),
         "clock_shadow": vol.In(["none", "soft", "strong"]),
+        "clock_pill": bool,
+        "clock_date": vol.In(["none", "short", "full"]),
+        "clock_seconds": bool,
+        "chip_max_visible": vol.All(integer, vol.Range(min=1, max=10)),
+        "chip_layout": vol.In(["row", "column"]),
         "status_edge_inset": vol.All(int, vol.Range(min=0, max=96)),
         "clock_size": vol.In(["small", "medium", "large", "xlarge", "huge"]),
         "clock_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
@@ -160,6 +185,7 @@ FIELDS = {
         "outside_until": vol.All(integer, vol.Range(min=0, max=253402300799)),
         "style": vol.Schema({
             **CHIP_FOCUS_STYLE,
+            **CHIP_STYLE_V2,
             "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
             "icon_color": vol.Any("auto", vol.Match(r"^#[0-9a-fA-F]{6}\Z")),
             "text_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
@@ -431,7 +457,17 @@ async def send_bound(box, path, body, retry=False):
         webrtc.sent(box, body, outcome)
 
 
+async def require_style_v2(box):
+    if (box.data or {}).get("style_v2") is True:
+        return
+    status = await request(box, "prepare", "GET", "status")
+    if status.get("style_v2") is not True:
+        raise Failure("prepare", "Update the TV app to use the new style and display options")
+
+
 async def card_action(hass, box, data, preview):
+    if STYLE_V2.keys() & (data.get("style") or {}).keys():
+        await require_style_v2(box)
     card = await prepare_for_tv(hass, box, data, preview)
     return await send_bound(box, "cards", card, retry="announce" in card)
 
@@ -443,6 +479,14 @@ async def simple(hass, box, name, data, preview):
         current = await request(box, "prepare", "GET", "settings")
         if "clock_visibility" not in current.get("display", {}):
             raise Failure("prepare", "update the TV app to use the HUD")
+    needs_style_v2 = (
+        (name in ("show_monitor", "save_look", "set_chip")
+         and bool(STYLE_V2.keys() & data.get("style", {}).keys()))
+        or (name == "set_display"
+            and (bool(DISPLAY_V2_KEYS & data.keys()) or data.get("hud_close_visibility") == "never"))
+    )
+    if needs_style_v2:
+        await require_style_v2(box)
     if name == "set_display" and "hud_close_visibility" in data:
         current = await request(box, "prepare", "GET", "settings")
         if "hud_close_visibility" not in current.get("display", {}):
@@ -719,8 +763,11 @@ async def audio(hass, name, data, boxes, speaker_ids, preview):
                     answer.get("status", 200),
                 )
             return answer
-        if isinstance(speech.get("card"), dict) and ("video" in speech["card"] or "image" in speech["card"]):
-            speech["card"] = await prepare_for_tv(hass, box, speech["card"], preview)
+        if isinstance(speech.get("card"), dict):
+            if STYLE_V2.keys() & (speech["card"].get("style") or {}).keys():
+                await require_style_v2(box)
+            if "video" in speech["card"] or "image" in speech["card"]:
+                speech["card"] = await prepare_for_tv(hass, box, speech["card"], preview)
         return await send_bound(box, "announce", speech, retry=True)
 
     async def send_tv(target, box):

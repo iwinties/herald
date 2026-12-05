@@ -52,9 +52,18 @@ final class WallGrid extends FrameLayout {
     private final View[] players;
     private final List<TextView> names = new ArrayList<>();
     private final int playerWidth, playerHeight;
+    private final boolean labelsTop, cropMedia;
 
     WallGrid(Context context, List<CardSpec> specs, float textSize, int screenWidth, int screenHeight) {
+        this(context, specs, textSize, screenWidth, screenHeight, "show", false);
+    }
+
+    WallGrid(Context context, List<CardSpec> specs, float textSize, int screenWidth, int screenHeight,
+            String wallLabels, boolean crop) {
         super(context);
+        this.labelsTop = "top".equals(wallLabels);
+        this.cropMedia = crop;
+        boolean hideLabels = "hide".equals(wallLabels);
         players = new View[specs.size()];
         setBackgroundColor(Color.BLACK);
         playing = new boolean[specs.size()];
@@ -65,11 +74,12 @@ final class WallGrid extends FrameLayout {
         int labelPad = Math.round(textSize * .4f);
         for (CardSpec spec : specs) {
             FrameLayout cell = new FrameLayout(context);
+            cell.setClipChildren(true);
             cell.setBackgroundColor(0xff181818);
             TextureView texture = new TextureView(context);
             cell.addView(texture, new LayoutParams(-1, -1, Gravity.CENTER));
             ImageView still = new ImageView(context);
-            still.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            still.setScaleType(crop ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
             // Opaque, so a still over a stalled feed hides its frozen (possibly half-decoded) frame entirely.
             still.setBackgroundColor(0xff181818);
             still.setVisibility(GONE);
@@ -81,8 +91,9 @@ final class WallGrid extends FrameLayout {
             stamp.setPadding(labelPad / 2, labelPad / 4, labelPad / 2, labelPad / 4);
             stamp.setBackgroundColor(0xcc151515);
             stamp.setVisibility(GONE);
-            LayoutParams corner = new LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-            corner.topMargin = labelPad / 2;
+            LayoutParams corner = new LayoutParams(-2, -2, (labelsTop ? Gravity.BOTTOM : Gravity.TOP) | Gravity.START);
+            if (labelsTop) corner.bottomMargin = labelPad / 2;
+            else corner.topMargin = labelPad / 2;
             corner.setMarginStart(labelPad / 2);
             cell.addView(stamp, corner);
             TextView name = new TextView(context);
@@ -92,7 +103,8 @@ final class WallGrid extends FrameLayout {
             name.setSingleLine(true);
             name.setPadding(labelPad, labelPad / 2, labelPad, labelPad / 2);
             name.setBackgroundColor(0x99000000);
-            cell.addView(name, new LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START));
+            if (hideLabels) name.setVisibility(GONE);
+            cell.addView(name, new LayoutParams(-2, -2, (labelsTop ? Gravity.TOP : Gravity.BOTTOM) | Gravity.START));
             names.add(name);
             TextView status = new TextView(context);
             status.setText("Connecting…");
@@ -141,8 +153,8 @@ final class WallGrid extends FrameLayout {
     void labelScale(float s) {
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
         for (int i = 0; i < cells.size(); i++) {
-            hang(names.get(i), s, rtl ? 1 : 0, 1);
-            hang(stamps.get(i), s, rtl ? 1 : 0, 0);
+            hang(names.get(i), s, rtl ? 1 : 0, labelsTop ? 0 : 1);
+            hang(stamps.get(i), s, rtl ? 1 : 0, labelsTop ? 1 : 0);
             hang(statuses.get(i), s, .5f, .5f);
         }
     }
@@ -259,9 +271,15 @@ final class WallGrid extends FrameLayout {
             LayoutParams fit = (LayoutParams) textures.get(i).getLayoutParams();
             float aspect = aspects.get(i);
             if (aspect > 0) {
-                int w = Math.min(box[0], Math.round(box[1] * aspect));
-                fit.width = w;
-                fit.height = Math.min(box[1], Math.round(w / aspect));
+                if (cropMedia) {
+                    int w = Math.max(box[0], Math.round(box[1] * aspect));
+                    fit.width = w;
+                    fit.height = Math.max(box[1], Math.round(w / aspect));
+                } else {
+                    int w = Math.min(box[0], Math.round(box[1] * aspect));
+                    fit.width = w;
+                    fit.height = Math.min(box[1], Math.round(w / aspect));
+                }
             } else {
                 fit.width = LayoutParams.MATCH_PARENT;
                 fit.height = LayoutParams.MATCH_PARENT;

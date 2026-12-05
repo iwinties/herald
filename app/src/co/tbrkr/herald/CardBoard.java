@@ -86,7 +86,7 @@ final class CardBoard {
     private long selectedOrder = -1, newestAtSelection = -1;
     private long releasedThrough = -1, lastMonitor = -1;
     private long lastBackMs = -300;
-    private boolean interactive, hudOpen;
+    private boolean interactive, hudOpen, hudPaused, hudPausedExpanded;
     private Map<String, Object> last;
 
     // Keep measurements after expiry without retaining a card, its media or its identifier.
@@ -108,6 +108,7 @@ final class CardBoard {
     }
 
     private int setting(String key) { return (int) settings.display().get(key); }
+    private String hudOnCard() { return (String) settings.display().get("hud_on_card"); }
 
     /** The camera registry's receiver run this board belongs to (WebRtcSessions.reset precedes each board). */
     private final long registry = WebRtcSessions.generation();
@@ -277,7 +278,7 @@ final class CardBoard {
                         state = "queued";
                         break;
                     }
-                    if ("replace".equals(mode)) victims.add(v);
+                    if ("replace".equals(mode) && v.monitor == null) victims.add(v);
                 }
                 if ("showing".equals(state)) {
                     visible.removeAll(victims);
@@ -305,9 +306,13 @@ final class CardBoard {
                 if (v.monitor == null || !v.monitor.withHud) end(v, "ended", "replaced");
                 else {
                     Entry hidden = new Entry(v);
+                    boolean wasExpanded = v.expanded;
                     hideMonitor(hidden);
                     view.put(hidden.spec.id, hidden);
-                    changes.add(() -> active.put(hidden.spec.id, hidden));
+                    changes.add(() -> {
+                        if (hudOpen && "pause".equals(hudOnCard()) && wasExpanded) hudPausedExpanded = true;
+                        active.put(hidden.spec.id, hidden);
+                    });
                 }
             }
             if (!("showing".equals(state) || "queued".equals(state) || "waiting".equals(state))) {
@@ -385,6 +390,7 @@ final class CardBoard {
     synchronized void apply(Transition transition) {
         if (serial >= transition.order) return; // Already applied under the prepare/apply monitor.
         run(transition.changes);
+        reconcileHud();
     }
 
     /**
@@ -420,6 +426,7 @@ final class CardBoard {
         if (!owns(owned)) return;
         finish(active.get(owned.id), "ended", "stopped");
         promote();
+        reconcileHud();
     }
 
     synchronized void attached(CardSpec spec, long addedAt) {
@@ -438,6 +445,7 @@ final class CardBoard {
         if (!owns(spec)) return;
         finish(active.get(spec.id), "ended", "failed");
         promote();
+        reconcileHud();
     }
 
     synchronized void media(CardSpec spec, String state) {
@@ -495,7 +503,12 @@ final class CardBoard {
             if (e.expanded && (expanded == null || e.order > expanded.order)) expanded = e;
             if (e.order == selectedOrder) selected = e;
         }
-        if (expanded != null) return expanded.spec;
+        if (expanded != null) {
+            if (expanded.monitor != null && expanded.monitor.withHud && "keep".equals(hudOnCard())
+                    && newest != null && newest != expanded && newest.order > newestAtSelection)
+                return newest.spec;
+            return expanded.spec;
+        }
         if (selected != null && newest.order <= newestAtSelection) return selected.spec;
         return newest == null ? null : newest.spec;
     }
@@ -543,17 +556,27 @@ final class CardBoard {
         return monitor != null || Boolean.TRUE.equals(settings.display().get("clock_enabled")) || backend.hasHudChips();
     }
 
-    private String hudBlocker(Entry monitor) {
+    private String hudHardBlocker(Entry monitor) {
         if (!interactive) return "screen off";
         if (!backend.overlayAllowed()) return "overlay not allowed";
         if (backend.pairingVisible() || pauseToUseButtons()) return "HUD focus unavailable";
+        return hudContent(monitor) ? null : "HUD is empty";
+    }
+
+    private boolean cardHasFocus(Entry monitor) {
         if (hudOpen && monitor != null && monitor.expanded) {
-            for (Entry e : active.values()) if (e.order > newestAtSelection && usable(e))
-                return "another card has focus";
+            for (Entry e : active.values()) if (e != monitor && e.order > newestAtSelection && usable(e))
+                return true;
         }
         CardSpec owner = focusOwner();
-        if (owner != null && (monitor == null || monitor.spec != owner)) return "another card has focus";
-        return hudContent(monitor) ? null : "HUD is empty";
+        return owner != null && (monitor == null || monitor.spec != owner);
+    }
+
+    private String hudBlocker(Entry monitor) {
+        String hard = hudHardBlocker(monitor);
+        if (hard != null) return hard;
+        if (cardHasFocus(monitor)) return "another card has focus";
+        return null;
     }
 
     synchronized boolean canOpenHud() { return !hudOpen && hudBlocker(hudMonitor()) == null; }
@@ -562,7 +585,7 @@ final class CardBoard {
         tick();
         Entry e = hudMonitor();
         String state = e == null ? "none" : !hudOpen ? "hidden" : "showing".equals(e.state) ? "visible" : "waiting";
-        return Json.fields("ok", true, "open", hudOpen, "monitor_state", state);
+        return Json.fields("ok", true, "open", hudOpen, "paused", hudPaused, "monitor_state", state);
     }
 
     synchronized Map<String,Object> setHud(boolean open) {
@@ -571,15 +594,33 @@ final class CardBoard {
             String blocked = hudBlocker(hudMonitor());
             if (blocked != null) throw new Api.Failure(409, blocked);
             hudOpen = true;
+            hudPaused = false;
+            hudPausedExpanded = false;
             changed();
         } else if (!open) closeHud();
         return hudStatus();
     }
 
     private void closeHud() {
-        if (!hudOpen) return;
+        boolean was = hudOpen || hudPaused;
         hudOpen = false;
+        hudPaused = false;
+        hudPausedExpanded = false;
+        if (!was) return;
         Entry e = hudMonitor();
+        if (e != null && !"hidden".equals(e.state)) {
+            hideMonitor(e);
+            if (selectedOrder == e.order) selectedOrder = -1;
+        }
+        changed();
+    }
+
+    private void pauseHud() {
+        if (!hudOpen) return;
+        Entry e = hudMonitor();
+        hudPausedExpanded = hudPausedExpanded || (e != null && "showing".equals(e.state) && e.expanded);
+        hudOpen = false;
+        hudPaused = true;
         if (e != null && !"hidden".equals(e.state)) {
             hideMonitor(e);
             if (selectedOrder == e.order) selectedOrder = -1;
@@ -598,14 +639,34 @@ final class CardBoard {
     }
 
     private void reconcileHud() {
-        if (!hudOpen) return;
         Entry e = hudMonitor();
-        if (hudBlocker(e) != null) { closeHud(); return; }
+        String mode = hudOnCard();
+        if (hudPaused) {
+            if (hudHardBlocker(e) != null || "close".equals(mode)) {
+                hudPaused = false;
+                hudPausedExpanded = false;
+                return;
+            }
+            if (!"keep".equals(mode) && cardHasFocus(e)) return;
+            hudOpen = true;
+            hudPaused = false;
+            changed();
+        }
+        if (!hudOpen) return;
+        if (hudHardBlocker(e) != null) { closeHud(); return; }
+        if (cardHasFocus(e)) {
+            if ("close".equals(mode)) { closeHud(); return; }
+            if ("pause".equals(mode)) { pauseHud(); return; }
+        }
         if (e == null || !"hidden".equals(e.state) || !canReveal(e)) return;
         e.state = "showing";
+        e.expanded = hudPausedExpanded;
+        hudPausedExpanded = false;
         e.position = ++serial;
-        selectedOrder = lastMonitor = e.order;
-        newestAtSelection = serial;
+        if (focusOwner() == null || focusOwner() == e.spec) {
+            selectedOrder = lastMonitor = e.order;
+            newestAtSelection = serial;
+        }
         if (e.spec.image != null) display.loadImage(e.spec);
         changed();
     }
@@ -761,6 +822,7 @@ final class CardBoard {
                 break;
         }
         promote();
+        reconcileHud();
     }
 
     synchronized void back(CardSpec spec, long uptimeMs) {
@@ -782,6 +844,7 @@ final class CardBoard {
         }
         finish(e, "ended", "dismissed");
         promote();
+        reconcileHud();
     }
 
     private void promote() {
@@ -875,6 +938,7 @@ final class CardBoard {
         if (!owns(spec)) return;
         finish(active.get(spec.id), "ended", "cleared");
         promote();
+        reconcileHud();
     }
 
     synchronized boolean delete(String id) {
@@ -887,6 +951,7 @@ final class CardBoard {
         }
         finish(e, "ended", "cleared");
         promote();
+        reconcileHud();
         return true;
     }
 
@@ -909,6 +974,7 @@ final class CardBoard {
             }
         }
         promote();
+        reconcileHud();
         if (holding == 0) retire(); // Cleared reservations change nothing on screen.
         return cleared.size();
     }

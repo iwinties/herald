@@ -63,12 +63,27 @@ herald -fsS -H @<(auth) -X DELETE "$box/v1/cards/outside"
 
 [See the camera switch](../docs/EXAMPLES.md#browse-more-than-one-feed) · [Monitor fields and limits](../docs/API.md#camera-monitors)
 
-## Open a status overlay
+## Show a frameless live camera
 
-Enable an on-demand clock, then open and close it on this TV. To include cameras, add `"visibility":"hud"` to the monitor request above.
+Hide the top bar and `"Live"` label, crop the picture to fill the frame, and slide buttons in only while focused:
 
 ```bash
-herald -fsS -H @<(auth) -X PUT "$box/v1/settings" --json '{"display":{"clock_enabled":true,"clock_visibility":"on_demand"}}'
+herald -fsS -H @<(auth) "$box/v1/cards" --json '{
+  "category":"camera", "title":"Front Door",
+  "video":{"url":"rtsp://porch.example/live","muted":true},
+  "buttons":[{"id":"expand","label":"Expand","action":"expand"},{"id":"dismiss","label":"Dismiss","action":"dismiss"}],
+  "style":{"placement":"top_right","size":"small","camera_header":"none","live_badge":"hide","camera_buttons":"on_focus","media_fit":"crop"}
+}'
+```
+
+## Open a status overlay
+
+Enable an on-demand pill clock with short date and configure how the HUD responds when an interactive card arrives (`pause`, `keep`, or `close`), then open and close the HUD on this TV. To include cameras, add `"visibility":"hud"` to the monitor request above.
+
+```bash
+herald -fsS -H @<(auth) -X PUT "$box/v1/settings" --json '{
+  "display":{"clock_enabled":true,"clock_visibility":"on_demand","clock_pill":true,"clock_date":"short","hud_on_card":"pause"}
+}'
 herald -fsS -H @<(auth) -X PUT "$box/v1/hud" --json '{"open":true}'
 herald -fsS -H @<(auth) "$box/v1/hud"
 herald -fsS -H @<(auth) -X PUT "$box/v1/hud" --json '{"open":false}'

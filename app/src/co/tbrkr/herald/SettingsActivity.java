@@ -431,17 +431,18 @@ public final class SettingsActivity extends Activity {
                 groupHeading("Cards");
                 group("display", "max_visible", "night_start", "night_end");
                 groupHeading("Status overlay");
-                group("display", "chip_visibility", "hud_close_visibility");
+                group("display", "chip_visibility", "hud_close_visibility", "hud_on_card");
                 action("Try HUD", () -> {
                     try { service.openHud(); finish(); }
                     catch (Api.Failure unavailable) { feedback(unavailable.getMessage()); }
                 });
                 groupHeading("Status chips");
-                group("display", "chip_look", "chip_placement");
+                group("display", "chip_look", "chip_placement", "chip_layout", "chip_max_visible");
                 groupHeading("Clock");
                 group("display", "clock_enabled");
                 if (Boolean.TRUE.equals(service.settings().display().get("clock_enabled"))) {
-                    group("display", "clock_visibility", "clock_placement", "clock_font", "clock_size", "clock_color");
+                    group("display", "clock_visibility", "clock_placement", "clock_font", "clock_size", "clock_color",
+                            "clock_pill", "clock_date", "clock_seconds");
                 }
                 if (moreOptions()) {
                     monitorShortcut();
@@ -688,8 +689,12 @@ public final class SettingsActivity extends Activity {
         lookFields(settings, look, "background", "opacity", "corner", "button_style", "button_shape", "button_spacing");
         if (!moreOptions()) return;
         motionControls(settings,look,null);
-        lookFields(settings, look, "icon", "icon_color", "chip_shape", "backdrop_color", "backdrop_opacity");
-        lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style", "title_weight",
+        lookFields(settings, look, "icon", "icon_color", "chip_shape", "chip_size", "chip_padding", "chip_gap",
+                "backdrop_color", "backdrop_opacity");
+        lookFields(settings, look, "font", "font_weight", "text_size", "title_color", "text_color", "title_weight",
+                "label", "text_align", "max_lines", "padding", "image_position", "progress_bar");
+        lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style",
+                "camera_header", "live_badge", "live_badge_color", "camera_buttons", "wall_labels", "media_fit",
                 "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
         lookFields(settings, look, Style.CHIP_FOCUS_DEFAULTS.keySet().toArray(new String[0]));
         action("Delete Look", () -> confirm("Delete " + look.name + "?", "Categories using this Look will use their fallback.",
@@ -825,8 +830,11 @@ public final class SettingsActivity extends Activity {
                 if (!moreOptions()) return;
                 motionControls(settings,null,id);
                 categoryFields(settings, id, effective, "icon", "icon_color", "backdrop_color", "backdrop_opacity");
-                categoryFields(settings, id, effective, "accent", "corner", "border", "opacity", "button_background",
-                        "button_text_color", "button_focus_background", "button_focus_text_color");
+                categoryFields(settings, id, effective, "accent", "corner", "border", "opacity", "padding",
+                        "font", "font_weight", "text_size", "title_color", "text_color", "label",
+                        "text_align", "max_lines", "image_position", "progress_bar",
+                        "camera_header", "live_badge", "live_badge_color", "camera_buttons", "wall_labels", "media_fit",
+                        "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
                 action("Reset to default", () -> confirm("Reset " + item.get("name") + "?",
                         "Restore its Look, speech and appearance defaults.", "Reset", () -> {
                     synchronized (settings) {
@@ -1397,16 +1405,35 @@ public final class SettingsActivity extends Activity {
                 return list;
             case "clock_weight": case "font_weight": words = FontNames.WEIGHTS; break;
             case "clock_visibility": case "chip_visibility": words = "always with_cards on_demand"; break;
-            case "hud_close_visibility": words = "always briefly"; break;
+            case "hud_close_visibility": words = "always briefly never"; break;
+            case "hud_on_card": words = "pause keep close"; break;
             case "clock_format": words = "system 12h 24h"; break;
+            case "clock_date": words = "none short full"; break;
+            case "chip_layout": words = "row column"; break;
             case "chip_shape": words = "auto pill rounded rectangle circle"; break;
-            case "icon_color": words = "auto " + COLORS; break;
-            case "clock_color": case "tint_color": case "backdrop_color": words = COLORS; break;
+            case "chip_size": words = "small medium large"; break;
+            case "icon_color": case "live_badge_color": words = "auto " + COLORS; break;
+            case "clock_color": case "tint_color": case "backdrop_color": case "title_color": case "text_color": words = COLORS; break;
             case "backdrop_opacity": case "tint_opacity":
                 for (int i=0; i<=60; i+=5) list.add(i);
                 return list;
             case "button_shape": words = "square rounded pill"; break;
-            case "button_spacing": words = "compact normal roomy"; break;
+            case "button_spacing": case "padding": case "chip_padding": case "chip_gap": words = "compact normal roomy"; break;
+            case "camera_header": words = "bar overlay brief none"; break;
+            case "live_badge": words = "show dot dot_live hide"; break;
+            case "camera_buttons": words = "always on_focus"; break;
+            case "wall_labels": words = "show top hide"; break;
+            case "media_fit": words = "fit crop"; break;
+            case "image_position": words = "bottom left right"; break;
+            case "text_align": words = "start center"; break;
+            case "progress_bar": words = "none bottom"; break;
+            case "label": words = "none category"; break;
+            case "max_lines":
+                for (int i=0; i<=10; i++) list.add(i);
+                return list;
+            case "chip_max_visible":
+                for (int i=1; i<=10; i++) list.add(i);
+                return list;
             case "button_background": case "button_text_color": case "button_focus_background": case "button_focus_text_color":
                 words = COLORS + " #303744 #111827 #303A46 #DCE3EA #526579 #F3F6F8"; break;
             case "title_weight": words = "bold normal"; break;

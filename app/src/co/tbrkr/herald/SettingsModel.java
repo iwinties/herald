@@ -30,6 +30,7 @@ final class SettingsModel {
             case "clock_visibility": return "Clock visibility";
             case "chip_visibility": return "Show status chips";
             case "hud_close_visibility": return "Close HUD hint";
+            case "hud_on_card": return "HUD when a card arrives";
             case "clock_enabled": return "Show clock";
             case "clock_font": return "Clock typeface";
             case "clock_weight": return "Clock weight";
@@ -50,6 +51,25 @@ final class SettingsModel {
             case "chip_focus_border_color": return "Selected chip outline";
             case "chip_focus_text_color": return "Selected chip text";
             case "button_focus_background": return "Selected button fill";
+            case "camera_header": return "Camera header";
+            case "live_badge": return "Live badge";
+            case "live_badge_color": return "Live badge color";
+            case "padding": return "Card padding";
+            case "camera_buttons": return "Camera buttons";
+            case "wall_labels": return "Wall camera labels";
+            case "media_fit": return "Media framing";
+            case "image_position": return "Image position";
+            case "max_lines": return "Max message lines";
+            case "text_align": return "Text alignment";
+            case "progress_bar": return "Countdown bar";
+            case "chip_size": return "Chip size";
+            case "chip_padding": return "Chip padding";
+            case "chip_gap": return "Chip spacing";
+            case "chip_max_visible": return "Visible chips per bar";
+            case "chip_layout": return "Chip bar layout";
+            case "clock_pill": return "Clock pill background";
+            case "clock_date": return "Clock date";
+            case "clock_seconds": return "Clock seconds";
             case "Allowed senders (comma-separated)": return "Allowed senders";
             case "tls": return "TLS";
             default: return key.substring(0, 1).toUpperCase(Locale.ROOT) + key.substring(1).replace('_', ' ');
@@ -64,11 +84,31 @@ final class SettingsModel {
             case "sticky_cap": return "Seconds before sticky cards expire. Use 0 for no time limit.";
             case "chip_visibility": case "clock_visibility": return "With cards follows notifications and monitors. On demand waits for the HUD.";
             case "hud_close_visibility": return "Briefly fades the hint after 4 seconds. Back still closes the HUD; another key shows the hint again.";
+            case "hud_on_card": return "Pause hides the HUD until the card clears, Keep leaves it visible alongside the card, or Close dismisses it.";
             case "pixel_shift": return "Moves persistent chips slightly to reduce burn-in.";
             case "focus_while_playing": return "Lets card buttons use the remote while media plays.";
             case "base_topic": return "Prefix shared by this TV’s MQTT topics.";
             case "Catch-up (seconds)": return "How far back to fetch messages after reconnecting.";
             case "Allowed senders (comma-separated)": return "Separate trusted IP addresses or network ranges with commas.";
+            case "camera_header": return "Bar above video, translucent overlay, brief flash on switch, or none for frameless video.";
+            case "live_badge": return "Show text, a colored dot, dot + Live, or hide the Live indicator.";
+            case "live_badge_color": return "Auto or a custom hex color for the Live badge or dot.";
+            case "padding": return "Inner spacing around card text and headers.";
+            case "camera_buttons": return "Show camera buttons always, or reveal them only when focused.";
+            case "wall_labels": return "Show camera names at the bottom or top of each wall cell, or hide them.";
+            case "media_fit": return "Fit the full picture or crop to fill the frame without black bars.";
+            case "image_position": return "Stack still images below text, or place a thumbnail on the left or right.";
+            case "max_lines": return "Maximum message lines before ellipsis (0 for unlimited).";
+            case "text_align": return "Align card text to the start edge or center.";
+            case "progress_bar": return "Show a subtle countdown bar along the bottom edge of timed cards.";
+            case "chip_size": return "Text and icon size for status chips.";
+            case "chip_padding": return "Inner padding for status chips.";
+            case "chip_gap": return "Space between neighboring status chips.";
+            case "chip_max_visible": return "Maximum chips shown per position before the overflow count.";
+            case "chip_layout": return "Arrange status chips in a horizontal row or vertical column.";
+            case "clock_pill": return "Draw a pill behind the clock matching the status chip look.";
+            case "clock_date": return "Show a short or full date under the clock.";
+            case "clock_seconds": return "Include seconds in the clock display.";
             default: return null;
         }
     }
@@ -79,6 +119,7 @@ final class SettingsModel {
         if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")) return value + "%";
         if (key.equals("status_edge_inset")) return value + " px at 1080p";
         if (key.equals("duration") || key.equals("sticky_cap")) return value.equals(0) ? "Until cleared" : value + " s";
+        if (key.equals("max_lines")) return value.equals(0) ? "Unlimited" : String.valueOf(value);
         if (key.endsWith("_visibility") || key.equals("placement") || key.equals("chip_placement")) return fieldLabel(value.toString().replace('_', ' '));
         return "".equals(value) ? "Not set" : String.valueOf(value);
     }

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.3
+
+- **Frameless and minimal live cameras.** Hide or float the top bar (`camera_header`), customize or hide the Live badge (`live_badge`), crop video to fill the frame (`media_fit`), move or hide wall labels (`wall_labels`), and reveal camera buttons only when focused (`camera_buttons: on_focus`). (#5) [Live camera view](docs/STYLES.md#live-camera-view) · [Example](examples/home-assistant.md#show-a-frameless-or-minimal-camera-view)
+- **HUD stays intact when alerts arrive.** New `display.hud_on_card` defaults to `pause`—temporarily hiding the HUD while an interactive card is shown and restoring it afterward—or choose `keep` to show both side by side, or `close` for the prior behavior. Same-category `replace` cards no longer evict an open camera monitor. [HUD settings](docs/API.md#status-overlay-hud)
+- **More card, chip, and clock styling.** Cards add padding, left/right thumbnails, line limits, centered text, and a bottom countdown bar. Chips add size, padding, spacing, vertical column layout, and a configurable bar limit. Clocks add a pill background, date, and seconds, and the Close HUD hint now supports `never`. [Styles](docs/STYLES.md)
+- **Clear update prompt on older TVs.** Home Assistant checks for `style_v2` before sending the new style or display options and returns a clear update prompt instead of a raw error.
+
+**Upgrade.** Install the same APK edition over your existing installation, update Herald in HACS, and restart Home Assistant. Set `hud_on_card: close` if you prefer incoming interactive cards to permanently close the HUD.
+
 ## 0.6.2
 
 - **Frigate camera entities are relayed through Home Assistant.** A camera whose stream address names a host that usually resolves only inside Home Assistant, such as `ccab4aaf-frigate` from the Frigate app or an address on its app network (172.30.32.0/23), is now relayed over WebRTC by Home Assistant when the camera offers it. Before, the TV received an address it could not reach and showed no picture. [WebRTC cameras](docs/HOME_ASSISTANT.md#webrtc-cameras)

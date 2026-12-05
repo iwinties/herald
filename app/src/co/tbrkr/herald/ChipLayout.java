@@ -13,26 +13,33 @@ final class ChipLayout {
         final List<Map<String, Object>> visible = new ArrayList<>();
         int offset, hidden;
 
-        void reveal(String id, int start) {
-            offset = Math.max(0, Math.min(start, all.size() - LIMIT));
+        void reveal(String id, int start) { reveal(id, start, LIMIT); }
+
+        void reveal(String id, int start, int limit) {
+            int cap = Math.max(1, limit);
+            offset = Math.max(0, Math.min(start, all.size() - cap));
             for (int i = 0; i < all.size(); i++) {
                 if (!all.get(i).get("id").equals(id)) continue;
                 if (i < offset) offset = i;
-                if (i >= offset + LIMIT) offset = i - LIMIT + 1;
+                if (i >= offset + cap) offset = i - cap + 1;
             }
             visible.clear();
-            visible.addAll(all.subList(offset, Math.min(all.size(), offset + LIMIT)));
+            visible.addAll(all.subList(offset, Math.min(all.size(), offset + cap)));
             hidden = all.size() - visible.size();
         }
     }
 
     static Map<String, Group> groups(List<Map<String, Object>> rows, String defaultPosition) {
+        return groups(rows, defaultPosition, LIMIT);
+    }
+
+    static Map<String, Group> groups(List<Map<String, Object>> rows, String defaultPosition, int limit) {
         Map<String, Group> groups = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
             String position = (String) row.get("position");
             groups.computeIfAbsent(position == null ? defaultPosition : position, k -> new Group()).all.add(row);
         }
-        for (Group group : groups.values()) group.reveal(null, 0);
+        for (Group group : groups.values()) group.reveal(null, 0, limit);
         return groups;
     }
 

@@ -272,7 +272,7 @@ For one camera, pass `streams: camera.porch`. The default ID is `monitor`. A new
 
 ## Open the TV status overlay
 
-Replace the notify entity with your TV. Run these actions to show the clock and any active status chips when you open the HUD. The last action also works as a dashboard button. With `hud_close_visibility: briefly`, the **Close HUD · Back** hint fades after 4 seconds; Back still closes the HUD.
+Replace the notify entity with your TV. Run these actions to show the clock and any active status chips when you open the HUD. The last action also works as a dashboard button. With `hud_close_visibility: briefly`, the **Close HUD · Back** hint fades after 4 seconds (or use `never` to hide it completely; Back still closes the HUD). `hud_on_card: pause` (default) pauses the HUD while an incoming interactive card is shown and restores it afterward; use `keep` to keep the HUD open alongside incoming cards, or `close` to dismiss it.
 
 ```yaml
 sequence:
@@ -281,8 +281,13 @@ sequence:
       entity_id: notify.living_room_tv
       clock_enabled: true
       clock_visibility: on_demand
+      clock_pill: true
+      clock_date: short
       chip_visibility: on_demand
+      chip_layout: row
+      chip_max_visible: 6
       hud_close_visibility: briefly
+      hud_on_card: pause
   - action: herald.set_hud
     data:
       entity_id: notify.living_room_tv
@@ -301,6 +306,27 @@ data:
 ```
 
 Press Back from the corner, or send `herald.set_hud` with `state: closed`. Use `herald.clear_card` with `id: outside` to forget the monitor.
+
+## Show a frameless or minimal camera view
+
+Remove the top header bar and `"Live"` text from a corner camera card, fill the frame cleanly, and keep action buttons hidden until the card is focused. The same style fields work in `herald.show_monitor` or a reusable Look via `herald.save_look`.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  category: camera
+  title: Front Door
+  video:
+    camera: camera.front_door
+  style:
+    placement: top_right
+    size: small
+    camera_header: none       # bar | overlay | brief | none
+    live_badge: hide          # show | dot | dot_live | hide
+    camera_buttons: on_focus  # always | on_focus
+    media_fit: crop           # fit | crop
+```
 
 ## Show every camera on one screen
 

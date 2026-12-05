@@ -27,6 +27,9 @@ final class Look {
         keys.addAll(MotionPresets.DEFAULTS.keySet());
         keys.addAll(Style.BUTTON_DEFAULTS.keySet());
         keys.addAll(Style.CHIP_FOCUS_DEFAULTS.keySet());
+        keys.addAll(Style.CAMERA_DEFAULTS.keySet());
+        keys.addAll(Style.CARD_STYLE_DEFAULTS.keySet());
+        keys.addAll(Style.CHIP_STYLE_DEFAULTS.keySet());
         VISUAL_KEYS = Collections.unmodifiableSet(keys);
     }
     private static final Style DEFAULTS = Style.defaults("info", "#4FC3F7", 10, "queue", "medium", "normal");
@@ -45,6 +48,9 @@ final class Look {
         classic.keySet().removeAll(MotionPresets.DEFAULTS.keySet());
         classic.keySet().removeAll(Style.BUTTON_DEFAULTS.keySet());
         classic.keySet().removeAll(Style.CHIP_FOCUS_DEFAULTS.keySet());
+        classic.keySet().removeAll(Style.CAMERA_DEFAULTS.keySet());
+        classic.keySet().removeAll(Style.CARD_STYLE_DEFAULTS.keySet());
+        classic.keySet().removeAll(Style.CHIP_STYLE_DEFAULTS.keySet());
         builtin("classic", classic, Json.fields("shadow", "soft"));
         builtin("glass", classic, Json.fields("corner", "large", "border", "thin", "border_color", "#5A6272",
                 "shadow", "soft", "accent_style", "badge", "background", "#1C202A", "opacity", 60));

@@ -15,16 +15,21 @@ async def exercise(hass, a, b, root):
     from pathlib import Path
     import yaml
     from homeassistant.helpers.selector import selector
+    from homeassistant.helpers.service import _SERVICES_SCHEMA
 
     services = yaml.safe_load((Path(__file__).parents[2] / "custom_components/herald/services.yaml").read_text())
-    for name in ("show_card", "save_look"):
+    _SERVICES_SCHEMA(services)
+    for name in ("show_card", "show_monitor", "save_look"):
         schema = services[name]["fields"]["style"]["selector"]
         selector(schema)
         fields = schema["object"]["fields"]
-        assert all(key in fields for key in ("transition_in","transition_out","attention_animation","text_animation","transition_expand","transition_minimize","edge_margin"))
+        assert all(key in fields for key in ("transition_in","transition_out","attention_animation","text_animation","transition_expand","transition_minimize","edge_margin","camera_header","live_badge","live_badge_color","padding","camera_buttons","wall_labels","media_fit","image_position","max_lines","text_align","progress_bar"))
+        assert all((key in fields) == (name == "save_look") for key in ("chip_size", "chip_padding", "chip_gap"))
         speeds = fields["ticker_speed"]["selector"]["select"]["options"]
         assert [item["value"] for item in speeds] == ["slow", "normal", "fast"]
-        assert ("duration" in fields) == (name == "show_card")
+        assert ("duration" in fields) == (name != "save_look")
+    chip_fields = services["set_chip"]["fields"]["style"]["selector"]["object"]["fields"]
+    assert "chip_size" in chip_fields and "chip_padding" in chip_fields and "chip_gap" not in chip_fields
     x, y = [(await pair(hass, f)).runtime_data for f in (a, b)]
 
     async def east(service, **kwargs):
@@ -40,7 +45,7 @@ async def exercise(hass, a, b, root):
     # Exercise the registered services, source normalization, TV selection and local focus route.
     stream = "rtsp://fixture.invalid/live"
     with patch.object(type(x), "request", new_callable=AsyncMock) as send:
-        send.return_value = {"ok": True}
+        send.return_value = {"ok": True, "style_v2": True}
         assert (await east("show_monitor", streams=stream))["ok"]
         assert send.await_args.args == ("POST", "monitors", {"streams": [{"url": stream}]})
         with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
@@ -48,9 +53,10 @@ async def exercise(hass, a, b, root):
         assert send.await_args.args[2]["streams"] == [{"url":stream},{"url":stream,"name":"Porch"}]
         for mode in ("on_demand", "next", "all"):
             assert (await east("show_monitor", streams=[stream, stream], preload=mode,
-                               style={"transition_stream":"fade"}))["ok"]
+                               style={"transition_stream":"fade","camera_header":"brief","live_badge":"dot_live","live_badge_color":"#FF5252","padding":"compact","camera_buttons":"on_focus","wall_labels":"top","media_fit":"crop"}))["ok"]
             body = send.await_args.args[2]
             assert body["preload"] == mode and body["style"]["transition_stream"] == "fade"
+            assert (body["style"]["camera_header"], body["style"]["live_badge"], body["style"]["live_badge_color"], body["style"]["padding"], body["style"]["camera_buttons"], body["style"]["wall_labels"], body["style"]["media_fit"]) == ("brief", "dot_live", "#FF5252", "compact", "on_focus", "top", "crop")
         assert (await east("show_monitor", streams=[stream, stream, stream], mode="wall", max=2,
                            start="expanded", interval=10))["ok"]
         body = send.await_args.args[2]
@@ -1230,7 +1236,12 @@ async def exercise(hass, a, b, root):
     )
 
     for fields in (
-        {"name": "My look", "style": {"opacity": 50, "transition_expand": "fade", "animation": "none"}},
+        {"name": "My look", "style": {"opacity": 50, "transition_expand": "fade", "animation": "none",
+                                      "camera_header": "overlay", "live_badge": "dot", "live_badge_color": "#FF5252",
+                                      "padding": "compact", "camera_buttons": "on_focus", "wall_labels": "hide",
+                                      "media_fit": "crop", "image_position": "left", "max_lines": 3,
+                                      "text_align": "center", "progress_bar": "bottom",
+                                      "chip_size": "large", "chip_padding": "roomy", "chip_gap": "compact"}},
         {"style": {"corner": "small"}},
     ):
         reply = await east("save_look", id="custom", **fields)
@@ -1240,6 +1251,37 @@ async def exercise(hass, a, b, root):
             "builtin": False,
             "style": fields["style"],
         }
+    # Friendly pre-check refuses new style/display options on an older TV app without style_v2, while legacy calls still work.
+    b.flags["style_v2"] = False
+    await y.async_refresh()
+    for svc, kwargs in (
+        ("show_card", {"title": "Hi", "style": {"padding": "compact"}}),
+        ("show_card", {"title": "Hi", "announce": True, "style": {"padding": "compact"}}),
+        ("announce", {"message": "Hi", "card": {"title": "Hi", "style": {"padding": "compact"}}}),
+        ("show_monitor", {"streams": [stream], "style": {"camera_header": "none"}}),
+        ("save_look", {"id": "old_tv", "style": {"camera_buttons": "on_focus"}}),
+        ("set_chip", {"id": "c1", "text": "Hi", "style": {"chip_size": "large"}}),
+        ("set_display", {"clock_pill": True}),
+        ("set_display", {"hud_close_visibility": "never"}),
+        ("set_display", {"hud_on_card": "keep"}),
+    ):
+        res = (await action(hass, svc, device_id=y.device_id, **kwargs))[y.device_id]
+        assert not res["ok"] and res["error"] == "Update the TV app to use the new style and display options", (svc, res)
+    assert (await action(hass, "show_card", device_id=y.device_id, title="Legacy OK"))[y.device_id]["ok"]
+    assert (await action(hass, "set_display", device_id=y.device_id, hud_close_visibility="briefly"))[y.device_id]["ok"]
+    b.flags["style_v2"] = True
+    await y.async_refresh()
+    # Cached style_v2=True avoids an extra GET /v1/status round-trip before styled cards.
+    status_before = len(a.seen("GET", "status"))
+    assert (await east("show_card", title="Fast styled", style={"padding": "compact"}))["ok"]
+    assert len(a.seen("GET", "status")) == status_before, "cached style_v2 should skip extra status GET"
+    assert (await east("set_display", clock_pill=True, clock_date="short", clock_seconds=True,
+                       chip_max_visible=8, chip_layout="column", hud_close_visibility="never",
+                       hud_on_card="keep"))["ok"]
+    assert a.settings["display"]["hud_on_card"] == "keep"
+    assert (await east("set_chip", id="styled_chip", text="Door",
+                       style={"chip_size": "large", "chip_padding": "roomy"}))["ok"]
+    print("PASS style_v2 pre-check protects older TVs (including spoken cards) and uses cached status on updated TVs")
     assert (await east("delete_look", id="custom"))["ok"] and not a.settings["looks"]
     for service, fields in (("save_look", {"style": {}}), ("delete_look", {})):
         reply = await east(service, id="glass", **fields)

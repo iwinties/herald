@@ -34,9 +34,11 @@ final class Settings {
         groups = Json.fields("device", Json.fields("name", name, "port", 7979),
                 "pairing", Json.fields("allowed", true),
                 "display", Json.fields("max_visible", 3, "night_start", "22:00", "night_end", "07:00",
-                        "clock_visibility", "always", "chip_visibility", "always", "hud_close_visibility", "always", "clock_enabled", false, "clock_format", "system", "clock_placement", "top_right",
-                        "clock_font", "sans", "clock_weight", "normal", "clock_size", "small", "clock_stroke", "none", "clock_shadow", "soft", "status_edge_inset", 16, "clock_color", "#FFFFFF", "tint_color", "#000000", "tint_opacity", 0,
-                        "chip_look", "glass", "chip_placement", "top_left", "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true),
+                        "clock_visibility", "always", "chip_visibility", "always", "hud_close_visibility", "always", "hud_on_card", "pause", "clock_enabled", false, "clock_format", "system", "clock_placement", "top_right",
+                        "clock_font", "sans", "clock_weight", "normal", "clock_size", "small", "clock_stroke", "none", "clock_shadow", "soft", "clock_pill", false, "clock_date", "none", "clock_seconds", false,
+                        "status_edge_inset", 16, "clock_color", "#FFFFFF", "tint_color", "#000000", "tint_opacity", 0,
+                        "chip_look", "glass", "chip_placement", "top_left", "chip_max_visible", 5, "chip_layout", "row",
+                        "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true),
                 "audio", Json.fields("volume_tv", 70, "volume_speaker", 50, "speaker_at_night", "urgent", "chime", true),
                 "mqtt", Json.fields("enabled", false, "host", "", "port", 1883, "tls", false, "username", "",
                         "password", "", "base_topic", "herald", "discovery", true, "discovery_prefix", "homeassistant", "commands", true),
@@ -309,8 +311,12 @@ final class Settings {
                         break;
                     case "display.clock_visibility": case "display.chip_visibility":
                         v = choice(v, field, "always with_cards on_demand"); break;
-                    case "display.hud_close_visibility": v = choice(v, field, "always briefly"); break;
+                    case "display.hud_close_visibility": v = choice(v, field, "always briefly never"); break;
+                    case "display.hud_on_card": v = choice(v, field, "pause keep close"); break;
                     case "display.clock_format": v = choice(v, field, "system 12h 24h"); break;
+                    case "display.clock_date": v = choice(v, field, "none short full"); break;
+                    case "display.chip_max_visible": v = integer(v, field, 1, 10); break;
+                    case "display.chip_layout": v = choice(v, field, "row column"); break;
                     case "display.clock_font": v = FontNames.validate(v, field); break;
                     case "display.clock_weight": v = FontNames.weight(v, field); break;
                     case "display.clock_stroke": v = choice(v, field, "none thin thick"); break;

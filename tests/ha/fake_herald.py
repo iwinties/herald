@@ -138,6 +138,7 @@ class FakeHerald:
                 "clock_visibility": "always",
                 "chip_visibility": "always",
                 "hud_close_visibility": "always",
+                "hud_on_card": "pause",
             },
             "audio": {
                 "speaker_at_night": "urgent",
@@ -159,6 +160,7 @@ class FakeHerald:
         }
         self.flags = {
             "chip_actions_v1": True,
+            "style_v2": True,
             "screen_on": True,
             "sound_playing": False,
             "overlay_allowed": True,

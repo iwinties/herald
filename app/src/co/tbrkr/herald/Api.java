@@ -136,6 +136,7 @@ final class Api {
                 status.putAll(backend.statusFields());
                 status.putAll(cards.status());
                 status.put("chip_actions_v1", true);
+                status.put("style_v2", true);
                 // Video URL schemes this app plays; the integration sends rtsps only when listed (PLAN-20261204-rtsps-direct).
                 status.put("video_schemes", Arrays.asList("http", "https", "rtsp", "rtsps"));
                 status.put("chips", chips.rows().size());

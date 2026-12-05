@@ -17,6 +17,14 @@ final class Style {
             "chip_tooltip_text_color", "#EBEBEB", "chip_tooltip_background", "#27292C", "chip_tooltip_opacity", 95,
             "chip_tooltip_corner", "small", "chip_tooltip_border", "none", "chip_tooltip_border_color", "#667078",
             "chip_tooltip_padding", "normal", "chip_tooltip_shadow", "soft"));
+    static final Map<String, Object> CAMERA_DEFAULTS = Collections.unmodifiableMap(Json.fields(
+            "camera_header", "bar", "live_badge", "show", "live_badge_color", "auto",
+            "camera_buttons", "always", "wall_labels", "show", "media_fit", "fit"));
+    static final Map<String, Object> CARD_STYLE_DEFAULTS = Collections.unmodifiableMap(Json.fields(
+            "padding", "normal", "image_position", "bottom", "max_lines", 0,
+            "text_align", "start", "progress_bar", "none"));
+    static final Map<String, Object> CHIP_STYLE_DEFAULTS = Collections.unmodifiableMap(Json.fields(
+            "chip_size", "medium", "chip_padding", "normal", "chip_gap", "normal"));
     final Map<String, Object> fields;
 
     private Style(Map<String, Object> fields) {
@@ -39,6 +47,9 @@ final class Style {
         values.put("backdrop_opacity", 0);
         values.putAll(BUTTON_DEFAULTS);
         values.putAll(CHIP_FOCUS_DEFAULTS);
+        values.putAll(CAMERA_DEFAULTS);
+        values.putAll(CARD_STYLE_DEFAULTS);
+        values.putAll(CHIP_STYLE_DEFAULTS);
         values.put("edge_margin",3);
         values.put("sticky_cap", "inherit");
         values.putAll(MotionPresets.DEFAULTS);
@@ -84,7 +95,7 @@ final class Style {
             String field = path + "." + key;
             switch (key) {
                 case "placement": v = Settings.choice(v, field, "top_left top top_right left center right bottom_left bottom bottom_right fullscreen"); break;
-                case "chip_tooltip_size": v = Settings.choice(v, field, "small medium large"); break;
+                case "chip_tooltip_size": case "chip_size": v = Settings.choice(v, field, "small medium large"); break;
                 case "size": v = Settings.choice(v, field, "small medium large full"); break;
                 case "text_size": v = Settings.choice(v, field, "small medium large xlarge"); break;
                 case "chip_focus_background": case "chip_focus_text_color": case "chip_focus_border_color":
@@ -98,7 +109,7 @@ final class Style {
                     v = Settings.integer(v, field, 0, 100);
                     if ((int) v % 5 != 0) throw new Settings.Invalid(field);
                     break;
-                case "icon_color":
+                case "icon_color": case "live_badge_color":
                     if (!"auto".equals(v) && !validColor(v)) throw new Settings.Invalid(field);
                     break;
                 case "icon": v = icon(v, field); break;
@@ -133,7 +144,18 @@ final class Style {
                 case "button_style": v = Settings.choice(v, field, BUTTON_STYLES); break;
                 case "chip_shape": v = Settings.choice(v, field, "auto pill rounded rectangle circle"); break;
                 case "button_shape": v = Settings.choice(v, field, "square rounded pill"); break;
-                case "chip_tooltip_padding": case "button_spacing": v = Settings.choice(v, field, "compact normal roomy"); break;
+                case "chip_tooltip_padding": case "button_spacing": case "padding":
+                case "chip_padding": case "chip_gap":
+                    v = Settings.choice(v, field, "compact normal roomy"); break;
+                case "camera_header": v = Settings.choice(v, field, "bar overlay brief none"); break;
+                case "live_badge": v = Settings.choice(v, field, "show dot dot_live hide"); break;
+                case "camera_buttons": v = Settings.choice(v, field, "always on_focus"); break;
+                case "wall_labels": v = Settings.choice(v, field, "show top hide"); break;
+                case "media_fit": v = Settings.choice(v, field, "fit crop"); break;
+                case "image_position": v = Settings.choice(v, field, "bottom left right"); break;
+                case "max_lines": v = Settings.integer(v, field, 0, 10); break;
+                case "text_align": v = Settings.choice(v, field, "start center"); break;
+                case "progress_bar": v = Settings.choice(v, field, "none bottom"); break;
                 case "title_weight": v = Settings.choice(v, field, "bold normal"); break;
                 case "chip_tooltip_font": case "font": v = FontNames.validate(v, field); break;
                 case "chip_tooltip_font_weight": case "font_weight": v = FontNames.weight(v, field); break;
