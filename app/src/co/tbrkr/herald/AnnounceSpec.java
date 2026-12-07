@@ -7,7 +7,7 @@ import java.util.Map;
 
 /** Structurally validated before consulting the id table or any live device state. */
 final class AnnounceSpec {
-    final String clip, text, url, output, requestId, chimeKey;
+    final String clip, text, url, output, requestId, chimeKey, audioFocus;
     final byte[] audio;
     final boolean chime, duck, urgent;
     final CardSpec card;
@@ -29,13 +29,19 @@ final class AnnounceSpec {
         Object level = doc.get("volume");
         Object tone = doc.getOrDefault("chime", audioSettings(settings).get("chime"));
         Object ducks = doc.getOrDefault("duck", false), priority = doc.getOrDefault("urgent", false);
+        Object rawFocus = doc.get("audio_focus");
         if ((doc.containsKey("volume") && (!(level instanceof Number)
                 || Math.rint(((Number) level).doubleValue()) != ((Number) level).doubleValue()))
                 || !(tone instanceof Boolean || tone instanceof String)
                 || !(ducks instanceof Boolean) || !(priority instanceof Boolean)
+                || (rawFocus != null && !"none".equals(rawFocus) && !"duck".equals(rawFocus) && !"pause".equals(rawFocus))
                 || doc.containsKey("text") && !(doc.get("text") instanceof String)) throw CardSpec.bad("json");
         volume = level == null ? null : (int) Math.max(0, Math.min(100, ((Number) level).doubleValue()));
-        duck = (boolean) ducks;
+        String inheritedFocus = spokenCard ? (String) owner.style.fields.get("audio_focus") : "none";
+        audioFocus = rawFocus != null ? (String) rawFocus
+                : doc.containsKey("duck") ? (Boolean.TRUE.equals(ducks) ? "duck" : "none")
+                : (inheritedFocus == null ? "none" : inheritedFocus);
+        duck = !"none".equals(audioFocus);
         urgent = (boolean) priority;
         int sources = 0;
         for (String source : new String[]{"clip","text","audio","url"}) if (doc.containsKey(source)) sources++;
@@ -65,7 +71,7 @@ final class AnnounceSpec {
         card = spokenCard ? owner.silent() : nested;
     }
 
-    private AnnounceSpec(String sound, int volume) {
+    private AnnounceSpec(String sound, int volume, String audioFocus) {
         spokenCard = false;
         this.volume = volume;
         clip = sound.equals("chime") ? null : sound.substring(5);
@@ -74,10 +80,16 @@ final class AnnounceSpec {
         text = url = requestId = chimeKey = null;
         audio = null;
         card = null;
-        duck = urgent = false;
+        this.audioFocus = ("duck".equals(audioFocus) || "pause".equals(audioFocus)) ? audioFocus : "none";
+        duck = !"none".equals(this.audioFocus);
+        urgent = false;
     }
 
-    static AnnounceSpec cardSound(String sound, int volume) { return new AnnounceSpec(sound, volume); }
+    static AnnounceSpec cardSound(String sound, int volume) { return new AnnounceSpec(sound, volume, "none"); }
+
+    static AnnounceSpec cardSound(String sound, int volume, String audioFocus) {
+        return new AnnounceSpec(sound, volume, audioFocus);
+    }
 
     private static byte[] decode(Object value) {
         if (value instanceof String) {
@@ -124,7 +136,11 @@ final class AnnounceSpec {
         return route;
     }
 
-    <T> T focus(java.util.function.Supplier<T> request) { return duck ? request.get() : null; }
+    <T> T focus(java.util.function.Supplier<T> request) { return "none".equals(audioFocus) ? null : request.get(); }
+
+    <T> T focus(java.util.function.Function<String, T> request) {
+        return "none".equals(audioFocus) ? null : request.apply(audioFocus);
+    }
 
     int volume(String actualOutput, Map<String,Object> config) {
         return volume != null ? volume : (int) config.get("volume_" + actualOutput);

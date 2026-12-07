@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.7.0
+
+Showcase, Looks gallery & Herald Pro: **[herald.tbrkr.co](https://herald.tbrkr.co)**
+
+### New in Free (included for everyone)
+- **Play-Protect-safe TV updates (Option A & Option B):**
+  - TV `/v1/info`, `/v1/status`, and **About** now report the installed build `edition` (`standard`, `remote_shortcut`, or `play`), and Herald enforces zero `REQUEST_INSTALL_PACKAGES` permission across every APK and AAB.
+  - **Home Assistant one-click LAN ADB updates (opt-in):** Enable **Configure → TV app updates (ADB)** on a paired TV to install verified GitHub Releases (SHA-256 + pinned release signing certificate + on-device checksum check, preserving Accessibility permissions) directly from `update.<tv>_herald_app`.
+  - **Non-ADB sideload handoff:** Ready-to-import Obtainium presets (`docs/obtainium/`), edition-matched Downloader short links (`herald.tbrkr.co/dl/standard`, `herald.tbrkr.co/dl/remote-shortcut`), and an explicit **About → Update Herald** QR + **Check for update** modal on non-Play TV builds.
+
+- **HUD Quick Controls (up to 3 entities).** Mirror Home Assistant lights, switches, fans, locks, garage doors, thermostats, media players, scripts, sensors, and live cameras into Herald’s on-demand HUD (`Configure → HUD Quick Controls`), complete with custom MDI icons, custom labels, camera-on-tap, and double-OK confirmation for locks and garage doors. Free includes `square`, `tile`, `icon`, `chip`, and `compact` appearances in a horizontal `row` or vertical `column` with `scrim` or floating dock. [Quick Controls guide](docs/QUICK_CONTROLS.md)
+- **Cinema PiP Look (`viewport`) + 10 Free Looks.** All 9 original built-in Looks from 0.6.3 plus the new **Cinema PiP** (`viewport`) Look are included free, along with copying built-in Free Looks, custom Looks, and Google Fonts.
+- **Countdown & timer chips.** Mirror any Home Assistant `timer.*` entity (`timer_entity`) or Unix deadline (`countdown_until`) directly on a live status chip.
+- **Audio focus control (`audio_focus`).** Control whether spoken cards and announcements duck or pause background media on Android TV.
+- **Smarter HUD focus & monitor navigation.** Open HUD panels automatically focus your first control and let you hop between a parked camera monitor and status/control chips seamlessly.
+
+### New in Herald Pro ($5.99 one-time · whole household)
+
+Scan a QR code once under **Settings → Herald Pro** on one TV (no typing on the TV, no subscription, verified offline right on your TV) and Home Assistant unlocks every other paired TV in your home automatically. [See everything in Pro at herald.tbrkr.co](https://herald.tbrkr.co/#pro)
+
+- **Embedded Lovelace & Web dashboard cards (`web` / `lovelace_path`).** Float any Home Assistant Lovelace view — weather, solar, calendars, energy, or custom HACS cards — directly over live TV with automatic sizing.
+- **Native Metrics cards (`metrics`).** Build custom native TV cards with up to 6 configurable key/value rows, optional 0–100 progress bars, custom colors, and live in-place updates for any Home Assistant sensors, energy & solar, server stats, scores, downloads, batteries, or custom script output.
+- **Full HUD Quick Controls (up to 10 entities).** Unlock up to 10 entities, 2-column staggered `grid` layouts, filled `quick_control` cards with animated icons, and custom `panel` docks (room header title, live clock, background color/opacity, edge-slide transitions, and idle auto-close).
+- **Live remote stepping.** Hold **OK** (or press perpendicular arrows in a row/column) to adjust dimmers, fans, thermostats, volume, covers, and media sources smoothly in place.
+- **14 Pro Looks & visual effects.** Unlock `quick-controls`, `ember`, `terminal`, `daylight`, `spotlight`, `turntable`, `editorial`, `chyron`, `ambient-glow`, `blueprint`, `swiss`, `terracotta`, `subtitle`, and `vfd`, plus backdrop blur, gradient surfaces, corner brackets, and edge-glow framing.
+
+**Upgrade.** Install the same APK edition (`0.7.0`, version code 19) over `0.6.3`, update Herald in HACS/Marketplace, and restart Home Assistant. Existing pairings, certificates, cameras, custom Looks, and `0.6.3` features keep working without re-pairing; any custom Look ID that collides with a new `0.7.0` built-in Look name is migrated and durably aliased automatically so existing HA automations, MQTT publishers, and scripts keep rendering your custom Look until you delete it.
+
 ## 0.6.3
 
 - **Frameless and minimal live cameras.** Hide or float the top bar (`camera_header`), customize or hide the Live badge (`live_badge`), crop video to fill the frame (`media_fit`), move or hide wall labels (`wall_labels`), and reveal camera buttons only when focused (`camera_buttons: on_focus`). (#5) [Live camera view](docs/STYLES.md#live-camera-view) · [Example](examples/home-assistant.md#show-a-frameless-or-minimal-camera-view)
@@ -96,14 +124,14 @@
 ## 0.5.4
 
 - **Camera previews.** Show a recent timestamped snapshot while live video connects. Home Assistant can use a cached camera with `video.preview_camera`. The first live frame replaces the still. [Set up a doorbell camera](examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings).
-- **Camera controls.** Actions fit their labels beneath a corner video. Expand fills the screen with the playing camera and keeps Minimize selected in a small floating row. Back closes the card at either size. [Watch the updated demo](docs/images/porch-delivery.mp4).
+- **Camera controls.** Actions fit their labels beneath a corner video. Expand fills the screen with the playing camera and keeps Minimize selected in a small floating row. Back closes the card at either size. [Watch the updated demo](docs/images/field-camera.mp4).
 - **Card motion.** Choose entrance, exit, attention, expand and minimize effects for a Look or category, or override them on one card. Options include directional slides, fades, scale effects and instant transitions.
 - **On Air ticker.** The built-in banner runs flush along the bottom. Long messages scroll at your chosen speed, and short messages stay still. Omit the title for a message-only ticker. Other cards can set their own screen-edge margin. [See motion and ticker settings](docs/STYLES.md#card-motion-and-the-on-air-ticker).
 - **Upgrade from 0.4.0 or later.** Install the signed APK over the existing TV app, update Herald to 0.5.4 in HACS, and restart Home Assistant. Existing settings and pairings carry over. Earlier versions need the [package migration](#040).
 
 ## 0.5.3
 
-- **Expand and Minimize** switch between the camera card and full screen while the video keeps playing. Back dismisses the card at either size. [Watch the porch delivery demo](docs/images/porch-delivery.mp4) or [use the matching Home Assistant automation](examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings).
+- **Expand and Minimize** switch between the camera card and full screen while the video keeps playing. Back dismisses the card at either size. [Watch the porch delivery demo](docs/images/field-camera.mp4) or [use the matching Home Assistant automation](examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings).
 - **Paper Note**, **Night Shift** and **On Air** join the built-in Looks. Buttons now use a muted blue-gray selection with a visible focus outline. Choose Solid, Outline, Underline or Raised with any button shape. [Browse the Looks and buttons](docs/STYLES.md#named-looks).
 - Classic gains a soft drop shadow. Status chips keep their chosen colors and have more space around the icon and label.
 - **Upgrade from 0.4.0 or later.** Install the signed APK over the existing TV app, update the Herald integration to 0.5.3 in HACS or Marketplace, then restart Home Assistant. Existing pairings and settings carry over. For earlier versions, follow the [package migration](#040).

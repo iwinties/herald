@@ -9,7 +9,7 @@ import java.util.UUID;
 
 final class SpokenCards {
     private static final Set<String> OPTIONS = new HashSet<>(Arrays.asList("text", "clip", "audio",
-            "chime", "volume", "output", "urgent", "duck", "request_id", "timing"));
+            "chime", "volume", "output", "urgent", "duck", "audio_focus", "request_id", "timing"));
 
     static String cut(String value, int limit) {
         if (value.length() <= limit) return value;

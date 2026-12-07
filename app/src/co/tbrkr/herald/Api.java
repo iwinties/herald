@@ -33,9 +33,15 @@ final class Api {
     private final Settings settings;
     private final PortChange portChange;
     private final String id, model, version;
+    private final Entitlements entitlements;
 
     Api(Backend backend, Auth auth, EventLog events, Settings settings, PortChange portChange, String id, String model, String version,
             CardBoard cards, ChipBoard chips, ImageStore images, RequestIds ids) {
+        this(backend, auth, events, settings, portChange, id, model, version, cards, chips, images, ids, Entitlements.memory(true));
+    }
+
+    Api(Backend backend, Auth auth, EventLog events, Settings settings, PortChange portChange, String id, String model, String version,
+            CardBoard cards, ChipBoard chips, ImageStore images, RequestIds ids, Entitlements entitlements) {
         this.ids = ids;
         this.cards = cards;
         this.chips = chips;
@@ -48,6 +54,7 @@ final class Api {
         this.portChange = portChange;
         this.model = model;
         this.version = version;
+        this.entitlements = entitlements == null ? Entitlements.memory(true) : entitlements;
     }
 
     void handle(InputStream in, OutputStream out) throws IOException {
@@ -107,8 +114,8 @@ final class Api {
         switch (path) {
             case "/v1/info":
                 method(req, "GET");
-                return Json.fields("ok", true, "app", "herald", "version", version, "api", 2,
-                        "tls", true, "cert_sha256", backend.certSha256(), "pin_sha256", backend.pinSha256(),
+                return Json.fields("ok", true, "app", "herald", "version", version, "edition", backend.edition(),
+                        "api", 2, "tls", true, "cert_sha256", backend.certSha256(), "pin_sha256", backend.pinSha256(),
                         "id", id, "name", settings.name(), "model", model, "pairing", backend.pairingAllowed());
             case "/v1/pair/start":
                 method(req, "POST");
@@ -137,18 +144,48 @@ final class Api {
                 status.putAll(cards.status());
                 status.put("chip_actions_v1", true);
                 status.put("style_v2", true);
+                status.put("style_v3", true);
+                status.put("pro", entitlements.isPro());
+                status.put("pro_source", entitlements.status().get("source"));
+                status.put("pro_deactivated", entitlements.isDeactivated());
+                status.put("edition", backend.edition());
                 // Video URL schemes this app plays; the integration sends rtsps only when listed (PLAN-20261204-rtsps-direct).
                 status.put("video_schemes", Arrays.asList("http", "https", "rtsp", "rtsps"));
                 status.put("chips", chips.rows().size());
                 status.put("images", images.count());
                 status.put("event_seq", events.latest());
                 return status;
+            case "/v1/license":
+                if (req.method.equals("GET")) {
+                    Map<String, Object> out = Json.fields("ok", true);
+                    out.putAll(entitlements.status());
+                    return out;
+                }
+                if (req.method.equals("DELETE")) {
+                    entitlements.clearLicense();
+                    Map<String, Object> out = Json.fields("ok", true);
+                    out.putAll(entitlements.status());
+                    return out;
+                }
+                method(req, "POST");
+                Object rawTok = body(req, in).get("token");
+                if (!(rawTok instanceof String)) throw new Failure(400, "bad token");
+                entitlements.activate((String) rawTok);
+                Map<String, Object> out = Json.fields("ok", true);
+                out.putAll(entitlements.status());
+                return out;
+            case "/v1/license/export":
+                method(req, "GET");
+                return Json.fields("ok", true, "token", entitlements.rawToken());
             case "/v1/announce":
                 method(req, "POST");
                 Map<String,Object> spoken = body(req, in);
                 WebRtcSessions.Claim cameras = WebRtcSessions.claim(spoken, client);
                 try {
                     AnnounceSpec announcement = new AnnounceSpec(spoken, settings);
+                    if (announcement.card != null) {
+                        settings.enforceCard(announcement.card);
+                    }
                     if (announcement.card != null && !cameras.keys.isEmpty()) announcement.cameras = cameras;
                     return backend.announce(announcement);
                 } finally { cards.settle(cameras); }
@@ -173,14 +210,20 @@ final class Api {
                 method(req, "POST");
                 Map<String,Object> monitor = body(req, in);
                 WebRtcSessions.Claim streams = WebRtcSessions.claim(monitor, client);
-                try { return cards.postMonitor(new MonitorSpec(monitor, settings)); }
+                try {
+                    MonitorSpec spec = new MonitorSpec(monitor, settings);
+                    for (CardSpec stream : spec.streams) settings.enforceCard(stream);
+                    return cards.postMonitor(spec);
+                }
                 finally { cards.settle(streams); }
             case "/v1/cards":
                 if (req.method.equals("POST")) {
                     Map<String,Object> doc = body(req, in);
                     WebRtcSessions.Claim camera = WebRtcSessions.claim(doc, client);
                     try {
-                        return SpokenCards.post(new CardSpec(doc, settings), doc.containsKey("announce"), doc.get("announce"),
+                        CardSpec spec = new CardSpec(doc, settings);
+                        settings.enforceCard(spec);
+                        return SpokenCards.post(spec, doc.containsKey("announce"), doc.get("announce"),
                                 settings, backend, cards, ids);
                     } finally { cards.settle(camera); }
                 }

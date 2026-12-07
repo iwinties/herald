@@ -1,0 +1,11 @@
+{
+  "apps": [
+    {
+      "id": "co.tbrkr.herald",
+      "url": "https://github.com/iwinties/herald",
+      "author": "iwinties",
+      "name": "Herald (Remote Shortcut)",
+      "additionalSettings": "{\"includePrereleases\":false,\"fallbackToOlderReleases\":true,\"filterReleaseTitlesByRegEx\":\"\",\"filterReleaseNotesByRegEx\":\"\",\"verifyLatestTag\":false,\"dontSortReleasesList\":false,\"useLatestAssetDateAsReleaseDate\":false,\"trackOnly\":false,\"versionExtractionRegEx\":\"\",\"matchGroupToUse\":\"\",\"versionDetection\":true,\"releaseDateAsVersion\":false,\"useVersionCodeAsOSVersion\":false,\"apkFilterRegEx\":\"^herald-[0-9]+\\\\.[0-9]+\\\\.[0-9]+-remote-shortcut\\\\.apk$\",\"invertAPKFilter\":false,\"autoApkFilterByArch\":false,\"appName\":\"Herald (Remote Shortcut)\",\"shizukuPretendToBeGooglePlay\":false,\"exemptFromBackgroundUpdates\":false,\"skipUpdateNotifications\":false,\"about\":\"Herald for Android TV (remote-shortcut edition)\"}"
+    }
+  ]
+}

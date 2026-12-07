@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.6.3";
+    static final String VERSION = "0.7.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -191,6 +191,7 @@ public class HeraldService extends Service implements Backend {
     private volatile int suggestedPort;
     private final AtomicInteger tlsFailures = new AtomicInteger();
     private int listenerRevision;
+    private Entitlements entitlements;
     private Settings settings;
     private ClipStore clips;
     private File speechDir;
@@ -265,6 +266,36 @@ public class HeraldService extends Service implements Backend {
     }
     private boolean screenRegistered;
 
+    static boolean readPlayBuildFlag(Context c) {
+        try {
+            android.content.pm.ApplicationInfo info = c.getPackageManager()
+                    .getApplicationInfo(c.getPackageName(), android.content.pm.PackageManager.GET_META_DATA);
+            return info.metaData != null && info.metaData.getBoolean(Entitlements.PLAY_BUILD_META, false);
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    static boolean isShortcutDeclared(Context c) {
+        try {
+            c.getPackageManager().getServiceInfo(
+                    new android.content.ComponentName(c, MonitorShortcut.class),
+                    android.content.pm.PackageManager.MATCH_DISABLED_COMPONENTS);
+            return true;
+        } catch (android.content.pm.PackageManager.NameNotFoundException standardEdition) {
+            return false;
+        }
+    }
+
+    static String detectEdition(Context c) {
+        if (Entitlements.isPlayBuild() || readPlayBuildFlag(c)) return "play";
+        return isShortcutDeclared(c) ? "remote_shortcut" : "standard";
+    }
+
+    @Override public String edition() {
+        return detectEdition(this);
+    }
+
     static boolean receiving(Context c) {
         SharedPreferences p = c.getSharedPreferences("herald", MODE_PRIVATE);
         Boolean stored = p.contains("receiving") ? p.getBoolean("receiving", false) : null;
@@ -297,6 +328,7 @@ public class HeraldService extends Service implements Backend {
 
     Auth auth() { return auth; }
     Settings settings() { return settings; }
+    Entitlements entitlements() { return entitlements; }
     @Override public EventLog events() { return events; }
     String deviceId() { return deviceId; }
     @Override public String certSha256() {
@@ -434,33 +466,63 @@ public class HeraldService extends Service implements Backend {
         events = new EventLog(System::currentTimeMillis, random);
         auth = Auth.fromJson(prefs.getString("auth", null), this, events, System::currentTimeMillis, random);
         pairingWindow = new PairingWindow(this);
-        settings = new Settings(name == null || name.isEmpty() ? Build.MODEL : name, prefs.getString("settings", null),
-                json -> {
-                    if (!prefs.edit().putString("settings", json).commit()) throw new Api.Failure(500, "settings store failed");
-                    Map<String,Object> doc = Json.parse(json);
-                    configureCompat(doc);
-                    ntfy.configure(Settings.object(doc.get("ntfy"), "ntfy"));
-                    mqtt.configure(Settings.object(doc.get("mqtt"), "mqtt"));
-                    advertisedName = (String)Settings.object(doc.get("device"), "device").get("name");
-                    refreshDiscovery();
-                }, events);
-        if (settings.discardedStored()) Log.i(TAG, "settings: discarded a stored document with an unsupported schema");
+        String rawStoredSettings = prefs.getString("settings", null);
+        String defaultName = name == null || name.isEmpty() ? Build.MODEL : name;
+        java.util.function.Consumer<String> persistSettings = json -> {
+            if (!prefs.edit().putString("settings", json).commit()) throw new Api.Failure(500, "settings store failed");
+            Map<String,Object> doc = Json.parse(json);
+            configureCompat(doc);
+            if (ntfy != null) ntfy.configure(Settings.object(doc.get("ntfy"), "ntfy"));
+            if (mqtt != null) mqtt.configure(Settings.object(doc.get("mqtt"), "mqtt"));
+            advertisedName = (String)Settings.object(doc.get("device"), "device").get("name");
+            refreshDiscovery();
+        };
+        try {
+            settings = new Settings(defaultName, rawStoredSettings, persistSettings, events);
+        } catch (RuntimeException badSettings) {
+            String detail = badSettings instanceof Settings.Invalid ? ((Settings.Invalid) badSettings).field : badSettings.getMessage();
+            Log.w(TAG, "settings: stored document invalid (" + detail + "); backing up and falling back to defaults");
+            if (rawStoredSettings != null) prefs.edit().putString("settings_backup", rawStoredSettings).apply();
+            settings = new Settings(defaultName, null, persistSettings, events);
+        }
+        if (settings.discardedStored()) {
+            if (rawStoredSettings != null) {
+                prefs.edit().putString("settings_backup", rawStoredSettings).apply();
+            }
+            Log.w(TAG, "settings: backed up and replaced unreadable or unsupported stored document");
+        }
         listenerPort = settings.port();
         advertisedName = settings.name();
-        chips = new ChipBoard(new File(getFilesDir(), "chips.json"), System::currentTimeMillis, settings::hasLook);
+        Entitlements.setPlayBuild(readPlayBuildFlag(this));
+        entitlements = new Entitlements(new File(getFilesDir(), "license.token"));
+        entitlements.setOnChange(() -> events.add("license.changed", entitlements.status()));
+        settings.setEntitlements(entitlements);
+        chips = new ChipBoard(new File(getFilesDir(), "chips.json"), System::currentTimeMillis,
+                settings::hasLook, settings::migratedLook, settings::resolveExternalLookId);
+        if (chips.discardedStored()) Log.w(TAG, "chips: discarded unreadable stored chip entries");
+        chips.setEntitlements(entitlements);
+        if (!settings.migratedLookIds().isEmpty()) {
+            Log.i(TAG, "settings: migrated colliding custom look IDs " + settings.migratedLookIds());
+            settings.persistMigration();
+        }
         ImageStore images = new ImageStore(new File(getCacheDir(), "images"), Overlay::decodes);
         WebRtcSessions.reset(); // A new receiver run: no camera keys from a previous board survive.
         overlay = new Overlay(this, settings, events, chips, images);
-        api = new Api(this, auth, events, settings, this::rebind, id, Build.MODEL, VERSION, overlay.cards, chips, images, requestIds);
+        api = new Api(this, auth, events, settings, this::rebind, id, Build.MODEL, VERSION, overlay.cards, chips, images, requestIds, entitlements);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(screenReceiver, filter);
         screenRegistered = true;
         running = true;
         mqtt = new MqttLink(this, prefs, events, id, settings.mqttPrivate());
-        ntfy = new NtfyLink(getSharedPreferences("ntfy", MODE_PRIVATE), settings, doc ->
-                SpokenCards.post(new CardSpec(WebRtcSessions.refuse(doc), settings), true, doc.get("announce"), settings,
-                        this, overlay.cards, requestIds));
+        ntfy = new NtfyLink(getSharedPreferences("ntfy", MODE_PRIVATE), settings, doc -> {
+            CardSpec spec = Ntfy.prepareCard(doc, settings);
+            if (spec == null) {
+                Log.i(TAG, "ntfy: skipped card due to entitlement or policy check");
+                return;
+            }
+            SpokenCards.post(spec, true, doc.get("announce"), settings, this, overlay.cards, requestIds);
+        });
         compat = new Compat(settings, overlay.cards, chips, System::currentTimeMillis, this, requestIds);
         configureCompat(settings.document());
         new Thread(this::listenCompat, "herald-compat").start();
@@ -527,6 +589,12 @@ public class HeraldService extends Service implements Backend {
             tts = null;
             ttsReady = false;
         }
+        synchronized (videoFocus) {
+            for (AudioFocusRequest req : videoFocus.values()) {
+                try { if (audio != null) audio.abandonAudioFocusRequest(req); } catch (RuntimeException ignored) {}
+            }
+            videoFocus.clear();
+        }
         if (wake != null && wake.isHeld()) wake.release();
         super.onDestroy();
     }
@@ -591,8 +659,28 @@ public class HeraldService extends Service implements Backend {
         synchronized (sound) { return sound.playing(); }
     }
 
+    private final Map<Long, AudioFocusRequest> videoFocus = new java.util.HashMap<>();
+
     @Override public void ownVideoAudio(long generation, boolean playing) {
+        ownVideoAudio(generation, playing, "none");
+    }
+
+    @Override public void ownVideoAudio(long generation, boolean playing, String audioFocus) {
         synchronized (sound) { sound.ownVideoAudio(generation, playing, SystemClock.elapsedRealtime()); }
+        synchronized (videoFocus) {
+            if (playing) {
+                if (!"none".equals(audioFocus) && !videoFocus.containsKey(generation)) {
+                    AudioFocusRequest req = requestAudioFocus(audioFocus);
+                    if (req != null) videoFocus.put(generation, req);
+                }
+            } else {
+                AudioFocusRequest req = videoFocus.remove(generation);
+                if (req != null && audio != null) {
+                    try { audio.abandonAudioFocusRequest(req); }
+                    catch (RuntimeException e) { Log.w(TAG, "video audio focus release failed"); }
+                }
+            }
+        }
     }
 
     private void ownJobAudio(boolean playing) {
@@ -618,7 +706,11 @@ public class HeraldService extends Service implements Backend {
     }
 
     @Override public void playCardSound(String sound, int volume) {
-        try { announce(AnnounceSpec.cardSound(sound, volume)); }
+        playCardSound(sound, volume, "none");
+    }
+
+    @Override public void playCardSound(String sound, int volume, String audioFocus) {
+        try { announce(AnnounceSpec.cardSound(sound, volume, audioFocus)); }
         catch (Api.Failure refused) { /* A card remains visible when its optional sound is refused. */ }
     }
 
@@ -836,7 +928,7 @@ public class HeraldService extends Service implements Backend {
                     if (stopped(j)) continue;
                     requestIds.state(j.spec.requestId, j.id, "playing");
                     ownJobAudio(true);
-                    focus = j.spec.focus(this::requestDuck);
+                    focus = j.spec.focus(this::requestAudioFocus);
                 }
                 wakeSpeaker(j);
                 if (!stopped(j)) played = run(j, file);
@@ -865,8 +957,12 @@ public class HeraldService extends Service implements Backend {
         }
     }
 
-    private AudioFocusRequest requestDuck() {
-        AudioFocusRequest focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+    private AudioFocusRequest requestAudioFocus(String mode) {
+        if (audio == null || "none".equals(mode)) return null;
+        int gain = "pause".equals(mode)
+                ? AudioManager.AUDIOFOCUS_GAIN_TRANSIENT
+                : AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK;
+        AudioFocusRequest focus = new AudioFocusRequest.Builder(gain)
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 .setOnAudioFocusChangeListener(change -> {}).build();

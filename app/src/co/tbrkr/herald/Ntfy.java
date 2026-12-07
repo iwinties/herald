@@ -162,6 +162,33 @@ final class Ntfy {
         return doc;
     }
 
+    /**
+     * Build and entitlement-check an incoming ntfy card. When a TV has been downgraded from Pro to Free
+     * while an ntfy topic still stores a Pro Look, fall back to the category's default Free Look so a
+     * Free ntfy notification is never silently dropped while keeping the user's saved Look intact.
+     */
+    static CardSpec prepareCard(Map<String, Object> doc, Settings settings) {
+        Map<String, Object> safeDoc = WebRtcSessions.refuse(doc);
+        CardSpec spec = new CardSpec(safeDoc, settings);
+        try {
+            settings.enforceCard(spec);
+            return spec;
+        } catch (Api.Failure denied) {
+            if (safeDoc.containsKey("look") && Entitlements.isProBuiltinLook(spec.requestedLook)) {
+                Map<String, Object> fallback = new java.util.LinkedHashMap<>(safeDoc);
+                fallback.remove("look");
+                CardSpec downgraded = new CardSpec(fallback, settings);
+                try {
+                    settings.enforceCard(downgraded);
+                    return downgraded;
+                } catch (Api.Failure stillDenied) {
+                    return null;
+                }
+            }
+            return null;
+        }
+    }
+
     private static String text(Map<String,Object> row, String key) {
         Object value = row.get(key);
         return value instanceof String ? (String)value : "";

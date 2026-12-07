@@ -84,7 +84,7 @@ final class CardBoard {
     }
     private final Map<String, Reservation> pending = new LinkedHashMap<>();
     private long selectedOrder = -1, newestAtSelection = -1;
-    private long releasedThrough = -1, lastMonitor = -1;
+    private long releasedThrough = -1, lastMonitor = -1, hudFocusOrder = -1;
     private long lastBackMs = -300;
     private boolean interactive, hudOpen, hudPaused, hudPausedExpanded;
     private Map<String, Object> last;
@@ -165,6 +165,8 @@ final class CardBoard {
         boolean night = night(settings.display(), clock.getAsLong());
         if (e.spec.rank() < 3) {
             if (Boolean.FALSE.equals(s.get("show_here"))) return "hidden";
+            boolean hudMonitorOpen = e.monitor != null && e.monitor.withHud && hudOpen;
+            if (Boolean.TRUE.equals(settings.display().get("dnd")) && !hudMonitorOpen) return "dnd";
             if (night && "hide".equals(s.get("night"))) return "night";
             if ("skip".equals(s.get("over_playback")) && backend.soundPlaying()) return "over_playback";
         }
@@ -438,7 +440,8 @@ final class CardBoard {
         if (cameraOrder == e.order) camera.putIfAbsent("display_ms", ms);
         event(e, "shown", Json.fields("category", spec.category, "ms", ms));
         String sound = (String) spec.style.fields.get("sound");
-        if (!sound.equals("none")) backend.playCardSound(sound, (int) spec.style.fields.get("sound_volume"));
+        if (!sound.equals("none")) backend.playCardSound(sound, (int) spec.style.fields.get("sound_volume"),
+                (String) spec.style.fields.get("audio_focus"));
     }
 
     synchronized void failed(CardSpec spec) {
@@ -541,12 +544,14 @@ final class CardBoard {
 
     /** The chips to draw now: each chip's own visibility, or the TV's chip policy when it has none. */
     synchronized List<Map<String,Object>> visibleChips(List<Map<String,Object>> rows, String policy, boolean attachedCard) {
+        boolean dnd = !hudOpen && Boolean.TRUE.equals(settings.display().get("dnd"));
         List<Map<String,Object>> shown = new ArrayList<>();
         for (Map<String,Object> row : rows) {
             Object own = row.get("visibility");
             String visibility = own == null ? policy : (String)own;
             Number until = (Number)row.get("outside_until");
             boolean promoted = "on_demand".equals(visibility) && until != null && until.longValue() > clock.getAsLong() / 1000;
+            if (dnd && !promoted && !"high".equals(row.get("priority"))) continue;
             if (promoted || showIndicator(visibility, attachedCard)) shown.add(row);
         }
         return shown;
@@ -569,7 +574,14 @@ final class CardBoard {
                 return true;
         }
         CardSpec owner = focusOwner();
-        return owner != null && (monitor == null || monitor.spec != owner);
+        if (owner == null || (monitor != null && monitor.spec == owner)) return false;
+        if (hudOpen && hudFocusOrder >= 0) {
+            Entry focused = active.get(owner.id);
+            if (focused != null && focused.order == hudFocusOrder && focused.monitor != null && !focused.expanded) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private String hudBlocker(Entry monitor) {
@@ -596,22 +608,26 @@ final class CardBoard {
             hudOpen = true;
             hudPaused = false;
             hudPausedExpanded = false;
+            events.add("hud", Json.fields("open", true));
             changed();
         } else if (!open) closeHud();
         return hudStatus();
     }
 
     private void closeHud() {
+        boolean wasOpen = hudOpen;
         boolean was = hudOpen || hudPaused;
         hudOpen = false;
         hudPaused = false;
         hudPausedExpanded = false;
+        hudFocusOrder = -1;
         if (!was) return;
         Entry e = hudMonitor();
         if (e != null && !"hidden".equals(e.state)) {
             hideMonitor(e);
             if (selectedOrder == e.order) selectedOrder = -1;
         }
+        if (wasOpen) events.add("hud", Json.fields("open", false));
         changed();
     }
 
@@ -621,10 +637,12 @@ final class CardBoard {
         hudPausedExpanded = hudPausedExpanded || (e != null && "showing".equals(e.state) && e.expanded);
         hudOpen = false;
         hudPaused = true;
+        hudFocusOrder = -1;
         if (e != null && !"hidden".equals(e.state)) {
             hideMonitor(e);
             if (selectedOrder == e.order) selectedOrder = -1;
         }
+        events.add("hud", Json.fields("open", false));
         changed();
     }
 
@@ -650,6 +668,7 @@ final class CardBoard {
             if (!"keep".equals(mode) && cardHasFocus(e)) return;
             hudOpen = true;
             hudPaused = false;
+            events.add("hud", Json.fields("open", true));
             changed();
         }
         if (!hudOpen) return;
@@ -724,6 +743,10 @@ final class CardBoard {
     }
 
     synchronized Map<String,Object> focusMonitor(String id) {
+        return focusMonitor(id, false);
+    }
+
+    synchronized Map<String,Object> focusMonitor(String id, boolean showControls) {
         tick();
         Entry e = active.get(id);
         if (id == null) {
@@ -748,7 +771,8 @@ final class CardBoard {
         lastMonitor = e.order;
         selectedOrder = e.order;
         newestAtSelection = serial;
-        e.controls = false;
+        hudFocusOrder = hudOpen && !e.monitor.withHud && !e.expanded ? e.order : -1;
+        e.controls = showControls && !e.spec.buttons.isEmpty();
         changed();
         return e.answer();
     }
@@ -837,8 +861,10 @@ final class CardBoard {
             else {
                 releasedThrough = serial;
                 selectedOrder = -1;
+                if (hudFocusOrder == e.order) hudFocusOrder = -1;
             }
             e.controls = false;
+            reconcileHud();
             changed();
             return;
         }
@@ -1009,7 +1035,8 @@ final class CardBoard {
     synchronized Map<String, Object> status() {
         tick();
         int visible = showing().size();
-        Map<String, Object> result = Json.fields("cards_visible", visible, "cards_queued", active.size() - visible, "last_card", last);
+        Map<String, Object> result = Json.fields("cards_visible", visible, "cards_queued", active.size() - visible,
+                "hud_open", hudOpen, "last_card", last);
         if (camera != null) result.put("last_camera", new LinkedHashMap<>(camera));
         return result;
     }

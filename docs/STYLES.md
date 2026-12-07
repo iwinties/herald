@@ -42,7 +42,29 @@ Select a screenshot to see the full TV frame. The reel shows each card entering 
 |---|---|---|
 | [![Paper Note on the TV](images/looks/paper-note.webp)](images/looks/paper-note.webp) | [![Night Shift on the TV](images/looks/night-shift.webp)](images/looks/night-shift.webp) | [![On Air on the TV](images/looks/on-air.webp)](images/looks/on-air.webp) |
 
-To use a Look in an automation, set `look` to its lowercase ID, such as `paper-note`. You can override individual fields, including placement. [Looks API](API.md#looks)
+| Cinema PiP (`viewport`) | Terminal (`terminal`) | Daylight (`daylight`) |
+|---|---|---|
+| [![Cinema PiP on the TV](images/looks/viewport.webp)](images/looks/viewport.webp) | [![Terminal on the TV](images/looks/terminal.webp)](images/looks/terminal.webp) | [![Daylight on the TV](images/looks/daylight.webp)](images/looks/daylight.webp) |
+
+| Spotlight (`spotlight`) | Now Playing (`turntable`) | Ember (`ember`) |
+|---|---|---|
+| [![Spotlight on the TV](images/looks/spotlight.webp)](images/looks/spotlight.webp) | [![Now Playing on the TV](images/looks/turntable.webp)](images/looks/turntable.webp) | [![Ember on the TV](images/looks/ember.webp)](images/looks/ember.webp) |
+
+| Broadsheet (`editorial`) | Broadcast (`chyron`) | Edge Glow (`ambient-glow`) |
+|---|---|---|
+| [![Broadsheet on the TV](images/looks/editorial.webp)](images/looks/editorial.webp) | [![Broadcast on the TV](images/looks/chyron.webp)](images/looks/chyron.webp) | [![Edge Glow on the TV](images/looks/ambient-glow.webp)](images/looks/ambient-glow.webp) |
+
+| Blueprint (`blueprint`) | Transit (`swiss`) | Terracotta (`terracotta`) |
+|---|---|---|
+| [![Blueprint on the TV](images/looks/blueprint.webp)](images/looks/blueprint.webp) | [![Transit on the TV](images/looks/swiss.webp)](images/looks/swiss.webp) | [![Terracotta on the TV](images/looks/terracotta.webp)](images/looks/terracotta.webp) |
+
+| Subtitle (`subtitle`) | Hi-Fi VFD (`vfd`) | Quick Controls (`quick-controls`) |
+|---|---|---|
+| [![Subtitle on the TV](images/looks/subtitle.webp)](images/looks/subtitle.webp) | [![Hi-Fi VFD on the TV](images/looks/vfd.webp)](images/looks/vfd.webp) | [![Quick Controls on the TV](images/quick-controls-panel.webp)](images/quick-controls-panel.webp) |
+
+All 24 built-in looks also pair matching chip shapes, focus colors, tooltip styles, and cohesive HUD Quick Controls themes (dock backdrop, OFF/ON tiles, focus ring, corners, and typography). For interactive smart-home HUD panels and Quick Controls cards, see [HUD Quick Controls](QUICK_CONTROLS.md).
+
+To use a Look in an automation, set `look` to its lowercase ID, such as `paper-note` or `spotlight`. You can override individual fields, including placement. If an upgrade adds a built-in look whose ID matches an existing custom look, Herald automatically renames the custom look to `<id>_custom` (or `<id>_custom_2`, etc.) on startup and repoints categories, `display.chip_look`, ntfy topics, and saved chips to it. [Looks API](API.md#looks)
 
 General, announcement, reminder and system start with glass. Doorbell and camera use classic, alarm uses alert and media uses pill. All eight start with Announce off. Unknown valid category IDs resolve to general. New custom categories use general's base with glass and Announce off. The limit is 32 categories including the built-ins.
 
@@ -70,7 +92,8 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | stacking | replace, queue, stack | Category stacking |
 | sound | none, chime, clip:<key>. Plays through the announcement queue when the card appears, subject to night rules. Speak-and-show suppresses this sound. | none |
 | sound_volume | Integer 0–100 | 60 |
-| video_sound | on, off. An explicit video.muted boolean overrides it. Audible video mixes without requesting audio focus. | off |
+| video_sound | on, off. An explicit video.muted boolean overrides it. | off |
+| audio_focus | none, duck (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`), pause (`AUDIOFOCUS_GAIN_TRANSIENT`). Requests audio focus for card chimes, spoken cards (overridden by explicit `announce.duck` / `announce.audio_focus`), and audible camera video. | none |
 | show_here | true, false | true |
 | over_playback | show, skip | show |
 | night | normal, dim, hide | normal |
@@ -83,7 +106,11 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | ticker_speed | slow, normal, fast (1.2, 1.8 and 2.7 em per second at the displayed text size) | normal |
 | edge_margin | Whole percent of the screen on each anchored axis, 0–10. Full-width cards fill the horizontal axis. | 3 |
 | animation | Legacy entrance alias: slide, fade, none. Explicit transition_in wins within the same style. | slide |
-| layout | card, text, strip, pill | card |
+| layout | card, text, strip, pill, edge_glow (`edge_glow` renders only a breathing edge glow in the accent color with no visible card box) | card |
+| blur | none, soft, strong. Adds a frosted specular sheen and inner rim on cards; on Android 12+ devices with cross-window blur enabled, `backdrop_opacity > 0` also blurs behind the backdrop. | none |
+| surface | flat, tinted (subtle accent wash), gradient (3-stop overhead light), sweep (3-stop left-to-right studio sweep), radial (subtle off-center vignette) | flat |
+| frame_accent | none, brackets (HUD corner L-brackets drawn on the card frame) | none |
+| edge_glow | none, top, edges (left + right), frame (all four TV edges). Renders a hardware-accelerated breathing bezel glow in the accent color. | none |
 | corner | none, small, medium, large, pill | small |
 | border | none, thin, medium, thick | none |
 | border_color | #RRGGBB | #FFFFFF |
@@ -121,9 +148,14 @@ Cards with media or buttons always use the card layout. For text-only content, `
 
 Small, medium and large corners use 1.2%, 2% and 3% of screen height. A pill radius is half the card height. Thin, medium and thick strokes are 0.1%, 0.2% and 0.35% of screen height, at least one pixel. Soft and strong drop shadows follow the rounded edge and fade into the scene below it. Strong casts a wider, deeper shadow. The shadow stays outside the surface so translucent cards and chips keep their chosen opacity. Glow extends 0.6% in the accent or border color. Placement anchors the **content** with the configured screen edge margin (3% by default) before adding these effects. An axis filled by the content has zero margin. Decorations may clip at the screen edge. Stacking uses a 1.5% screen-height gap between content edges and centers a centered stack as a group.
 
-Chips resolve their chosen look over the base visual defaults. They use its background, opacity, border, shadow and glow. With `chip_shape: auto`, the shape is a pill except that corner `none` gives a small radius. Select `rounded`, `rectangle`, `pill` or `circle` in a Look or in the chip’s own style. A circle becomes a pill when you add text. Each chip has padding around its contents and a gap between its icon and label when both are present. Chip color supplies the accent glow and default foreground. Set the chip’s `style.text_color` and `style.icon_color` separately to keep a label readable against its chosen fill. Each position has its own row or column bar (`display.chip_layout`, default `row`) of up to `display.chip_max_visible` chips (1–10, default `5`) plus an overflow count in the display look. Visible high chips pulse three times over 1.5 seconds on appearance, promotion, or a text, color or icon change.
+Chips resolve their chosen look over the base visual defaults, inheriting its background, opacity, border, shadow, and glow:
 
-![Three Glass status chips with door, check and home icons](images/status-chips.webp)
+- **Shapes & colors:** `chip_shape: auto` draws a pill (or a small radius when `corner: none`). Select `rounded`, `rectangle`, `pill`, or `circle` in a Look or chip style (a circle stays square for icon-only chips and becomes a pill with text). Chip `color` supplies the accent glow and default foreground; override `style.text_color` and `style.icon_color` independently when needed.
+- **Bars & docks:** Each position renders its own `row`, `column`, or 2D `grid` bar (`display.chip_layout`, overridden per position by `display.chip_layouts`) holding up to `display.chip_max_visible` chips (1–10, default `5`, global across bars) plus a `+N` overflow badge. Optional per-position containers add a dock backdrop (`display.chip_docks`), header title and live clock (`display.chip_dock_titles`, `display.chip_dock_clocks`), custom panel color and opacity (`display.chip_dock_colors`, `display.chip_dock_opacities`), and whole-bar `slide` or `fade` animations (`display.chip_dock_transitions`).
+- **Quick Controls:** Setting `variant: quick_control` renders solid-fill Quick Controls cards (vibrant ON-state `on_color` with auto-contrast ink, `#3A4246` default OFF fill, high-contrast focus ring, 200 ms state crossfade, bouncy press pop, animated `spin`/`pulse` icons, corner `badge` pills, and staggered 2-column masonry sizing via `tile_size`). See [HUD Quick Controls](QUICK_CONTROLS.md) for all 6 variants and remote controls.
+- **Timers & alerts:** Chips support local 1 Hz `countdown_until` timers with tabular numerals, stateful `kind: control` + `state: on|off` styling, and three-pulse emphasis on high-priority updates.
+
+![Three Glass status chips — Garden watered, Garage open, and a ticking Washer countdown — beside the corner clock](images/status-chips.webp)
 
 ### Card motion and the On Air ticker
 
@@ -142,7 +174,7 @@ A multi-camera monitor keeps its frame steady as you switch feeds. Square and po
 
 ### Admission and timers
 
-Priority is a top-level card field (low, normal, high, critical). For each arrival or promotion, Herald evaluates same-ID updates, eligibility, category stacking, then the visible cap. Skip reasons take precedence in the order screen_off, hidden, night, over_playback. Critical bypasses hidden, night hide and playback skip.
+Priority is a top-level card field (low, normal, high, critical). For each arrival or promotion, Herald evaluates same-ID updates, eligibility, category stacking, then the visible cap. Skip reasons take precedence in the order screen_off, dnd, hidden, night, over_playback. Critical bypasses Do Not Disturb (`display.dnd`), hidden, night hide and playback skip. When `display.dnd` is true, routine chips (`priority: normal`) also hide outside the open HUD.
 
 - **Replace** ends visible cards in the same category (open camera monitors are never evicted by same-category `replace`). A noncritical arrival queues behind a critical card of that category. A critical arrival can replace any same-category card.
 - **Queue** waits for all showing cards of that category to finish. **Stack** displays alongside them. At one placement the newest is nearest the top or bottom edge; center and side positions put newest on top, with 1.5% screen-height spacing.

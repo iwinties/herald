@@ -1,0 +1,90 @@
+blueprint:
+  name: Herald — Now Playing Media Toast
+  description: >-
+    Display a compact media toast with album/poster artwork whenever a media player
+    starts a new track or episode. Works on Free TVs out of the box, with the
+    Turntable look available on Herald Pro.
+  domain: automation
+  input:
+    media_player:
+      name: Media player
+      selector:
+        entity:
+          domain: media_player
+    target_tvs:
+      name: Target Herald TVs
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    look:
+      name: Card Look
+      default: glass
+      selector:
+        select:
+          options:
+            - {label: "Glass (Free)", value: glass}
+            - {label: "Classic (Free)", value: classic}
+            - {label: "Minimal (Free)", value: minimal}
+            - {label: "Pill (Free)", value: pill}
+            - {label: "Cinema PiP (Free)", value: viewport}
+            - {label: "Now Playing / Turntable (Herald Pro)", value: turntable}
+            - {label: "Hi-Fi VFD (Herald Pro)", value: vfd}
+            - {label: "Daylight (Herald Pro)", value: daylight}
+          custom_value: true
+    duration:
+      name: Toast duration (seconds)
+      default: 8
+      selector:
+        number:
+          min: 3
+          max: 30
+          unit_of_measurement: s
+
+mode: restart
+
+trigger:
+  - platform: state
+    entity_id: !input media_player
+    attribute: media_title
+
+variables:
+  player: !input media_player
+  target_devices: !input target_tvs
+  selected_look: !input look
+  toast_duration: !input duration
+  track_title: "{{ state_attr(player, 'media_title') | default('', true) | string | trim }}"
+  artist: >-
+    {{ (state_attr(player, 'media_artist')
+        or state_attr(player, 'media_series_title')
+        or state_attr(player, 'app_name')
+        or '') | string | trim }}
+  album: "{{ state_attr(player, 'media_album_name') | default('', true) | string | trim }}"
+  subtitle: >-
+    {{ [artist | string, album | string] | reject('equalto', '') | join(' · ') }}
+  artwork: "{{ state_attr(player, 'entity_picture') | default('', true) | string | trim }}"
+
+condition:
+  - condition: template
+    value_template: "{{ states(player) == 'playing' and (track_title | string) != '' }}"
+
+action:
+  - action: herald.show_card
+    data: >-
+      {% set art = artwork | string %}
+      {% set d = {
+        'id': 'bp_np_' ~ (player | slugify)[:45] ~ '_' ~ (player | sha256)[:8],
+        'category': 'media',
+        'look': selected_look,
+        'title': track_title | string,
+        'message': subtitle | string,
+        'style': {'duration': toast_duration, 'focus': 'never'}
+      } %}
+      {% if target_devices | length > 0 %}
+        {% set d = dict(d, device_id=target_devices) %}
+      {% endif %}
+      {% if art.startswith('http://') or art.startswith('https://') or art.startswith('/') %}
+        {% set d = dict(d, image={'url': art}) %}
+      {% endif %}
+      {{ d }}

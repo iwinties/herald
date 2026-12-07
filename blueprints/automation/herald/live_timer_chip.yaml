@@ -1,0 +1,76 @@
+blueprint:
+  name: Herald — Live Timer Countdown Chip
+  description: >-
+    Automatically mirror a Home Assistant timer entity as a live 1 Hz local countdown
+    chip on your Herald TVs (shows ticking countdown when active, Paused when paused,
+    and clears automatically when idle or finished).
+  domain: automation
+  input:
+    timer_entity:
+      name: Timer entity
+      selector:
+        entity:
+          domain: timer
+    chip_color:
+      name: Accent color
+      default: "#FFB74D"
+      selector:
+        text: {}
+    position:
+      name: Chip position
+      default: top_left
+      selector:
+        select:
+          options:
+            - top_left
+            - top
+            - top_right
+            - bottom_left
+            - bottom
+            - bottom_right
+    countdown_format:
+      name: Countdown format
+      default: auto
+      selector:
+        select:
+          options:
+            - auto
+            - mmss
+            - short
+    target_tvs:
+      name: Target Herald TVs
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+
+mode: restart
+
+trigger:
+  - platform: state
+    entity_id: !input timer_entity
+
+variables:
+  timer: !input timer_entity
+  target_devices: !input target_tvs
+  chip_color: !input chip_color
+  chip_position: !input position
+  fmt: !input countdown_format
+  chip_key: "{{ 'bp_timer_' ~ (timer | slugify)[:42] ~ '_' ~ (timer | sha256)[:8] }}"
+
+action:
+  - action: herald.set_chip
+    data: >-
+      {% set d = {
+        'id': chip_key,
+        'timer_entity': timer,
+        'color': chip_color,
+        'position': chip_position,
+        'countdown_format': fmt,
+        'visibility': 'always'
+      } %}
+      {% if target_devices | length > 0 %}
+        {% set d = dict(d, device_id=target_devices) %}
+      {% endif %}
+      {{ d }}

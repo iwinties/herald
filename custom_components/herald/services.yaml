@@ -44,6 +44,22 @@ show_card:
       description: Up to three buttons with id, action (event, expand or dismiss), and a label, an icon (mdi:... or emoji:...) or both. keep true on an event button reports the press without closing the card.
       selector:
         object: {}
+    metrics:
+      name: Metric rows (Herald Pro)
+      description: Herald Pro. Up to six configurable key/value rows with optional 0–100 progress bars and custom colors — show any sensors, energy, server stats, timers, scores, or live-updating status from HA, MQTT, or scripts.
+      selector:
+        object: {}
+    web:
+      name: Embedded Lovelace / Web card (Herald Pro)
+      description: Herald Pro. Float a Home Assistant Lovelace view or web page directly over live TV (url or lovelace_path starting with /, plus optional height, zoom, and interactive). Cannot be combined with video.
+      selector:
+        object:
+          fields:
+            url: {label: "Page URL (http/https)", selector: {text: {}}}
+            lovelace_path: {label: "Home Assistant dashboard path (e.g. /lovelace/weather?kiosk — requires local trusted-network login)", selector: {text: {}}}
+            height: {label: "Height in 1080p px (0 = auto-fit, or 120–900)", selector: {number: {min: 0, max: 900, step: 10, mode: box}}}
+            zoom: {label: Zoom (%), selector: {number: {min: 50, max: 200, step: 5, mode: box}}}
+            interactive: {label: Allow pointer / touch interaction, selector: {boolean: {}}}
     image:
       name: Image
       selector:
@@ -154,7 +170,7 @@ show_card:
             placement: &herald_placement {"label": "Placement", "selector": {"select": {"options": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "fullscreen"]}}}
             size: &herald_size {"label": "Size", "selector": {"select": {"options": ["small", "medium", "large", "full"]}}}
             text_size: &herald_text_size {"label": "Text size", "selector": {"select": {"options": ["small", "medium", "large", "xlarge"]}}}
-            layout: &herald_layout {"label": "Layout", "selector": {"select": {"options": ["card", "text", "strip", "pill"]}}}
+            layout: &herald_layout {"label": "Layout", "selector": {"select": {"options": ["card", "text", "strip", "pill", "edge_glow"]}}}
             corner: &herald_corner {"label": "Corner", "selector": {"select": {"options": ["none", "small", "medium", "large", "pill"]}}}
             background: &herald_background {"label": "Background", "selector": {"text": {}}}
             opacity: &herald_opacity {"label": "Opacity", "selector": {"number": {"min": 0, "max": 100, "step": 5, "mode": "box"}}}
@@ -162,6 +178,11 @@ show_card:
             border_color: &herald_border_color {"label": "Border color", "selector": {"text": {}}}
             shadow: &herald_shadow {"label": "Shadow", "selector": {"select": {"options": ["none", "soft", "strong"]}}}
             glow: &herald_glow {"label": "Glow", "selector": {"select": {"options": ["none", "accent", "border"]}}}
+            blur: &herald_blur {"label": "Frosted blur (Pro)", "selector": {"select": {"options": ["none", "soft", "strong"]}}}
+            surface: &herald_surface {"label": "Surface fill (Pro)", "selector": {"select": {"options": ["flat", "tinted", "gradient", "sweep", "radial"]}}}
+            frame_accent: &herald_frame_accent {"label": "Frame accent (Pro)", "selector": {"select": {"options": ["none", "brackets"]}}}
+            edge_glow: &herald_edge_glow {"label": "Screen edge glow (Pro)", "selector": {"select": {"options": ["none", "top", "edges", "frame"]}}}
+            audio_focus: &herald_audio_focus {"label": "Audio focus", "selector": {"select": {"options": ["none", "duck", "pause"]}}}
             accent_style: &herald_accent_style {"label": "Accent style", "selector": {"select": {"options": ["bar", "badge", "dot", "underline", "none"]}}}
             title_color: &herald_title_color {"label": "Title color", "selector": {"text": {}}}
             text_color: &herald_text_color {"label": "Text color", "selector": {"text": {}}}
@@ -314,6 +335,15 @@ show_card:
       name: Lower other audio during playback
       selector:
         boolean: {}
+    audio_focus:
+      name: TV audio focus (spoken cards)
+      description: Applies when announce is enabled. None mixes audio, Duck lowers TV volume, Pause pauses playback while sounding. (For card-level style overrides, use style.audio_focus.)
+      selector:
+        select:
+          options:
+          - none
+          - duck
+          - pause
     announce:
       name: Speak this card aloud
       selector:
@@ -343,6 +373,21 @@ show_card:
           - paper-note
           - night-shift
           - on-air
+          - viewport
+          - terminal
+          - daylight
+          - spotlight
+          - turntable
+          - ember
+          - editorial
+          - chyron
+          - ambient-glow
+          - blueprint
+          - swiss
+          - terracotta
+          - subtitle
+          - vfd
+          - quick-controls
           custom_value: true
     entity_id:
       name: TV notification entities
@@ -412,6 +457,11 @@ set_chip:
       name: Text
       selector:
         text: {}
+    sublabel:
+      name: Sublabel
+      description: Optional secondary status line shown under the title in tile and square modes (up to 40 characters).
+      selector:
+        text: {}
     priority:
       name: Priority
       selector:
@@ -445,6 +495,10 @@ set_chip:
             id: {label: Action ID, required: true, selector: {text: {}}}
             label: {label: Tooltip, required: true, selector: {text: {}}}
             keep: {label: Keep chip after pressing OK, selector: {boolean: {}}}
+            step: {label: Allow remote step arrows (requires keep), selector: {boolean: {}}}
+            step_hint: {label: "Step hint (e.g. Brightness, Volume)", selector: {text: {}}}
+            confirm: {label: Require second OK press to confirm, selector: {boolean: {}}}
+            confirm_label: {label: Confirmation tooltip prompt, selector: {text: {}}}
     occurrence:
       name: Reminder occurrence
       description: An identifier for this particular reminder. Requires a button and returns with its action.
@@ -453,6 +507,110 @@ set_chip:
       name: Also show until
       description: Unix timestamp in whole seconds when an on-demand chip returns to HUD-only.
       selector: {number: {min: 0, max: 253402300799, mode: box}}
+    timer_entity:
+      name: Home Assistant timer
+      description: Automatically mirror a timer entity (live countdown when active, paused text when paused, cleared when idle).
+      selector:
+        entity:
+          domain: timer
+    countdown_until:
+      name: Countdown until
+      description: Unix timestamp in whole seconds for a live local 1 Hz countdown on the TV.
+      selector: {number: {min: 0, max: 253402300799, mode: box}}
+    countdown_format:
+      name: Countdown format
+      description: How the remaining time is displayed (requires countdown_until or timer_entity).
+      selector:
+        select:
+          options:
+          - {label: Automatic (m:ss / h:mm:ss), value: auto}
+          - {label: Clock (m:ss), value: mmss}
+          - {label: Compact (14m / 1h 20m), value: short}
+    state:
+      name: Toggle state
+      description: Optional stateful highlight for HUD quick-control chips (on highlights the chip with its accent color).
+      selector:
+        select:
+          options:
+          - {label: "On", value: "on"}
+          - {label: "Off", value: "off"}
+    kind:
+      name: Chip kind
+      description: Distinguishes passive status indicators from interactive HUD quick controls.
+      selector:
+        select:
+          options:
+          - {label: Status, value: status}
+          - {label: Quick control, value: control}
+    variant:
+      name: Presentation variant
+      description: Choose classic chip, Control Center tile, 2-up square tile, Quick Controls card, icon-only dock button, or compact badge.
+      selector:
+        select:
+          options:
+          - {label: Chip, value: chip}
+          - {label: Control tile, value: tile}
+          - {label: Square tile, value: square}
+          - {label: Quick Controls card, value: quick_control}
+          - {label: Icon only, value: icon}
+          - {label: Compact, value: compact}
+    icon_animation:
+      name: Icon animation
+      description: Optional live icon animation (spin for active fans, pulse for active climate/recording).
+      selector:
+        select:
+          options:
+          - {label: None, value: none}
+          - {label: Spin, value: spin}
+          - {label: Pulse, value: pulse}
+    badge:
+      name: Corner badge
+      description: Short secondary corner badge shown on Quick Controls cards (for example, room temperature, up to 16 characters).
+      selector:
+        text: {}
+    tile_size:
+      name: Card height
+      description: Optional vertical card size hint for Quick Controls staggered grids.
+      selector:
+        select:
+          options:
+          - {label: Automatic, value: auto}
+          - {label: Compact, value: compact}
+          - {label: Medium, value: medium}
+          - {label: Tall, value: tall}
+    on_color:
+      name: Active (ON) color
+      description: Solid ON-state card fill hex color (#RRGGBB) for Quick Controls cards.
+      selector:
+        text: {}
+    indicator:
+      name: Tile indicator
+      description: Right-side control cue shown in tile mode (toggle pill, action chevron, level readout, or lock status dot).
+      selector:
+        select:
+          options:
+          - {label: None, value: none}
+          - {label: Toggle switch, value: toggle}
+          - {label: Action chevron, value: action}
+          - {label: Level readout, value: level}
+          - {label: Lock status dot, value: lock}
+    order:
+      name: Sort order
+      description: Optional explicit sort position (0-999) so chips stay in a fixed order.
+      selector: {number: {min: 0, max: 999, step: 1, mode: box}}
+    meter:
+      name: Stepping meter / slider
+      description: Live progress slider shown on the stepping tooltip and tile bottom bar.
+      selector:
+        object:
+          fields:
+            value: {label: Current value, required: true, selector: {number: {min: -1000, max: 10000, step: 0.5, mode: box}}}
+            min: {label: Minimum, selector: {number: {min: -1000, max: 10000, step: 1, mode: box}}}
+            max: {label: Maximum, selector: {number: {min: -1000, max: 10000, step: 1, mode: box}}}
+            step: {label: Step increment, selector: {number: {min: 0.1, max: 1000, step: 0.5, mode: box}}}
+            unit: {label: "Unit (e.g. % or °)", selector: {text: {}}}
+            color: {label: "Slider color (#RRGGBB)", selector: {text: {}}}
+            style: {label: Slider style, selector: {select: {options: [bar, ticks, segmented]}}}
     style:
       name: Chip appearance
       selector:
@@ -485,6 +643,8 @@ set_chip:
             opacity: *herald_opacity
             border: *herald_border
             border_color: *herald_border_color
+            blur: *herald_blur
+            surface: *herald_surface
             transition_in: *herald_transition_in
             transition_out: *herald_transition_out
             font: *herald_style_font
@@ -510,6 +670,21 @@ set_chip:
           - paper-note
           - night-shift
           - on-air
+          - viewport
+          - terminal
+          - daylight
+          - spotlight
+          - turntable
+          - ember
+          - editorial
+          - chyron
+          - ambient-glow
+          - blueprint
+          - swiss
+          - terracotta
+          - subtitle
+          - vfd
+          - quick-controls
           custom_value: true
     position:
       name: Position
@@ -639,6 +814,15 @@ announce:
       name: Lower other audio during playback
       selector:
         boolean: {}
+    audio_focus:
+      name: TV audio focus
+      description: None mixes audio, Duck lowers TV volume, Pause pauses playback while sounding.
+      selector:
+        select:
+          options:
+          - none
+          - duck
+          - pause
     entity_id:
       name: TV notification entities
       description: Select by entity name instead of TV device.
@@ -695,6 +879,15 @@ play_sound:
       name: Path
       selector:
         text: {}
+    audio_focus:
+      name: TV audio focus
+      description: None mixes audio, Duck lowers TV volume, Pause pauses playback while sounding.
+      selector:
+        select:
+          options:
+          - none
+          - duck
+          - pause
     entity_id:
       name: TV notification entities
       description: Select by entity name instead of TV device.
@@ -806,6 +999,10 @@ save_look:
             border_color: *herald_border_color
             shadow: *herald_shadow
             glow: *herald_glow
+            blur: *herald_blur
+            surface: *herald_surface
+            frame_accent: *herald_frame_accent
+            edge_glow: *herald_edge_glow
             accent_style: *herald_accent_style
             title_color: *herald_title_color
             text_color: *herald_text_color
@@ -923,14 +1120,111 @@ set_display:
           - {label: Pause and restore, value: pause}
           - {label: Keep open, value: keep}
           - {label: Close HUD, value: close}
-    chip_max_visible: {name: Visible chips per bar, selector: {number: {min: 1, max: 10, step: 1, mode: box}}}
+    hud_idle_timeout:
+      name: HUD idle auto-close
+      description: Automatically close the HUD after this many idle seconds (0 disables auto-close).
+      selector: {number: {min: 0, max: 600, step: 5, unit_of_measurement: s, mode: box}}
+    chip_look:
+      name: Status chip Look
+      description: Default built-in or custom Look ID for status chips and Quick Controls (Pro built-in Looks require Herald Pro).
+      selector: {text: {}}
+    chip_max_visible:
+      name: Visible chips per bar
+      description: Maximum chips shown in each position bar before collapsing extra chips into +N (1–10; applies globally across all bars on the TV).
+      selector: {number: {min: 1, max: 10, step: 1, mode: box}}
     chip_layout:
       name: Chip bar layout
+      description: Default layout for chip bars that do not have a per-position override in chip_layouts.
       selector:
         select:
           options:
           - {label: Horizontal row, value: row}
           - {label: Vertical column, value: column}
+          - {label: Multi-row / 2-column grid, value: grid}
+    chip_layouts:
+      name: Per-position chip layouts
+      description: Override row, column, or grid layout for individual positions (for example, bottom_left as grid while top_right stays row). Set a position to null in YAML to clear its override.
+      selector:
+        object:
+          fields:
+            top_left: {label: Top left, selector: {select: {options: [row, column, grid]}}}
+            top: {label: Top, selector: {select: {options: [row, column, grid]}}}
+            top_right: {label: Top right, selector: {select: {options: [row, column, grid]}}}
+            bottom_left: {label: Bottom left, selector: {select: {options: [row, column, grid]}}}
+            bottom: {label: Bottom, selector: {select: {options: [row, column, grid]}}}
+            bottom_right: {label: Bottom right, selector: {select: {options: [row, column, grid]}}}
+    chip_docks:
+      name: Per-position dock backdrop
+      description: Optional container backdrop behind a chip or quick-controls bar (none, scrim, or panel). Set a position to null in YAML to clear.
+      selector:
+        object:
+          fields:
+            top_left: {label: Top left, selector: {select: {options: [none, scrim, panel]}}}
+            top: {label: Top, selector: {select: {options: [none, scrim, panel]}}}
+            top_right: {label: Top right, selector: {select: {options: [none, scrim, panel]}}}
+            bottom_left: {label: Bottom left, selector: {select: {options: [none, scrim, panel]}}}
+            bottom: {label: Bottom, selector: {select: {options: [none, scrim, panel]}}}
+            bottom_right: {label: Bottom right, selector: {select: {options: [none, scrim, panel]}}}
+    chip_dock_titles:
+      name: Per-position panel header title
+      description: Optional header title shown at the top of a dock panel (up to 40 characters). Set a position to null in YAML to clear.
+      selector:
+        object:
+          fields:
+            top_left: {label: Top left, selector: {text: {}}}
+            top: {label: Top, selector: {text: {}}}
+            top_right: {label: Top right, selector: {text: {}}}
+            bottom_left: {label: Bottom left, selector: {text: {}}}
+            bottom: {label: Bottom, selector: {text: {}}}
+            bottom_right: {label: Bottom right, selector: {text: {}}}
+    chip_dock_clocks:
+      name: Per-position embedded panel clock
+      description: Show a live clock in the top-right of the dock panel header. Set a position to null in YAML to clear.
+      selector:
+        object:
+          fields:
+            top_left: {label: Top left, selector: {boolean: {}}}
+            top: {label: Top, selector: {boolean: {}}}
+            top_right: {label: Top right, selector: {boolean: {}}}
+            bottom_left: {label: Bottom left, selector: {boolean: {}}}
+            bottom: {label: Bottom, selector: {boolean: {}}}
+            bottom_right: {label: Bottom right, selector: {boolean: {}}}
+    chip_dock_colors:
+      name: Per-position panel color
+      description: Optional #RRGGBB panel background color per position (defaults to #0F1416 for Quick Controls panels, #0E131D for standard panels, #0A0E16 for scrim). Set a position to null in YAML to clear.
+      selector:
+        object:
+          fields:
+            top_left: {label: Top left, selector: {text: {}}}
+            top: {label: Top, selector: {text: {}}}
+            top_right: {label: Top right, selector: {text: {}}}
+            bottom_left: {label: Bottom left, selector: {text: {}}}
+            bottom: {label: Bottom, selector: {text: {}}}
+            bottom_right: {label: Bottom right, selector: {text: {}}}
+    chip_dock_opacities:
+      name: Per-position panel opacity
+      description: Optional panel opacity (0–100% in multiples of 5) per position. Set a position to null in YAML to clear.
+      selector:
+        object:
+          fields:
+            top_left: {label: Top left, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+            top: {label: Top, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+            top_right: {label: Top right, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+            bottom_left: {label: Bottom left, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+            bottom: {label: Bottom, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+            bottom_right: {label: Bottom right, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+    chip_dock_transitions:
+      name: Per-position panel transition
+      description: Whole-bar entrance/exit animation per position (none, slide, or fade). Set a position to null in YAML to clear.
+      selector:
+        object:
+          fields:
+            top_left: {label: Top left, selector: {select: {options: [none, slide, fade]}}}
+            top: {label: Top, selector: {select: {options: [none, slide, fade]}}}
+            top_right: {label: Top right, selector: {select: {options: [none, slide, fade]}}}
+            bottom_left: {label: Bottom left, selector: {select: {options: [none, slide, fade]}}}
+            bottom: {label: Bottom, selector: {select: {options: [none, slide, fade]}}}
+            bottom_right: {label: Bottom right, selector: {select: {options: [none, slide, fade]}}}
     clock_format: {name: Time format, selector: {select: {options: [system, 12h, 24h]}}}
     clock_pill: {name: Clock pill background, selector: {boolean: {}}}
     clock_date:
@@ -955,6 +1249,15 @@ set_display:
     clock_placement: {name: Clock position, selector: {select: {options: [top_left, top, top_right, bottom_left, bottom, bottom_right]}}}
     tint_color: {name: Screen tint color, selector: {text: {}}}
     tint_opacity: {name: Screen tint strength, selector: {number: {min: 0, max: 60, step: 5}}}
+    night_start:
+      name: Night starts
+      description: Local 24-hour start time for TV night mode (HH:MM, default 22:00). Set equal to Night ends (for example, 00:00) to disable night mode.
+      selector: {time: {}}
+    night_end:
+      name: Night ends
+      description: Local 24-hour end time for TV night mode (HH:MM, default 07:00). Set equal to Night starts (for example, 00:00) to disable night mode.
+      selector: {time: {}}
+    dnd: {name: Do not disturb (Movie mode), selector: {boolean: {}}}
 
 show_monitor:
   name: Show camera monitor
@@ -1012,6 +1315,21 @@ show_monitor:
           - paper-note
           - night-shift
           - on-air
+          - viewport
+          - terminal
+          - daylight
+          - spotlight
+          - turntable
+          - ember
+          - editorial
+          - chyron
+          - ambient-glow
+          - blueprint
+          - swiss
+          - terracotta
+          - subtitle
+          - vfd
+          - quick-controls
           custom_value: true
     icon:
       name: Icon
@@ -1068,15 +1386,20 @@ show_monitor:
         object: {}
     streams:
       name: Streams
-      required: true
-      description: Choose cameras in viewing order. In YAML you can also supply one
-        URL, a list, or named source objects; a source object can add preview_camera
-        for a timestamped snapshot while it connects, transport auto, stream or webrtc,
-        or verify_ssl false for an rtsps URL with a self-signed certificate. The visual
-        editor lists a URL as an unknown entity; it still plays.
+      description: Choose cameras in viewing order. In YAML you can also supply URLs
+        or named source objects (with preview_camera, transport, or verify_ssl false
+        for rtsps). To enter plain URLs in the visual editor without an unknown-entity
+        warning, use Stream URLs below.
       selector:
         entity:
           domain: camera
+          multiple: true
+    urls:
+      name: Stream URLs
+      description: Direct RTSP, RTSPS, HTTP/S, HLS, or DASH URLs, shown after any
+        cameras selected in Streams (up to 16 streams total).
+      selector:
+        text:
           multiple: true
     style: *herald_card_style
 focus_monitor:

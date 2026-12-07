@@ -48,6 +48,35 @@ async def exercise(hass, a, b, root):
         send.return_value = {"ok": True, "style_v2": True}
         assert (await east("show_monitor", streams=stream))["ok"]
         assert send.await_args.args == ("POST", "monitors", {"streams": [{"url": stream}]})
+        # Stream URLs field avoids the HA visual editor unknown-entity warning while keeping
+        # streams 100% backwards compatible and sending only the TV's existing streams payload.
+        assert (await east("show_monitor", urls=stream))["ok"]
+        assert send.await_args.args == ("POST", "monitors", {"streams": [{"url": stream}]})
+        assert (await east("show_monitor", urls=f"  {stream} \n"))["ok"]
+        assert send.await_args.args == ("POST", "monitors", {"streams": [{"url": stream}]})
+        assert (await east("show_monitor", streams=[], urls=[stream]))["ok"]
+        assert send.await_args.args == ("POST", "monitors", {"streams": [{"url": stream}]})
+        with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
+            assert (await east("show_monitor", streams=["camera.fixture"], urls=[stream + "2"]))["ok"]
+        assert send.await_args.args == ("POST", "monitors", {"streams": [{"url": stream}, {"url": stream + "2"}]})
+        send.reset_mock()
+        for bad_sources in (
+            {},
+            {"streams": []},
+            {"urls": []},
+            {"urls": ["   "]},
+            {"urls": ["camera.fixture"]},
+            {"urls": ["not-a-url"]},
+            {"urls": ["  rtsps://fixture.invalid/live  "]},
+            {"streams": [stream] * 10, "urls": [stream] * 7},
+        ):
+            try:
+                await east("show_monitor", **bad_sources)
+            except ServiceValidationError:
+                pass
+            else:
+                raise AssertionError(f"accepted {bad_sources}")
+        send.assert_not_awaited()
         with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
             assert (await east("show_monitor", streams=["camera.fixture", {"url":stream, "name":"Porch"}]))["ok"]
         assert send.await_args.args[2]["streams"] == [{"url":stream},{"url":stream,"name":"Porch"}]
@@ -721,6 +750,376 @@ async def exercise(hass, a, b, root):
     await east("clear_card", id="backoff")
     print("PASS a retry waiting in backoff stops when its session ends")
 
+    # Issue #3: a camera whose native WebRTC fails falls back to HA's registered WebRTC provider
+    # (e.g. go2rtc via stream_source), and when no fallback works it fails fast with an error to the TV.
+    from homeassistant.components.camera import WebRTCAnswer, WebRTCCandidate, WebRTCError
+    from webrtc_models import RTCIceCandidateInit
+
+    class FallbackProvider:
+        domain = "go2rtc"
+
+        def __init__(self, delay=0.0, fail=False):
+            self.delay = delay
+            self.fail = fail
+            self.offers = []
+            self.closed = []
+            self.open = set()
+
+        async def async_handle_async_webrtc_offer(self, cam, offer_sdp, session_id, send_message):
+            self.offers.append((cam.entity_id, offer_sdp, session_id))
+            if self.delay:
+                await asyncio.sleep(self.delay)
+            self.open.add(session_id)
+            if self.fail:
+                raise RuntimeError("fallback failed")
+            send_message(WebRTCAnswer(answer="v=0 go2rtc-fallback-answer"))
+            send_message(WebRTCCandidate(candidate=RTCIceCandidateInit(
+                "candidate:2 1 udp 2122260223 192.0.2.2 9 typ host", sdp_mid="0", sdp_m_line_index=0
+            )))
+
+        def async_close_session(self, session_id):
+            self.closed.append(session_id)
+            self.open.discard(session_id)
+
+    # 1) Native offer raises (like Frigate 404 ContentTypeError) -> fallback provider answers and owns close.
+    fb = FallbackProvider()
+    assert (await east("show_card", id="fb_exc", title="Street", video={"camera": entity}))["ok"]
+    fb_tok = last(a, "cards")["video"]["webrtc"]["token"]
+    a.webrtc_offers[fb_tok] = "v=0 fb-exc"
+    a.webrtc_attempts[fb_tok] = 1
+    fixture.PLAN[:] = [(0, True)]
+    broker._FALLBACK_WARNED.clear()
+    with patch("custom_components.herald.webrtc._fallback_provider", return_value=fb):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=1)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) >= 2)
+    fb_posts = [body for key, body in a.webrtc_posts if key == fb_tok]
+    assert fb_posts[0]["answer"] == "v=0 go2rtc-fallback-answer", fb_posts
+    assert len(fb.offers) == 1 and fb.offers[0][1] == "v=0 fb-exc"
+    assert not fixture.OPEN, "failed native session must be closed before fallback opens"
+    fb_session = x.webrtc[fb_tok]["session"]
+    assert fb_session in fb.open and x.webrtc[fb_tok]["provider"] is fb
+    a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=1)
+    await until(lambda: fb_session in fb.closed)
+    assert not fb.open and x.webrtc[fb_tok]["provider"] is None
+
+    # 2) Native offer reports WebRTCError via callback -> fallback provider still answers.
+    fb_err = FallbackProvider()
+    a.webrtc_attempts[fb_tok] = 2
+    native_cam = broker.get_camera_from_entity_id(hass, entity)
+
+    async def send_native_error(offer_sdp, session_id, send_message):
+        fixture.OPEN.add(session_id)
+        send_message(WebRTCError("webrtc_offer_failed", "404 Not Found"))
+
+    with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=send_native_error), \
+         patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_err):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=2)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) >= 4)
+    fb_posts2 = [body for key, body in a.webrtc_posts if key == fb_tok][2:]
+    assert fb_posts2[0]["answer"] == "v=0 go2rtc-fallback-answer", fb_posts2
+    assert not any("error" in p for p in fb_posts2), "held native error must not leak to TV when fallback succeeds"
+    assert not fixture.OPEN
+    a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=2)
+    await until(lambda: not fb_err.open)
+
+    # 3) Close arriving while fallback provider is still opening closes the fallback session without leaking.
+    fb_slow = FallbackProvider(delay=0.3)
+    a.webrtc_attempts[fb_tok] = 3
+    fixture.PLAN[:] = [(0, True)]
+    with patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_slow):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=3)
+        await until(lambda: len(fb_slow.offers) == 1)
+        a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=3)
+        await asyncio.sleep(0.5)
+    assert not fb_slow.open and fb_slow.offers[0][2] in fb_slow.closed, (fb_slow.open, fb_slow.closed)
+
+    # 4) Native offer raises with no fallback provider -> posts error to TV so it fails fast (no timeout hang).
+    a.webrtc_attempts[fb_tok] = 4
+    fixture.PLAN[:] = [(0, True)]
+    before_err = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    with patch("custom_components.herald.webrtc._fallback_provider", return_value=None):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=4)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) > before_err)
+    err_posts = [body for key, body in a.webrtc_posts if key == fb_tok][before_err:]
+    assert err_posts == [{"error": "offer_failed"}], err_posts
+    await until(lambda: x.webrtc[fb_tok]["session"] is None)
+    assert not fixture.OPEN
+
+    # 5) Fallback provider itself raising -> closes fallback session and posts offer_failed to TV.
+    fb_fail = FallbackProvider(fail=True)
+    a.webrtc_attempts[fb_tok] = 5
+    fixture.PLAN[:] = [(0, True)]
+    before_err2 = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    with patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_fail):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=5)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) > before_err2)
+    err_posts2 = [body for key, body in a.webrtc_posts if key == fb_tok][before_err2:]
+    assert err_posts2 == [{"error": "offer_failed"}], err_posts2
+    await until(lambda: x.webrtc[fb_tok]["session"] is None)
+    assert not fb_fail.open and not fixture.OPEN
+
+    # 6) Reconcile after offer_failed must not restart the same attempt (seen stays at attempt 5).
+    a.webrtc_live = {fb_tok: 5}
+    before_rec = len(a.seen("GET", "webrtc/" + fb_tok))
+    await broker.reconcile(x)
+    await asyncio.sleep(0.1)
+    assert len(a.seen("GET", "webrtc/" + fb_tok)) == before_rec and x.webrtc[fb_tok]["seen"] == 5
+    a.webrtc_live = {}
+
+    # 7) Provider-backed camera (Camera.webrtc_provider set) errors -> forwarded directly with no fallback.
+    a.webrtc_attempts[fb_tok] = 6
+    before_prov = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    fb_unused = FallbackProvider()
+
+    async def provider_err(offer_sdp, session_id, send_message):
+        send_message(WebRTCError("provider_boom", "upstream error"))
+
+    with patch.object(native_cam, "_webrtc_provider", object()), \
+         patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=provider_err), \
+         patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_unused) as fb_lookup:
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=6)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) > before_prov)
+    assert [body for key, body in a.webrtc_posts if key == fb_tok][before_prov:] == [{"error": "provider_boom"}]
+    assert fb_lookup.call_count == 0 and not fb_unused.offers
+
+    # 8) Native error after an answer -> forwarded directly with no fallback.
+    a.webrtc_attempts[fb_tok] = 7
+    before_after = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+
+    async def answer_then_err(offer_sdp, session_id, send_message):
+        send_message(WebRTCAnswer(answer="v=0 native-ok"))
+        send_message(WebRTCError("late_err", "dropped"))
+
+    with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=answer_then_err), \
+         patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_unused) as fb_lookup2:
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=7)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) >= before_after + 2)
+    after_posts = [body for key, body in a.webrtc_posts if key == fb_tok][before_after:]
+    assert after_posts == [{"answer": "v=0 native-ok"}, {"error": "late_err"}], after_posts
+    assert fb_lookup2.call_count == 0
+    a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=7)
+    await until(lambda: x.webrtc[fb_tok]["session"] is None)
+
+    # 9) Close arriving during _fallback_provider lookup -> no fallback opened, no WARNING logged.
+    import logging
+    a.webrtc_attempts[fb_tok] = 8
+    fixture.PLAN[:] = [(0, True)]
+    fb_lookup_hit = asyncio.Event()
+    fb_lookup_go = asyncio.Event()
+
+    async def slow_lookup(h, ent):
+        fb_lookup_hit.set()
+        await fb_lookup_go.wait()
+        return fb_unused
+
+    warn_records = []
+
+    class CaptureWarn(logging.Handler):
+        def emit(self, record):
+            if record.levelno >= logging.WARNING:
+                warn_records.append(record.getMessage())
+
+    warn_handler = CaptureWarn()
+    broker._LOGGER.addHandler(warn_handler)
+    try:
+        with patch("custom_components.herald.webrtc._fallback_provider", side_effect=slow_lookup):
+            a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=8)
+            await fb_lookup_hit.wait()
+            a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=8)
+            await until(lambda: x.webrtc[fb_tok]["attempt"] is None)
+            fb_lookup_go.set()
+            await asyncio.sleep(0.1)
+        assert not fb_unused.offers and not warn_records, (fb_unused.offers, warn_records)
+
+        # 10) Offer-failure WARNING is de-duplicated and never leaks URLs.
+        broker._OFFER_WARNED.clear()
+
+        class FakeHttpErr(Exception):
+            status = 404
+
+        for att in (9, 10):
+            a.webrtc_attempts[fb_tok] = att
+            before_w = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+            with patch.object(native_cam, "async_handle_async_webrtc_offer",
+                              side_effect=FakeHttpErr("url='http://ccab4aaf-frigate:5000/secret?src=x'")), \
+                 patch("custom_components.herald.webrtc._fallback_provider", return_value=None):
+                a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=att)
+                await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) > before_w)
+            await until(lambda: x.webrtc[fb_tok]["session"] is None)
+        assert len(warn_records) == 1, f"expected deduplicated single warning, got {warn_records}"
+        assert "http://" not in warn_records[0] and "HTTP 404" in warn_records[0], warn_records[0]
+    finally:
+        broker._LOGGER.removeHandler(warn_handler)
+
+    # 11) Real HA provider lookup via async_register_webrtc_provider + STREAM feature gate.
+    from homeassistant.components.camera import CameraEntityFeature
+    from homeassistant.components.camera.webrtc import CameraWebRTCProvider, async_register_webrtc_provider
+
+    class RegisteredProvider(CameraWebRTCProvider):
+        @property
+        def domain(self):
+            return "test_go2rtc"
+
+        def async_is_supported(self, stream_source):
+            return stream_source.startswith("rtsp://")
+
+        async def async_handle_async_webrtc_offer(self, cam, offer_sdp, session_id, send_message):
+            send_message(WebRTCAnswer(answer="v=0 real-provider"))
+
+        async def async_on_webrtc_candidate(self, session_id, candidate):
+            return None
+
+    unreg = async_register_webrtc_provider(hass, RegisteredProvider())
+    try:
+        with patch.object(native_cam, "stream_source", return_value="rtsp://ccab4aaf-frigate:8554/street_main"):
+            found = await broker._fallback_provider(hass, native_cam)
+            assert found is not None and found.domain == "test_go2rtc", found
+            # Camera turned off (STREAM feature cleared) must not be relayed.
+            with patch.object(type(native_cam), "supported_features", property(lambda self: CameraEntityFeature(0))):
+                assert await broker._fallback_provider(hass, native_cam) is None
+    finally:
+        unreg()
+
+    # 12) Async pre-answer WebRTCError delivered via call_soon after handler returns still falls back.
+    fb_async = FallbackProvider()
+    a.webrtc_attempts[fb_tok] = 11
+    before_async = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    loop = asyncio.get_running_loop()
+
+    async def async_error_later(offer_sdp, session_id, send_message):
+        fixture.OPEN.add(session_id)
+        loop.call_soon(send_message, WebRTCError("delayed_404", "not found"))
+
+    with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=async_error_later), \
+         patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_async):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=11)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) >= before_async + 2)
+    async_posts = [body for key, body in a.webrtc_posts if key == fb_tok][before_async:]
+    assert async_posts[0]["answer"] == "v=0 go2rtc-fallback-answer", async_posts
+    assert not any("error" in p for p in async_posts)
+    assert not fixture.OPEN
+    a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=11)
+    await until(lambda: not fb_async.open)
+
+    # 13) Late native answer arriving while awaiting fallback lookup is dropped (cannot preempt fallback).
+    fb_race = FallbackProvider()
+    a.webrtc_attempts[fb_tok] = 12
+    before_race = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    race_sender = []
+
+    async def err_then_capture_sender(offer_sdp, session_id, send_message):
+        race_sender.append(send_message)
+        send_message(WebRTCError("native_failed", "404"))
+
+    async def lookup_while_native_answers(h, ent):
+        race_sender[0](WebRTCAnswer(answer="v=0 stale-native-answer"))
+        return fb_race
+
+    with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=err_then_capture_sender), \
+         patch("custom_components.herald.webrtc._fallback_provider", side_effect=lookup_while_native_answers):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=12)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) >= before_race + 2)
+    race_posts = [body for key, body in a.webrtc_posts if key == fb_tok][before_race:]
+    assert race_posts[0]["answer"] == "v=0 go2rtc-fallback-answer", race_posts
+    assert not any(p.get("answer") == "v=0 stale-native-answer" for p in race_posts), race_posts
+    a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=12)
+    await until(lambda: not fb_race.open)
+
+    # 14) Transient failure delivering offer_failed frees seen so reconcile recovers the attempt.
+    a.webrtc_attempts[fb_tok] = 13
+    fixture.PLAN[:] = [(0, True)]
+    before_post_13 = len(a.seen("POST", "webrtc/" + fb_tok))
+    before_get_13 = len(a.seen("GET", "webrtc/" + fb_tok))
+    a.next["POST", "webrtc/" + fb_tok] = (500, {"ok": False, "error": "temporary"})
+    with patch("custom_components.herald.webrtc._fallback_provider", return_value=None):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=13)
+        await until(lambda: len(a.seen("POST", "webrtc/" + fb_tok)) > before_post_13
+                    and x.webrtc[fb_tok]["attempt"] is None)
+    assert x.webrtc[fb_tok]["seen"] == 12, x.webrtc[fb_tok]
+    a.webrtc_live = {fb_tok: 13}
+    fixture.PLAN[:] = [(0, True)]
+    before_err_13 = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    with patch("custom_components.herald.webrtc._fallback_provider", return_value=None):
+        await broker.reconcile(x)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) > before_err_13)
+    assert len(a.seen("GET", "webrtc/" + fb_tok)) >= before_get_13 + 2
+    assert x.webrtc[fb_tok]["seen"] == 13
+    a.webrtc_live = {}
+
+    # 15) _error_summary never leaks message text (such as tokens) from HomeAssistantError.
+    assert "SECRET_TOKEN" not in broker._error_summary(HomeAssistantError("login refused for token=SECRET_TOKEN"))
+
+    # 16) Camera going offline during get_camera_from_entity_id posts offer_failed and cleans up cleanly.
+    a.webrtc_attempts[fb_tok] = 14
+    before_off = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    with patch("custom_components.herald.webrtc.get_camera_from_entity_id",
+               side_effect=HomeAssistantError("Camera is off")):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=14)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) > before_off
+                    and x.webrtc[fb_tok]["attempt"] is None)
+    assert [body for key, body in a.webrtc_posts if key == fb_tok][before_off:] == [{"error": "offer_failed"}]
+
+    # 17) Fallback provider sending an answer and then raising still delivers the answer and stays open.
+    class AnswerThenRaiseProvider(FallbackProvider):
+        async def async_handle_async_webrtc_offer(self, cam, offer_sdp, session_id, send_message):
+            self.offers.append((cam.entity_id, offer_sdp, session_id))
+            self.open.add(session_id)
+            send_message(WebRTCAnswer(answer="v=0 fallback-survived"))
+            raise RuntimeError("post-answer hiccup")
+
+    fb_post_raise = AnswerThenRaiseProvider()
+    a.webrtc_attempts[fb_tok] = 15
+    fixture.PLAN[:] = [(0, True)]
+    before_pr = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    with patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_post_raise):
+        a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=15)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) > before_pr)
+    assert [body for key, body in a.webrtc_posts if key == fb_tok][before_pr:] == [{"answer": "v=0 fallback-survived"}]
+    assert len(fb_post_raise.open) == 1 and not fb_post_raise.closed
+    a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=15)
+    await until(lambda: not fb_post_raise.open)
+
+    # 18) Pre-answer native ICE candidate is discarded on fallback (never leaks into fallback connection),
+    # and callback error code never leaks raw provider text into WARNING logs.
+    fb_cand = FallbackProvider()
+    a.webrtc_attempts[fb_tok] = 16
+    before_cand = len([p for p in a.webrtc_posts if p[0] == fb_tok])
+    broker._FALLBACK_WARNED.clear()
+    fb_warn_records = []
+
+    class CaptureFbWarn(logging.Handler):
+        def emit(self, record):
+            if record.levelno >= logging.WARNING:
+                fb_warn_records.append(record.getMessage())
+
+    fb_warn_handler = CaptureFbWarn()
+    broker._LOGGER.addHandler(fb_warn_handler)
+
+    async def cand_then_error(offer_sdp, session_id, send_message):
+        send_message(WebRTCCandidate(candidate=RTCIceCandidateInit(
+            "candidate:99 1 udp 1 198.51.100.99 9 typ host", sdp_mid="0", sdp_m_line_index=0
+        )))
+        send_message(WebRTCError("PRIVATE_MARKER_XYZ", "secret"))
+
+    try:
+        with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=cand_then_error), \
+             patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_cand):
+            a.emit("video.offer", id="fb_exc", token=fb_tok, attempt=16)
+            await until(lambda: len([p for p in a.webrtc_posts if p[0] == fb_tok]) >= before_cand + 2)
+        cand_posts = [body for key, body in a.webrtc_posts if key == fb_tok][before_cand:]
+        assert cand_posts[0]["answer"] == "v=0 go2rtc-fallback-answer", cand_posts
+        assert not any("198.51.100.99" in str(p) for p in cand_posts), cand_posts
+        assert len(fb_warn_records) == 1 and "WebRTCError" in fb_warn_records[0], fb_warn_records
+        assert "PRIVATE_MARKER_XYZ" not in fb_warn_records[0] and "secret" not in fb_warn_records[0]
+    finally:
+        broker._LOGGER.removeHandler(fb_warn_handler)
+    a.emit("video.closed", id="fb_exc", token=fb_tok, attempt=16)
+    await until(lambda: not fb_cand.open)
+
+    fixture.PLAN.clear()
+    await east("clear_card", id="fb_exc")
+    print("PASS failed native WebRTC falls back to HA provider or notifies TV immediately")
+
     # A monitor that cannot bind every source releases the ones it bound.
     saved = dict(x.webrtc)
     x.webrtc.clear()
@@ -1269,6 +1668,16 @@ async def exercise(hass, a, b, root):
         assert not res["ok"] and res["error"] == "Update the TV app to use the new style and display options", (svc, res)
     assert (await action(hass, "show_card", device_id=y.device_id, title="Legacy OK"))[y.device_id]["ok"]
     assert (await action(hass, "set_display", device_id=y.device_id, hud_close_visibility="briefly"))[y.device_id]["ok"]
+    assert (await action(hass, "set_display", device_id=y.device_id, night_start="23:00", night_end="06:30:00"))[y.device_id]["ok"]
+    assert b.settings["display"]["night_start"] == "23:00" and b.settings["display"]["night_end"] == "06:30"
+    assert (await action(hass, "set_display", device_id=y.device_id, night_start="00:00", night_end="00:00"))[y.device_id]["ok"]
+    assert b.settings["display"]["night_start"] == "00:00" and b.settings["display"]["night_end"] == "00:00"
+    for bad_time in ("25:00", "22:30:15", "9pm", ""):
+        try:
+            await action(hass, "set_display", device_id=y.device_id, night_start=bad_time)
+            assert False, f"expected invalid night_start {bad_time!r} to be rejected"
+        except vol.Invalid:
+            pass
     b.flags["style_v2"] = True
     await y.async_refresh()
     # Cached style_v2=True avoids an extra GET /v1/status round-trip before styled cards.
@@ -1282,6 +1691,227 @@ async def exercise(hass, a, b, root):
     assert (await east("set_chip", id="styled_chip", text="Door",
                        style={"chip_size": "large", "chip_padding": "roomy"}))["ok"]
     print("PASS style_v2 pre-check protects older TVs (including spoken cards) and uses cached status on updated TVs")
+    # Friendly pre-check for style_v3 visual primitives (blur, surface, frame_accent, edge_glow, layout=edge_glow).
+    b.flags["style_v3"] = False
+    await y.async_refresh()
+    for svc, kwargs in (
+        ("show_card", {"title": "Hi", "style": {"blur": "soft"}}),
+        ("show_card", {"title": "Hi", "style": {"surface": "gradient"}}),
+        ("show_card", {"title": "Hi", "style": {"frame_accent": "brackets"}}),
+        ("show_card", {"title": "Hi", "style": {"edge_glow": "frame"}}),
+        ("show_card", {"title": "Hi", "style": {"layout": "edge_glow"}}),
+        ("show_card", {"title": "Hi", "announce": True, "style": {"blur": "strong"}}),
+        ("save_look", {"id": "old_tv_v3", "style": {"surface": "tinted"}}),
+        ("set_chip", {"id": "c_v3", "text": "Hi", "style": {"blur": "soft", "surface": "gradient"}}),
+    ):
+        res = (await action(hass, svc, device_id=y.device_id, **kwargs))[y.device_id]
+        assert not res["ok"] and "blur, surface, frame accent, or edge glow" in res["error"], (svc, res)
+    # SF10: explicit step=False / confirm=False are stripped so older TVs without style_v3 succeed without raw 400.
+    assert (await action(hass, "set_chip", device_id=y.device_id, id="legacy_btn", text="Door",
+                         button={"id": "ack", "label": "Ack", "step": False, "confirm": False}))[y.device_id]["ok"]
+    legacy_put = b.seen("PUT", "chips/legacy_btn")[-1]
+    assert "step" not in legacy_put["button"] and "confirm" not in legacy_put["button"], legacy_put
+    b.flags["style_v3"] = True
+    await y.async_refresh()
+    # SF11: 40-char dock title accepted by set_display (matches TV 40-code-point limit).
+    title_40 = "A" * 40
+    assert (await east("set_display", chip_dock_titles={"bottom_left": title_40}))["ok"]
+    assert a.settings["display"]["chip_dock_titles"]["bottom_left"] == title_40
+    # SF8: restore_settings sends replace=True on style_v3 TVs so restoring an older snapshot clears newer position maps.
+    await east("set_display", chip_dock_titles={"bottom_left": None})
+    await x.snapshot()
+    pre_snap = x.snapshots[-1]["id"]
+    await east("set_display", chip_dock_titles={"bottom_left": "Temporary Panel"})
+    assert a.settings["display"]["chip_dock_titles"].get("bottom_left") == "Temporary Panel"
+    assert (await east("restore_settings", snapshot=pre_snap))["ok"]
+    assert a.settings["display"]["chip_dock_titles"] == {}, a.settings["display"]["chip_dock_titles"]
+    assert (await east("show_card", title="V3 card",
+                       style={"blur": "soft", "surface": "gradient", "frame_accent": "brackets", "edge_glow": "top"}))["ok"]
+    assert (await east("set_chip", id="c_v3_ok", text="Hi", style={"blur": "soft", "surface": "tinted"}))["ok"]
+    print("PASS style_v3 pre-check protects older TVs and forwards all 4 visual primitives on updated TVs")
+    # Phase 2: timer_entity active/paused/idle + explicit countdown_until/countdown_format.
+    from datetime import datetime, timedelta, timezone
+    future_iso = (datetime.now(timezone.utc) + timedelta(minutes=12)).isoformat()
+    hass.states.async_set("timer.oven", "active", {"friendly_name": "Oven", "finishes_at": future_iso})
+    assert (await east("set_chip", id="oven_t", timer_entity="timer.oven"))["ok"]
+    oven_put = a.seen("PUT", "chips/oven_t")[-1]
+    assert oven_put["text"] == "Oven" and oven_put["icon"] == "mdi:timer-outline" and oven_put["countdown_until"] > 0
+    hass.states.async_set("timer.oven", "paused", {"friendly_name": "Oven", "remaining": "0:08:15"})
+    assert (await east("set_chip", id="oven_t", timer_entity="timer.oven"))["ok"]
+    oven_paused = a.seen("PUT", "chips/oven_t")[-1]
+    assert "Paused" in oven_paused["text"] and "countdown_until" not in oven_paused
+    hass.states.async_set("timer.oven", "idle", {"friendly_name": "Oven"})
+    assert (await east("set_chip", id="oven_t", timer_entity="timer.oven"))["ok"]
+    assert len(a.seen("DELETE", "chips/oven_t")) >= 1
+    assert (await east("set_chip", id="cd_raw", text="Pizza", countdown_until=2000000000, countdown_format="short"))["ok"]
+    assert a.seen("PUT", "chips/cd_raw")[-1]["countdown_format"] == "short"
+    print("PASS timer countdown chips mirror HA timer states (active, paused, idle) and forward countdown fields")
+    # Phase 3 & 4: set_display.dnd and audio_focus (pause/duck).
+    assert (await east("set_display", dnd=True))["ok"]
+    assert a.settings["display"]["dnd"] is True
+    assert (await east("set_display", dnd=False))["ok"]
+    assert (await east("show_card", title="Doorbell", style={"audio_focus": "pause"}))["ok"]
+    assert a.seen("POST", "cards")[-1]["style"]["audio_focus"] == "pause"
+    assert (await east("announce", message="Dinner", audio_focus="pause"))["ok"]
+    assert a.seen("POST", "announce")[-1]["audio_focus"] == "pause"
+    print("PASS set_display dnd and audio_focus pause/duck forward cleanly")
+    # Phase 5 & 6: stateful control chips, native metrics cards, and web/lovelace_path resolution.
+    assert (await east("set_chip", id="lamp_ctrl", text="Lamp", state="on", kind="control",
+                       button={"id": "toggle", "label": "Turn off Lamp", "keep": True}))["ok"]
+    lamp_put = a.seen("PUT", "chips/lamp_ctrl")[-1]
+    assert lamp_put["state"] == "on" and lamp_put["kind"] == "control"
+    assert (await east("show_card", title="Laundry",
+                       metrics=[{"label": "Washer", "value": "72%", "progress": 72, "color": "#4FC3F7"}]))["ok"]
+    assert a.seen("POST", "cards")[-1]["metrics"][0]["progress"] == 72
+    assert (await east("show_card", title="Weather",
+                       web={"lovelace_path": "/lovelace/weather?kiosk", "height": 340, "zoom": 90}))["ok"]
+    web_post = a.seen("POST", "cards")[-1]["web"]
+    assert web_post["url"].endswith("/lovelace/weather?kiosk") and "lovelace_path" not in web_post
+    assert web_post["height"] == 340 and web_post["zoom"] == 90
+    bad_lp = await east("show_card", title="Bad", web={"lovelace_path": "no-slash"})
+    assert not bad_lp["ok"] and "start with /" in bad_lp["error"]
+    for surf in ("sweep", "radial"):
+        assert (await east("show_card", title=f"Surf {surf}", style={"surface": surf}))["ok"]
+        assert a.seen("POST", "cards")[-1]["style"]["surface"] == surf
+    assert (await east("show_card", title="RelArt", image={"url": "/api/media_player_proxy/test?token=ok"}))["ok"]
+    assert a.seen("POST", "cards")[-1]["image"]["url"].startswith("http") and a.seen("POST", "cards")[-1]["image"]["url"].endswith("/api/media_player_proxy/test?token=ok")
+    print("PASS quick control chip fields, native metrics cards, lovelace_path, sweep/radial surfaces, and relative image URLs work")
+    # Real Home Assistant blueprint loading and execution (all 4 blueprints with default empty target_tvs and edge cases).
+    import shutil
+
+    cfg_dir = Path(hass.config.config_dir)
+    bp_src = Path(__file__).parents[2] / "blueprints/automation/herald"
+    bp_dst = cfg_dir / "blueprints/automation/herald"
+    bp_dst.mkdir(parents=True, exist_ok=True)
+    for bp_file in bp_src.glob("*.yaml"):
+        shutil.copy2(bp_file, bp_dst / bp_file.name)
+    hass.states.async_set("binary_sensor.bp_doorbell", "off")
+    hass.states.async_set("camera.bp_front", "idle")
+    hass.states.async_set("timer.bp_kitchen", "idle", {"friendly_name": "Kitchen"})
+    hass.states.async_set("media_player.bp_stereo", "paused", {"media_title": "Old", "media_artist": "Artist"})
+    hass.states.async_set("sensor.bp_phone", "idle")
+    cfg_yaml = cfg_dir / "configuration.yaml"
+    existing_cfg = yaml.safe_load(cfg_yaml.read_text()) if cfg_yaml.exists() else {}
+    existing_cfg = existing_cfg if isinstance(existing_cfg, dict) else {}
+    existing_cfg["automation"] = [
+        {
+            "id": "bp_doorbell_test",
+            "alias": "BP Doorbell",
+            "use_blueprint": {
+                "path": "herald/doorbell_camera_pip.yaml",
+                "input": {
+                    "trigger_entity": "binary_sensor.bp_doorbell",
+                    "camera_entity": "camera.bp_front",
+                },
+            },
+        },
+        {
+            "id": "bp_timer_test",
+            "alias": "BP Timer",
+            "use_blueprint": {
+                "path": "herald/live_timer_chip.yaml",
+                "input": {"timer_entity": "timer.bp_kitchen"},
+            },
+        },
+        {
+            "id": "bp_np_test",
+            "alias": "BP Now Playing",
+            "use_blueprint": {
+                "path": "herald/now_playing_toast.yaml",
+                "input": {"media_player": "media_player.bp_stereo"},
+            },
+        },
+        {
+            "id": "bp_phone_test",
+            "alias": "BP Phone",
+            "use_blueprint": {
+                "path": "herald/phone_notification_mirror.yaml",
+                "input": {"notification_sensor": "sensor.bp_phone"},
+            },
+        },
+    ]
+    cfg_yaml.write_text(yaml.safe_dump(existing_cfg))
+    await hass.services.async_call("automation", "reload", blocking=True)
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all("automation")) == 4
+    import hashlib
+    cam_bp_id = f"bp_cam_camera_bp_front_{hashlib.sha256(b'camera.bp_front').hexdigest()[:8]}"
+    timer_bp_id = f"bp_timer_timer_bp_kitchen_{hashlib.sha256(b'timer.bp_kitchen').hexdigest()[:8]}"
+    np_bp_id = f"bp_np_media_player_bp_stereo_{hashlib.sha256(b'media_player.bp_stereo').hexdigest()[:8]}"
+    # 1. Doorbell blueprint with empty target_tvs sends video.camera to all TVs.
+    cards_before = len(a.seen("POST", "cards"))
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
+        hass.states.async_set("binary_sensor.bp_doorbell", "on")
+        await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    doorbell_card = a.seen("POST", "cards")[-1]
+    assert doorbell_card["id"] == cam_bp_id and len(doorbell_card["id"]) <= 60 and doorbell_card["look"] == "viewport", doorbell_card
+    assert doorbell_card["video"]["url"] == stream
+    # 2. Live timer blueprint with empty target_tvs puts countdown chip.
+    hass.states.async_set("timer.bp_kitchen", "active", {"friendly_name": "Kitchen", "finishes_at": future_iso})
+    await until(lambda: len(a.seen("PUT", f"chips/{timer_bp_id}")) >= 1)
+    assert len(timer_bp_id) <= 60 and a.seen("PUT", f"chips/{timer_bp_id}")[-1]["countdown_until"] > 0
+    # 3. Now-playing blueprint: relative entity_picture + missing album (no "None"), then missing entity_picture.
+    cards_before = len(a.seen("POST", "cards"))
+    hass.states.async_set(
+        "media_player.bp_stereo",
+        "playing",
+        {
+            "media_title": "Blue in Green",
+            "media_artist": "Miles Davis",
+            "media_album_name": None,
+            "entity_picture": "/api/media_player_proxy/media_player.bp_stereo?token=tok1",
+        },
+    )
+    await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    np_rel = a.seen("POST", "cards")[-1]
+    assert np_rel["id"] == np_bp_id and len(np_rel["id"]) <= 60, np_rel
+    assert np_rel["look"] == "glass", f"Now Playing blueprint should default to Free look, got {np_rel.get('look')}"
+    assert np_rel["title"] == "Blue in Green" and np_rel["message"] == "Miles Davis"
+    assert np_rel["image"]["url"].startswith("http") and "tok1" in np_rel["image"]["url"]
+    cards_before = len(a.seen("POST", "cards"))
+    hass.states.async_set(
+        "media_player.bp_stereo",
+        "playing",
+        {
+            "media_title": "So What",
+            "media_artist": "Miles Davis",
+            "media_album_name": None,
+            "entity_picture": None,
+        },
+    )
+    await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    np_no_art = a.seen("POST", "cards")[-1]
+    assert np_no_art["title"] == "So What" and "image" not in np_no_art
+    # 4. Phone notification mirror with missing android.title falls back to package without error.
+    cards_before = len(a.seen("POST", "cards"))
+    hass.states.async_set(
+        "sensor.bp_phone",
+        "Package delivered",
+        {"package": "com.example.delivery", "is_ongoing": False, "android.title": None, "android.text": "At front door"},
+    )
+    await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    phone_card = a.seen("POST", "cards")[-1]
+    assert phone_card["title"] == "com.example.delivery" and phone_card["message"] == "At front door"
+    # 5. Numeric and boolean-looking titles/messages stay strings instead of failing schema validation.
+    cards_before = len(a.seen("POST", "cards"))
+    hass.states.async_set(
+        "media_player.bp_stereo",
+        "playing",
+        {"media_title": "1979", "media_artist": "True", "media_album_name": "42", "entity_picture": None},
+    )
+    await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    np_num = a.seen("POST", "cards")[-1]
+    assert np_num["title"] == "1979" and np_num["message"] == "True · 42", np_num
+    cards_before = len(a.seen("POST", "cards"))
+    hass.states.async_set(
+        "sensor.bp_phone",
+        "42",
+        {"package": "com.example.num", "is_ongoing": False, "android.title": "True", "android.text": "123456"},
+    )
+    await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    phone_num = a.seen("POST", "cards")[-1]
+    assert phone_num["title"] == "True" and phone_num["message"] == "123456", phone_num
+    print("PASS all 4 blueprints load and fire cleanly in real Home Assistant across empty target_tvs and null-attribute edge cases")
     assert (await east("delete_look", id="custom"))["ok"] and not a.settings["looks"]
     for service, fields in (("save_look", {"style": {}}), ("delete_look", {})):
         reply = await east(service, id="glass", **fields)
@@ -1424,6 +2054,60 @@ async def exercise(hass, a, b, root):
     assert "update the TV app" in str(replies[y.device_id]) and len(b.seen("PUT", "settings")) == before
     b.settings["display"]["hud_close_visibility"] = "always"
     print("PASS set_display changes the Close HUD hint where the TV app supports it")
+
+    assert (await east("set_display", chip_layouts={"bottom_left": "grid"}, chip_docks={"bottom_left": "panel"}, hud_idle_timeout=45))["ok"]
+    assert a.settings["display"]["chip_layouts"] == {"bottom_left": "grid"}
+    assert a.settings["display"]["chip_docks"] == {"bottom_left": "panel"}
+    assert a.settings["display"]["hud_idle_timeout"] == 45
+    assert (await east("set_display", chip_layouts={"bottom_left": None}, chip_docks={"bottom_left": None}, hud_idle_timeout=0))["ok"]
+    assert a.settings["display"]["chip_layouts"] == {} and a.settings["display"]["chip_docks"] == {}
+    assert (await east(
+        "set_chip",
+        id="dimmer",
+        text="Lamp",
+        sublabel="On",
+        variant="square",
+        indicator="level",
+        order=0,
+        meter={"value": 60, "min": 0, "max": 100, "step": 10, "unit": "%", "style": "ticks"},
+        button={"id": "toggle", "label": "Turn off Lamp", "keep": True, "step": True, "step_hint": "Brightness",
+                "confirm": True, "confirm_label": "Press OK again"},
+    ))["ok"]
+    dimmer_chip = a.chips["dimmer"]
+    assert dimmer_chip["button"]["step"] is True and dimmer_chip["button"]["step_hint"] == "Brightness"
+    assert dimmer_chip["button"]["confirm"] is True and dimmer_chip["variant"] == "square"
+    assert dimmer_chip["meter"]["style"] == "ticks" and dimmer_chip["order"] == 0
+    assert (await east("set_chip", id="icon_only", text="Lamp", icon="mdi:lamp", variant="icon"))["ok"]
+    assert a.chips["icon_only"]["variant"] == "icon"
+    await east("clear_chip", id="icon_only")
+    for bad_num in (float("nan"), float("inf")):
+        try:
+            await east("set_chip", id="bad_num", text="Bad", meter={"value": bad_num})
+        except (vol.Invalid, ServiceValidationError):
+            continue
+        raise AssertionError(f"non-finite meter value {bad_num} accepted")
+    await east("clear_chip", id="dimmer")
+    b.flags["style_v3"] = False
+    await y.async_refresh()
+    layout_replies = await action(hass, "set_display", chip_layouts={"bottom_left": "grid"}, chip_docks={"bottom_left": "scrim"})
+    assert layout_replies[x.device_id]["ok"] and "Update the TV app" in str(layout_replies[y.device_id])
+    idle_replies = await action(hass, "set_display", hud_idle_timeout=30)
+    assert idle_replies[x.device_id]["ok"] and "Update the TV app" in str(idle_replies[y.device_id])
+    await east("set_display", chip_layouts={"bottom_left": None}, chip_docks={"bottom_left": None}, hud_idle_timeout=0)
+    step_replies = await action(
+        hass,
+        "set_chip",
+        id="step-v3",
+        text="Lamp",
+        variant="tile",
+        meter={"value": 50, "unit": "%"},
+        button={"id": "toggle", "label": "Toggle", "keep": True, "step": True, "step_hint": "Brightness"},
+    )
+    assert step_replies[x.device_id]["ok"] and "Update the TV app" in str(step_replies[y.device_id])
+    await east("clear_chip", id="step-v3")
+    b.flags["style_v3"] = True
+    await y.async_refresh()
+    print("PASS set_display chip_layouts/chip_docks and set_chip tile/meter/confirm buttons gate cleanly on style_v3")
 
     bootstrap = HeraldClient(hass, "127.0.0.1", b.port, token=b.token)
     await bootstrap.request("GET", "info")

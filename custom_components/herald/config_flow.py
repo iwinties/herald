@@ -2,12 +2,37 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector
 
+from . import adb_updater, pro
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
+from .quick_controls import (
+    AUTO_CLOSE_ELIGIBLE_DOMAINS,
+    BUILTIN_LOOK_LABELS,
+    BUILTIN_LOOKS,
+    DEFAULT_APPEARANCE,
+    DEFAULT_DOCK,
+    DEFAULT_LAYOUT,
+    DEFAULT_POSITION,
+    MAX_QUICK_CONTROLS,
+    ON_COLOR_PRESETS,
+    QUICK_CONTROL_DOMAINS,
+    VALID_APPEARANCES,
+    VALID_DOCKS,
+    VALID_LAYOUTS,
+    VALID_TRANSITIONS,
+    _valid_color,
+    find_unknown_override_keys,
+    normalize_appearance,
+    normalize_look_id,
+    normalize_overrides,
+    normalize_style,
+    resolve_on_color,
+)
 
 
 def form_error(exc):
@@ -180,12 +205,621 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
         )
 
 
+_QC_PANEL_KEYS = (
+    "quick_controls_dock",
+    "quick_controls_title",
+    "quick_controls_show_clock",
+    "quick_controls_on_color",
+    "quick_controls_dock_color",
+    "quick_controls_dock_opacity",
+    "quick_controls_transition",
+)
+_QC_BEHAVIOR_KEYS = (
+    "quick_controls_auto_close",
+    "quick_controls_auto_close_domains",
+    "edit_labels",
+)
+_QC_ADVANCED_KEYS = (
+    "quick_controls_style",
+    "quick_controls_overrides",
+)
+
+
+def _flatten_qc_input(user_input: dict) -> dict:
+    flat: dict = {}
+    for key, val in user_input.items():
+        if key in ("panel_styling", "hud_behavior", "advanced_overrides") and isinstance(val, dict):
+            flat.update(val)
+        else:
+            flat[key] = val
+    return flat
+
+
 class SpeakerOptions(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if self.config_entry.unique_id != SPEAKERS:
-            return self.async_abort(reason="no_options")
+            menu = ["quick_controls"]
+            if self.config_entry.options.get("quick_controls"):
+                menu.append("quick_controls_labels")
+            menu.append("adb_updates")
+            menu.append("pro")
+            return self.async_show_menu(step_id="init", menu_options=menu)
 
-        return self.async_show_menu(step_id="init", menu_options=["speakers", "voice"])
+        return self.async_show_menu(step_id="init", menu_options=["speakers", "voice", "pro"])
+
+    def _sync_settings_entry_pro_option(self, token: str | None) -> None:
+        settings_entry = self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, SPEAKERS)
+        if settings_entry is None or settings_entry.entry_id == self.config_entry.entry_id:
+            return
+        opts = dict(settings_entry.options)
+        if token:
+            opts["pro_license_token"] = token
+        else:
+            opts.pop("pro_license_token", None)
+        self.hass.config_entries.async_update_entry(settings_entry, options=opts)
+
+    async def async_step_adb_updates(self, user_input=None):
+        old = self.config_entry.options or {}
+        box = getattr(self.config_entry, "runtime_data", None)
+        tv_edition = (box.data or {}).get("edition") if box is not None and isinstance(box.data, dict) else None
+        errors: dict[str, str] = {}
+        fingerprint = "generated automatically when enabled"
+        try:
+            existing_fp = await adb_updater.read_existing_key_fingerprint(
+                self.hass, (old.get("adb_key_path") or "").strip() or None
+            )
+            if existing_fp:
+                fingerprint = existing_fp
+        except adb_updater.AdbUpdateError:
+            fingerprint = "invalid key path"
+
+        if user_input is not None:
+            enabled = bool(user_input.get("adb_update_enabled", False))
+            port = int(user_input.get("adb_port", old.get("adb_port", 5555)))
+            edition_choice = str(user_input.get("adb_edition", old.get("adb_edition", "auto"))).strip() or "auto"
+            key_path_input = str(user_input.get("adb_key_path", "")).strip()
+            if enabled:
+                try:
+                    adb_updater.resolve_edition(edition_choice, tv_edition)
+                    key_path, fingerprint = await adb_updater.ensure_adb_key(
+                        self.hass, key_path_input or None
+                    )
+                    host = (self.config_entry.data or {}).get("host", "")
+                    await adb_updater.test_adb_connection(self.hass, host, port, key_path)
+                except adb_updater.AdbUpdateError as exc:
+                    errors["base"] = exc.code
+            if not errors:
+                merged = {
+                    **old,
+                    "adb_update_enabled": enabled,
+                    "adb_port": port,
+                    "adb_edition": edition_choice,
+                    "adb_key_path": key_path_input,
+                }
+                return self.async_create_entry(title="", data=merged)
+
+        cur_enabled = bool((user_input or old).get("adb_update_enabled", False))
+        cur_port = int((user_input or old).get("adb_port", 5555))
+        cur_edition = str((user_input or old).get("adb_edition", "auto"))
+        cur_key = str((user_input or old).get("adb_key_path", ""))
+        schema = vol.Schema(
+            {
+                vol.Optional("adb_update_enabled", default=cur_enabled): selector.BooleanSelector(),
+                vol.Optional("adb_port", default=cur_port): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=65535)
+                ),
+                vol.Optional("adb_edition", default=cur_edition): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            selector.SelectOptionDict(value="auto", label="Auto-detect from TV"),
+                            selector.SelectOptionDict(value="standard", label="Herald (standard)"),
+                            selector.SelectOptionDict(value="remote_shortcut", label="Herald with remote shortcut"),
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional("adb_key_path", default=cur_key): selector.TextSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="adb_updates",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "fingerprint": fingerprint,
+                "detected_edition": tv_edition or "unknown (pre-0.7.0 TV)",
+            },
+        )
+
+    async def async_step_pro(self, user_input=None):
+        old = self.config_entry.options
+        is_settings_entry = self.config_entry.unique_id == SPEAKERS
+        errors: dict[str, str] = {}
+        boxes = list((self.hass.data.get(DOMAIN, {}).get("boxes") or {}).values())
+        capable_boxes = [b for b in boxes if isinstance(b.data, dict) and "pro" in b.data]
+        legacy_count = len(boxes) - len(capable_boxes)
+        pro_count = sum(1 for b in capable_boxes if b.data.get("pro") is True)
+        has_saved = bool(await pro.async_stored_token(self.hass))
+        if user_input is not None:
+            if user_input.get("clear_license"):
+                try:
+                    await pro.async_save_stored_token(
+                        self.hass, None, user_cleared=True, raise_on_error=True
+                    )
+                except Exception:
+                    errors["base"] = "storage_failed"
+                else:
+                    self._sync_settings_entry_pro_option(None)
+                    if is_settings_entry:
+                        updated = {k: v for k, v in old.items() if k != "pro_license_token"}
+                        return self.async_create_entry(data=updated)
+                    return self.async_create_entry(data=dict(old))
+            else:
+                raw_key = str(user_input.get("license_key") or "").strip()
+                if not raw_key:
+                    return self.async_create_entry(data=dict(old))
+                try:
+                    token = await pro.async_exchange_key(self.hass, raw_key)
+                except ValueError as exc:
+                    errors["license_key"] = str(exc)
+                else:
+                    if capable_boxes:
+                        rejected = False
+                        for b in capable_boxes:
+                            res = await pro.async_push_license(b, token)
+                            if res == "invalid":
+                                rejected = True
+                        if rejected:
+                            errors["license_key"] = "invalid_license"
+                    if not errors:
+                        try:
+                            await pro.async_save_stored_token(
+                                self.hass, token, raise_on_error=True
+                            )
+                        except Exception:
+                            errors["base"] = "storage_failed"
+                        else:
+                            self._sync_settings_entry_pro_option(token)
+                            if is_settings_entry:
+                                return self.async_create_entry(data={**old, "pro_license_token": token})
+                            return self.async_create_entry(data=dict(old))
+        if boxes:
+            parts = []
+            if capable_boxes:
+                if pro_count == len(capable_boxes):
+                    parts.append(f"Herald Pro is active on all {pro_count} supported TV(s)")
+                elif pro_count > 0:
+                    parts.append(f"Herald Pro is active on {pro_count} of {len(capable_boxes)} supported TV(s)")
+                else:
+                    parts.append(f"Free tier on {len(capable_boxes)} supported TV(s)")
+            if legacy_count > 0:
+                parts.append(f"{legacy_count} TV(s) need a Herald app update (0.7.0+) for Herald Pro")
+            status = ". ".join(parts) + "."
+        elif has_saved:
+            status = "Household license saved (will sync automatically when a TV is paired)."
+        else:
+            status = "No paired TVs yet."
+        fields: dict = {
+            vol.Optional("license_key"): selector.TextSelector({"type": "password"}),
+        }
+        if has_saved:
+            fields[vol.Optional("clear_license", default=False)] = selector.BooleanSelector()
+        return self.async_show_form(
+            step_id="pro",
+            description_placeholders={"pro_status": status},
+            data_schema=vol.Schema(fields),
+            errors=errors,
+        )
+
+    async def async_step_quick_controls(self, user_input=None):
+        old = self.config_entry.options
+        box = getattr(self.config_entry, "runtime_data", None)
+        custom_looks = getattr(box, "custom_look_ids", frozenset())
+        box_data = getattr(box, "data", None) if box is not None else None
+        is_pro = isinstance(box_data, dict) and box_data.get("pro") is True
+        cap = MAX_QUICK_CONTROLS if is_pro else pro.FREE_QUICK_CONTROLS
+        errors: dict[str, str] = {}
+        flat_input = _flatten_qc_input(user_input) if user_input is not None else None
+        if flat_input is not None:
+            raw_entities = list(dict.fromkeys(flat_input.get("quick_controls") or []))
+            if len(raw_entities) > cap:
+                errors["quick_controls"] = "too_many_entities" if is_pro else "too_many_entities_free"
+            entities = raw_entities[:cap]
+            layout = flat_input.get("quick_controls_layout", DEFAULT_LAYOUT)
+            if layout not in VALID_LAYOUTS:
+                layout = DEFAULT_LAYOUT
+            appearance = normalize_appearance(flat_input.get("quick_controls_appearance")) or DEFAULT_APPEARANCE
+            dock = flat_input.get("quick_controls_dock", DEFAULT_DOCK)
+            if dock not in VALID_DOCKS:
+                dock = DEFAULT_DOCK
+            raw_look = str(flat_input.get("quick_controls_look") or "inherit").strip()
+            look = "" if raw_look in ("", "inherit") else (normalize_look_id(raw_look, custom_looks) or raw_look)
+            raw_title = str(flat_input.get("quick_controls_title") or "").strip()
+            if raw_title and (len(raw_title) > 40 or any(ord(ch) < 32 or ord(ch) in (0x7F, 0x2028, 0x2029) for ch in raw_title)):
+                errors["quick_controls_title"] = "invalid_title"
+            title = raw_title
+            show_clock = bool(flat_input.get("quick_controls_show_clock", False))
+            raw_on_col = str(flat_input.get("quick_controls_on_color") or "auto").strip()
+            if raw_on_col.lower() in ("", "auto"):
+                on_col = "auto"
+            elif raw_on_col.lower() in ON_COLOR_PRESETS:
+                on_col = raw_on_col.lower()
+            elif _valid_color(raw_on_col):
+                on_col = _valid_color(raw_on_col)
+            else:
+                on_col = raw_on_col
+                errors["quick_controls_on_color"] = "invalid_color"
+            raw_dock_col = str(flat_input.get("quick_controls_dock_color") or "").strip()
+            if not raw_dock_col:
+                dock_col = ""
+            elif _valid_color(raw_dock_col):
+                dock_col = _valid_color(raw_dock_col)
+            else:
+                dock_col = raw_dock_col
+                errors["quick_controls_dock_color"] = "invalid_color"
+            raw_dock_op = flat_input.get("quick_controls_dock_opacity")
+            dock_op = None
+            if isinstance(raw_dock_op, str):
+                cleaned_op = raw_dock_op.strip().lower()
+                if cleaned_op not in ("", "auto"):
+                    try:
+                        dock_op = max(0, min(100, int(round(float(cleaned_op) / 5.0)) * 5))
+                    except ValueError:
+                        dock_op = None
+            elif isinstance(raw_dock_op, (int, float)) and not isinstance(raw_dock_op, bool):
+                dock_op = max(0, min(100, int(round(raw_dock_op / 5.0)) * 5))
+            transition = flat_input.get("quick_controls_transition", "auto")
+            if transition not in VALID_TRANSITIONS:
+                transition = "auto"
+            raw_ac = flat_input.get("quick_controls_auto_close")
+            auto_close = None
+            if raw_ac not in (None, "", "unchanged"):
+                try:
+                    ac_val = int(raw_ac)
+                    if 0 <= ac_val <= 600:
+                        auto_close = ac_val
+                except (TypeError, ValueError):
+                    pass
+            ac_domains = [
+                d for d in dict.fromkeys(flat_input.get("quick_controls_auto_close_domains") or [])
+                if d in AUTO_CLOSE_ELIGIBLE_DOMAINS
+            ]
+            raw_overrides = flat_input.get("quick_controls_overrides")
+            if raw_overrides is not None and find_unknown_override_keys(raw_overrides):
+                errors["quick_controls_overrides"] = "invalid_overrides"
+            if not errors:
+                style = normalize_style(flat_input.get("quick_controls_style"))
+                overrides = normalize_overrides(raw_overrides, custom_looks)
+                draft = {
+                    **old,
+                    "quick_controls": entities,
+                    "quick_controls_position": flat_input.get("quick_controls_position", DEFAULT_POSITION),
+                    "quick_controls_layout": layout,
+                    "quick_controls_appearance": appearance,
+                    "quick_controls_dock": dock,
+                    "quick_controls_title": title,
+                    "quick_controls_show_clock": show_clock,
+                    "quick_controls_on_color": on_col,
+                    "quick_controls_dock_color": dock_col,
+                    "quick_controls_transition": transition,
+                    "quick_controls_auto_close_domains": ac_domains,
+                    "quick_controls_look": look,
+                    "quick_controls_style": style,
+                    "quick_controls_overrides": overrides,
+                }
+                if dock_op is not None:
+                    draft["quick_controls_dock_opacity"] = dock_op
+                else:
+                    draft.pop("quick_controls_dock_opacity", None)
+                if auto_close is not None:
+                    draft["quick_controls_auto_close"] = auto_close
+                else:
+                    draft.pop("quick_controls_auto_close", None)
+                if flat_input.get("edit_labels") and entities:
+                    self._qc_draft = draft
+                    return await self.async_step_quick_controls_labels()
+                return self.async_create_entry(data=draft)
+
+        old_ac = old.get("quick_controls_auto_close")
+        ac_default = str(old_ac) if isinstance(old_ac, int) and not isinstance(old_ac, bool) else "unchanged"
+        raw_old_op = old.get("quick_controls_dock_opacity")
+        if isinstance(raw_old_op, int) and not isinstance(raw_old_op, bool):
+            op_default = str(max(0, min(100, int(round(raw_old_op / 5.0)) * 5)))
+        else:
+            op_default = "auto"
+
+        default_dock = DEFAULT_DOCK if is_pro else "scrim"
+        default_layout = DEFAULT_LAYOUT if is_pro else "row"
+        panel_schema = vol.Schema(
+            {
+                vol.Optional(
+                    "quick_controls_dock",
+                    default=old.get("quick_controls_dock", default_dock),
+                ): selector.SelectSelector(
+                    {
+                        "options": [
+                            {"value": "panel", "label": "HUD dock panel (Pro)"},
+                            {"value": "scrim", "label": "Subtle dark backdrop"},
+                            {"value": "none", "label": "Floating (no dock background)"},
+                        ]
+                    }
+                ),
+                vol.Optional("quick_controls_title"): selector.TextSelector({"type": "text"}),
+                vol.Optional(
+                    "quick_controls_show_clock",
+                    default=bool(old.get("quick_controls_show_clock", False)),
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    "quick_controls_on_color",
+                    default=old.get("quick_controls_on_color") or "auto",
+                ): selector.SelectSelector(
+                    {
+                        "custom_value": True,
+                        "options": [
+                            {"value": "auto", "label": "Auto (follow selected Look / entity colors)"},
+                            {"value": "sky", "label": "Ice Blue (#87D1EB)"},
+                            {"value": "amber", "label": "Amber (#FFB74D)"},
+                            {"value": "lavender", "label": "Lavender (#C2C3EB)"},
+                            {"value": "coral", "label": "Coral (#FFB4AB)"},
+                            {"value": "mint", "label": "Mint (#81C784)"},
+                        ],
+                    }
+                ),
+                vol.Optional("quick_controls_dock_color"): selector.TextSelector({"type": "text"}),
+                vol.Optional(
+                    "quick_controls_dock_opacity",
+                    default=op_default,
+                ): selector.SelectSelector(
+                    {
+                        "options": [
+                            {"value": "auto", "label": "Automatic (95% Quick Controls cards, 89% panel, 65% scrim)"},
+                            *[{"value": str(v), "label": f"{v}%"} for v in range(100, -1, -5)],
+                        ]
+                    }
+                ),
+                vol.Optional(
+                    "quick_controls_transition",
+                    default=old.get("quick_controls_transition", "auto"),
+                ): selector.SelectSelector(
+                    {
+                        "options": [
+                            {"value": "auto", "label": "Auto (slide drawer for Quick Controls cards, per-chip otherwise)"},
+                            {"value": "slide", "label": "Slide from screen edge + fade (Pro)"},
+                            {"value": "fade", "label": "Fade in / out"},
+                            {"value": "none", "label": "Instant (no bar animation)"},
+                        ]
+                    }
+                ),
+            }
+        )
+        behavior_schema = vol.Schema(
+            {
+                vol.Optional(
+                    "quick_controls_auto_close",
+                    default=ac_default,
+                ): selector.SelectSelector(
+                    {
+                        "options": [
+                            {"value": "unchanged", "label": "Keep TV setting"},
+                            {"value": "0", "label": "Never auto-close"},
+                            {"value": "15", "label": "15 seconds idle"},
+                            {"value": "30", "label": "30 seconds idle"},
+                            {"value": "60", "label": "60 seconds idle"},
+                            {"value": "120", "label": "2 minutes idle"},
+                            {"value": "300", "label": "5 minutes idle"},
+                        ]
+                    }
+                ),
+                vol.Optional(
+                    "quick_controls_auto_close_domains",
+                    default=old.get("quick_controls_auto_close_domains", []),
+                ): selector.SelectSelector(
+                    {
+                        "multiple": True,
+                        "options": [{"value": d, "label": d.replace("_", " ").title()} for d in AUTO_CLOSE_ELIGIBLE_DOMAINS],
+                    }
+                ),
+                vol.Optional(
+                    "edit_labels",
+                    default=False,
+                ): selector.BooleanSelector(),
+            }
+        )
+        advanced_schema = vol.Schema(
+            {
+                vol.Optional("quick_controls_style"): selector.ObjectSelector(),
+                vol.Optional("quick_controls_overrides"): selector.ObjectSelector(),
+            }
+        )
+
+        panel_has_err = any(k in errors for k in _QC_PANEL_KEYS)
+        behavior_has_err = any(k in errors for k in _QC_BEHAVIOR_KEYS)
+        advanced_has_err = any(k in errors for k in _QC_ADVANCED_KEYS)
+
+        schema_fields: dict = {
+            vol.Optional(
+                "quick_controls",
+                default=old.get("quick_controls", []),
+            ): selector.EntitySelector(
+                {"multiple": True, "domain": list(QUICK_CONTROL_DOMAINS)}
+            ),
+            vol.Optional(
+                "quick_controls_position",
+                default=old.get("quick_controls_position", DEFAULT_POSITION),
+            ): selector.SelectSelector(
+                {
+                    "options": [
+                        {"value": "bottom_right", "label": "Bottom right"},
+                        {"value": "bottom", "label": "Bottom center"},
+                        {"value": "bottom_left", "label": "Bottom left"},
+                        {"value": "top_right", "label": "Top right"},
+                        {"value": "top", "label": "Top center"},
+                        {"value": "top_left", "label": "Top left"},
+                    ]
+                }
+            ),
+            vol.Optional(
+                "quick_controls_appearance",
+                default=normalize_appearance(old.get("quick_controls_appearance")) or DEFAULT_APPEARANCE,
+            ): selector.SelectSelector(
+                {
+                    "options": [
+                        {"value": "quick_control", "label": "Quick Controls (Pro — filled cards, staggered grid & animated icons)"},
+                        {"value": "square", "label": "Square tiles (2-up grid cards)"},
+                        {"value": "tile", "label": "Control tiles (icon badge, 2-line status & indicator)"},
+                        {"value": "icon", "label": "Icon only (compact squircle / circle dock)"},
+                        {"value": "chip", "label": "Status chips (classic pill / rounded bar)"},
+                        {"value": "compact", "label": "Compact dock (tight badges)"},
+                    ]
+                }
+            ),
+            vol.Optional(
+                "quick_controls_layout",
+                default=old.get("quick_controls_layout", default_layout),
+            ): selector.SelectSelector(
+                {
+                    "options": [
+                        {"value": "grid", "label": "Multi-row / 2-column grid (Pro)"},
+                        {"value": "column", "label": "Vertical sidebar column"},
+                        {"value": "row", "label": "Horizontal row"},
+                        {"value": "auto", "label": "Match TV default"},
+                    ]
+                }
+            ),
+            vol.Optional(
+                "quick_controls_look",
+                default=normalize_look_id(old.get("quick_controls_look"), custom_looks) or "inherit",
+            ): selector.SelectSelector(
+                {
+                    "custom_value": True,
+                    "options": [
+                        {"value": "inherit", "label": "Match TV status chips (default)"},
+                        {"value": "quick-controls", "label": f"{BUILTIN_LOOK_LABELS['quick-controls']} (Pro)"},
+                        *[
+                            {
+                                "value": k,
+                                "label": (
+                                    f"{BUILTIN_LOOK_LABELS.get(k, k)} (Pro)"
+                                    if k in pro.PRO_BUILTIN_LOOKS
+                                    else BUILTIN_LOOK_LABELS.get(k, k)
+                                ),
+                            }
+                            for k in BUILTIN_LOOKS
+                            if k != "quick-controls"
+                        ],
+                    ],
+                }
+            ),
+            vol.Required("panel_styling"): section(panel_schema, {"collapsed": not panel_has_err}),
+            vol.Required("hud_behavior"): section(behavior_schema, {"collapsed": not behavior_has_err}),
+            vol.Required("advanced_overrides"): section(advanced_schema, {"collapsed": not advanced_has_err}),
+        }
+
+        suggested_qc: dict = {}
+        panel_sug: dict = {}
+        behavior_sug: dict = {}
+        advanced_sug: dict = {}
+        if flat_input is not None:
+            for key in (
+                "quick_controls",
+                "quick_controls_position",
+                "quick_controls_appearance",
+                "quick_controls_layout",
+                "quick_controls_look",
+            ):
+                if key in flat_input:
+                    suggested_qc[key] = flat_input[key]
+            for key in _QC_PANEL_KEYS:
+                if key in flat_input:
+                    panel_sug[key] = flat_input[key]
+            for key in _QC_BEHAVIOR_KEYS:
+                if key in flat_input:
+                    behavior_sug[key] = flat_input[key]
+            for key in _QC_ADVANCED_KEYS:
+                if key in flat_input:
+                    advanced_sug[key] = flat_input[key]
+        else:
+            for key in ("quick_controls_title", "quick_controls_on_color", "quick_controls_dock_color"):
+                val = old.get(key)
+                if val:
+                    panel_sug[key] = val
+            for key in _QC_ADVANCED_KEYS:
+                val = old.get(key)
+                if val:
+                    advanced_sug[key] = val
+        if panel_sug:
+            suggested_qc["panel_styling"] = panel_sug
+        if behavior_sug:
+            suggested_qc["hud_behavior"] = behavior_sug
+        if advanced_sug:
+            suggested_qc["advanced_overrides"] = advanced_sug
+
+        if isinstance(box_data, dict) and (box_data.get("style_v3") is not True or "pro" not in box_data):
+            tv_summary = "This TV is running an older Herald app. Update the TV app to enable HUD Quick Controls."
+        elif is_pro:
+            tv_summary = (
+                "Mirror up to 10 Home Assistant entities (controls, live cameras, and sensors) "
+                "as interactive HUD tiles or Quick Controls cards on this TV."
+            )
+        else:
+            tv_summary = (
+                "Free tier on this TV: mirror up to 3 entities in a row or column with a subtle backdrop. "
+                "Unlock Herald Pro on your TV (Settings → Herald Pro, herald.tbrkr.co) for up to 10 entities, "
+                "2-column grid, Quick Controls panel styling, and live stepping."
+            )
+        return self.async_show_form(
+            step_id="quick_controls",
+            data_schema=self.add_suggested_values_to_schema(vol.Schema(schema_fields), suggested_qc),
+            description_placeholders={"tv_summary": tv_summary},
+            errors=errors,
+        )
+
+    async def async_step_quick_controls_labels(self, user_input=None):
+        base = getattr(self, "_qc_draft", None) or dict(self.config_entry.options)
+        entities = list(dict.fromkeys(base.get("quick_controls") or []))[:MAX_QUICK_CONTROLS]
+        if not entities:
+            return self.async_create_entry(data=base)
+        box = getattr(self.config_entry, "runtime_data", None)
+        custom_looks = getattr(box, "custom_look_ids", frozenset())
+        overrides = {
+            k: dict(v)
+            for k, v in normalize_overrides(base.get("quick_controls_overrides"), custom_looks).items()
+        }
+        if user_input is not None:
+            for entity in entities:
+                raw = user_input.get(entity)
+                text = raw.strip() if isinstance(raw, str) else ""
+                if text:
+                    entry = dict(overrides.get(entity) or {})
+                    entry["name"] = text
+                    overrides[entity] = entry
+                elif entity in overrides:
+                    overrides[entity].pop("name", None)
+                    if not overrides[entity]:
+                        overrides.pop(entity, None)
+            return self.async_create_entry(
+                data={**base, "quick_controls_overrides": normalize_overrides(overrides)}
+            )
+        schema = vol.Schema(
+            {
+                vol.Optional(entity): selector.TextSelector({"type": "text"})
+                for entity in entities
+            }
+        )
+        suggested = {
+            entity: overrides[entity]["name"]
+            for entity in entities
+            if entity in overrides and "name" in overrides[entity]
+        }
+        names_hint = ", ".join(
+            f"{e}: {(self.hass.states.get(e).attributes.get('friendly_name') if self.hass.states.get(e) else None) or e}"
+            for e in entities
+        )
+        return self.async_show_form(
+            step_id="quick_controls_labels",
+            description_placeholders={"entities": names_hint},
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+        )
 
     async def async_step_voice(self, user_input=None):
         old = self.config_entry.options

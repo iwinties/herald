@@ -65,10 +65,10 @@ public final class PureTest {
         eq("Ready", Setup.testCardStatus(true), "overlay granted");
         pass("setup: test card row needs the overlay permission");
         for (String section : SettingsModel.SECTIONS) {
-            eq(section.equals("Setup") || section.equals("About"), Setup.available(section, false), section);
+            eq(section.equals("Setup") || section.equals("Herald Pro") || section.equals("About"), Setup.available(section, false), section);
             check(Setup.available(section, true), section);
         }
-        pass("setup: with receiving off only Setup and About are available");
+        pass("setup: with receiving off only Setup, Herald Pro and About are available");
         eq("low memory · 00:00 · restarted by watchdog",
                 Setup.lastStop(Json.fields("reason", "low memory", "at", 0, "restart", "watchdog"), java.time.ZoneOffset.UTC), "last stop");
         eq(null, Setup.lastStop(null, java.time.ZoneOffset.UTC), "no record");
@@ -91,6 +91,35 @@ public final class PureTest {
             check(Setup.afterStart(before, false), "accepted");
         }
         pass("setup: a refused start keeps the saved choice from before the request (Off stays Off, On stays On)");
+        check(Setup.isNewerVersion("0.7.0", "0.8.0"), "minor bump is newer");
+        check(Setup.isNewerVersion("0.7.9", "0.7.10"), "numeric patch 10 > 9");
+        check(!Setup.isNewerVersion("0.8.0", "0.8.0"), "equal version not newer");
+        check(!Setup.isNewerVersion("0.8.0", "0.7.9"), "older version not newer");
+        check(!Setup.isNewerVersion("0.7.0", "bad"), "malformed latest rejected");
+        try {
+            ProClient.LatestRelease rel = ProClient.parseLatestRelease(Json.fields(
+                    "version", "0.8.0",
+                    "release_url", "https://github.com/iwinties/herald/releases/tag/v0.8.0",
+                    "standard_apk_url", "https://github.com/iwinties/herald/releases/download/v0.8.0/herald-0.8.0.apk",
+                    "remote_shortcut_apk_url", "https://github.com/iwinties/herald/releases/download/v0.8.0/herald-0.8.0-remote-shortcut.apk"
+            ), "remote_shortcut");
+            eq("0.8.0", rel.version, "latest release version parsed");
+            check(rel.apkUrl.endsWith("-remote-shortcut.apk"), "remote_shortcut edition selects shortcut APK");
+        } catch (IOException unexpected) {
+            throw new AssertionError(unexpected);
+        }
+        boolean rejectedBadHost = false;
+        try {
+            ProClient.parseLatestRelease(Json.fields(
+                    "version", "0.8.0",
+                    "release_url", "https://evil.example/tag/v0.8.0",
+                    "standard_apk_url", "https://evil.example/herald-0.8.0.apk"
+            ), "standard");
+        } catch (IOException expected) {
+            rejectedBadHost = true;
+        }
+        check(rejectedBadHost, "non-GitHub release URLs rejected");
+        pass("setup: semver comparator and latest-release parser validate GitHub release URLs");
     }
 
     static void cameraPerfTests() {
@@ -453,7 +482,7 @@ public final class PureTest {
         eq(Look.BASE, visual, "empty custom chip look");
         eq(null, ChipLayout.glowColor(visual, "#FEDCBA"), "no steady glow");
         eq("#FEDCBA", ChipLayout.glowColor(Json.fields("glow", "accent"), "#FEDCBA"), "chip accent");
-        eq("#FF6B6B", ChipLayout.glowColor(lookFixture.settings.chipVisual("alert"), "#FEDCBA"), "resolved border");
+        eq("#FF5C5C", ChipLayout.glowColor(lookFixture.settings.chipVisual("alert"), "#FEDCBA"), "resolved border");
         eq("[12, 2]", Arrays.toString(ChipLayout.room(300, 40)), "pulse room per side");
         pass("chips: sparse chip looks resolve over the base visual defaults, glow colors come from the chip or the border, and the scale room covers both axes");
         spokenTruth();
@@ -491,7 +520,7 @@ public final class PureTest {
                 new int[]{526,564,602,648,686,724});
         pass("pairing window: six digits in two groups, an m:ss countdown and the pixel layout at 1920x1080 and 1280x720");
         eq(Arrays.asList("Setup", "Pairing & clients", "Looks", "Categories", "Display", "Sound & voice",
-                "Integrations", "Status", "About"), SettingsModel.SECTIONS, "sections");
+                "Integrations", "Status", "Herald Pro", "About"), SettingsModel.SECTIONS, "sections");
         eq(Arrays.asList("Version  0.2", "Address  host:7979", "Address  [::1]:7979",
                 "API  TLS unavailable", "Paired clients  2 · One, Two", "Last card  —", "Last audio  played chime",
                 "Last stop  —", "Sound playing  false", "Screen on  true", "MQTT  off", "ntfy  —", "Compatibility  listening",
@@ -512,7 +541,9 @@ public final class PureTest {
         Map<Look,List<String>> tiles = SettingsModel.lookTiles(tileSettings);
         List<String> tileIds = new ArrayList<>();
         for (Look look : tiles.keySet()) tileIds.add(look.id);
-        eq(Arrays.asList("classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air", "kids"), tileIds, "tile order");
+        eq(Arrays.asList("classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air",
+                "viewport", "terminal", "daylight", "spotlight", "turntable", "ember", "editorial", "chyron", "ambient-glow",
+                "blueprint", "swiss", "terracotta", "subtitle", "vfd", "quick-controls", "kids"), tileIds, "tile order");
         eq(Arrays.asList("Doorbell", "Camera"), tiles.get(tileSettings.look("classic")), "classic uses");
         eq(Arrays.asList("Media"), tiles.get(tileSettings.look("kids")), "custom uses");
         eq(Arrays.asList(), tiles.get(tileSettings.look("pill")), "unused look");
@@ -528,10 +559,305 @@ public final class PureTest {
         for (int n = 2; n <= 9; n++) taken.add(longName.substring(0,30) + "_" + n);
         eq(longName.substring(0,29) + "_10", SettingsModel.newLookId(longName, taken), "two digit suffix");
         pass("settings app: a new look id is normalized, cut to 32 characters, and suffixed within 32 characters");
+        quickControlLookTheming();
+        pass("quick-controls: built-in quick-controls Look and unified Look theming for dock, OFF/ON tiles, and focus ring");
         mqttCadence();
         pass("mqtt: state on real changes and the 60 s refresh, quiet on connect and then at most every 30 s with coalescing");
         mqttQuietDiscovery();
         pass("mqtt: discovery reads quiet_seconds from the quiet topic");
+    }
+
+    private static void quickControlLookTheming() {
+        Settings s = new Fake().settings;
+        // Built-in quick-controls look exposes exact Material 3 slate + Ice Blue palette.
+        Map<String, Object> qb = s.chipVisual("quick-controls");
+        eq("#0F1416", qb.get("background"), "quick-controls dock bg");
+        eq("#3A4246", qb.get("button_background"), "quick-controls off tile");
+        eq("#87D1EB", qb.get("chip_focus_background"), "quick-controls on tile");
+        eq(false, SurfaceStyle.usesLookTheme(null, "glass"), "inherit glass keeps classic quick_control defaults");
+        eq(true, SurfaceStyle.usesLookTheme("quick-controls", "glass"), "explicit look themes bar");
+        eq(true, SurfaceStyle.usesLookTheme(null, "ember"), "non-default TV chip_look themes inherited bar");
+        // Dock backdrop follows explicit look unless dockColorHex overrides it.
+        Map<String, Object> viewport = s.chipVisual("viewport");
+        Map<String, Object> daylight = s.chipVisual("daylight");
+        Map<String, Object> ember = s.chipVisual("ember");
+        Map<String, Object> terminal = s.chipVisual("terminal");
+        eq(0x0B0C0F, SurfaceStyle.dockRgb(null, "panel", true, true, viewport), "viewport dock bg");
+        eq(0xF7F7F5, SurfaceStyle.dockRgb(null, "panel", true, true, daylight), "daylight dock bg");
+        eq(0x000000, SurfaceStyle.dockRgb(null, "panel", true, true, ember), "ember OLED dock bg");
+        eq(0x112233, SurfaceStyle.dockRgb("#112233", "panel", true, true, daylight), "explicit dock color wins");
+        // OFF and ON tiles follow the Look when on_color is omitted; explicit on_color still wins.
+        int[] vpOff = SurfaceStyle.quickControlTileColors(false, false, null, 0x4FC3F7, true, viewport);
+        eq(0xFF23262E, vpOff[0], "viewport off fill");
+        eq(0xFFEEF2F7, vpOff[1], "viewport off ink");
+        int[] vpOn = SurfaceStyle.quickControlTileColors(true, false, null, 0x4FC3F7, true, viewport);
+        eq(0xFFFFFFFF, vpOn[0], "viewport on fill");
+        eq(0xFF0B0C0F, vpOn[1], "viewport on ink");
+        int[] vpOverride = SurfaceStyle.quickControlTileColors(true, false, "#FFB74D", 0x4FC3F7, true, viewport);
+        eq(0xFFFFB74D, vpOverride[0], "explicit on_color overrides look");
+        int[] dayOff = SurfaceStyle.quickControlTileColors(false, false, null, 0x4FC3F7, true, daylight);
+        eq(0xFFE6E6E1, dayOff[0], "daylight off fill");
+        eq(0xFF1D1D20, dayOff[1], "daylight off ink");
+        int[] termOn = SurfaceStyle.quickControlTileColors(true, false, null, 0x4FC3F7, true, terminal);
+        eq(0xFF2ECC71, termOn[0], "terminal on fill");
+        eq(0xFF06110A, termOn[1], "terminal on ink");
+        // Contrast guard lifts OFF tile if a custom look matches background == button_background.
+        Map<String, Object> flatCustom = Json.fields("background", "#101216", "button_background", "#101216", "button_text_color", "#FFFFFF");
+        int[] lifted = SurfaceStyle.quickControlTileColors(false, false, null, 0x4FC3F7, true, flatCustom);
+        eq(true, lifted[0] != 0xFF101216, "off tile lifts off identical dock bg");
+        // Focus ring stays legible over white-on-dark (viewport) and white-on-light (daylight).
+        int vpRing = SurfaceStyle.quickControlFocusRing(0xFFFFFFFF, 0x0B0C0F, true, viewport);
+        eq(0xFF38BDF8, vpRing, "white tile on dark dock gets vivid sky focus ring");
+        int dayRing = SurfaceStyle.quickControlFocusRing(0xFFFFFFFF, 0xF7F7F5, true, daylight);
+        eq(0xFF161618, dayRing, "white tile on light dock uses dark focus ring");
+        // Dock header ink flips cleanly if user sets dark dock color under light look.
+        eq(0xFFDEE3E6, SurfaceStyle.dockHeaderInk(0x101216, true, daylight), "dark dock under daylight keeps light header");
+        // SF7: square/tile card ink preserves dark look text_color with contrast fallback,
+        // and cardTileCornerRadius honors rectangle/small/rounded/pill Look shapes.
+        eq(0x9E8063, SurfaceStyle.cardTileTextColor(0x000000, 0x9E8063), "ember warm ink preserved on black");
+        eq(0xF8FAFC, SurfaceStyle.cardTileTextColor(0x101216, 0x181C22), "low-contrast dark ink falls back to bright");
+        eq(0f, SurfaceStyle.cardTileCornerRadius("rectangle", "large", 1080, false, true), "swiss rectangle corner 0");
+        eq(0f, SurfaceStyle.cardTileCornerRadius("rounded", "none", 1080, false, true), "none corner 0");
+        eq(true, SurfaceStyle.cardTileCornerRadius("pill", "large", 1080, false, true)
+                > SurfaceStyle.cardTileCornerRadius("rounded", "large", 1080, false, true), "pill square corner rounder than default");
+        eq(true, SurfaceStyle.cardTileCornerRadius("pill", "large", 1080, true, true)
+                > SurfaceStyle.cardTileCornerRadius("rounded", "large", 1080, true, true), "pill themed quick_control rounder than default");
+        // B3: confirmation key distinguishes label and occurrence changes under the same chip id.
+        String kClose = ChipLayout.confirmKey("garage", Json.fields("id", "toggle", "label", "Close Garage"), "occ1");
+        String kOpen = ChipLayout.confirmKey("garage", Json.fields("id", "toggle", "label", "Open Garage"), "occ1");
+        String kOcc2 = ChipLayout.confirmKey("garage", Json.fields("id", "toggle", "label", "Close Garage"), "occ2");
+        eq(false, kClose.equals(kOpen), "label flip invalidates confirmation");
+        eq(false, kClose.equals(kOcc2), "occurrence flip invalidates confirmation");
+        // SF5: moveGridSpatial returns -1 at outer right edge of a 2-col multirow grid so Overlay hops to an adjacent monitor.
+        List<Map<String, Object>> gridRows = Arrays.asList(
+                Json.fields("id", "g0", "position", "bottom_left", "button", Json.fields("id", "toggle", "label", "A")),
+                Json.fields("id", "g1", "position", "bottom_left", "button", Json.fields("id", "toggle", "label", "B")),
+                Json.fields("id", "g2", "position", "bottom_left", "button", Json.fields("id", "toggle", "label", "C")),
+                Json.fields("id", "g3", "position", "bottom_left", "text", "Temp"));
+        Map<String, ChipLayout.Group> gridGroups = ChipLayout.groups(gridRows, "top_left", 10);
+        List<Map<String, Object>> gridActs = ChipLayout.actions(gridGroups);
+        eq(1, ChipLayout.moveGridSpatial(gridGroups, gridActs, 0, KeyPolicy.RIGHT), "g0 -> g1 inside grid");
+        eq(-1, ChipLayout.moveGridSpatial(gridGroups, gridActs, 1, KeyPolicy.RIGHT), "g1 right edge exits toward monitor");
+        eq(-1, ChipLayout.moveGridSpatial(gridGroups, gridActs, 2, KeyPolicy.RIGHT), "g2 next to read-only g3 exits right toward monitor");
+        // SF8: PUT settings with replace=true replaces position maps cleanly and migrates colliding custom look ids.
+        Settings rs = new Fake().settings;
+        rs.put(Json.fields("display", Json.fields("chip_dock_titles", Json.fields("bottom_left", "Living Room"))));
+        eq("Living Room", ((Map<?, ?>) rs.display().get("chip_dock_titles")).get("bottom_left"), "set dock title");
+        rs.put(Json.fields("replace", true, "display", Json.fields("chip_dock_titles", Json.fields()),
+                "looks", List.of(Json.fields("id", "vfd", "name", "My Custom VFD", "style", Json.fields("opacity", 80))),
+                "categories", List.of(Json.fields("id", "general", "name", "General", "look", "vfd", "style", Json.fields()))));
+        eq(0, ((Map<?, ?>) rs.display().get("chip_dock_titles")).size(), "replace=true clears newer dock titles");
+        eq(true, rs.hasLook("vfd_custom"), "replace=true migrates colliding custom vfd look");
+        eq("vfd_custom", rs.categories().get(0).get("look"), "category repointed to migrated custom look");
+        // SF12: TV Display SettingsModel labels and values for hud_idle_timeout.
+        eq("HUD idle auto-close", SettingsModel.fieldLabel("hud_idle_timeout"), "hud_idle_timeout label");
+        eq("Never", SettingsModel.fieldValue("hud_idle_timeout", 0), "hud_idle_timeout 0");
+        eq("60 s", SettingsModel.fieldValue("hud_idle_timeout", 60), "hud_idle_timeout 60");
+        try { proEntitlements(); } catch (Exception e) { throw new RuntimeException(e); }
+    }
+
+    private static String signTestLicense(java.security.PrivateKey priv, Map<String, Object> claim) throws Exception {
+        String payloadB64 = java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(Json.stringify(claim).getBytes(StandardCharsets.UTF_8));
+        String input = "HRLD1." + payloadB64;
+        java.security.Signature sig = java.security.Signature.getInstance("SHA256withECDSA");
+        sig.initSign(priv);
+        sig.update(input.getBytes(StandardCharsets.UTF_8));
+        String sigB64 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(sig.sign());
+        return input + "." + sigB64;
+    }
+
+    private static void proEntitlements() throws Exception {
+        // 1. QrCode produces deterministic Version 4 (33x33) matrix for 47-byte activation URL with finder + timing patterns.
+        QrCode qr = QrCode.encodeText("https://herald.tbrkr.co/activate?code=ABCD-2345");
+        eq(4, qr.version, "activation url fits QR version 4");
+        eq(33, qr.size, "QR v4 size 33x33");
+        eq(true, qr.getModule(0, 0), "top-left finder outer");
+        eq(false, qr.getModule(1, 1), "top-left finder ring");
+        eq(true, qr.getModule(3, 3), "top-left finder center");
+        eq(true, qr.getModule(8, qr.size - 8), "always-dark module");
+
+        // 2. ECDSA P-256 LicenseToken verification (valid, tampered, expired, wrong tier).
+        java.security.KeyPairGenerator kpg = java.security.KeyPairGenerator.getInstance("EC");
+        kpg.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        java.security.KeyPair kp = kpg.generateKeyPair();
+        byte[] pubDer = kp.getPublic().getEncoded();
+        long now = 1796550000L;
+        String goodTok = signTestLicense(kp.getPrivate(), Json.fields("v", 1, "tier", "pro", "id", "ord_test1", "iat", now - 60));
+        LicenseToken.Claim claim = LicenseToken.verify(goodTok, pubDer, now);
+        check(claim != null && "ord_test1".equals(claim.id), "valid ECDSA license verifies");
+        String tampered = "HRLD1." + java.util.Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("{\"v\":1,\"tier\":\"pro\",\"id\":\"ord_evil\",\"iat\":1796550000}".getBytes(StandardCharsets.UTF_8))
+                + "." + goodTok.substring(goodTok.lastIndexOf('.') + 1);
+        eq(null, LicenseToken.verify(tampered, pubDer, now), "tampered payload rejected");
+        String expTok = signTestLicense(kp.getPrivate(), Json.fields("v", 1, "tier", "pro", "id", "ord_exp", "iat", now - 100, "exp", now));
+        check(LicenseToken.verify(expTok, pubDer, now - 1) != null, "valid before exp");
+        eq(null, LicenseToken.verify(expTok, pubDer, now), "expired at now == exp");
+        eq(null, LicenseToken.verify(goodTok + "=", pubDer, now), "padded base64url rejected");
+
+        // Verify ProClient start response validation (origin, poll_token, QR capacity).
+        String dummyPoll = "a".repeat(24);
+        ProClient.StartResult startOk = ProClient.parseStartResult(Json.fields(
+                "code", "ABCD-2345",
+                "poll_token", dummyPoll,
+                "url", "https://herald.tbrkr.co/activate?code=ABCD-2345",
+                "expires_in", 600));
+        eq("ABCD-2345", startOk.code, "ProClient start code");
+        eq(dummyPoll, startOk.pollToken, "ProClient start poll_token");
+        boolean rejectedBadUrl = false;
+        try {
+            ProClient.parseStartResult(Json.fields(
+                    "code", "ABCD-2345",
+                    "poll_token", dummyPoll,
+                    "url", "https://evil.example/activate?code=ABCD-2345"));
+        } catch (java.io.IOException expected) { rejectedBadUrl = true; }
+        check(rejectedBadUrl, "ProClient rejects foreign activation origin");
+
+        // 3. Free-tier TV gates vs Pro unlock over Api + persistence across restart.
+        File dir = Files.createTempDirectory("herald-pro").toFile();
+        // Verify atomic license persistence (failed disk write leaves isPro() false).
+        File blockedDir = new File(dir, "blocked-license");
+        check(blockedDir.mkdirs() && new File(blockedDir, "child").createNewFile(), "setup non-empty dir");
+        Entitlements blockedEnt = new Entitlements(blockedDir, pubDer);
+        boolean saveFailed = false;
+        try { blockedEnt.activate(goodTok); }
+        catch (Api.Failure f) { saveFailed = f.status == 500; }
+        check(saveFailed && !blockedEnt.isPro(), "failed license save returns 500 and keeps Free in memory");
+
+        File licFile = new File(dir, "license.token");
+        Entitlements ent = new Entitlements(licFile, pubDer);
+        Fake freeTv = new Fake();
+        ent.setOnChange(() -> freeTv.events.add("license.changed", ent.status()));
+        freeTv.settings.setEntitlements(ent);
+        freeTv.chips.setEntitlements(ent);
+        freeTv.api = new Api(freeTv, freeTv.auth, freeTv.events, freeTv.settings, (r, p) -> {},
+                "box-free", "Fixture", "0.7.0", freeTv.cards, freeTv.chips, freeTv.images, freeTv.requestIds, ent);
+
+        Map<String, Object> st0 = ok(freeTv.route("GET", "status", Json.fields()));
+        eq(false, st0.get("pro"), "unlicensed TV reports pro=false");
+        eq("free", st0.get("pro_source"), "unlicensed TV reports free source");
+
+        // Free features work: glass/viewport cards, neutral style resets, 3 quick controls, copying all 0.6.3 presets.
+        eq(200, freeTv.route("POST", "cards", Json.fields("title", "Doorbell", "look", "viewport")).code, "free viewport card");
+        eq(200, freeTv.route("POST", "cards",
+                Json.fields("title", "Flat", "style", Json.fields("surface", "flat", "blur", "none", "frame_accent", "none", "edge_glow", "none"))).code, "neutral style defaults stay Free");
+        for (String preset : new String[]{"classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air", "viewport"}) {
+            String copyId = "copy_" + preset.replace('-', '_');
+            Map<String, Object> copied = freeTv.settings.copyBuiltinLook(copyId, "Copy " + preset, preset);
+            eq(copyId, copied.get("id"), "Free copy succeeds for " + preset);
+        }
+        failure(() -> freeTv.settings.copyBuiltinLook("copy_ember", "Copy Ember", "ember"),
+                402, "Herald Pro required for the ember look (https://herald.tbrkr.co)");
+
+        for (int i = 0; i < 3; i++) {
+            eq(200, freeTv.route("PUT", "chips/qc_l" + i,
+                    Json.fields("text", "Light " + i, "kind", "control", "variant", "square")).code, "free qc " + i);
+        }
+        // Pro features return 402 across HTTP /v1/cards, /v1/announce, /v1/monitors, and MQTT.
+        eq(402, freeTv.route("PUT", "chips/qc_l3",
+                Json.fields("text", "Light 3", "kind", "control", "variant", "square")).code, "4th quick control requires Pro");
+        eq(402, freeTv.route("PUT", "chips/qc_l0",
+                Json.fields("text", "Light 0", "kind", "control", "variant", "quick_control")).code, "quick_control variant requires Pro");
+        eq(402, freeTv.route("PUT", "chips/qc_l0",
+                Json.fields("text", "Light 0", "kind", "control", "button", Json.fields("id", "toggle", "label", "Dim", "keep", true, "step", true))).code, "step requires Pro");
+        eq(402, freeTv.route("POST", "cards",
+                Json.fields("title", "Metrics", "metrics", List.of(Json.fields("label", "CPU", "progress", 40)))).code, "metrics card requires Pro");
+        eq(402, freeTv.route("POST", "cards",
+                Json.fields("title", "Web", "web", Json.fields("url", "https://example.com"))).code, "web card requires Pro");
+        eq(402, freeTv.route("POST", "cards",
+                Json.fields("title", "Ember", "look", "ember")).code, "pro look requires Pro");
+        eq(402, freeTv.route("POST", "cards",
+                Json.fields("title", "Blur", "style", Json.fields("blur", "soft"))).code, "v3 style override requires Pro");
+        eq(402, freeTv.route("POST", "announce", Json.fields(
+                "text", "Hello", "card", Json.fields("title", "Pro nested", "look", "ember"))).code, "announce nested Pro look blocked");
+        eq(402, freeTv.route("POST", "announce", Json.fields(
+                "text", "Hello", "card", Json.fields("title", "Pro nested style", "style", Json.fields("blur", "soft")))).code, "announce nested Pro style blocked");
+        eq(200, freeTv.route("POST", "monitors", Json.fields(
+                "streams", List.of("rtsp://cam.local/live"))).code, "free camera monitor allowed");
+        eq(402, freeTv.route("POST", "monitors", Json.fields(
+                "streams", List.of("rtsp://cam.local/live"), "look", "ember")).code, "monitor with Pro look blocked");
+        eq(402, freeTv.route("POST", "monitors", Json.fields(
+                "streams", List.of("rtsp://cam.local/live"), "style", Json.fields("blur", "soft"))).code, "monitor with Pro style blocked");
+        failure(() -> MqttTopics.run("card",
+                Json.stringify(Json.fields("title", "MQTT Pro", "look", "ember")).getBytes(StandardCharsets.UTF_8),
+                freeTv, freeTv.settings, freeTv.cards, freeTv.chips, freeTv.requestIds),
+                402, "Herald Pro required for the ember look (https://herald.tbrkr.co)");
+        failure(() -> MqttTopics.run("announce",
+                Json.stringify(Json.fields("text", "Hi", "card", Json.fields("title", "MQTT nested", "style", Json.fields("surface", "gradient")))).getBytes(StandardCharsets.UTF_8),
+                freeTv, freeTv.settings, freeTv.cards, freeTv.chips, freeTv.requestIds),
+                402, "Herald Pro required for advanced visual effects (https://herald.tbrkr.co)");
+        eq(402, freeTv.route("PUT", "settings",
+                Json.fields("display", Json.fields("chip_layouts", Json.fields("bottom_left", "grid")))).code, "grid layout requires Pro");
+        eq(402, freeTv.route("PUT", "settings",
+                Json.fields("display", Json.fields("chip_docks", Json.fields("bottom_left", "panel")))).code, "panel dock requires Pro");
+        // Clearing settings on Free never fails.
+        eq(200, freeTv.route("PUT", "settings",
+                Json.fields("display", Json.fields("chip_layouts", Json.fields("bottom_left", null), "hud_idle_timeout", 0))).code, "clear allowed on Free");
+
+        // Invalid license returns 400; valid license unlocks immediately, persists to disk, and exports only on /export.
+        eq(400, freeTv.route("POST", "license", Json.fields("token", "invalid")).code, "invalid license rejected");
+        Map<String, Object> licRes = ok(freeTv.route("POST", "license", Json.fields("token", goodTok)));
+        eq(true, licRes.get("pro"), "POST /v1/license unlocks Pro");
+        eq(false, licRes.containsKey("token"), "POST /v1/license never echoes raw token");
+        eq(goodTok, ok(freeTv.route("GET", "license/export", Json.fields())).get("token"), "export returns raw token to paired client");
+        eq(200, freeTv.route("PUT", "chips/qc_l3",
+                Json.fields("text", "Light 3", "kind", "control", "variant", "quick_control")).code, "4th quick_control unlocked");
+        eq(200, freeTv.route("POST", "cards",
+                Json.fields("title", "Metrics", "metrics", List.of(Json.fields("label", "CPU", "progress", 40)))).code, "metrics unlocked");
+        eq(200, freeTv.route("PUT", "settings",
+                Json.fields("display", Json.fields("chip_layouts", Json.fields("bottom_left", "grid"), "hud_idle_timeout", 30))).code, "grid+idle unlocked");
+
+        // Pro -> Free downgrade preserves unrelated reminder updates, allows reducing an over-limit board,
+        // blocks runtime stepping on stored step chips, and allows unrelated category/settings edits.
+        eq(200, freeTv.route("PUT", "chips/qc_step",
+                Json.fields("text", "AC", "kind", "control", "variant", "square",
+                        "button", Json.fields("id", "toggle", "label", "AC", "keep", true, "step", true))).code, "step chip created on Pro");
+        eq(200, freeTv.route("PUT", "categories/general", Json.fields("look", "ember")).code, "category set to ember on Pro");
+        ent.clearLicense();
+        eq(false, ent.isPro(), "downgraded back to Free");
+        // Stored stepping chip cannot step after downgrade to Free.
+        Map<String, Object> stepRow = freeTv.chips.rows().stream()
+                .filter(r -> "qc_step".equals(r.get("id"))).findFirst().orElseThrow();
+        ChipSpec capturedStep = freeTv.chips.capture(stepRow);
+        check(capturedStep != null, "step chip captured");
+        eq(false, freeTv.chips.step(capturedStep, true, freeTv.events), "step blocked at runtime when downgraded to Free");
+        // Unrelated category edit (toggling announce) succeeds despite pre-existing Pro look, while changing to another Pro look fails.
+        eq(200, freeTv.route("PUT", "categories/general", Json.fields("announce", true)).code, "unrelated edit on downgraded category allowed");
+        eq(402, freeTv.route("PUT", "categories/general", Json.fields("look", "terminal")).code, "switching to new Pro look still blocked on Free");
+        eq(200, freeTv.route("PUT", "chips/rem_mail", Json.fields("text", "Check mail", "kind", "status")).code, "reminder chip works with >3 persisted controls");
+        eq(402, freeTv.route("PUT", "chips/qc_l4", Json.fields("text", "Light 4", "kind", "control", "variant", "square")).code, "adding 5th control blocked");
+        eq(200, freeTv.route("DELETE", "chips/qc_step", Json.fields()).code, "deleting step control allowed");
+        eq(200, freeTv.route("DELETE", "chips/qc_l3", Json.fields()).code, "deleting excess control allowed");
+
+        // PollResult preserves server-extended expires_in so slow checkouts don't trip local TV timeout.
+        ProClient.PollResult pendingExt = ProClient.parsePollResult(Json.fields("status", "pending", "expires_in", 890));
+        eq("pending", pendingExt.status, "poll pending");
+        eq(890, pendingExt.expiresIn, "poll expires_in parsed");
+
+        // TV UI helpers: every rail section resolves to a bundled MDI icon, and Pro upgrade headlines stay clean & URL-free.
+        for (String sec : SettingsModel.SECTIONS) {
+            check(Mdi.known(SettingsModel.sectionIcon(sec)), "section icon bundled: " + sec);
+        }
+        eq("Terminal is a Herald Pro Look",
+                SettingsModel.proFeatureHeadline("Herald Pro required for the terminal look (https://herald.tbrkr.co)"),
+                "friendly look headline");
+        eq("Hi-Fi VFD is a Herald Pro Look",
+                SettingsModel.proFeatureHeadline("Herald Pro required for the vfd look (https://herald.tbrkr.co)"),
+                "vfd maps to Hi-Fi VFD");
+        eq("Quick Controls is a Herald Pro Look",
+                SettingsModel.proFeatureHeadline("Herald Pro required for the quick-controls look (https://herald.tbrkr.co)"),
+                "quick-controls maps to Quick Controls");
+        eq("Visual effects require Herald Pro",
+                SettingsModel.proFeatureHeadline("Herald Pro required for advanced visual effects (https://herald.tbrkr.co)"),
+                "visual effects headline");
+        eq(true, SettingsModel.isProStyleField("blur"), "blur is Pro style field");
+        eq(false, SettingsModel.isProStyleField("opacity"), "opacity is free");
+
+        // Persisted license reloads offline across restart.
+        ent.activate(goodTok);
+        Entitlements reloaded = new Entitlements(licFile, pubDer);
+        eq(true, reloaded.isPro(), "persisted license reloads offline");
+        pass("pro entitlements: QrCode, ECDSA P-256 verification, unified admission, Free Look copy, downgrade safety, and offline unlock");
     }
 
     private static void pairingLayout(int sw, int sh, int[] body, int y, int w, int h, int[] xs) {
@@ -1000,41 +1326,69 @@ public final class PureTest {
                         "shadow", "soft", "glow", "none", "accent_style", "bar",
                         "background", "#000000", "opacity", 90, "title_color", "#FFFFFF",
                         "text_color", "#FFFFFF", "title_weight", "bold", "label", "none"),
-                Json.fields("layout", "card", "corner", "large", "border", "thin", "border_color", "#5A6272",
+                Json.fields("layout", "card", "corner", "large", "border", "thin", "border_color", "#646E80",
                         "shadow", "soft", "glow", "none", "accent_style", "badge",
-                        "background", "#1C202A", "opacity", 60, "title_color", "#FFFFFF",
+                        "background", "#1B202A", "opacity", 75, "title_color", "#FFFFFF",
                         "text_color", "#FFFFFF", "title_weight", "bold", "label", "none"),
                 Json.fields("layout", "text", "corner", "none", "border", "none", "border_color", "#FFFFFF",
                         "shadow", "none", "glow", "none", "accent_style", "dot",
                         "background", "#000000", "opacity", 0, "title_color", "#FFFFFF",
                         "text_color", "#FFFFFF", "title_weight", "bold", "label", "none"),
-                Json.fields("layout", "strip", "placement", "top", "size", "full", "corner", "none",
+                Json.fields("layout", "strip", "placement", "top", "size", "full", "edge_margin", 0, "corner", "none",
                         "border", "none", "border_color", "#FFFFFF", "shadow", "soft",
-                        "glow", "none", "accent_style", "underline", "background", "#0C1018",
-                        "opacity", 80, "title_color", "#FFFFFF", "text_color", "#FFFFFF",
+                        "glow", "none", "accent_style", "underline", "background", "#0F131B",
+                        "opacity", 90, "title_color", "#FFFFFF", "text_color", "#FFFFFF",
                         "title_weight", "bold", "label", "none"),
                 Json.fields("layout", "card", "placement", "center", "size", "large", "text_size", "large",
-                        "corner", "medium", "border", "thick", "border_color", "#FF6B6B",
+                        "corner", "medium", "border", "thick", "border_color", "#FF5C5C",
                         "shadow", "strong", "glow", "border", "accent_style", "badge",
-                        "background", "#781218", "opacity", 85, "title_color", "#FFFFFF",
-                        "text_color", "#FFE3E3", "title_weight", "bold", "label", "category"),
+                        "background", "#6E1117", "opacity", 95, "title_color", "#FFFFFF",
+                        "text_color", "#FFE8E8", "title_weight", "bold", "label", "category"),
                 Json.fields("layout", "pill", "placement", "top", "size", "medium", "corner", "pill",
-                        "border", "thin", "border_color", "#3A404C", "shadow", "soft",
-                        "glow", "none", "accent_style", "badge", "background", "#181C24",
-                        "opacity", 80, "title_color", "#FFFFFF", "text_color", "#FFFFFF",
+                        "border", "thin", "border_color", "#3C4352", "shadow", "soft",
+                        "glow", "none", "accent_style", "badge", "background", "#171A21",
+                        "opacity", 85, "title_color", "#FFFFFF", "text_color", "#FFFFFF",
                         "title_weight", "bold", "label", "none"));
+        expected.get(1).putAll(Json.fields("blur", "soft", "surface", "gradient",
+                "button_background", "#2B3342", "button_text_color", "#E3EAF4",
+                "button_focus_background", "#EEF4FF", "button_focus_text_color", "#141923",
+                "chip_focus_background", "#2B384B", "chip_focus_text_color", "#F2F7FF", "chip_focus_border_color", "#9EC7FF"));
         expected.get(2).putAll(Json.fields("transition_in", "fade", "transition_out", "fade"));
-        expected.get(3).putAll(Json.fields("transition_in", "slide_top", "transition_out", "slide_top"));
-        String[] ids = "classic glass minimal banner alert pill paper-note night-shift on-air".split(" ");
+        expected.get(3).putAll(Json.fields("transition_in", "slide_top", "transition_out", "slide_top",
+                "chip_shape", "rectangle", "chip_padding", "compact"));
+        expected.get(4).putAll(Json.fields("surface", "radial", "backdrop_color", "#1A0406", "backdrop_opacity", 15,
+                "edge_glow", "frame",
+                "button_style", "solid", "button_shape", "pill",
+                "button_background", "#470B10", "button_text_color", "#FFDCDC",
+                "button_focus_background", "#FFF6F6", "button_focus_text_color", "#5C0A11",
+                "chip_focus_background", "#FFF2F2", "chip_focus_text_color", "#5C0A11", "chip_focus_border_color", "#FF8080",
+                "chip_tooltip_background", "#3D0A0E", "chip_tooltip_text_color", "#FFE8E8"));
+        expected.get(5).putAll(Json.fields("surface", "tinted",
+                "chip_shape", "pill", "chip_padding", "compact",
+                "button_shape", "pill", "button_background", "#282D38", "button_text_color", "#E4E8F0",
+                "button_focus_background", "#FFFFFF", "button_focus_text_color", "#14171E",
+                "chip_focus_background", "#FFFFFF", "chip_focus_text_color", "#14171E", "chip_focus_border_color", "#FFFFFF"));
+        String[] ids = "classic glass minimal banner alert pill paper-note night-shift on-air viewport terminal daylight spotlight turntable ember editorial chyron ambient-glow blueprint swiss terracotta subtitle vfd quick-controls".split(" ");
         List<?> rows = (List<?>) ok(f.route("GET", "looks", Json.fields())).get("looks");
-        eq(ids.length, rows.size(), "nine looks");
+        eq(ids.length, rows.size(), "twenty-four looks");
         for (int i = 0; i < ids.length; i++) {
             Map<String, Object> row = Settings.object(rows.get(i), "look");
             eq(ids[i], row.get("id"), "built-in order");
             eq(true, row.get("builtin"), "read-only");
             Map<String,Object> overrides = Settings.object(row.get("style"), "style");
             if (i < expected.size()) eq(Json.parse(Json.stringify(expected.get(i))), overrides, "exact original override map");
-            else eq(List.of("outline", "raised", "underline").get(i - expected.size()), overrides.get("button_style"), "new Look finish");
+            else if (ids[i].equals("ambient-glow")) {
+                eq("edge_glow", overrides.get("layout"), "ambient-glow layout");
+                eq("frame", overrides.get("edge_glow"), "ambient-glow edge_glow");
+            } else {
+                List<String> nonAmbient = new ArrayList<>();
+                for (int j = expected.size(); j < ids.length; j++) if (!ids[j].equals("ambient-glow")) nonAmbient.add(ids[j]);
+                int pos = nonAmbient.indexOf(ids[i]);
+                eq(List.of("outline", "raised", "underline",
+                        "solid", "outline", "solid", "solid", "solid", "outline", "underline", "solid",
+                        "outline", "solid", "solid", "outline", "outline", "solid").get(pos),
+                        overrides.get("button_style"), "new Look finish for " + ids[i]);
+            }
             Map<String, Object> fields = Json.parse(Json.stringify(f.settings.resolve("general", ids[i], null).fields));
             overrides.forEach((key, value) -> eq(value, fields.get(key), key));
         }
@@ -1157,11 +1511,13 @@ public final class PureTest {
         eq(before, failing.document(), "failed saves preserve full document");
     }
 
-    static void visualFields() {
+    static void visualFields() throws IOException {
         Settings s = new Fake().settings;
-        String[][] values = {{"layout","card text strip pill"}, {"corner","none small medium large pill"},
+        String[][] values = {{"layout","card text strip pill edge_glow"}, {"corner","none small medium large pill"},
                 {"border","none thin medium thick"}, {"border_color","#aBcDeF"}, {"shadow","none soft strong"},
                 {"glow","none accent border"}, {"accent_style","bar badge dot underline none"},
+                {"blur","none soft strong"}, {"surface","flat tinted gradient"},
+                {"frame_accent","none brackets"}, {"edge_glow","none top edges frame"},
                 {"title_color","#123456"}, {"text_color","#0123AB"}, {"title_weight","bold normal"},
                 {"button_style","solid outline underline raised"}, {"button_shape","square rounded pill"}, {"button_spacing","compact normal roomy"},
                 {"button_background","#654321"}, {"button_text_color","#13579A"},
@@ -1210,6 +1566,340 @@ public final class PureTest {
         eq("top", fromCat.get("wall_labels"), "look propagates wall_labels to card");
         eq("crop", fromCat.get("media_fit"), "look propagates media_fit to card");
         eq("left", fromCat.get("image_position"), "look propagates image_position to card");
+        // Phase 1B: visual primitives pure surface math & edge-glow resolution.
+        eq(0x1C202A, SurfaceStyle.rgb("#1C202A"), "rgb parse");
+        check(SurfaceStyle.isLight(0xF4F7FB), "daylight is light");
+        check(!SurfaceStyle.isLight(0x1C202A), "glass is dark");
+        eq(60, SurfaceStyle.effectiveOpacity(60, "none", false), "flat opacity unchanged");
+        eq(65, SurfaceStyle.effectiveOpacity(60, "soft", false), "soft blur nudges fallback opacity");
+        eq(68, SurfaceStyle.effectiveOpacity(60, "strong", false), "strong blur nudges fallback opacity");
+        eq(60, SurfaceStyle.effectiveOpacity(60, "strong", true), "cross-window blur keeps base opacity");
+        eq(0, SurfaceStyle.effectiveOpacity(0, "strong", false), "transparent card stays transparent");
+        eq(1, SurfaceStyle.fillColors(0x1C202A, 60, 0x4FC3F7, "flat", "none", false).length, "flat fill 1 stop");
+        eq(1, SurfaceStyle.fillColors(0x1C202A, 60, 0x4FC3F7, "tinted", "none", false).length, "tinted fill 1 stop");
+        eq(3, SurfaceStyle.fillColors(0x1C202A, 60, 0x4FC3F7, "gradient", "soft", false).length, "gradient fill 3 stops");
+        eq(3, SurfaceStyle.fillColors(0x201E33, 95, 0x4FC3F7, "sweep", "none", false).length, "sweep fill 3 stops");
+        eq(3, SurfaceStyle.fillColors(0x2B1B17, 95, 0x4FC3F7, "radial", "none", false).length, "radial fill 3 stops");
+        eq("solid", SurfaceStyle.fillKind("flat"), "flat fillKind");
+        eq("top_bottom", SurfaceStyle.fillKind("gradient"), "gradient fillKind");
+        eq("left_right", SurfaceStyle.fillKind("sweep"), "sweep fillKind");
+        eq("radial", SurfaceStyle.fillKind("radial"), "radial fillKind");
+        check(SurfaceStyle.frostSheen(0x1C202A, 60, "none") == null, "no frost sheen when blur=none");
+        eq(2, SurfaceStyle.frostSheen(0x1C202A, 60, "soft").length, "frost sheen stops");
+        check(SurfaceStyle.frostRim(0xF4F7FB, 90, "soft") != 0, "light frost rim");
+        eq("frame", SurfaceStyle.edgeGlowMode("edge_glow", "none"), "edge_glow layout defaults to frame");
+        eq("top", SurfaceStyle.edgeGlowMode("edge_glow", "top"), "edge_glow layout honors explicit edge");
+        eq("edges", SurfaceStyle.edgeGlowMode("card", "edges"), "regular card can add edge_glow");
+        eq("none", SurfaceStyle.edgeGlowMode("card", "none"), "regular card defaults to no edge_glow");
+        check(SurfaceStyle.backdropBlurRadius("soft", 1080) >= 12, "soft backdrop blur radius");
+        check(SurfaceStyle.backdropBlurRadius("strong", 1080) > SurfaceStyle.backdropBlurRadius("soft", 1080), "strong > soft blur");
+        Map<String, Object> glowCard = new CardSpec(Json.fields("title", "Washer done", "look", "ambient-glow"), f.settings).style.fields;
+        eq("edge_glow", glowCard.get("layout"), "ambient-glow card layout");
+        eq("frame", glowCard.get("edge_glow"), "ambient-glow card edge_glow");
+        // Phase 2: timer countdown chips formatting, persistence, and validation.
+        eq("14:32", ChipSpec.formatCountdown(872, "auto"), "auto m:ss");
+        eq("1:05:09", ChipSpec.formatCountdown(3909, "auto"), "auto h:mm:ss");
+        eq("2d 1h", ChipSpec.formatCountdown(49 * 3600, "auto"), "auto days");
+        eq("14m", ChipSpec.formatCountdown(872, "short"), "short minutes");
+        eq("1h 5m", ChipSpec.formatCountdown(3909, "short"), "short hours+min");
+        eq("45s", ChipSpec.formatCountdown(45, "short"), "short seconds");
+        eq("0:00", ChipSpec.formatCountdown(-10, "auto"), "clamped zero");
+        eq("Oven · 14:32", ChipSpec.displayText("Oven", 2000L, "auto", 1128L), "default countdown separator");
+        eq("14:32 left", ChipSpec.displayText("{remaining} left", 2000L, "auto", 1128L), "template placeholder");
+        eq("14:32", ChipSpec.displayText("", 2000L, "auto", 1128L), "countdown-only chip text");
+        ok(f.route("PUT", "chips/oven", Json.fields("text", "Oven", "icon", "timer",
+                "countdown_until", 2000L, "countdown_format", "short")));
+        error(f.route("PUT", "chips/bad_cd", Json.fields("text", "Bad", "countdown_format", "short")), 400, "bad chip");
+        f.restart();
+        List<?> chipList = (List<?>) ok(f.route("GET", "chips", Json.fields())).get("chips");
+        Map<String, Object> ovenChip = Settings.object(chipList.get(0), "chip");
+        eq(2000.0, ovenChip.get("countdown_until"), "countdown_until persists");
+        eq("short", ovenChip.get("countdown_format"), "countdown_format persists");
+        // Phase 3: DND suppresses non-urgent cards and routine chips while letting urgent cards and HUD through.
+        f.settings.put(at("display.dnd", true));
+        Map<String, Object> skipped = f.cards.post(new CardSpec(Json.fields("title", "Routine"), f.settings));
+        eq("skipped", skipped.get("state"), "dnd skips routine card");
+        eq("dnd", skipped.get("reason"), "dnd skip reason");
+        Map<String, Object> urgentRes = f.cards.post(new CardSpec(Json.fields("title", "Fire!", "priority", "critical"), f.settings));
+        eq("showing", urgentRes.get("state"), "dnd allows urgent card");
+        eq(0, f.cards.visibleChips(List.of(Json.fields("id", "c1", "text", "Low", "priority", "normal")), "always", false).size(),
+                "dnd hides routine chips");
+        eq(1, f.cards.visibleChips(List.of(Json.fields("id", "c2", "text", "High", "priority", "high")), "always", false).size(),
+                "dnd keeps high-priority chips");
+        f.settings.put(at("display.dnd", false));
+        // Phase 4: audio_focus (none / duck / pause) + legacy duck compatibility.
+        AnnounceSpec legacyDuck = new AnnounceSpec(Json.fields("text", "Hi", "duck", true), f.settings);
+        eq("duck", legacyDuck.audioFocus, "legacy duck -> duck");
+        eq("duck", legacyDuck.focus(m -> m), "focus callback receives duck");
+        AnnounceSpec pauseSpec = new AnnounceSpec(Json.fields("text", "Hi", "audio_focus", "pause"), f.settings);
+        eq("pause", pauseSpec.audioFocus, "explicit pause");
+        eq("pause", pauseSpec.focus(m -> m), "focus callback receives pause");
+        eq("pause", AnnounceSpec.cardSound("chime", 60, "pause").audioFocus, "card sound pause focus");
+        CardSpec spokenPause = new CardSpec(Json.fields("title", "Doorbell", "style", Json.fields("audio_focus", "pause")), f.settings);
+        eq("pause", AnnounceSpec.forCard(Json.fields(), f.settings, spokenPause).audioFocus, "spoken card inherits card audio_focus");
+        eq("none", AnnounceSpec.forCard(Json.fields("duck", false), f.settings, spokenPause).audioFocus, "explicit duck:false overrides category audio_focus");
+        // RC review regressions: colliding custom look IDs migrate cleanly on restore without crashing boot.
+        Map<String, Object> legacyDoc = new LinkedHashMap<>(f.settings.document());
+        legacyDoc.put("looks", List.of(
+                Json.fields("id", "spotlight", "name", "Spotlight", "style", Json.fields("corner", "large")),
+                Json.fields("id", "blueprint", "name", "Blueprint", "style", Json.fields("border", "thin")),
+                Json.fields("id", "blueprint_custom", "name", "Existing Custom", "style", Json.fields())));
+        legacyDoc.put("categories", List.of(
+                Json.fields("id", "general", "name", "General", "look", "spotlight", "announce", false, "style", Json.fields())));
+        Map<String, Object> legacyDisplay = new LinkedHashMap<>(Settings.object(legacyDoc.get("display"), "display"));
+        legacyDisplay.put("chip_look", "spotlight");
+        legacyDoc.put("display", legacyDisplay);
+        Map<String, Object> legacyNtfy = new LinkedHashMap<>(Settings.object(legacyDoc.get("ntfy"), "ntfy"));
+        legacyNtfy.remove("token_set");
+        legacyNtfy.put("token", "");
+        legacyNtfy.put("token_server", "");
+        legacyNtfy.put("topics", List.of(Json.fields("topic", "alerts", "label", "Alerts", "category", "general", "look", "blueprint", "speak", false)));
+        legacyDoc.put("ntfy", legacyNtfy);
+        Map<String, Object> legacyMqtt = new LinkedHashMap<>(Settings.object(legacyDoc.get("mqtt"), "mqtt"));
+        legacyMqtt.remove("password_set");
+        legacyMqtt.put("password", "");
+        legacyDoc.put("mqtt", legacyMqtt);
+        Settings migrated = new Settings("TV", Json.stringify(legacyDoc), json -> {}, new EventLog(() -> 1000L, new java.security.SecureRandom()));
+        eq("spotlight_custom", migrated.migratedLook("spotlight"), "colliding spotlight migrates to spotlight_custom");
+        eq("blueprint_custom_2", migrated.migratedLook("blueprint"), "colliding blueprint avoids existing blueprint_custom");
+        check(migrated.hasLook("spotlight_custom") && migrated.hasLook("blueprint_custom_2"), "migrated custom looks exist");
+        eq("spotlight_custom", migrated.display().get("chip_look"), "display.chip_look repointed");
+        eq("spotlight_custom", migrated.categories().stream().filter(c -> "general".equals(c.get("id"))).findFirst().orElseThrow().get("look"), "category look repointed");
+        eq("blueprint_custom_2", Settings.topics(migrated.ntfyPrivate()).get(0).get("look"), "ntfy topic look repointed");
+        // Stored chips referencing a migrated custom look must be persisted to chips.json so a second restart keeps them.
+        File migDir = Files.createTempDirectory("herald-mig-chip").toFile();
+        try {
+            File chipFile = new File(migDir, "chips.json");
+            Files.write(chipFile.toPath(), Json.stringify(Json.fields("chips", List.of(
+                    Json.fields("id", "c1", "text", "Note", "icon", "none", "color", "#FFFFFF",
+                            "priority", "normal", "look", "spotlight", "position", null, "expires_at", null)
+            ))).getBytes(StandardCharsets.UTF_8));
+            ChipBoard firstBoot = new ChipBoard(chipFile, () -> 1000L, migrated::hasLook, migrated::migratedLook);
+            eq("spotlight_custom", firstBoot.rows().get(0).get("look"), "chip look remapped on first boot");
+            ChipBoard secondBoot = new ChipBoard(chipFile, () -> 1000L, migrated::hasLook);
+            eq("spotlight_custom", secondBoot.rows().get(0).get("look"), "remapped chip look persisted across second boot");
+            // Stored pre-rename quickbar variant & quickbars look migrate cleanly; corrupt rows are skipped rather than crash-looping startup.
+            Files.write(chipFile.toPath(), Json.stringify(Json.fields("chips", List.of(
+                    Json.fields("id", "qc_1", "text", "Lamp", "icon", "home", "color", "#FFFFFF",
+                            "priority", "normal", "kind", "control", "variant", "quickbar", "look", "quickbars",
+                            "position", "bottom_left", "expires_at", null),
+                    Json.fields("id", "bad_row", "text", "Broken", "icon", "home", "color", "#FFFFFF",
+                            "priority", "normal", "variant", "nonexistent_variant", "position", "bottom_left", "expires_at", null)
+            ))).getBytes(StandardCharsets.UTF_8));
+            ChipBoard legacyBoot = new ChipBoard(chipFile, () -> 1000L, migrated::hasLook, migrated::migratedLook);
+            check(legacyBoot.discardedStored(), "invalid stored chip row flagged as discarded");
+            eq(1, legacyBoot.rows().size(), "valid legacy chip survives corrupt sibling row");
+            eq("quick_control", legacyBoot.rows().get(0).get("variant"), "stored quickbar variant migrated to quick_control");
+            eq("quick-controls", legacyBoot.rows().get(0).get("look"), "stored quickbars look migrated to quick-controls");
+            ChipBoard legacySecondBoot = new ChipBoard(chipFile, () -> 1000L, migrated::hasLook);
+            check(!legacySecondBoot.discardedStored(), "cleaned chips.json reloads cleanly on second boot");
+            eq("quick_control", legacySecondBoot.rows().get(0).get("variant"), "migrated variant persisted");
+            // Live PUT still rejects legacy quickbar variant.
+            try {
+                legacySecondBoot.put("qc_2", Json.fields("text", "Lamp 2", "variant", "quickbar"));
+                throw new AssertionError("live PUT accepted legacy quickbar variant");
+            } catch (Api.Failure expected) {
+                eq(400, expected.status, "live PUT rejects legacy quickbar variant");
+            }
+            // Migration write failure (e.g. read-only directory) keeps valid migrated chips in memory and preserves original file on disk,
+            // AND durable look_aliases in persisted Settings still heal chips.json on a subsequent reboot!
+            File roDir = Files.createTempDirectory("herald-ro-chip").toFile();
+            try {
+                File roChipFile = new File(roDir, "chips.json");
+                String originalJson = Json.stringify(Json.fields("chips", List.of(
+                        Json.fields("id", "qc_ro", "text", "Lamp", "icon", "home", "color", "#FFFFFF",
+                                "priority", "normal", "kind", "control", "variant", "quickbar", "look", "spotlight",
+                                "position", "bottom_left", "expires_at", null)
+                )));
+                Files.write(roChipFile.toPath(), originalJson.getBytes(StandardCharsets.UTF_8));
+                String[] persistedSettings = new String[1];
+                Settings migPersisted = new Settings("TV", Json.stringify(legacyDoc), json -> persistedSettings[0] = json,
+                        new EventLog(() -> 1000L, new java.security.SecureRandom()));
+                if (roDir.setWritable(false)) {
+                    try {
+                        ChipBoard roBoot = new ChipBoard(roChipFile, () -> 1000L, migPersisted::hasLook, migPersisted::migratedLook, migPersisted::resolveExternalLookId);
+                        eq(1, roBoot.rows().size(), "valid migrated chip kept in memory on save failure");
+                        eq("quick_control", roBoot.rows().get(0).get("variant"), "variant migrated in memory");
+                        eq("spotlight_custom", roBoot.rows().get(0).get("look"), "look migrated in memory");
+                        check(!roBoot.discardedStored(), "save failure not misclassified as corruption");
+                        eq(originalJson, new String(Files.readAllBytes(roChipFile.toPath()), StandardCharsets.UTF_8),
+                                "original chips.json preserved intact on disk when migration save fails");
+                        migPersisted.persistMigration();
+                    } finally {
+                        roDir.setWritable(true);
+                    }
+                    // Boot #2 from persisted settings (now with writable chips.json): durable look_aliases still remaps spotlight!
+                    Settings rebootSettings = new Settings("TV", persistedSettings[0], json -> {},
+                            new EventLog(() -> 1000L, new java.security.SecureRandom()));
+                    rebootSettings.setEntitlements(Entitlements.memory(false));
+                    ChipBoard rebootChips = new ChipBoard(roChipFile, () -> 1000L, rebootSettings::hasLook,
+                            rebootSettings::migratedLook, rebootSettings::resolveExternalLookId);
+                    eq("spotlight_custom", rebootChips.rows().get(0).get("look"), "durable look_aliases heals chips.json on reboot #2");
+                    // External 0.6.3 automation sending look="spotlight" on a Free TV resolves to spotlight_custom (NO 402!)
+                    CardSpec extCard = new CardSpec(Json.fields("title", "Motion", "look", "spotlight"), rebootSettings);
+                    eq("spotlight_custom", extCard.requestedLook, "external collided look resolves to custom alias");
+                    rebootSettings.enforceCard(extCard);
+                    // S3: Bulk PUT chips, display.chip_look, and PUT category also honor look_aliases on Free TVs
+                    rebootChips.setEntitlements(Entitlements.memory(false));
+                    rebootChips.replace(Json.fields("chips", List.of(
+                            Json.fields("id", "bulk1", "text", "Temp", "look", "spotlight"))));
+                    eq("spotlight_custom", rebootChips.rows().get(0).get("look"), "bulk PUT /v1/chips honors look_aliases");
+                    rebootSettings.put(Json.fields("display", Json.fields("chip_look", "spotlight")));
+                    eq("spotlight_custom", rebootSettings.display().get("chip_look"), "PUT /v1/settings display.chip_look honors look_aliases");
+                    eq("spotlight_custom", rebootSettings.putCategory("general", Json.fields("look", "spotlight")).get("look"), "PUT /v1/categories honors look_aliases");
+                    // Deleting spotlight_custom prunes its alias so "spotlight" resolves to the Pro built-in again
+                    rebootSettings.put(Json.fields("display", Json.fields("chip_look", "classic")));
+                    rebootSettings.putCategory("general", Json.fields("look", "classic"));
+                    rebootSettings.deleteLook("spotlight_custom");
+                    CardSpec afterDelete = new CardSpec(Json.fields("title", "Motion", "look", "spotlight"), rebootSettings);
+                    eq("spotlight", afterDelete.requestedLook, "deleting custom alias restores built-in look id");
+                }
+            } finally {
+                deleteTree(roDir);
+            }
+            // Legacy 0.6.3 HA snapshot restore (PUT settings with colliding custom look and WITHOUT replace:true) succeeds!
+            Settings snapTarget = new Settings("TV", null, json -> {}, new EventLog(() -> 1000L, new java.security.SecureRandom()));
+            snapTarget.setEntitlements(Entitlements.memory(false));
+            Map<String, Object> oldHaSnap = new LinkedHashMap<>(legacyDoc);
+            oldHaSnap.remove("schema");
+            oldHaSnap.remove("revision");
+            Map<String, Object> oldHaNtfy = new LinkedHashMap<>(Settings.object(oldHaSnap.get("ntfy"), "ntfy"));
+            oldHaNtfy.remove("token_server");
+            oldHaSnap.put("ntfy", oldHaNtfy);
+            snapTarget.put(oldHaSnap);
+            check(snapTarget.hasLook("spotlight_custom"), "legacy snapshot without replace:true migrates colliding custom look");
+            // Pro -> Free downgrade never silently drops an ntfy card saved with a Pro Look
+            Entitlements ntfyEnt = Entitlements.memory(true);
+            Settings ntfySettings = new Settings("TV", null, json -> {}, new EventLog(() -> 1000L, new java.security.SecureRandom()));
+            ntfySettings.setEntitlements(ntfyEnt);
+            Map<String, Object> ntfyProDoc = Json.fields("id", "nt_1", "category", "general", "title", "Alert", "message", "Hi", "look", "ember");
+            CardSpec proNtfy = Ntfy.prepareCard(ntfyProDoc, ntfySettings);
+            check(proNtfy != null && "ember".equals(proNtfy.requestedLook), "ntfy uses saved Pro look while Pro");
+            ntfyEnt.setPlayPro(false);
+            CardSpec freeNtfy = Ntfy.prepareCard(ntfyProDoc, ntfySettings);
+            check(freeNtfy != null && freeNtfy.requestedLook == null, "ntfy falls back to Free look instead of dropping on downgrade");
+            ntfyEnt.setPlayPro(true);
+            CardSpec reProNtfy = Ntfy.prepareCard(ntfyProDoc, ntfySettings);
+            check(reProNtfy != null && "ember".equals(reProNtfy.requestedLook), "ntfy restores saved Pro look after reactivation");
+            // Corrupt stored settings JSON and unknown schema-2 stored field recover cleanly without crashing startup
+            Settings badJsonSettings = new Settings("TV", "{not json", json -> {}, new EventLog(() -> 1000L, new java.security.SecureRandom()));
+            check(badJsonSettings.discardedStored(), "corrupt stored settings JSON recovers cleanly");
+            Map<String, Object> futureDoc = new LinkedHashMap<>(badJsonSettings.document());
+            futureDoc.put("future_root_field", 123);
+            Map<String, Object> futureDisp = new LinkedHashMap<>(Settings.object(futureDoc.get("display"), "display"));
+            futureDisp.put("future_display_field", "x");
+            futureDoc.put("display", futureDisp);
+            Map<String, Object> futureNtfy = new LinkedHashMap<>(Settings.object(futureDoc.get("ntfy"), "ntfy"));
+            futureNtfy.remove("token_set"); futureNtfy.put("token", ""); futureNtfy.put("token_server", "");
+            futureDoc.put("ntfy", futureNtfy);
+            Map<String, Object> futureMqtt = new LinkedHashMap<>(Settings.object(futureDoc.get("mqtt"), "mqtt"));
+            futureMqtt.remove("password_set"); futureMqtt.put("password", "");
+            futureDoc.put("mqtt", futureMqtt);
+            Settings futureRecovered = new Settings("TV", Json.stringify(futureDoc), json -> {}, new EventLog(() -> 1000L, new java.security.SecureRandom()));
+            check(!futureRecovered.discardedStored(), "unknown schema-2 stored fields preserved without crashing startup");
+            // Explicit local deactivation persists across Entitlements reloads until reactivated
+            File deactDir = Files.createTempDirectory("herald-deact").toFile();
+            try {
+                File tokFile = new File(deactDir, "license.token");
+                Entitlements e1 = new Entitlements(tokFile);
+                check(!e1.isDeactivated(), "fresh install not marked deactivated");
+                e1.clearLicense();
+                check(e1.isDeactivated(), "clearLicense sets deactivated opt-out");
+                Entitlements e2 = new Entitlements(tokFile);
+                check(e2.isDeactivated(), "deactivated marker survives reload");
+            } finally {
+                deleteTree(deactDir);
+            }
+            // Corrupt chips.json heals to an empty board instead of crashing service startup.
+            Files.write(chipFile.toPath(), "{not valid json".getBytes(StandardCharsets.UTF_8));
+            ChipBoard corruptBoot = new ChipBoard(chipFile, () -> 1000L, migrated::hasLook);
+            check(corruptBoot.discardedStored(), "corrupt chips.json flagged as discarded");
+            eq(0, corruptBoot.rows().size(), "corrupt chips.json recovers to empty board");
+            // Stored settings with legacy quickbars chip_look migrate to quick-controls on restore.
+            Map<String, Object> qbSettingsDoc = new LinkedHashMap<>(new Settings("TV", null, json -> {}, new EventLog(() -> 1000L, new java.security.SecureRandom())).document());
+            Map<String, Object> qbDisplay = new LinkedHashMap<>(Settings.object(qbSettingsDoc.get("display"), "display"));
+            qbDisplay.put("chip_look", "quickbars");
+            qbSettingsDoc.put("display", qbDisplay);
+            Map<String, Object> qbNtfy = new LinkedHashMap<>(Settings.object(qbSettingsDoc.get("ntfy"), "ntfy"));
+            qbNtfy.remove("token_set"); qbNtfy.put("token", ""); qbNtfy.put("token_server", "");
+            qbSettingsDoc.put("ntfy", qbNtfy);
+            Map<String, Object> qbMqtt = new LinkedHashMap<>(Settings.object(qbSettingsDoc.get("mqtt"), "mqtt"));
+            qbMqtt.remove("password_set"); qbMqtt.put("password", "");
+            qbSettingsDoc.put("mqtt", qbMqtt);
+            Settings qbMigrated = new Settings("TV", Json.stringify(qbSettingsDoc), json -> {}, new EventLog(() -> 1000L, new java.security.SecureRandom()));
+            eq("quick-controls", qbMigrated.display().get("chip_look"), "stored quickbars chip_look migrated to quick-controls");
+        } finally {
+            deleteTree(migDir);
+        }
+        // Live PUT still rejects colliding built-in look IDs.
+        try {
+            migrated.put(Json.fields("looks", List.of(Json.fields("id", "spotlight", "name", "Nope", "style", Json.fields()))));
+            throw new AssertionError("live PUT accepted built-in look id");
+        } catch (Settings.Invalid expectedErr) {
+            eq("looks.0.id", expectedErr.field, "live PUT rejects colliding look id");
+        }
+        // DND exempts explicitly opened HUD monitor, and HUD pause/resume emit hud events.
+        Fake hudDnd = new Fake();
+        hudDnd.settings.put(at("display.dnd", true));
+        MonitorSpec dndMon = new MonitorSpec(Json.fields("id", "hud_dnd", "category", "camera", "visibility", "hud",
+                "streams", List.of("rtsp://fixture.invalid/a")), hudDnd.settings);
+        hudDnd.cards.postMonitor(dndMon);
+        long hudSeq = hudDnd.events.latest();
+        hudDnd.cards.setHud(true);
+        eq("visible", hudDnd.cards.hudStatus().get("monitor_state"), "open HUD monitor is visible even during DND");
+        CardSpec urgentDnd = new CardSpec(Json.fields("id", "urg", "title", "Urgent", "priority", "critical",
+                "buttons", List.of(Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), hudDnd.settings);
+        hudDnd.cards.post(urgentDnd);
+        eq(false, hudDnd.cards.hudStatus().get("open"), "pause mode pauses HUD during urgent card");
+        List<?> pauseEvents = hudDnd.since(hudSeq);
+        check(pauseEvents.stream().anyMatch(ev -> "hud".equals(((Map<?, ?>) ev).get("type")) && Boolean.FALSE.equals(((Map<?, ?>) ev).get("open"))),
+                "pauseHud emits hud open:false event");
+        long resumeSeq = hudDnd.events.latest();
+        hudDnd.cards.back(urgentDnd, 5000);
+        eq(true, hudDnd.cards.hudStatus().get("open"), "HUD resumes after urgent card clears");
+        List<?> resumeEvents = hudDnd.since(resumeSeq);
+        check(resumeEvents.stream().anyMatch(ev -> "hud".equals(((Map<?, ?>) ev).get("type")) && Boolean.TRUE.equals(((Map<?, ?>) ev).get("open"))),
+                "reconcileHud resume emits hud open:true event");
+        // Phase 5: stateful quick-control chip fields persist cleanly.
+        ok(f.route("PUT", "chips/qc_lamp", Json.fields("text", "Lamp", "icon", "mdi:lightbulb",
+                "color", "#FFB74D", "state", "on", "kind", "control",
+                "button", Json.fields("id", "toggle", "label", "Turn off Lamp", "keep", true))));
+        error(f.route("PUT", "chips/qc_bad", Json.fields("text", "Lamp", "state", "dim")), 400, "bad chip");
+        f.restart();
+        List<?> qcList = (List<?>) ok(f.route("GET", "chips", Json.fields())).get("chips");
+        Map<String, Object> lampRow = qcList.stream().map(x -> Settings.object(x, "chip"))
+                .filter(m -> "qc_lamp".equals(m.get("id"))).findFirst().orElseThrow();
+        eq("on", lampRow.get("state"), "chip state persists");
+        eq("control", lampRow.get("kind"), "chip kind persists");
+        // Phase 6: native structured metrics cards and sandboxed web/Lovelace cards.
+        CardSpec metricCard = new CardSpec(Json.fields("title", "House Status",
+                "metrics", List.of(
+                        Json.fields("label", "Washer", "value", "72%", "progress", 72, "color", "#4FC3F7"),
+                        Json.fields("label", "Living Room", "value", "71°F"))), f.settings);
+        eq(2, metricCard.metrics.size(), "two metric rows");
+        eq(72, metricCard.metrics.get(0).get("progress"), "metric progress");
+        failure(() -> new CardSpec(Json.fields("title", "Bad", "metrics", List.of(Json.fields("label", "X", "progress", 101))), f.settings), 400, "bad metrics");
+        CardSpec webCard = new CardSpec(Json.fields("title", "Weather",
+                "web", Json.fields("url", "http://192.0.2.10:8123/lovelace/weather?kiosk", "height", 360, "zoom", 90)), f.settings);
+        eq(360, webCard.web.get("height"), "web height");
+        eq(90, webCard.web.get("zoom"), "web zoom");
+        eq(false, webCard.web.get("interactive"), "web interactive default false");
+        CardSpec webAutoCard = new CardSpec(Json.fields("title", "Auto Weather",
+                "web", Json.fields("url", "https://example.invalid/widget")), f.settings);
+        eq(0, webAutoCard.web.get("height"), "web height defaults to 0 (auto-fit)");
+        failure(() -> new CardSpec(Json.fields("title", "Too Short",
+                "web", Json.fields("url", "https://example.invalid/", "height", 80)), f.settings), 400, "bad web");
+        // Light-surface chip readability math: dark text fallback on Daylight/Paper Note, preserved on dark chips.
+        eq(0x161618, SurfaceStyle.chipTextColor(0xF7F7F5, 100, 0xFFFFFF, 0x161618), "white text on light chip falls back to dark");
+        eq(0xFFFFFF, SurfaceStyle.chipTextColor(0x1B202A, 75, 0xFFFFFF, 0x161618), "white text preserved on dark chip");
+        eq(0x161618, SurfaceStyle.chipIconColor(0xF7F7F5, 100, 0xFFFFFF, 0x161618), "white icon on light chip falls back to dark");
+        check(SurfaceStyle.luminance(SurfaceStyle.chipIconColor(0xF7F7F5, 100, 0x4FC3F7, 0x161618)) < SurfaceStyle.luminance(0x4FC3F7),
+                "bright colored icon deepened on light chip");
+        failure(() -> new CardSpec(Json.fields("title", "Both",
+                "video", Json.fields("url", "rtsp://192.0.2.10/cam"),
+                "web", Json.fields("url", "https://example.invalid/")), f.settings), 400, "bad web");
+        failure(() -> new CardSpec(Json.fields("title", "Bad scheme",
+                "web", Json.fields("url", "file:///etc/passwd")), f.settings), 400, "bad web");
         eq(3, fromCat.get("max_lines"), "look propagates max_lines to card");
         eq("center", fromCat.get("text_align"), "look propagates text_align to card");
         eq("bottom", fromCat.get("progress_bar"), "look propagates progress_bar to card");
@@ -1236,6 +1926,43 @@ public final class PureTest {
         eq(true, f.settings.display().get("clock_seconds"), "display clock_seconds");
         eq(8, f.settings.display().get("chip_max_visible"), "display chip_max_visible");
         eq("column", f.settings.display().get("chip_layout"), "display chip_layout");
+        eq("column", f.settings.chipLayout("bottom_left"), "chipLayout inherits global");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_layout", "row",
+                "chip_layouts", Json.fields("bottom_left", "column")))));
+        eq("column", f.settings.chipLayout("bottom_left"), "chipLayout per-position override");
+        eq("row", f.settings.chipLayout("top_right"), "chipLayout unoverridden position falls back");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_layouts", Json.fields("bottom_left", null)))));
+        eq("row", f.settings.chipLayout("bottom_left"), "chipLayout null clears override");
+        error(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_layouts", Json.fields("center", "column")))), 400, "bad settings");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_layouts", Json.fields("bottom_left", "grid")))));
+        eq("grid", f.settings.chipLayout("bottom_left"), "chipLayout per-position grid");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_layouts", Json.fields("bottom_left", null)))));
+        error(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_layouts", Json.fields("bottom_left", "diagonal")))), 400, "bad settings");
+        eq(0, f.settings.display().get("hud_idle_timeout"), "hud_idle_timeout defaults to 0");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields("hud_idle_timeout", 45))));
+        eq(45, f.settings.display().get("hud_idle_timeout"), "hud_idle_timeout updated");
+        error(f.route("PUT", "settings", Json.fields("display", Json.fields("hud_idle_timeout", -1))), 400, "bad settings");
+        error(f.route("PUT", "settings", Json.fields("display", Json.fields("hud_idle_timeout", 601))), 400, "bad settings");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields("hud_idle_timeout", 0))));
+        eq("none", f.settings.chipDock("bottom_left"), "chipDock defaults to none");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_docks", Json.fields("bottom_left", "panel")))));
+        eq("panel", f.settings.chipDock("bottom_left"), "chipDock per-position panel");
+        eq("none", f.settings.chipDock("top_right"), "chipDock unoverridden stays none");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_docks", Json.fields("bottom_left", null)))));
+        eq("none", f.settings.chipDock("bottom_left"), "chipDock null clears override");
+        error(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_docks", Json.fields("center", "scrim")))), 400, "bad settings");
+        error(f.route("PUT", "settings", Json.fields("display", Json.fields(
+                "chip_docks", Json.fields("bottom_left", "blur")))), 400, "bad settings");
+        ok(f.route("PUT", "settings", Json.fields("display", Json.fields("chip_layout", "column"))));
         List<Map<String, Object>> many = new ArrayList<>();
         for (int i = 0; i < 9; i++) many.add(Json.fields("id", "c" + i, "position", "top_left"));
         ChipLayout.Group wide = ChipLayout.groups(many, "top_left", 8).get("top_left");
@@ -2379,6 +3106,8 @@ public final class PureTest {
         public String pinSha256() { return fixtureIdentity.pin(); }
         public int tlsFailures() { return failures.get(); }
         public EventLog events() { return events; }
+        String fakeEdition = "standard";
+        @Override public String edition() { return fakeEdition; }
         boolean enabled = true, screen = true, overlay = true, show = true;
         long now = 1800000000123L;
         String saved, displayed, shownName, paired;
@@ -2605,7 +3334,7 @@ public final class PureTest {
 
     static void apiInfo() throws IOException {
         Fake f = new Fake();
-        eq(Json.fields("ok", true, "app", "herald", "version", "0.1.0", "api", 2.0,
+        eq(Json.fields("ok", true, "app", "herald", "version", "0.1.0", "edition", "standard", "api", 2.0,
                 "tls", true, "cert_sha256", f.certSha256(), "pin_sha256", f.pinSha256(),
                 "id", "device", "name", "Living Room", "model", "model", "pairing", true),
                 ok(f.request("GET", "/v1/info", "", "")), "public info");
@@ -2890,11 +3619,20 @@ public final class PureTest {
         Fake f = new Fake();
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
-                + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued last_card "
-                + "chips chip_actions_v1 style_v2 video_schemes clips images settings_revision mqtt ntfy compat event_seq";
+                + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
+                + "chips chip_actions_v1 style_v2 style_v3 pro pro_source pro_deactivated edition video_schemes clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
+        eq("standard", status.get("edition"), "default status edition");
+        eq("standard", ok(f.request("GET", "/v1/info", "", "")).get("edition"), "default info edition");
+        for (String ed : List.of("remote_shortcut", "play")) {
+            f.fakeEdition = ed;
+            eq(ed, ok(f.request("GET", "/v1/info", "", "")).get("edition"), "info reports " + ed);
+            eq(ed, ok(f.request("GET", "/v1/status", bearer(f.issue("c-" + ed)), "")).get("edition"), "status reports " + ed);
+        }
+        f.fakeEdition = "standard";
         eq(true, status.get("chip_actions_v1"), "actionable chip capability");
         eq(true, status.get("style_v2"), "style v2 capability");
+        eq(true, status.get("style_v3"), "style v3 capability");
         eq(List.of("http", "https", "rtsp", "rtsps"), status.get("video_schemes"), "playable video schemes");
         eq(1.0, status.get("event_seq"), "current cursor");
         eq(f.events.stream, status.get("stream"), "same stream as events");
@@ -2987,6 +3725,7 @@ public final class PureTest {
             eq(Character.toUpperCase(ids[i].charAt(0)) + ids[i].substring(1), row.get("name"), "name");
             eq(true, row.get("builtin"), "built-in flag");
             expected.get(i).put("sticky_cap","inherit");
+            expected.get(i).put("audio_focus", "none");
             expected.get(i).putAll(Json.fields("font", "sans", "font_weight", "normal"));
             expected.get(i).putAll(Json.fields("icon_color","auto","chip_shape","auto",
                     "backdrop_color","#000000","backdrop_opacity",0,"edge_margin",3));
@@ -2998,6 +3737,8 @@ public final class PureTest {
             expected.get(i).putAll(Style.CAMERA_DEFAULTS);
             expected.get(i).putAll(Style.CARD_STYLE_DEFAULTS);
             expected.get(i).putAll(Style.CHIP_STYLE_DEFAULTS);
+            expected.get(i).putAll(Style.VISUAL_PRIMITIVES_DEFAULTS);
+            expected.get(i).putAll(Look.builtin(Category.base(ids[i]).look).style);
             eq(expected.get(i), row.get("effective"), "resolved " + ids[i]);
             eq(Json.fields(), row.get("style"), "sparse " + ids[i]);
         }
@@ -3525,6 +4266,9 @@ public final class PureTest {
         eq(false,ChipLayout.returns(KeyPolicy.LEFT,KeyPolicy.RIGHT,1,2),"Right moves on while chips remain");
         eq(false,ChipLayout.returns(KeyPolicy.LEFT,KeyPolicy.DOWN,1,1),"Down keeps its group behavior");
         eq(false,ChipLayout.returns(0,KeyPolicy.RIGHT,2,2),"chips entered downward stay at the edge");
+        eq(true,ChipLayout.towardsWindow(KeyPolicy.RIGHT,600,40,1200,20,1880,400),"Right from top_left chip aims at top_right monitor");
+        eq(false,ChipLayout.towardsWindow(KeyPolicy.LEFT,600,40,1200,20,1880,400),"Left from top_left chip does not aim at top_right monitor");
+        eq(true,ChipLayout.towardsWindow(KeyPolicy.UP,1400,800,1200,20,1880,400),"Up from bottom_right chip aims at top_right monitor");
         rows.get(6).put("position","top_left");
         groups = ChipLayout.groups(rows,"bottom_right");
         List<Map<String,Object>> ordered = ChipLayout.actions(groups);
@@ -3602,14 +4346,199 @@ public final class PureTest {
         f.chips.put("item",Json.fields("text","Keep","button",action,"expires",1));
         current = f.chips.capture(f.chips.rows().get(0));
         check(f.chips.press(current,f.events) && f.chips.press(current,f.events),"separate presses on retained chip");
+        check(!f.chips.step(current,true,f.events),"non-steppable chip ignores step");
         check(!((Map<?,?>)f.since(cursor).get(1)).containsKey("occurrence"),"occurrence optional");
         f.now += 1000;
         check(!f.chips.press(current,f.events),"expired chip cannot fire");
 
+        Map<String,Object> stepBtn = Json.fields("id","toggle","label","Turn off Lamp","keep",true,"step",true,"step_hint","Brightness");
+        f.chips.put("dimmer",Json.fields("text","Lamp 50%","button",stepBtn,"kind","control","state","on"));
+        f.restart();
+        Map<String,Object> stepRow = f.chips.rows().get(0);
+        eq(stepBtn,stepRow.get("button"),"restored steppable button");
+        ChipSpec stepSpec = f.chips.capture(stepRow);
+        long stepCursor = f.events.latest();
+        check(f.chips.step(stepSpec,true,f.events) && f.chips.step(stepSpec,false,f.events),"step up and down retain chip");
+        List<?> stepEvents = f.since(stepCursor);
+        eq(2,stepEvents.size(),"two step events");
+        eq("step_up",((Map<?,?>)stepEvents.get(0)).get("button"),"step_up button event");
+        eq("step_down",((Map<?,?>)stepEvents.get(1)).get("button"),"step_down button event");
+        eq(1,f.chips.rows().size(),"stepped chip stays on board");
+        // Vertical ChipLayout navigation: UP/DOWN moves within column, LEFT/RIGHT crosses groups.
+        List<Map<String,Object>> vRows = List.of(
+                Json.fields("id","a","position","bottom_left","button",stepBtn),
+                Json.fields("id","b","position","bottom_left","button",stepBtn),
+                Json.fields("id","c","position","top_right","button",stepBtn));
+        Map<String,ChipLayout.Group> vGroups = ChipLayout.groups(vRows,"top_left");
+        List<Map<String,Object>> vActions = ChipLayout.actions(vGroups);
+        // top_right is index 0 in POSITIONS order, bottom_left has indices 1 ("a") and 2 ("b").
+        eq(2,ChipLayout.move(vGroups,vActions,1,KeyPolicy.DOWN,true),"vertical DOWN moves to next chip in column");
+        eq(1,ChipLayout.move(vGroups,vActions,2,KeyPolicy.UP,true),"vertical UP moves to previous chip in column");
+        eq(0,ChipLayout.move(vGroups,vActions,1,KeyPolicy.RIGHT,true),"vertical RIGHT jumps to other group");
+        f.chips.delete("dimmer");
+        // Meter, tile variant, indicator, sublabel, confirm, order sorting, and ID-based survivor tracking.
+        Map<String,Object> tileMeter = Json.fields("value", 65.0, "min", 0.0, "max", 100.0, "step", 10.0, "unit", "%", "style", "ticks");
+        Map<String,Object> confirmBtn = Json.fields("id","toggle","label","Turn off Lamps","keep",true,"step",true,"step_hint","Brightness",
+                "confirm",true,"confirm_label","Press OK again");
+        f.chips.put("tile_b", Json.fields("text","Second","sublabel","Heat · now 68°","variant","tile","indicator","level",
+                "order",1,"meter",tileMeter,"button",confirmBtn));
+        f.chips.put("tile_a", Json.fields("text","First","sublabel","On","variant","tile","indicator","toggle",
+                "order",0,"button",Json.fields("id","toggle","label","Turn off","keep",true)));
+        f.restart();
+        List<Map<String,Object>> orderedRows = f.chips.rows();
+        eq("tile_a", orderedRows.get(0).get("id"), "explicit order 0 sorts before order 1");
+        eq("tile_b", orderedRows.get(1).get("id"), "explicit order 1 sorts second");
+        eq("tile", orderedRows.get(1).get("variant"), "restored tile variant");
+        eq("level", orderedRows.get(1).get("indicator"), "restored level indicator");
+        eq("Heat · now 68°", orderedRows.get(1).get("sublabel"), "restored sublabel");
+        eq(tileMeter, orderedRows.get(1).get("meter"), "restored meter");
+        eq(confirmBtn, orderedRows.get(1).get("button"), "restored confirm button");
+        eq(0.65f, ChipSpec.meterFraction(tileMeter, 65.0), "meterFraction");
+        eq(75.0, ChipSpec.stepMeterValue(tileMeter, 65.0, true), "stepMeterValue up");
+        eq(0.0, ChipSpec.stepMeterValue(tileMeter, 5.0, false), "stepMeterValue clamps at min");
+        eq("65%", ChipSpec.formatMeterValue(65.0, "%"), "formatMeterValue percent");
+        eq("70.5°", ChipSpec.formatMeterValue(70.5, "°"), "formatMeterValue half-degree");
+        Map<String,Object> fracMeter = Json.fields("value", 0.5, "min", 0.5, "max", 5.0, "step", 0.25, "unit", "W");
+        eq(0.75, ChipSpec.stepMeterValue(fracMeter, 0.5, true), "stepMeterValue 0.25 step up");
+        eq(0.5, ChipSpec.stepMeterValue(fracMeter, 0.5, false), "stepMeterValue rounds before clamp at fractional min");
+        eq("0.75 W", ChipSpec.formatMeterValue(0.75, "W"), "formatMeterValue two decimals with spaced unit");
+        f.chips.put("sq_chip", Json.fields("text","Square","sublabel","On","variant","square","indicator","toggle",
+                "order",2,"button",Json.fields("id","toggle","label","Toggle","keep",true)));
+        f.chips.put("ic_chip", Json.fields("text","Icon","icon","mdi:lamp","variant","icon",
+                "order",3,"button",Json.fields("id","toggle","label","Toggle Lamp","keep",true)));
+        f.chips.put("qb_chip", Json.fields("text","AC","sublabel","Cool","icon","mdi:air-conditioner",
+                "variant","quick_control","tile_size","tall","badge","75°","icon_animation","pulse","on_color","#87D1EB",
+                "state","on","order",4,"button",Json.fields("id","toggle","label","Toggle AC","keep",true)));
+        ok(f.route("PUT","settings",Json.fields("display",Json.fields(
+                "chip_dock_titles",Json.fields("bottom_right","Living Room"),
+                "chip_dock_clocks",Json.fields("bottom_right",true),
+                "chip_dock_colors",Json.fields("bottom_right","#0F1416"),
+                "chip_dock_opacities",Json.fields("bottom_right",90),
+                "chip_dock_transitions",Json.fields("bottom_right","slide")))));
+        ok(f.route("PUT","settings",Json.fields("display",Json.fields(
+                "chip_dock_titles",Json.fields("top_left","A".repeat(40))))));
+        error(f.route("PUT","settings",Json.fields("display",Json.fields(
+                "chip_dock_titles",Json.fields("top_left","A".repeat(41))))),400,"bad settings");
+        ok(f.route("PUT","settings",Json.fields("display",Json.fields(
+                "chip_dock_titles",Json.fields("top_left",null)))));
+        error(f.route("PUT","settings",Json.fields("display",Json.fields(
+                "chip_dock_opacities",Json.fields("bottom_right",93)))),400,"bad settings");
+        error(f.route("PUT","settings",Json.fields("display",Json.fields(
+                "chip_dock_colors",Json.fields("bottom_right","not-hex")))),400,"bad settings");
+        error(f.route("PUT","chips/bad_qb",Json.fields("text","Bad","icon_animation","bounce")),400,"bad chip");
+        // B1, S2, S3: auto-select guard under fullscreen camera, quick_control preference, and grid stride reveal.
+        eq(false, ChipLayout.canAutoSelect(true, false, true, false, true, "never", true), "fullscreen camera blocks auto-select");
+        eq(false, ChipLayout.canAutoSelect(true, false, false, true, true, "never", true), "already selected skips auto-select");
+        eq(false, ChipLayout.canAutoSelect(true, false, false, false, true, "always", false), "non-quick_control always-close skips auto-select");
+        eq(true, ChipLayout.canAutoSelect(true, false, false, false, true, "always", true), "quick_control auto-selects on focused HUD");
+        eq(true, ChipLayout.canAutoSelect(true, false, false, false, true, "never", false), "never-close auto-selects on focused HUD");
+        eq(1, ChipLayout.preferredAutoSelect(List.of(
+                Json.fields("id","rem","position","top_left","button",Json.fields("id","a","label","Done")),
+                Json.fields("id","qb0","position","bottom_right","variant","quick_control","button",Json.fields("id","a","label","Light")))),
+                "auto-select prefers quick_control tile over top_left reminder");
+        List<Map<String,Object>> sixGrid = new ArrayList<>();
+        for (int i = 0; i < 6; i++) sixGrid.add(Json.fields("id","m"+i,"position","bottom_right","button",Json.fields("id","a","label","M"+i)));
+        ChipLayout.Group strideGrp = ChipLayout.groups(sixGrid, "bottom_right", 4).get("bottom_right");
+        strideGrp.reveal("m4", 0, 4, 2);
+        eq(2, strideGrp.offset, "grid overflow scrolls by column stride so tiles keep columns");
+        eq("m4", strideGrp.visible.get(2).get("id"), "m4 stays in even column 0");
+        f.restart();
+        List<Map<String,Object>> afterVariants = f.chips.rows();
+        eq("square", afterVariants.get(2).get("variant"), "restored square variant");
+        eq("icon", afterVariants.get(3).get("variant"), "restored icon variant");
+        eq("quick_control", afterVariants.get(4).get("variant"), "restored quick_control variant");
+        eq("tall", afterVariants.get(4).get("tile_size"), "restored quick_control tile_size");
+        eq("75°", afterVariants.get(4).get("badge"), "restored quick_control badge");
+        eq("pulse", afterVariants.get(4).get("icon_animation"), "restored quick_control icon_animation");
+        eq("#87D1EB", afterVariants.get(4).get("on_color"), "restored quick_control on_color");
+        eq("Living Room", f.settings.chipDockTitle("bottom_right"), "restored chip_dock_titles");
+        eq(true, f.settings.chipDockClock("bottom_right"), "restored chip_dock_clocks");
+        eq("#0F1416", f.settings.chipDockColor("bottom_right"), "restored chip_dock_colors");
+        eq(90, f.settings.chipDockOpacity("bottom_right"), "restored chip_dock_opacities");
+        eq("slide", f.settings.chipDockTransition("bottom_right"), "restored chip_dock_transitions");
+        eq(2, ChipLayout.gridColumns("bottom_left", 6), "side grid uses 2 columns");
+        eq(3, ChipLayout.gridColumns("bottom", 6), "center grid uses 2 rows (3 cols for 6 items)");
+        eq(4, ChipLayout.gridColumns("bottom", 8), "center grid uses 2 rows (4 cols for 8 items)");
+        Map<String,ChipLayout.Group> gGroups = ChipLayout.groups(List.of(
+                Json.fields("id","g0","position","bottom_left","button",Json.fields("id","a","label","0")),
+                Json.fields("id","g1","position","bottom_left","button",Json.fields("id","a","label","1")),
+                Json.fields("id","g2","position","bottom_left","button",Json.fields("id","a","label","2")),
+                Json.fields("id","g3","position","bottom_left","button",Json.fields("id","a","label","3"))), "top_left");
+        List<Map<String,Object>> gActions = ChipLayout.actions(gGroups);
+        eq(1, ChipLayout.move(gGroups, gActions, 0, KeyPolicy.RIGHT, "grid"), "grid RIGHT moves across row");
+        eq(2, ChipLayout.move(gGroups, gActions, 0, KeyPolicy.DOWN, "grid"), "grid DOWN moves to next row same col");
+        eq(2, ChipLayout.move(gGroups, gActions, 3, KeyPolicy.LEFT, "grid"), "grid LEFT moves across row");
+        eq(1, ChipLayout.move(gGroups, gActions, 3, KeyPolicy.UP, "grid"), "grid UP moves to prev row same col");
+        eq(1, ChipLayout.move(gGroups, gActions, 1, KeyPolicy.UP, "grid"), "grid UP from top-right row stays at index to exit chip focus");
+        // S1: overflow +N slot included in gridColumns for both drawing and navigation.
+        List<Map<String,Object>> fiveTop = new ArrayList<>();
+        for (int i = 0; i < 5; i++) fiveTop.add(Json.fields("id", "t" + i, "position", "top", "button", Json.fields("id", "a", "label", "T" + i)));
+        ChipLayout.Group topOverflow = ChipLayout.groups(fiveTop, "top", 4).get("top");
+        eq(3, ChipLayout.gridColumns("top", topOverflow), "gridColumns includes +N overflow slot");
+        // B1: ragged/mixed sensor grids and overflowing grids remain 100% reachable from every action.
+        Map<String,ChipLayout.Group> mixedGrid = ChipLayout.groups(List.of(
+                Json.fields("id","s0","position","bottom_left"),
+                Json.fields("id","a0","position","bottom_left","button",Json.fields("id","a","label","Light")),
+                Json.fields("id","a1","position","bottom_left","button",Json.fields("id","a","label","Lock"))), "bottom_left");
+        List<Map<String,Object>> mixedActs = ChipLayout.actions(mixedGrid);
+        eq(1, ChipLayout.move(mixedGrid, mixedActs, 0, KeyPolicy.DOWN, "grid"), "ragged mixed grid DOWN reaches lock");
+        eq(0, ChipLayout.move(mixedGrid, mixedActs, 1, KeyPolicy.UP, "grid"), "ragged mixed grid UP reaches light past sensor");
+        eq(0, ChipLayout.move(mixedGrid, mixedActs, 0, KeyPolicy.UP, "grid"), "topmost action UP stays at index so Overlay exits focus");
+        for (String pos : new String[]{"bottom_left", "bottom"}) {
+            for (int n : new int[]{6, 8}) {
+                List<Map<String,Object>> rows = new ArrayList<>();
+                for (int i = 0; i < n; i++) rows.add(Json.fields("id", "ov" + i, "position", pos, "button", Json.fields("id", "a", "label", "C" + i)));
+                Map<String,ChipLayout.Group> ovGroups = ChipLayout.groups(rows, pos, 5);
+                List<Map<String,Object>> ovActs = ChipLayout.actions(ovGroups);
+                java.util.Set<Integer> visited = new java.util.HashSet<>();
+                int cur = 0;
+                visited.add(cur);
+                for (int step = 0; step < n + 2; step++) {
+                    int nxt = ChipLayout.move(ovGroups, ovActs, cur, KeyPolicy.RIGHT, "grid");
+                    ovGroups.get(pos).reveal((String) ovActs.get(nxt).get("id"), ovGroups.get(pos).offset, 5);
+                    cur = nxt;
+                    visited.add(cur);
+                }
+                eq(n, visited.size(), "overflowing grid reaches every control in " + pos + " n=" + n);
+            }
+        }
+        // N1: Square/tile sizing floor & non-doubling width, plus textless web card header collapse across expand/collapse.
+        eq(Math.round(1080 * .142f), ChipLayout.squareNaturalWidth(80, 24, 60, 1080), "square enforces .142h min width");
+        eq(244, ChipLayout.squareNaturalWidth(80, 24, 220, 1080), "square honors intrinsic label width");
+        eq(Math.round(1080 * .128f), ChipLayout.slotMinHeight(true, false, null, false, false, 1080), "square enforces .128h min height");
+        eq(0, ChipLayout.slotMinHeight(false, false, null, false, false, 1080), "plain tile has 0 min height override");
+        eq(300, ChipLayout.tileNaturalWidth(300, 24, 150, 20, 1080), "tile does not double-count measuredW + textW");
+        eq(Math.round(1080 * .185f), ChipLayout.tileNaturalWidth(60, 20, 40, 16, 1080), "tile enforces .185h min width");
+        check(CardFrame.shouldHideWebHeader(true, false, "none", "", "", "", false, false), "textless web card collapses empty header");
+        check(!CardFrame.shouldHideWebHeader(true, false, "category", "", "", "", false, false), "category label keeps web header");
+        check(!CardFrame.shouldHideWebHeader(true, false, "none", "Solar", "", "", false, false), "titled web card keeps header");
+        check(!CardFrame.shouldAttachCopyOnToggle(true, true, false), "expanding textless web card keeps header detached");
+        check(!CardFrame.shouldAttachCopyOnToggle(true, false, false), "collapsing textless web card keeps header detached");
+        check(CardFrame.shouldAttachCopyOnToggle(false, true, false), "expanding titled web card attaches overlay header");
+        check(CardFrame.shouldAttachCopyOnToggle(false, false, false), "collapsing titled web card reattaches header");
+        f.chips.delete("sq_chip");
+        f.chips.delete("ic_chip");
+        f.chips.delete("qb_chip");
+        Map<String,Object> updatedTileB = new java.util.LinkedHashMap<>(orderedRows.get(1));
+        updatedTileB.put("sublabel", "75%");
+        eq(1, ChipLayout.survivor(List.of(orderedRows.get(0), updatedTileB), orderedRows.get(1), 0), "survivor matches updated chip by id");
+        f.chips.delete("tile_a");
+        f.chips.delete("tile_b");
+
         for (Map<String,Object> invalid : List.of(Json.fields("button",Json.fields("id","bad key","label","X")),
                 Json.fields("occurrence","orphan"),Json.fields("button",Json.fields("id","a","label","X","url","anything")),
                 Json.fields("button",Json.fields("id","a","label","x\ny")),Json.fields("outside_until",1.5),
-                Json.fields("outside_until",253402300800L))) {
+                Json.fields("outside_until",253402300800L),
+                Json.fields("button",Json.fields("id","a","label","X","step",true)),
+                Json.fields("button",Json.fields("id","a","label","X","keep",true,"step_hint","Bright")),
+                Json.fields("button",Json.fields("id","a","label","X","keep",true,"step",true,"step_hint","a\nb")),
+                Json.fields("button",Json.fields("id","a","label","X","keep",true,"step",true,"step_hint","x".repeat(25))),
+                Json.fields("button",Json.fields("id","a","label","X","confirm_label","Sure?")),
+                Json.fields("variant","card"),
+                Json.fields("indicator","slider"),
+                Json.fields("order",1000),
+                Json.fields("meter",Json.fields("value",50,"min",100,"max",50)),
+                Json.fields("meter",Json.fields("value",50,"style","wave")))) {
             invalid.put("text","X");
             error(f.route("PUT","chips/x",invalid),400,"bad chip");
         }
@@ -4214,6 +5143,28 @@ public final class PureTest {
         f.cards.back(current,1400);
         f.cards.focusMonitor(null);
         eq(current,f.cards.focusOwner(),"ID-free focus restores the named monitor just parked");
+        f.cards.back(current,1800);
+        f.cards.focusMonitor("monitor", true);
+        eq(current,f.cards.focusOwner(),"HUD hop focuses parked monitor");
+        check(f.cards.showing().stream().anyMatch(e -> e.spec == current && e.controls), "HUD hop opens monitor controls immediately");
+        // B3: HUD arrow-hop to an unexpanded parked monitor under default hud_on_card="pause" keeps HUD open across tick()
+        f.cards.back(current,2200);
+        f.settings.put(Json.fields("display", Json.fields("clock_enabled", true, "hud_on_card", "pause")));
+        f.cards.setHud(true);
+        check(f.cards.hudOpen(), "HUD opens with parked independent monitor on screen");
+        f.cards.focusMonitor("monitor", true);
+        f.now += 600; f.cards.tick();
+        check(f.cards.hudOpen(), "HUD stays open after arrow-hop to unexpanded parked monitor");
+        eq(current, f.cards.focusOwner(), "parked monitor stays focused while HUD stays open");
+        // Expanding the monitor pauses HUD; pressing Back minimizes then parks, immediately resuming HUD on the same frame
+        f.cards.press(current, 0);
+        f.now += 600; f.cards.tick();
+        check(!f.cards.hudOpen(), "expanding monitor pauses HUD");
+        f.cards.back(current, 2600);
+        f.cards.back(current, 3000);
+        check(f.cards.hudOpen(), "Back parking monitor resumes paused HUD immediately without waiting for tick");
+        f.cards.setHud(false);
+        f.settings.put(Json.fields("display", Json.fields("clock_enabled", false)));
         f.cards.delete("other-camera");
         check(!f.cards.detail("monitor").toString().contains("secret"),"safe details");
         f.cards.postMonitor(new MonitorSpec(Json.fields("streams",url),f.settings));

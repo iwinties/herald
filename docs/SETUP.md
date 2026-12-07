@@ -17,7 +17,17 @@ Herald runs on Android TV and Google TV with Android 8 or later.
 
 To switch editions, open the other APK and choose **Update**. On Android TV 16, switching at the same version kept the pairing and settings. If you switch back to the remote-shortcut edition, open **Display → More options → Remote shortcut** and enable its Accessibility service again if prompted.
 
-Google Play Protect checks the APK separately from the **Install unknown apps** permission. Some devices may warn or block an installation. Keep Play Protect enabled.
+Google Play Protect checks the APK separately from the **Install unknown apps** permission. Some devices may warn or block an installation. Keep Play Protect enabled. Herald never declares `REQUEST_INSTALL_PACKAGES` in any APK or bundle.
+
+### Updating Herald
+
+Choose whichever update flow fits your TV — none require giving Herald the **Install unknown apps** permission:
+
+1. **Home Assistant one-click LAN ADB (recommended for ADB-enabled TVs):** Open **Configure → TV app updates (ADB)** on your paired TV in Home Assistant to enable verified one-click updates right from `update.<tv>_herald_app` (verifies SHA-256 and release signature, and keeps Accessibility enabled). When upgrading from `0.6.3` or earlier, select your installed edition (**Standard** or **Remote shortcut**) once because older TV builds do not report their edition yet; after upgrading to `0.7.0+`, switch to **Auto**. See [Home Assistant integration](HOME_ASSISTANT.md#what-the-integration-provides).
+2. **Obtainium (automatic GitHub Releases tracking on TV):** Import the ready-made preset matching your edition into Obtainium:
+   - Standard edition: [`docs/obtainium/herald-standard.json`](obtainium/herald-standard.json)
+   - Remote-shortcut edition: [`docs/obtainium/herald-remote-shortcut.json`](obtainium/herald-remote-shortcut.json)
+3. **Downloader / TV browser short links & QR:** Open **About → Update Herald** on your TV for a scannable QR code, edition-matched short URL (`herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut`), and an explicit on-demand **Check for update** button.
 
 ### Set up with the remote
 

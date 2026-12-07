@@ -50,7 +50,7 @@ Card, button, chip and request IDs and image keys match `^[A-Za-z0-9_-][A-Za-z0-
 
 ## Camera monitors
 
-Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults to one persistent, silent card with small rounded corners and Expand and Dismiss buttons. A repeated ID replaces the monitor and starts at its first source. Separate IDs can be visible together.
+Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults to one persistent, silent card with small rounded corners and Expand and Dismiss buttons. A repeated ID replaces the monitor and starts at its first source. Separate IDs can be visible together. Live monitors are free; adding a Pro Look or Style v3 visual override on a Free TV returns HTTP 402.
 
 ```json
 {"streams":"rtsp://camera.example/live"}
@@ -108,7 +108,7 @@ While the HUD is open and no card has the remote, a **Close HUD · Back** hint s
 
 Set `display.hud_on_card` to control what happens when an interactive card arrives while the HUD is open: `pause` (default) temporarily hides the HUD and restores it (including the HUD monitor's feed and expanded state) once the card clears; `keep` keeps the HUD open alongside the card (pressing Back dismisses the incoming card first and returns focus to the HUD); `close` dismisses the HUD immediately. Same-category `stacking: replace` cards never evict an open camera monitor.
 
-Clock display options also include `display.clock_pill` (boolean, wraps the clock in a pill styled with `display.chip_look`), `display.clock_date` (`none`, `short`, `full`), and `display.clock_seconds` (boolean). Status chip bars accept `display.chip_max_visible` (1–10, default `5`) and `display.chip_layout` (`row` or `column`).
+Clock display options also include `display.clock_pill` (boolean, wraps the clock in a pill styled with `display.chip_look`), `display.clock_date` (`none`, `short`, `full`), and `display.clock_seconds` (boolean). Status chip bars accept `display.chip_max_visible` (1–10, default `5`) and `display.chip_layout` (`row`, `column`, or `grid`).
 
 A paired client can read `GET /v1/hud` or send `PUT /v1/hud` with exactly `{"open":true}` or `{"open":false}`. For a closed HUD with an armed monitor, the response is `{"ok":true,"open":false,"paused":false,"monitor_state":"hidden"}`. Repeating a request is safe. `open` tracks the visible manual session; `paused` is true when `display.hud_on_card` is `pause` and the HUD is waiting for an incoming interactive card to clear. The monitor state is `none`, `hidden`, `waiting` for admission, or `visible`. An empty HUD, sleeping TV, missing overlay permission or unavailable focus returns 409 on open. Closing works even while asleep and cancels a paused HUD.
 
@@ -138,7 +138,7 @@ A network-started code appears in its own non-focusable overlay and binds to the
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Public. No fields. | `ok`, `app` (`herald`), `version`, `api` (2), `tls` (true), `cert_sha256` (64 lowercase hex digits, SHA-256 of the DER certificate), `pin_sha256` (44-character standard base64 SHA-256 of its DER SubjectPublicKeyInfo), `id` (UUID), `name`, `model`, `pairing` (allowed). | Shared checks. |
+| Public. No fields. | `ok`, `app` (`herald`), `version`, `edition` (`standard`, `remote_shortcut`, or `play`), `api` (2), `tls` (true), `cert_sha256` (64 lowercase hex digits, SHA-256 of the DER certificate), `pin_sha256` (44-character standard base64 SHA-256 of its DER SubjectPublicKeyInfo), `id` (UUID), `name`, `model`, `pairing` (allowed). | Shared checks. |
 
 ```bash
 herald -sS "$box/v1/info"
@@ -202,6 +202,10 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `id`, `name` | Stable Herald receiver UUID and configured TV name. Use these locally to match a paired receiver. |
 | `chip_actions_v1` | True when the receiver supports chip buttons, focus and tooltip styling, and `outside_until`. |
 | `style_v2` | True when the receiver supports extended camera/card/chip style fields (`camera_header`, `live_badge`, `camera_buttons`, `wall_labels`, `media_fit`, `padding`, `image_position`, `max_lines`, `text_align`, `progress_bar`, `chip_size`, `chip_padding`, `chip_gap`) and display options (`clock_pill`, `clock_date`, `clock_seconds`, `chip_max_visible`, `chip_layout`, `hud_close_visibility: never`, `hud_on_card`). |
+| `style_v3` | True when the receiver supports visual primitives (`blur`, `surface`, `frame_accent`, `edge_glow`, `layout: edge_glow`), `audio_focus`, `display.dnd`, `hud_open`, `hud_idle_timeout`, per-position chip bar maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`), countdown chips, stateful control chips (`variant`: `tile`/`square`/`quick_control`/`icon`/`compact`, `indicator`, `sublabel`, `order`, `meter`, `icon_animation`, `badge`, `tile_size`, `on_color`, `button.step`, `button.confirm`), `metrics` cards, and `web` widget cards. |
+| `pro`, `pro_source`, `pro_deactivated` | Whether Herald Pro is active on this TV, its source (`free`, `license`, or `play`), and whether Pro was explicitly deactivated locally on the TV (tells Home Assistant not to auto-repush a household license). |
+| `edition` | Installed Herald build edition: `standard`, `remote_shortcut`, or `play`. Used by Home Assistant's opt-in LAN ADB updater to download the exact matching APK edition and skip Play builds. |
+| `hud_open` | True while the TV's status overlay (HUD) is currently open. |
 | `video_schemes` | URL schemes a card `video` or monitor source may use: `http`, `https`, `rtsp` and, from 0.6.2, `rtsps`. |
 | `api`, `tls_failures` | API version 2 and number of failed or timed-out native TLS handshakes since service start. |
 | `stream`, `event_seq` | Random 16-hex service-start ID and latest event sequence. Use together as a cursor. |
@@ -236,8 +240,9 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `card.shown` | `id`, `category`, `ms` from acceptance to window addition |
 | `card.updated` | `id` |
 | `card.ended` | `id`, `reason` = expired, cleared, replaced, dismissed, button, capped, stopped or failed |
-| `card.skipped` | `id`, `reason` = screen_off, hidden, night or over_playback (disabled is reserved) |
-| `chip.button` | `id` (chip), `button` (action), optional `occurrence` from the publisher |
+| `card.skipped` | `id`, `reason` = screen_off, dnd, hidden, night or over_playback (disabled is reserved) |
+| `hud` | `open` (boolean), emitted when the TV HUD opens or closes |
+| `chip.button` | `id` (chip), `button` (action ID, or `step_up` / `step_down` for remote step presses on chips with `button.step: true`), optional `occurrence` from the publisher |
 | `card.button` | `id`, `button` (selected button ID); a monitor's also `mode` and `stream_index` |
 | `card.media` | `id`, `kind` image or video, `state` shown (image), playing (first video frame) or failed, `ms` since acceptance. Video failure after rendering includes `after_first_frame:true`. A video failure with a known cause includes `failure`: host, connect, timeout, login, not_found, status, format, decode, no_picture, webrtc, relay, certificate (an `rtsps` certificate was refused) or tls (the TLS connection failed). |
 | `video.offer` | `id`, `token`, `attempt`: a `webrtc` source has a WebRTC offer ready at `GET /v1/webrtc/<token>`. Sent only to the client that owns the token. |
@@ -255,7 +260,7 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Card object described below. At least one nonblank `title` or `message`, or an `image` or `video`. | `ok`, `id`, effective `category`, `state` (showing, queued, waiting, skipped, ended or pending_voice), `reason` (null or lifecycle reason). | 400 `bad json`, `bad id`, `bad category`, `empty card`, `bad image`, `bad video`, `bad buttons`, `bad priority`, `bad look`, `bad style`, then the spoken-card checks below when applicable. Board refusals are 409 `overlay not allowed`, 429 `too many cards`. |
+| Card object described below. At least one nonblank `title` or `message`, or an `image`, `video`, `metrics` or `web` body. | `ok`, `id`, effective `category`, `state` (showing, queued, waiting, skipped, ended or pending_voice), `reason` (null or lifecycle reason). | 400 `bad json`, `bad id`, `bad category`, `empty card`, `bad image`, `bad video`, `bad metrics`, `bad web`, `bad buttons`, `bad priority`, `bad look`, `bad style`, then the spoken-card checks below when applicable. 402 Herald Pro required (for `metrics`, `web`, Pro Looks, or v3 visual effects). Board refusals are 409 `overlay not allowed`, 429 `too many cards`. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/cards" --json '{"id":"notice","message":"Update ready"}'
@@ -328,6 +333,8 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 | `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s) or `data` (base64, 1048576 decoded bytes). Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
 | `video` | Exactly one source: `url` (RTSP, RTSPS, HTTP/S progressive, HLS or DASH), `whep` or `webrtc` (see [WebRTC sources](#webrtc-sources)). Optional booleans `tcp` (force RTP over TCP, default true. Set false to try UDP first; RTSPS always carries RTP inside its TLS connection), `muted` (defaults according to style.video_sound), and `timeout` (integer 3–60 seconds, default 12). An `rtsps` URL uses port 322 when it names none. Its certificate must chain to the TV's trusted authorities and name the URL's host, unless `cert_sha256` (64 lowercase hex digits, SHA-256 of the camera's DER certificate) names the one certificate to accept. No SmoothStreaming. |
 | `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url`. Omit the top-level `image` when using a preview. The TV labels the still with its local snapshot time and hides it on the first live frame. A missing or expired still leaves video running. Stills expire after 120 seconds. |
+| `metrics` | Optional array of 1–6 structured native metric rows rendered without a WebView. Each object requires `label` (1–32 chars) and accepts optional `value` (up to 32 chars), optional `progress` (integer 0–100, draws a bar), and optional `color` (`#RRGGBB`, defaults to card accent). |
+| `web` | Optional sandboxed WebView widget object (mutually exclusive with `video` and `wall`): required `url` (`http://` or `https://`), optional `height` (`0` default to auto-fit rendered content height, or explicit 120–900 px at 1080p), `zoom` (50–200 %, default 100), and `interactive` (boolean, default false, enables touch/pointer input on the WebView while remote D-pad keys stay with Herald overlay buttons). At most one live WebView card is held in memory at a time; an older web card freezes to a snapshot when another arrives or as it animates out. Navigation is restricted to the initial `http`/`https` origin. The TV WebView is unauthenticated, so Home Assistant dashboards need trusted-network login bypass or an unauthenticated URL. |
 | `buttons` | Up to three objects with unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `icon` (`mdi:<name>` or `emoji:<1–8 code points>`) draws before the label; with an icon the label may be omitted, which makes a compact icon-only button. `keep: true` on an event button reports `card.button` without ending the card. Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
 | `priority` | low, normal (default), high, critical |
 | `look` | Optional existing look ID. Omit to keep the category appearance. An unknown ID, null or a non-string returns 400 `bad look`. |
@@ -352,7 +359,8 @@ Defaults below are the category base before looks and overrides.
 | stacking | replace, queue, stack | Category stacking. In a corner a monitor keeps the slot nearest the edge; later cards stack beyond it. |
 | sound | none, chime, clip:<key>. Plays through the announcement queue when the card appears, subject to night rules. Speak-and-show suppresses this sound. | none |
 | sound_volume | Integer 0–100 | 60 |
-| video_sound | on, off. An explicit video.muted boolean overrides it. Audible video mixes without requesting audio focus. | off |
+| video_sound | on, off. An explicit video.muted boolean overrides it. | off |
+| audio_focus | none, duck (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`), pause (`AUDIOFOCUS_GAIN_TRANSIENT`). Applies to card chimes, spoken cards (unless overridden by `announce.audio_focus` / `announce.duck`), and unmuted camera video. | none |
 | show_here | true, false | true |
 | over_playback | show, skip | show |
 | night | normal, dim, hide | normal |
@@ -365,7 +373,11 @@ Defaults below are the category base before looks and overrides.
 | ticker_speed | slow, normal, fast (1.2, 1.8 and 2.7 em per second at the displayed text size) | normal |
 | edge_margin | Whole percent of the screen on each anchored axis, 0–10. Full-width cards fill the horizontal axis. | 3 |
 | animation | Legacy entrance alias: slide, fade, none. Explicit transition_in wins within the same style. | slide |
-| layout | card, text, strip, pill | card |
+| layout | card, text, strip, pill, edge_glow | card |
+| blur | none, soft, strong | none |
+| surface | flat, tinted, gradient (top-to-bottom 3-stop), sweep (left-to-right 3-stop), radial (off-center vignette) | flat |
+| frame_accent | none, brackets | none |
+| edge_glow | none, top, edges, frame | none |
 | corner | none, small, medium, large, pill | small |
 | border | none, thin, medium, thick | none |
 | border_color | #RRGGBB | #FFFFFF |
@@ -453,7 +465,7 @@ Card validation runs first, followed by the speech wrapper, announcement member 
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 409 `too many chips`, 500 `store failed`. |
+| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, >3 `kind: control` chips, Pro Look, or v3 style override), 409 `too many chips`, 500 `store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","color":"#FFFFFF"}'
@@ -465,13 +477,13 @@ herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","co
 |---|---|---|
 | No fields. | `system` (font families this TV declares, for `system:<family>`) and `downloaded` (Google Font files kept on the TV). | — |
 
-Cards, notifications, chips and looks take `font` and `font_weight` in `style` with the same values as `clock_font` and `clock_weight`; built-in looks leave them at sans, normal.
+Cards, notifications, chips and looks take `font` and `font_weight` in `style` with the same values as `clock_font` and `clock_weight`; built-in looks pick matching typefaces where appropriate (such as `mono` on `terminal`/`blueprint`/`vfd`, `serif` on `terracotta`/`editorial`, `condensed` on `swiss`/`chyron`, and `light` on `ember`) and otherwise inherit `sans`, `normal`.
 
 ### `GET /v1/chips`
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| No fields. | `chips` array with optional sparse `style`, optional `visibility` and `id`, `text`, `icon`, `color`, `priority`, `look`, `position`, `expires_at` (epoch seconds or null). | 500 `store failed` if expiry cleanup fails. |
+| No fields. | `chips` array with optional sparse `style`, optional `visibility`, optional `countdown_until`, `countdown_format`, `state`, `kind`, and `id`, `text`, `icon`, `color`, `priority`, `look`, `position`, `expires_at` (epoch seconds or null). | 500 `store failed` if expiry cleanup fails. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/chips"
@@ -481,7 +493,7 @@ herald -sS -H @<(auth) "$box/v1/chips"
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| `chips` array with an `id` and fields in each row. Replaces the entire set atomically. | `{"ok":true}` | 400 `bad json`, `bad chip` (includes invalid or duplicate IDs), `bad look`, 409 `too many chips`, 500 `store failed`. |
+| `chips` array with an `id` and fields in each row. Replaces the entire set atomically. | `{"ok":true}` | 400 `bad json`, `bad chip` (includes invalid or duplicate IDs), `bad look`, 402 Herald Pro required, 409 `too many chips`, 500 `store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/chips" --json '{"chips":[{"id":"status","text":"Ready"}]}'
@@ -497,9 +509,9 @@ herald -sS -H @<(auth) -X PUT "$box/v1/chips" --json '{"chips":[{"id":"status","
 herald -sS -H @<(auth) -X DELETE "$box/v1/chips/status"
 ```
 
-A chip has `text` (0–40 UTF-16 units, default empty), `icon` (same built-in, MDI, emoji and cached picture forms as cards, default `none`), `color` (#RRGGBB, default #FFFFFF), `priority` (normal by default, or high), and integer `expires` (0–604800 seconds, default 0 = never). Empty text requires a visible icon. Deletes are explicit. Up to 12 chips persist across restarts. While the screen is on, high priority then newest appear first. Each position shows up to `display.chip_max_visible` chips (1–10, default 5) plus a count of any others there, in a horizontal row or vertical column (`display.chip_layout`). A visible high-priority chip pulses on appearance, promotion, or a text, icon or color change while high. At night the row uses 60% opacity. Pixel shift moves it up to 6 px every 120 seconds.
+A chip has `text` (0–40 UTF-16 units, default empty), optional `sublabel` (1–40 single-line characters shown as a secondary line in `tile`, `square`, and `quick_control` modes), `icon` (same built-in, MDI, emoji and cached picture forms as cards, default `none`), `color` (#RRGGBB, default #FFFFFF), `priority` (normal by default, or high), optional `order` (integer 0–999 for fixed ascending ordering), and integer `expires` (0–604800 seconds, default 0 = never). Empty text requires a visible icon or `countdown_until`. Optional `countdown_until` (Unix timestamp in seconds) ticks a local 1 Hz countdown with tabular numerals using `countdown_format` (`auto` default `MM:SS` / `H:MM:SS`, `short` `12m` / `1h 05m`, or `mmss` `MM:SS`). Optional `kind` (`status` default, or `control`), `state` (`on` or `off`), `variant` (`chip` default, `tile` horizontal Control Center card, `square` 2-up Control Center grid card, `quick_control` solid-fill adaptive Quick Controls card with 3dp white focus ring and 2-column staggered masonry layout, `icon` square/circle icon-only dock button, or `compact`), `indicator` (`none`, `toggle`, `action`, `level`, `lock`), `icon_animation` (`none` default, `spin` continuous rotation scaled by `meter` fraction for active fans, or `pulse` gentle breathing for active heating/cooling/recording), `badge` (1–16 single-line characters drawn as a top-right corner pill on `quick_control` cards, e.g. ambient room temperature), `tile_size` (`auto` default, `compact`, `medium`, or `tall` card height hint for `quick_control` staggered grids), `on_color` (`#RRGGBB` solid ON-state fill color for `quick_control` cards with automatic high-contrast foreground ink), and `meter` (`value`, optional `min`/`max`/`step`/`unit`/`color`/`style`: `bar`, `ticks`, or `segmented`) render rich quick-control tiles and live stepping sliders in the HUD. Deletes are explicit. Up to 12 chips persist across restarts. While the screen is on, high priority then explicit `order` (ascending) then newest appear first. Each position shows up to `display.chip_max_visible` chips (1–10, default 5; global across all positions) plus a count of any others there, in a horizontal `row`, vertical `column`, or placement-aware 2D `grid` (2 columns on left/right edges, 2 rows on centered top/bottom edges; `display.chip_layout`, overridden per position via `display.chip_layouts`) with an optional backdrop dock (`display.chip_docks`: `none`, `scrim`, or `panel`), optional panel header (`display.chip_dock_titles` and `display.chip_dock_clocks`), custom panel surface (`display.chip_dock_colors` and `display.chip_dock_opacities`), and edge-aware panel transitions (`display.chip_dock_transitions`: `none`, `slide`, or `fade`). In 2D `grid` bars, all four D-pad arrows navigate between tiles and holding OK (~380 ms) enters Adjust Mode for arrow-key stepping (OK or Back exits Adjust Mode). A visible high-priority chip pulses on appearance, promotion, or a text, icon or color change while high. At night the row uses 60% opacity. Pixel shift moves it up to 6 px every 120 seconds.
 
-An actionable chip adds `"button":{"id":"unload","label":"Unloaded"}`. In the HUD, select the chip and press OK to emit `chip.button`. The TV removes the chip on the press unless `button.keep` is true. It accepts a single-line label of up to 40 Unicode characters. Buttons carry identifiers only. The publisher handles the action. A passive chip omits the button.
+An actionable chip adds `"button":{"id":"unload","label":"Unloaded"}`. In the HUD, select the chip and press OK to emit `chip.button`. The TV removes the chip on the press unless `button.keep` is true. It accepts a single-line label of up to 40 Unicode characters. Adding `"confirm":true` (and optional `"confirm_label"`, 1–40 single-line characters) requires a second OK press within 3.5 seconds before emitting `chip.button`. Adding `"step":true` (requires `"keep":true`) lets the perpendicular remote arrow keys (`Up`/`Down` on a horizontal row, `Left`/`Right` on a vertical column) emit `chip.button` with `button` set to `"step_up"` or `"step_down"` without dismissing the chip; optional `"step_hint"` (1–24 single-line characters, e.g. `"Brightness"`) displays beside the directional keycap and optional `meter` slider in the focus tooltip (which animates optimistically in-place on each arrow press). Buttons carry identifiers only. The publisher handles the action. A passive chip omits the button.
 
 Use the optional `occurrence` with a button to distinguish successive reminders. Both occurrence and button ID use the API key format (up to 64 characters). For example, compare `load-204` with the current cycle before clearing the reminder on another TV. For a chip whose effective visibility is `on_demand`, `outside_until` also shows it while the TV's clock is before that Unix timestamp in seconds. Its normal expiry still wins. The authenticated status response advertises `chip_actions_v1: true` on receivers supporting these fields.
 
@@ -556,7 +568,7 @@ herald -sS -H @<(auth) -X PUT "$box/v1/clips/tone" --data-binary @tone.wav
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Exactly one source plus optional playback fields below. | `ok`, `job` (UUID). Repeat returns original job, `duplicate:true` and `outcome`. | 400 `bad json`, `bad source`, `bad output`, `bad key`, `text is empty`, `bad audio`, `bad url`, `bad card`, `bad request id`, 413 `audio too large`. After id lookup: 404 `not cached`, 409 `output not available`, `quiet hours`, 503 `speech engine not ready`, 429 `too many request ids`, `busy`, 500 `store failed`. Loading unavailable id history can also return `store failed` before admission. |
+| Exactly one source plus optional playback fields below. | `ok`, `job` (UUID). Repeat returns original job, `duplicate:true` and `outcome`. | 400 `bad json`, `bad source`, `bad output`, `bad key`, `text is empty`, `bad audio`, `bad url`, `bad card`, `bad request id`, 402 Herald Pro required (when optional `card` uses Pro features), 413 `audio too large`. After id lookup: 404 `not cached`, 409 `output not available`, `quiet hours`, 503 `speech engine not ready`, 429 `too many request ids`, `busy`, 500 `store failed`. Loading unavailable id history can also return `store failed` before admission. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/announce" --json '{"text":"Update ready","request_id":"update-1"}'
@@ -576,7 +588,7 @@ herald -sS -H @<(auth) -X POST "$box/v1/stop"
 |---|---|
 | `text`, `clip`, `audio`, `url` | Choose one. Local TTS trims text and truncates to 500 UTF-16 units. A clip must be cached. Inline audio is nonempty base64, whitespace ignored, up to 2097152 decoded bytes. The box fetches an HTTP/S URL once, up to 4194304 bytes within 10 s. Inline and fetched audio are temporary. |
 | `output`, `volume` | `auto` (HDMI TV first, then box speaker), `tv` or `speaker`. Integer volume clamps to 0–100. Default comes from the resolved output. |
-| `chime`, `urgent`, `duck` | Chime is boolean or `clip:<key>`, defaults to audio.chime. Boolean urgent and duck default false. Night restrictions apply to the box speaker. Duck requests transient may-duck audio focus before chime and voice. Refused focus still permits playback. |
+| `chime`, `urgent`, `duck`, `audio_focus` | Chime is boolean or `clip:<key>`, defaults to audio.chime. Boolean `urgent` and `duck` default false. Night restrictions apply to the box speaker. `audio_focus` accepts `none`, `duck` (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`), or `pause` (`AUDIOFOCUS_GAIN_TRANSIENT`); when omitted, `duck: true` maps to `duck`. Refused focus still permits playback. |
 | `request_id` | Optional key shared across retries of one logical announcement. Holds the outcome for 600 s. |
 | `card` | Native card object without id. Its sound is suppressed. It appears at voice start after the chime, for at least its own duration or known audio length + 3 s, whichever is longer. Zero stays until cleared or capped. A refused card does not interrupt the audio. Stop clears the job's card; audio failure ends it as failed. |
 
@@ -586,13 +598,13 @@ Up to 256 unexpired request IDs can be held in the journal. Structural validatio
 
 ## Looks
 
-A look contains visual overrides. The built-in maps and the list of writable visual keys are in [Card styles](STYLES.md). All three routes require pairing. Other methods return 405 `method not allowed`.
+A look contains visual overrides. The built-in maps and the list of writable visual keys are in [Card styles](STYLES.md). All three routes require pairing. Other methods return 405 `method not allowed`. On upgrade, any stored custom look whose ID collides with a newly added built-in look is automatically renamed to `<id>_custom` (updating categories, `display.chip_look`, ntfy topics, and saved chips).
 
 ### `GET /v1/looks`
 
 | Request | Success |
 |---|---|
-| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, then custom looks sorted by ID. |
+| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, then custom looks sorted by ID. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/looks"
@@ -602,7 +614,7 @@ herald -sS -H @<(auth) "$box/v1/looks"
 
 | Request | Success | Route errors in order |
 |---|---|---|
-| Create or replace. ID matches `^[a-z0-9_]{1,32}$`. Optional `name` (1–40 Unicode code points, defaults to ID). Required `style` object, possibly empty. | `{"ok":true,"look":{…}}`, with `builtin:false` and the supplied overrides. Replacing an existing look is allowed at capacity. | 400 `bad settings` field `id`, 409 `built-in look`, 400 `bad json` (body), 400 `bad settings` field `look.<unknown key>`, `look.name`, `look.style` or `look.style.<key>`, 409 `too many looks` for a 33rd custom look, 500 `settings store failed`. |
+| Create or replace. ID matches `^[a-z0-9_]{1,32}$`. Optional `name` (1–40 Unicode code points, defaults to ID). Required `style` object, possibly empty. | `{"ok":true,"look":{…}}`, with `builtin:false` and the supplied overrides. Replacing an existing look is allowed at capacity. | 400 `bad settings` field `id`, 409 `built-in look`, 400 `bad json` (body), 400 `bad settings` field `look.<unknown key>`, `look.name`, `look.style` or `look.style.<key>`, 402 Herald Pro required (for new v3 visual effect overrides), 409 `too many looks` for a 33rd custom look, 500 `settings store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/looks/notice" --json '{"name":"Notice","style":{"border":"thin"}}'
@@ -636,11 +648,17 @@ herald -sS -H @<(auth) "$box/v1/settings"
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Partial document. Objects merge by key. Supplied `looks`, `categories` and `ntfy.topics` each replace their whole list. | Same as GET after saving. A changed port takes effect after the reply, then discovery registers again. | 400 `bad json`, 400 `bad settings` with a dotted `field` identifying the validation failure, 500 `settings store failed`. |
+| Partial document. Objects merge by key. Supplied `looks`, `categories` and `ntfy.topics` each replace their whole list. Pass `"replace": true` for a full-snapshot restore: all seven per-position display maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`) start from empty (clearing omitted maps) and colliding custom Look IDs are migrated. | Same as GET after saving. A changed port takes effect after the reply, then discovery registers again. | 400 `bad json`, 400 `bad settings` with a dotted `field` identifying the validation failure, 402 Herald Pro required, 500 `settings store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/settings" --json '{"display":{"max_visible":3}}'
 ```
+
+### `GET /v1/license`, `POST /v1/license`, `DELETE /v1/license`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| `GET`: no fields. `POST`: `{"token": "HRLD1.<payload>.<sig>"}` offline ECDSA P-256 household license. `DELETE`: removes stored license. | `ok`, `pro` (`true`/`false`), `source` (`free`, `license`, or `play`), `play_build`, and optional `id`/`issued_at`. Raw tokens are never returned here (paired household clients use `GET /v1/license/export`). Emits a `license.changed` event on state change. | Shared checks; `POST` returns 400 `bad token` or `invalid license`, 500 `license store failed`. Pro-only API calls on a Free TV return HTTP 402 (`herald.tbrkr.co`). |
 
 ### `GET /v1/categories`
 
@@ -664,7 +682,7 @@ herald -sS -H @<(auth) "$box/v1/categories" |
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Optional `name`, `look`, boolean `announce`, partial `style`. New custom categories use general's base, glass and `announce:false`. Each style key merges individually. Set a key to null to remove its override. | `ok`, `category` (stored row, without `effective`). | 400 `bad json`, 400 `bad settings` (invalid id), 409 `too many categories` for a new 33rd row, 400 `bad settings` (invalid category field), 500 `settings store failed`. |
+| Optional `name`, `look`, boolean `announce`, partial `style`. New custom categories use general's base, glass and `announce:false`. Each style key merges individually. Set a key to null to remove its override. | `ok`, `category` (stored row, without `effective`). | 400 `bad json`, 400 `bad settings` (invalid id), 409 `too many categories` for a new 33rd row, 400 `bad settings` (invalid category field), 402 Herald Pro required (for newly set Pro Look or v3 visual effect), 500 `settings store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/categories/updates" --json '{"name":"Updates","style":{"duration":20}}'
@@ -693,7 +711,7 @@ A changed document increments `revision` and emits one settings.changed event. A
 | Root | `schema` 2, `looks` (custom only, default `[]`), `revision` integer, `categories` up to 32 unique IDs including built-ins, and groups below. |
 | `device` | `name` 1–40 Unicode code points (initially Android device name or model), `port` 1024–65535 (7979). |
 | `pairing` | `allowed` true. |
-| `display` | `max_visible` 1–6 (3), `night_start` and `night_end` HH:MM local (22:00, 07:00), `chip_visibility` and `clock_visibility` always (default), with_cards or on_demand, `hud_close_visibility` always (default), briefly or never, `hud_on_card` pause (default), keep or close, `chip_look` must name an existing look (default `glass`), `chip_placement` top_left (default), top, top_right, bottom_left, bottom or bottom_right, `chip_max_visible` 1–10 (5), `chip_layout` row (default) or column, `pixel_shift` true, `sticky_cap` 60–86400 s (3600 by default), or 0 for no expiry timer, `focus_while_playing` true. |
+| `display` | `max_visible` 1–6 (3), `night_start` and `night_end` HH:MM local (22:00, 07:00), `chip_visibility` and `clock_visibility` always (default), with_cards or on_demand, `hud_close_visibility` always (default), briefly or never, `hud_on_card` pause (default), keep or close, `hud_idle_timeout` 0–600 s (0 = disabled; closes the HUD after idle seconds, reset on any remote key and paused while a camera monitor is open in the HUD), `chip_look` must name an existing look (default `glass`), `chip_placement` top_left (default), top, top_right, bottom_left, bottom or bottom_right, `chip_max_visible` 1–10 (5; global cap per bar), `chip_layout` row (default), column or grid, `chip_layouts` map of position (`top_left`..`bottom_right`) to `row`, `column` or `grid` overriding `chip_layout` for that bar (set a position to `null` to clear; default `{}`), `chip_docks` map of position to `none`, `scrim`, or `panel` adding an optional container backdrop behind that bar (set a position to `null` to clear; default `{}`), `chip_dock_titles` map of position to header title string (1–40 single-line chars, `null` clears; default `{}`), `chip_dock_clocks` map of position to boolean enabling an embedded header clock (`null` clears; default `{}`), `chip_dock_colors` map of position to `#RRGGBB` panel fill color (`null` clears; default `{}`), `chip_dock_opacities` map of position to integer `0–100` in multiples of 5 (`null` clears; default `{}`), `chip_dock_transitions` map of position to `none`, `slide`, or `fade` whole-bar entrance/exit animation (`null` clears; default `{}`), `dnd` false (skips non-critical cards as `dnd` and hides routine chips outside the open HUD), `pixel_shift` true, `sticky_cap` 60–86400 s (3600 by default), or 0 for no expiry timer, `focus_while_playing` true. |
 | `display` clock | `clock_enabled` false, `clock_placement` same six positions (top_right), `clock_font` sans (default), condensed, serif, mono, light, thin, `system:<family>` (a family the TV's fonts.xml declares; `GET /v1/fonts` lists them) or `google:<Family>[:<weight>]` (any Google Font; the TV downloads its TrueType file once over HTTPS from Google Fonts and keeps it, drawing the default sans until it arrives), `clock_weight` thin, extralight, light, normal, medium, semibold, bold, extrabold or black, `clock_size` small, medium, large, xlarge or huge (2.2 %, 3 %, 4 %, 7 % or 10 % of the screen height), `clock_color` #RRGGBB (white), `clock_format` system, 12h or 24h, `clock_pill` false (draws a pill behind the clock styled from `display.chip_look`), `clock_date` none (default), short or full, `clock_seconds` false. Clock size is independent of chips. Text effects use `clock_stroke` none (default), thin or thick and `clock_shadow` none, soft (default) or strong. `status_edge_inset` sets the shared row’s distance from the edge in pixels at 1080p (0–96, default 16), scaled with screen height. |
 | `display` program tint | `tint_color` #RRGGBB (black), `tint_opacity` 0–60 in steps of 5 (0 disables). A visible card with a positive backdrop takes precedence by priority, then newest. |
 | `audio` | `volume_tv` 70, `volume_speaker` 50 (both 0–100), `chime` true. `speaker_at_night` urgent (urgent requests only), always or never. |

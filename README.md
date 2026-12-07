@@ -1,19 +1,29 @@
 # Herald
 
-Herald shows notifications over the app you’re watching on Android TV or Google TV. See who rang the doorbell, answer a reminder with the remote, or call everyone to dinner on TVs and Cast speakers.
+Herald shows notifications, live cameras, Quick Controls, and Home Assistant Lovelace cards over the app you’re watching on Android TV or Google TV. See who rang the doorbell, toggle lights or step your thermostat with the TV remote, or float a Lovelace weather/solar view over live TV.
 
-[![Herald shows a meadow camera and two status chips over a winter river film](docs/images/field-camera.webp)](docs/EXAMPLES.md)
+**[herald.tbrkr.co — Live Showcase, Looks Gallery & Herald Pro](https://herald.tbrkr.co)** · [Explore visual examples](docs/EXAMPLES.md) · [Set up HUD Quick Controls](docs/QUICK_CONTROLS.md) · [Home Assistant recipes](examples/home-assistant.md)
+
+[![Herald running four simultaneous overlays on Android TV: Glass package notification, Cinema PiP Front Porch doorbell feed, Terminal Home Energy Metrics, and Pro Quick Controls panel with brightness slider](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
 ## Highlight reel
 
 <details>
-<summary>Watch the one-minute reel on GitHub</summary>
+<summary>Watch the 1-minute 0.7.0 highlight reel on GitHub (or open the 13s shareable GIF)</summary>
 
-![Nine notification Looks, a scrolling ticker, status chips and clock, a motion alert, camera controls, and a camera wall that pages on a timer](docs/images/highlights.webp)
+![Multi-corner Looks, live Quick Controls dimmers and camera pop, Doorbell PiP fullscreen expand, 4-camera security wall, Home Assistant Lovelace Web and live Metrics cards, multi-camera switching, and scrolling On Air ticker](docs/images/highlights.webp)
+
+[Download 13s shareable GIF (`herald-demo.gif`)](docs/images/herald-demo.gif) · [Download full 720p MP4 reel (`highlights.mp4`)](docs/images/highlights.mp4)
 
 </details>
 
-[Explore the visual examples](docs/EXAMPLES.md) · [Use the Home Assistant recipes](examples/home-assistant.md)
+[Live showcase & Herald Pro (`herald.tbrkr.co`)](https://herald.tbrkr.co) · [Explore the visual examples](docs/EXAMPLES.md) · [Set up HUD Quick Controls](docs/QUICK_CONTROLS.md) · [Use the Home Assistant recipes](examples/home-assistant.md)
+
+### Free core & optional Herald Pro
+
+Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimited local notifications, live cameras and multi-cam walls, Cast & TV voice announcements, 10 built-in Looks plus custom Looks & Google Fonts, and HUD Quick Controls for up to **3 entities**.
+
+**[Herald Pro](https://herald.tbrkr.co/#pro)** ($5.99 one-time — covers every TV in your home, verified offline with no subscription) unlocks **embedded Home Assistant Lovelace / Web dashboard cards**, **configurable native Metrics cards**, **Quick Controls for up to 10 entities** with a 2-column grid, custom panel dock styling & live dimmer/thermostat stepping, **14 extra Pro Looks**, and extra visual effects (backdrop blur, gradients, corner brackets, and edge glow). Activate in seconds by scanning a QR code on one TV — Home Assistant syncs Pro to all other paired TVs automatically.
 
 ### Get started
 
@@ -28,10 +38,10 @@ Herald shows notifications over the app you’re watching on Android TV or Googl
 | Local HTTPS clients | [Routes, bounds and event stream](docs/API.md) |
 | ntfy subscribers | [Topics, credentials and per-topic speech](docs/NTFY.md) |
 | MQTT clients or HA MQTT discovery | [Topics and broker setup](docs/MQTT.md) |
-| Home Assistant, including Cast speakers | [Install and pair](docs/HOME_ASSISTANT.md#install) · [Integration features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Dashboard and automation examples](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) |
+| Home Assistant, including Cast speakers | [Install and pair](docs/HOME_ASSISTANT.md#install) · [Integration features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [HUD Quick Controls](docs/QUICK_CONTROLS.md) · [Dashboard and automation examples](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) |
 | Box voice, Piper and other Home Assistant voices | [Voice setup and caching](docs/VOICE.md) |
 | TvOverlay senders and migrating Android TV notifications | [Compatibility](docs/COMPAT.md) |
 
 Questions, setups and ideas go in [Discussions](https://github.com/iwinties/herald/discussions). Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
 
-[0.6.2 changes and upgrade notes](CHANGELOG.md#062) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.0 changes and upgrade notes](CHANGELOG.md#070) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)

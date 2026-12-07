@@ -4,8 +4,8 @@
     "step": {
       "user": {
         "menu_options": {
-          "box": "Add a Herald box",
-          "speakers": "Herald settings"
+          "box": "Add a TV",
+          "speakers": "Herald settings (speakers, voice & Pro)"
         }
       },
       "box": {
@@ -54,7 +54,11 @@
       "init": {
         "menu_options": {
           "speakers": "Cast speakers",
-          "voice": "Default voice"
+          "voice": "Default voice",
+          "pro": "Herald Pro",
+          "quick_controls": "HUD Quick Controls",
+          "quick_controls_labels": "Quick Control labels",
+          "adb_updates": "TV app updates (ADB)"
         }
       },
       "volumes": {
@@ -81,13 +85,107 @@
           "language": "Language",
           "options": "Voice options"
         }
+      },
+      "adb_updates": {
+        "title": "TV app updates (LAN ADB)",
+        "description": "Optionally let Home Assistant's Herald app update entity install signed GitHub Releases over LAN ADB (verifies SHA-256 and release certificate before pushing; preserves Accessibility permissions).\n\nDetected TV edition: {detected_edition}\nADB key fingerprint (MD5): {fingerprint}",
+        "data": {
+          "adb_update_enabled": "Enable one-click LAN ADB updates on this TV",
+          "adb_port": "ADB TCP port",
+          "adb_edition": "APK edition to install",
+          "adb_key_path": "Optional existing ADB private key path (blank creates /config/.storage/herald_adbkey)"
+        }
+      },
+      "pro": {
+        "title": "Herald Pro",
+        "description": "{pro_status}\n\nUnlock Herald Pro once at herald.tbrkr.co ($5.99 one-time for all TVs in your home) — or scan the QR code under Settings → Herald Pro on any TV and Home Assistant will sync it to every paired TV automatically.",
+        "data": {
+          "license_key": "Optional Polar license key or offline token (HRLD1...)",
+          "clear_license": "Remove stored household license from Home Assistant"
+        }
+      },
+      "quick_controls": {
+        "title": "HUD Quick Controls",
+        "description": "{tv_summary}",
+        "data": {
+          "quick_controls": "Entities to show in HUD",
+          "quick_controls_position": "HUD position",
+          "quick_controls_appearance": "Control appearance",
+          "quick_controls_layout": "Bar layout",
+          "quick_controls_look": "Theme look"
+        },
+        "data_description": {
+          "quick_controls": "Select up to 3 entities on Free or up to 10 with Herald Pro (per TV). Rendered in exact selection order (controls, live cameras, and sensors).",
+          "quick_controls_look": "Skins the panel, tiles, corners, font, and tooltips in one setting."
+        },
+        "sections": {
+          "panel_styling": {
+            "name": "Panel & dock styling",
+            "description": "Customize the Quick Controls backdrop, room title, clock, colors, and open/close animation.",
+            "data": {
+              "quick_controls_dock": "Dock backdrop",
+              "quick_controls_title": "Panel header title",
+              "quick_controls_show_clock": "Show live clock inside panel header",
+              "quick_controls_on_color": "Active (ON) color",
+              "quick_controls_dock_color": "Panel background color",
+              "quick_controls_dock_opacity": "Panel background opacity",
+              "quick_controls_transition": "Open / close transition"
+            },
+            "data_description": {
+              "quick_controls_title": "Optional room or header label (up to 40 characters, e.g. Living Room).",
+              "quick_controls_on_color": "Auto follows the selected Look and entity colors, or pick a preset / hex value.",
+              "quick_controls_dock_color": "Optional #RRGGBB override (leave blank to follow the selected Look)."
+            }
+          },
+          "hud_behavior": {
+            "name": "HUD behavior & labels",
+            "description": "Control idle auto-close timers and customize short display names for each control.",
+            "data": {
+              "quick_controls_auto_close": "HUD idle auto-close timer (TV-wide)",
+              "quick_controls_auto_close_domains": "Auto-close HUD after tapping",
+              "edit_labels": "Customize entity labels next"
+            },
+            "data_description": {
+              "quick_controls_auto_close_domains": "Automatically close the HUD immediately after tapping entities in these domains."
+            }
+          },
+          "advanced_overrides": {
+            "name": "Advanced YAML overrides",
+            "description": "Optional power-user style and per-entity overrides in YAML.",
+            "data": {
+              "quick_controls_style": "Bar & tooltip style overrides",
+              "quick_controls_overrides": "Per-entity overrides"
+            },
+            "data_description": {
+              "quick_controls_style": "Optional YAML map overriding bar, dock, or tooltip styling.",
+              "quick_controls_overrides": "Optional YAML map keyed by entity_id (supports name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, preview_camera, style)."
+            }
+          }
+        }
+      },
+      "quick_controls_labels": {
+        "title": "Quick Control labels",
+        "description": "Set short custom labels for each entity on this TV (leave blank to use the Home Assistant name).\n\nCurrent names: {entities}"
       }
     },
     "abort": {
       "no_options": "This entry has no options"
     },
     "error": {
-      "unsupported_speaker": "Select players that support playback and volume control."
+      "unsupported_speaker": "Select players that support playback and volume control.",
+      "invalid_color": "Enter a 6-digit hex color such as #87D1EB or #0F1416.",
+      "invalid_title": "Title must be a single line of at most 40 characters.",
+      "too_many_entities": "Select at most 10 entities for HUD Quick Controls.",
+      "too_many_entities_free": "Free tier supports up to 3 Quick Controls. Unlock Herald Pro on your TV (herald.tbrkr.co) for up to 10 controls, 2-column grid, Quick Controls dock styling, and live stepping.",
+      "invalid_license": "License key could not be verified. Check the key or activate via QR code on your TV.",
+      "cannot_connect": "Could not reach herald.tbrkr.co to verify the key. Check internet access or paste an offline HRLD1 token.",
+      "storage_failed": "Could not save Herald Pro household license to Home Assistant storage. Try again.",
+      "invalid_overrides": "One or more override keys are not recognized. Check the field description for valid keys.",
+      "adb_auth_required": "TV has not authorized this ADB key yet. Accept 'Allow USB debugging?' on your TV (matching the MD5 fingerprint above) and submit again.",
+      "adb_connect_failed": "Could not connect to ADB on this TV. Ensure Network Debugging is enabled and the TCP port matches.",
+      "invalid_adb_key": "The ADB key path could not be read or is not a valid RSA key.",
+      "edition_unknown": "This TV did not report its Herald edition (older TV app). Choose Standard or Remote shortcut explicitly for this update.",
+      "unsupported_edition": "Google Play builds update through Google Play rather than LAN ADB."
     }
   },
   "issues": {

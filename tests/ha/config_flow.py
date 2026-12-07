@@ -445,6 +445,7 @@ async def exercise(hass, a, b, root):
             "tts_configured": True,
             "provider_options_configured": True,
             "language_configured": False,
+            "pro_license_configured": False,
         }
         assert (
             "private" not in json.dumps(speaker_report)
@@ -458,7 +459,7 @@ async def exercise(hass, a, b, root):
 
         async def branch(name):
             menu = await manager.async_init(settings.entry_id)
-            assert set(menu["menu_options"]) == {"speakers", "voice"}
+            assert set(menu["menu_options"]) == {"speakers", "voice", "pro"}
             return await manager.async_configure(
                 menu["flow_id"], {"next_step_id": name}
             )
@@ -508,6 +509,304 @@ async def exercise(hass, a, b, root):
             **night,
         }
         print("PASS the default voice can be cleared without configuring speakers")
+
+        # TV entry options: menu includes Herald Pro + Quick Controls, collapsible sections, 10-entity validation + sticky selections, inline label step, and menu-driven label editing.
+        qc_init_menu = await manager.async_init(entry.entry_id)
+        assert qc_init_menu["type"] == "menu" and set(qc_init_menu["menu_options"]) == {"quick_controls", "adb_updates", "pro"}, qc_init_menu
+        qc_init = await manager.async_configure(qc_init_menu["flow_id"], {"next_step_id": "quick_controls"})
+        assert qc_init["step_id"] == "quick_controls", qc_init
+        eleven = [f"light.qc_{i}" for i in range(11)]
+        too_many = await manager.async_configure(
+            qc_init["flow_id"],
+            {
+                "quick_controls": eleven,
+                "quick_controls_position": "bottom_left",
+                "quick_controls_appearance": "quick_control",
+                "panel_styling": {},
+                "hud_behavior": {"edit_labels": True},
+                "advanced_overrides": {
+                    "quick_controls_overrides": {
+                        "light.qc_0": {"icon": "mdi:wall-sconce", "confirm": True},
+                    },
+                },
+            },
+        )
+        assert too_many["type"] == "form" and too_many["errors"]["quick_controls"] == "too_many_entities", too_many
+        # Unrelated submitted choices stay preserved on validation error.
+        suggested = {
+            k.schema: k.description.get("suggested_value")
+            for k in too_many["data_schema"].schema
+            if hasattr(k, "description") and isinstance(k.description, dict) and "suggested_value" in k.description
+        }
+        assert suggested.get("quick_controls_position") == "bottom_left", suggested
+        assert suggested.get("quick_controls_appearance") == "quick_control", suggested
+        qc_labels = await manager.async_configure(
+            too_many["flow_id"],
+            {
+                "quick_controls": eleven[:10],
+                "panel_styling": {},
+                "hud_behavior": {"edit_labels": True},
+                "advanced_overrides": {
+                    "quick_controls_overrides": {
+                        "light.qc_0": {"icon": "mdi:wall-sconce", "confirm": True},
+                    },
+                },
+            },
+        )
+        assert qc_labels["step_id"] == "quick_controls_labels", qc_labels
+        await manager.async_configure(
+            qc_labels["flow_id"],
+            {"light.qc_0": "Sconces", "light.qc_1": "Foyer"},
+        )
+        qc_opts = dict(entry.options)
+        assert qc_opts["quick_controls"] == eleven[:10], qc_opts
+        assert (
+            qc_opts["quick_controls_position"] == "bottom_right"
+            and qc_opts["quick_controls_layout"] == "grid"
+            and qc_opts["quick_controls_appearance"] == "square"
+            and qc_opts["quick_controls_dock"] == "panel"
+            and "edit_labels" not in qc_opts
+        ), qc_opts
+        assert qc_opts["quick_controls_overrides"] == {
+            "light.qc_0": {"name": "Sconces", "icon": "mdi:wall-sconce", "confirm": True},
+            "light.qc_1": {"name": "Foyer"},
+        }, qc_opts["quick_controls_overrides"]
+        qc_menu = await manager.async_init(entry.entry_id)
+        assert set(qc_menu["menu_options"]) == {"quick_controls", "quick_controls_labels", "adb_updates", "pro"}, qc_menu
+        qc_labels2 = await manager.async_configure(
+            qc_menu["flow_id"], {"next_step_id": "quick_controls_labels"}
+        )
+        assert qc_labels2["step_id"] == "quick_controls_labels", qc_labels2
+        await manager.async_configure(
+            qc_labels2["flow_id"],
+            {"light.qc_0": "", "light.qc_1": "", "light.qc_2": "Boys AC"},
+        )
+        assert entry.options["quick_controls_overrides"] == {
+            "light.qc_0": {"icon": "mdi:wall-sconce", "confirm": True},
+            "light.qc_2": {"name": "Boys AC"},
+        }, entry.options["quick_controls_overrides"]
+        # Quick Controls style/panel/transition/auto-close options + label legend placeholder.
+        hass.states.async_set("light.qc_0", "on", {"friendly_name": "Living Room Sconces"})
+        hass.states.async_set("camera.front_door", "idle", {"friendly_name": "Front Door"})
+        qc_menu2 = await manager.async_init(entry.entry_id)
+        qc_form = await manager.async_configure(
+            qc_menu2["flow_id"], {"next_step_id": "quick_controls"}
+        )
+        qb_labels = await manager.async_configure(
+            qc_form["flow_id"],
+            {
+                "quick_controls": ["light.qc_0", "camera.front_door"],
+                "quick_controls_appearance": "quick_control",
+                "panel_styling": {
+                    "quick_controls_title": "Living Room",
+                    "quick_controls_show_clock": True,
+                    "quick_controls_on_color": "amber",
+                    "quick_controls_dock_color": "#0F1416",
+                    "quick_controls_dock_opacity": "90",
+                    "quick_controls_transition": "slide",
+                },
+                "hud_behavior": {
+                    "quick_controls_auto_close": "30",
+                    "quick_controls_auto_close_domains": ["camera", "script"],
+                    "edit_labels": True,
+                },
+                "advanced_overrides": {},
+            },
+        )
+        assert qb_labels["step_id"] == "quick_controls_labels", qb_labels
+        assert "Living Room Sconces" in qb_labels["description_placeholders"]["entities"], qb_labels
+        assert "Front Door" in qb_labels["description_placeholders"]["entities"], qb_labels
+        await manager.async_configure(qb_labels["flow_id"], {"light.qc_0": "Sconces"})
+        qb_opts = dict(entry.options)
+        assert (
+            qb_opts["quick_controls_appearance"] == "quick_control"
+            and qb_opts["quick_controls_title"] == "Living Room"
+            and qb_opts["quick_controls_show_clock"] is True
+            and qb_opts["quick_controls_on_color"] == "amber"
+            and qb_opts["quick_controls_dock_color"] == "#0F1416"
+            and qb_opts["quick_controls_dock_opacity"] == 90
+            and qb_opts["quick_controls_transition"] == "slide"
+            and qb_opts["quick_controls_auto_close"] == 30
+            and qb_opts["quick_controls_auto_close_domains"] == ["camera", "script"]
+        ), qb_opts
+        # H1 & H10: invalid color / title / override keys show form errors & expand errored sections; omitting optional fields clears them.
+        qc_menu3 = await manager.async_init(entry.entry_id)
+        qc_form3 = await manager.async_configure(qc_menu3["flow_id"], {"next_step_id": "quick_controls"})
+        bad_res = await manager.async_configure(
+            qc_form3["flow_id"],
+            {
+                "quick_controls": ["light.qc_0"],
+                "panel_styling": {
+                    "quick_controls_title": "X" * 41,
+                    "quick_controls_on_color": "not-a-color",
+                    "quick_controls_dock_color": "blue",
+                },
+                "hud_behavior": {},
+                "advanced_overrides": {
+                    "quick_controls_overrides": {"light.qc_0": {"bogus_key": 1}},
+                },
+            },
+        )
+        assert bad_res["errors"] == {
+            "quick_controls_title": "invalid_title",
+            "quick_controls_on_color": "invalid_color",
+            "quick_controls_dock_color": "invalid_color",
+            "quick_controls_overrides": "invalid_overrides",
+        }, bad_res["errors"]
+        section_opts = {
+            k.schema: v.options
+            for k, v in bad_res["data_schema"].schema.items()
+            if hasattr(v, "options")
+        }
+        assert section_opts["panel_styling"]["collapsed"] is False, section_opts
+        assert section_opts["advanced_overrides"]["collapsed"] is False, section_opts
+        assert section_opts["hud_behavior"]["collapsed"] is True, section_opts
+        await manager.async_configure(
+            bad_res["flow_id"],
+            {
+                "quick_controls": ["light.qc_0"],
+                "panel_styling": {"quick_controls_dock_opacity": "auto"},
+                "hud_behavior": {},
+                "advanced_overrides": {},
+            },
+        )
+        cleared_opts = dict(entry.options)
+        assert (
+            cleared_opts["quick_controls_title"] == ""
+            and cleared_opts["quick_controls_dock_color"] == ""
+            and "quick_controls_dock_opacity" not in cleared_opts
+            and cleared_opts["quick_controls_overrides"] == {}
+            and cleared_opts["quick_controls_style"] == {}
+        ), cleared_opts
+        # Opening Herald Pro directly from a TV entry preserves its quick_controls options while syncing household Pro.
+        from custom_components.herald import pro as herald_pro
+        from fake_herald import make_test_pro_keypair, sign_test_pro_token
+
+        box_rt = entry.runtime_data
+        test_priv, test_pub_der = make_test_pro_keypair()
+        orig_pub_der = herald_pro._PUBLIC_KEY_DER
+        herald_pro._PUBLIC_KEY_DER = test_pub_der
+        try:
+            tv_pro_menu = await manager.async_init(entry.entry_id)
+            assert "pro" in tv_pro_menu["menu_options"], tv_pro_menu
+            tv_pro_form = await manager.async_configure(tv_pro_menu["flow_id"], {"next_step_id": "pro"})
+            good_tv_token = sign_test_pro_token(test_priv, "ord_tv_entry_1")
+            await manager.async_configure(tv_pro_form["flow_id"], {"license_key": good_tv_token})
+            assert await herald_pro.async_stored_token(hass) == good_tv_token
+            assert entry.options.get("quick_controls") == ["light.qc_0"]
+            assert "pro_license_token" not in entry.options
+            assert settings.options.get("pro_license_token") == good_tv_token
+            # Clear license from TV entry too — household_opt_out must survive reconciliation with a still-Pro TV!
+            tv_pro_menu2 = await manager.async_init(entry.entry_id)
+            tv_pro_form2 = await manager.async_configure(tv_pro_menu2["flow_id"], {"next_step_id": "pro"})
+            await manager.async_configure(tv_pro_form2["flow_id"], {"clear_license": True})
+            assert await herald_pro.async_stored_token(hass) is None
+            assert entry.options.get("quick_controls") == ["light.qc_0"]
+            assert "pro_license_token" not in settings.options
+            # Simulate startup reload: even though the TV still reports pro=True (license), HA must NOT re-import it!
+            hass.data["herald"]["pro_token_loaded"] = False
+            box_rt.data = {**(box_rt.data or {}), "pro": True, "pro_source": "license"}
+            await herald_pro.async_reconcile_box(hass, box_rt)
+            assert await herald_pro.async_stored_token(hass) is None, "clear_license was silently reversed by reconciliation"
+            # Offline TV deactivation (pro_deactivated=True) must NOT be overwritten when HA reconciles a saved token!
+            await herald_pro.async_save_stored_token(hass, good_tv_token)
+            box_rt.data = {**(box_rt.data or {}), "pro": False, "pro_source": "free", "pro_deactivated": True}
+            await herald_pro.async_reconcile_box(hass, box_rt)
+            assert box_rt.data.get("pro") is False, "offline TV local deactivation was overwritten by HA"
+            await herald_pro.async_save_stored_token(hass, None)
+        finally:
+            herald_pro._PUBLIC_KEY_DER = orig_pub_der
+
+        hass.config_entries.async_update_entry(entry, options={})
+        # Free-tier TV enforces 3-entity cap in Quick Controls form; Herald settings -> pro verifies ECDSA locally, stores token & redacts it.
+        box_rt.data = {**(box_rt.data or {}), "pro": False, "pro_source": "free"}
+        free_menu = await manager.async_init(entry.entry_id)
+        free_init = await manager.async_configure(free_menu["flow_id"], {"next_step_id": "quick_controls"})
+        free_err = await manager.async_configure(
+            free_init["flow_id"],
+            {
+                "quick_controls": ["light.qc_0", "light.qc_1", "light.qc_2", "light.qc_3"],
+                "panel_styling": {},
+                "hud_behavior": {},
+                "advanced_overrides": {},
+            },
+        )
+        assert free_err["type"] == "form" and free_err["errors"]["quick_controls"] == "too_many_entities_free", free_err
+        # Legacy pre-0.7.0 TV missing 'pro' (and/or 'style_v3') fails closed to Free cap and shows upgrade note.
+        legacy_data = {k: v for k, v in (box_rt.data or {}).items() if k not in ("pro", "pro_source", "style_v3")}
+        box_rt.data = legacy_data
+        assert box_rt.quick_controls._is_pro() is False
+        legacy_menu = await manager.async_init(entry.entry_id)
+        legacy_init = await manager.async_configure(legacy_menu["flow_id"], {"next_step_id": "quick_controls"})
+        assert "older Herald app" in legacy_init["description_placeholders"]["tv_summary"], legacy_init
+        legacy_err = await manager.async_configure(
+            legacy_init["flow_id"],
+            {
+                "quick_controls": ["light.qc_0", "light.qc_1", "light.qc_2", "light.qc_3"],
+                "panel_styling": {},
+                "hud_behavior": {},
+                "advanced_overrides": {},
+            },
+        )
+        assert legacy_err["type"] == "form" and legacy_err["errors"]["quick_controls"] == "too_many_entities_free", legacy_err
+        box_rt.data = {**(box_rt.data or {}), "style_v3": True, "pro": True, "pro_source": "license"}
+        herald_pro._PUBLIC_KEY_DER = test_pub_der
+        try:
+            pro_menu = await manager.async_init(settings.entry_id)
+            assert "pro" in pro_menu["menu_options"], pro_menu
+            pro_form = await manager.async_configure(pro_menu["flow_id"], {"next_step_id": "pro"})
+            # Forged/unverified HRLD1 token is rejected locally before saving.
+            bad_res = await manager.async_configure(pro_form["flow_id"], {"license_key": "HRLD1.FORGED.SIG"})
+            assert bad_res["type"] == "form" and bad_res["errors"]["license_key"] == "invalid_license", bad_res
+            good_token = sign_test_pro_token(test_priv, "ord_cfg_flow_1")
+            await manager.async_configure(bad_res["flow_id"], {"license_key": good_token})
+            assert settings.options.get("pro_license_token") == good_token
+            assert await herald_pro.async_stored_token(hass) == good_token
+            sp_diag = await async_get_config_entry_diagnostics(hass, settings)
+            assert sp_diag["options"]["pro_license_configured"] is True
+            assert good_token not in str(sp_diag)
+        finally:
+            herald_pro._PUBLIC_KEY_DER = orig_pub_der
+        print("PASS TV quick-control options default to bottom_right grid/square/panel, validate & clear Quick Controls fields, and show entity names in labels")
+        # T03: Per-TV ADB update options flow (auth error refusal, legacy edition_unknown refusal, enable & preserve QC)
+        from pathlib import Path
+        from unittest.mock import AsyncMock, patch
+        from custom_components.herald import adb_updater as _adb_upd
+
+        adb_menu = await manager.async_init(entry.entry_id)
+        assert "adb_updates" in adb_menu["menu_options"], adb_menu
+        adb_form = await manager.async_configure(adb_menu["flow_id"], {"next_step_id": "adb_updates"})
+        # Opening the ADB updates form does NOT eagerly write a key to disk before the user enables it
+        assert not Path(hass.config.path(".storage", "herald_adbkey")).exists()
+        # Auth refusal keeps form open without saving
+        with patch.object(_adb_upd, "test_adb_connection", side_effect=_adb_upd.AdbUpdateError("adb_auth_required", "auth")):
+            auth_err = await manager.async_configure(
+                adb_form["flow_id"],
+                {"adb_update_enabled": True, "adb_port": 5555, "adb_edition": "auto", "adb_key_path": ""},
+            )
+            assert auth_err["type"] == "form" and auth_err["errors"]["base"] == "adb_auth_required", auth_err
+        # Legacy TV without edition refuses "auto" cleanly
+        orig_ed = box_rt.data.pop("edition", None)
+        try:
+            ed_err = await manager.async_configure(
+                auth_err["flow_id"],
+                {"adb_update_enabled": True, "adb_port": 5555, "adb_edition": "auto", "adb_key_path": ""},
+            )
+            assert ed_err["type"] == "form" and ed_err["errors"]["base"] == "edition_unknown", ed_err
+        finally:
+            if orig_ed is not None:
+                box_rt.data["edition"] = orig_ed
+        # Succeeding ADB test saves adb_update_* options while preserving existing quick_controls options
+        with patch.object(_adb_upd, "test_adb_connection", new=AsyncMock(return_value="/data/app/base.apk")):
+            saved_adb = await manager.async_configure(
+                ed_err["flow_id"],
+                {"adb_update_enabled": True, "adb_port": 5556, "adb_edition": "auto", "adb_key_path": ""},
+            )
+            assert saved_adb["type"] == "create_entry", saved_adb
+        assert entry.options.get("adb_update_enabled") is True
+        assert entry.options.get("adb_port") == 5556
+        assert entry.options.get("adb_edition") == "auto"
+        print("PASS TV ADB update options validate auth/edition and persist alongside Quick Controls")
     finally:
         logging.getLogger().removeHandler(handler)
         await stack.aclose()

@@ -13,15 +13,23 @@ final class ChipLayout {
         final List<Map<String, Object>> visible = new ArrayList<>();
         int offset, hidden;
 
-        void reveal(String id, int start) { reveal(id, start, LIMIT); }
+        void reveal(String id, int start) { reveal(id, start, LIMIT, 1); }
 
-        void reveal(String id, int start, int limit) {
+        void reveal(String id, int start, int limit) { reveal(id, start, limit, 1); }
+
+        void reveal(String id, int start, int limit, int stride) {
             int cap = Math.max(1, limit);
-            offset = Math.max(0, Math.min(start, all.size() - cap));
+            int step = (stride > 1 && cap >= stride) ? stride : 1;
+            int maxOff = Math.max(0, all.size() - cap);
+            offset = Math.max(0, Math.min(start, maxOff));
+            if (step > 1) offset -= offset % step;
             for (int i = 0; i < all.size(); i++) {
                 if (!all.get(i).get("id").equals(id)) continue;
-                if (i < offset) offset = i;
-                if (i >= offset + cap) offset = i - cap + 1;
+                if (i < offset) offset = (i / step) * step;
+                if (i >= offset + cap) {
+                    int needed = i - cap + 1;
+                    offset = ((needed + step - 1) / step) * step;
+                }
             }
             visible.clear();
             visible.addAll(all.subList(offset, Math.min(all.size(), offset + cap)));
@@ -73,7 +81,14 @@ final class ChipLayout {
 
     static int survivor(List<Map<String,Object>> actions, Map<String,Object> selected, int prior) {
         int index = actions.indexOf(selected);
-        return index >= 0 ? index : Math.min(prior, actions.size()-1);
+        if (index >= 0) return index;
+        Object id = selected.get("id");
+        if (id != null) {
+            for (int i = 0; i < actions.size(); i++) {
+                if (id.equals(actions.get(i).get("id"))) return i;
+            }
+        }
+        return Math.min(prior, actions.size()-1);
     }
 
     static boolean keepsPress(List<Map<String,Object>> actions, int index, Map<String,Object> selected) {
@@ -81,7 +96,117 @@ final class ChipLayout {
         return index >= 0 && selected.equals(actions.get(index));
     }
 
+    static int gridColumns(String position, int count) {
+        if (count <= 1) return 1;
+        if (position != null && (position.endsWith("left") || position.endsWith("right"))) return 2;
+        return Math.max(2, (count + 1) / 2);
+    }
+
+    static int gridColumns(String position, Group group) {
+        if (group == null) return 1;
+        return gridColumns(position, group.visible.size() + (group.hidden > 0 ? 1 : 0));
+    }
+
     static int move(Map<String,Group> groups, List<Map<String,Object>> actions, int index, int key) {
+        return move(groups, actions, index, key, "row");
+    }
+
+    static int move(Map<String,Group> groups, List<Map<String,Object>> actions, int index, int key, boolean vertical) {
+        return move(groups, actions, index, key, vertical ? "column" : "row");
+    }
+
+    /** Stable identity for a pending confirmation: chip id + button id + displayed label + occurrence. */
+    static String confirmKey(String id, Map<?, ?> button, Object occurrence) {
+        String btnId = button != null && button.get("id") != null ? String.valueOf(button.get("id")) : "";
+        String btnLabel = button != null && button.get("label") != null ? String.valueOf(button.get("label")) : "";
+        String occ = occurrence != null ? String.valueOf(occurrence) : "";
+        return (id == null ? "" : id) + "\0" + btnId + "\0" + btnLabel + "\0" + occ;
+    }
+
+    static String confirmKey(Map<String, Object> row) {
+        if (row == null) return "";
+        Map<?, ?> btn = row.get("button") instanceof Map ? (Map<?, ?>) row.get("button") : null;
+        return confirmKey(row.get("id") instanceof String ? (String) row.get("id") : null, btn, row.get("occurrence"));
+    }
+
+    /** Strict spatial neighbor inside a 2D grid, or -1 if moving past the grid's outer edge in that direction. */
+    static int moveGridSpatial(Map<String,Group> groups, List<Map<String,Object>> actions, int index, int key) {
+        String currentPos = positionOf(groups, actions.get(index));
+        Group group = currentPos == null ? null : groups.get(currentPos);
+        if (group == null) return -1;
+        int cols = gridColumns(currentPos, group);
+        int local = -1;
+        for (int i = 0; i < group.visible.size(); i++) {
+            if (group.visible.get(i) == actions.get(index)) { local = i; break; }
+        }
+        if (local < 0) return -1;
+        int row = local / cols, col = local % cols;
+        int rows = (group.visible.size() + cols - 1) / cols;
+        int targetRow = row, targetCol = col;
+        if (key == KeyPolicy.LEFT) targetCol--;
+        else if (key == KeyPolicy.RIGHT) targetCol++;
+        else if (key == KeyPolicy.UP) targetRow--;
+        else if (key == KeyPolicy.DOWN) targetRow++;
+        while (targetRow >= 0 && targetRow < rows && targetCol >= 0 && targetCol < cols) {
+            int candLocal = targetRow * cols + targetCol;
+            if (candLocal < group.visible.size()) {
+                int actIdx = actions.indexOf(group.visible.get(candLocal));
+                if (actIdx >= 0) return actIdx;
+            }
+            if (key == KeyPolicy.LEFT) targetCol--;
+            else if (key == KeyPolicy.RIGHT) targetCol++;
+            else if (key == KeyPolicy.UP) targetRow--;
+            else if (key == KeyPolicy.DOWN) targetRow++;
+        }
+        return -1;
+    }
+
+    static int move(Map<String,Group> groups, List<Map<String,Object>> actions, int index, int key, String layoutMode) {
+        if ("grid".equals(layoutMode)) {
+            int spatial = moveGridSpatial(groups, actions, index, key);
+            if (spatial >= 0) return spatial;
+            String currentPos = positionOf(groups, actions.get(index));
+            Group group = currentPos == null ? null : groups.get(currentPos);
+            if (group != null) {
+                int firstAct = index, lastAct = index;
+                while (firstAct > 0 && currentPos.equals(positionOf(groups, actions.get(firstAct - 1)))) firstAct--;
+                while (lastAct + 1 < actions.size() && currentPos.equals(positionOf(groups, actions.get(lastAct + 1)))) lastAct++;
+                int cols = gridColumns(currentPos, group);
+                int local = -1;
+                for (int i = 0; i < group.visible.size(); i++) {
+                    if (group.visible.get(i) == actions.get(index)) { local = i; break; }
+                }
+                // Linear fallback inside the same group keeps ragged, mixed sensor, and overflowing grids 100% reachable,
+                // while Up from the top drawn row (with offset 0) returns index so Overlay exits chip focus cleanly.
+                if (key == KeyPolicy.RIGHT || key == KeyPolicy.DOWN) {
+                    if (index < lastAct) return index + 1;
+                } else if (key == KeyPolicy.LEFT || (key == KeyPolicy.UP && !(local >= 0 && local < cols && group.offset == 0))) {
+                    if (index > firstAct) return index - 1;
+                }
+                // Moving horizontally past the group boundary hops to another position group if one exists.
+                if (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT) {
+                    int dir = key == KeyPolicy.RIGHT ? 1 : -1;
+                    for (int step = 1; step < actions.size(); step++) {
+                        int next = (index + dir * step + actions.size()) % actions.size();
+                        if (!currentPos.equals(positionOf(groups, actions.get(next)))) return next;
+                    }
+                }
+                return index;
+            }
+        }
+        if ("column".equals(layoutMode)) {
+            if (key == KeyPolicy.UP) return Math.max(0, index - 1);
+            if (key == KeyPolicy.DOWN) return Math.min(actions.size() - 1, index + 1);
+            if (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT) {
+                String current = positionOf(groups, actions.get(index));
+                int dir = key == KeyPolicy.RIGHT ? 1 : -1;
+                for (int step = 1; step < actions.size(); step++) {
+                    int next = (index + dir * step + actions.size()) % actions.size();
+                    if (!current.equals(positionOf(groups, actions.get(next)))) return next;
+                }
+            }
+            return index;
+        }
         if (key == KeyPolicy.LEFT) return Math.max(0,index-1);
         if (key == KeyPolicy.RIGHT) return Math.min(actions.size()-1,index+1);
         if (key == KeyPolicy.DOWN) {
@@ -111,6 +236,31 @@ final class ChipLayout {
         return entryKey != 0 && moved == index && (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT);
     }
 
+    /** True when HUD auto-focus should immediately select an actionable chip without stealing from fullscreen media. */
+    static boolean canAutoSelect(boolean hudOpen, boolean pairingVisible, boolean coversStatus,
+            boolean hasSelected, boolean hasFocus, String closeVisibility, boolean hasQuickControl) {
+        return !hasSelected && hudOpen && !pairingVisible && !coversStatus && hasFocus
+                && ("never".equals(closeVisibility) || hasQuickControl);
+    }
+
+    /** Prefers the first actionable quick_control tile when auto-selecting, falling back to the first action overall. */
+    static int preferredAutoSelect(List<Map<String, Object>> actions) {
+        if (actions == null || actions.isEmpty()) return -1;
+        for (int i = 0; i < actions.size(); i++) {
+            if ("quick_control".equals(actions.get(i).get("variant"))) return i;
+        }
+        return 0;
+    }
+
+    /** True when pressing key at a chip bar edge moves spatially toward the focused overlay window. */
+    static boolean towardsWindow(int key, int chipX, int chipY, int winLeft, int winTop, int winRight, int winBottom) {
+        if (key == KeyPolicy.RIGHT) return winRight > chipX && winLeft >= chipX - 8;
+        if (key == KeyPolicy.LEFT) return winLeft < chipX && winRight <= chipX + 8;
+        if (key == KeyPolicy.UP) return winTop < chipY && winBottom <= chipY + 8;
+        if (key == KeyPolicy.DOWN) return winBottom > chipY && winTop >= chipY - 8;
+        return false;
+    }
+
     /** The text x that centers glyph bounds (left and right relative to that x) in a box this wide. */
     static int inkX(int width, int left, int right) {
         return (width - (right - left)) / 2 - left;
@@ -127,5 +277,24 @@ final class ChipLayout {
     static String glowColor(Map<String, Object> visual, String chipColor) {
         if ("border".equals(visual.get("glow"))) return (String) visual.get("border_color");
         return "accent".equals(visual.get("glow")) ? chipColor : null;
+    }
+
+    static int squareNaturalWidth(int measuredW, int padH, int textW, int screenHeight) {
+        int intrinsicW = padH + textW;
+        return Math.max(Math.max(measuredW, intrinsicW), Math.round(screenHeight * .142f));
+    }
+
+    static int tileNaturalWidth(int measuredW, int padH, int textW, int textSizePx, int screenHeight) {
+        int minContentW = padH + textW + Math.round(textSizePx * 3.8f);
+        return Math.max(Math.max(measuredW, minContentW), Math.round(screenHeight * .185f));
+    }
+
+    static int slotMinHeight(boolean isSquare, boolean isQuickControl, String tileSize, boolean hasBadge,
+            boolean hasMeter, int screenHeight) {
+        if (isSquare) return Math.round(screenHeight * .128f);
+        if (!isQuickControl) return 0;
+        if ("tall".equals(tileSize) || hasBadge) return Math.round(screenHeight * .148f);
+        if ("medium".equals(tileSize) || ("auto".equals(tileSize) && hasMeter)) return Math.round(screenHeight * .112f);
+        return Math.round(screenHeight * .058f);
     }
 }

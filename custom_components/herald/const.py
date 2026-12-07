@@ -1,5 +1,5 @@
 DOMAIN = "herald"
-PLATFORMS = ["notify", "binary_sensor", "sensor", "event", "update"]
+PLATFORMS = ["notify", "binary_sensor", "sensor", "event", "update", "switch", "select", "number"]
 # Seconds a TV that was on may stay unreachable before HA raises the not_receiving repair.
 NOT_RECEIVING_AFTER = 900
 SPEAKERS = "speakers"

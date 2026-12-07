@@ -11,9 +11,59 @@ import java.util.Map;
 
 final class SettingsModel {
     static final List<String> SECTIONS = Collections.unmodifiableList(Arrays.asList("Setup", "Pairing & clients", "Looks",
-            "Categories", "Display", "Sound & voice", "Integrations", "Status", "About"));
+            "Categories", "Display", "Sound & voice", "Integrations", "Status", "Herald Pro", "About"));
 
     static final List<String> INTEGRATIONS = Collections.unmodifiableList(Arrays.asList("MQTT", "ntfy", "TvOverlay"));
+
+    static String sectionIcon(String section) {
+        if (section == null) return "mdi:tune";
+        switch (section) {
+            case "Setup": return "mdi:rocket-launch";
+            case "Pairing & clients": return "mdi:link-variant";
+            case "Looks": return "mdi:palette";
+            case "Categories": return "mdi:bell-badge";
+            case "Display": return "mdi:television";
+            case "Sound & voice": return "mdi:volume-high";
+            case "Integrations": return "mdi:puzzle";
+            case "Status": return "mdi:heart-pulse";
+            case "Herald Pro": return "mdi:crown";
+            case "About": return "mdi:information-outline";
+            default: return "mdi:tune";
+        }
+    }
+
+    static boolean isProStyleField(String key) {
+        return key != null && Entitlements.PRO_STYLE_KEYS.contains(key);
+    }
+
+    static String proFeatureHeadline(String rawReason) {
+        if (rawReason == null || rawReason.trim().isEmpty()) {
+            return "This feature requires Herald Pro";
+        }
+        String clean = rawReason.replaceAll("\\s*\\(https?://[^)]*\\)", "").trim();
+        String lower = clean.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("herald pro required for ")) {
+            String subject = clean.substring("Herald Pro required for ".length()).trim();
+            if (subject.endsWith(".")) subject = subject.substring(0, subject.length() - 1).trim();
+            String subLower = subject.toLowerCase(Locale.ROOT);
+            if (subLower.startsWith("the ") && subLower.endsWith(" look")) {
+                String lookId = subject.substring(4, subject.length() - 5).trim();
+                Look builtin = Look.builtin(lookId);
+                String pretty = builtin != null ? builtin.name : lookId.replace('-', ' ').replace('_', ' ');
+                if (!pretty.isEmpty()) pretty = pretty.substring(0, 1).toUpperCase(Locale.ROOT) + pretty.substring(1);
+                return pretty + " is a Herald Pro Look";
+            }
+            if (subLower.contains("advanced visual effects")) return "Visual effects require Herald Pro";
+            if (subLower.contains("grid")) return "2-column Grid layout requires Herald Pro";
+            if (subLower.contains("panel")) return "Panel dock styling requires Herald Pro";
+            if (subLower.contains("metrics")) return "Native Metrics cards require Herald Pro";
+            if (subLower.contains("web") || subLower.contains("lovelace")) return "Lovelace & Web cards require Herald Pro";
+            if (!subject.isEmpty()) {
+                return subject.substring(0, 1).toUpperCase(Locale.ROOT) + subject.substring(1) + " requires Herald Pro";
+            }
+        }
+        return clean;
+    }
 
     static String fieldLabel(String key) {
         switch (key) {
@@ -31,6 +81,7 @@ final class SettingsModel {
             case "chip_visibility": return "Show status chips";
             case "hud_close_visibility": return "Close HUD hint";
             case "hud_on_card": return "HUD when a card arrives";
+            case "hud_idle_timeout": return "HUD idle auto-close";
             case "clock_enabled": return "Show clock";
             case "clock_font": return "Clock typeface";
             case "clock_weight": return "Clock weight";
@@ -70,6 +121,12 @@ final class SettingsModel {
             case "clock_pill": return "Clock pill background";
             case "clock_date": return "Clock date";
             case "clock_seconds": return "Clock seconds";
+            case "blur": return "Frosted glass blur";
+            case "surface": return "Surface fill";
+            case "frame_accent": return "Frame accent";
+            case "edge_glow": return "Screen edge glow";
+            case "dnd": return "Do Not Disturb (Movie Mode)";
+            case "audio_focus": return "Audio focus";
             case "Allowed senders (comma-separated)": return "Allowed senders";
             case "tls": return "TLS";
             default: return key.substring(0, 1).toUpperCase(Locale.ROOT) + key.substring(1).replace('_', ' ');
@@ -105,10 +162,17 @@ final class SettingsModel {
             case "chip_padding": return "Inner padding for status chips.";
             case "chip_gap": return "Space between neighboring status chips.";
             case "chip_max_visible": return "Maximum chips shown per position before the overflow count.";
-            case "chip_layout": return "Arrange status chips in a horizontal row or vertical column.";
+            case "chip_layout": return "Arrange status chips in a horizontal row, vertical column, or 2D grid.";
+            case "hud_idle_timeout": return "Automatically close the HUD after idle seconds (pauses while a camera monitor is open).";
             case "clock_pill": return "Draw a pill behind the clock matching the status chip look.";
             case "clock_date": return "Show a short or full date under the clock.";
             case "clock_seconds": return "Include seconds in the clock display.";
+            case "blur": return "Adds frosted sheen on cards and hardware backdrop blur on Android 12+ TVs.";
+            case "surface": return "Flat fill, accent tint, overhead gradient, studio sweep, or radial vignette.";
+            case "frame_accent": return "Draw viewfinder corner brackets around the card or camera viewport.";
+            case "edge_glow": return "Breathe a soft colored glow along the TV bezel while the card is active.";
+            case "dnd": return "Suppress non-urgent cards and routine chips while watching movies.";
+            case "audio_focus": return "None mixes with TV audio, Duck lowers volume, Pause pauses playback while sounding.";
             default: return null;
         }
     }
@@ -119,6 +183,7 @@ final class SettingsModel {
         if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")) return value + "%";
         if (key.equals("status_edge_inset")) return value + " px at 1080p";
         if (key.equals("duration") || key.equals("sticky_cap")) return value.equals(0) ? "Until cleared" : value + " s";
+        if (key.equals("hud_idle_timeout")) return value.equals(0) ? "Never" : value + " s";
         if (key.equals("max_lines")) return value.equals(0) ? "Unlimited" : String.valueOf(value);
         if (key.endsWith("_visibility") || key.equals("placement") || key.equals("chip_placement")) return fieldLabel(value.toString().replace('_', ' '));
         return "".equals(value) ? "Not set" : String.valueOf(value);

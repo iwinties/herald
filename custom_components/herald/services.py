@@ -4,7 +4,9 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import re
+import time
 from hashlib import sha1, sha256
 from pathlib import Path
 from time import monotonic
@@ -21,8 +23,9 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
+from homeassistant.util import dt
 
-from . import webrtc
+from . import pro, webrtc
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
 from .preview import prepare_preview
@@ -40,6 +43,7 @@ AUDIO = {
     "volume": vol.All(int, vol.Range(min=0, max=100)),
     "urgent": bool,
     "output": vol.In(["auto", "tv", "speaker"]),
+    "audio_focus": vol.In(["none", "duck", "pause"]),
 }
 VOICE = {
     **AUDIO,
@@ -91,15 +95,61 @@ STYLE_V2 = {
     "chip_padding": vol.In(["compact", "normal", "roomy"]),
     "chip_gap": vol.In(["compact", "normal", "roomy"]),
 }
+STYLE_V3 = {
+    "blur": vol.In(["none", "soft", "strong"]),
+    "surface": vol.In(["flat", "tinted", "gradient", "sweep", "radial"]),
+    "frame_accent": vol.In(["none", "brackets"]),
+    "edge_glow": vol.In(["none", "top", "edges", "frame"]),
+    "audio_focus": vol.In(["none", "duck", "pause"]),
+}
 CHIP_STYLE_V2 = {k: STYLE_V2[k] for k in ("chip_size", "chip_padding")}
+CHIP_STYLE_V3 = {k: STYLE_V3[k] for k in ("blur", "surface")}
 DISPLAY_V2_KEYS = {"clock_pill", "clock_date", "clock_seconds", "chip_max_visible", "chip_layout", "hud_on_card"}
+DISPLAY_V3_KEYS = {
+    "dnd", "chip_layouts", "chip_docks", "chip_dock_titles", "chip_dock_clocks",
+    "chip_dock_colors", "chip_dock_opacities", "chip_dock_transitions", "hud_idle_timeout",
+}
+CHIP_POSITIONS = ("top_left", "top", "top_right", "bottom_left", "bottom", "bottom_right")
 
 
-def button_label(value):
-    if (not isinstance(value, str) or not value.strip() or len(value) > 40
-            or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value)):
-        raise vol.Invalid("use a single-line chip action label of 1 to 40 characters")
+def _single_line(limit, label):
+    def check(value):
+        if (not isinstance(value, str) or not value.strip() or len(value) > limit
+                or re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value)):
+            raise vol.Invalid(f"use a single-line {label} of 1 to {limit} characters")
+        return value
+    return check
+
+
+def _clock_hhmm(value):
+    if isinstance(value, str):
+        m = re.match(r"^([01][0-9]|2[0-3]):([0-5][0-9])(?::00)?\Z", value.strip())
+        if m:
+            return f"{m.group(1)}:{m.group(2)}"
+    raise vol.Invalid("use 24-hour HH:MM time (for example, 22:00)")
+
+
+button_label = _single_line(40, "chip action label")
+step_hint = _single_line(24, "step hint")
+sublabel_text = _single_line(40, "sublabel")
+confirm_label_text = _single_line(40, "confirmation prompt")
+
+
+def finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise vol.Invalid("expected a finite number")
     return value
+
+
+METER = vol.Schema({
+    vol.Required("value"): vol.All(finite_number, vol.Range(min=-1000, max=10000)),
+    "min": vol.All(finite_number, vol.Range(min=-1000, max=10000)),
+    "max": vol.All(finite_number, vol.Range(min=-1000, max=10000)),
+    "step": vol.All(finite_number, vol.Range(min=0.01, max=10000)),
+    "unit": vol.All(str, vol.Length(max=8)),
+    "color": COLOR,
+    "style": vol.In(["bar", "ticks", "segmented"]),
+})
 
 # MotionPresets.TRANSITIONS in the TV app.
 TRANSITIONS = vol.In([
@@ -124,9 +174,11 @@ FIELDS = {
         "message": str,
         "from": str,
         "buttons": [dict],
+        "metrics": [dict],
+        "web": dict,
         "image": dict,
         "video": dict,
-        "style": vol.Schema(STYLE_V2, extra=vol.ALLOW_EXTRA),
+        "style": vol.Schema({**STYLE_V2, **STYLE_V3}, extra=vol.ALLOW_EXTRA),
         "priority": str,
         "icon": str,
     },
@@ -137,15 +189,16 @@ FIELDS = {
         "interval": vol.All(int, vol.Range(min=5, max=600)),
         "max": vol.All(int, vol.Range(min=1, max=9)),
         "start": vol.In(["minimized", "expanded"]),
-        "streams": vol.All(cv.ensure_list, vol.Length(min=1, max=16), [vol.Any(str, dict)]),
+        "streams": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [vol.Any(str, dict)]),
+        "urls": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [str]),
         "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=3), [dict]),
         "id": KEY, "title": str, "category": str, "look": str, "icon": str,
-        "style": vol.Schema(STYLE_V2, extra=vol.ALLOW_EXTRA),
+        "style": vol.Schema({**STYLE_V2, **STYLE_V3}, extra=vol.ALLOW_EXTRA),
     },
     "set_hud": {"state": vol.In(["open", "closed"])},
     "focus_monitor": {"id": KEY},
     "clear_card": {"id": KEY, "category": str, "all": vol.In([True])},
-    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **STYLE_V2}, extra=vol.ALLOW_EXTRA)},
+    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **STYLE_V2, **STYLE_V3}, extra=vol.ALLOW_EXTRA)},
     "delete_look": {"id": LOOK_ID},
     "set_display": {
         "clock_enabled": bool,
@@ -162,30 +215,65 @@ FIELDS = {
         "clock_pill": bool,
         "clock_date": vol.In(["none", "short", "full"]),
         "clock_seconds": bool,
+        "chip_look": str,
         "chip_max_visible": vol.All(integer, vol.Range(min=1, max=10)),
-        "chip_layout": vol.In(["row", "column"]),
+        "chip_layout": vol.In(["row", "column", "grid"]),
+        "chip_layouts": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.In(["row", "column", "grid"]))}),
+        "chip_docks": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.In(["none", "scrim", "panel"]))}),
+        "chip_dock_titles": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, "", _single_line(40, "dock title"))}),
+        "chip_dock_clocks": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, bool)}),
+        "chip_dock_colors": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, "", COLOR)}),
+        "chip_dock_opacities": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.All(integer, vol.In(range(0, 101, 5))))}),
+        "chip_dock_transitions": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.In(["slide", "fade", "none"]))}),
+        "hud_idle_timeout": vol.All(integer, vol.Range(min=0, max=600)),
         "status_edge_inset": vol.All(int, vol.Range(min=0, max=96)),
         "clock_size": vol.In(["small", "medium", "large", "xlarge", "huge"]),
         "clock_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
         "tint_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
         "tint_opacity": vol.In(range(0, 61, 5)),
+        "night_start": _clock_hhmm,
+        "night_end": _clock_hhmm,
+        "dnd": bool,
     },
     "set_chip": {
         "look": str,
         "position": str,
         "id": KEY,
         "text": str,
+        "sublabel": sublabel_text,
         "priority": vol.Any(str, int),
         "color": str,
         "icon": str,
         "expires": int,
         "visibility": VISIBILITY,
-        "button": vol.Schema({vol.Required("id"): KEY, vol.Required("label"): button_label, "keep": bool}),
+        "button": vol.Schema({
+            vol.Required("id"): KEY,
+            vol.Required("label"): button_label,
+            "keep": bool,
+            "step": bool,
+            "step_hint": step_hint,
+            "confirm": bool,
+            "confirm_label": confirm_label_text,
+        }),
         "occurrence": KEY,
         "outside_until": vol.All(integer, vol.Range(min=0, max=253402300799)),
+        "countdown_until": vol.All(integer, vol.Range(min=0, max=253402300799)),
+        "countdown_format": vol.In(["auto", "mmss", "short"]),
+        "timer_entity": str,
+        "state": vol.In(["on", "off"]),
+        "kind": vol.In(["status", "control"]),
+        "variant": vol.In(["chip", "tile", "compact", "square", "icon", "quick_control"]),
+        "indicator": vol.In(["none", "toggle", "action", "level", "lock"]),
+        "icon_animation": vol.In(["none", "spin", "pulse"]),
+        "badge": _single_line(16, "badge"),
+        "tile_size": vol.In(["auto", "compact", "medium", "tall"]),
+        "on_color": COLOR,
+        "order": vol.All(integer, vol.Range(min=0, max=999)),
+        "meter": METER,
         "style": vol.Schema({
             **CHIP_FOCUS_STYLE,
             **CHIP_STYLE_V2,
+            **CHIP_STYLE_V3,
             "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
             "icon_color": vol.Any("auto", vol.Match(r"^#[0-9a-fA-F]{6}\Z")),
             "text_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
@@ -323,6 +411,12 @@ async def prepare_card(hass, box, data):
             if not await cached(box, path):
                 await request(box, "upload", "PUT", path, content)
             card["image"] = {"key": key}
+        elif source == "url" and isinstance(image.get("url"), str) and image["url"].startswith("/"):
+            try:
+                base = get_url(hass, prefer_external=False).rstrip("/")
+            except Exception:
+                raise Failure("prepare", "Home Assistant internal URL is not configured") from None
+            card["image"] = {**image, "url": base + image["url"]}
     if "video" in card:
         video = dict(card["video"])
         transport = video.pop("transport", "auto")
@@ -465,10 +559,59 @@ async def require_style_v2(box):
         raise Failure("prepare", "Update the TV app to use the new style and display options")
 
 
-async def card_action(hass, box, data, preview):
-    if STYLE_V2.keys() & (data.get("style") or {}).keys():
+def uses_style_v3(style):
+    if not isinstance(style, dict):
+        return False
+    return bool(STYLE_V3.keys() & style.keys()) or style.get("layout") == "edge_glow"
+
+
+async def require_style_v3(box, feature: str = "blur, surface, frame accent, or edge glow options"):
+    if (box.data or {}).get("style_v3") is True:
+        return
+    status = await request(box, "prepare", "GET", "status")
+    if status.get("style_v3") is not True:
+        raise Failure("prepare", f"Update the TV app to use {feature}")
+
+
+NEW_BUILTIN_LOOKS_070 = pro.PRO_BUILTIN_LOOKS | frozenset({"viewport"})
+
+
+async def _prepare_card_payload(hass, box, data, preview):
+    style = data.get("style") or {}
+    if STYLE_V2.keys() & style.keys():
         await require_style_v2(box)
-    card = await prepare_for_tv(hass, box, data, preview)
+    if uses_style_v3(style):
+        await require_style_v3(box)
+    if "metrics" in data:
+        await require_style_v3(box, "Metrics cards")
+    if "web" in data:
+        await require_style_v3(box, "Lovelace and Web cards")
+    look = data.get("look")
+    if (
+        isinstance(look, str)
+        and look in NEW_BUILTIN_LOOKS_070
+        and look not in getattr(box, "custom_look_ids", frozenset())
+    ):
+        await require_style_v3(box, f"the {look} look")
+    if isinstance(data.get("web"), dict):
+        web = dict(data["web"])
+        if "lovelace_path" in web:
+            lp = web.pop("lovelace_path")
+            if not isinstance(lp, str) or not lp.startswith("/"):
+                raise Failure("prepare", "lovelace_path must start with /")
+            if "url" in web:
+                raise Failure("prepare", "use url or lovelace_path, not both")
+            try:
+                base = get_url(hass, prefer_external=False).rstrip("/")
+            except Exception:
+                raise Failure("prepare", "Home Assistant internal URL is not configured") from None
+            web["url"] = base + lp
+        data = {**data, "web": web}
+    return await prepare_for_tv(hass, box, data, preview)
+
+
+async def card_action(hass, box, data, preview):
+    card = await _prepare_card_payload(hass, box, data, preview)
     return await send_bound(box, "cards", card, retry="announce" in card)
 
 
@@ -487,6 +630,10 @@ async def simple(hass, box, name, data, preview):
     )
     if needs_style_v2:
         await require_style_v2(box)
+    if name in ("show_monitor", "save_look", "set_chip") and uses_style_v3(data.get("style")):
+        await require_style_v3(box)
+    if name == "set_display" and (bool(DISPLAY_V3_KEYS & data.keys()) or data.get("chip_layout") == "grid"):
+        await require_style_v3(box, "the new display, HUD dock, and Quick Controls options")
     if name == "set_display" and "hud_close_visibility" in data:
         current = await request(box, "prepare", "GET", "settings")
         if "hud_close_visibility" not in current.get("display", {}):
@@ -555,11 +702,58 @@ async def simple(hass, box, name, data, preview):
         ]
         if not rows:
             raise Failure("prepare", "unknown snapshot")
-        return await request(box, "request", "PUT", "settings", rows[-1]["settings"])
+        payload = rows[-1]["settings"]
+        if (box.data or {}).get("style_v3") is True:
+            payload = {**payload, "replace": True}
+        return await request(box, "request", "PUT", "settings", payload)
     data = dict(data)
     path = "chips/" + data.pop("id")
     if name == "clear_chip":
         return await request(box, "request", "DELETE", path)
+    if "timer_entity" in data:
+        entity_id = data.pop("timer_entity")
+        st = hass.states.get(entity_id)
+        if st is None or st.state in ("idle", "unavailable", "unknown"):
+            try:
+                return await request(box, "request", "DELETE", path)
+            except Failure as exc:
+                if exc.reply.get("status") == 404:
+                    return {"ok": True}
+                raise
+        label = data.get("text") or st.attributes.get("friendly_name") or entity_id.split(".", 1)[-1]
+        if st.state == "active":
+            raw_end = st.attributes.get("finishes_at")
+            finishes = dt.parse_datetime(raw_end) if isinstance(raw_end, str) else None
+            if finishes is None:
+                raise Failure("prepare", "timer has no finishes_at timestamp")
+            until = int(finishes.timestamp())
+            data["countdown_until"] = until
+            data.setdefault("text", cut(label, 28))
+            data.setdefault("icon", "mdi:timer-outline")
+            data.setdefault("expires", max(1, min(604800, until - int(time.time()) + 15)))
+        elif st.state == "paused":
+            rem = st.attributes.get("remaining") or ""
+            suffix = f" · Paused ({rem})" if rem else " · Paused"
+            data["text"] = cut(label + suffix, 40)
+            data.setdefault("icon", "mdi:timer-pause-outline")
+            data.pop("countdown_until", None)
+            data.pop("countdown_format", None)
+        else:
+            raise Failure("prepare", f"unsupported timer state: {st.state}")
+    if isinstance(data.get("button"), dict):
+        btn = dict(data["button"])
+        if btn.get("step") is False and "step_hint" not in btn:
+            btn.pop("step", None)
+        if btn.get("confirm") is False and "confirm_label" not in btn:
+            btn.pop("confirm", None)
+        data["button"] = btn
+    if {"countdown_until", "countdown_format"} & data.keys():
+        await require_style_v3(box, "countdown timer chips")
+    elif {"state", "kind", "sublabel", "variant", "indicator", "order", "meter", "icon_animation", "badge", "tile_size", "on_color"} & data.keys() or (
+        isinstance(data.get("button"), dict)
+        and bool({"step", "step_hint", "confirm", "confirm_label"} & data["button"].keys())
+    ):
+        await require_style_v3(box, "stateful Quick Controls chip options")
     return await request(box, "request", "PUT", path, data)
 
 
@@ -710,7 +904,7 @@ async def audio(hass, name, data, boxes, speaker_ids, preview):
     rid = data.get("request_id") or uuid4().hex
     fields = {
         k: data[k]
-        for k in ("volume", "output", "urgent", "duck", "chime", "card")
+        for k in ("volume", "output", "urgent", "duck", "audio_focus", "chime", "card")
         if k in data
     }
     fields["request_id"] = rid
@@ -747,6 +941,8 @@ async def audio(hass, name, data, boxes, speaker_ids, preview):
         payload = payloads[target]
         if isinstance(payload, Exception):
             raise payload
+        if "audio_focus" in fields:
+            await require_style_v3(box, "audio_focus")
         speech = {**fields, **payload}
         if spoken:
             reply = await card_action(hass, box, {**card, "announce": speech}, preview)
@@ -764,10 +960,7 @@ async def audio(hass, name, data, boxes, speaker_ids, preview):
                 )
             return answer
         if isinstance(speech.get("card"), dict):
-            if STYLE_V2.keys() & (speech["card"].get("style") or {}).keys():
-                await require_style_v2(box)
-            if "video" in speech["card"] or "image" in speech["card"]:
-                speech["card"] = await prepare_for_tv(hass, box, speech["card"], preview)
+            speech["card"] = await _prepare_card_payload(hass, box, speech["card"], preview)
         return await send_bound(box, "announce", speech, retry=True)
 
     async def send_tv(target, box):
@@ -879,8 +1072,26 @@ def register(hass):
             else {i: available[i] for i in ids or []}
         )
         if call.service == "show_monitor":
+            raw_streams = list(data.get("streams") or [])
+            raw_urls = list(data.pop("urls", None) or [])
+            cleaned_urls = []
+            allowed_url_schemes = (*webrtc.PLAYABLE, webrtc.SECURE)
+            for raw in raw_urls:
+                cleaned = raw.strip()
+                if not cleaned:
+                    raise ServiceValidationError("Stream URLs cannot be empty")
+                if not webrtc.tv_plays(cleaned, allowed_url_schemes):
+                    raise ServiceValidationError(
+                        "Enter a playable stream URL (rtsp, rtsps, http or https); use Streams for camera entities"
+                    )
+                cleaned_urls.append({"url": cleaned})
+            sources = raw_streams + cleaned_urls
+            if not sources:
+                raise ServiceValidationError("Select at least one camera or stream URL")
+            if len(sources) > 16:
+                raise ServiceValidationError("Select at most 16 streams in total")
             data["streams"] = await prepare_monitor(
-                hass, data["streams"], call.context.user_id, webrtc.schemes_of(boxes.values())
+                hass, sources, call.context.user_id, webrtc.schemes_of(boxes.values())
             )
         if call.service in ("announce", "play_sound") or (
             call.service == "show_card" and data.get("announce")
@@ -922,7 +1133,7 @@ def register(hass):
         for key, validator in fields.items():
             field = (
                 vol.Required(key)
-                if (name, key) in (("show_monitor", "streams"), ("set_hud", "state")) or (
+                if (name, key) == ("set_hud", "state") or (
                     key == "id"
                     and name in ("set_chip", "clear_chip", "save_look", "delete_look")
                 )

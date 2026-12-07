@@ -162,4 +162,24 @@ git push -q origin "HEAD:refs/tags/$tag"
 mkdir -p "$FIXTURE_GH/$tag/assets"
 cp "out/$apk" "out/$apk.sha256" "$FIXTURE_GH/$tag/assets/"
 "$run" verify
+
+# Validate Obtainium preset export format ({"apps": [...]}) and edition APK regex isolation
+python3 - "$root" <<'PY'
+import json, pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+cases = [
+    ("docs/obtainium/herald-standard.json", "herald-0.7.0.apk", "herald-0.7.0-remote-shortcut.apk"),
+    ("docs/obtainium/herald-remote-shortcut.json", "herald-0.7.0-remote-shortcut.apk", "herald-0.7.0.apk"),
+]
+for rel, must_match, must_not in cases:
+    doc = json.loads((root / rel).read_text())
+    assert isinstance(doc.get("apps"), list) and len(doc["apps"]) == 1, f"{rel}: expected apps list"
+    app = doc["apps"][0]
+    assert app.get("id") == "co.tbrkr.herald", rel
+    assert app.get("url") == "https://github.com/iwinties/herald", rel
+    settings = json.loads(app["additionalSettings"])
+    pat = re.compile(settings["apkFilterRegEx"])
+    assert pat.search(must_match), f"{rel}: regex did not match {must_match}"
+    assert not pat.search(must_not), f"{rel}: regex falsely matched {must_not}"
+PY
 echo "PASS two-edition release, draft recovery, published conflicts and legacy verification"

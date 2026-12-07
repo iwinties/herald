@@ -6,7 +6,9 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.widget.FrameLayout;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
@@ -17,6 +19,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -44,11 +47,22 @@ import java.util.function.IntConsumer;
 
 /** Local, D-pad-operated controls. The service owns all settings and pairing state. */
 public final class SettingsActivity extends Activity {
-    private static final int TEXT = 0xffe8ecf2, MUTED = 0xff93a0b4, BLUE = 0xff3ba3e0;
+    private static final int TEXT = 0xffe8ecf2, MUTED = 0xff93a0b4, SUBTLE = 0xff6e7e94, BLUE = 0xff3ba3e0;
+    private static final int GOLD_LIGHT = 0xfff7d972, GOLD_MID = 0xffe5b83b, GOLD_DARK = 0xffc68616;
+    private static final int GOLD_STROKE = 0xffffeba8, GOLD_INK = 0xff1b1203, GOLD_TEXT = 0xfff5d46e;
+    private static final int GREEN = 0xff66bb6a, GREEN_BG = 0x2666bb6a;
+    private static final int AMBER = 0xffffb74d, AMBER_BG = 0x26ffb74d;
+    private static final int RED = 0xffe57373, RED_BG = 0x24e57373;
     private static final String COLORS = "#4FC3F7 #FFB74D #81C784 #E57373 #BA68C8 #FFF176 #90A4AE #B0BEC5 #4DB6AC #F06292 #000000 #FFFFFF";
     private final Handler main = new Handler(android.os.Looper.getMainLooper());
-    private final List<Button> tabs = new ArrayList<>();
+    private final List<View> tabs = new ArrayList<>();
+    private final List<View> tabIndicators = new ArrayList<>();
+    private final List<TextView> tabLabels = new ArrayList<>();
+    private ScrollView contentScroll;
     private LinearLayout rows;
+    private LinearLayout footerBar;
+    private View brandProBadge;
+    private View proTabBadge, proTabActiveDot;
     private TextView ntfyStatus;
     private TextView pairingStatus, pairingFingerprint;
     private final List<TextView> statusViews = new ArrayList<>();
@@ -58,7 +72,7 @@ public final class SettingsActivity extends Activity {
     private boolean receiving;
     private String receivingStatus;
     private TestCard testCard;
-    private LookPreview liveLook;
+    private FrameLayout liveLookOverlay;
     private View previewTile;
     private final Runnable endPreview = this::dismissLookPreview;
     private HeraldService service;
@@ -72,16 +86,35 @@ public final class SettingsActivity extends Activity {
     private String editingLook, integration;
     private boolean pickingLook;
     private Auth.Client selectedClient;
+    private String proCode, proPollToken, proUrl, proError;
+    private boolean proBusy;
+    private int proSessionGen, proConsecutiveErrors;
+    private long proDeadlineElapsedMs, proMaxDeadlineElapsedMs;
+    private Entitlements fallbackEntitlements;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        Entitlements.setPlayBuild(HeraldService.readPlayBuildFlag(this));
         receiving = HeraldService.receiving(this);
         section = state == null ? 0 : Math.max(0, SettingsModel.SECTIONS.indexOf(state.getString("sectionName")));
         if (state != null && SettingsModel.INTEGRATIONS.contains(state.getString("integration")))
             integration = state.getString("integration");
+        if (state != null) {
+            long savedDeadline = state.getLong("proDeadlineElapsedMs", 0L);
+            String savedCode = state.getString("proCode");
+            String savedTok = state.getString("proPollToken");
+            String savedUrl = state.getString("proUrl");
+            if (savedCode != null && savedTok != null && savedUrl != null && savedDeadline > SystemClock.elapsedRealtime()) {
+                proCode = savedCode;
+                proPollToken = savedTok;
+                proUrl = savedUrl;
+                proDeadlineElapsedMs = savedDeadline;
+                proMaxDeadlineElapsedMs = state.getLong("proMaxDeadlineElapsedMs", savedDeadline);
+            }
+        }
         LinearLayout frame = new LinearLayout(this);
         frame.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xff11151c, 0xff0b0e13}));
+                new int[]{0xff10151e, 0xff090d13}));
         frame.setOrientation(LinearLayout.HORIZONTAL);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         frame.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -102,25 +135,120 @@ public final class SettingsActivity extends Activity {
                     + left + "," + top + "," + right + "," + bottom);
             return insets;
         });
-        LinearLayout sections = column(frame, R.id.herald_rail, 24);
-        rows = column(frame, R.id.herald_content, 76);
+        LinearLayout sections = column(frame, R.id.herald_rail, 25);
+        View railDivider = new View(this);
+        railDivider.setBackgroundColor(0xff1f2a38);
+        frame.addView(railDivider, new LinearLayout.LayoutParams(Math.max(1, sh(.0015f)), -1));
+
+        LinearLayout rightPane = new LinearLayout(this);
+        rightPane.setOrientation(LinearLayout.VERTICAL);
+        frame.addView(rightPane, new LinearLayout.LayoutParams(0, -1, 75));
+        contentScroll = new ScrollView(this);
+        contentScroll.setId(R.id.herald_content);
+        contentScroll.setFocusable(false);
+        contentScroll.setFillViewport(true);
+        rightPane.addView(contentScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        rows = new LinearLayout(this);
+        rows.setPadding(sh(.038f), sh(.034f), sh(.038f), sh(.028f));
+        rows.setClipToPadding(false);
+        rows.setClipChildren(false);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        contentScroll.addView(rows);
+
+        View footerLine = new View(this);
+        footerLine.setBackgroundColor(0x1effffff);
+        rightPane.addView(footerLine, new LinearLayout.LayoutParams(-1, Math.max(1, sh(.0012f))));
+        footerBar = new LinearLayout(this);
+        footerBar.setOrientation(LinearLayout.HORIZONTAL);
+        footerBar.setGravity(Gravity.CENTER_VERTICAL);
+        footerBar.setBackgroundColor(0x990c1118);
+        footerBar.setPadding(sh(.038f), sh(.011f), sh(.038f), sh(.011f));
+        footerBar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        rightPane.addView(footerBar, new LinearLayout.LayoutParams(-1, -2));
+
         LinearLayout brand = new LinearLayout(this);
         brand.setGravity(Gravity.CENTER_VERTICAL);
         sections.addView(brand);
         android.widget.ImageView mark = new android.widget.ImageView(this);
         mark.setImageResource(R.drawable.herald_mark);
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        brand.addView(mark, new LinearLayout.LayoutParams(sh(.075f), sh(.075f)));
-        heading(brand, " Herald", .038f, TEXT, true);
-        brand.setPadding(0, 0, 0, sh(.025f));
+        brand.addView(mark, new LinearLayout.LayoutParams(sh(.066f), sh(.066f)));
+        heading(brand, " Herald", .036f, TEXT, true);
+        brandProBadge = proBadge(true);
+        LinearLayout.LayoutParams bplp = new LinearLayout.LayoutParams(-2, -2);
+        bplp.leftMargin = sh(.010f);
+        brand.addView(brandProBadge, bplp);
+        brand.setPadding(sh(.006f), 0, 0, sh(.026f));
+
         for (int i = 0; i < SettingsModel.SECTIONS.size(); i++) {
             final int index = i;
-            Button tab = button(sections, SettingsModel.SECTIONS.get(i));
+            final String tabName = SettingsModel.SECTIONS.get(i);
+            final boolean isProTab = "Herald Pro".equals(tabName);
+            if ("Status".equals(tabName)) {
+                View sep = new View(this);
+                sep.setBackgroundColor(0x22ffffff);
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, Math.max(1, sh(.0012f)));
+                slp.topMargin = sh(.012f);
+                slp.bottomMargin = sh(.010f);
+                sections.addView(sep, slp);
+            }
+            LinearLayout tab = new LinearLayout(this) {
+                @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+            };
+            tab.setOrientation(LinearLayout.HORIZONTAL);
+            tab.setGravity(Gravity.CENTER_VERTICAL);
+            tab.setFocusable(true);
+            tab.setContentDescription(tabName);
             StateListDrawable background = new StateListDrawable();
-            background.addState(new int[]{android.R.attr.state_focused}, shape(0xff254863, true));
-            background.addState(new int[]{android.R.attr.state_selected}, shape(0xff293b4b, false));
-            background.addState(new int[0], shape(android.graphics.Color.TRANSPARENT, false));
+            if (isProTab) {
+                background.addState(new int[]{android.R.attr.state_focused}, shapeStroke(0xff382c12, GOLD_MID));
+                background.addState(new int[]{android.R.attr.state_selected}, shape(0xff2a2518, false));
+            } else {
+                background.addState(new int[]{android.R.attr.state_focused}, shape(0xff21435e, true));
+                background.addState(new int[]{android.R.attr.state_selected}, shape(0xff223242, false));
+            }
+            background.addState(new int[0], shape(Color.TRANSPARENT, false));
             tab.setBackground(background);
+            tab.setPadding(sh(.008f), 0, sh(.014f), 0);
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, sh(.053f));
+            tlp.topMargin = sh(.004f);
+            sections.addView(tab, tlp);
+
+            View indicator = new View(this);
+            GradientDrawable indDraw = new GradientDrawable();
+            indDraw.setCornerRadius(sh(.004f));
+            indDraw.setColor(isProTab ? GOLD_MID : BLUE);
+            indicator.setBackground(indDraw);
+            indicator.setVisibility(View.INVISIBLE);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Math.max(3, sh(.004f)), sh(.026f));
+            ilp.rightMargin = sh(.012f);
+            tab.addView(indicator, ilp);
+            tabIndicators.add(indicator);
+
+            View iconView = IconViews.make(this, SettingsModel.sectionIcon(tabName), sh(.023f),
+                    isProTab ? GOLD_TEXT : MUTED, null);
+            if (iconView != null) {
+                iconView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(sh(.028f), sh(.028f));
+                iclp.rightMargin = sh(.012f);
+                tab.addView(iconView, iclp);
+            }
+
+            TextView labelView = new TextView(this);
+            styleText(labelView);
+            labelView.setText(tabName);
+            labelView.setTextColor(isProTab ? GOLD_TEXT : TEXT);
+            labelView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tab.addView(labelView, new LinearLayout.LayoutParams(0, -2, 1f));
+            tabLabels.add(labelView);
+
+            if (isProTab) {
+                proTabBadge = proBadge(true);
+                tab.addView(proTabBadge, new LinearLayout.LayoutParams(-2, -2));
+                proTabActiveDot = statusPill("Active", GREEN, GREEN_BG, 0x6666bb6a);
+                tab.addView(proTabActiveDot, new LinearLayout.LayoutParams(-2, -2));
+            }
+
             tab.setFocusedByDefault(i == section);
             tabs.add(tab);
             tab.setOnFocusChangeListener((v, focus) -> {
@@ -136,6 +264,7 @@ public final class SettingsActivity extends Activity {
         }
         rendering = true;
         setContentView(frame);
+        refreshChrome();
         tabs.get(section).requestFocus();
         rendering = false;
         if (Build.VERSION.SDK_INT >= 33) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
@@ -146,6 +275,13 @@ public final class SettingsActivity extends Activity {
         super.onSaveInstanceState(state);
         state.putString("sectionName", SettingsModel.SECTIONS.get(section));
         state.putString("integration", integration);
+        if (proCode != null && proPollToken != null && proUrl != null && proDeadlineElapsedMs > SystemClock.elapsedRealtime()) {
+            state.putString("proCode", proCode);
+            state.putString("proPollToken", proPollToken);
+            state.putString("proUrl", proUrl);
+            state.putLong("proDeadlineElapsedMs", proDeadlineElapsedMs);
+            state.putLong("proMaxDeadlineElapsedMs", proMaxDeadlineElapsedMs);
+        }
     }
 
     @Override public void onStart() {
@@ -155,10 +291,19 @@ public final class SettingsActivity extends Activity {
                 && !getSharedPreferences("herald", MODE_PRIVATE).getBoolean("start_error", false))
             resumedOnOpen = HeraldService.tryStart(this, "open");
         poll.run();
+        if (proCode != null && proPollToken != null && !activeEntitlements().isPro()) {
+            if (proDeadlineElapsedMs > 0L && SystemClock.elapsedRealtime() < proDeadlineElapsedMs) {
+                proSessionGen++;
+                scheduleProPoll(proSessionGen, proCode, proPollToken, 1000L);
+            } else {
+                stopProPoll();
+            }
+        }
     }
 
     @Override public void onResume() {
         super.onResume();
+        fallbackEntitlements = null;
         render(rows.indexOfChild(rows.getFocusedChild()));
     }
 
@@ -168,6 +313,10 @@ public final class SettingsActivity extends Activity {
         dismissLookPreview();
         if (testCard != null) testCard.dismiss();
         if (pairingStatus != null) pairingStatus.setText("");
+        // Suspend polling without discarding an active QR session so returning from background resumes seamlessly.
+        // If no code was issued yet, clear the busy flag so returning does not strand the waiting screen.
+        proSessionGen++;
+        if (proCode == null) proBusy = false;
         secureCode(false);
         main.removeCallbacks(poll);
         super.onStop();
@@ -189,7 +338,13 @@ public final class SettingsActivity extends Activity {
                 shownConflict = conflict;
                 shownSuggestion = suggestion;
                 service = current;
+                if (service != null) fallbackEntitlements = null;
                 render(focused);
+            }
+            if ((proCode != null || proBusy) && activeEntitlements().isPro()) {
+                stopProPoll();
+                feedback("Herald Pro unlocked!");
+                render(0);
             }
             if (service != null && pairingStatus != null) {
                 String paired = service.auth().pairedName();
@@ -204,7 +359,7 @@ public final class SettingsActivity extends Activity {
 
     @Override public void onBackPressed() { back(); }
     private void back() {
-        if (liveLook != null) { dismissLookPreview(); return; }
+        if (liveLookOverlay != null) { dismissLookPreview(); return; }
         if (testCard != null && testCard.dismiss()) return;
         if (pickingLook) {
             pickingLook = false;
@@ -228,6 +383,9 @@ public final class SettingsActivity extends Activity {
             render(0);
             View link = rows.findViewWithTag(previous);
             if (link != null) link.requestFocus();
+        } else if (proCode != null || proBusy) {
+            stopProPoll();
+            render(0);
         } else if (rows.hasFocus()) {
             tabs.get(section).requestFocus();
         } else finish();
@@ -240,10 +398,10 @@ public final class SettingsActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setId(id);
         scroll.setFocusable(false);
-        if (id == R.id.herald_rail) scroll.setBackgroundColor(0xff19232d);
+        if (id == R.id.herald_rail) scroll.setBackgroundColor(0xff141c26);
         frame.addView(scroll, new LinearLayout.LayoutParams(0, -1, weight));
         LinearLayout column = new LinearLayout(this);
-        column.setPadding(sh(.034f), sh(.038f), sh(.034f), sh(.03f));
+        column.setPadding(sh(.022f), sh(.034f), sh(.020f), sh(.028f));
         column.setClipToPadding(false);
         // Let focus outlines draw into the column padding.
         column.setClipChildren(false);
@@ -252,11 +410,143 @@ public final class SettingsActivity extends Activity {
         return column;
     }
     private GradientDrawable shape(int fill, boolean stroke) {
+        return shapeStroke(fill, stroke ? BLUE : 0);
+    }
+    private GradientDrawable shapeStroke(int fill, int strokeColor) {
         GradientDrawable draw = new GradientDrawable();
         draw.setColor(fill);
         draw.setCornerRadius(sh(.012f));
-        if (stroke) draw.setStroke(2, BLUE);
+        if (strokeColor != 0) draw.setStroke(Math.max(2, sh(.0022f)), strokeColor);
         return draw;
+    }
+    private GradientDrawable cardBox(int topColor, int bottomColor, int strokeColor, float radiusFraction) {
+        GradientDrawable draw = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{topColor, bottomColor});
+        draw.setCornerRadius(sh(radiusFraction));
+        if (strokeColor != 0) draw.setStroke(Math.max(1, sh(.0016f)), strokeColor);
+        return draw;
+    }
+    private TextView proBadge(boolean compact) {
+        TextView badge = new TextView(this);
+        badge.setText("PRO");
+        badge.setTextColor(GOLD_INK);
+        badge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(compact ? .0145f : .0175f));
+        badge.setLetterSpacing(0.08f);
+        badge.setIncludeFontPadding(false);
+        badge.setSingleLine(true);
+        badge.setGravity(Gravity.CENTER);
+        int hPad = sh(compact ? .010f : .014f);
+        int vPad = sh(compact ? .0035f : .005f);
+        badge.setPadding(hPad, vPad, hPad, vPad);
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[]{GOLD_LIGHT, GOLD_MID, GOLD_DARK});
+        bg.setCornerRadius(sh(.03f));
+        bg.setStroke(Math.max(1, sh(.0014f)), GOLD_STROKE);
+        badge.setBackground(bg);
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return badge;
+    }
+    private TextView statusPill(String text, int fg, int bgColor, int strokeColor) {
+        TextView pill = new TextView(this);
+        pill.setText(text);
+        pill.setTextColor(fg);
+        pill.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0165f));
+        pill.setIncludeFontPadding(false);
+        pill.setSingleLine(true);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(sh(.012f), sh(.0045f), sh(.012f), sh(.0045f));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(sh(.03f));
+        if (strokeColor != 0) bg.setStroke(Math.max(1, sh(.0012f)), strokeColor);
+        pill.setBackground(bg);
+        pill.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return pill;
+    }
+    private View toggleSwitch(boolean on) {
+        int trackW = sh(.052f);
+        int trackH = sh(.028f);
+        int thumbD = sh(.020f);
+        int pad = (trackH - thumbD) / 2;
+        FrameLayout track = new FrameLayout(this);
+        GradientDrawable trackBg = new GradientDrawable();
+        trackBg.setCornerRadius(trackH / 2f);
+        trackBg.setColor(on ? BLUE : 0xff2b3646);
+        trackBg.setStroke(Math.max(1, sh(.0014f)), on ? 0xff7fd0fa : 0xff465468);
+        track.setBackground(trackBg);
+        View thumb = new View(this);
+        GradientDrawable thumbBg = new GradientDrawable();
+        thumbBg.setShape(GradientDrawable.OVAL);
+        thumbBg.setColor(on ? 0xffffffff : 0xffadb9ca);
+        thumb.setBackground(thumbBg);
+        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(thumbD, thumbD,
+                (on ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL);
+        tlp.leftMargin = pad;
+        tlp.rightMargin = pad;
+        track.addView(thumb, tlp);
+        track.setLayoutParams(new LinearLayout.LayoutParams(trackW, trackH));
+        track.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return track;
+    }
+    private void bindLeftToRail(View view) {
+        view.setOnKeyListener((v, key, event) -> {
+            if (key != KeyEvent.KEYCODE_DPAD_LEFT) return false;
+            if (event.getAction() == KeyEvent.ACTION_DOWN) tabs.get(section).requestFocus();
+            return true;
+        });
+    }
+    private LinearLayout accentCtaButton(LinearLayout parent, String mdiIcon, String labelText, boolean gold, Runnable run) {
+        LinearLayout btn = new LinearLayout(this) {
+            @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+        };
+        btn.setOrientation(LinearLayout.HORIZONTAL);
+        btn.setGravity(Gravity.CENTER);
+        btn.setFocusable(true);
+        btn.setContentDescription(labelText);
+        StateListDrawable states = new StateListDrawable();
+        if (gold) {
+            GradientDrawable focused = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xffffe38a, GOLD_LIGHT, GOLD_MID});
+            focused.setCornerRadius(sh(.014f));
+            focused.setStroke(Math.max(3, sh(.003f)), 0xffffffff);
+            GradientDrawable normal = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{GOLD_LIGHT, GOLD_MID, GOLD_DARK});
+            normal.setCornerRadius(sh(.014f));
+            normal.setStroke(Math.max(1, sh(.0015f)), GOLD_STROKE);
+            states.addState(new int[]{android.R.attr.state_focused}, focused);
+            states.addState(new int[0], normal);
+        } else {
+            GradientDrawable focused = shapeStroke(0xff4db3eb, 0xffffffff);
+            GradientDrawable normal = shapeStroke(0xff2b87bc, 0xff67c2f0);
+            states.addState(new int[]{android.R.attr.state_focused}, focused);
+            states.addState(new int[0], normal);
+        }
+        btn.setBackground(states);
+        btn.setPadding(sh(.026f), sh(.013f), sh(.026f), sh(.013f));
+        btn.setOnFocusChangeListener(this::scale);
+        int ink = gold ? GOLD_INK : 0xffffffff;
+        if (mdiIcon != null) {
+            View ic = IconViews.make(this, mdiIcon, sh(.024f), ink, null);
+            if (ic != null) {
+                ic.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(sh(.028f), sh(.028f));
+                iclp.rightMargin = sh(.010f);
+                btn.addView(ic, iclp);
+            }
+        }
+        TextView tv = new TextView(this);
+        tv.setText(labelText);
+        tv.setTextColor(ink);
+        tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0225f));
+        tv.setSingleLine(true);
+        tv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        btn.addView(tv);
+        btn.setOnClickListener(v -> act(run));
+        parent.addView(btn);
+        return btn;
     }
     private void scale(View view, boolean focus) {
         float size = focus ? 1.012f : 1f;
@@ -272,16 +562,16 @@ public final class SettingsActivity extends Activity {
 
     private void styleRow(View view) {
         StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_focused}, shape(0x293ba3e0, true));
-        states.addState(new int[0], shape(0xff1b222c, false));
+        states.addState(new int[]{android.R.attr.state_focused}, shape(0x2e3ba3e0, true));
+        states.addState(new int[0], shapeStroke(0xff19212c, 0x12ffffff));
         view.setBackground(states);
         view.setStateListAnimator(null);
         view.setElevation(0);
         view.setPadding(sh(.02f), 0, sh(.02f), 0);
         view.setFocusable(true);
         view.setOnFocusChangeListener(this::scale);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, sh(.055f));
-        params.topMargin = sh(.006f);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, sh(.056f));
+        params.topMargin = sh(.007f);
         view.setLayoutParams(params);
     }
     private TextView heading(LinearLayout parent, String text, float size, int color, boolean bold) {
@@ -310,13 +600,229 @@ public final class SettingsActivity extends Activity {
         // Keep long read-only pages scrollable with the remote.
         StateListDrawable background = new StateListDrawable();
         background.addState(new int[]{android.R.attr.state_focused}, shape(0xff254863, true));
-        background.addState(new int[0], shape(android.graphics.Color.TRANSPARENT, false));
+        background.addState(new int[0], shape(Color.TRANSPARENT, false));
         label.setBackground(background);
         label.setText(text);
+        bindLeftToRail(label);
         rows.addView(label);
         return label;
     }
+    private TextView note(String text) {
+        TextView label = new TextView(this);
+        label.setText(text);
+        label.setTextColor(MUTED);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0215f));
+        label.setLineSpacing(0f, 1.25f);
+        label.setPadding(sh(.004f), sh(.006f), sh(.004f), sh(.010f));
+        rows.addView(label, new LinearLayout.LayoutParams(-1, -2));
+        return label;
+    }
     private void feedback(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
+
+    private AlertDialog showStyledDialog(String title, boolean goldHeader, View bodyView,
+                                         String negLabel, String posLabel, boolean posGold,
+                                         boolean focusPos, Runnable onPos) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBox(0xff182230, 0xff111722, goldHeader ? 0xaaE5B83B : 0xff2f4259, .020f));
+        int pad = sh(.032f);
+        card.setPadding(pad, sh(.028f), pad, sh(.026f));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        if (goldHeader) {
+            View crown = IconViews.make(this, "mdi:crown", sh(.030f), GOLD_LIGHT, null);
+            if (crown != null) {
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(sh(.034f), sh(.034f));
+                clp.rightMargin = sh(.010f);
+                header.addView(crown, clp);
+            }
+        }
+        heading(header, title, .031f, TEXT, true);
+        if (goldHeader) {
+            TextView pb = proBadge(false);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.leftMargin = sh(.012f);
+            header.addView(pb, plp);
+        }
+        header.setPadding(0, 0, 0, sh(.016f));
+        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        if (bodyView != null) {
+            android.view.ViewGroup.LayoutParams existingLp = bodyView.getLayoutParams();
+            int bodyH = existingLp != null && existingLp.height > 0 ? existingLp.height : -2;
+            card.addView(bodyView, new LinearLayout.LayoutParams(-1, bodyH));
+        }
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        View primaryBtn = null, secondaryBtn = null;
+        if (negLabel != null || posLabel != null) {
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            rlp.topMargin = sh(.024f);
+            card.addView(btnRow, rlp);
+
+            if (negLabel != null) {
+                Button neg = new Button(this);
+                styleText(neg);
+                neg.setAllCaps(false);
+                neg.setGravity(Gravity.CENTER);
+                neg.setText(negLabel);
+                neg.setTextColor(MUTED);
+                StateListDrawable ns = new StateListDrawable();
+                ns.addState(new int[]{android.R.attr.state_focused}, shape(0xff274560, true));
+                ns.addState(new int[0], shapeStroke(0xff1c2532, 0x26ffffff));
+                neg.setBackground(ns);
+                neg.setStateListAnimator(null);
+                neg.setPadding(sh(.024f), 0, sh(.024f), 0);
+                neg.setFocusable(true);
+                neg.setOnFocusChangeListener(this::scale);
+                neg.setOnClickListener(v -> { if (holder[0] != null) holder[0].dismiss(); });
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, sh(.054f));
+                if (posLabel != null) nlp.rightMargin = sh(.014f);
+                btnRow.addView(neg, nlp);
+                secondaryBtn = neg;
+            }
+            if (posLabel != null) {
+                LinearLayout pos = accentCtaButton(btnRow, posGold ? "mdi:qrcode-scan" : null, posLabel, posGold, () -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    if (onPos != null) onPos.run();
+                });
+                pos.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.054f)));
+                primaryBtn = pos;
+            }
+        }
+
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(card).create();
+        holder[0] = dialog;
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().setDimAmount(0.74f);
+            int width = Math.round(getResources().getDisplayMetrics().widthPixels * .46f);
+            dialog.getWindow().setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+        View toFocus = focusPos ? (primaryBtn != null ? primaryBtn : secondaryBtn)
+                : (secondaryBtn != null ? secondaryBtn : primaryBtn);
+        if (toFocus != null) toFocus.requestFocus();
+        return dialog;
+    }
+
+    private void showStyledListDialog(String title, String[] labels, boolean[] proFlags, int selectedIndex,
+                                      IntConsumer onPick) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setClipChildren(false);
+        list.setPadding(sh(.004f), sh(.004f), sh(.004f), sh(.004f));
+        scroll.addView(list);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        View focusTarget = null;
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            LinearLayout row = new LinearLayout(this) {
+                @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+            };
+            styleRow(row);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            boolean isSel = i == selectedIndex;
+            TextView tv = new TextView(this);
+            styleText(tv);
+            tv.setText(labels[i]);
+            tv.setTextColor(isSel ? 0xff7fd0fa : TEXT);
+            if (isSel) tv.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            row.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (proFlags != null && idx < proFlags.length && proFlags[idx]) {
+                row.addView(proBadge(true), new LinearLayout.LayoutParams(-2, -2));
+            } else if (isSel) {
+                View chk = IconViews.make(this, "mdi:check", sh(.022f), BLUE, null);
+                if (chk != null) row.addView(chk, new LinearLayout.LayoutParams(sh(.024f), sh(.024f)));
+            }
+            row.setContentDescription(labels[i] + (proFlags != null && idx < proFlags.length && proFlags[idx] ? ", Pro" : ""));
+            row.setOnClickListener(v -> {
+                if (holder[0] != null) holder[0].dismiss();
+                act(() -> onPick.accept(idx));
+            });
+            list.addView(row);
+            if (isSel || focusTarget == null) focusTarget = row;
+        }
+        int maxH = sh(.52f);
+        scroll.setLayoutParams(new LinearLayout.LayoutParams(-1, labels.length > 7 ? maxH : -2));
+        holder[0] = showStyledDialog(title, false, scroll, "Cancel", null, false, false, null);
+        if (focusTarget != null) {
+            final View target = focusTarget;
+            target.post(target::requestFocus);
+        }
+    }
+
+    private void promptProUpgrade(String reason) {
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        String headline = SettingsModel.proFeatureHeadline(reason);
+        TextView hl = heading(body, headline, .024f, GOLD_TEXT, true);
+        hl.setPadding(0, 0, 0, sh(.012f));
+
+        String[] perks = new String[]{
+                "Embedded Home Assistant Lovelace & Web cards + native Metrics",
+                "Up to 10 HUD Quick Controls, 2-column grid, panel dock & live stepping",
+                "All 24 Looks plus frosted blur, gradients, corner brackets & edge glow"
+        };
+        for (String perk : perks) {
+            LinearLayout item = new LinearLayout(this);
+            item.setOrientation(LinearLayout.HORIZONTAL);
+            item.setGravity(Gravity.CENTER_VERTICAL);
+            View dot = IconViews.make(this, "mdi:check-circle", sh(.020f), GOLD_MID, null);
+            if (dot != null) {
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(sh(.024f), sh(.024f));
+                dlp.rightMargin = sh(.010f);
+                item.addView(dot, dlp);
+            }
+            TextView tv = new TextView(this);
+            tv.setText(perk);
+            tv.setTextColor(TEXT);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0195f));
+            tv.setLineSpacing(0f, 1.2f);
+            item.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
+            ilp.topMargin = sh(.006f);
+            body.addView(item, ilp);
+        }
+
+        TextView price = new TextView(this);
+        price.setText(Entitlements.isPlayBuild()
+                ? "Unlock Herald Pro via Home Assistant household sync or a supported Play release."
+                : Entitlements.PRO_PRICE_LABEL + " · No subscription · Scan once on your phone to unlock every paired TV.");
+        price.setTextColor(MUTED);
+        price.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
+        price.setLineSpacing(0f, 1.25f);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
+        plp.topMargin = sh(.016f);
+        body.addView(price, plp);
+
+        showStyledDialog("Herald", true, body, "Not now",
+                Entitlements.isPlayBuild() ? "View Herald Pro" : "Scan QR to Unlock", true, true, () -> {
+                    int proTab = SettingsModel.SECTIONS.indexOf("Herald Pro");
+                    if (proTab >= 0) {
+                        pickingLook = false;
+                        category = null;
+                        editingLook = null;
+                        section = proTab;
+                        if (contentScroll != null) contentScroll.scrollTo(0, 0);
+                        if (!Entitlements.isPlayBuild()) {
+                            startProActivation();
+                        } else {
+                            render(0);
+                        }
+                    }
+                });
+    }
     private void act(Runnable action) {
         try { action.run(); }
         catch (Settings.Invalid e) {
@@ -325,6 +831,10 @@ public final class SettingsActivity extends Activity {
             else feedback("Check the value for " + SettingsModel.fieldLabel(e.field.substring(e.field.lastIndexOf('.') + 1)) + ".");
         }
         catch (Api.Failure e) {
+            if (e.status == 402) {
+                promptProUpgrade(e.getMessage());
+                return;
+            }
             String reason = e.getMessage();
             if ("pairing in progress".equals(reason)) reason = "A pairing is in progress";
             if ("try later".equals(reason)) reason = "Try again in a minute";
@@ -333,19 +843,27 @@ public final class SettingsActivity extends Activity {
     }
     private Button action(String label, Runnable run) {
         Button b = button(rows, label);
+        bindLeftToRail(b);
         b.setOnClickListener(v -> act(run));
         return b;
     }
     private void confirm(String title, String message, String accept, Runnable apply) {
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setMessage(message)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton(accept, (d, w) -> act(apply)).show();
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+        TextView msg = new TextView(this);
+        msg.setText(message);
+        msg.setTextColor(MUTED);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0215f));
+        msg.setLineSpacing(0f, 1.28f);
+        showStyledDialog(title, false, msg, "Cancel", accept, false, false, apply);
     }
 
     private void edit(String label, String value, boolean secret, Consumer<String> save) {
         EditText text = new EditText(this);
         text.setSingleLine();
+        text.setTextColor(TEXT);
+        text.setHintTextColor(SUBTLE);
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.023f));
+        text.setBackground(shapeStroke(0xff0e141d, BLUE));
+        text.setPadding(sh(.018f), sh(.014f), sh(.018f), sh(.014f));
         if (secret) {
             text.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             text.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
@@ -353,12 +871,10 @@ public final class SettingsActivity extends Activity {
         }
         text.setText(value);
         text.setSelectAllOnFocus(true);
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(label).setView(text)
-                .setNegativeButton("Cancel", null).setPositiveButton("Save",
-                        (d,w) -> act(() -> save.accept(text.getText().toString()))).create();
-        if (secret) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.show();
-        text.requestFocus();
+        AlertDialog dialog = showStyledDialog(label, false, text, "Cancel", "Save", false, false,
+                () -> save.accept(text.getText().toString()));
+        if (secret && dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        text.post(text::requestFocus);
     }
 
     private void openSection(int index, int focus) {
@@ -367,8 +883,88 @@ public final class SettingsActivity extends Activity {
             category = editingLook = integration = null;
             selectedClient = null;
             pickingLook = false;
+            stopProPoll();
+            if (contentScroll != null) contentScroll.scrollTo(0, 0);
         }
         render(focus);
+    }
+
+    private void refreshChrome() {
+        boolean isPro = activeEntitlements().isPro();
+        if (brandProBadge != null) brandProBadge.setVisibility(isPro ? View.VISIBLE : View.GONE);
+        if (proTabBadge != null) proTabBadge.setVisibility(isPro ? View.GONE : View.VISIBLE);
+        if (proTabActiveDot != null) proTabActiveDot.setVisibility(isPro ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < tabs.size(); i++) {
+            boolean sel = i == section;
+            tabs.get(i).setSelected(sel);
+            tabs.get(i).setFocusedByDefault(sel);
+            if (i < tabIndicators.size()) tabIndicators.get(i).setVisibility(sel ? View.VISIBLE : View.INVISIBLE);
+            if (i < tabLabels.size()) {
+                boolean isProTab = "Herald Pro".equals(SettingsModel.SECTIONS.get(i));
+                tabLabels.get(i).setTypeface(Typeface.DEFAULT, sel ? Typeface.BOLD : Typeface.NORMAL);
+                tabLabels.get(i).setTextColor(isProTab ? GOLD_TEXT : (sel ? 0xffffffff : TEXT));
+            }
+        }
+    }
+
+    private void addFooterHint(String keycap, String labelText) {
+        if (footerBar.getChildCount() > 0) {
+            View spacer = new View(this);
+            footerBar.addView(spacer, new LinearLayout.LayoutParams(sh(.026f), 1));
+        }
+        TextView key = new TextView(this);
+        key.setText(keycap);
+        key.setTextColor(0xffd7e4f2);
+        key.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        key.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0155f));
+        key.setIncludeFontPadding(false);
+        key.setPadding(sh(.009f), sh(.0035f), sh(.009f), sh(.0035f));
+        GradientDrawable kbg = new GradientDrawable();
+        kbg.setColor(0xff1e2937);
+        kbg.setCornerRadius(sh(.006f));
+        kbg.setStroke(Math.max(1, sh(.0012f)), 0x33ffffff);
+        key.setBackground(kbg);
+        footerBar.addView(key, new LinearLayout.LayoutParams(-2, -2));
+
+        TextView desc = new TextView(this);
+        desc.setText("  " + labelText);
+        desc.setTextColor(MUTED);
+        desc.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0165f));
+        desc.setIncludeFontPadding(false);
+        footerBar.addView(desc, new LinearLayout.LayoutParams(-2, -2));
+    }
+
+    private void updateFooter() {
+        if (footerBar == null) return;
+        footerBar.removeAllViews();
+        String name = SettingsModel.SECTIONS.get(section);
+        if (pickingLook) {
+            addFooterHint("OK", "Apply Look");
+            addFooterHint("Back", "Cancel");
+        } else if ("Looks".equals(name) && editingLook == null) {
+            addFooterHint("OK", "Full-screen preview");
+            addFooterHint("Hold OK", "Assign to category");
+            addFooterHint("Back", "Sidebar");
+        } else if ("Herald Pro".equals(name)) {
+            if (proCode != null || proBusy) {
+                addFooterHint("OK", "Select action");
+                addFooterHint("Back", "Cancel QR");
+            } else if (!activeEntitlements().isPro()) {
+                addFooterHint("OK", "Unlock with phone QR");
+                addFooterHint("Back", "Sidebar");
+            } else {
+                addFooterHint("OK", "Select");
+                addFooterHint("Back", "Sidebar");
+            }
+        } else if ("Display".equals(name) || "Sound & voice".equals(name) || editingLook != null
+                || category != null || integration != null) {
+            addFooterHint("◀ ▶", "Change value");
+            addFooterHint("OK", "Edit / Toggle");
+            addFooterHint("Back", category != null || editingLook != null || integration != null ? "Back" : "Sidebar");
+        } else {
+            addFooterHint("OK", "Select");
+            addFooterHint("Back", "Sidebar");
+        }
     }
 
     private static final Object OPTIONS_TAG = new Object();
@@ -411,14 +1007,14 @@ public final class SettingsActivity extends Activity {
         pairingStatus = null;
         statusViews.clear();
         String name = SettingsModel.SECTIONS.get(section);
-        for (int i = 0; i < tabs.size(); i++) {
-            tabs.get(i).setSelected(i == section);
-            tabs.get(i).setFocusedByDefault(i == section);
+        refreshChrome();
+        if (!"Herald Pro".equals(name)) {
+            TextView title = heading(rows, integration == null ? name : integration, .038f, TEXT, true);
+            title.setPadding(0, 0, 0, sh(.012f));
         }
-        TextView title = heading(rows, integration == null ? name : integration, .04f, TEXT, true);
-        title.setPadding(0, 0, 0, sh(.013f));
         if (!Setup.available(name, receiving)) line("Start receiving to change this.");
         else if ("Setup".equals(name)) setup();
+        else if ("Herald Pro".equals(name)) heraldPro();
         else if ("About".equals(name)) diagnostics();
         else if (service == null) line("On".equals(receivingStatus) ? "Open Setup to start receiving." : receivingStatus);
         else switch (name) {
@@ -431,7 +1027,7 @@ public final class SettingsActivity extends Activity {
                 groupHeading("Cards");
                 group("display", "max_visible", "night_start", "night_end");
                 groupHeading("Status overlay");
-                group("display", "chip_visibility", "hud_close_visibility", "hud_on_card");
+                group("display", "chip_visibility", "hud_close_visibility", "hud_on_card", "hud_idle_timeout");
                 action("Try HUD", () -> {
                     try { service.openHud(); finish(); }
                     catch (Api.Failure unavailable) { feedback(unavailable.getMessage()); }
@@ -447,7 +1043,7 @@ public final class SettingsActivity extends Activity {
                 if (moreOptions()) {
                     monitorShortcut();
                     group("display", "clock_weight", "clock_format", "clock_stroke", "clock_shadow", "status_edge_inset", "tint_color", "tint_opacity",
-                        "pixel_shift", "sticky_cap", "focus_while_playing");
+                        "dnd", "pixel_shift", "sticky_cap", "focus_while_playing");
                 }
                 break;
             case "Sound & voice":
@@ -466,17 +1062,21 @@ public final class SettingsActivity extends Activity {
                 moreOptions();
                 break;
         }
+        updateFooter();
         if (pairingStatus == null) secureCode(false);
         if (focus >= 0) {
             for (int i = Math.min(focus, rows.getChildCount()-1); i < rows.getChildCount() && i >= 0; i++) {
-                if (rows.getChildAt(i).requestFocus()) break;
+                View child = rows.getChildAt(i);
+                if (focus == 0 && child.getTag() == OPTIONS_TAG) continue;
+                if (child.requestFocus()) break;
             }
         }
     }
 
     private void groupHeading(String title) {
-        TextView heading = heading(rows, title, .019f, MUTED, true);
-        heading.setPadding(0, sh(.013f), 0, sh(.003f));
+        TextView heading = heading(rows, title.toUpperCase(Locale.ROOT), .0165f, SUBTLE, true);
+        heading.setLetterSpacing(0.08f);
+        heading.setPadding(sh(.004f), sh(.018f), 0, sh(.004f));
     }
 
     private void integrations() {
@@ -485,8 +1085,14 @@ public final class SettingsActivity extends Activity {
             for (String name : SettingsModel.INTEGRATIONS) {
                 Map<String,Object> config = "TvOverlay".equals(name) ? Compat.config(settings)
                         : Settings.object(settings.get(name.toLowerCase(Locale.ROOT)), name);
-                LinearLayout link = valueRow(name, Boolean.TRUE.equals(config.get("enabled")) ? "On  ›" : "Off  ›",
-                        SettingsModel.help(name));
+                boolean on = Boolean.TRUE.equals(config.get("enabled"));
+                LinearLayout link = valueRow(name, on ? "On" : "Off", SettingsModel.help(name));
+                View current = link.getChildAt(link.getChildCount() - 1);
+                link.removeView(current);
+                link.addView(statusPill(on ? "On" : "Off", on ? GREEN : MUTED, on ? GREEN_BG : 0x18ffffff, on ? 0x5566bb6a : 0));
+                TextView chev = heading(link, "  ›", .026f, SUBTLE, false);
+                chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                bindLeftToRail(link);
                 link.setOnClickListener(v -> { integration = name; render(0); });
                 link.setTag(name);
             }
@@ -525,38 +1131,68 @@ public final class SettingsActivity extends Activity {
     private void showLookPreview(Look look, View tile) {
         dismissLookPreview();
         previewTile = tile;
-        liveLook = preview(look, false);
+        LookPreview previewView = preview(look, false);
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.addView(previewView, new FrameLayout.LayoutParams(-1, -1));
+        boolean proLocked = !activeEntitlements().isPro() && Entitlements.isProBuiltinLook(look.id);
+        if (proLocked) {
+            LinearLayout banner = new LinearLayout(this);
+            banner.setOrientation(LinearLayout.HORIZONTAL);
+            banner.setGravity(Gravity.CENTER_VERTICAL);
+            banner.setBackground(cardBox(0xeb141d28, 0xeb0d131c, 0xccE5B83B, .03f));
+            banner.setPadding(sh(.022f), sh(.011f), sh(.024f), sh(.011f));
+            TextView pb = proBadge(true);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.rightMargin = sh(.012f);
+            banner.addView(pb, plp);
+            heading(banner, label(look.name) + " preview  ·  Press OK to unlock Herald Pro  ·  Back to close",
+                    .0205f, TEXT, false);
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            blp.bottomMargin = sh(.034f);
+            overlay.addView(banner, blp);
+        }
+        liveLookOverlay = overlay;
         FrameLayout content = findViewById(android.R.id.content);
-        content.addView(liveLook, new FrameLayout.LayoutParams(-1, -1));
-        liveLook.setContentDescription(look.name + " preview. Back or OK to close.");
-        liveLook.setFocusableInTouchMode(true);
-        liveLook.setOnClickListener(v -> dismissLookPreview());
-        liveLook.setOnKeyListener((v, key, event) -> {
+        content.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        overlay.setContentDescription(look.name + (proLocked ? " Pro look preview. OK to unlock or Back to close." : " preview. Back or OK to close."));
+        overlay.setFocusableInTouchMode(true);
+        Runnable onOk = () -> {
+            dismissLookPreview();
+            if (proLocked) promptProUpgrade("Herald Pro required for the " + look.id + " look");
+        };
+        overlay.setOnClickListener(v -> onOk.run());
+        overlay.setOnKeyListener((v, key, event) -> {
             if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER ||
                     key == KeyEvent.KEYCODE_NUMPAD_ENTER) {
-                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) dismissLookPreview();
+                if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) onOk.run();
                 return true;
             }
             return key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT ||
                     key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN;
         });
-        liveLook.requestFocus();
-        main.postDelayed(endPreview, 8000);
+        overlay.requestFocus();
+        main.postDelayed(endPreview, proLocked ? 12000 : 8000);
     }
 
     private void dismissLookPreview() {
         main.removeCallbacks(endPreview);
-        if (liveLook == null) return;
+        if (liveLookOverlay == null) return;
         // Removing the focused overlay can send focus to the first sidebar item.
         // Restore the source tile before Android searches for another destination.
-        if (previewTile.isAttachedToWindow()) previewTile.requestFocusFromTouch();
-        ((FrameLayout)liveLook.getParent()).removeView(liveLook);
-        liveLook = null;
+        if (previewTile != null && previewTile.isAttachedToWindow()) previewTile.requestFocusFromTouch();
+        ((FrameLayout)liveLookOverlay.getParent()).removeView(liveLookOverlay);
+        liveLookOverlay = null;
         previewTile = null;
     }
 
     private void lookGrid() {
-        if (!pickingLook) heading(rows, "OK to preview · Hold OK to assign", .019f, MUTED, false);
+        boolean isPro = activeEntitlements().isPro();
+        if (!pickingLook) {
+            heading(rows, isPro
+                    ? "All 24 Looks unlocked · Press OK to preview or Hold OK to assign"
+                    : "OK to preview · Hold OK to assign · Gold PRO Looks unlock with Pro",
+                    .0195f, MUTED, false);
+        }
         Settings settings = service.settings();
         int gap = Math.round(.012f * getResources().getDisplayMetrics().widthPixels);
         synchronized (settings) {
@@ -572,28 +1208,57 @@ public final class SettingsActivity extends Activity {
                     rows.addView(strip, params);
                 }
                 Look look = entry.getKey();
+                final int colIdx = column;
                 LinearLayout tile = new LinearLayout(this);
                 tile.setOrientation(LinearLayout.VERTICAL);
                 tile.setDescendantFocusability(LinearLayout.FOCUS_BLOCK_DESCENDANTS);
                 tile.setFocusable(true);
                 tile.setTag(look.id);
+                boolean proLocked = !isPro && Entitlements.isProBuiltinLook(look.id);
                 StateListDrawable states = new StateListDrawable();
-                states.addState(new int[]{android.R.attr.state_focused}, shape(0x293ba3e0, true));
-                states.addState(new int[0], shape(0xff1b222c, false));
+                states.addState(new int[]{android.R.attr.state_focused},
+                        proLocked ? shapeStroke(0xff2c2414, GOLD_MID) : shape(0x2e3ba3e0, true));
+                states.addState(new int[0], shapeStroke(0xff19212c, 0x14ffffff));
                 tile.setBackground(states);
-                int inset = sh(.006f);
-                tile.setPadding(inset, inset, inset, inset);
+                int inset = sh(.007f);
+                tile.setPadding(inset, inset, inset, sh(.009f));
                 tile.setOnFocusChangeListener(this::scale);
                 String categories = String.join(", ", entry.getValue());
-                tile.setContentDescription(label(look.name) + (categories.isEmpty() ? "" : " · " + categories));
-                tile.addView(preview(look, true), new LinearLayout.LayoutParams(-1, -2));
-                for (String caption : Arrays.asList(label(look.name), categories)) {
-                    boolean title = tile.getChildCount() == 1;
-                    TextView text = heading(tile, caption, title ? .023f : .017f, title ? TEXT : MUTED, title);
-                    text.setSingleLine();
-                    text.setPadding(sh(.012f), 0, sh(.012f), 0);
-                    text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                String cleanName = label(look.name);
+                tile.setContentDescription(cleanName + (proLocked ? ", Pro" : "")
+                        + (categories.isEmpty() ? "" : " · " + categories));
+
+                FrameLayout thumbWrap = new FrameLayout(this);
+                GradientDrawable clip = new GradientDrawable();
+                clip.setColor(0xff101620);
+                clip.setCornerRadius(sh(.009f));
+                thumbWrap.setBackground(clip);
+                thumbWrap.setClipToOutline(true);
+                thumbWrap.addView(preview(look, true), new FrameLayout.LayoutParams(-1, -2));
+                tile.addView(thumbWrap, new LinearLayout.LayoutParams(-1, -2));
+
+                LinearLayout titleRow = new LinearLayout(this);
+                titleRow.setOrientation(LinearLayout.HORIZONTAL);
+                titleRow.setGravity(Gravity.CENTER_VERTICAL);
+                titleRow.setPadding(sh(.010f), sh(.008f), sh(.010f), 0);
+                TextView titleView = heading(titleRow, cleanName, .022f, TEXT, true);
+                titleView.setSingleLine();
+                titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                titleView.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+                if (proLocked) {
+                    TextView pb = proBadge(true);
+                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+                    blp.leftMargin = sh(.008f);
+                    titleRow.addView(pb, blp);
                 }
+                tile.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
+
+                TextView catView = heading(tile, categories.isEmpty() ? " " : categories, .016f,
+                        categories.isEmpty() ? SUBTLE : 0xff7ec4ec, false);
+                catView.setSingleLine();
+                catView.setPadding(sh(.010f), sh(.001f), sh(.010f), 0);
+                catView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+
                 tile.setOnClickListener(v -> act(() -> {
                     if (pickingLook) {
                         settings.putCategory(category, Json.fields("look", look.id));
@@ -603,23 +1268,28 @@ public final class SettingsActivity extends Activity {
                 }));
                 if (!pickingLook) {
                     tile.setOnLongClickListener(v -> { assignLook(look); return true; });
-                    tile.setOnKeyListener(new View.OnKeyListener() {
-                        boolean held;
-                        public boolean onKey(View view, int key, KeyEvent event) {
-                            if (key != KeyEvent.KEYCODE_DPAD_CENTER && key != KeyEvent.KEYCODE_ENTER
-                                    && key != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
-                            if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                                if (event.getRepeatCount() == 0) held = false;
-                                if (event.isLongPress() && !held) {
-                                    held = true;
-                                    view.performLongClick();
-                                }
-                            } else if (event.getAction() == KeyEvent.ACTION_UP && !held && !event.isCanceled())
-                                view.performClick();
+                }
+                tile.setOnKeyListener(new View.OnKeyListener() {
+                    boolean held;
+                    public boolean onKey(View view, int key, KeyEvent event) {
+                        if (key == KeyEvent.KEYCODE_DPAD_LEFT && colIdx == 0) {
+                            if (event.getAction() == KeyEvent.ACTION_DOWN) tabs.get(section).requestFocus();
                             return true;
                         }
-                    });
-                }
+                        if (pickingLook) return false;
+                        if (key != KeyEvent.KEYCODE_DPAD_CENTER && key != KeyEvent.KEYCODE_ENTER
+                                && key != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                            if (event.getRepeatCount() == 0) held = false;
+                            if (event.isLongPress() && !held) {
+                                held = true;
+                                view.performLongClick();
+                            }
+                        } else if (event.getAction() == KeyEvent.ACTION_UP && !held && !event.isCanceled())
+                            view.performClick();
+                        return true;
+                    }
+                });
                 addGridCell(strip, tile, column, gap);
                 column = (column + 1) % 3;
             }
@@ -645,32 +1315,44 @@ public final class SettingsActivity extends Activity {
         List<Map<String,Object>> categories = settings.categories();
         String[] names = new String[categories.size()];
         for (int i = 0; i < names.length; i++) names[i] = (String)categories.get(i).get("name");
-        new AlertDialog.Builder(this).setTitle("Use for category…").setItems(names, (dialog, i) -> act(() -> {
+        showStyledListDialog("Use " + label(look.name) + " for category…", names, null, -1, i -> {
             String id = (String)categories.get(i).get("id");
             synchronized (settings) {
                 if (!settings.categoryId(id).equals(id)) { feedback("Category no longer exists"); return; }
                 settings.putCategory(id, Json.fields("look", look.id));
             }
             render(0);
-            rows.findViewWithTag(look.id).requestFocus();
-        })).show();
+            View tile = rows.findViewWithTag(look.id);
+            if (tile != null) tile.requestFocus();
+        });
     }
 
     private void newLook() {
+        boolean isPro = activeEntitlements().isPro();
         String[] ids = Look.BUILTIN_IDS.toArray(new String[0]);
-        String[] names = Look.BUILTIN_IDS.stream().map(id -> label(Look.builtin(id).name)).toArray(String[]::new);
-        new AlertDialog.Builder(this).setTitle("Copy a built-in look").setItems(names, (dialog, i) ->
-                edit("New look name", "", false, name -> {
-                    Settings settings = service.settings();
-                    synchronized (settings) {
-                        Set<String> taken = new HashSet<>();
-                        for (Map<String,Object> row : settings.looks()) taken.add((String)row.get("id"));
-                        String id = SettingsModel.newLookId(name, taken);
-                        settings.putLook(id, Json.fields("name", name, "style", Look.builtin(ids[i]).style));
-                        editingLook = id;
-                    }
-                    render(0);
-                })).show();
+        String[] names = new String[ids.length];
+        boolean[] proFlags = new boolean[ids.length];
+        for (int i = 0; i < ids.length; i++) {
+            names[i] = label(Look.builtin(ids[i]).name);
+            proFlags[i] = !isPro && Entitlements.isProBuiltinLook(ids[i]);
+        }
+        showStyledListDialog("Copy a built-in look", names, proFlags, -1, i -> {
+            if (!isPro && Entitlements.isProBuiltinLook(ids[i])) {
+                activeEntitlements().requirePro("the " + ids[i] + " look");
+                return;
+            }
+            edit("New look name", "", false, name -> act(() -> {
+                Settings settings = service.settings();
+                synchronized (settings) {
+                    Set<String> taken = new HashSet<>();
+                    for (Map<String,Object> row : settings.looks()) taken.add((String)row.get("id"));
+                    String id = SettingsModel.newLookId(name, taken);
+                    settings.copyBuiltinLook(id, name, ids[i]);
+                    editingLook = id;
+                }
+                render(0);
+            }));
+        });
     }
 
     private void previewButtons(Map<String, Object> card) {
@@ -694,6 +1376,7 @@ public final class SettingsActivity extends Activity {
         lookFields(settings, look, "font", "font_weight", "text_size", "title_color", "text_color", "title_weight",
                 "label", "text_align", "max_lines", "padding", "image_position", "progress_bar");
         lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style",
+                "blur", "surface", "frame_accent", "edge_glow",
                 "camera_header", "live_badge", "live_badge_color", "camera_buttons", "wall_labels", "media_fit",
                 "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
         lookFields(settings, look, Style.CHIP_FOCUS_DEFAULTS.keySet().toArray(new String[0]));
@@ -747,24 +1430,21 @@ public final class SettingsActivity extends Activity {
             int selected = saved.containsKey(key) ? java.util.Arrays.asList(ids).indexOf(saved.get(key).toString())+1 : 0;
             int index = rows.getChildCount();
             valueRow(title,choices[selected],null).setOnClickListener(v ->
-                    new AlertDialog.Builder(this).setTitle(title).setSingleChoiceItems(choices, selected, (dialog,which) -> {
-                        dialog.dismiss();
-                        act(() -> {
-                            Object next = which == 0 ? null : "edge_margin".equals(key) ? Integer.valueOf(ids[which-1]) : ids[which-1];
-                            if (look != null) {
-                                Look current = settings.look(look.id);
-                                if (current == null) return;
-                                Map<String,Object> values = new LinkedHashMap<>(current.style);
-                                if (next == null) values.remove(key); else values.put(key,next);
-                                settings.putLook(look.id,Json.fields("name",current.name,"style",values));
-                            } else settings.putCategory(category,Json.fields("style",Json.fields(key,next)));
-                            render(index);
-                        });
-                    }).show());
+                    showStyledListDialog(title, choices, null, selected, which -> {
+                        Object next = which == 0 ? null : "edge_margin".equals(key) ? Integer.valueOf(ids[which-1]) : ids[which-1];
+                        if (look != null) {
+                            Look current = settings.look(look.id);
+                            if (current == null) return;
+                            Map<String,Object> values = new LinkedHashMap<>(current.style);
+                            if (next == null) values.remove(key); else values.put(key,next);
+                            settings.putLook(look.id,Json.fields("name",current.name,"style",values));
+                        } else settings.putCategory(category,Json.fields("style",Json.fields(key,next)));
+                        render(index);
+                    }));
         }
-        action("Preview motion", () -> new AlertDialog.Builder(this).setTitle("Preview motion")
-                .setItems(new String[]{"Card and scrolling text","Expand and minimize"},(dialog,which) ->
-                        motionPreview(settings,look,category,which == 1)).show());
+        action("Preview motion", () -> showStyledListDialog("Preview motion",
+                new String[]{"Card and scrolling text","Expand and minimize"}, null, -1,
+                which -> motionPreview(settings,look,category,which == 1)));
     }
 
     private void motionPreview(Settings settings, Look look, String category, boolean resize) {
@@ -812,13 +1492,46 @@ public final class SettingsActivity extends Activity {
             String id = (String)item.get("id");
             if (category == null) {
                 String name = item.get("name").toString();
-                String label = name.equalsIgnoreCase(id) ? name : name + " (" + id + ")";
-                action(label, () -> { category = id; render(0); }).setTag(id);
+                String rowTitle = name.equalsIgnoreCase(id) ? name : name + " (" + id + ")";
+                Look assigned = settings.look((String)item.get("look"));
+                String lookLabel = assigned == null ? String.valueOf(item.get("look")) : label(assigned.name);
+                boolean announce = Boolean.TRUE.equals(item.get("announce"));
+                Map<String,Object> eff = Settings.object(item.get("effective"), "effective");
+                LinearLayout row = valueRow(rowTitle, lookLabel, null);
+                // Add accent dot on the left of the category row
+                Object accentRaw = eff.get("accent");
+                int accentColor = BLUE;
+                if (accentRaw instanceof String && Style.validColor(accentRaw)) {
+                    try { accentColor = Color.parseColor((String)accentRaw); } catch (Exception ignored) { }
+                }
+                View dot = new View(this);
+                GradientDrawable dotBg = new GradientDrawable();
+                dotBg.setShape(GradientDrawable.OVAL);
+                dotBg.setColor(accentColor);
+                dot.setBackground(dotBg);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(sh(.014f), sh(.014f));
+                dlp.rightMargin = sh(.014f);
+                row.addView(dot, 0, dlp);
+                if (announce) {
+                    TextView speakPill = statusPill("Speak", 0xff8ed0f7, 0x243ba3e0, 0x443ba3e0);
+                    LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+                    slp.leftMargin = sh(.012f);
+                    row.addView(speakPill, slp);
+                }
+                TextView chev = heading(row, "  ›", .026f, SUBTLE, false);
+                chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                row.setContentDescription(rowTitle + ", Look " + lookLabel + (announce ? ", speaks aloud" : ""));
+                bindLeftToRail(row);
+                row.setOnClickListener(v -> { category = id; render(0); });
+                row.setTag(id);
             } else if (category.equals(id)) {
                 if (pickingLook) { lookGrid(); return; }
                 heading(rows, (String)item.get("name"), .028f, TEXT, true);
                 Look assigned = settings.look((String)item.get("look"));
-                action("Look    " + (assigned == null ? item.get("look") : label(assigned.name)), () -> { pickingLook = true; render(0); });
+                String lookLabel = assigned == null ? String.valueOf(item.get("look")) : label(assigned.name);
+                LinearLayout lookRow = valueRow("Look", lookLabel + "  ›", "Visual preset for cards in this category.");
+                bindLeftToRail(lookRow);
+                lookRow.setOnClickListener(v -> { pickingLook = true; render(0); });
                 field("Speak cards aloud", item.get("announce"), value -> settings.putCategory(id, Json.fields("announce", value)),
                         Arrays.asList(false, true));
                 Map<String,Object> effective = Settings.object(item.get("effective"), "effective");
@@ -831,6 +1544,7 @@ public final class SettingsActivity extends Activity {
                 motionControls(settings,null,id);
                 categoryFields(settings, id, effective, "icon", "icon_color", "backdrop_color", "backdrop_opacity");
                 categoryFields(settings, id, effective, "accent", "corner", "border", "opacity", "padding",
+                        "blur", "surface", "frame_accent", "edge_glow", "audio_focus",
                         "font", "font_weight", "text_size", "title_color", "text_color", "label",
                         "text_align", "max_lines", "image_position", "progress_bar",
                         "camera_header", "live_badge", "live_badge_color", "camera_buttons", "wall_labels", "media_fit",
@@ -1069,17 +1783,64 @@ public final class SettingsActivity extends Activity {
         Setup.Target target = Setup.overlayTarget(resolves(specific), resolves(plain), resolves(details));
         Intent overlayIntent = target == Setup.Target.PACKAGE_OVERLAY ? specific
                 : target == Setup.Target.OVERLAY ? plain : target == Setup.Target.APP_DETAILS ? details : null;
+
+        if (receiving && service != null && "On".equals(receivingStatus) && shownConflict == 0) {
+            List<String> hosts = addresses();
+            LinearLayout statusCard = new LinearLayout(this);
+            statusCard.setOrientation(LinearLayout.VERTICAL);
+            statusCard.setBackground(cardBox(0xff142820, 0xff111d1a, 0x6666bb6a, .016f));
+            statusCard.setPadding(sh(.024f), sh(.018f), sh(.024f), sh(.018f));
+            LinearLayout topRow = new LinearLayout(this);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(Gravity.CENTER_VERTICAL);
+            View liveDot = new View(this);
+            GradientDrawable ldb = new GradientDrawable();
+            ldb.setShape(GradientDrawable.OVAL);
+            ldb.setColor(GREEN);
+            liveDot.setBackground(ldb);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(sh(.013f), sh(.013f));
+            dlp.rightMargin = sh(.012f);
+            topRow.addView(liveDot, dlp);
+            if (hosts.isEmpty()) {
+                heading(topRow, "Receiving · waiting for network", .024f, TEXT, true);
+                statusCard.addView(topRow);
+                heading(statusCard, "Connect this TV to your network to pair Home Assistant.", .019f, MUTED, false)
+                        .setPadding(0, sh(.006f), 0, 0);
+            } else {
+                String address = hosts.get(0);
+                for (String host : hosts) if (!host.startsWith("[")) { address = host; break; }
+                heading(topRow, "Receiving at " + address, .024f, TEXT, true);
+                statusCard.addView(topRow);
+                heading(statusCard, overlay
+                        ? "Next: add this TV in Home Assistant → Settings → Devices & services."
+                        : "Allow cards over other apps below so Home Assistant can display pairing codes.",
+                        .019f, MUTED, false).setPadding(0, sh(.006f), 0, 0);
+            }
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
+            clp.bottomMargin = sh(.010f);
+            rows.addView(statusCard, clp);
+        }
+
         permissionRow("1. Show cards over other apps", overlay, overlayIntent, Setup.OVERLAY_ADB);
-        action("2. Test card    " + Setup.testCardStatus(overlay), () -> {
+
+        String testStatus = Setup.testCardStatus(overlay);
+        LinearLayout testRow = valueRow("2. Test card", testStatus, null);
+        View oldTestVal = testRow.getChildAt(testRow.getChildCount() - 1);
+        testRow.removeView(oldTestVal);
+        testRow.addView(statusPill(testStatus, overlay ? 0xff7fd0fa : AMBER,
+                overlay ? 0x243ba3e0 : AMBER_BG, overlay ? 0x553ba3e0 : 0x55ffb74d));
+        bindLeftToRail(testRow);
+        testRow.setOnClickListener(v -> act(() -> {
             if (!android.provider.Settings.canDrawOverlays(this)) { feedback(Setup.testCardStatus(false)); return; }
             if (testCard != null) testCard.dismiss();
             testCard = TestCard.show(this);
-        });
+        }));
+
         if (receivingStatus != null && !"On".equals(receivingStatus) && !"Off".equals(receivingStatus))
             line("Receiving    " + receivingStatus);
         if (resumedOnOpen && receiving && service != null) line(Setup.RESUMED);
         if (!receiving || (service == null && !HeraldService.startPending)) {
-            action("3. Start receiving", () -> {
+            LinearLayout startBtn = accentCtaButton(rows, "mdi:rocket-launch", "3. Start receiving", false, () -> {
                 Runnable start = () -> {
                     HeraldService.requestStart(this, HeraldService.receiving(this), "setup");
                     refreshSetup();
@@ -1087,15 +1848,11 @@ public final class SettingsActivity extends Activity {
                 if (android.provider.Settings.canDrawOverlays(this)) start.run();
                 else confirm("Start without TV cards?", "Audio can play. Allow Show cards over other apps to display cards and pairing codes.", "Start", start);
             });
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, sh(.058f));
+            slp.topMargin = sh(.010f);
+            startBtn.setLayoutParams(slp);
+            bindLeftToRail(startBtn);
         }
-        if (receiving) action("Stop receiving", () -> {
-            getSharedPreferences("herald", MODE_PRIVATE).edit().putBoolean("receiving", false).remove("start_error").commit();
-            HeraldService.startRefused = false;
-            HeraldService.startPending = false;
-            Watchdog.cancel(this);
-            if (HeraldService.instance() != null) startService(new Intent(this, HeraldService.class).setAction(HeraldService.STOP));
-            refreshSetup();
-        });
         if (receiving && service != null && shownConflict != 0) {
             line(Setup.portConflictText(shownConflict));
             int next = shownSuggestion;
@@ -1105,16 +1862,16 @@ public final class SettingsActivity extends Activity {
             });
             else line("Choose another port in About → More options.");
         }
-        if (receiving && service != null && "On".equals(receivingStatus) && shownConflict == 0) {
-            List<String> hosts = addresses();
-            if (hosts.isEmpty()) line("Connect this TV to your network to pair Home Assistant.");
-            else {
-                String address = hosts.get(0);
-                for (String host : hosts) if (!host.startsWith("[")) { address = host; break; }
-                line("Receiving at " + address);
-                if (overlay) line("Next: add this TV in Home Assistant → Devices & services.");
-                else line("Allow cards over other apps to pair Home Assistant.");
-            }
+        if (receiving) {
+            Button stopBtn = action("Stop receiving", () -> {
+                getSharedPreferences("herald", MODE_PRIVATE).edit().putBoolean("receiving", false).remove("start_error").commit();
+                HeraldService.startRefused = false;
+                HeraldService.startPending = false;
+                Watchdog.cancel(this);
+                if (HeraldService.instance() != null) startService(new Intent(this, HeraldService.class).setAction(HeraldService.STOP));
+                refreshSetup();
+            });
+            stopBtn.setTextColor(0xffef9a9a);
         }
         privacyRow();
         if (moreOptions()) permissionRow("Battery (optional)", exempt,
@@ -1130,17 +1887,23 @@ public final class SettingsActivity extends Activity {
 
     private void permissionRow(String label, boolean granted, Intent intent, String fallback) {
         String status = Setup.BATTERY_ADB.equals(fallback) ? (granted ? "Exempt" : "Not exempt") : Setup.grantStatus(granted);
-        String title = label + "    " + status;
-        Button row = button(rows, title);
+        LinearLayout row = valueRow(label, status, null);
+        View oldVal = row.getChildAt(row.getChildCount() - 1);
+        row.removeView(oldVal);
+        row.addView(statusPill(status, granted ? GREEN : AMBER, granted ? GREEN_BG : AMBER_BG,
+                granted ? 0x5566bb6a : 0x55ffb74d));
+        bindLeftToRail(row);
         row.setOnClickListener(v -> {
             if (intent != null) {
                 try { startActivity(intent); return; }
                 catch (android.content.ActivityNotFoundException unavailable) { /* Show the ADB instructions. */ }
             }
-            row.setSingleLine(false);
-            row.setText(title + "\n" + fallback);
-            row.getLayoutParams().height = LinearLayout.LayoutParams.WRAP_CONTENT;
-            row.requestLayout();
+            LinearLayout labels = (LinearLayout) row.getChildAt(0);
+            if (labels.getChildCount() == 1) {
+                TextView adb = heading(labels, fallback, .0175f, MUTED, false);
+                adb.setPadding(0, sh(.004f), 0, 0);
+                row.requestLayout();
+            }
         });
     }
 
@@ -1156,22 +1919,25 @@ public final class SettingsActivity extends Activity {
         String label = !authorized ? "Accessibility required" : MonitorShortcut.supported(selected)
                 ? MonitorShortcut.MODES[selected] : "Unavailable · use Home Assistant";
         boolean hud = MonitorShortcut.targetsHud(this);
-        action("Shortcut opens    " + (hud ? "HUD" : "Parked monitor"), () -> {
+        LinearLayout targetRow = valueRow("Shortcut opens", hud ? "HUD" : "Parked monitor", null);
+        bindLeftToRail(targetRow);
+        targetRow.setOnClickListener(v -> act(() -> {
             MonitorShortcut.targetHud(this, !hud);
             render(rows.indexOfChild(rows.getFocusedChild()));
-        });
-        action("Remote shortcut    " + label, () -> {
+        }));
+        LinearLayout keyRow = valueRow("Remote shortcut", label, null);
+        bindLeftToRail(keyRow);
+        keyRow.setOnClickListener(v -> act(() -> {
             if (!MonitorShortcut.available()) {
-                new AlertDialog.Builder(this).setTitle("Allow the monitor shortcut?")
-                        .setMessage(getString(R.string.monitor_shortcut_description)
-                                + " Enable Herald monitor shortcut in Android Accessibility to use Hold Back. You can change the button here.")
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Open Accessibility", (dialog, which) -> {
+                confirm("Allow the monitor shortcut?",
+                        getString(R.string.monitor_shortcut_description)
+                                + " Enable Herald monitor shortcut in Android Accessibility to use Hold Back. You can change the button here.",
+                        "Open Accessibility", () -> {
                             try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
                             catch (android.content.ActivityNotFoundException unavailable) {
                                 feedback("Open Android Settings → Accessibility on this TV.");
                             }
-                        }).show();
+                        });
                 return;
             }
             java.util.List<Integer> modes = new java.util.ArrayList<>();
@@ -1180,28 +1946,646 @@ public final class SettingsActivity extends Activity {
                 modes.add(i);
                 labels.add(MonitorShortcut.MODES[i]);
             }
-            new AlertDialog.Builder(this).setTitle(hud ? "Open HUD" : "Focus a parked monitor")
-                    .setSingleChoiceItems(labels.toArray(new String[0]), modes.indexOf(selected), (dialog, item) -> {
+            showStyledListDialog(hud ? "Open HUD" : "Focus a parked monitor",
+                    labels.toArray(new String[0]), null, modes.indexOf(selected), item -> {
                         MonitorShortcut.select(this, modes.get(item));
-                        dialog.dismiss();
                         render(rows.indexOfChild(rows.getFocusedChild()));
-                    }).setNegativeButton("Cancel", null).show();
-        });
+                    });
+        }));
     }
 
     private void privacyRow() {
-        action("Privacy", () -> new AlertDialog.Builder(this).setTitle("Privacy").setMessage(Setup.PRIVACY)
-                .setPositiveButton("Close", null).show());
+        action("Privacy", () -> {
+            TextView msg = new TextView(this);
+            msg.setText(Setup.PRIVACY);
+            msg.setTextColor(MUTED);
+            msg.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.021f));
+            msg.setLineSpacing(0f, 1.3f);
+            showStyledDialog("Privacy", false, msg, null, "Close", false, true, null);
+        });
+    }
+
+    private Entitlements activeEntitlements() {
+        if (service != null && service.entitlements() != null) {
+            return service.entitlements();
+        }
+        if (fallbackEntitlements == null) {
+            fallbackEntitlements = new Entitlements(new java.io.File(getFilesDir(), "license.token"));
+        }
+        return fallbackEntitlements;
+    }
+
+    private String activeDeviceId() {
+        if (service != null && service.deviceId() != null) return service.deviceId();
+        return getSharedPreferences("herald", MODE_PRIVATE).getString("device_id", "");
+    }
+
+    private void stopProPoll() {
+        proSessionGen++;
+        proBusy = false;
+        proCode = null;
+        proPollToken = null;
+        proUrl = null;
+        proError = null;
+        proConsecutiveErrors = 0;
+        proDeadlineElapsedMs = 0L;
+    }
+
+    private void addProFeatureGrid(boolean unlocked) {
+        String[][] features = new String[][]{
+                {"mdi:monitor-dashboard", "Lovelace & Web Cards", "Float HA dashboards, weather, solar & calendars over TV."},
+                {"mdi:chart-bar", "Custom Metrics Cards", "Up to 6 live rows with values, progress bars & custom colors for any data."},
+                {"mdi:view-grid", "Up to 10 Quick Controls", "2-column grid, custom room panel dock, live clock & slide animation."},
+                {"mdi:tune-vertical", "Live Remote Stepping", "Hold OK to dim lights, adjust thermostats & fan speeds in place."},
+                {"mdi:auto-fix", "All 24 Looks + Effects", "14 Pro Looks plus frosted blur, gradients, brackets & edge glow."},
+                {"mdi:home-automation", "Whole-Household Sync", "Verified offline; Home Assistant unlocks every paired TV."}
+        };
+        int gap = sh(.014f);
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+            rlp.topMargin = gap;
+            rows.addView(row, rlp);
+            for (int c = 0; c < 3; c++) {
+                String[] f = features[r * 3 + c];
+                LinearLayout tile = new LinearLayout(this);
+                tile.setOrientation(LinearLayout.VERTICAL);
+                tile.setBackground(cardBox(0xff17202c, 0xff131a24, unlocked ? 0x3366bb6a : 0x22e5b83b, .015f));
+                tile.setPadding(sh(.018f), sh(.016f), sh(.018f), sh(.016f));
+
+                LinearLayout top = new LinearLayout(this);
+                top.setOrientation(LinearLayout.HORIZONTAL);
+                top.setGravity(Gravity.CENTER_VERTICAL);
+                FrameLayout iconCircle = new FrameLayout(this);
+                GradientDrawable icBg = new GradientDrawable();
+                icBg.setShape(GradientDrawable.OVAL);
+                icBg.setColor(unlocked ? GREEN_BG : 0x24e5b83b);
+                iconCircle.setBackground(icBg);
+                View ic = IconViews.make(this, f[0], sh(.022f), unlocked ? GREEN : GOLD_TEXT, null);
+                if (ic != null) iconCircle.addView(ic, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
+                LinearLayout.LayoutParams iclp = new LinearLayout.LayoutParams(sh(.038f), sh(.038f));
+                iclp.rightMargin = sh(.012f);
+                top.addView(iconCircle, iclp);
+
+                TextView title = heading(top, f[1], .0205f, TEXT, true);
+                title.setSingleLine(true);
+                title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                tile.addView(top);
+
+                TextView desc = new TextView(this);
+                desc.setText(f[2]);
+                desc.setTextColor(MUTED);
+                desc.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
+                desc.setLineSpacing(0f, 1.22f);
+                desc.setPadding(0, sh(.009f), 0, 0);
+                tile.addView(desc, new LinearLayout.LayoutParams(-1, -2));
+
+                LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0, -1, 1f);
+                if (c > 0) tlp.leftMargin = gap;
+                row.addView(tile, tlp);
+            }
+        }
+    }
+
+    private void heraldPro() {
+        Entitlements ent = activeEntitlements();
+        Map<String, Object> st = ent.status();
+        boolean pro = Boolean.TRUE.equals(st.get("pro"));
+        if (pro) {
+            String src = "play".equals(st.get("source")) ? "Google Play" : "Household license";
+            LinearLayout hero = new LinearLayout(this);
+            hero.setOrientation(LinearLayout.VERTICAL);
+            hero.setBackground(cardBox(0xff142822, 0xff111c1e, 0x7766bb6a, .018f));
+            hero.setPadding(sh(.028f), sh(.024f), sh(.028f), sh(.024f));
+
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            View crown = IconViews.make(this, "mdi:crown", sh(.032f), GOLD_LIGHT, null);
+            if (crown != null) {
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(sh(.036f), sh(.036f));
+                clp.rightMargin = sh(.010f);
+                top.addView(crown, clp);
+            }
+            heading(top, "Herald", .034f, TEXT, true);
+            TextView pb = proBadge(false);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.leftMargin = sh(.012f);
+            top.addView(pb, plp);
+            View spacer = new View(this);
+            top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+            top.addView(statusPill("Active", GREEN, GREEN_BG, 0x7766bb6a));
+            hero.addView(top);
+
+            heading(hero, "All Herald Pro features are unlocked on this TV.", .024f, TEXT, true)
+                    .setPadding(0, sh(.012f), 0, sh(.005f));
+            heading(hero, src + " · Verified offline on this TV. Paired with Home Assistant? Every other paired TV in your home receives Pro automatically.",
+                    .0195f, MUTED, false);
+            rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+
+            addProFeatureGrid(true);
+
+            if (!"play".equals(st.get("source"))) {
+                Button deact = action("Deactivate license on this TV", () -> confirm(
+                        "Deactivate Herald Pro?",
+                        "This TV will return to the free tier until reactivated here or from Home Assistant.",
+                        "Deactivate",
+                        () -> act(() -> { ent.clearLicense(); render(0); })));
+                deact.setTextColor(0xffef9a9a);
+                LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) deact.getLayoutParams();
+                dlp.topMargin = sh(.020f);
+                deact.setLayoutParams(dlp);
+            }
+            return;
+        }
+        if (Entitlements.isPlayBuild()) {
+            LinearLayout hero = new LinearLayout(this);
+            hero.setOrientation(LinearLayout.VERTICAL);
+            hero.setBackground(cardBox(0xff1e2431, 0xff141923, 0x77e5b83b, .018f));
+            hero.setPadding(sh(.028f), sh(.024f), sh(.028f), sh(.024f));
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            heading(top, "Herald", .034f, TEXT, true);
+            TextView pb = proBadge(false);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.leftMargin = sh(.012f);
+            top.addView(pb, plp);
+            hero.addView(top);
+            heading(hero, "Google Play Billing is not enabled in this build.", .021f, MUTED, false)
+                    .setPadding(0, sh(.010f), 0, 0);
+            rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+            addProFeatureGrid(false);
+            return;
+        }
+        if (proBusy) {
+            LinearLayout waitCard = new LinearLayout(this);
+            waitCard.setOrientation(LinearLayout.VERTICAL);
+            waitCard.setBackground(cardBox(0xff182230, 0xff121924, 0x55e5b83b, .018f));
+            waitCard.setPadding(sh(.030f), sh(.028f), sh(.030f), sh(.028f));
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            heading(head, "Herald", .032f, TEXT, true);
+            TextView pb = proBadge(false);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.leftMargin = sh(.012f);
+            head.addView(pb, plp);
+            waitCard.addView(head);
+            heading(waitCard, "Contacting herald.tbrkr.co for a one-time activation QR code…", .022f, MUTED, false)
+                    .setPadding(0, sh(.012f), 0, 0);
+            rows.addView(waitCard, new LinearLayout.LayoutParams(-1, -2));
+            Button cancel = action("Cancel", () -> { stopProPoll(); render(0); });
+            LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) cancel.getLayoutParams();
+            clp.topMargin = sh(.016f);
+            cancel.setLayoutParams(clp);
+            return;
+        }
+        if (proCode != null && proUrl != null) {
+            LinearLayout hdr = new LinearLayout(this);
+            hdr.setOrientation(LinearLayout.HORIZONTAL);
+            hdr.setGravity(Gravity.CENTER_VERTICAL);
+            View crown = IconViews.make(this, "mdi:crown", sh(.032f), GOLD_LIGHT, null);
+            if (crown != null) {
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(sh(.036f), sh(.036f));
+                clp.rightMargin = sh(.010f);
+                hdr.addView(crown, clp);
+            }
+            heading(hdr, "Activate Herald", .034f, TEXT, true);
+            TextView pb = proBadge(false);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.leftMargin = sh(.012f);
+            hdr.addView(pb, plp);
+            View sp = new View(this);
+            hdr.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+            hdr.addView(statusPill(Entitlements.PRO_PRICE_LABEL, GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
+            hdr.setPadding(0, 0, 0, sh(.016f));
+            rows.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
+
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(cardBox(0xff182230, 0xff121924, 0x66e5b83b, .020f));
+            int pad = sh(.028f);
+            card.setPadding(pad, pad, pad, pad);
+
+            FrameLayout qrFrame = new FrameLayout(this);
+            GradientDrawable qrBg = new GradientDrawable();
+            qrBg.setColor(0xffffffff);
+            qrBg.setCornerRadius(sh(.016f));
+            qrFrame.setBackground(qrBg);
+            int qrPad = sh(.012f);
+            qrFrame.setPadding(qrPad, qrPad, qrPad, qrPad);
+            int qrPx = sh(.33f);
+            android.widget.ImageView qrView = new android.widget.ImageView(this);
+            qrView.setImageBitmap(renderQrBitmap(proUrl, qrPx));
+            qrView.setContentDescription("QR code for " + proUrl);
+            qrFrame.addView(qrView, new FrameLayout.LayoutParams(qrPx, qrPx));
+            card.addView(qrFrame, new LinearLayout.LayoutParams(-2, -2));
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setPadding(sh(.034f), 0, 0, 0);
+            heading(info, "1. Scan with your phone camera", .027f, TEXT, true);
+            heading(info, "2. Buy once ($5.99) or reuse your household license", .021f, MUTED, false)
+                    .setPadding(0, sh(.008f), 0, sh(.020f));
+
+            LinearLayout codeBox = new LinearLayout(this);
+            codeBox.setOrientation(LinearLayout.VERTICAL);
+            codeBox.setBackground(cardBox(0xff101824, 0xff0d131d, 0x443ba3e0, .014f));
+            codeBox.setPadding(sh(.020f), sh(.014f), sh(.020f), sh(.014f));
+            heading(codeBox, "Or visit herald.tbrkr.co/activate and enter:", .0185f, MUTED, false);
+            TextView codeText = heading(codeBox, proCode, .040f, GOLD_TEXT, true);
+            codeText.setLetterSpacing(0.14f);
+            codeText.setPadding(0, sh(.004f), 0, 0);
+            info.addView(codeBox, new LinearLayout.LayoutParams(-1, -2));
+
+            LinearLayout waitRow = new LinearLayout(this);
+            waitRow.setOrientation(LinearLayout.HORIZONTAL);
+            waitRow.setGravity(Gravity.CENTER_VERTICAL);
+            waitRow.setPadding(0, sh(.020f), 0, 0);
+            View dot = new View(this);
+            GradientDrawable dotBg = new GradientDrawable();
+            dotBg.setShape(GradientDrawable.OVAL);
+            dotBg.setColor(GREEN);
+            dot.setBackground(dotBg);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(sh(.011f), sh(.011f));
+            dlp.rightMargin = sh(.010f);
+            waitRow.addView(dot, dlp);
+            heading(waitRow, "Waiting for phone… this TV unlocks automatically.", .020f, TEXT, false);
+            info.addView(waitRow);
+
+            heading(info, "Using Home Assistant? Unlocking one TV unlocks every paired TV.", .0185f, MUTED, false)
+                    .setPadding(0, sh(.008f), 0, 0);
+
+            card.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+            rows.addView(card, new LinearLayout.LayoutParams(-1, -2));
+
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setClipChildren(false);
+            LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(-1, -2);
+            brp.topMargin = sh(.020f);
+            rows.addView(btnRow, brp);
+
+            Button fresh = button(btnRow, "Get new code");
+            fresh.setGravity(Gravity.CENTER);
+            fresh.setPadding(sh(.028f), 0, sh(.028f), 0);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-2, sh(.056f));
+            flp.rightMargin = sh(.014f);
+            fresh.setLayoutParams(flp);
+            bindLeftToRail(fresh);
+            fresh.setOnClickListener(v -> act(this::startProActivation));
+
+            Button cancel = button(btnRow, "Cancel");
+            cancel.setGravity(Gravity.CENTER);
+            cancel.setTextColor(MUTED);
+            cancel.setPadding(sh(.028f), 0, sh(.028f), 0);
+            cancel.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.056f)));
+            cancel.setOnClickListener(v -> { stopProPoll(); render(0); });
+            return;
+        }
+
+        // Default Free state: 10-foot Hero Card + Gold CTA + 2x3 Feature Cards + Free footer
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setBackground(cardBox(0xff1d2534, 0xff131924, 0x88e5b83b, .018f));
+        hero.setPadding(sh(.028f), sh(.024f), sh(.028f), sh(.024f));
+        hero.setClipChildren(false);
+
+        LinearLayout heroTop = new LinearLayout(this);
+        heroTop.setOrientation(LinearLayout.HORIZONTAL);
+        heroTop.setGravity(Gravity.CENTER_VERTICAL);
+        View crown = IconViews.make(this, "mdi:crown", sh(.034f), GOLD_LIGHT, null);
+        if (crown != null) {
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(sh(.038f), sh(.038f));
+            clp.rightMargin = sh(.010f);
+            heroTop.addView(crown, clp);
+        }
+        heading(heroTop, "Herald", .036f, TEXT, true);
+        TextView pb = proBadge(false);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+        plp.leftMargin = sh(.012f);
+        heroTop.addView(pb, plp);
+        View sp = new View(this);
+        heroTop.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+        heroTop.addView(statusPill(Entitlements.PRO_PRICE_LABEL, GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
+        hero.addView(heroTop);
+
+        heading(hero, "Turn your TV into a live smart-home display.", .026f, TEXT, true)
+                .setPadding(0, sh(.012f), 0, sh(.005f));
+        heading(hero, "Pay once, zero subscriptions — scan a QR code on your phone to unlock every paired TV in your home.",
+                .0195f, MUTED, false);
+
+        if (proError != null) {
+            TextView err = heading(hero, proError, .0195f, RED, false);
+            err.setPadding(0, sh(.010f), 0, 0);
+        }
+
+        LinearLayout ctaRow = new LinearLayout(this);
+        ctaRow.setOrientation(LinearLayout.HORIZONTAL);
+        ctaRow.setGravity(Gravity.CENTER_VERTICAL);
+        ctaRow.setClipChildren(false);
+        LinearLayout.LayoutParams crp = new LinearLayout.LayoutParams(-1, -2);
+        crp.topMargin = sh(.018f);
+        hero.addView(ctaRow, crp);
+
+        LinearLayout cta = accentCtaButton(ctaRow, "mdi:qrcode-scan", "Unlock or Activate on Phone", true, this::startProActivation);
+        cta.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.058f)));
+        bindLeftToRail(cta);
+
+        TextView zeroTyping = new TextView(this);
+        zeroTyping.setText("No typing on TV · Buy once or reuse your household license");
+        zeroTyping.setTextColor(MUTED);
+        zeroTyping.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
+        zeroTyping.setPadding(sh(.020f), 0, 0, 0);
+        ctaRow.addView(zeroTyping, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+
+        addProFeatureGrid(false);
+
+        LinearLayout freeFoot = new LinearLayout(this);
+        freeFoot.setOrientation(LinearLayout.HORIZONTAL);
+        freeFoot.setGravity(Gravity.CENTER_VERTICAL);
+        freeFoot.setBackground(cardBox(0xff131a24, 0xff11161f, 0x1affffff, .013f));
+        freeFoot.setPadding(sh(.020f), sh(.013f), sh(.020f), sh(.013f));
+        LinearLayout.LayoutParams ffp = new LinearLayout.LayoutParams(-1, -2);
+        ffp.topMargin = sh(.016f);
+        View fCheck = IconViews.make(this, "mdi:shield-check", sh(.022f), BLUE, null);
+        if (fCheck != null) {
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(sh(.026f), sh(.026f));
+            flp.rightMargin = sh(.012f);
+            freeFoot.addView(fCheck, flp);
+        }
+        TextView freeTxt = new TextView(this);
+        freeTxt.setText("Free forever: unlimited notifications, live cameras & multi-cam walls, Cast announcements, 10 Looks + custom Looks, and 3 Quick Controls.");
+        freeTxt.setTextColor(MUTED);
+        freeTxt.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
+        freeTxt.setLineSpacing(0f, 1.2f);
+        freeFoot.addView(freeTxt, new LinearLayout.LayoutParams(0, -2, 1f));
+        rows.addView(freeFoot, ffp);
+    }
+
+    private void startProActivation() {
+        final int gen = ++proSessionGen;
+        proBusy = true;
+        proError = null;
+        proCode = null;
+        proPollToken = null;
+        proUrl = null;
+        proConsecutiveErrors = 0;
+        proDeadlineElapsedMs = 0L;
+        proMaxDeadlineElapsedMs = 0L;
+        render(0);
+        final String devId = activeDeviceId();
+        Thread t = new Thread(() -> {
+            try {
+                ProClient.StartResult res = ProClient.startDevice(devId);
+                main.post(() -> {
+                    if (gen != proSessionGen || !started) return;
+                    proBusy = false;
+                    proCode = res.code;
+                    proPollToken = res.pollToken;
+                    proUrl = res.url;
+                    long now = SystemClock.elapsedRealtime();
+                    proDeadlineElapsedMs = now + res.expiresIn * 1000L;
+                    proMaxDeadlineElapsedMs = now + 35L * 60_000L;
+                    render(0);
+                    scheduleProPoll(gen, res.code, res.pollToken, 3000L);
+                });
+            } catch (Exception e) {
+                main.post(() -> {
+                    if (gen != proSessionGen || !started) return;
+                    proBusy = false;
+                    proError = "Could not reach herald.tbrkr.co (" + (e.getMessage() == null ? "offline" : e.getMessage()) + ")";
+                    render(0);
+                });
+            }
+        }, "herald-pro-start");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private void scheduleProPoll(final int gen, final String code, final String pollToken, long delayMs) {
+        main.postDelayed(() -> {
+            if (gen != proSessionGen || !started) return;
+            if (activeEntitlements().isPro()) {
+                stopProPoll();
+                feedback("Herald Pro unlocked!");
+                render(0);
+                return;
+            }
+            if (proDeadlineElapsedMs > 0L && SystemClock.elapsedRealtime() >= proDeadlineElapsedMs) {
+                stopProPoll();
+                proError = "Activation code expired. Select Unlock / Activate for a fresh code.";
+                render(0);
+                return;
+            }
+            Thread t = new Thread(() -> {
+                try {
+                    ProClient.PollResult res = ProClient.pollDevice(code, pollToken);
+                    main.post(() -> {
+                        if (gen != proSessionGen || !started) return;
+                        boolean hadTransient = proConsecutiveErrors >= 3;
+                        proConsecutiveErrors = 0;
+                        if (hadTransient && proError != null) {
+                            proError = null;
+                            render(0);
+                        }
+                        if ("approved".equals(res.status) && res.token != null) {
+                            try {
+                                activeEntitlements().activate(res.token);
+                                stopProPoll();
+                                feedback("Herald Pro unlocked!");
+                                render(0);
+                                Thread ack = new Thread(() -> {
+                                    try { ProClient.ackDevice(code, pollToken); }
+                                    catch (Exception ignored) { /* best effort; TV already persisted license */ }
+                                }, "herald-pro-ack");
+                                ack.setDaemon(true);
+                                ack.start();
+                            } catch (Api.Failure bad) {
+                                stopProPoll();
+                                proError = bad.status >= 500
+                                        ? "Unlocked on phone, but could not save license on TV storage. Please try again."
+                                        : "Received an invalid license token.";
+                                render(0);
+                            }
+                        } else if ("expired".equals(res.status)) {
+                            stopProPoll();
+                            proError = "Activation code expired. Select Unlock / Activate for a fresh code.";
+                            render(0);
+                        } else {
+                            // Extend local polling deadline when the Worker extends the session during checkout.
+                            if (res.expiresIn > 0) {
+                                long extended = SystemClock.elapsedRealtime() + res.expiresIn * 1000L;
+                                if (proMaxDeadlineElapsedMs > 0L) {
+                                    extended = Math.min(extended, proMaxDeadlineElapsedMs);
+                                }
+                                if (extended > proDeadlineElapsedMs) {
+                                    proDeadlineElapsedMs = extended;
+                                }
+                            }
+                            scheduleProPoll(gen, code, pollToken, 3000L);
+                        }
+                    });
+                } catch (Exception transientErr) {
+                    main.post(() -> {
+                        if (gen != proSessionGen || !started) return;
+                        proConsecutiveErrors++;
+                        // Keep the live code active across brief outages with capped backoff until the code deadline.
+                        long backoffMs = Math.min(10_000L, 3000L + (proConsecutiveErrors - 1) * 2000L);
+                        if (proConsecutiveErrors == 3) {
+                            proError = "Temporary connection issue with herald.tbrkr.co — still retrying…";
+                            render(0);
+                        }
+                        scheduleProPoll(gen, code, pollToken, backoffMs);
+                    });
+                }
+            }, "herald-pro-poll");
+            t.setDaemon(true);
+            t.start();
+        }, delayMs);
+    }
+
+    private static android.graphics.Bitmap renderQrBitmap(String text, int targetPx) {
+        QrCode qr = QrCode.encodeText(text);
+        int border = 4;
+        int dim = qr.size + border * 2;
+        int scale = Math.max(2, targetPx / dim);
+        int imgSize = dim * scale;
+        int[] pixels = new int[imgSize * imgSize];
+        Arrays.fill(pixels, 0xffffffff);
+        for (int y = 0; y < qr.size; y++) {
+            for (int x = 0; x < qr.size; x++) {
+                if (!qr.getModule(x, y)) continue;
+                int py0 = (y + border) * scale;
+                int px0 = (x + border) * scale;
+                for (int dy = 0; dy < scale; dy++) {
+                    int row = (py0 + dy) * imgSize + px0;
+                    for (int dx = 0; dx < scale; dx++) pixels[row + dx] = 0xff000000;
+                }
+            }
+        }
+        return android.graphics.Bitmap.createBitmap(pixels, imgSize, imgSize, android.graphics.Bitmap.Config.ARGB_8888);
+    }
+
+    private void showUpdateDialog(String edition, String editionLabel) {
+        String shortPath = "remote_shortcut".equals(edition) ? "/dl/remote-shortcut" : "/dl/standard";
+        String shortUrl = Entitlements.PRO_BASE_URL + shortPath;
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.setGravity(Gravity.CENTER_VERTICAL);
+
+        int qrPx = sh(.28f);
+        android.widget.ImageView qrView = new android.widget.ImageView(this);
+        qrView.setImageBitmap(renderQrBitmap(shortUrl, qrPx));
+        qrView.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(qrPx, qrPx);
+        qlp.rightMargin = sh(.024f);
+        body.addView(qrView, qlp);
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        body.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView ver = new TextView(this);
+        ver.setText("Installed: v" + HeraldService.VERSION + " (" + editionLabel + ")");
+        ver.setTextColor(TEXT);
+        ver.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.022f));
+        ver.setTypeface(null, android.graphics.Typeface.BOLD);
+        info.addView(ver);
+
+        TextView link = new TextView(this);
+        link.setText(shortUrl.replace("https://", ""));
+        link.setTextColor(BLUE);
+        link.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.020f));
+        link.setPadding(0, sh(.008f), 0, 0);
+        info.addView(link);
+
+        TextView note = new TextView(this);
+        note.setText("Install via Downloader, Obtainium, or Home Assistant ADB — Herald never requests Install Unknown Apps.");
+        note.setTextColor(MUTED);
+        note.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.018f));
+        note.setLineSpacing(0f, 1.25f);
+        note.setPadding(0, sh(.010f), 0, 0);
+        info.addView(note);
+
+        TextView status = new TextView(this);
+        status.setText("Select Check for update to look up the latest GitHub release.");
+        status.setTextColor(MUTED);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
+        status.setLineSpacing(0f, 1.25f);
+        status.setPadding(0, sh(.014f), 0, sh(.014f));
+        info.addView(status);
+
+        final AlertDialog[] holder = new AlertDialog[1];
+        final LinearLayout[] checkRef = new LinearLayout[1];
+        LinearLayout checkBtn = accentCtaButton(info, "mdi:refresh", "Check for update", false, () -> {
+            if (checkRef[0] != null) checkRef[0].setEnabled(false);
+            status.setTextColor(MUTED);
+            status.setText("Checking herald.tbrkr.co…");
+            Thread t = new Thread(() -> {
+                try {
+                    ProClient.LatestRelease rel = ProClient.fetchLatestRelease(edition);
+                    main.post(() -> {
+                        if (holder[0] == null || !holder[0].isShowing()) return;
+                        if (checkRef[0] != null) checkRef[0].setEnabled(true);
+                        if (Setup.isNewerVersion(HeraldService.VERSION, rel.version)) {
+                            status.setTextColor(GREEN);
+                            status.setText("Update available: v" + rel.version + " — scan QR or update from Home Assistant.");
+                        } else {
+                            status.setTextColor(TEXT);
+                            status.setText("Up to date (v" + HeraldService.VERSION + ").");
+                        }
+                    });
+                } catch (ProClient.HttpStatusException e) {
+                    final String errMsg = e.statusCode >= 500
+                            ? "Release metadata temporarily unavailable (HTTP " + e.statusCode + ")."
+                            : "Update check failed (HTTP " + e.statusCode + ").";
+                    main.post(() -> {
+                        if (holder[0] == null || !holder[0].isShowing()) return;
+                        if (checkRef[0] != null) checkRef[0].setEnabled(true);
+                        status.setTextColor(0xffef9a9a);
+                        status.setText(errMsg);
+                    });
+                } catch (Exception e) {
+                    main.post(() -> {
+                        if (holder[0] == null || !holder[0].isShowing()) return;
+                        if (checkRef[0] != null) checkRef[0].setEnabled(true);
+                        status.setTextColor(0xffef9a9a);
+                        status.setText("Could not reach herald.tbrkr.co");
+                    });
+                }
+            }, "herald-update-check");
+            t.setDaemon(true);
+            t.start();
+        });
+        checkRef[0] = checkBtn;
+        checkBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.052f)));
+
+        holder[0] = showStyledDialog("Update Herald", false, body, null, "Close", false, true, null);
     }
 
     private void diagnostics() {
+        String edition = HeraldService.detectEdition(this);
+        String editionLabel = "play".equals(edition) ? "Play"
+                : "remote_shortcut".equals(edition) ? "Remote shortcut" : "Standard";
         line("Herald " + HeraldService.VERSION);
+        line("Edition  " + editionLabel);
         privacyRow();
+        if (!Entitlements.isPlayBuild()) {
+            action("Update Herald", () -> showUpdateDialog(edition, editionLabel));
+        }
         if (!receiving || service == null) return;
         group("device", "name");
         if (!moreOptions()) return;
         group("device", "port");
         line("Device ID  " + service.deviceId());
+        Object licId = activeEntitlements().status().get("id");
+        if (licId instanceof String) line("Herald Pro license  " + licId);
         List<String> addresses = addresses();
         if (addresses.isEmpty()) line("No active network");
         for (String address : addresses) line("Address  " + address);
@@ -1219,6 +2603,10 @@ public final class SettingsActivity extends Activity {
     }
 
     private LinearLayout valueRow(String title, String display, String help) {
+        return valueRow(title, display, help, false);
+    }
+
+    private LinearLayout valueRow(String title, String display, String help, boolean showProBadge) {
         LinearLayout row = new LinearLayout(this) {
             @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
         };
@@ -1226,19 +2614,29 @@ public final class SettingsActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout labels = new LinearLayout(this);
         labels.setOrientation(LinearLayout.VERTICAL);
-        labels.setPadding(0, sh(.007f), sh(.018f), sh(.007f));
+        labels.setPadding(0, sh(.008f), sh(.018f), sh(.008f));
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView name = heading(labels, title, .023f, TEXT, false);
+        LinearLayout titleLine = new LinearLayout(this);
+        titleLine.setOrientation(LinearLayout.HORIZONTAL);
+        titleLine.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = heading(titleLine, title, .0225f, TEXT, false);
         styleText(name);
-        if (help != null) heading(labels, help, .018f, MUTED, false);
+        if (showProBadge) {
+            TextView pb = proBadge(true);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+            plp.leftMargin = sh(.010f);
+            titleLine.addView(pb, plp);
+        }
+        labels.addView(titleLine, new LinearLayout.LayoutParams(-1, -2));
+        if (help != null) heading(labels, help, .0175f, MUTED, false);
         labels.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         row.getLayoutParams().height = LinearLayout.LayoutParams.WRAP_CONTENT;
-        row.setMinimumHeight(sh(.055f));
-        TextView current = heading(row, display, .023f, TEXT, false);
+        row.setMinimumHeight(sh(.056f));
+        TextView current = heading(row, display, .0225f, TEXT, false);
         styleText(current);
         current.setTextColor(0xffb5d8eb);
         current.setMaxWidth(Math.round(.38f * getResources().getDisplayMetrics().widthPixels));
-        row.setContentDescription(title + ", " + display + (help == null ? "" : ". " + help));
+        row.setContentDescription(title + (showProBadge ? ", Pro" : "") + ", " + display + (help == null ? "" : ". " + help));
         row.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         current.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -1251,22 +2649,83 @@ public final class SettingsActivity extends Activity {
     }
 
     private void field(String key, Object value, Consumer<Object> put, List<Object> choices) {
+        boolean isPro = activeEntitlements().isPro();
         String title = SettingsModel.fieldLabel(key);
         String display = SettingsModel.fieldValue(key, value);
+        if ("chip_look".equals(key) && value instanceof String && service != null) {
+            Look assigned = service.settings().look((String) value);
+            if (assigned != null) display = label(assigned.name);
+        }
         if (choices != null && value instanceof String && choices.contains(value)
                 && display.equals(value) && display.matches("[a-z][a-z_]*")) display = label(display.replace('_', ' '));
+        boolean showProBadge = !isPro && (SettingsModel.isProStyleField(key)
+                || ("chip_layout".equals(key) && "grid".equals(value))
+                || ("chip_look".equals(key) && value instanceof String && Entitlements.isProBuiltinLook((String) value)));
         int index = rows.getChildCount();
         Consumer<Object> save = next -> { put.accept(next); render(index); };
-        LinearLayout row = valueRow(title, display, SettingsModel.help(key));
-        if (choices != null && value instanceof String && ((String)value).matches("#[a-fA-F0-9]{6}")) {
-            View swatch = new View(this);
-            GradientDrawable fill = shape(android.graphics.Color.parseColor((String)value), false);
-            fill.setStroke(1, 0xffb5bdc5);
-            swatch.setBackground(fill);
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(sh(.026f), sh(.026f));
-            size.setMarginEnd(sh(.012f));
-            row.addView(swatch, row.getChildCount() - 1, size);
+        LinearLayout row = valueRow(title, display, SettingsModel.help(key), showProBadge);
+
+        if ("chip_look".equals(key) && service != null) {
+            TextView chev = heading(row, "  ›", .026f, SUBTLE, false);
+            chev.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            bindLeftToRail(row);
+            row.setOnClickListener(v -> {
+                List<Map<String, Object>> allLooks = service.settings().looks();
+                String[] ids = new String[allLooks.size()];
+                String[] names = new String[allLooks.size()];
+                boolean[] proFlags = new boolean[allLooks.size()];
+                int sel = -1;
+                for (int i = 0; i < allLooks.size(); i++) {
+                    String lid = (String) allLooks.get(i).get("id");
+                    Look lo = service.settings().look(lid);
+                    ids[i] = lid;
+                    names[i] = lo != null ? label(lo.name) : lid;
+                    proFlags[i] = !isPro && Entitlements.isProBuiltinLook(lid);
+                    if (lid.equals(value)) sel = i;
+                }
+                showStyledListDialog("Chip look", names, proFlags, sel, which -> save.accept(ids[which]));
+            });
+            return;
         }
+
+        boolean isBool = value instanceof Boolean;
+        if (isBool) {
+            View oldVal = row.getChildAt(row.getChildCount() - 1);
+            row.removeView(oldVal);
+            row.addView(toggleSwitch((Boolean) value));
+        } else if (choices != null) {
+            View oldVal = row.getChildAt(row.getChildCount() - 1);
+            row.removeView(oldVal);
+            LinearLayout valWrap = new LinearLayout(this);
+            valWrap.setOrientation(LinearLayout.HORIZONTAL);
+            valWrap.setGravity(Gravity.CENTER_VERTICAL);
+            TextView leftChev = heading(valWrap, "‹ ", .024f, 0x33ffffff, true);
+            if (value instanceof String && ((String)value).matches("#[a-fA-F0-9]{6}")) {
+                View swatch = new View(this);
+                GradientDrawable fill = shape(Color.parseColor((String)value), false);
+                fill.setStroke(1, 0xffb5bdc5);
+                swatch.setBackground(fill);
+                LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(sh(.024f), sh(.024f));
+                size.setMarginEnd(sh(.010f));
+                valWrap.addView(swatch, size);
+            }
+            TextView valText = heading(valWrap, display, .0225f, 0xffb5d8eb, false);
+            styleText(valText);
+            valText.setTextColor(0xffb5d8eb);
+            valText.setMaxWidth(Math.round(.34f * getResources().getDisplayMetrics().widthPixels));
+            TextView rightChev = heading(valWrap, " ›", .024f, 0x33ffffff, true);
+            valWrap.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            row.addView(valWrap);
+            row.setOnFocusChangeListener((v, focus) -> {
+                scale(v, focus);
+                int c = focus ? 0xff7fd0fa : 0x33ffffff;
+                leftChev.setTextColor(c);
+                rightChev.setTextColor(c);
+            });
+        } else {
+            bindLeftToRail(row);
+        }
+
         IntConsumer step = dir -> {
             if (choices == null) return;
             int pos = choices.indexOf(value);
@@ -1284,7 +2743,14 @@ public final class SettingsActivity extends Activity {
             save.accept(choices.get(pos));
         };
         row.setOnKeyListener((v,k,e) -> {
-            if (choices == null || (k != KeyEvent.KEYCODE_DPAD_LEFT && k != KeyEvent.KEYCODE_DPAD_RIGHT)) return false;
+            if (choices == null) {
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    if (e.getAction() == KeyEvent.ACTION_DOWN) tabs.get(section).requestFocus();
+                    return true;
+                }
+                return false;
+            }
+            if (k != KeyEvent.KEYCODE_DPAD_LEFT && k != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
             if (e.getAction() == KeyEvent.ACTION_DOWN) act(() -> step.accept(k == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1));
             return true;
         });
@@ -1409,7 +2875,11 @@ public final class SettingsActivity extends Activity {
             case "hud_on_card": words = "pause keep close"; break;
             case "clock_format": words = "system 12h 24h"; break;
             case "clock_date": words = "none short full"; break;
-            case "chip_layout": words = "row column"; break;
+            case "chip_layout": words = "row column grid"; break;
+            case "hud_idle_timeout":
+                list.addAll(Arrays.asList(0, 15, 30, 60, 120, 300));
+                if (value instanceof Integer && !list.contains(value)) list.add(value);
+                return list;
             case "chip_shape": words = "auto pill rounded rectangle circle"; break;
             case "chip_size": words = "small medium large"; break;
             case "icon_color": case "live_badge_color": words = "auto " + COLORS; break;
@@ -1427,6 +2897,10 @@ public final class SettingsActivity extends Activity {
             case "image_position": words = "bottom left right"; break;
             case "text_align": words = "start center"; break;
             case "progress_bar": words = "none bottom"; break;
+            case "blur": words = "none soft strong"; break;
+            case "surface": words = "flat tinted gradient sweep radial"; break;
+            case "frame_accent": words = "none brackets"; break;
+            case "edge_glow": words = "none top edges frame"; break;
             case "label": words = "none category"; break;
             case "max_lines":
                 for (int i=0; i<=10; i++) list.add(i);
@@ -1442,6 +2916,7 @@ public final class SettingsActivity extends Activity {
             case "stacking": words = "replace queue stack"; break;
             case "sound": words = "none chime"; break;
             case "video_sound": words = "off on"; break;
+            case "audio_focus": words = "none duck pause"; break;
             case "over_playback": words = "show skip"; break;
             case "night": words = "normal dim hide"; break;
             case "focus": words = "auto never"; break;

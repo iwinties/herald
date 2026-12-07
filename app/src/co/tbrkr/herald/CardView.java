@@ -87,13 +87,20 @@ final class CardView extends FrameLayout {
     final String layout;
     private final GradientDrawable shape = new GradientDrawable();
     private final GradientDrawable stroke = new GradientDrawable();
-    private final String corner;
+    private final String corner, surfaceMode;
     private final int textColor;
+    final boolean edgeGlowOnly;
+    private final Paint frostSheenPaint, frostRimPaint, bracketPaint;
+    private final int[] frostSheenColors;
+    private final float bracketStroke;
     private float frameRadius;
+    private int lastFrostW, lastFrostH;
     private float presentedFull = -1, attentionGlow;
     private final int screenWidth;
     /** The WebView player, laid out once at the screen's size and fitted by transform, so it never resizes. */
     private View webVideo;
+    /** Opt-in sandboxed web / Lovelace widget WebView for spec.web cards; null otherwise. */
+    private android.webkit.WebView webCard;
     /** A resize motion drawn over the compact layout (PLAN-20261201-monitor-buttons T14): fraction and window scale. */
     private boolean morphing;
     private float morphFraction, morphSx = 1, morphSy = 1;
@@ -169,8 +176,10 @@ final class CardView extends FrameLayout {
         boolean startsFullscreen = "fullscreen".equals(placement);
         if (startsFullscreen) placement = "top_right";
         String size = (String) s.get("size");
-        layout = spec.image != null || spec.video != null || !spec.buttons.isEmpty()
+        layout = spec.image != null || spec.video != null || spec.wall != null
+                || spec.web != null || !spec.metrics.isEmpty() || !spec.buttons.isEmpty()
                 ? "card" : (String) s.get("layout");
+        edgeGlowOnly = "edge_glow".equals(layout);
         if ("strip".equals(layout)) {
             placement = placement.startsWith("bottom") ? "bottom" : "top";
         }
@@ -184,45 +193,70 @@ final class CardView extends FrameLayout {
             compactMediaHeight = Math.min(sh / 2, Math.round(width * WallGrid.rows(n) * 9f / (WallGrid.columns(n) * 16f)));
         }
         int accent = Color.parseColor((String) s.get("accent"));
-        int bg = Color.parseColor((String) s.get("background")) & 0xffffff;
-        bg |= Math.round(255 * (int) s.get("opacity") / 100f) << 24;
+        int baseRgb = Color.parseColor((String) s.get("background")) & 0xffffff;
+        int opacityPct = (int) s.get("opacity");
+        String surface = (String) s.get("surface");
+        surfaceMode = surface;
+        String blur = (String) s.get("blur");
+        int[] fillColors = SurfaceStyle.fillColors(baseRgb, opacityPct, accent & 0xffffff, surface, blur, false);
+        int bg = fillColors[fillColors.length / 2];
         corner = (String) s.get("corner");
         textColor = color(s, "text_color");
         String borderStyle = (String) s.get("border");
         int border = "none".equals(borderStyle) ? 0 : Math.max(1, Math.round(sh *
                 ("thin".equals(borderStyle) ? .001f : "medium".equals(borderStyle) ? .002f : .0035f)));
+        boolean hasSurface = !"text".equals(layout) && !edgeGlowOnly;
+        frostSheenColors = hasSurface ? SurfaceStyle.frostSheen(baseRgb, opacityPct, blur) : null;
+        if (frostSheenColors != null) {
+            frostSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            frostRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            frostRimPaint.setStyle(Paint.Style.STROKE);
+            frostRimPaint.setStrokeWidth(Math.max(1f, sh * .0015f));
+            frostRimPaint.setColor(SurfaceStyle.frostRim(baseRgb, opacityPct, blur));
+        } else {
+            frostSheenPaint = null;
+            frostRimPaint = null;
+        }
+        if (hasSurface && "brackets".equals(s.get("frame_accent"))) {
+            bracketStroke = Math.max(2f, sh * .0030f);
+            bracketPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            bracketPaint.setStyle(Paint.Style.STROKE);
+            bracketPaint.setStrokeCap(Paint.Cap.SQUARE);
+            bracketPaint.setStrokeWidth(bracketStroke);
+            bracketPaint.setColor(border > 0 ? color(s, "border_color") : accent);
+        } else {
+            bracketStroke = 0f;
+            bracketPaint = null;
+        }
         DropShadow shadow = new DropShadow((String) s.get("shadow"), sh);
-        int glow = "none".equals(s.get("glow")) ? 0 : Math.round(.006f * sh);
+        int glow = "none".equals(s.get("glow")) ? 0 : Math.max(4, Math.round(.014f * sh));
         int glowColor = "border".equals(s.get("glow")) ? color(s, "border_color") : accent;
-        int halo = "glow".equals(s.get("attention_animation")) ? Math.max(2, Math.round(.008f * sh)) : 0;
-        insets = CardFrame.insets(shadow.reach, shadow.offset, Math.max(glow, halo));
+        int halo = "glow".equals(s.get("attention_animation")) ? Math.max(4, Math.round(.016f * sh)) : 0;
+        insets = edgeGlowOnly ? new int[]{0, 0, 0, 0} : CardFrame.insets(shadow.reach, shadow.offset, Math.max(glow, halo));
         decoration = new View(context) {
-            private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-
             @Override protected void onDraw(Canvas canvas) {
-                if (presentedFull == 1 || (presentedFull < 0 && full)) return;
+                if (edgeGlowOnly || presentedFull == 1 || (presentedFull < 0 && full)) return;
                 int left = insets[0], top = insets[1];
                 int right = getWidth() - insets[2], bottom = getHeight() - insets[3];
+                int dw = right - left, dh = bottom - top;
                 if (presentedFull > 0 && presentedFull < 1) {
                     float compactRadius = "pill".equals(corner) ? Math.min(compactWidth,compactMediaHeight)/2f
                             : Math.round(sh * ("small".equals(corner) ? .012f : "medium".equals(corner) ? .02f
                             : "large".equals(corner) ? .03f : 0f));
-                    shadow.drawMoving(canvas,left,top,right-left,bottom-top,compactRadius);
-                } else shadow.draw(canvas, left, top, right - left, bottom - top, frameRadius);
+                    shadow.drawMoving(canvas,left,top,dw,dh,compactRadius);
+                } else shadow.draw(canvas, left, top, dw, dh, frameRadius);
                 if (attentionGlow > 0 && halo > 0) {
-                    glowPaint.setColor((Math.round(110 * attentionGlow) << 24) | (accent & 0xffffff));
-                    canvas.drawRoundRect(left-halo, top-halo, right+halo, bottom+halo,
-                            frameRadius+halo, frameRadius+halo, glowPaint);
+                    shadow.drawGlow(canvas, left, top, dw, dh, frameRadius, halo,
+                            (Math.round(165 * attentionGlow) << 24) | (accent & 0xffffff));
                 }
                 if (glow > 0) {
-                    glowPaint.setColor(0x59000000 | (glowColor & 0xffffff));
-                    canvas.drawRoundRect(left - glow, top - glow, right + glow, bottom + glow,
-                            frameRadius + glow, frameRadius + glow, glowPaint);
+                    shadow.drawGlow(canvas, left, top, dw, dh, frameRadius, glow,
+                            (0x88 << 24) | (glowColor & 0xffffff));
                 }
             }
         };
-        if (!"text".equals(layout)) {
-            shape.setColor(bg);
+        if (hasSurface) {
+            applyFill(shape, fillColors, surface, width, sh * .28f);
             if (border > 0) {
                 stroke.setColor(Color.TRANSPARENT);
                 stroke.setStroke(border, color(s, "border_color"));
@@ -230,6 +264,9 @@ final class CardView extends FrameLayout {
             }
             setBackground(shape);
             setClipToOutline(true);
+        } else if (edgeGlowOnly) {
+            setVisibility(INVISIBLE);
+            decoration.setVisibility(INVISIBLE);
         }
 
         column = new LinearLayout(context);
@@ -364,7 +401,10 @@ final class CardView extends FrameLayout {
                 && (messageOnly || !"category".equals(s.get("label")))
                 && spec.title.trim().isEmpty() && spec.message.trim().isEmpty() && spec.from.trim().isEmpty()
                 && live == null && e.monitor == null;
-        headerHidden = cameraCard && ("none".equals(headerMode) || emptyCameraHeader);
+        boolean emptyWebHeader = CardFrame.shouldHideWebHeader(
+                spec.web != null, messageOnly, s.get("label"),
+                spec.title, spec.message, spec.from, !spec.metrics.isEmpty(), !spec.buttons.isEmpty());
+        headerHidden = (cameraCard && ("none".equals(headerMode) || emptyCameraHeader)) || emptyWebHeader;
         briefHeader = cameraCard && "brief".equals(headerMode) && !headerHidden;
         overlayHeader = cameraCard && ("overlay".equals(headerMode) || briefHeader) && !headerHidden;
         floatingHint = (headerHidden || briefHeader) && e.monitor != null;
@@ -391,6 +431,66 @@ final class CardView extends FrameLayout {
             from.setAlpha(.7f);
             if (centered) from.setGravity(Gravity.CENTER_HORIZONTAL);
             copy.addView(from);
+        }
+        if (!single && !spec.metrics.isEmpty()) {
+            LinearLayout metricsBox = new LinearLayout(context);
+            metricsBox.setOrientation(LinearLayout.VERTICAL);
+            int rowGap = Math.max(4, Math.round(pad * .45f));
+            int barH = Math.max(4, Math.round(sh * .0055f));
+            for (int mi = 0; mi < spec.metrics.size(); mi++) {
+                Map<String, Object> m = spec.metrics.get(mi);
+                LinearLayout rowBox = new LinearLayout(context);
+                rowBox.setOrientation(LinearLayout.VERTICAL);
+                if (mi > 0) {
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                    rlp.topMargin = rowGap;
+                    rowBox.setLayoutParams(rlp);
+                }
+                LinearLayout topRow = new LinearLayout(context);
+                topRow.setOrientation(LinearLayout.HORIZONTAL);
+                topRow.setGravity(Gravity.CENTER_VERTICAL);
+                TextView mLabel = label((String) m.get("label"), body * .92f, false);
+                mLabel.setAlpha(.82f);
+                mLabel.setSingleLine(true);
+                mLabel.setEllipsize(TextUtils.TruncateAt.END);
+                topRow.addView(mLabel, new LinearLayout.LayoutParams(0, -2, 1f));
+                if (m.containsKey("value")) {
+                    TextView mVal = label((String) m.get("value"), body * .96f, true);
+                    mVal.setFontFeatureSettings("tnum");
+                    mVal.setSingleLine(true);
+                    if (m.containsKey("color")) mVal.setTextColor(Color.parseColor((String) m.get("color")));
+                    LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(-2, -2);
+                    vlp.setMarginStart(pad / 2);
+                    topRow.addView(mVal, vlp);
+                }
+                rowBox.addView(topRow, new LinearLayout.LayoutParams(-1, -2));
+                if (m.containsKey("progress")) {
+                    int pct = (int) m.get("progress");
+                    int fillColor = m.containsKey("color") ? Color.parseColor((String) m.get("color")) : accent;
+                    FrameLayout track = new FrameLayout(context);
+                    GradientDrawable trackBg = new GradientDrawable();
+                    trackBg.setColor(SurfaceStyle.isLight(baseRgb) ? 0x260F172A : 0x2AFFFFFF);
+                    trackBg.setCornerRadius(barH / 2f);
+                    track.setBackground(trackBg);
+                    View fill = new View(context);
+                    GradientDrawable fillBg = new GradientDrawable();
+                    fillBg.setColor(fillColor);
+                    fillBg.setCornerRadius(barH / 2f);
+                    fill.setBackground(fillBg);
+                    LinearLayout barRow = new LinearLayout(context);
+                    barRow.setOrientation(LinearLayout.HORIZONTAL);
+                    if (pct > 0) barRow.addView(fill, new LinearLayout.LayoutParams(0, barH, pct));
+                    if (pct < 100) barRow.addView(new View(context), new LinearLayout.LayoutParams(0, barH, 100 - pct));
+                    track.addView(barRow, new LayoutParams(-1, barH));
+                    LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, barH);
+                    tlp.topMargin = Math.max(3, Math.round(pad * .22f));
+                    rowBox.addView(track, tlp);
+                }
+                metricsBox.addView(rowBox);
+            }
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(-1, -2);
+            mlp.topMargin = Math.max(6, Math.round(pad * .65f));
+            copy.addView(metricsBox, mlp);
         }
         if (overlayHeader) {
             copy.setPadding(copyPad, copyPad / 2, copyPad, copyPad);
@@ -485,7 +585,7 @@ final class CardView extends FrameLayout {
         caption.setBackgroundColor(0xc0000000);
         caption.setVisibility(GONE);
         // Keep status in the text area so fullscreen copy cannot cover it.
-        if (!cameraCard) copy.addView(caption);
+        if (!cameraCard && !emptyWebHeader) copy.addView(caption);
         else media.addView(caption, new LayoutParams(-2, -2, Gravity.CENTER));
         cameraControls = cameraCard && !spec.buttons.isEmpty() ? new CameraControls(context, pad, bg, Math.round(sw * .32f), spec.buttons) : null;
         overlayButtons = cameraControls != null && "on_focus".equals(s.get("camera_buttons"));
@@ -553,7 +653,101 @@ final class CardView extends FrameLayout {
             backHint = null;
             pauseHint = null;
         }
-        media.setVisibility(spec.video != null || spec.wall != null || imagePending ? VISIBLE : GONE);
+        media.setVisibility(spec.video != null || spec.wall != null || spec.web != null || imagePending ? VISIBLE : GONE);
+        if (spec.web != null) {
+            int rawHeight = (int) spec.web.get("height");
+            boolean autoHeight = rawHeight == 0;
+            int initialRaw = autoHeight ? 320 : rawHeight;
+            compactMediaHeight = Math.max(120, Math.min((int) (sh * .78f), Math.round(initialRaw * sh / 1080f)));
+            int zoom = (int) spec.web.get("zoom");
+            String webUrl = (String) spec.web.get("url");
+            android.webkit.WebView wv = new android.webkit.WebView(context);
+            wv.setBackgroundColor(Color.TRANSPARENT);
+            boolean webInteractive = Boolean.TRUE.equals(spec.web.get("interactive"));
+            wv.setFocusable(webInteractive);
+            wv.setFocusableInTouchMode(webInteractive);
+            if (!webInteractive) {
+                wv.setClickable(false);
+                wv.setLongClickable(false);
+                wv.setOnTouchListener((v, ev) -> true);
+            }
+            wv.setVerticalScrollBarEnabled(false);
+            wv.setHorizontalScrollBarEnabled(false);
+            android.webkit.WebSettings ws = wv.getSettings();
+            ws.setJavaScriptEnabled(true);
+            ws.setDomStorageEnabled(true);
+            ws.setAllowFileAccess(false);
+            ws.setAllowContentAccess(false);
+            ws.setJavaScriptCanOpenWindowsAutomatically(false);
+            ws.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+            ws.setLoadWithOverviewMode(true);
+            ws.setUseWideViewPort(true);
+            ws.setTextZoom(zoom);
+            if (zoom != 100) wv.setInitialScale(zoom);
+            final String allowedOrigin = webOrigin(webUrl);
+            final int[] navCount = {0};
+            final Runnable measureContent;
+            if (autoHeight) {
+                final float density = context.getResources().getDisplayMetrics().density;
+                final int minH = Math.max(120, Math.round(120 * sh / 1080f));
+                final int maxH = Math.round(sh * .72f);
+                measureContent = () -> {
+                    if (webCard != wv) return;
+                    wv.evaluateJavascript(
+                            "(function(){var b=document.body,e=document.documentElement;if(!b||!e)return 0;"
+                            + "var h=Math.max(b.scrollHeight,e.scrollHeight);"
+                            + "var c=b.lastElementChild;"
+                            + "if(c){var r=c.getBoundingClientRect();var pb=parseFloat(getComputedStyle(b).paddingBottom)||0;"
+                            + "if(r.bottom>0){var content=Math.ceil(r.bottom+pb);"
+                            + "h=(h<=window.innerHeight+2)?content:Math.max(h,content);}}"
+                            + "return Math.ceil(h);})()",
+                            raw -> {
+                                if (webCard != wv || raw == null) return;
+                                try {
+                                    double cssPx = Double.parseDouble(raw.replace("\"", "").trim());
+                                    if (cssPx <= 10) return;
+                                    int targetH = Math.max(minH, Math.min(maxH, (int) Math.ceil(cssPx * density)));
+                                    if (Math.abs(targetH - compactMediaHeight) >= 6) {
+                                        compactMediaHeight = targetH;
+                                        if (!full) {
+                                            media.setLayoutParams(new LinearLayout.LayoutParams(-1, compactMediaHeight));
+                                            if (onGeometryChanged != null) onGeometryChanged.run();
+                                        }
+                                    }
+                                } catch (NumberFormatException ignored) {}
+                            });
+                };
+            } else {
+                measureContent = null;
+            }
+            wv.setWebViewClient(new android.webkit.WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView view, android.webkit.WebResourceRequest request) {
+                    if (request == null || request.getUrl() == null) return true;
+                    String target = request.getUrl().toString();
+                    if (!sameWebOrigin(allowedOrigin, target) || ++navCount[0] > 10) return true;
+                    return false;
+                }
+                @Override public void onPageFinished(android.webkit.WebView view, String url) {
+                    if (webCard != wv || measureContent == null) return;
+                    wv.postDelayed(measureContent, 80);
+                    wv.postDelayed(measureContent, 420);
+                }
+                @Override public boolean onRenderProcessGone(android.webkit.WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                    if (webCard == wv) {
+                        releaseWebCard();
+                        caption.setText("Web card unavailable");
+                        caption.setVisibility(VISIBLE);
+                    }
+                    return true;
+                }
+            });
+            webCard = wv;
+            media.addView(wv, new LayoutParams(-1, -1));
+            wv.onResume();
+            wv.post(() -> {
+                if (webCard == wv) wv.loadUrl(webUrl);
+            });
+        }
         if (sideImage) {
             sideRow.setOrientation(LinearLayout.HORIZONTAL);
             sideRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -723,9 +917,45 @@ final class CardView extends FrameLayout {
         return background;
     }
 
+    @Override protected void dispatchDraw(Canvas canvas) {
+        int w = getWidth(), h = getHeight();
+        if (frostSheenPaint != null && !full && w > 0 && h > 0) {
+            if (w != lastFrostW || h != lastFrostH) {
+                lastFrostW = w;
+                lastFrostH = h;
+                frostSheenPaint.setShader(new android.graphics.LinearGradient(
+                        0, 0, 0, h * .55f, frostSheenColors[0], frostSheenColors[1], android.graphics.Shader.TileMode.CLAMP));
+            }
+            canvas.drawRoundRect(0, 0, w, h, frameRadius, frameRadius, frostSheenPaint);
+        }
+        super.dispatchDraw(canvas);
+        if (frostRimPaint != null && !full && w > 2 && h > 2) {
+            float half = frostRimPaint.getStrokeWidth() * .5f;
+            canvas.drawRoundRect(half, half, w - half, h - half,
+                    Math.max(0f, frameRadius - half), Math.max(0f, frameRadius - half), frostRimPaint);
+        }
+        if (bracketPaint != null && !full && w > 24 && h > 24) {
+            float inset = Math.max(bracketStroke, Math.min(10f, frameRadius * .35f));
+            float arm = Math.max(14f, Math.min(30f, Math.min(w, h) * .16f));
+            float l = inset, t = inset, r = w - inset, b = h - inset;
+            // Top-left, top-right, bottom-left, bottom-right L-brackets (zero allocations).
+            canvas.drawLine(l, t, l + arm, t, bracketPaint);
+            canvas.drawLine(l, t, l, t + arm, bracketPaint);
+            canvas.drawLine(r - arm, t, r, t, bracketPaint);
+            canvas.drawLine(r, t, r, t + arm, bracketPaint);
+            canvas.drawLine(l, b, l + arm, b, bracketPaint);
+            canvas.drawLine(l, b - arm, l, b, bracketPaint);
+            canvas.drawLine(r - arm, b, r, b, bracketPaint);
+            canvas.drawLine(r, b - arm, r, b, bracketPaint);
+        }
+    }
+
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed,l,t,r,b);
         int w = r-l, h = b-t;
+        if ("radial".equals(surfaceMode) && w > 0 && h > 0) {
+            shape.setGradientRadius(Math.max(1f, Math.max(w, h) * .95f));
+        }
         float fraction = presentedFull < 0 ? (full ? 1 : 0) : presentedFull;
         setFrameRadius(Math.round(cornerRadius(h)) * (1-fraction));
         if (cameraCard) {
@@ -1018,8 +1248,10 @@ final class CardView extends FrameLayout {
                 column.removeView(sideRow);
                 column.addView(media, new LinearLayout.LayoutParams(-1, -1));
             }
-            copy.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0, 0xe6000000}));
-            addView(copy, indexOfChild(bar), new LayoutParams(-1, -2, Gravity.BOTTOM));
+            if (CardFrame.shouldAttachCopyOnToggle(headerHidden, true, sideImage)) {
+                copy.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0, 0xe6000000}));
+                addView(copy, indexOfChild(bar), new LayoutParams(-1, -2, Gravity.BOTTOM));
+            }
             setFrameRadius(0);
         } else if (!cameraCard) {
             removeView(copy);
@@ -1042,7 +1274,7 @@ final class CardView extends FrameLayout {
                 }
                 if (sideRow.getParent() == null) column.addView(sideRow, 0, new LinearLayout.LayoutParams(-1, -2));
                 media.invalidateOutline();
-            } else {
+            } else if (CardFrame.shouldAttachCopyOnToggle(headerHidden, false, false)) {
                 column.addView(copy, 0, new LinearLayout.LayoutParams(-1, -2));
             }
         }
@@ -1060,7 +1292,80 @@ final class CardView extends FrameLayout {
         }
     }
 
+    static void applyFill(GradientDrawable drawable, int[] colors, String surface, float width, float height) {
+        String kind = SurfaceStyle.fillKind(surface);
+        if (colors.length >= 2 && "radial".equals(kind)) {
+            drawable.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+            drawable.setGradientCenter(.28f, .22f);
+            drawable.setGradientRadius(Math.max(1f, Math.max(width, height) * .95f));
+            drawable.setColors(colors);
+        } else if (colors.length >= 2 && "left_right".equals(kind)) {
+            drawable.setGradientType(GradientDrawable.LINEAR_GRADIENT);
+            drawable.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
+            drawable.setColors(colors);
+        } else if (colors.length >= 2 && "top_bottom".equals(kind)) {
+            drawable.setGradientType(GradientDrawable.LINEAR_GRADIENT);
+            drawable.setOrientation(GradientDrawable.Orientation.TOP_BOTTOM);
+            drawable.setColors(colors);
+        } else {
+            drawable.setGradientType(GradientDrawable.LINEAR_GRADIENT);
+            drawable.setColor(colors[0]);
+        }
+    }
+
+    private static String webOrigin(String rawUrl) {
+        try {
+            java.net.URI u = java.net.URI.create(rawUrl);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+            String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
+            int port = u.getPort();
+            if (port < 0) port = "https".equals(scheme) ? 443 : 80;
+            return scheme + "://" + host + ":" + port;
+        } catch (IllegalArgumentException invalid) {
+            return "";
+        }
+    }
+
+    private static boolean sameWebOrigin(String origin, String url) {
+        if (origin.isEmpty() || url == null) return false;
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
+        return origin.equals(webOrigin(url));
+    }
+
+    void freezeWebCard() {
+        if (webCard == null) return;
+        try {
+            int w = webCard.getWidth(), h = webCard.getHeight();
+            if (w > 0 && h > 0) {
+                int bw = Math.min(960, w);
+                int bh = Math.max(1, Math.round(bw * (float) h / w));
+                Bitmap snap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+                Canvas canvas = new Canvas(snap);
+                float scale = (float) bw / w;
+                canvas.scale(scale, scale);
+                webCard.draw(canvas);
+                picture.setImageBitmap(snap);
+                still.setVisibility(VISIBLE);
+            }
+        } catch (RuntimeException | OutOfMemoryError ignored) {}
+        releaseWebCard();
+    }
+
+    void releaseWebCard() {
+        if (webCard == null) return;
+        android.webkit.WebView wv = webCard;
+        webCard = null;
+        try {
+            wv.stopLoading();
+            wv.loadUrl("about:blank");
+            if (wv.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) wv.getParent()).removeView(wv);
+            wv.destroy();
+        } catch (RuntimeException ignored) {}
+    }
+
     void freezeVideo() {
+        if (webCard != null) return;
         if (videoTexture == null || !videoTexture.isAvailable() || still.getVisibility() == VISIBLE) return;
         int width = Math.min(640, videoTexture.getWidth());
         if (width <= 0) return;
@@ -1147,7 +1452,7 @@ final class CardView extends FrameLayout {
         if (spec.buttons.isEmpty()) return;
         canSelect = owner && !browsing;
         setHintVisible(owner && browsing);
-        setControlsVisible(owner || paused);
+        setControlsVisible((owner && !browsing) || paused);
         backHint.setVisibility(owner && !paused && !(cameraCard && hasDismiss) ? VISIBLE : GONE);
         pauseHint.setVisibility(paused ? VISIBLE : GONE);
         buttons.setAlpha(paused ? .5f : 1f);

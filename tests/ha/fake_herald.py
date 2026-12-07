@@ -15,11 +15,34 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
+import base64
+import json
 from aiohttp import web
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+
+
+def make_test_pro_keypair():
+    """Return (private_key, spki_der_bytes) for signing real ECDSA P-256 test HRLD1 tokens."""
+    priv = ec.generate_private_key(ec.SECP256R1())
+    pub_der = priv.public_key().public_bytes(
+        serialization.Encoding.DER,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return priv, pub_der
+
+
+def sign_test_pro_token(priv, claim_id="ord_test_1", *, iat=1700000000, exp=None):
+    """Sign a real HRLD1 ECDSA P-256 DER license token matching LicenseToken.java and pro.py."""
+    claim = {"v": 1, "tier": "pro", "id": claim_id, "iat": iat}
+    if exp is not None:
+        claim["exp"] = exp
+    payload_b64 = base64.urlsafe_b64encode(json.dumps(claim, separators=(",", ":")).encode("utf-8")).rstrip(b"=").decode("ascii")
+    sig_der = priv.sign(f"HRLD1.{payload_b64}".encode("utf-8"), ec.ECDSA(hashes.SHA256()))
+    sig_b64 = base64.urlsafe_b64encode(sig_der).rstrip(b"=").decode("ascii")
+    return f"HRLD1.{payload_b64}.{sig_b64}"
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -122,6 +145,7 @@ class FakeHerald:
         self.webrtc_live = {}
         self.webrtc_list_stream = None
         self.webrtc_posts = []
+        self.license_token = None
         self.version = "0.2.0" if plain else "0.3.0"
         self.password = "SENTINEL-MQTT"
         self.settings = {
@@ -139,6 +163,12 @@ class FakeHerald:
                 "chip_visibility": "always",
                 "hud_close_visibility": "always",
                 "hud_on_card": "pause",
+                "hud_idle_timeout": 0,
+                "chip_layout": "row",
+                "chip_layouts": {},
+                "chip_docks": {},
+                "tint_opacity": 0,
+                "dnd": False,
             },
             "audio": {
                 "speaker_at_night": "urgent",
@@ -161,9 +191,14 @@ class FakeHerald:
         self.flags = {
             "chip_actions_v1": True,
             "style_v2": True,
+            "style_v3": True,
+            "pro": True,
+            "pro_source": "license",
+            "edition": "remote_shortcut",
             "screen_on": True,
             "sound_playing": False,
             "overlay_allowed": True,
+            "hud_open": False,
             "last_card": {},
         }
         self.pairing = False
@@ -191,6 +226,10 @@ class FakeHerald:
         return self
 
     def emit(self, event_type, **fields):
+        if event_type == "card.ended" and fields.get("reason") != "replaced":
+            cid = fields.get("id")
+            if isinstance(cid, str) and cid in self.cards:
+                self.cards[cid] = {**self.cards[cid], "state": "ended", "reason": fields.get("reason")}
         self.events.append(
             {
                 "seq": len(self.events) + 1,
@@ -265,6 +304,8 @@ class FakeHerald:
             "announce": {"POST"},
             "stop": {"POST"},
             "webrtc": {"GET"},
+            "license": {"GET", "POST", "DELETE"},
+            "license/export": {"GET"},
         }.get(path)
         if allowed is None and sep and key and "/" not in key:
             allowed = {
@@ -309,6 +350,7 @@ class FakeHerald:
         if preset := self.next.pop((method, path), None):
             return web.json_response(preset[1], status=preset[0])
         if path == "info" and method == "GET":
+            info_ed = {"edition": self.flags["edition"]} if "edition" in self.flags else {}
             return ok(
                 app="herald",
                 api=1 if self.plain else 2,
@@ -317,6 +359,7 @@ class FakeHerald:
                 name=self.name,
                 model="Fixture",
                 pairing=True,
+                **info_ed,
                 **(
                     {}
                     if self.plain
@@ -377,7 +420,29 @@ class FakeHerald:
                 reset=after > len(self.events),
                 events=self.events[max(after, len(self.events) - 256) :],
             )
+        if path == "license":
+            if method == "GET":
+                return ok(pro=bool(self.flags.get("pro", True)), source=self.flags.get("pro_source", "license"))
+            if method == "DELETE":
+                self.license_token = None
+                self.flags["pro"] = False
+                self.flags["pro_source"] = "free"
+                self.emit("license.changed", pro=False, source="free")
+                return ok(pro=False, source="free")
+            if method == "POST":
+                tok = (body or {}).get("token")
+                if not isinstance(tok, str) or not tok.startswith("HRLD1."):
+                    return fail(400, "invalid license")
+                self.license_token = tok
+                self.flags["pro"] = True
+                self.flags["pro_source"] = "license"
+                self.emit("license.changed", pro=True, source="license")
+                return ok(pro=True, source="license")
+        if path == "license/export" and method == "GET":
+            return ok(token=self.license_token)
         if path == "hud" and method == "PUT":
+            self.flags["hud_open"] = bool(body["open"])
+            self.emit("hud", open=self.flags["hud_open"])
             return ok(open=body["open"], monitor_state="none")
         if path == "webrtc":
             return ok(stream=self.webrtc_list_stream or self.stream, tokens=self.webrtc_live)
@@ -392,10 +457,32 @@ class FakeHerald:
             self.webrtc_posts.append((key, {k: v for k, v in body.items() if k != "attempt"}))
             return ok()
         if path == "monitors" and method == "POST":
-            return ok(state="hidden" if body.get("visibility") == "hud" else "showing")
+            state = "hidden" if body.get("visibility") == "hud" else "showing"
+            mid = body.get("id")
+            if isinstance(mid, str) and mid:
+                self.cards[mid] = {
+                    "id": mid,
+                    "category": body.get("category", "camera"),
+                    "state": state,
+                    "reason": None,
+                }
+            return ok(state=state)
         if path == "settings":
             if method == "PUT":
-                for k, v in deepcopy(body).items():
+                patch = deepcopy(body)
+                if "replace" in patch and type(patch["replace"]) is not bool:
+                    return fail(400, "bad settings")
+                replace_full = patch.pop("replace", False)
+                pos_map_keys = (
+                    "chip_layouts", "chip_docks", "chip_dock_titles",
+                    "chip_dock_clocks", "chip_dock_colors", "chip_dock_opacities",
+                    "chip_dock_transitions",
+                )
+                if replace_full and "display" not in patch:
+                    disp = self.settings.setdefault("display", {})
+                    for map_key in pos_map_keys:
+                        disp[map_key] = {}
+                for k, v in patch.items():
                     if k == "categories":
                         builtins = {
                             r["id"] for r in self.settings[k] if r.get("builtin")
@@ -406,6 +493,18 @@ class FakeHerald:
                     elif isinstance(v, dict):
                         if k == "mqtt" and "password" in v:
                             self.password = v.pop("password") or self.password
+                        if k == "display":
+                            for map_key in pos_map_keys:
+                                if isinstance(v.get(map_key), dict):
+                                    merged = {} if replace_full else dict(self.settings.setdefault(k, {}).get(map_key) or {})
+                                    for pos, mode in v.pop(map_key).items():
+                                        if mode is None:
+                                            merged.pop(pos, None)
+                                        else:
+                                            merged[pos] = mode
+                                    self.settings[k][map_key] = merged
+                                elif replace_full:
+                                    self.settings.setdefault(k, {})[map_key] = {}
                         self.settings.setdefault(k, {}).update(v)
                     else:
                         self.settings[k] = v
@@ -413,7 +512,11 @@ class FakeHerald:
                 self.emit("settings.changed", revision=self.settings["revision"])
             return ok(**self.settings)
         if group == "looks":
-            builtins = ("classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air")
+            builtins = (
+                "classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air",
+                "viewport", "terminal", "daylight", "spotlight", "turntable", "ember", "editorial", "chyron", "ambient-glow",
+                "blueprint", "swiss", "terracotta", "subtitle", "vfd", "quick-controls",
+            )
             rows = self.settings["looks"]
             if not sep:
                 return ok(

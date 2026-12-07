@@ -1,0 +1,109 @@
+blueprint:
+  name: Herald — Phone Notification Mirroring (Companion App)
+  description: >-
+    Mirror selected Android phone app notifications onto your Herald TVs using
+    the Home Assistant Companion App's Last Notification sensor—no extra phone app needed.
+  domain: automation
+  input:
+    notification_sensor:
+      name: Phone Last Notification sensor
+      description: Enable the Last Notification sensor in the Home Assistant Android Companion App.
+      selector:
+        entity:
+          domain: sensor
+    allowed_packages:
+      name: Allowed app packages (comma-separated)
+      description: >-
+        Only notifications from these Android packages will appear on TV
+        (e.g. com.dd.doordash,com.ubercab,com.slack,com.whatsapp). Leave blank to allow all non-ongoing apps.
+      default: ""
+      selector:
+        text: {}
+    target_tvs:
+      name: Target Herald TVs
+      description: Leave empty to send to all connected Herald TVs.
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    look:
+      name: Card Look
+      default: glass
+      selector:
+        select:
+          options:
+            - {label: "Glass (Free)", value: glass}
+            - {label: "Classic (Free)", value: classic}
+            - {label: "Pill (Free)", value: pill}
+            - {label: "Minimal (Free)", value: minimal}
+            - {label: "Daylight (Herald Pro)", value: daylight}
+            - {label: "Now Playing / Turntable (Herald Pro)", value: turntable}
+            - {label: "Ember (Herald Pro)", value: ember}
+            - {label: "Terminal (Herald Pro)", value: terminal}
+            - {label: "Blueprint (Herald Pro)", value: blueprint}
+            - {label: "Transit / Swiss (Herald Pro)", value: swiss}
+            - {label: "Terracotta (Herald Pro)", value: terracotta}
+            - {label: "Subtitle (Herald Pro)", value: subtitle}
+            - {label: "Hi-Fi VFD (Herald Pro)", value: vfd}
+          custom_value: true
+    duration:
+      name: Display duration (seconds)
+      default: 12
+      selector:
+        number:
+          min: 3
+          max: 120
+          unit_of_measurement: s
+
+mode: queued
+max: 10
+
+trigger:
+  - platform: state
+    entity_id: !input notification_sensor
+
+variables:
+  sensor_entity: !input notification_sensor
+  raw_packages: !input allowed_packages
+  allowlist: >-
+    {{ (raw_packages | default('', true) | string).split(',') | map('trim') | reject('equalto', '') | list }}
+  pkg: "{{ state_attr(sensor_entity, 'package') | default('', true) | string | trim }}"
+  is_ongoing: "{{ state_attr(sensor_entity, 'is_ongoing') | default(false, true) | bool(false) }}"
+  notif_title: "{{ state_attr(sensor_entity, 'android.title') | default('', true) | string | trim }}"
+  notif_text: >-
+    {{ (state_attr(sensor_entity, 'android.bigText')
+        or state_attr(sensor_entity, 'android.text')
+        or states(sensor_entity)
+        or '') | string | trim }}
+  target_devices: !input target_tvs
+  selected_look: !input look
+  toast_duration: !input duration
+
+condition:
+  - condition: template
+    value_template: >-
+      {{ trigger.to_state is not none
+         and trigger.to_state.state not in ['unknown', 'unavailable', '']
+         and not is_ongoing
+         and ((notif_title | string) != '' or (notif_text | string) != '')
+         and (allowlist | length == 0 or (pkg | string) in allowlist) }}
+
+action:
+  - action: herald.show_card
+    data: >-
+      {% set nt = notif_title | string %}
+      {% set tx = notif_text | string %}
+      {% set pk = pkg | string %}
+      {% set d = {
+        'category': 'general',
+        'look': selected_look,
+        'title': nt if nt != '' else (pk if pk != '' else 'Notification'),
+        'message': tx,
+        'icon': 'mdi:cellphone-message',
+        'style': {'duration': toast_duration}
+      } %}
+      {% if target_devices | length > 0 %}
+        {% set d = dict(d, device_id=target_devices) %}
+      {% endif %}
+      {{ d }}

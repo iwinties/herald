@@ -1,0 +1,324 @@
+package co.tbrkr.herald;
+
+/**
+ * Pure ARGB surface math for tinted fills, directional gradients, frosted specular rims,
+ * and adaptive opacity compensation. Kept free of android.* imports so PureTest verifies it on JVM.
+ */
+final class SurfaceStyle {
+    private SurfaceStyle() {}
+
+    /** Parse #RRGGBB into 0x00RRGGBB. */
+    static int rgb(String hex) {
+        return Integer.parseInt(hex.substring(1), 16) & 0xFFFFFF;
+    }
+
+    /** Perceived luminance in [0, 255]. */
+    static int luminance(int rgb) {
+        int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+        return (299 * r + 587 * g + 114 * b) / 1000;
+    }
+
+    static boolean isLight(int rgb) { return luminance(rgb) >= 160; }
+
+    /** Linearly mix two RGB colors (ignoring alpha); ratio 0 returns a, 1 returns b. */
+    static int mixRgb(int a, int b, float ratio) {
+        float t = Math.max(0f, Math.min(1f, ratio));
+        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        int r = Math.round(ar + (br - ar) * t);
+        int g = Math.round(ag + (bg - ag) * t);
+        int bl = Math.round(ab + (bb - ab) * t);
+        return (clamp(r) << 16) | (clamp(g) << 8) | clamp(bl);
+    }
+
+    static int withAlpha(int rgb, int alpha) {
+        return (clamp(alpha) << 24) | (rgb & 0xFFFFFF);
+    }
+
+    /**
+     * Effective surface opacity percent (0..100). When a card requests frosted blur but the host TV
+     * does not enable cross-window blur behind floating overlays, nudge translucent fills slightly
+     * upward so text remains legible over bright content without overriding fully transparent (0%) cards.
+     */
+    static int effectiveOpacity(int opacityPct, String blur, boolean crossWindowBlur) {
+        if (opacityPct <= 0 || "none".equals(blur) || crossWindowBlur) return opacityPct;
+        int boost = "strong".equals(blur) ? 8 : 5;
+        return Math.min(95, opacityPct + boost);
+    }
+
+    /**
+     * Compute ARGB color stops for a card or chip fill:
+     * - "flat": 1 solid base color.
+     * - "tinted": 1 flat color subtly washed with accent.
+     * - "gradient": 3-stop top-to-bottom overhead light (soft top highlight -> true base -> grounded bottom).
+     * - "sweep": 3-stop left-to-right studio sweep (accented key edge -> true base -> deep tail).
+     * - "radial": 3-stop off-center radial vignette (luminous upper-left key -> true base -> deep corners).
+     */
+    static int[] fillColors(int baseRgb, int opacityPct, int accentRgb, String surface, String blur, boolean crossWindowBlur) {
+        int alpha = Math.round(255 * effectiveOpacity(opacityPct, blur, crossWindowBlur) / 100f);
+        if (alpha <= 0) return new int[]{0};
+        if ("tinted".equals(surface)) {
+            float ratio = isLight(baseRgb) ? .10f : .16f;
+            return new int[]{withAlpha(mixRgb(baseRgb, accentRgb, ratio), alpha)};
+        }
+        if ("gradient".equals(surface)) {
+            if (isLight(baseRgb)) {
+                int top = mixRgb(mixRgb(baseRgb, 0xFFFFFF, .22f), accentRgb, .04f);
+                int bottom = mixRgb(baseRgb, 0xCBD5E1, .16f);
+                return new int[]{withAlpha(top, alpha), withAlpha(baseRgb, alpha), withAlpha(bottom, alpha)};
+            }
+            int top = mixRgb(mixRgb(baseRgb, 0xFFFFFF, .10f), accentRgb, .08f);
+            int bottom = mixRgb(baseRgb, 0x000000, .20f);
+            return new int[]{withAlpha(top, alpha), withAlpha(baseRgb, alpha), withAlpha(bottom, alpha)};
+        }
+        if ("sweep".equals(surface)) {
+            if (isLight(baseRgb)) {
+                int left = mixRgb(mixRgb(baseRgb, 0xFFFFFF, .12f), accentRgb, .10f);
+                int right = mixRgb(baseRgb, 0x94A3B8, .16f);
+                return new int[]{withAlpha(left, alpha), withAlpha(baseRgb, alpha), withAlpha(right, alpha)};
+            }
+            int left = mixRgb(mixRgb(baseRgb, 0xFFFFFF, .06f), accentRgb, .16f);
+            int right = mixRgb(baseRgb, 0x000000, .22f);
+            return new int[]{withAlpha(left, alpha), withAlpha(baseRgb, alpha), withAlpha(right, alpha)};
+        }
+        if ("radial".equals(surface)) {
+            if (isLight(baseRgb)) {
+                int core = mixRgb(mixRgb(baseRgb, 0xFFFFFF, .18f), accentRgb, .05f);
+                int edge = mixRgb(baseRgb, 0x94A3B8, .18f);
+                return new int[]{withAlpha(core, alpha), withAlpha(baseRgb, alpha), withAlpha(edge, alpha)};
+            }
+            int core = mixRgb(mixRgb(baseRgb, 0xFFFFFF, .09f), accentRgb, .10f);
+            int edge = mixRgb(baseRgb, 0x000000, .26f);
+            return new int[]{withAlpha(core, alpha), withAlpha(baseRgb, alpha), withAlpha(edge, alpha)};
+        }
+        return new int[]{withAlpha(baseRgb, alpha)};
+    }
+
+    /** Geometry kind for a surface mode: "solid", "top_bottom", "left_right", or "radial". */
+    static String fillKind(String surface) {
+        if ("gradient".equals(surface)) return "top_bottom";
+        if ("sweep".equals(surface)) return "left_right";
+        if ("radial".equals(surface)) return "radial";
+        return "solid";
+    }
+
+    /**
+     * Subtle top-edge specular sheen colors [topColor, bottomColor] for frosted glass surfaces,
+     * or null when blur is "none" or the card is transparent.
+     */
+    static int[] frostSheen(int baseRgb, int opacityPct, String blur) {
+        if (opacityPct <= 0 || "none".equals(blur)) return null;
+        boolean strong = "strong".equals(blur);
+        if (isLight(baseRgb)) {
+            int top = withAlpha(0xFFFFFF, strong ? 92 : 58);
+            int mid = withAlpha(0xFFFFFF, 0);
+            return new int[]{top, mid};
+        }
+        int top = withAlpha(0xFFFFFF, strong ? 44 : 28);
+        int mid = withAlpha(0xFFFFFF, 0);
+        return new int[]{top, mid};
+    }
+
+    /** Crisp 1px inner specular highlight rim color for frosted cards, or 0 when disabled. */
+    static int frostRim(int baseRgb, int opacityPct, String blur) {
+        if (opacityPct <= 0 || "none".equals(blur)) return 0;
+        boolean strong = "strong".equals(blur);
+        if (isLight(baseRgb)) return withAlpha(0xFFFFFF, strong ? 190 : 140);
+        return withAlpha(0xFFFFFF, strong ? 72 : 46);
+    }
+
+    /** SurfaceFlinger blur radius in px for AmbientDisplay backdrop blur, or 0 when disabled. */
+    static int backdropBlurRadius(String blur, int screenHeight) {
+        if ("strong".equals(blur)) return Math.max(24, Math.round(screenHeight * .040f));
+        if ("soft".equals(blur)) return Math.max(12, Math.round(screenHeight * .020f));
+        return 0;
+    }
+
+    /** Resolve the effective edge glow mode ("none", "top", "edges", "frame") for a card style. */
+    static String edgeGlowMode(String layout, String edgeGlow) {
+        if ("edge_glow".equals(layout)) return "none".equals(edgeGlow) ? "frame" : edgeGlow;
+        return edgeGlow == null ? "none" : edgeGlow;
+    }
+
+    /**
+     * Pick a readable foreground RGB for chip text on the chip's surface. On dark or transparent
+     * chips the caller's chip color is preserved; on opaque light surfaces (e.g. Daylight or Paper Note),
+     * pale/white chip colors fall back to the look's dark text color so labels never wash out.
+     */
+    static int chipTextColor(int chipBaseRgb, int chipOpacity, int chipTintRgb, int lookTextRgb) {
+        if (chipOpacity < 40 || !isLight(chipBaseRgb)) return chipTintRgb;
+        if (luminance(chipTintRgb) >= 150) return lookTextRgb;
+        return chipTintRgb;
+    }
+
+    /**
+     * Pick a readable foreground RGB for chip icons on the chip's surface. On opaque light surfaces,
+     * near-white tints fall back to the look's dark text color, while bright saturated tints are
+     * deepened slightly so they pop cleanly without losing their hue.
+     */
+    static int chipIconColor(int chipBaseRgb, int chipOpacity, int chipTintRgb, int lookTextRgb) {
+        if (chipOpacity < 40 || !isLight(chipBaseRgb)) return chipTintRgb;
+        int r = (chipTintRgb >> 16) & 0xFF, g = (chipTintRgb >> 8) & 0xFF, b = chipTintRgb & 0xFF;
+        int spread = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+        if (spread < 28 && luminance(chipTintRgb) >= 150) return lookTextRgb;
+        if (luminance(chipTintRgb) >= 155) return mixRgb(chipTintRgb, 0x000000, .38f);
+        return chipTintRgb;
+    }
+
+    /**
+     * Whether a chip bar or Quick Controls tile should inherit its dock/tile palette from a Look.
+     * Explicit per-bar/per-chip looks always theme the bar; inherited TV chip_look themes the bar
+     * when changed from the default glass/classic look, preserving classic Quick Controls colors out of the box.
+     */
+    static boolean usesLookTheme(String explicitLookId, String tvChipLookId) {
+        if (explicitLookId != null && !explicitLookId.isEmpty()) return true;
+        return tvChipLookId != null && !tvChipLookId.isEmpty()
+                && !"glass".equals(tvChipLookId) && !"classic".equals(tvChipLookId);
+    }
+
+    /** Resolve the 24-bit dock panel backdrop RGB from explicit override, active Look, or built-in default. */
+    static int dockRgb(String dockColorHex, String dockMode, boolean hasQuickControl,
+            boolean themedLook, java.util.Map<String, Object> lookStyle) {
+        if (dockColorHex != null && dockColorHex.matches("#[0-9a-fA-F]{6}")) return rgb(dockColorHex);
+        if (themedLook && lookStyle != null && lookStyle.get("background") instanceof String) {
+            String bg = (String) lookStyle.get("background");
+            if (bg.matches("#[0-9a-fA-F]{6}")) return rgb(bg);
+        }
+        return hasQuickControl ? 0x0F1416 : ("panel".equals(dockMode) ? 0x0E131D : 0x0A0E16);
+    }
+
+    /** Resolve ARGB border stroke for a dock panel. */
+    static int dockStrokeColor(int dockRgb, String dockMode, boolean hasQuickControl,
+            boolean themedLook, java.util.Map<String, Object> lookStyle) {
+        if (themedLook && lookStyle != null
+                && !"none".equals(lookStyle.get("border"))
+                && lookStyle.get("border_color") instanceof String) {
+            String hex = (String) lookStyle.get("border_color");
+            if (hex.matches("#[0-9a-fA-F]{6}")) {
+                String bw = String.valueOf(lookStyle.get("border"));
+                int alpha = "thick".equals(bw) ? 200 : "medium".equals(bw) ? 175 : 120;
+                return withAlpha(rgb(hex), alpha);
+            }
+        }
+        boolean panel = "panel".equals(dockMode);
+        return isLight(dockRgb)
+                ? (hasQuickControl ? 0x24000000 : (panel ? 0x2C000000 : 0x1E000000))
+                : (hasQuickControl ? 0x20FFFFFF : (panel ? 0x29FFFFFF : 0x1AFFFFFF));
+    }
+
+    /** Resolve ARGB ink color for dock panel title and embedded header clock. */
+    static int dockHeaderInk(int dockRgb, boolean themedLook, java.util.Map<String, Object> lookStyle) {
+        if (themedLook && lookStyle != null && lookStyle.get("title_color") instanceof String) {
+            String hex = (String) lookStyle.get("title_color");
+            if (hex.matches("#[0-9a-fA-F]{6}")) {
+                int tc = rgb(hex);
+                if (Math.abs(luminance(tc) - luminance(dockRgb)) >= 65) return withAlpha(tc, 255);
+            }
+        }
+        return isLight(dockRgb) ? 0xFF1A2024 : 0xFFDEE3E6;
+    }
+
+    /**
+     * Resolve {fillArgb, inkArgb} for a Quick Controls tile. Explicit onColorHex always wins for lit tiles;
+     * otherwise a themed Look supplies its chip_focus_background/text for lit tiles and
+     * button_background/text for off tiles, with contrast guards against the dock surface.
+     */
+    static int[] quickControlTileColors(boolean lit, boolean unavailable, String onColorHex, int tintRgb,
+            boolean themedLook, java.util.Map<String, Object> lookStyle) {
+        if (lit) {
+            if (onColorHex != null && onColorHex.matches("#[0-9a-fA-F]{6}")) {
+                int onRgb = rgb(onColorHex);
+                int ink = isLight(onRgb) ? 0xFF003543 : 0xFFFFFFFF;
+                return new int[]{withAlpha(onRgb, 255), ink};
+            }
+            if (themedLook && lookStyle != null && lookStyle.get("chip_focus_background") instanceof String) {
+                String bgHex = (String) lookStyle.get("chip_focus_background");
+                if (bgHex.matches("#[0-9a-fA-F]{6}")) {
+                    int onRgb = rgb(bgHex);
+                    int inkRgb = isLight(onRgb) ? 0x003543 : 0xFFFFFF;
+                    if (lookStyle.get("chip_focus_text_color") instanceof String) {
+                        String inkHex = (String) lookStyle.get("chip_focus_text_color");
+                        if (inkHex.matches("#[0-9a-fA-F]{6}")) {
+                            int cand = rgb(inkHex);
+                            if (Math.abs(luminance(cand) - luminance(onRgb)) >= 70) inkRgb = cand;
+                        }
+                    }
+                    return new int[]{withAlpha(onRgb, 255), withAlpha(inkRgb, 255)};
+                }
+            }
+            int ink = isLight(tintRgb) ? 0xFF003543 : 0xFFFFFFFF;
+            return new int[]{withAlpha(tintRgb, 255), ink};
+        }
+        if (themedLook && lookStyle != null && lookStyle.get("button_background") instanceof String) {
+            String offHex = (String) lookStyle.get("button_background");
+            if (offHex.matches("#[0-9a-fA-F]{6}")) {
+                int offRgb = rgb(offHex);
+                int dockBg = (lookStyle.get("background") instanceof String
+                        && ((String) lookStyle.get("background")).matches("#[0-9a-fA-F]{6}"))
+                        ? rgb((String) lookStyle.get("background")) : 0x0F1416;
+                if (offRgb == dockBg) {
+                    offRgb = isLight(dockBg) ? mixRgb(dockBg, 0x000000, .10f) : mixRgb(dockBg, 0xFFFFFF, .14f);
+                }
+                int inkRgb = isLight(offRgb) ? 0x1D1D20 : 0xDEE3E6;
+                if (lookStyle.get("button_text_color") instanceof String) {
+                    String inkHex = (String) lookStyle.get("button_text_color");
+                    if (inkHex.matches("#[0-9a-fA-F]{6}")) {
+                        int cand = rgb(inkHex);
+                        if (Math.abs(luminance(cand) - luminance(offRgb)) >= 65) inkRgb = cand;
+                    }
+                }
+                return new int[]{withAlpha(offRgb, unavailable ? 216 : 255), withAlpha(inkRgb, unavailable ? 153 : 255)};
+            }
+        }
+        return unavailable
+                ? new int[]{0xD83A4246, 0x99BFC8CC}
+                : new int[]{0xFF3A4246, 0xFFDEE3E6};
+    }
+
+    /** Resolve a high-contrast ARGB focus ring for a focused Quick Controls tile over its dock. */
+    static int quickControlFocusRing(int fillArgb, int dockRgb, boolean themedLook, java.util.Map<String, Object> lookStyle) {
+        int fillRgb = fillArgb & 0xFFFFFF;
+        int ringRgb = 0xFFFFFF;
+        if (themedLook && lookStyle != null && lookStyle.get("chip_focus_border_color") instanceof String) {
+            String hex = (String) lookStyle.get("chip_focus_border_color");
+            if (hex.matches("#[0-9a-fA-F]{6}")) ringRgb = rgb(hex);
+        }
+        if (Math.abs(luminance(ringRgb) - luminance(fillRgb)) < 55) {
+            if (isLight(fillRgb)) {
+                ringRgb = isLight(dockRgb) ? 0x0F1416 : 0x38BDF8;
+            } else {
+                ringRgb = 0xFFFFFF;
+            }
+        }
+        return withAlpha(ringRgb, 255);
+    }
+
+    /**
+     * Pick a readable foreground RGB for non-Quick Controls card tiles (square/tile), preserving the
+     * selected Look's text_color whenever it has sufficient contrast against the tile background.
+     */
+    static int cardTileTextColor(int chipBaseRgb, int lookTextRgb) {
+        if (Math.abs(luminance(lookTextRgb) - luminance(chipBaseRgb)) >= 65) return lookTextRgb;
+        return isLight(chipBaseRgb) ? 0x1D1D20 : 0xF8FAFC;
+    }
+
+    /**
+     * Resolve the fixed corner radius for card-style tiles (square/tile/quick_control) from the
+     * resolved Look's chip_shape and corner tokens while keeping text legible inside multi-line tiles.
+     */
+    static float cardTileCornerRadius(String chipShape, String corner, int h, boolean quickControl, boolean themedLook) {
+        if (quickControl) {
+            if (!themedLook) return .012f * h;
+            if ("rectangle".equals(chipShape) || "none".equals(corner)) return 0f;
+            if ("small".equals(corner)) return .007f * h;
+            if ("pill".equals(chipShape)) return .022f * h;
+            return .012f * h;
+        }
+        if ("rectangle".equals(chipShape) || "none".equals(corner)) return 0f;
+        if ("small".equals(corner)) return .007f * h;
+        if ("pill".equals(chipShape)) return .026f * h;
+        return .015f * h;
+    }
+
+    private static int clamp(int v) { return Math.max(0, Math.min(255, v)); }
+}

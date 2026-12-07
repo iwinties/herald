@@ -6,8 +6,11 @@ final class Setup {
             + "hashes, device identity, subscriptions and cached media are stored on this TV. "
             + "While receiving is on, devices on your network can discover this TV and, before pairing, "
             + "read its name, identifier, model, version, pairing availability and public certificate fingerprints. "
-            + "Other data goes only to clients you pair and to the Home Assistant, MQTT, ntfy and media "
-            + "servers you configure. "
+            + "Other data goes only to clients you pair, to the Home Assistant, MQTT, ntfy, media and web "
+            + "dashboard servers you configure, to Google Fonts if you choose a custom font, and — only on explicit "
+            + "user action — to herald.tbrkr.co (your device identifier and activation code during Herald "
+            + "Pro QR activation, Polar for checkout, or a cookieless /v1/latest lookup if you select "
+            + "About -> Update Herald -> Check for update). "
             + "Remove a client in Pairing & clients to revoke access, or uninstall Herald to delete its data.\n\n"
             + "https://github.com/iwinties/herald/blob/main/docs/PRIVACY.md\n\n"
             + "Contact: https://github.com/iwinties/herald/issues";
@@ -32,10 +35,31 @@ final class Setup {
         return stored != null ? stored : hasDeviceId || hasAuth || hasSettings;
     }
 
+    /** Returns true only when both strings are strict X.Y.Z semver and latest > installed numerically. */
+    static boolean isNewerVersion(String installed, String latest) {
+        int[] cur = parseSemver(installed);
+        int[] nxt = parseSemver(latest);
+        if (cur == null || nxt == null) return false;
+        for (int i = 0; i < 3; i++) {
+            if (nxt[i] != cur[i]) return nxt[i] > cur[i];
+        }
+        return false;
+    }
+
+    private static int[] parseSemver(String raw) {
+        if (raw == null || !raw.matches("\\d{1,4}\\.\\d{1,4}\\.\\d{1,4}")) return null;
+        String[] parts = raw.split("\\.");
+        return new int[]{
+                Integer.parseInt(parts[0]),
+                Integer.parseInt(parts[1]),
+                Integer.parseInt(parts[2]),
+        };
+    }
+
     static boolean afterStart(boolean before, boolean refused) { return !refused || before; }
 
     static boolean available(String section, boolean receiving) {
-        return receiving || "Setup".equals(section) || "About".equals(section);
+        return receiving || "Setup".equals(section) || "Herald Pro".equals(section) || "About".equals(section);
     }
 
     static String receivingStatus(boolean on, boolean starting, boolean error) {

@@ -38,6 +38,13 @@ import java.util.concurrent.TimeUnit;
 
 /** Window ownership and bitmap delivery are confined to the main looper. */
 final class Overlay implements CardBoard.Display {
+    private static final int CARD_ENTER_MS = 280, CARD_MOVE_MS = 260, CARD_LEAVE_MS = 180, CARD_RESIZE_MS = 300;
+    private static final android.view.animation.Interpolator CARD_IN =
+            new android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f);
+    private static final android.view.animation.Interpolator CARD_OUT =
+            new android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f);
+    private static final android.view.animation.Interpolator CARD_RESIZE =
+            new android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f);
     private final HeraldService service;
     private final Settings settings;
     private final ImageStore images;
@@ -45,6 +52,7 @@ final class Overlay implements CardBoard.Display {
     final CardBoard cards;
     private final WindowManager wm;
     private final AmbientDisplay ambient;
+    private final EdgeGlowOverlay edgeGlow;
     private float passiveAlpha = 1f;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64));
@@ -54,6 +62,7 @@ final class Overlay implements CardBoard.Display {
     private final Map<String, Window> retiring = new HashMap<>();
     private final Map<CardSpec, File> stills = new HashMap<>();
     private final Map<String, ChipBar> bars = new HashMap<>();
+    private final Map<String, ChipBar> retiringBars = new HashMap<>();
     private final ChipPulse pulses = new ChipPulse();
     private int chipRevision = -1;
     /** Clock, chip and card typefaces; a Google Font arriving redraws the chip rows and clock (T12). */
@@ -75,21 +84,163 @@ final class Overlay implements CardBoard.Display {
     private View chipOwner;
     private ChipTooltip tooltip;
     private Map<String,Object> tipRow;
-    private long tipSettledAt;
+    private String tipChipId, tipMeterStyle, tipStepHint, tipStepArrows, tipConfirmChipId, tipConfirmSig, optimisticChipId, adjustingChipId;
+    private Map<String,Object> tipStyleSig;
+    private boolean tipVertical, tipHasMeter, tipAdjusting, tipShowOk = true, hudWasOpen, hudHadMonitor;
+    private int lastHudIdleSec;
+    private long tipSettledAt, confirmUntil, optimisticUntil;
+    private double optimisticValue = Double.NaN;
     private final Runnable refreshTip = this::render;
+    private final Runnable clearConfirm = () -> {
+        tipConfirmChipId = null;
+        tipConfirmSig = null;
+        confirmUntil = 0;
+        if (tooltip != null) tooltip.setConfirming(false, null);
+        changed();
+    };
+    private final Runnable longPressAdjust = () -> {
+        if (armedChip != null && selectedChip != null && armedChip.id.equals(selectedChip.get("id"))) {
+            String id = armedChip.id;
+            armedChip = null;
+            resetConfirm();
+            adjustingChipId = id;
+            for (ChipBar bar : bars.values()) bar.animatePress(id);
+            changed();
+        }
+    };
+    private final Runnable optimisticExpire = () -> {
+        if (optimisticChipId != null && SystemClock.uptimeMillis() >= optimisticUntil) {
+            String expiredId = optimisticChipId;
+            optimisticChipId = null;
+            optimisticUntil = 0;
+            optimisticValue = Double.NaN;
+            tipRow = null;
+            for (ChipBar bar : bars.values()) bar.restoreOptimisticMeter(expiredId);
+            changed();
+        }
+    };
+    private final Runnable hudIdleClose = this::closeHudIfIdle;
     private final Map<String,Integer> chipOffsets = new HashMap<>();
+    private final Map<String,Runnable> optimisticToggleTimers = new HashMap<>();
+
+    private void triggerOptimisticToggle(ChipSpec press) {
+        if (press == null || press.button == null || !"toggle".equals(press.button.get("id"))) return;
+        if (!"on".equals(press.state) && !"off".equals(press.state)) return;
+        Boolean currentOpt = null;
+        for (ChipBar bar : bars.values()) {
+            Boolean v = bar.optimisticToggleOn(press.id);
+            if (v != null) { currentOpt = v; break; }
+        }
+        boolean nextOn = currentOpt != null ? !currentOpt : !"on".equals(press.state);
+        for (ChipBar bar : bars.values()) bar.setOptimisticToggle(press.id, nextOn);
+        if (tooltip != null && press.id.equals(tipChipId) && press.button.get("label") instanceof String) {
+            String curLabel = (String) press.button.get("label");
+            String flipped = nextOn && curLabel.startsWith("Turn on ")
+                    ? "Turn off " + curLabel.substring(8)
+                    : (!nextOn && curLabel.startsWith("Turn off ") ? "Turn on " + curLabel.substring(9) : curLabel);
+            if (!flipped.equals(curLabel)) {
+                tooltip.updateInPlace(flipped, null, null, false);
+            }
+        }
+        Runnable old = optimisticToggleTimers.remove(press.id);
+        if (old != null) main.removeCallbacks(old);
+        final String cid = press.id;
+        Runnable revert = () -> {
+            optimisticToggleTimers.remove(cid);
+            for (ChipBar bar : bars.values()) bar.restoreOptimisticToggle(cid);
+        };
+        optimisticToggleTimers.put(cid, revert);
+        main.postDelayed(revert, 2500);
+    }
+
+    private void cancelOptimisticToggleTimers() {
+        for (Runnable r : optimisticToggleTimers.values()) main.removeCallbacks(r);
+        optimisticToggleTimers.clear();
+    }
+
+    private boolean hasOpenMonitor() {
+        for (Window w : windows.values()) if (w.isMonitor) return true;
+        return false;
+    }
+
+    private void closeHudIfIdle() {
+        if (!closed && cards.hudOpen() && !hasOpenMonitor()) cards.setHud(false);
+    }
+
+    private void bumpHudIdleTimer() {
+        main.removeCallbacks(hudIdleClose);
+        if (closed || !cards.hudOpen() || hasOpenMonitor()) return;
+        Object raw = settings.display().get("hud_idle_timeout");
+        int secs = raw instanceof Number ? ((Number) raw).intValue() : 0;
+        if (secs > 0) main.postDelayed(hudIdleClose, secs * 1000L);
+    }
+
+    private void clearOptimistic() {
+        main.removeCallbacks(optimisticExpire);
+        if (optimisticChipId != null) {
+            for (ChipBar bar : bars.values()) bar.restoreOptimisticMeter(optimisticChipId);
+        }
+        optimisticChipId = null;
+        optimisticUntil = 0;
+        optimisticValue = Double.NaN;
+    }
+
+    private void resetConfirm() {
+        boolean was = tipConfirmChipId != null;
+        main.removeCallbacks(clearConfirm);
+        tipConfirmChipId = null;
+        tipConfirmSig = null;
+        confirmUntil = 0;
+        if (tooltip != null) tooltip.setConfirming(false, null);
+        if (was && tooltip != null) changed();
+    }
 
     private void hideTip() {
         main.removeCallbacks(refreshTip);
         remove(tooltip);
         tooltip = null;
         tipRow = null;
+        tipChipId = null;
+        tipStyleSig = null;
+        tipStepArrows = null;
+        tipAdjusting = false;
+    }
+
+    private boolean anyQuickControl() {
+        for (ChipBar bar : bars.values()) if (bar.hasQuickControl()) return true;
+        return false;
+    }
+
+    private boolean handleChipBack() {
+        main.removeCallbacks(longPressAdjust);
+        armedChip = null;
+        if (adjustingChipId != null) {
+            adjustingChipId = null;
+            changed();
+            return true;
+        }
+        if (tipConfirmChipId != null) {
+            resetConfirm();
+            changed();
+            return true;
+        }
+        if (selectedChip != null) {
+            boolean directClose = chipOwner instanceof HudClose
+                    && ("never".equals(settings.display().get("hud_close_visibility")) || anyQuickControl());
+            leaveChips();
+            return !directClose;
+        }
+        return false;
     }
 
     private void leaveChips() {
+        main.removeCallbacks(longPressAdjust);
+        adjustingChipId = null;
         armedChip = null;
         armedChipKey = 0;
         chipEntryKey = 0;
+        resetConfirm();
+        clearOptimistic();
         if (chipOwner instanceof HudClose) ((HudClose)chipOwner).chipSelected(false);
         chipOwner = null;
         if (selectedChip != null) {
@@ -104,8 +255,15 @@ final class Overlay implements CardBoard.Display {
 
     private boolean chipKey(View owner, KeyEvent event, boolean entry) {
         int key = event.getKeyCode();
+        if (event.getAction() == KeyEvent.ACTION_DOWN && cards.hudOpen()) bumpHudIdleTimer();
         if (key == KeyEvent.KEYCODE_BACK || !cards.hudOpen() || service.pairingVisible()
-                || coversStatus(windows.values()) || coversStatus(retiring.values())) return false;
+                || coversStatus(windows.values()) || coversStatus(retiring.values())) {
+            if (key == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN) {
+                main.removeCallbacks(longPressAdjust);
+                armedChip = null;
+            }
+            return false;
+        }
         boolean direction = key >= KeyPolicy.UP && key <= KeyPolicy.RIGHT;
         boolean ok = key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER
                 || key == KeyEvent.KEYCODE_NUMPAD_ENTER;
@@ -119,12 +277,14 @@ final class Overlay implements CardBoard.Display {
             int cx = at[0] + owner.getWidth()/2, cy = at[1] + owner.getHeight()/2;
             boolean sideways = owner instanceof Window && (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT);
             if (sideways) {
-                // Leave a monitor sideways from its selected button, toward chips on that side only.
+                // Leave a monitor sideways from its selected button, toward chips on that side only;
+                // fall back to window center if on_focus buttons are currently hidden/animating.
                 CardView view = ((Window)owner).view;
                 android.graphics.Rect from = view.buttonBounds(view.selected());
-                if (from == null) return false;
-                cx = from.centerX();
-                cy = from.centerY();
+                if (from != null) {
+                    cx = from.centerX();
+                    cy = from.centerY();
+                }
             }
             int[][] centers = new int[actions.size()][];
             for (int i = 0; i < actions.size(); i++) {
@@ -145,17 +305,67 @@ final class Overlay implements CardBoard.Display {
             chipEntryKey = sideways ? key : 0;
         } else {
             if (chipOwner != owner || actions.isEmpty()) { leaveChips(); return true; }
+            ChipBar currentBar = bars.get(ChipLayout.positionOf(groups, selectedChip));
+            boolean inGrid = currentBar != null && currentBar.isGrid();
+            boolean vertical = currentBar != null && currentBar.isVertical();
+            Map<?, ?> btn = (Map<?, ?>) selectedChip.get("button");
+            boolean steppable = btn != null && Boolean.TRUE.equals(btn.get("step"));
+            boolean adjustOnOk = steppable && btn != null && "adjust".equals(btn.get("id"));
             if (ok) {
                 if (down) {
-                    armedChip = event.getRepeatCount() == 0 ? chips.capture(selectedChip) : null;
-                    armedChipKey = key;
+                    if (event.getRepeatCount() == 0) {
+                        if (adjustingChipId != null) {
+                            main.removeCallbacks(longPressAdjust);
+                            adjustingChipId = null;
+                            armedChip = null;
+                            changed();
+                            return true;
+                        }
+                        armedChip = chips.capture(selectedChip);
+                        armedChipKey = key;
+                        if (inGrid && steppable && armedChip != null) {
+                            main.removeCallbacks(longPressAdjust);
+                            main.postDelayed(longPressAdjust, 380);
+                        }
+                    }
                 } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                    main.removeCallbacks(longPressAdjust);
                     ChipSpec press = armedChip;
                     armedChip = null;
                     if (!event.isCanceled() && armedChipKey == key && press != null
                             && event.getEventTime()-event.getDownTime() < android.view.ViewConfiguration.getLongPressTimeout()) {
-                        try { chips.press(press, service.events()); }
-                        catch (Api.Failure failure) {
+                        if (adjustOnOk) {
+                            resetConfirm();
+                            if (inGrid) adjustingChipId = press.id;
+                            for (ChipBar bar : bars.values()) bar.animatePress(press.id);
+                            changed();
+                            return true;
+                        }
+                        boolean needsConfirm = press.button != null && Boolean.TRUE.equals(press.button.get("confirm"));
+                        long now = SystemClock.uptimeMillis();
+                        String pressConfirmSig = ChipLayout.confirmKey(press.id, press.button, press.occurrence);
+                        if (needsConfirm && (!press.id.equals(tipConfirmChipId)
+                                || !pressConfirmSig.equals(tipConfirmSig) || now >= confirmUntil)) {
+                            tipConfirmChipId = press.id;
+                            tipConfirmSig = pressConfirmSig;
+                            confirmUntil = now + 3500;
+                            main.removeCallbacks(clearConfirm);
+                            main.postDelayed(clearConfirm, 3500);
+                            String prompt = press.button.get("confirm_label") instanceof String
+                                    ? (String) press.button.get("confirm_label")
+                                    : "Press OK again: " + press.button.get("label");
+                            if (tooltip != null) tooltip.setConfirming(true, prompt);
+                            for (ChipBar bar : bars.values()) bar.animatePress(press.id);
+                            changed();
+                            return true;
+                        }
+                        resetConfirm();
+                        try {
+                            if (chips.press(press, service.events())) {
+                                for (ChipBar bar : bars.values()) bar.animatePress(press.id);
+                                triggerOptimisticToggle(press);
+                            }
+                        } catch (Api.Failure failure) {
                             android.widget.Toast.makeText(service, "Could not save chip action", android.widget.Toast.LENGTH_SHORT).show();
                         }
                         changed();
@@ -164,12 +374,67 @@ final class Overlay implements CardBoard.Display {
                 return true;
             }
             if (!down) return true;
+            main.removeCallbacks(longPressAdjust);
             armedChip = null;
-            if (key == KeyPolicy.UP) { leaveChips(); return true; }
+            boolean adjusting = inGrid && adjustingChipId != null && adjustingChipId.equals(selectedChip.get("id"));
+            boolean stepKey = steppable && (inGrid
+                    ? adjusting
+                    : ((!vertical && (key == KeyPolicy.UP || key == KeyPolicy.DOWN))
+                            || (vertical && (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT))));
+            if (stepKey) {
+                if (event.getRepeatCount() % 3 == 0) {
+                    resetConfirm();
+                    boolean up = inGrid
+                            ? (key == KeyPolicy.RIGHT || key == KeyPolicy.UP)
+                            : (vertical ? key == KeyPolicy.RIGHT : key == KeyPolicy.UP);
+                    ChipSpec target = chips.capture(selectedChip);
+                    if (target != null && chips.step(target, up, service.events())) {
+                        if (currentBar != null) currentBar.animatePress(target.id);
+                        if (target.meter != null) {
+                            long now = SystemClock.uptimeMillis();
+                            double baseVal = target.id.equals(optimisticChipId) && now < optimisticUntil && !Double.isNaN(optimisticValue)
+                                    ? optimisticValue
+                                    : (target.meter.get("value") instanceof Number ? ((Number) target.meter.get("value")).doubleValue() : 0d);
+                            double nextVal = ChipSpec.stepMeterValue(target.meter, baseVal, up);
+                            String unit = target.meter.get("unit") instanceof String ? (String) target.meter.get("unit") : "";
+                            optimisticChipId = target.id;
+                            optimisticValue = nextVal;
+                            optimisticUntil = now + 1800;
+                            main.removeCallbacks(optimisticExpire);
+                            main.postDelayed(optimisticExpire, 1800);
+                            if (tooltip != null && target.id.equals(tipChipId)) tooltip.animateMeterValue(nextVal, unit);
+                            if (currentBar != null) {
+                                currentBar.setOptimisticMeter(target.id, ChipSpec.meterFraction(target.meter, nextVal),
+                                        ChipSpec.formatMeterValue(nextVal, unit));
+                            }
+                        }
+                    }
+                }
+                return true;
+            }
+            boolean lockedOnHudClose = chipOwner instanceof HudClose
+                    && ("never".equals(settings.display().get("hud_close_visibility")) || anyQuickControl());
+            if (!inGrid && !vertical && key == KeyPolicy.UP) {
+                if (hopToMonitorInDirection(key, selectedChip)) return true;
+                if (!lockedOnHudClose) leaveChips();
+                return true;
+            }
             int index = ChipLayout.survivor(actions,selectedChip,selectedIndex);
-            int moved = ChipLayout.move(groups,actions,index,key);
-            if (ChipLayout.returns(chipEntryKey, key, index, moved)) {
-                ((Window)chipOwner).view.selectEdge(key);
+            String layoutMode = currentBar == null ? "row" : currentBar.layoutMode();
+            // From a 2D grid's outer edge, hop directly to an adjacent monitor (focused or parked) before wrapping rows.
+            if (inGrid && ChipLayout.moveGridSpatial(groups, actions, index, key) < 0) {
+                if (hopToMonitorInDirection(key, selectedChip)) return true;
+            }
+            int moved = ChipLayout.move(groups,actions,index,key,layoutMode);
+            if (moved == index) {
+                if (hopToMonitorInDirection(key, selectedChip)) return true;
+            }
+            if ((vertical || inGrid) && key == KeyPolicy.UP && moved == index) {
+                if (!lockedOnHudClose) leaveChips();
+                return true;
+            }
+            if (chipOwner instanceof Window && moved == index && ChipLayout.returns(chipEntryKey, key, index, moved)) {
+                if (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT) ((Window) chipOwner).view.selectEdge(key);
                 leaveChips();
                 return true;
             }
@@ -178,6 +443,9 @@ final class Overlay implements CardBoard.Display {
         Map<String,Object> next = actions.get(selectedIndex);
         if (next == selectedChip) return true;
         selectedChip = next;
+        adjustingChipId = null;
+        resetConfirm();
+        clearOptimistic();
         hideTip();
         ChipLayout.Group group = groups.get(ChipLayout.positionOf(groups,next));
         if (!group.visible.contains(next)) chipRevision = -1;
@@ -185,34 +453,227 @@ final class Overlay implements CardBoard.Display {
         return true;
     }
 
+    private boolean hopToMonitorInDirection(int key, Map<String, Object> chip) {
+        if (chipOwner instanceof Window && windowInDirection((Window) chipOwner, key, chip)) {
+            if (hopToMonitor((Window) chipOwner, key)) return true;
+        }
+        ChipBar bar = chip == null ? null : bars.get(ChipLayout.positionOf(groups, chip));
+        View target = bar == null ? null : bar.face((String) chip.get("id"));
+        if (target == null) target = bar;
+        int[] cLoc = new int[2];
+        int cx = 0, cy = 0;
+        if (target != null) {
+            target.getLocationOnScreen(cLoc);
+            cx = cLoc[0] + target.getWidth() / 2;
+            cy = cLoc[1] + target.getHeight() / 2;
+        }
+        List<Window> candidates = new ArrayList<>();
+        Map<Window, Long> distances = new java.util.IdentityHashMap<>();
+        for (Window w : windows.values()) {
+            if (w == chipOwner || !w.isMonitor || !w.isShown() || !windowInDirection(w, key, chip)) continue;
+            int wx, wy;
+            CardMotion.Frame f = w.presented;
+            if (f != null && f.width > 0 && f.height > 0) {
+                wx = Math.round(f.x + f.width / 2f);
+                wy = Math.round(f.y + f.height / 2f);
+            } else {
+                int[] wLoc = new int[2];
+                w.getLocationOnScreen(wLoc);
+                wx = wLoc[0] + w.getWidth() / 2;
+                wy = wLoc[1] + w.getHeight() / 2;
+            }
+            long dx = wx - cx, dy = wy - cy;
+            distances.put(w, dx * dx + dy * dy);
+            candidates.add(w);
+        }
+        candidates.sort((a, b) -> Long.compare(distances.get(a), distances.get(b)));
+        for (Window mon : candidates) {
+            if (hopToMonitor(mon, key)) return true;
+        }
+        return false;
+    }
+
+    private boolean hopToMonitor(Window mon, int key) {
+        if (mon == null || mon.view == null) return false;
+        if (mon != chipOwner) {
+            try {
+                cards.focusMonitor(mon.view.spec.id, true);
+            } catch (Api.Failure unavailable) {
+                return false;
+            }
+        }
+        if (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT) mon.view.selectEdge(key);
+        leaveChips();
+        return true;
+    }
+
+    private boolean windowInDirection(Window win, int key, Map<String, Object> chip) {
+        if (win == null || !win.isShown() || chip == null) return false;
+        ChipBar bar = bars.get(ChipLayout.positionOf(groups, chip));
+        if (bar == null || !bar.isShown()) return false;
+        View target = bar.face((String) chip.get("id"));
+        if (target == null) target = bar;
+        int[] cLoc = new int[2];
+        target.getLocationOnScreen(cLoc);
+        int wLeft, wTop, wRight, wBottom;
+        CardMotion.Frame f = win.presented;
+        if (f != null && f.width > 0 && f.height > 0) {
+            wLeft = Math.round(f.x);
+            wTop = Math.round(f.y);
+            wRight = (int) Math.ceil(f.x + f.width);
+            wBottom = (int) Math.ceil(f.y + f.height);
+        } else {
+            int[] wLoc = new int[2];
+            win.getLocationOnScreen(wLoc);
+            wLeft = wLoc[0];
+            wTop = wLoc[1];
+            wRight = wLoc[0] + win.getWidth();
+            wBottom = wLoc[1] + win.getHeight();
+        }
+        return ChipLayout.towardsWindow(key,
+                cLoc[0] + target.getWidth() / 2, cLoc[1] + target.getHeight() / 2,
+                wLeft, wTop, wRight, wBottom);
+    }
+
+    private Map<?, ?> resolveDisplayMeter(String chipId, Map<?, ?> meter) {
+        if (meter == null || chipId == null || !chipId.equals(optimisticChipId)
+                || SystemClock.uptimeMillis() >= optimisticUntil || Double.isNaN(optimisticValue)) {
+            return meter;
+        }
+        double serverVal = meter.get("value") instanceof Number ? ((Number) meter.get("value")).doubleValue() : 0d;
+        double stepVal = meter.get("step") instanceof Number ? Math.abs(((Number) meter.get("step")).doubleValue()) : 0d;
+        double tol = Math.max(0.05d, stepVal * 0.25d);
+        if (Math.abs(serverVal - optimisticValue) <= tol) {
+            main.removeCallbacks(optimisticExpire);
+            optimisticChipId = null;
+            optimisticUntil = 0;
+            optimisticValue = Double.NaN;
+            return meter;
+        }
+        Map<String, Object> merged = new java.util.LinkedHashMap<>();
+        for (Map.Entry<?, ?> me : meter.entrySet()) merged.put(String.valueOf(me.getKey()), me.getValue());
+        merged.put("value", optimisticValue);
+        return merged;
+    }
+
     private void syncTooltip(Point size, boolean dim) {
         if (selectedChip == null) { hideTip(); return; }
-        ChipBar bar = bars.get(ChipLayout.positionOf(groups,selectedChip));
-        View anchor = bar == null ? null : bar.face((String)selectedChip.get("id"));
-        if (anchor == null || !anchor.isShown() || !anchor.isLaidOut() || SystemClock.uptimeMillis() < tipSettledAt) {
-            hideTip();
-            main.postDelayed(refreshTip, Math.max(40,tipSettledAt-SystemClock.uptimeMillis()));
+        String barPos = ChipLayout.positionOf(groups, selectedChip);
+        ChipBar bar = bars.get(barPos);
+        String chipId = (String) selectedChip.get("id");
+        View anchor = bar == null ? null : bar.face(chipId);
+        boolean settled = SystemClock.uptimeMillis() >= tipSettledAt;
+        boolean keepMounted = tooltip != null && chipId != null && chipId.equals(tipChipId) && settled;
+        if (anchor == null || !anchor.isShown() || !anchor.isLaidOut() || !settled) {
+            if (!keepMounted) {
+                hideTip();
+                main.postDelayed(refreshTip, Math.max(40, tipSettledAt - SystemClock.uptimeMillis()));
+                return;
+            }
+            // Keep the active tooltip mounted across a single-frame anchor relayout so stepping/toggling never flashes.
+            Map<?, ?> meter = selectedChip.get("meter") instanceof Map ? (Map<?, ?>) selectedChip.get("meter") : null;
+            Map<?, ?> btn = (Map<?, ?>) selectedChip.get("button");
+            String label = btn != null && btn.get("label") instanceof String ? (String) btn.get("label") : "";
+            String colorHex = selectedChip.get("color") instanceof String ? (String) selectedChip.get("color") : null;
+            Map<?, ?> displayMeter = resolveDisplayMeter(chipId, meter);
+            if (tipRow != selectedChip) {
+                tipRow = selectedChip;
+                tooltip.updateInPlace(label, displayMeter, colorHex, displayMeter == meter);
+            }
+            main.removeCallbacks(refreshTip);
+            main.post(refreshTip);
             return;
         }
-        if (tipRow != selectedChip || tooltip == null || tooltip.dim != dim) {
+        boolean inGrid = bar.isGrid();
+        boolean verticalBar = bar.isVertical();
+        Map<String,Object> style = settings.chipVisual((String)selectedChip.get("look"));
+        style.putAll(Settings.object(selectedChip.getOrDefault("style",Json.fields()),"style"));
+        Map<?, ?> btn = (Map<?, ?>) selectedChip.get("button");
+        String label = (String) btn.get("label");
+        boolean steppable = Boolean.TRUE.equals(btn.get("step"));
+        boolean adjustOnOk = steppable && "adjust".equals(btn.get("id"));
+        boolean adjusting = inGrid && steppable && chipId != null && chipId.equals(adjustingChipId);
+        boolean showOk = inGrid || !adjustOnOk;
+        String stepArrows = !steppable ? null
+                : inGrid ? (adjusting ? "←→" : (adjustOnOk ? null : "Hold OK"))
+                : (verticalBar ? "←→" : "↑↓");
+        String stepHint = steppable ? (String) btn.get("step_hint") : null;
+        Map<?, ?> meter = selectedChip.get("meter") instanceof Map ? (Map<?, ?>) selectedChip.get("meter") : null;
+        boolean hasMeter = meter != null;
+        String meterStyle = hasMeter && meter.get("style") instanceof String ? (String) meter.get("style") : "bar";
+        String colorHex = selectedChip.get("color") instanceof String ? (String) selectedChip.get("color") : null;
+        boolean sameStructure = tooltip != null && chipId != null && chipId.equals(tipChipId)
+                && tooltip.dim == dim && tipVertical == verticalBar && tipHasMeter == hasMeter
+                && tipAdjusting == adjusting && tipShowOk == showOk
+                && java.util.Objects.equals(tipStepArrows, stepArrows)
+                && java.util.Objects.equals(tipMeterStyle, meterStyle)
+                && java.util.Objects.equals(tipStepHint, stepHint)
+                && java.util.Objects.equals(tipStyleSig, style);
+        Map<?, ?> displayMeter = resolveDisplayMeter(chipId, meter);
+        if (!sameStructure) {
             hideTip();
-            Map<String,Object> style = settings.chipVisual((String)selectedChip.get("look"));
-            style.putAll(Settings.object(selectedChip.getOrDefault("style",Json.fields()),"style"));
-            String label = (String)((Map<?,?>)selectedChip.get("button")).get("label");
-            tooltip = new ChipTooltip(service,style,label,size.y,dim);
+            tooltip = new ChipTooltip(service,style,label,size.y,dim,stepArrows,stepHint,displayMeter,colorHex,showOk);
             tipRow = selectedChip;
+            tipChipId = chipId;
+            tipVertical = verticalBar;
+            tipHasMeter = hasMeter;
+            tipAdjusting = adjusting;
+            tipShowOk = showOk;
+            tipStepArrows = stepArrows;
+            tipMeterStyle = meterStyle;
+            tipStepHint = stepHint;
+            tipStyleSig = style;
+        } else if (tipRow != selectedChip) {
+            tipRow = selectedChip;
+            tooltip.updateInPlace(label, displayMeter, colorHex, displayMeter == meter);
         }
+        tooltip.setAdjusting(adjusting);
+        boolean confirming = chipId != null && chipId.equals(tipConfirmChipId)
+                && ChipLayout.confirmKey(selectedChip).equals(tipConfirmSig)
+                && SystemClock.uptimeMillis() < confirmUntil;
+        String confirmPrompt = btn.get("confirm_label") instanceof String
+                ? (String) btn.get("confirm_label") : "Press OK again: " + label;
+        tooltip.setConfirming(confirming, confirmPrompt);
         tooltip.measure(View.MeasureSpec.makeMeasureSpec(size.x,View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(size.y,View.MeasureSpec.AT_MOST));
         int[] at = new int[2];
         anchor.getLocationOnScreen(at);
+        boolean useBarBounds = inGrid || bar.hasDockHeader();
+        int[] barBounds = useBarBounds ? bar.contentBoundsOnScreen() : null;
         int width = tooltip.getMeasuredWidth(), height = tooltip.getMeasuredHeight();
-        int center = at[0]+anchor.getWidth()/2;
-        int x = ChipLayout.tooltipX(center,width,size.x);
-        int upper = at[1]-height+tooltip.gap(true);
-        boolean above = upper >= 0;
-        int y = above ? upper : at[1]+anchor.getHeight()-tooltip.gap(false);
-        tooltip.aim(center-x,above);
+        int x, y;
+        boolean sidePlaced = false;
+        if (verticalBar && barPos != null && (barPos.endsWith("left") || barPos.endsWith("right"))) {
+            boolean toRight = barPos.endsWith("left");
+            int edgeRight = barBounds != null ? barBounds[2] : (at[0] + anchor.getWidth());
+            int edgeLeft = barBounds != null ? barBounds[0] : at[0];
+            int sx = toRight ? edgeRight - tooltip.sideGap(true)
+                    : edgeLeft - width + tooltip.sideGap(false);
+            if (sx >= 0 && sx + width <= size.x) {
+                int cy = at[1] + anchor.getHeight() / 2;
+                int sy = Math.max(0, Math.min(size.y - height, cy - height / 2));
+                tooltip.aimSide(cy - sy, toRight);
+                x = sx;
+                y = sy;
+                sidePlaced = true;
+            } else {
+                x = 0; y = 0;
+            }
+        } else {
+            x = 0; y = 0;
+        }
+        if (!sidePlaced) {
+            int center = at[0]+anchor.getWidth()/2;
+            x = ChipLayout.tooltipX(center,width,size.x);
+            int topEdge = barBounds != null ? barBounds[1] : at[1];
+            int bottomEdge = barBounds != null ? barBounds[3] : (at[1] + anchor.getHeight());
+            int upper = topEdge - height + tooltip.gap(true);
+            boolean above = barPos != null && barPos.startsWith("top") && useBarBounds
+                    ? (bottomEdge - tooltip.gap(false) + height > size.y && upper >= 0)
+                    : upper >= 0;
+            y = above ? upper : bottomEdge - tooltip.gap(false);
+            tooltip.aim(center-x,above);
+        }
         WindowManager.LayoutParams layout = params(width,height,"top_left",size);
         layout.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                 | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
@@ -310,8 +771,19 @@ final class Overlay implements CardBoard.Display {
         @Override public void onWindowFocusChanged(boolean focused) {
             super.onWindowFocusChanged(focused);
             if (Build.VERSION.SDK_INT >= 33 && focused && back == null && findOnBackInvokedDispatcher() != null)
-                back = new BackRegistration(findOnBackInvokedDispatcher(), () -> cards.setHud(false));
-            if (!focused) { releaseBack(); if (chipOwner == this) leaveChips(); }
+                back = new BackRegistration(findOnBackInvokedDispatcher(), () -> {
+                    if (!handleChipBack()) cards.setHud(false);
+                });
+            if (focused) {
+                boolean covers = coversStatus(windows.values()) || coversStatus(retiring.values());
+                if (ChipLayout.canAutoSelect(cards.hudOpen(), service.pairingVisible(), covers,
+                        selectedChip != null, true, mode, anyQuickControl())) {
+                    autoSelectFirstChip(this);
+                }
+            } else {
+                releaseBack();
+                if (chipOwner == this) leaveChips();
+            }
         }
 
         private void releaseBack() {
@@ -325,6 +797,7 @@ final class Overlay implements CardBoard.Display {
         }
 
         @Override public boolean dispatchKeyEvent(KeyEvent event) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN) bumpHudIdleTimer();
             if (chipKey(this,event,true)) return true;
             int code = event.getKeyCode();
             if (code != KeyEvent.KEYCODE_BACK) {
@@ -339,18 +812,69 @@ final class Overlay implements CardBoard.Display {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) reveal();
                 return hidden || super.dispatchKeyEvent(event);
             }
-            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) cards.setHud(false);
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                if (!handleChipBack()) cards.setHud(false);
+            }
             return true;
         }
     }
 
+    private String hudClosePlacement() {
+        boolean bottomCenterBlocked = groups.containsKey("bottom");
+        if (!bottomCenterBlocked) {
+            ChipBar bl = bars.get("bottom_left");
+            if (bl != null && !bl.isVertical()) bottomCenterBlocked = true;
+            ChipBar br = bars.get("bottom_right");
+            if (br != null && !br.isVertical()) bottomCenterBlocked = true;
+        }
+        if (!bottomCenterBlocked) return "bottom_center";
+        if (!groups.containsKey("bottom_right")) return "bottom_right";
+        if (!groups.containsKey("bottom_left")) return "bottom_left";
+        return "top";
+    }
+
+    private void autoSelectFirstChip(HudClose owner) {
+        List<Map<String,Object>> actions = ChipLayout.actions(groups);
+        int preferred = ChipLayout.preferredAutoSelect(actions);
+        if (preferred < 0) return;
+        selectedIndex = preferred;
+        selectedChip = actions.get(preferred);
+        chipOwner = owner;
+        chipEntryKey = 0;
+        owner.chipSelected(true);
+        String pos = ChipLayout.positionOf(groups, selectedChip);
+        ChipLayout.Group group = groups.get(pos);
+        if (group != null) {
+            int maxChips = (int) settings.display().get("chip_max_visible");
+            int stride = "grid".equals(settings.chipLayout(pos)) ? ChipLayout.gridColumns(pos, group) : 1;
+            group.reveal((String) selectedChip.get("id"), chipOffsets.getOrDefault(pos, 0), maxChips, stride);
+            chipOffsets.put(pos, group.offset);
+        }
+        String selId = (String) selectedChip.get("id");
+        for (ChipBar bar : bars.values()) bar.highlight(selId);
+        tipSettledAt = SystemClock.uptimeMillis() + 380;
+        if (chipSize.x > 0 && chipSize.y > 0) syncTooltip(chipSize, CardBoard.night(settings.display(), System.currentTimeMillis()));
+        else changed();
+    }
+
     private void syncHudClose(boolean needed, String visibility, Point size) {
         if (!needed) { remove(hudClose); hudClose = null; return; }
-        if (hudClose != null) { hudClose.mode(visibility); return; }
-        hudClose = new HudClose(visibility, settings.chipVisual(null), size.y);
-        WindowManager.LayoutParams p = params(-2, -2, "bottom_center", size);
+        String placement = hudClosePlacement();
+        WindowManager.LayoutParams p = params(-2, -2, placement, size);
         p.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
         p.alpha = 1f;
+        if (hudClose != null) {
+            hudClose.mode(visibility);
+            WindowManager.LayoutParams old = (WindowManager.LayoutParams) hudClose.getLayoutParams();
+            if (old != null && old.copyFrom(p) != 0) wm.updateViewLayout(hudClose, old);
+            boolean covers = coversStatus(windows.values()) || coversStatus(retiring.values());
+            if (ChipLayout.canAutoSelect(cards.hudOpen(), service.pairingVisible(), covers,
+                    selectedChip != null, hudClose.hasWindowFocus(), visibility, anyQuickControl())) {
+                autoSelectFirstChip(hudClose);
+            }
+            return;
+        }
+        hudClose = new HudClose(visibility, settings.chipVisual(null), size.y);
         try { wm.addView(hudClose, p); hudClose.requestFocus(); }
         catch (RuntimeException denied) { remove(hudClose); hudClose = null; cards.setHud(false); }
     }
@@ -369,6 +893,11 @@ final class Overlay implements CardBoard.Display {
         }
 
         void clear() { dispatcher.unregisterOnBackInvokedCallback(callback); }
+    }
+
+    private static boolean isTouchableCard(CardSpec spec) {
+        return spec.video != null || spec.wall != null || !spec.buttons.isEmpty()
+                || (spec.web != null && Boolean.TRUE.equals(spec.web.get("interactive")));
     }
 
     @android.annotation.TargetApi(33)
@@ -399,7 +928,7 @@ final class Overlay implements CardBoard.Display {
         int streamIndex, queuedKey;
         boolean browsing, isMonitor;
         WindowManager.LayoutParams layout, nextLayout;
-        boolean loading, pictured, owner;
+        boolean loading, pictured, owner, gainedOwner;
         CardMotion.Frame nextFrame, target, presented;
         ValueAnimator animator;
         int screenW, screenH;
@@ -477,33 +1006,75 @@ final class Overlay implements CardBoard.Display {
                 wm.addView(this,next);
                 layout = next;
             } else if (layout.copyFrom(next) != 0) wm.updateViewLayout(this,layout);
-            if (Build.VERSION.SDK_INT >= 33 && (view.spec.video != null || view.spec.wall != null))
+            if (Build.VERSION.SDK_INT >= 33 && isTouchableCard(view.spec))
                 setTouchBounds(this, left-x,top-y,width,height);
 
         }
 
         /** The layout a motion transforms from; null outside a motion (PLAN-20261201-monitor-buttons T13). */
         private CardMotion.Frame morphBase;
+        /** Cover retained after a bezel-edge slide so t=1.0 and exit never resize/move the WindowManager surface. */
+        private CardMotion.Frame settledCover;
         /** A camera card's expand or minimize, drawn over its compact layout by CardView.morphCamera (T14). */
         private boolean cameraMorph;
+        /** True while view and decoration are cached as hardware layers for a static slide/fade. */
+        private boolean morphLayers;
+
+        private boolean canKeepCover(CardMotion.Frame frame, CardMotion.Frame cover) {
+            if (frame.full > 0 || cover == frame || nextLayout == null) return false;
+            int[] edge = view.insets;
+            int nx0 = Math.max(0, Math.min(screenW - 1, Math.round(frame.x) - edge[0]));
+            int ny0 = Math.max(0, Math.min(screenH - 1, Math.round(frame.y) - edge[1]));
+            int nx1 = Math.min(screenW, Math.round(frame.x + frame.width) + edge[2]);
+            int ny1 = Math.min(screenH, Math.round(frame.y + frame.height) + edge[3]);
+            int cx0 = Math.max(0, Math.min(screenW - 1, Math.round(cover.x) - edge[0]));
+            int cy0 = Math.max(0, Math.min(screenH - 1, Math.round(cover.y) - edge[1]));
+            int cx1 = Math.min(screenW, Math.round(cover.x + cover.width) + edge[2]);
+            int cy1 = Math.min(screenH, Math.round(cover.y + cover.height) + edge[3]);
+            int extraW = (cx1 - cx0) - (nx1 - nx0), extraH = (cy1 - cy0) - (ny1 - ny0);
+            boolean touchSafe = (nextLayout.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0
+                    || Build.VERSION.SDK_INT >= 33;
+            return extraW <= screenW / 8 && extraH <= screenH / 8 && (touchSafe || (extraW <= 96 && extraH <= 96));
+        }
 
         /**
          * Starts a motion from one frame to another: the card is laid out once at its target in a window covering
          * both, and every frame after that is a transform of the drawn layers, so a TV does no layout or window
          * update per frame (each took over 100 ms with two camera pages on an onn 4K Pro).
+         * Returns true when the WindowManager geometry changed (needs layout settle before animating).
          */
-        void startMorph(CardMotion.Frame from, CardMotion.Frame to) { startMorph(from, to, to); }
+        boolean startMorph(CardMotion.Frame from, CardMotion.Frame to) { return startMorph(from, to, to); }
 
         /** As above, laid out at base (the target, or the current frame for a card that is leaving). */
-        void startMorph(CardMotion.Frame from, CardMotion.Frame to, CardMotion.Frame base) {
+        boolean startMorph(CardMotion.Frame from, CardMotion.Frame to, CardMotion.Frame base) {
             float x0 = Math.min(from.x, to.x), y0 = Math.min(from.y, to.y);
             float x1 = Math.max(from.x + from.width, to.x + to.width), y1 = Math.max(from.y + from.height, to.y + to.height);
+            if (settledCover != null && base.full == 0 && from.full == 0 && to.full == 0) {
+                x0 = Math.min(x0, settledCover.x);
+                y0 = Math.min(y0, settledCover.y);
+                x1 = Math.max(x1, settledCover.x + settledCover.width);
+                y1 = Math.max(y1, settledCover.y + settledCover.height);
+            }
+            int prevX = layout != null ? layout.x : Integer.MIN_VALUE;
+            int prevY = layout != null ? layout.y : Integer.MIN_VALUE;
+            int prevW = layout != null ? layout.width : -1;
+            int prevH = layout != null ? layout.height : -1;
             resizeSurface = false;
             endMorph();
-            drawFrame(base, new CardMotion.Frame(x0, y0, x1 - x0, y1 - y0, base.opacity, base.full));
+            CardMotion.Frame cover = new CardMotion.Frame(x0, y0, x1 - x0, y1 - y0, base.opacity, base.full);
+            drawFrame(base, cover);
+            if (base == to) settledCover = canKeepCover(to, cover) ? cover : null;
+            else if (base.full > 0 || from.full != to.full) settledCover = null;
             morphBase = base;
             cameraMorph = view.cameraCard && base.full == 0 && from.full != to.full;
+            if (!cameraMorph && view.spec.web == null && (arriving || (video == null && wall == null))) {
+                view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                view.decoration.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                morphLayers = true;
+            }
             morph(from);
+            return layout == null || layout.x != prevX || layout.y != prevY
+                    || layout.width != prevW || layout.height != prevH;
         }
 
         void morph(CardMotion.Frame current) {
@@ -517,7 +1088,9 @@ final class Overlay implements CardBoard.Display {
                     (current.height + e[1] + e[3]) / Math.max(1f, base.height + e[1] + e[3]), dx, dy);
             if (cameraMorph) view.morphCamera(current.full, current.width / Math.max(1f, base.width),
                     current.height / Math.max(1f, base.height));
-            setAlpha(current.opacity);
+            // Apply opacity to the hardware-layered children rather than Window so Android skips a full-window FBO.
+            view.setAlpha(current.opacity);
+            view.decoration.setAlpha(current.opacity);
         }
 
         /** The motion waiting for its first drawn frame, if any. */
@@ -554,7 +1127,10 @@ final class Overlay implements CardBoard.Display {
             getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
                 @Override public boolean onPreDraw() {
                     getViewTreeObserver().removeOnPreDrawListener(this);
-                    if (pendingStart == once[0]) postOnAnimation(once[0]);
+                    // Wait one extra vsync after first draw so RenderThread uploads the shadow/layer before t=0.
+                    if (pendingStart == once[0]) postOnAnimation(() -> {
+                        if (pendingStart == once[0]) postOnAnimation(once[0]);
+                    });
                     return true;
                 }
             });
@@ -574,6 +1150,13 @@ final class Overlay implements CardBoard.Display {
             morphBase = null;
             transform(view, 1, 1, 0, 0);
             transform(view.decoration, 1, 1, 0, 0);
+            view.setAlpha(1f);
+            view.decoration.setAlpha(1f);
+            if (morphLayers) {
+                morphLayers = false;
+                view.setLayerType(View.LAYER_TYPE_NONE, null);
+                view.decoration.setLayerType(View.LAYER_TYPE_NONE, null);
+            }
             if (cameraMorph) {
                 cameraMorph = false;
                 view.endCameraMorph();
@@ -603,13 +1186,18 @@ final class Overlay implements CardBoard.Display {
                 if ("glow".equals(kind)) view.attentionGlow(wave);
                 else if ("nudge".equals(kind)) morph(rest.transformed(rest.width*.006f*wave,0,1,1));
                 else morph(rest.transformed(0,0,1+.025f*wave,1));
-            }, () -> { view.attentionGlow(0); endMorph(); drawFrame(rest); });
+            }, () -> {
+                view.attentionGlow(0);
+                endMorph();
+                if (settledCover != null) presented = rest;
+                else drawFrame(rest);
+            });
         }
 
         void present(CardMotion.Frame next, boolean fresh) {
             if (!fresh && next.sameGeometry(target)) {
                 // A redraw during a motion leaves its geometry alone; the motion ends at this frame.
-                if (morphBase == null) drawFrame(presented);
+                if (morphBase == null) drawFrame(presented, settledCover != null ? settledCover : presented);
                 return;
             }
             CardMotion.Frame previous = presented;
@@ -621,21 +1209,34 @@ final class Overlay implements CardBoard.Display {
             if (fresh) {
                 String kind = (String)appearance.get("transition_in");
                 CardMotion.Frame start = CardMotion.edge(next,kind,true,view.placement.startsWith("bottom"));
-                Runnable go = () -> play("none".equals(kind) ? 0 : 250,new android.view.animation.DecelerateInterpolator(),
-                        t -> morph(start.toward(next,t)), () -> { endMorph(); drawFrame(next); arrived(); attention(); });
+                boolean softFade = start.opacity > 0 && kind != null && kind.startsWith("slide");
+                Runnable go = () -> play("none".equals(kind) ? 0 : CARD_ENTER_MS, CARD_IN,
+                        t -> {
+                            CardMotion.Frame f = start.toward(next, t);
+                            if (softFade) f = f.transformed(0, 0, 1, Math.min(1f, t * 2.8f) * next.opacity);
+                            morph(f);
+                        }, () -> {
+                            endMorph();
+                            if (settledCover != null) presented = next;
+                            else drawFrame(next);
+                            arrived();
+                            attention();
+                        });
                 if (!"none".equals(kind) && ValueAnimator.areAnimatorsEnabled()) {
                     arriving = true;
-                    startMorph(start, next);
+                    CardMotion.Frame initial = softFade ? start.transformed(0, 0, 1, 0) : start;
+                    startMorph(initial, next);
                     afterLayout(go);
                 } else go.run();
             } else if (resize || continuing) {
+                settledCover = null;
                 String kind = (String)appearance.get(next.full == 1 ? "transition_expand" : "transition_minimize");
                 CardMotion.Frame from = previous != null ? previous : next;
                 // One layout, then transforms; the window covers both frames, so the video keeps one surface. A camera
                 // card stays laid out compact in both directions and draws the fullscreen fraction by transforms
                 // (T14), so neither end of the motion changes what is on screen.
                 CardMotion.Frame base = view.cameraCard && next.full != 0 && from.full == 0 ? from : next;
-                Runnable go = () -> play("none".equals(kind) ? 0 : 300,new android.view.animation.AccelerateDecelerateInterpolator(),
+                Runnable go = () -> play("none".equals(kind) ? 0 : CARD_RESIZE_MS, CARD_RESIZE,
                         t -> {
                             android.os.Trace.beginSection(t == 0 ? "Herald resize start" : t == 1 ? "Herald resize end" : "Herald resize frame");
                             try { morph(CardMotion.resize(from,next,kind,t)); }
@@ -650,7 +1251,22 @@ final class Overlay implements CardBoard.Display {
                     startMorph(from, next, base);
                     afterLayout(go);
                 } else go.run();
-            } else drawFrame(next);
+            } else if (previous != null && !previous.sameGeometry(next) && ValueAnimator.areAnimatorsEnabled()) {
+                // Smoothly glide stacked cards into their new slot instead of teleporting.
+                boolean resized = startMorph(previous, next);
+                Runnable go = () -> play(CARD_MOVE_MS, CARD_IN,
+                        t -> morph(previous.toward(next, t)),
+                        () -> {
+                            endMorph();
+                            if (settledCover != null) presented = next;
+                            else drawFrame(next);
+                        });
+                if (resized) afterLayout(go);
+                else go.run();
+            } else {
+                settledCover = null;
+                drawFrame(next);
+            }
         }
         BackRegistration back;
         CardSpec backSpec, armed;
@@ -672,7 +1288,7 @@ final class Overlay implements CardBoard.Display {
                 if (back == null && findOnBackInvokedDispatcher() != null) {
                     CardSpec spec = backSpec = view.spec;
                     back = new BackRegistration(findOnBackInvokedDispatcher(), () -> {
-                        if (owner && hasWindowFocus()) cards.back(spec, SystemClock.uptimeMillis());
+                        if (owner && hasWindowFocus() && !handleChipBack()) cards.back(spec, SystemClock.uptimeMillis());
                     });
                 }
             } else if (back != null) {
@@ -691,6 +1307,7 @@ final class Overlay implements CardBoard.Display {
             int key = event.getKeyCode();
             if (!KeyPolicy.isCardKey(key)) return false;
             if (!owner || !hasWindowFocus() || cards.focusOwner() != view.spec) return true;
+            if (event.getAction() == KeyEvent.ACTION_DOWN && cards.hudOpen()) bumpHudIdleTimer();
             if (chipKey(this,event,!browsing && isMonitor && key == KeyPolicy.DOWN)) { armed = null; return true; }
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) {
@@ -710,7 +1327,7 @@ final class Overlay implements CardBoard.Display {
                 }
             } else if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 if (key == KeyEvent.KEYCODE_BACK && Build.VERSION.SDK_INT < 33) {
-                    cards.back(view.spec, SystemClock.uptimeMillis());
+                    if (!handleChipBack()) cards.back(view.spec, SystemClock.uptimeMillis());
                 } else if (armed == view.spec && armedKey == key &&
                         (key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_DPAD_CENTER
                                 || key == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
@@ -747,6 +1364,7 @@ final class Overlay implements CardBoard.Display {
                 for (WallCell c : wall) c.close();
                 wall = null;
             }
+            if (view != null) view.releaseWebCard();
             main.removeCallbacksAndMessages(stillToken);
             wallStills.clear();
         }
@@ -789,6 +1407,7 @@ final class Overlay implements CardBoard.Display {
         Fonts.shared = fonts;
         wm = (WindowManager) service.getSystemService(Context.WINDOW_SERVICE);
         ambient = new AmbientDisplay(service, wm);
+        edgeGlow = new EdgeGlowOverlay(service, wm, this::changed);
         cards = new CardBoard(settings, events, service, this, System::currentTimeMillis);
         spool = new File(service.getCacheDir(), "card-stills");
         spool.mkdirs();
@@ -995,15 +1614,21 @@ final class Overlay implements CardBoard.Display {
             chipRows = cards.visibleChips(chipRows, (String)display.get("chip_visibility"), attachedCard);
             boolean clock = Boolean.TRUE.equals(display.get("clock_enabled"))
                     && cards.showIndicator((String)display.get("clock_visibility"), attachedCard);
+            edgeGlow.prepare(visible, enabled, service.pairingVisible());
             ambient.prepare(display, visible, enabled, !chipRows.isEmpty() || clock || !retiring.isEmpty()
-                    || !windows.isEmpty(), service.pairingVisible());
+                    || !windows.isEmpty(), service.pairingVisible(), edgeGlow.windowAlpha());
             java.util.Set<String> positions = new java.util.HashSet<>(bars.keySet());
             for (Map<String,Object> chip : chipRows) positions.add((String)(chip.get("position") == null
                     ? display.get("chip_placement") : chip.get("position")));
             if (clock) positions.add((String)display.get("clock_placement"));
             // A replaced window can still be fading out beside the new window with the same ID.
-            int passiveLayers = retiring.size() + positions.size();
-            for (CardBoard.Entry entry : visible) if (entry.spec.video == null) passiveLayers++;
+            int passiveLayers = retiring.size() + retiringBars.size() + positions.size();
+            for (CardBoard.Entry entry : visible) {
+                boolean glowOnly = "edge_glow".equals(entry.appearance.fields.get("layout"))
+                        && entry.spec.image == null && entry.spec.video == null && entry.spec.wall == null
+                        && entry.spec.web == null && entry.spec.metrics.isEmpty() && entry.spec.buttons.isEmpty();
+                if (!glowOnly && !isTouchableCard(entry.spec)) passiveLayers++;
+            }
             for (Map.Entry<String,Window> old : windows.entrySet()) {
                 boolean reused = false;
                 for (CardBoard.Entry entry : visible) {
@@ -1014,7 +1639,7 @@ final class Overlay implements CardBoard.Display {
                 }
                 if (!reused) passiveLayers++;
             }
-            passiveAlpha = ambient.passiveAlpha(passiveLayers);
+            passiveAlpha = ambient.passiveAlpha(passiveLayers, edgeGlow.windowAlpha());
             windows.entrySet().removeIf(pair -> {
                 for (CardBoard.Entry e : visible) if (pair.getKey().equals(e.spec.id) && pair.getValue().position == e.position) return false;
                 retire(pair.getValue());
@@ -1064,6 +1689,7 @@ final class Overlay implements CardBoard.Display {
                     if (!switching && e.monitor != null && e.monitor.wall()) fetchWallSnapshots(w, e.monitor);
                     if (!switching && w.preload != null) w.preload.select(e.streamIndex,e.streamDirection);
                     w.streamIndex = e.streamIndex;
+                    w.settledCover = null;
                     w.removeAllViews();
                     String categoryName = e.spec.category;
                     if ("category".equals(e.appearance.fields.get("label"))) {
@@ -1073,6 +1699,12 @@ final class Overlay implements CardBoard.Display {
                     }
                     // A same-ID replacement (a client switching a monitor's mode) keeps the selected button.
                     String keptButton = w.view != null && w.view.spec.id.equals(e.spec.id) ? w.view.selectedButtonId() : null;
+                    if (e.spec.web != null) {
+                        // Guard low-RAM TV boxes: allow at most one live WebView card at a time; freeze older one so it never blanks.
+                        for (Window other : windows.values()) {
+                            if (other != w && other.view != null && other.view.spec.web != null) other.view.freezeWebCard();
+                        }
+                    }
                     w.view = new CardView(service, e, size.x, size.y, categoryName, images, () -> cards.media(e.spec, "shown"));
                     if (keptButton != null) w.view.selectButtonId(keptButton);
                     w.view.onGeometryChanged = this::changed;
@@ -1083,11 +1715,14 @@ final class Overlay implements CardBoard.Display {
                 }
                 w.appearance = e.appearance.fields;
                 w.view.setExpanded(e.expanded, size.x);
+                boolean wasOwner = w.owner;
                 w.owner = e.spec == focus;
+                w.gainedOwner = !wasOwner && w.owner;
                 w.isMonitor = e.monitor != null;
                 w.browsing = e.monitor != null && !e.controls;
                 w.view.buttonFocus(w.owner && selectedChip == null, paused, w.browsing);
                 w.syncBack();
+                if (w.view.edgeGlowOnly) continue;
                 boolean full = "fullscreen".equals(w.view.placement);
                 boolean wrap = !full && "pill".equals(w.view.layout)
                         && !"full".equals(e.appearance.fields.get("size"));
@@ -1099,9 +1734,17 @@ final class Overlay implements CardBoard.Display {
             for (List<Window> stack : stacks.values()) position(stack, size, gap);
             for (CardBoard.Entry e : visible) {
                 Window w = windows.get(e.spec.id);
+                if (w.view.edgeGlowOnly) {
+                    if (!e.attached) cards.attached(e.spec, System.currentTimeMillis());
+                    continue;
+                }
                 try {
                     boolean fresh = w.layout == null;
                     w.present(w.nextFrame,fresh);
+                    if (w.gainedOwner && w.isAttachedToWindow()) {
+                        w.gainedOwner = false;
+                        w.requestFocus();
+                    }
                     if (w.perf != null) w.perf.attach();
                     if (fresh) cards.attached(e.spec, System.currentTimeMillis());
                     if (e.spec.video != null && w.video == null) {
@@ -1139,7 +1782,24 @@ final class Overlay implements CardBoard.Display {
                 }
             }
             renderChips(size, chipRows, clock);
-            syncHudClose(enabled && cards.hudOpen() && cards.focusOwner() == null && !service.pairingVisible(),
+            boolean hudOpenNow = enabled && cards.hudOpen();
+            boolean openMonitorNow = hasOpenMonitor();
+            int idleSec = display.get("hud_idle_timeout") instanceof Number
+                    ? ((Number) display.get("hud_idle_timeout")).intValue() : 0;
+            if (!hudOpenNow) {
+                main.removeCallbacks(hudIdleClose);
+                hudWasOpen = false;
+                hudHadMonitor = false;
+                lastHudIdleSec = idleSec;
+            } else if (!hudWasOpen || idleSec != lastHudIdleSec || (hudHadMonitor && !openMonitorNow)) {
+                hudWasOpen = true;
+                hudHadMonitor = openMonitorNow;
+                lastHudIdleSec = idleSec;
+                bumpHudIdleTimer();
+            } else {
+                hudHadMonitor = openMonitorNow;
+            }
+            syncHudClose(hudOpenNow && cards.focusOwner() == null && !service.pairingVisible(),
                     (String) display.get("hud_close_visibility"), size);
             MonitorShortcut.refresh();
         }
@@ -1188,8 +1848,12 @@ final class Overlay implements CardBoard.Display {
                                 main.postAtTime(() -> w.wallStills.remove(key, still), w.stillToken,
                                         SystemClock.uptimeMillis() + Math.max(0, expires));
                             }
-                            if (w.streamIndex == index && w.view != null && w.view.wallGrid != null)
-                                w.view.wallGrid.still(slot, still);
+                            if (w.streamIndex == index && w.view != null && w.view.wallGrid != null) {
+                                w.whenArrived(() -> {
+                                    if (w.streamIndex == index && w.view != null && w.view.wallGrid != null)
+                                        w.view.wallGrid.still(slot, still);
+                                });
+                            }
                         });
                     });
                 } catch (RejectedExecutionException busy) { return; }
@@ -1234,9 +1898,9 @@ final class Overlay implements CardBoard.Display {
             if (Build.VERSION.SDK_INT >= 34) p.setCanPlayMoveAnimation(false);
             p.x = r[0];
             p.y = r[1];
-            if (w.view.spec.video != null || w.view.spec.wall != null) {
+            if (isTouchableCard(w.view.spec)) {
                 // Android caps click-through overlay opacity. Target this window for pointer
-                // events inside its bounds and let the app underneath receive outside touches.
+                // events inside its bounds (so buttons/video stay full brightness) and let outside touches pass through.
                 p.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
                 p.alpha = 1f;
                 p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
@@ -1269,25 +1933,30 @@ final class Overlay implements CardBoard.Display {
             return;
         }
         if (w.video != null) w.view.freezeVideo();
+        if (w.view != null && w.view.spec.web != null) w.view.freezeWebCard();
         w.release();
         Window old = retiring.put(w.slot,w);
         if (old != null) { old.cancelMotion(); remove(old); }
         w.nextLayout.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-        if ((w.view.spec.video != null || w.view.spec.wall != null)) w.nextLayout.alpha = Math.min(w.nextLayout.alpha, .8f);
+        if (isTouchableCard(w.view.spec)) w.nextLayout.alpha = Math.min(w.nextLayout.alpha, Math.min(passiveAlpha, .8f));
         CardMotion.Frame from = w.presented;
         CardMotion.Frame to = CardMotion.edge(from,kind,false,w.view.placement.startsWith("bottom"));
-        if (ValueAnimator.areAnimatorsEnabled()) w.startMorph(from, to, from);
-        w.play(180,new android.view.animation.AccelerateInterpolator(),t -> w.morph(from.toward(to,t)), () -> {
+        boolean resized = ValueAnimator.areAnimatorsEnabled() && w.startMorph(from, to, from);
+        Runnable go = () -> w.play(CARD_LEAVE_MS, CARD_OUT, t -> w.morph(from.toward(to,t)), () -> {
             w.endMorph();
             retiring.remove(w.slot,w);
             remove(w);
             if (w.view.coversStatus()) changed();
         });
+        if (resized) w.afterLayout(go);
+        else go.run();
     }
 
     private void clearRetiring() {
         for (Window w : retiring.values()) { w.cancelMotion(); remove(w); }
         retiring.clear();
+        for (ChipBar bar : retiringBars.values()) { bar.cancelExit(); remove(bar); }
+        retiringBars.clear();
     }
 
     private boolean coversStatus(Iterable<Window> candidates) {
@@ -1295,19 +1964,43 @@ final class Overlay implements CardBoard.Display {
         return false;
     }
 
+    private void retireBar(String position, ChipBar bar, boolean animate) {
+        if (!animate || closed || !service.screenOn() || !service.overlayAllowed() || !bar.isShown()
+                || !ValueAnimator.areAnimatorsEnabled()) {
+            bar.cancelExit();
+            remove(bar);
+            return;
+        }
+        ChipBar old = retiringBars.put(position, bar);
+        if (old != null && old != bar) { old.cancelExit(); remove(old); }
+        bar.exit(position.startsWith("bottom"), () -> {
+            if (retiringBars.remove(position, bar)) remove(bar);
+        });
+    }
+
     private void renderChips(Point size, List<Map<String,Object>> rows, boolean clock) {
         try {
             Map<String,Object> config = settings.display();
             String clockPosition = clock ? (String)config.get("clock_placement") : null;
-            if (!service.screenOn() || !service.overlayAllowed() || (rows.isEmpty() && clockPosition == null)) {
-                clearBars();
+            if (!service.screenOn() || !service.overlayAllowed()) {
+                clearBars(false);
+                return;
+            }
+            if (rows.isEmpty() && clockPosition == null) {
+                clearBars(true);
                 return;
             }
             int revision = settings.revision();
             java.util.Locale locale = service.getResources().getConfiguration().getLocales().get(0);
             Map<String, Integer> widths = chipWidths(size);
+            boolean widthChanged = false;
+            for (Map.Entry<String, Integer> entry : widths.entrySet()) {
+                if (entry.getValue().equals(chipWidths.get(entry.getKey()))) continue;
+                ChipBar existing = bars.get(entry.getKey());
+                if (existing == null || !existing.fitsWidth(entry.getValue())) { widthChanged = true; break; }
+            }
             boolean rebuild = clock != previousClock || !rows.equals(previousChips) || revision != chipRevision
-                    || !size.equals(chipSize) || !locale.equals(chipLocale) || !widths.equals(chipWidths);
+                    || !size.equals(chipSize) || !locale.equals(chipLocale) || widthChanged;
             chipWidths = widths;
             boolean fullscreenCamera = coversStatus(windows.values()) || coversStatus(retiring.values());
             if (selectedChip != null && (fullscreenCamera || !cards.hudOpen() || service.pairingVisible()
@@ -1316,6 +2009,15 @@ final class Overlay implements CardBoard.Display {
                 int maxChips = (int) config.get("chip_max_visible");
                 Map<String,ChipLayout.Group> updated = ChipLayout.groups(rows, (String) config.get("chip_placement"), maxChips);
                 if (selectedChip != null) {
+                    String prevId = (String) selectedChip.get("id");
+                    String prevPos = ChipLayout.positionOf(groups, selectedChip);
+                    ChipLayout.Group prevGroup = prevPos == null ? null : groups.get(prevPos);
+                    int prevVisIdx = -1;
+                    if (prevGroup != null && prevId != null) {
+                        for (int i = 0; i < prevGroup.visible.size(); i++) {
+                            if (prevId.equals(prevGroup.visible.get(i).get("id"))) { prevVisIdx = i; break; }
+                        }
+                    }
                     List<Map<String,Object>> actions = ChipLayout.actions(updated);
                     int at = ChipLayout.survivor(actions,selectedChip,selectedIndex);
                     if (!ChipLayout.keepsPress(actions, at, selectedChip)) armedChip = null;
@@ -1323,12 +2025,32 @@ final class Overlay implements CardBoard.Display {
                     else {
                         selectedIndex = at;
                         selectedChip = actions.get(at);
+                        String nextId = (String) selectedChip.get("id");
+                        Map<?, ?> nextBtn = (Map<?, ?>) selectedChip.get("button");
+                        if (tipConfirmSig != null && !tipConfirmSig.equals(ChipLayout.confirmKey(selectedChip))) {
+                            resetConfirm();
+                        }
+                        if (adjustingChipId != null && (!adjustingChipId.equals(nextId)
+                                || nextBtn == null || !Boolean.TRUE.equals(nextBtn.get("step")))) {
+                            adjustingChipId = null;
+                        }
                         String position = ChipLayout.positionOf(updated,selectedChip);
                         ChipLayout.Group group = updated.get(position);
-                        group.reveal((String)selectedChip.get("id"),chipOffsets.getOrDefault(position,0), maxChips);
+                        int stride = "grid".equals(settings.chipLayout(position)) ? ChipLayout.gridColumns(position, group) : 1;
+                        group.reveal(nextId,chipOffsets.getOrDefault(position,0), maxChips, stride);
                         chipOffsets.put(position,group.offset);
-                        tipSettledAt = SystemClock.uptimeMillis()+ChipBar.MOVE_MS+ChipBar.ENTER_MS+120;
-                        hideTip();
+                        int nextVisIdx = -1;
+                        for (int i = 0; i < group.visible.size(); i++) {
+                            if (nextId.equals(group.visible.get(i).get("id"))) { nextVisIdx = i; break; }
+                        }
+                        boolean inPlaceUpdate = nextId != null && nextId.equals(prevId)
+                                && java.util.Objects.equals(position, prevPos)
+                                && prevVisIdx >= 0 && prevVisIdx == nextVisIdx
+                                && prevGroup != null && prevGroup.visible.size() == group.visible.size();
+                        if (!inPlaceUpdate) {
+                            tipSettledAt = SystemClock.uptimeMillis()+ChipBar.MOVE_MS+80;
+                            hideTip();
+                        }
                     }
                 }
                 groups = updated;
@@ -1336,7 +2058,7 @@ final class Overlay implements CardBoard.Display {
                 pulses.update(groups, SystemClock.uptimeMillis());
                 bars.entrySet().removeIf(entry -> {
                     if (groups.containsKey(entry.getKey())) return false;
-                    remove(entry.getValue());
+                    retireBar(entry.getKey(), entry.getValue(), true);
                     return true;
                 });
                 previousClock = clock;
@@ -1347,21 +2069,42 @@ final class Overlay implements CardBoard.Display {
             }
             for (Map.Entry<String, ChipLayout.Group> entry : groups.entrySet()) {
                 String position = entry.getKey();
+                ChipBar stale = retiringBars.remove(position);
+                if (stale != null) { stale.cancelExit(); remove(stale); }
                 ChipBar bar = bars.computeIfAbsent(position, key -> new ChipBar(service));
+                // Keep the open HUD at full contrast even during night hours so Quick Controls stay legible.
+                boolean nightDim = CardBoard.night(config, System.currentTimeMillis()) && !cards.hudOpen();
+                float restAlpha = nightDim ? .6f : 1f;
+                bar.setTargetAlpha(restAlpha);
                 bar.setVisibility(fullscreenCamera ? View.INVISIBLE : View.VISIBLE);
                 if (rebuild) bar.render(entry.getValue(), settings, images, pulses, size.y, widths.get(position),
                         position.equals(clockPosition) ? config : null, position);
-                // Full width: the row's window never resizes during a chip transition, so nothing is cut at its edge
-                // while chips move, and a chip change needs no window relayout (the chips align inside it).
-                WindowManager.LayoutParams p = params(-1, -2, position, size);
-                // Chip transitions redraw the row every frame; software rendering stutters on a TV box.
-                p.flags |= WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
-                p.x = p.y = 0;
+                // Full width plus any edge-shadow overhang: the row's window never resizes during a chip transition,
+                // so nothing is cut at its edge while chips move and pill faces stay pinned at `status_edge_inset`.
+                int winWidth = bar.isVertical() ? -2 : (bar.outsetX < 0 ? size.x - bar.outsetX : -1);
+                WindowManager.LayoutParams p = params(winWidth, -2, position, size);
+                // While the HUD is open, interactive bars do not need pass-through touches; lifting
+                // FLAG_NOT_TOUCHABLE keeps Android 12+ from clamping tile/dock opacity at ~80%.
+                boolean hudInteractiveBar = cards.hudOpen() && entry.getValue().all.stream().anyMatch(r -> r.get("button") != null);
+                if (hudInteractiveBar) {
+                    p.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+                    p.alpha = 1f;
+                } else {
+                    // Chip transitions redraw the row every frame; software rendering stutters on a TV box.
+                    p.flags |= WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+                }
+                int shiftX = 0, shiftY = 0;
                 if (Boolean.TRUE.equals(config.get("pixel_shift"))) {
                     long phase = SystemClock.elapsedRealtime() / 120000;
-                    p.x = (int)(phase % 3) * 2;
-                    p.y = (int)(phase / 3 % 3) * 2;
+                    shiftX = (int)(phase % 3) * 2;
+                    shiftY = (int)(phase / 3 % 3) * 2;
                 }
+                p.x = bar.outsetX + shiftX;
+                p.y = bar.outsetY + shiftY;
                 if (bar.getParent() == null) wm.addView(bar, p);
                 else {
                     WindowManager.LayoutParams old = (WindowManager.LayoutParams) bar.getLayoutParams();
@@ -1377,10 +2120,10 @@ final class Overlay implements CardBoard.Display {
                     bar.avoidCards(bounds);
                 }
                 bar.highlight(selectedChip == null ? null : (String)selectedChip.get("id"));
-                bar.setAlpha(CardBoard.night(config, System.currentTimeMillis()) ? .6f : 1f);
+                if (!bar.isEntering()) bar.setAlpha(restAlpha);
             }
-            syncTooltip(size,CardBoard.night(config,System.currentTimeMillis()));
-        } catch (RuntimeException unavailable) { clearBars(); }
+            syncTooltip(size, CardBoard.night(config, System.currentTimeMillis()) && !cards.hudOpen());
+        } catch (RuntimeException unavailable) { clearBars(false); }
     }
 
     /** A corner row ends a little short of the nearest card in its band, so no chip runs or slides under the card. */
@@ -1402,10 +2145,14 @@ final class Overlay implements CardBoard.Display {
         return widths;
     }
 
-    private void clearBars() {
+    private void clearBars(boolean animate) {
         leaveChips();
-        for (ChipBar bar : bars.values()) remove(bar);
+        for (Map.Entry<String, ChipBar> entry : bars.entrySet()) retireBar(entry.getKey(), entry.getValue(), animate);
         bars.clear();
+        if (!animate) {
+            for (ChipBar bar : retiringBars.values()) { bar.cancelExit(); remove(bar); }
+            retiringBars.clear();
+        }
         groups.clear();
         pulses.update(groups, SystemClock.uptimeMillis());
         previousChips = null;
@@ -1424,8 +2171,14 @@ final class Overlay implements CardBoard.Display {
         main.removeCallbacks(tick);
         main.removeCallbacks(chipDeadline);
         main.removeCallbacks(redraw);
+        main.removeCallbacks(hudIdleClose);
+        main.removeCallbacks(longPressAdjust);
+        main.removeCallbacks(optimisticExpire);
+        main.removeCallbacks(clearConfirm);
+        cancelOptimisticToggleTimers();
         workers.shutdownNow();
         ambient.close();
+        edgeGlow.close();
         clearRetiring();
         for (Window w : windows.values()) {
             w.cancelMotion();
@@ -1435,6 +2188,6 @@ final class Overlay implements CardBoard.Display {
         windows.clear();
         for (File still : stills.values()) still.delete();
         stills.clear();
-        clearBars();
+        clearBars(false);
     }
 }

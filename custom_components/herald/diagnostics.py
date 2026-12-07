@@ -7,6 +7,7 @@ Summarize user-controlled strings and maps at their owning section instead.
 import re
 from collections.abc import Mapping
 
+from . import pro
 from .const import DOMAIN, PORT, SPEAKERS
 
 
@@ -89,6 +90,7 @@ CARD_REASONS = [
     "screen_off",
     "hidden",
     "night",
+    "dnd",
     "over_playback",
     "disabled",
 ]
@@ -97,8 +99,10 @@ CARD_REASONS = [
 def receiver_status(source):
     result = fields(
         source,
-        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing",
+        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro",
         numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision",
+        pro_source=("free", "license", "play"),
+        edition=("standard", "remote_shortcut", "play"),
         mqtt=CONNECTION,
         ntfy=(*CONNECTION, "unauthorized"),
         compat=("off", "listening", "port in use"),
@@ -174,6 +178,7 @@ def speaker_options(options):
         tts_configured=bool(options.get("default_tts")),
         language_configured=bool(options.get("default_language")),
         provider_options_configured=bool(options.get("default_tts_options")),
+        pro_license_configured=bool(options.get("pro_license_token")),
     )
     volumes = [
         v
@@ -273,9 +278,12 @@ def snapshot_history(snapshots):
 
 async def async_get_config_entry_diagnostics(hass, entry):
     if entry.unique_id == SPEAKERS:
+        opts_summary = speaker_options(entry.options)
+        if pro.cached_stored_token(hass) is not None:
+            opts_summary["pro_license_configured"] = True
         result = {
             "entry": {"kind": "speakers"},
-            "options": speaker_options(entry.options),
+            "options": opts_summary,
         }
 
         announcement = hass.data.get(DOMAIN, {}).get("last_announcement")

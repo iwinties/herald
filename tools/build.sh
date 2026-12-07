@@ -39,7 +39,8 @@ rm -rf "$w"
 mkdir -p "$w/test" "$w/classes" "$w/dex"
 
 javac -d "$w/test" "$p/TlsIdentity.java" "$p/Http.java" "$p/Json.java" "$p/Api.java" "$p/Auth.java" "$p/EventLog.java" "$p/Backend.java" \
-  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
+  "$p/LicenseToken.java" "$p/Entitlements.java" "$p/QrCode.java" "$p/ProClient.java" \
+  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/SurfaceStyle.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
   "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/CameraPerf.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
   "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" /src/app/test/co/tbrkr/herald/PureTest.java >&2
 keytool -genkeypair -keystore "$w/tls-test.p12" -storetype PKCS12 -storepass herald-test \
@@ -107,6 +108,7 @@ aapt2 compile --dir "$w/exo-res" -o "$w/exo-res.zip"
 aapt2 compile --dir /src/app/res -o "$w/app-res.zip"
 base_manifest=/src/app/AndroidManifest.xml
 shortcut_manifest=$w/shortcut-manifest.xml
+play_manifest=$w/play-manifest.xml
 awk '
   /^[[:space:]]*<\/application>[[:space:]]*$/ {
     insertions++
@@ -115,6 +117,14 @@ awk '
   { print }
   END { if (insertions != 1) exit 1 }
 ' "$base_manifest" > "$shortcut_manifest"
+awk '
+  /^[[:space:]]*<\/application>[[:space:]]*$/ {
+    insertions++
+    print "        <meta-data android:name=\"co.tbrkr.herald.PLAY_BUILD\" android:value=\"true\"/>"
+  }
+  { print }
+  END { if (insertions != 1) exit 1 }
+' "$base_manifest" > "$play_manifest"
 link_resources() {
   manifest=$1
   shift
@@ -124,7 +134,7 @@ link_resources() {
 }
 link_resources "$base_manifest" -o "$w/base.apk" --java "$w/gen"
 link_resources "$shortcut_manifest" -o "$w/shortcut.apk"
-link_resources "$base_manifest" -o "$w/base-proto.apk" --proto-format
+link_resources "$play_manifest" -o "$w/base-proto.apk" --proto-format
 find /src/app/src "$w/gen" -name '*.java' > "$w/sources"
 javac -source 11 -target 11 -Xlint:-options -cp "$classpath" -d "$w/classes" @"$w/sources"
 jar cf "$w/app.jar" -C "$w/classes" .
@@ -212,11 +222,23 @@ check_shortcut_declaration() {
 }
 bundletool dump manifest --bundle="$w/herald.aab" > "$w/bundle-manifest"
 check_shortcut_declaration "$w/bundle-manifest" 0
+play_meta_count() {
+  awk 'index($0, "\"co.tbrkr.herald.PLAY_BUILD\"") { n++ } END { print n+0 }' "$1"
+}
+install_perm_count() {
+  awk 'index($0, "\"android.permission.REQUEST_INSTALL_PACKAGES\"") { n++ } END { print n+0 }' "$1"
+}
+[ "$(play_meta_count "$w/bundle-manifest")" = "1" ] || { echo "Expected PLAY_BUILD meta-data in bundle manifest" >&2; exit 1; }
+[ "$(install_perm_count "$w/bundle-manifest")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in bundle manifest" >&2; exit 1; }
 for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal"; do
   expected=0
   [ "$apk" != "$w/herald-remote-shortcut.apk" ] || expected=1
+  expected_play=0
+  [ "$apk" != "$universal" ] || expected_play=1
   aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$w/manifest"
   check_shortcut_declaration "$w/manifest" "$expected"
+  [ "$(play_meta_count "$w/manifest")" = "$expected_play" ] || { echo "Expected PLAY_BUILD=$expected_play in $apk" >&2; exit 1; }
+  [ "$(install_perm_count "$w/manifest")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in $apk" >&2; exit 1; }
   "$BT/apksigner" verify --print-certs "$apk" > "$w/apk-signer"
   grep -Fxq "Signer #1 certificate SHA-256 digest: $release_digest" "$w/apk-signer"
   aapt2 dump badging "$apk" > "$w/apk-badging"

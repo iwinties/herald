@@ -34,6 +34,14 @@ final class LookPreview extends FrameLayout {
             tint.setAlpha(backdrop / 100f);
             stage.addView(tint, new LayoutParams(-1,-1));
         }
+        String glowMode = SurfaceStyle.edgeGlowMode((String) spec.style.fields.get("layout"),
+                (String) spec.style.fields.get("edge_glow"));
+        if (!"none".equals(glowMode)) {
+            EdgeGlowOverlay.GlowView edge = new EdgeGlowOverlay.GlowView(context);
+            edge.configure(glowMode, android.graphics.Color.parseColor((String) spec.style.fields.get("accent")));
+            edge.setAlpha(0.35f);
+            stage.addView(edge, new LayoutParams(-1, -1));
+        }
         addView(stage, new LayoutParams(screenWidth, screenHeight, Gravity.TOP | Gravity.LEFT));
 
         CardBoard.Entry entry = new CardBoard.Entry(spec, 0, 0, 0);

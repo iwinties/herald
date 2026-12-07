@@ -62,5 +62,20 @@ final class CardFrame {
         return windows;
     }
 
+    static boolean shouldHideWebHeader(boolean hasWeb, boolean messageOnly, Object labelMode,
+            String title, String message, String from, boolean hasMetrics, boolean hasButtons) {
+        return hasWeb
+                && (messageOnly || !"category".equals(labelMode))
+                && (title == null || title.trim().isEmpty())
+                && (message == null || message.trim().isEmpty())
+                && (from == null || from.trim().isEmpty())
+                && !hasMetrics && !hasButtons;
+    }
+
+    static boolean shouldAttachCopyOnToggle(boolean headerHidden, boolean expanded, boolean sideImage) {
+        if (expanded) return !headerHidden;
+        return sideImage || !headerHidden;
+    }
+
     private static int clamp(int value, int limit) { return Math.max(0, Math.min(value, limit)); }
 }

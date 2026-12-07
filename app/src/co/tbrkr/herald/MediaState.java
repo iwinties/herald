@@ -16,12 +16,15 @@ final class MediaState {
     private final Backend backend;
     private final Output output;
     private final boolean muted;
+    private final String audioFocus;
     private boolean live = true, rendered, audible;
 
     MediaState(CardSpec spec, Backend backend, Output output) {
         this.backend = backend;
         this.output = output;
         muted = muted(spec);
+        Object f = spec.style.fields.get("audio_focus");
+        audioFocus = f instanceof String ? (String) f : "none";
     }
 
     /** True for a software decoder, by flag or by name, since some Android 10 OMX builds misreport the flag. */
@@ -49,7 +52,7 @@ final class MediaState {
     void audioAdvancing(long token) {
         if (owns(token) && !muted && !audible) {
             audible = true;
-            backend.ownVideoAudio(token, true);
+            backend.ownVideoAudio(token, true, audioFocus);
         }
     }
 
@@ -71,7 +74,7 @@ final class MediaState {
     void release() {
         if (!live) return;
         live = false;
-        if (audible) backend.ownVideoAudio(generation, false);
+        if (audible) backend.ownVideoAudio(generation, false, "none");
         output.releasePlayer();
     }
 }

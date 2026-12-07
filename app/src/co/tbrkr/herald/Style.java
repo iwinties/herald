@@ -25,6 +25,8 @@ final class Style {
             "text_align", "start", "progress_bar", "none"));
     static final Map<String, Object> CHIP_STYLE_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "chip_size", "medium", "chip_padding", "normal", "chip_gap", "normal"));
+    static final Map<String, Object> VISUAL_PRIMITIVES_DEFAULTS = Collections.unmodifiableMap(Json.fields(
+            "blur", "none", "surface", "flat", "frame_accent", "none", "edge_glow", "none"));
     final Map<String, Object> fields;
 
     private Style(Map<String, Object> fields) {
@@ -34,7 +36,7 @@ final class Style {
     static Style defaults(String icon, String accent, int duration, String stacking, String size, String night) {
         Map<String, Object> values = Json.fields("placement", "top_right", "size", size, "text_size", "medium",
                 "accent", accent, "background", "#000000", "opacity", 90, "icon", icon, "duration", duration,
-                "stacking", stacking, "sound", "none", "sound_volume", 60, "video_sound", "off",
+                "stacking", stacking, "sound", "none", "sound_volume", 60, "video_sound", "off", "audio_focus", "none",
                 "show_here", true, "over_playback", "show", "night", night, "focus", "auto", "animation", "slide",
                 "layout", "card", "corner", "small", "border", "none", "border_color", "#FFFFFF",
                 "shadow", "none", "glow", "none", "accent_style", "bar", "title_color", "#FFFFFF",
@@ -50,6 +52,7 @@ final class Style {
         values.putAll(CAMERA_DEFAULTS);
         values.putAll(CARD_STYLE_DEFAULTS);
         values.putAll(CHIP_STYLE_DEFAULTS);
+        values.putAll(VISUAL_PRIMITIVES_DEFAULTS);
         values.put("edge_margin",3);
         values.put("sticky_cap", "inherit");
         values.putAll(MotionPresets.DEFAULTS);
@@ -130,12 +133,17 @@ final class Style {
                     break;
                 case "sound_volume": v = Settings.integer(v, field, 0, 100); break;
                 case "video_sound": v = Settings.choice(v, field, "on off"); break;
+                case "audio_focus": v = Settings.choice(v, field, "none duck pause"); break;
                 case "show_here": if (!(v instanceof Boolean)) throw new Settings.Invalid(field); break;
                 case "over_playback": v = Settings.choice(v, field, "show skip"); break;
                 case "night": v = Settings.choice(v, field, "normal dim hide"); break;
                 case "focus": v = Settings.choice(v, field, "auto never"); break;
                 case "animation": v = Settings.choice(v, field, "slide fade none"); break;
-                case "layout": v = Settings.choice(v, field, "card text strip pill"); break;
+                case "layout": v = Settings.choice(v, field, "card text strip pill edge_glow"); break;
+                case "blur": v = Settings.choice(v, field, "none soft strong"); break;
+                case "surface": v = Settings.choice(v, field, "flat tinted gradient sweep radial"); break;
+                case "frame_accent": v = Settings.choice(v, field, "none brackets"); break;
+                case "edge_glow": v = Settings.choice(v, field, "none top edges frame"); break;
                 case "chip_tooltip_corner": case "corner": v = Settings.choice(v, field, "none small medium large pill"); break;
                 case "chip_tooltip_border": case "border": v = Settings.choice(v, field, "none thin medium thick"); break;
                 case "chip_tooltip_shadow": case "shadow": v = Settings.choice(v, field, "none soft strong"); break;

@@ -11,9 +11,9 @@ import java.util.Set;
 import java.util.UUID;
 
 final class CardSpec {
-    final String id, category, title, message, from, priority;
-    final Map<String, Object> image, video;
-    final List<Map<String, Object>> buttons;
+    final String id, category, title, message, from, priority, requestedLook;
+    final Map<String, Object> image, video, web, requestedStyle;
+    final List<Map<String, Object>> buttons, metrics;
     final Style style;
     final boolean idGiven;
     final long previewTimestamp;
@@ -116,6 +116,56 @@ final class CardSpec {
         return spec.video != null && (spec.video.containsKey("whep") || spec.video.containsKey("webrtc"));
     }
 
+    /** Up to 6 compact native metric / progress rows (label, optional value, optional 0..100 progress, optional color). */
+    static List<Map<String, Object>> metrics(Object value) {
+        if (!(value instanceof List)) throw bad("metrics");
+        List<?> items = (List<?>) value;
+        if (items.isEmpty() || items.size() > 6) throw bad("metrics");
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Object item : items) {
+            Map<String, Object> m = object(item, "metrics");
+            for (String field : m.keySet())
+                if (!Arrays.asList("label", "value", "progress", "color").contains(field)) throw bad("metrics");
+            Object lbl = m.get("label");
+            if (!(lbl instanceof String) || ((String) lbl).trim().isEmpty() || ((String) lbl).length() > 32)
+                throw bad("metrics");
+            Map<String, Object> row = Json.fields("label", lbl);
+            if (m.containsKey("value")) {
+                Object val = m.get("value");
+                if (!(val instanceof String) || ((String) val).length() > 32) throw bad("metrics");
+                row.put("value", val);
+            }
+            if (m.containsKey("progress")) {
+                try {
+                    row.put("progress", Settings.integer(m.get("progress"), "metrics.progress", 0, 100));
+                } catch (Settings.Invalid invalid) { throw bad("metrics"); }
+            }
+            if (m.containsKey("color")) {
+                if (!Style.validColor(m.get("color"))) throw bad("metrics");
+                row.put("color", m.get("color"));
+            }
+            result.add(java.util.Collections.unmodifiableMap(row));
+        }
+        return java.util.Collections.unmodifiableList(result);
+    }
+
+    /** Sandboxed embedded web / Lovelace widget specification. Mutually exclusive with video and wall. */
+    static Map<String, Object> webSpec(Object value) {
+        Map<String, Object> w = object(value, "web");
+        for (String field : w.keySet())
+            if (!Arrays.asList("url", "height", "zoom", "interactive").contains(field)) throw bad("web");
+        if (!url(w.get("url"), false)) throw bad("web");
+        Object inter = w.getOrDefault("interactive", false);
+        if (!(inter instanceof Boolean)) throw bad("web");
+        try {
+            int height = Settings.integer(w.getOrDefault("height", 0), "web.height", 0, 900);
+            if (height != 0 && height < 120) throw bad("web");
+            int zoom = Settings.integer(w.getOrDefault("zoom", 100), "web.zoom", 50, 200);
+            return java.util.Collections.unmodifiableMap(Json.fields(
+                    "url", w.get("url"), "height", height, "zoom", zoom, "interactive", inter));
+        } catch (Settings.Invalid invalid) { throw bad("web"); }
+    }
+
     /**
      * Up to three buttons. Each has an id, an action (event, expand or dismiss), and a label, an icon
      * (`mdi:` or `emoji:`) or both; `keep: true` on an event button reports the press without ending the
@@ -182,11 +232,15 @@ final class CardSpec {
         id = key == null ? UUID.randomUUID().toString().replace("-", "").substring(0, 16) : (String) key;
         Object cat = doc.getOrDefault("category", "general");
         if (!(cat instanceof String) || !((String) cat).matches("[a-z0-9_]{1,32}")) throw bad("category");
-        if (title.trim().isEmpty() && message.trim().isEmpty() && !doc.containsKey("image") && !doc.containsKey("video"))
+        if (title.trim().isEmpty() && message.trim().isEmpty() && !doc.containsKey("image")
+                && !doc.containsKey("video") && !doc.containsKey("metrics") && !doc.containsKey("web"))
             throw new Api.Failure(400, "empty card");
         Map<String, Object> stillImage = doc.containsKey("image") ? image(doc.get("image")) : null;
         Map<String, Object> videoFields = doc.containsKey("video") ? object(doc.get("video"), "video") : null;
         video = videoFields == null ? null : video(videoFields);
+        web = doc.containsKey("web") ? webSpec(doc.get("web")) : null;
+        if (web != null && video != null) throw bad("web");
+        metrics = doc.containsKey("metrics") ? metrics(doc.get("metrics")) : java.util.Collections.emptyList();
         long timestamp = 0;
         if (videoFields != null && videoFields.containsKey("preview")) {
             Map<String, Object> preview = object(videoFields.get("preview"), "video");
@@ -210,8 +264,18 @@ final class CardSpec {
             synchronized (settings) {
                 category = settings.categoryId((String) cat);
                 Object look = doc.get("look");
-                if (doc.containsKey("look") && (!(look instanceof String) || !settings.hasLook((String) look))) throw bad("look");
-                Style base = settings.resolve(category, (String) look, object(doc.getOrDefault("style", Json.fields()), "style"));
+                String effectiveLook = null;
+                if (doc.containsKey("look")) {
+                    if (!(look instanceof String)) throw bad("look");
+                    effectiveLook = settings.resolveExternalLookId((String) look);
+                    if (!settings.hasLook(effectiveLook)) throw bad("look");
+                }
+                requestedLook = effectiveLook;
+                Map<String, Object> rawStyle = object(doc.getOrDefault("style", Json.fields()), "style");
+                requestedStyle = rawStyle.isEmpty()
+                        ? java.util.Collections.emptyMap()
+                        : java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(rawStyle));
+                Style base = settings.resolve(category, requestedLook, rawStyle);
                 style = doc.containsKey("icon") ? base.merge(Json.fields("icon", doc.get("icon")), "style") : base;
             }
         } catch (Settings.Invalid invalid) { throw bad("style"); }
@@ -227,11 +291,15 @@ final class CardSpec {
         this.title = title;
         this.video = video;
         this.wall = wall;
+        this.web = wall != null ? null : source.web;
+        this.metrics = source.metrics;
         idGiven = source.idGiven;
         category = source.category;
         message = source.message;
         from = source.from;
         priority = source.priority;
+        requestedLook = source.requestedLook;
+        requestedStyle = source.requestedStyle;
         previewTimestamp = wall != null ? 0 : source.previewTimestamp;
         image = wall != null ? null : source.image;
         buttons = source.buttons;

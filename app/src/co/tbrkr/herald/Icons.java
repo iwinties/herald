@@ -11,6 +11,13 @@ final class Icons extends View {
     private final Path path = new Path();
     private final Paint pen = new Paint(Paint.ANTI_ALIAS_FLAG);
 
+    void setTint(int color) {
+        if (pen.getColor() != color) {
+            pen.setColor(color);
+            invalidate();
+        }
+    }
+
     Icons(Context context, String icon, int color) {
         super(context);
         pen.setColor(color);

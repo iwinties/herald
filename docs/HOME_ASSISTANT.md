@@ -42,7 +42,19 @@ When a TV's Herald app starts (an update, a reboot) or Home Assistant first reac
 
 Camera sources from `webrtc` cameras keep working when Home Assistant restarts: the integration saves which camera each TV token belongs to, and a monitor's feed reconnects on its own once Home Assistant is back.
 
-Each paired TV has a notification entity, a remote-button event entity, sensors for screen state, sound, overlay permission, quiet time and recent cards or audio, and an update entity that shows when the TV app is older than the integration (it links the release and never installs).
+Each paired TV has a notification entity, a remote-button event entity, sensors for screen state, sound, overlay permission, quiet time and recent cards or audio, live control entities (`switch.<tv>_clock`, `switch.<tv>_do_not_disturb`, `switch.<tv>_hud`, `select.<tv>_chip_visibility`, `number.<tv>_screen_dim`), and an update entity (`update.<tv>_herald_app`) that shows when the TV app is older than the integration.
+
+By default `update.<tv>_herald_app` links the GitHub release and never installs. For sideloaded TVs with Network Debugging enabled, you can optionally enable one-click updates under **Configure → TV app updates (ADB)** on each paired TV entry (off by default):
+- Home Assistant downloads the exact matching edition (`standard` or `remote_shortcut`, auto-detected from `/v1/status`) and its `.sha256` sidecar strictly from `github.com/iwinties/herald/releases`, verifies both the SHA-256 digest and Herald's pinned release signing certificate before pushing over LAN ADB (`pm install -r`), verifies the on-device installed checksum, preserves the `MonitorShortcut` Accessibility permission, and confirms the new version over pinned HTTPS.
+- Leave **ADB private key path** blank to generate a dedicated key at `/config/.storage/herald_adbkey` (its MD5 fingerprint is displayed in the form for TV-side verification), or point it at an existing trusted key such as `/config/.storage/androidtv_adbkey` for zero re-prompting. Google Play builds (`edition: play`) never expose LAN ADB install.
+
+Open **Configure → HUD Quick Controls** on a paired TV entry to mirror Home Assistant entities (lights, switches, fans, thermostats, cameras, locks, covers, alarm panels, media players, numbers, selects, scenes, scripts, buttons, and read-only sensors) in exact list order inside the TV’s on-demand HUD — up to **3 entities Free** (`row`/`column`, `square`/`tile`/`icon`/`chip`/`compact`, `scrim`/floating dock), or up to **10 entities with [Herald Pro](https://herald.tbrkr.co/#pro)**:
+
+- **Appearances & panels:** Free includes Control Center **square** or **tile** cards, an **icon** dock, or classic status **chips**. **Herald Pro** adds filled **Quick Controls** (`quick_control`) cards, 2-column **grid** layouts, custom **panel** docks (room title, live clock, edge-slide transition, idle auto-close), and 14 Pro Looks.
+- **Camera-on-tap & custom actions:** Tapping a `camera` tile opens its live `viewport` monitor on that TV (`herald.show_monitor`), and per-entity YAML overrides (`quick_controls_overrides`) support custom `icon_on`/`icon_off`, `tap_service`/`tap_target`/`tap_label`, stepping sizes, and confirmation rules.
+- **Labels, sliders & safety:** Edit short TV labels under **Configure → Quick Control labels**, rely on built-in double-press confirmation for locks, garage/gate covers, and code-free alarms, and (with **Herald Pro**) adjust brightness/fan/temp/volume/position/source with live sliders (**Hold OK** in a 2D `grid`).
+
+For screenshots, remote cheat sheets, the full per-domain behavior table, and every override key, see [HUD Quick Controls](QUICK_CONTROLS.md).
 
 The screen-state binary sensor exposes `chip_actions_v1`. When that attribute is true, the TV supports actionable chips, temporary reminder windows, and focus and tooltip styling. Automations can send a plain chip to a TV that still runs an older version. Similarly, Home Assistant checks the receiver's `style_v2` capability before sending the newer camera, card, chip or display options (`camera_header`, `live_badge`, `camera_buttons`, `wall_labels`, `media_fit`, `padding`, `image_position`, `max_lines`, `text_align`, `progress_bar`, `chip_size`/`chip_padding`/`chip_gap`, `clock_pill`, `clock_date`, `clock_seconds`, `chip_max_visible`, `chip_layout`, `hud_close_visibility: never`, `hud_on_card`) and returns a clear update prompt rather than a raw error if a TV is still on an older release.
 
@@ -52,13 +64,13 @@ If a TV that was on stops answering for 15 minutes, Home Assistant shows a repai
 
 | I want to… | Use |
 |---|---|
-| Show a notification, picture or video | `herald.show_card` · [Doorbell automation](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings) |
+| Show a notification, picture, video, or (Pro) metrics / Lovelace web widget | `herald.show_card` (supports `audio_focus`, `look`, plus **Herald Pro** `metrics` and `web` / `lovelace_path` — TV WebViews are unauthenticated so HA dashboards need trusted-network login bypass) · [Doorbell automation](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings) · [Herald Pro](https://herald.tbrkr.co/#pro) |
 | Keep one or more cameras on screen | `herald.show_monitor` and `herald.focus_monitor` · [Monitor controls](#camera-monitors) |
 | Clear a card or monitor | `herald.clear_card` with its ID. You can also clear a category or all cards. |
-| Acknowledge a reminder with the TV remote | Add a button to `herald.set_chip` and listen for `herald_event` · [Actionable reminder](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud) |
+| Acknowledge a reminder or mirror a countdown timer | `herald.set_chip` with `button`, `countdown_until`, or `timer_entity` (mirrors an HA `timer.*` entity automatically) · [Actionable reminder](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud) |
 | Show a status until it changes | `herald.set_chip` and `herald.clear_chip` · [Garage door example](../examples/home-assistant.md#keep-a-garage-status-chip-visible-until-the-door-closes) |
 | Open or close the TV status overlay | `herald.set_hud` · [On-demand clock and cameras](../examples/home-assistant.md#open-the-tv-status-overlay) |
-| Show a clock or tint the program | `herald.set_display` · [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip) |
+| Show a clock, adjust night hours, or tint the program | `herald.set_display` · [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip) |
 | Speak text or play a recording | `herald.announce` · [Dinner button](../examples/home-assistant.md#call-everyone-to-dinner-from-a-dashboard) · [Voice note](../examples/home-assistant.md#play-a-recorded-voice-note) |
 | Play a sound or stop box audio | `herald.play_sound` or `herald.stop` |
 | Reuse a card style | `herald.save_look` and `herald.delete_look` · [Looks and buttons](STYLES.md#named-looks) |
@@ -90,7 +102,7 @@ A card, announcement card or monitor that shows a camera, live or as a still `im
 
 #### If a camera does not play
 
-Open the camera in Home Assistant first. If it does not play live there, Herald cannot play it either; fix it in the camera's integration. A Frigate camera needs a go2rtc stream named like the camera or listed in its `live.streams`.
+Open the camera in Home Assistant first. If it does not play live there, Herald cannot play it either; fix it in the camera's integration. A Frigate camera needs a go2rtc stream named like the camera or listed in its `live.streams`; when Frigate's **Use Frigate-native WebRTC support** option is enabled and its go2rtc stream uses a different name than the camera, Frigate's native WebRTC handler can fail with 404—Herald automatically falls back to Home Assistant's built-in WebRTC provider (`go2rtc`) when available, or you can disable **Use Frigate-native WebRTC support**, add a go2rtc alias matching the camera name, or set Frigate's **RTSP URL template** to a LAN address (which also avoids WebRTC's H.265 limitation below).
 
 If it plays in Home Assistant but not on the TV, the TV cannot reach or play its stream address. The TV's caption says why:
 
@@ -144,7 +156,7 @@ data:
 ```
 
 
-Choose **Herald: Show camera monitor**, select the TV, and add cameras in viewing order. By default the monitor stays until dismissed or cleared. Each camera needs a playable stream URL the TV can reach or WebRTC support, in a single feed or a wall. To choose the path for one camera, list it as `{camera: camera.driveway, transport: webrtc}`. Reopen the monitor to refresh an expired URL. The visual editor lists a stream URL as an unknown entity; the action still plays it.
+Choose **Herald: Show camera monitor**, select the TV, and add cameras in **Streams** or direct stream URLs in **Stream URLs** (or both, up to 16 total). By default the monitor stays until dismissed or cleared. Each camera needs a playable stream URL the TV can reach or WebRTC support, in a single feed or a wall. To choose the path for one camera, list it in YAML as `{camera: camera.driveway, transport: webrtc}`. Reopen the monitor to refresh an expired URL. Plain URLs in `streams` still work for existing YAML, though the visual editor marks them as unknown entities—use `urls` (**Stream URLs**) to avoid that warning.
 
 A wall with more cameras than `max` shows a page at a time: Left and Right turn the page, and `interval` turns it on a timer. Add `preview_camera` to a source for a timestamped snapshot while it connects. After a page has been on screen, cells that play a stream URL show their last frames until the live pictures return; WebRTC and WHEP cells show their snapshot only while it is recent. [Page through more cameras](../examples/home-assistant.md#page-through-more-cameras-than-fit)
 
@@ -180,6 +192,15 @@ Select **On Air** and leave the title blank for a full-width scrolling message. 
 Use the TV’s **Button** event entity to act on a remote reply or dismissal. Match the card ID and button ID so another reminder cannot trigger the automation. [Mark laundry collected](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
 
 To handle a **chip** press, listen for `herald_event` with `type: chip.button`. It carries the chip `id`, chosen `button`, optional `occurrence`, and the originating `device_id` and `entry_id`. The Button entity is for card replies and dismissals. Home Assistant drops presses older than 30 seconds. [Acknowledge a reminder in the HUD](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)
+
+### Blueprints
+
+Ready-to-import Home Assistant automation blueprints live under `blueprints/automation/herald/`:
+
+- **[`phone_notification_mirror.yaml`](../blueprints/automation/herald/phone_notification_mirror.yaml)** — mirrors selected Android Companion App notifications (from a phone notification sensor) onto the TV with package allowlist, Free/Pro Look selector, and title/body formatting.
+- **[`doorbell_camera_pip.yaml`](../blueprints/automation/herald/doorbell_camera_pip.yaml)** — opens a live `viewport` Cinema PiP camera feed on doorbell or motion trigger with optional TV chime and audio focus (`none`, `duck`, or `pause`).
+- **[`now_playing_toast.yaml`](../blueprints/automation/herald/now_playing_toast.yaml)** — shows a Now Playing media toast with album art on track change (defaults to Free `glass`, with `turntable` and other Pro Looks selectable).
+- **[`live_timer_chip.yaml`](../blueprints/automation/herald/live_timer_chip.yaml)** — mirrors any Home Assistant `timer.*` entity as a live 1 Hz countdown chip on the TV and clears it when idle or finished (`herald.set_chip` with `timer_entity` samples the timer at call time; this blueprint supplies the live state-change trigger).
 
 ### Sharing diagnostics
 

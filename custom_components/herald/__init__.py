@@ -1,12 +1,14 @@
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import webrtc
+from . import pro, webrtc
 from .coordinator import Box
 from .preview import PreviewView
+from .quick_controls import QuickControls, owned_store_for
 from .services import register, update_snapshots
 from .speakers import Speakers
 
@@ -71,7 +73,20 @@ async def async_setup_entry(hass, entry):
     box.event_task = entry.async_create_background_task(
         hass, box.events(), "Herald events"
     )
+    box.quick_controls = QuickControls(hass, box)
+    await pro.async_sync_box_on_start(hass, box)
+    await box.quick_controls.async_start()
+    entry.async_on_unload(entry.add_update_listener(_options_updated))
     return True
+
+
+async def _options_updated(hass, entry):
+    if entry.unique_id == SPEAKERS:
+        return
+    box = entry.runtime_data
+    box.async_update_listeners()
+    if getattr(box, "quick_controls", None):
+        await box.quick_controls.async_reload()
 
 
 async def async_unload_entry(hass, entry):
@@ -82,8 +97,117 @@ async def async_unload_entry(hass, entry):
         ir.async_delete_issue(hass, DOMAIN, box.issue_id())
         if box.event_task:
             box.event_task.cancel()
+        if getattr(box, "quick_controls", None):
+            box.quick_controls.async_stop()
         await webrtc.shutdown(box)
         hass.data[DOMAIN]["boxes"].pop(box.device_id, None)
         update_snapshots(hass)
         return True
     return False
+
+
+async def async_remove_entry(hass, entry):
+    if entry.unique_id == SPEAKERS:
+        return
+    opt_out_ids = set()
+    if getattr(entry, "unique_id", None):
+        opt_out_ids.add(entry.unique_id)
+    try:
+        reg = dr.async_get(hass)
+        if getattr(entry, "entry_id", None):
+            for dev in dr.async_entries_for_config_entry(reg, entry.entry_id):
+                opt_out_ids.add(dev.id)
+        if getattr(entry, "unique_id", None):
+            dev = reg.async_get_device(identifiers={(DOMAIN, entry.unique_id)})
+            if dev is not None:
+                opt_out_ids.add(dev.id)
+    except Exception:
+        pass
+    await pro.async_forget_device_opt_outs(hass, opt_out_ids)
+    store = owned_store_for(hass, entry.entry_id)
+    try:
+        owned = await store.async_load()
+    except Exception:
+        return
+    data = entry.data or {}
+    if not isinstance(owned, dict):
+        await store.async_remove()
+        return
+    has_owned = bool(owned.get("chips") or owned.get("positions") or owned.get("idle") or owned.get("open_camera"))
+    if not has_owned:
+        await store.async_remove()
+        return
+    if not (data.get("host") and data.get("port") and data.get("token")):
+        # Retain non-empty cleanup records when connection data is missing rather than discarding them.
+        return
+    client = HeraldClient(hass, data["host"], data["port"], data["token"], data.get("cert_sha256"))
+    remaining_chips: list[str] = []
+    for cid in owned.get("chips") or ():
+        if isinstance(cid, str) and cid:
+            try:
+                await client.request("DELETE", f"chips/{cid}")
+            except ApiError as exc:
+                if exc.status != 404:
+                    remaining_chips.append(cid)
+    remaining_open_camera = None
+    if owned.get("open_camera"):
+        try:
+            await client.request("DELETE", "cards/qc_camera")
+        except ApiError as exc:
+            if exc.status != 404:
+                remaining_open_camera = owned.get("open_camera")
+    tv_display: dict | None = None
+    positions = owned.get("positions") if isinstance(owned.get("positions"), dict) else {}
+    owned_idle = owned.get("idle")
+    if positions or owned_idle:
+        try:
+            cur = await client.request("GET", "settings")
+            if isinstance(cur, dict) and isinstance(cur.get("display"), dict):
+                tv_display = cur["display"]
+        except ApiError:
+            tv_display = None
+    display_patch: dict = {}
+    remaining_positions: dict = {}
+    if positions:
+        if tv_display is None:
+            remaining_positions = dict(positions)
+        else:
+            for key, raw_val in positions.items():
+                if not isinstance(key, str):
+                    continue
+                if isinstance(raw_val, list) and len(raw_val) == 2 and isinstance(raw_val[0], str):
+                    pos, expected = raw_val[0], raw_val[1]
+                else:
+                    # Legacy position-only records lack the exact value HA wrote; do not clobber TV edits.
+                    continue
+                tv_map = tv_display.get(key) if isinstance(tv_display.get(key), dict) else {}
+                if pos in tv_map and tv_map.get(pos) == expected:
+                    display_patch[key] = {pos: None}
+    remaining_idle = None
+    if owned_idle:
+        if tv_display is None:
+            remaining_idle = owned_idle
+        elif isinstance(owned_idle, int) and not isinstance(owned_idle, bool):
+            tv_idle = tv_display.get("hud_idle_timeout")
+            if tv_idle not in (None, 0) and tv_idle == owned_idle:
+                display_patch["hud_idle_timeout"] = 0
+    if display_patch:
+        try:
+            await client.request("PUT", "settings", {"display": display_patch})
+        except ApiError:
+            for key in display_patch:
+                if key == "hud_idle_timeout":
+                    remaining_idle = owned_idle
+                elif key in positions:
+                    remaining_positions[key] = positions[key]
+    if remaining_chips or remaining_positions or remaining_idle or remaining_open_camera:
+        rem_payload = {
+            "chips": remaining_chips,
+            "positions": remaining_positions,
+            "idle": remaining_idle,
+        }
+        if remaining_open_camera:
+            rem_payload["open_camera"] = remaining_open_camera
+        await store.async_save(rem_payload)
+    else:
+        await store.async_remove()

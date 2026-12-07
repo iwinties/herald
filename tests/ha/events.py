@@ -48,6 +48,46 @@ async def exercise(hass, a, b, root):
     await box.async_refresh()
     await until(lambda: state("update", "herald_app").state == "off")
     print("PASS the update entity compares the TV app with the integration")
+    # T03: Update entity advertises INSTALL | PROGRESS only when adb_update_enabled=True and edition != "play"
+    from unittest.mock import AsyncMock, patch
+    from custom_components.herald import adb_updater as _ev_adb
+    assert state("update", "herald_app").attributes.get("supported_features", 0) == 0
+    assert state("update", "herald_app").attributes.get("edition") == "remote_shortcut"
+    a.version = "0.6.3"
+    await box.async_refresh()
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={**(box.entry.options or {}), "adb_update_enabled": True, "adb_port": 5555, "adb_edition": "auto"},
+    )
+    await until(lambda: state("update", "herald_app").attributes.get("supported_features", 0) != 0)
+    # Play edition forces supported_features back to 0 even with adb_update_enabled=True
+    a.flags["edition"] = "play"
+    await box.async_refresh()
+    await until(lambda: state("update", "herald_app").attributes.get("supported_features", 0) == 0)
+    a.flags["edition"] = "remote_shortcut"
+    await box.async_refresh()
+    await until(lambda: state("update", "herald_app").attributes.get("supported_features", 0) != 0)
+
+    async def _fake_adb_install(_hass, _box, ver, ed, port, key_path, progress_cb=None):
+        assert ver == latest and ed == "auto" and port == 5555
+        tv_id, resolved_ed = await _ev_adb._verify_paired_tv_identity(_box, ed)
+        assert tv_id == _box.entry.unique_id and resolved_ed == "remote_shortcut"
+        if progress_cb:
+            progress_cb(50)
+        a.version = ver
+        return "0" * 64
+
+    with patch.object(_ev_adb, "async_install_release", new=_fake_adb_install):
+        await hass.services.async_call(
+            "update", "install", {"entity_id": "update.east_herald_app"}, blocking=True
+        )
+    await until(lambda: state("update", "herald_app").state == "off")
+    assert state("update", "herald_app").attributes.get("in_progress") is False
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={**(box.entry.options or {}), "adb_update_enabled": False},
+    )
+    print("PASS update entity opt-in LAN ADB install updates installed_version, blocks play builds, and clears in_progress")
     from custom_components.herald import const as herald_const
     from custom_components.herald.diagnostics import receiver_status
     from homeassistant.helpers import issue_registry as ir
@@ -84,6 +124,1211 @@ async def exercise(hass, a, b, root):
     assert (attrs["button"], attrs["mode"], attrs["stream_index"]) == ("cycle_mode", "wall", 1), attrs
     print("PASS a monitor button event entity carries the monitor's mode and feed")
     assert state("binary_sensor","screen_on").attributes["chip_actions_v1"] is True
+    # Phase 3: HA control entities (switch clock/dnd/hud, select chip_visibility, number screen_dim).
+    assert state("switch", "clock").state == "off"
+    assert state("switch", "do_not_disturb").state == "off"
+    assert state("switch", "hud").state == "off"
+    assert state("select", "chip_visibility").state == "always"
+    assert float(state("number", "screen_dim").state) == 0.0
+    await hass.services.async_call("switch", "turn_on", {"entity_id": state("switch", "clock").entity_id}, blocking=True)
+    assert a.settings["display"]["clock_enabled"] is True and state("switch", "clock").state == "on"
+    await hass.services.async_call("switch", "turn_on", {"entity_id": state("switch", "do_not_disturb").entity_id}, blocking=True)
+    assert a.settings["display"]["dnd"] is True and state("switch", "do_not_disturb").state == "on"
+    await hass.services.async_call("switch", "turn_off", {"entity_id": state("switch", "do_not_disturb").entity_id}, blocking=True)
+    assert a.settings["display"]["dnd"] is False and state("switch", "do_not_disturb").state == "off"
+    await hass.services.async_call("switch", "turn_on", {"entity_id": state("switch", "hud").entity_id}, blocking=True)
+    assert a.flags["hud_open"] is True and state("switch", "hud").state == "on"
+    a.emit("hud", open=False)
+    await until(lambda: state("switch", "hud").state == "off")
+    await hass.services.async_call("select", "select_option", {"entity_id": state("select", "chip_visibility").entity_id, "option": "on_demand"}, blocking=True)
+    assert a.settings["display"]["chip_visibility"] == "on_demand" and state("select", "chip_visibility").state == "on_demand"
+    await hass.services.async_call("number", "set_value", {"entity_id": state("number", "screen_dim").entity_id, "value": 35}, blocking=True)
+    assert a.settings["display"]["tint_opacity"] == 35 and float(state("number", "screen_dim").state) == 35.0
+    print("PASS HA control entities (clock, dnd, hud, chip_visibility, screen_dim) control TV and sync live")
+    # Phase 5: HUD Quick Controls auto-mirror entity state and handle remote OK toggle presses.
+    toggled = []
+    lock_calls = []
+    async def fake_toggle(call):
+        toggled.append(call.data["entity_id"])
+    async def fake_lock(call):
+        lock_calls.append(("lock", call.data["entity_id"]))
+    async def fake_unlock(call):
+        lock_calls.append(("unlock", call.data["entity_id"]))
+    hass.services.async_register("homeassistant", "toggle", fake_toggle)
+    hass.services.async_register("lock", "lock", fake_lock)
+    hass.services.async_register("lock", "unlock", fake_unlock)
+    hass.states.async_set("light.living_room", "off", {"friendly_name": "Living Room"})
+    hass.states.async_set("lock.front_door", "unavailable", {"friendly_name": "Front Door"})
+    hass.states.async_set("cover.garage", "closed", {"friendly_name": "Garage"})
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={"quick_controls": ["light.living_room", "lock.front_door", "cover.garage"], "quick_controls_position": "bottom_left"},
+    )
+    await until(lambda: any(p == "chips/qc_light_living_room" and m == "PUT" for m, p, _ in a.calls))
+    await until(lambda: any(p == "chips/qc_lock_front_door" and m == "PUT" for m, p, _ in a.calls))
+    qc_off = [b for m, p, b in a.calls if m == "PUT" and p == "chips/qc_light_living_room"][-1]
+    assert qc_off["state"] == "off" and qc_off["kind"] == "control" and qc_off["visibility"] == "on_demand"
+    # Attribute-only update that does not change the rendered chip payload is cached (no redundant PUT).
+    puts_before_attr = len([1 for m, p, _ in a.calls if m == "PUT" and p == "chips/qc_light_living_room"])
+    hass.states.async_set("light.living_room", "off", {"friendly_name": "Living Room", "brightness": 42})
+    await asyncio.sleep(0.05)
+    assert len([1 for m, p, _ in a.calls if m == "PUT" and p == "chips/qc_light_living_room"]) == puts_before_attr
+    hass.states.async_set("light.living_room", "on", {"friendly_name": "Living Room"})
+    await until(lambda: [b for m, p, b in a.calls if m == "PUT" and p == "chips/qc_light_living_room"][-1]["state"] == "on")
+    a.emit("chip.button", id="qc_light_living_room", button="toggle")
+    await until(lambda: "light.living_room" in toggled)
+    # Lock quick control uses explicit lock/unlock button IDs (no TOCTOU toggle) and omits button when unavailable/transitioning.
+    for unsafe_state in ("unavailable", "unknown", "opening"):
+        hass.states.async_set("lock.front_door", unsafe_state, {"friendly_name": "Front Door"})
+        await asyncio.sleep(0.03)
+        a.emit("chip.button", id="qc_lock_front_door", button="unlock")
+        a.emit("chip.button", id="qc_lock_front_door", button="toggle")
+    assert "button" not in a.chips["qc_lock_front_door"], a.chips["qc_lock_front_door"]
+    for lockable_state in ("jammed", "open"):
+        hass.states.async_set("lock.front_door", lockable_state, {"friendly_name": "Front Door"})
+        await until(lambda: (a.chips["qc_lock_front_door"].get("button") or {}).get("id") == "lock")
+        a.emit("chip.button", id="qc_lock_front_door", button="lock")
+    await until(lambda: lock_calls.count(("lock", "lock.front_door")) == 2)
+    assert all(svc != "unlock" for svc, _ in lock_calls), f"lock unlocked from unsafe state: {lock_calls}"
+    lock_calls.clear()
+    # Lock quick control: default confirm on unlock, and stale button press never unlocks.
+    hass.states.async_set("lock.front_door", "locked", {"friendly_name": "Front Door"})
+    await until(lambda: (a.chips["qc_lock_front_door"].get("button") or {}).get("id") == "unlock")
+    assert a.chips["qc_lock_front_door"]["button"].get("confirm") is True, a.chips["qc_lock_front_door"]
+    # A stale "lock" press arriving after the door was already locked elsewhere must NEVER unlock it.
+    a.emit("chip.button", id="qc_lock_front_door", button="lock")
+    await asyncio.sleep(0.04)
+    assert not lock_calls, f"stale lock button triggered action on locked door: {lock_calls}"
+    a.emit("chip.button", id="qc_lock_front_door", button="unlock")
+    await until(lambda: ("unlock", "lock.front_door") in lock_calls)
+    # A missing service (e.g. cover.toggle unregistered) must NOT kill the TV event loop.
+    a.emit("chip.button", id="qc_cover_garage", button="toggle")
+    a.emit("screen", on=False)
+    await until(lambda: state("binary_sensor", "screen_on").state == "off")
+    a.emit("screen", on=True)
+    await until(lambda: state("binary_sensor", "screen_on").state == "on")
+    # Older TVs without hud_open mark the HUD switch unavailable.
+    del a.flags["hud_open"]
+    await box.async_refresh()
+    assert state("switch", "hud").state == "unavailable"
+    a.flags["hud_open"] = False
+    await box.async_refresh()
+    assert state("switch", "hud").state == "off"
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": []})
+    await until(lambda: any(p == "chips/qc_light_living_room" and m == "DELETE" for m, p, _ in a.calls))
+    # Quick Controls additions: live values, step controls, extra domains (media_player/button/sensor/binary_sensor),
+    # per-position column layout, and custom short labels/icons.
+    step_calls = []
+    def make_rec(dom, svc):
+        async def _handler(call):
+            step_calls.append((dom, svc, dict(call.data)))
+        return _handler
+    for dom, svc in (
+        ("light", "turn_on"),
+        ("fan", "set_percentage"),
+        ("cover", "set_cover_position"),
+        ("climate", "set_temperature"),
+        ("media_player", "media_play_pause"),
+        ("media_player", "volume_set"),
+        ("button", "press"),
+    ):
+        hass.services.async_register(dom, svc, make_rec(dom, svc))
+    hass.states.async_set(
+        "light.living_room", "on",
+        {"friendly_name": "Living Room Lamp", "brightness": 128, "rgb_color": [120, 180, 255], "supported_color_modes": ["rgb"]},
+    )
+    hass.states.async_set(
+        "fan.bedroom", "on",
+        {"friendly_name": "Bedroom Fan", "percentage": 50, "percentage_step": 25, "supported_features": 1},
+    )
+    hass.states.async_set(
+        "cover.blinds", "open",
+        {"friendly_name": "Blinds", "device_class": "blind", "current_position": 45, "supported_features": 4},
+    )
+    hass.states.async_set(
+        "climate.hallway", "heat",
+        {"friendly_name": "Hallway", "temperature": 70, "current_temperature": 68, "min_temp": 60, "max_temp": 72, "supported_features": 1},
+    )
+    hass.states.async_set(
+        "media_player.sonos", "playing",
+        {"friendly_name": "Sonos", "media_title": "Kind of Blue", "volume_level": 0.4, "supported_features": 5},
+    )
+    hass.states.async_set("button.doorbell_chime", "unknown", {"friendly_name": "Test Chime"})
+    hass.states.async_set(
+        "sensor.patio_temp", "72.4",
+        {"friendly_name": "Patio", "device_class": "temperature", "unit_of_measurement": "°F"},
+    )
+    hass.states.async_set(
+        "binary_sensor.back_door", "on",
+        {"friendly_name": "Back Door", "device_class": "door"},
+    )
+    # 1. Tile mode (default) with independent look, dock panel, bar style, RGB light color, meter styles, custom step, and confirm guard.
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={
+            "quick_controls": [
+                "light.living_room",
+                "fan.bedroom",
+                "cover.blinds",
+                "climate.hallway",
+                "media_player.sonos",
+                "button.doorbell_chime",
+                "sensor.patio_temp",
+                "binary_sensor.back_door",
+            ],
+            "quick_controls_position": "bottom_left",
+            "quick_controls_layout": "column",
+            "quick_controls_appearance": "tile",
+            "quick_controls_dock": "panel",
+            "quick_controls_look": "vfd",
+            "quick_controls_style": {"opacity": 95, "chip_tooltip_background": "#0A1018"},
+            "quick_controls_overrides": {
+                "light.living_room": {"name": "Lamps", "icon": "mdi:floor-lamp", "step": 5, "meter_style": "bar"},
+                "cover.blinds": {"confirm": True, "confirm_label": "Press OK again to move Blinds"},
+                "fan.bedroom": {"look": "classic", "style": {"opacity": 90}},
+            },
+        },
+    )
+    await until(
+        lambda: "qc_binary_sensor_back_door" in a.chips
+        and a.settings["display"]["chip_layouts"].get("bottom_left") == "column"
+        and a.settings["display"]["chip_docks"].get("bottom_left") == "panel"
+    )
+    lamp_chip = a.chips["qc_light_living_room"]
+    assert lamp_chip["text"] == "Lamps" and lamp_chip["variant"] == "tile" and lamp_chip["indicator"] == "level", lamp_chip
+    assert lamp_chip["icon"] == "mdi:floor-lamp" and lamp_chip["color"] == "#78B4FF" and lamp_chip["order"] == 0, lamp_chip
+    assert lamp_chip["look"] == "vfd" and lamp_chip["style"]["chip_tooltip_background"] == "#0A1018", lamp_chip
+    assert lamp_chip["meter"] == {"value": 50, "min": 0, "max": 100, "step": 5, "unit": "%", "style": "bar"}, lamp_chip
+    assert lamp_chip["button"]["step"] is True and lamp_chip["button"]["step_hint"] == "Brightness", lamp_chip
+    fan_chip = a.chips["qc_fan_bedroom"]
+    assert fan_chip["look"] == "classic" and fan_chip["style"]["opacity"] == 90 and fan_chip["meter"]["style"] == "ticks", fan_chip
+    blinds_chip = a.chips["qc_cover_blinds"]
+    assert blinds_chip["icon"] == "mdi:blinds-open" and blinds_chip["button"]["confirm"] is True
+    assert blinds_chip["button"]["confirm_label"] == "Press OK again to move Blinds"
+    clim_chip = a.chips["qc_climate_hallway"]
+    assert clim_chip["color"] == "#FF7043" and clim_chip["sublabel"] == "Heat · now 68°" and clim_chip["meter"]["value"] == 70.0, clim_chip
+    sonos_chip = a.chips["qc_media_player_sonos"]
+    assert sonos_chip["sublabel"] == "Kind of Blue" and sonos_chip["meter"]["style"] == "segmented" and sonos_chip["meter"]["value"] == 40, sonos_chip
+    assert a.chips["qc_button_doorbell_chime"]["indicator"] == "action"
+    assert a.chips["qc_sensor_patio_temp"]["kind"] == "status" and "button" not in a.chips["qc_sensor_patio_temp"]
+    assert a.chips["qc_sensor_patio_temp"]["sublabel"] == "72.4°F" and a.chips["qc_sensor_patio_temp"]["icon"] == "mdi:thermometer"
+    assert a.chips["qc_binary_sensor_back_door"]["kind"] == "status" and a.chips["qc_binary_sensor_back_door"]["sublabel"] == "Open"
+    # Step & extra domain presses (light uses overridden step=5!)
+    a.emit("chip.button", id="qc_light_living_room", button="step_up")
+    a.emit("chip.button", id="qc_fan_bedroom", button="step_down")
+    a.emit("chip.button", id="qc_cover_blinds", button="step_up")
+    a.emit("chip.button", id="qc_climate_hallway", button="step_up")
+    a.emit("chip.button", id="qc_media_player_sonos", button="toggle")
+    a.emit("chip.button", id="qc_media_player_sonos", button="step_up")
+    a.emit("chip.button", id="qc_button_doorbell_chime", button="toggle")
+    a.emit("chip.button", id="qc_sensor_patio_temp", button="toggle")  # read-only ignored
+    await until(lambda: len(step_calls) == 7)
+    assert ("light", "turn_on", {"entity_id": "light.living_room", "brightness_step_pct": 5}) in step_calls, step_calls
+    assert ("fan", "set_percentage", {"entity_id": "fan.bedroom", "percentage": 25}) in step_calls, step_calls
+    assert ("cover", "set_cover_position", {"entity_id": "cover.blinds", "position": 55}) in step_calls, step_calls
+    assert ("climate", "set_temperature", {"entity_id": "climate.hallway", "temperature": 71}) in step_calls, step_calls
+    assert ("media_player", "media_play_pause", {"entity_id": "media_player.sonos"}) in step_calls, step_calls
+    assert ("media_player", "volume_set", {"entity_id": "media_player.sonos", "volume_level": 0.45}) in step_calls, step_calls
+    assert ("button", "press", {"entity_id": "button.doorbell_chime"}) in step_calls, step_calls
+    # 2. Classic chip appearance keeps inline live suffix values and moving position cleans up old chip_layouts & chip_docks.
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={
+            "quick_controls": ["light.living_room", "sensor.patio_temp"],
+            "quick_controls_position": "bottom_right",
+            "quick_controls_layout": "column",
+            "quick_controls_appearance": "chip",
+            "quick_controls_dock": "scrim",
+            "quick_controls_overrides": {"light.living_room": {"name": "Lamps", "step": False}},
+        },
+    )
+    await until(
+        lambda: a.settings["display"]["chip_layouts"] == {"bottom_right": "column"}
+        and a.settings["display"]["chip_docks"] == {"bottom_right": "scrim"}
+        and a.chips.get("qc_light_living_room", {}).get("text") == "Lamps 50%"
+    )
+    assert "step" not in a.chips["qc_light_living_room"]["button"] and "meter" not in a.chips["qc_light_living_room"]
+    assert a.chips["qc_sensor_patio_temp"]["text"] == "Patio 72.4°F"
+    # 3. Grid + square/icon variants, HA entity icon inheritance, number/select/source, dual-setpoint climate,
+    #    unavailable/unknown/missing entities, relative timestamp sensor, default confirm opt-out,
+    #    held-key step coalescing, and rejected-chip 400 fallback retry.
+    from datetime import UTC, datetime, timedelta
+    extra_calls = []
+    def make_extra(dom, svc):
+        async def _handler(call):
+            extra_calls.append((dom, svc, dict(call.data)))
+        return _handler
+    for dom, svc in (
+        ("number", "set_value"),
+        ("select", "select_next"),
+        ("select", "select_previous"),
+        ("media_player", "select_source"),
+    ):
+        hass.services.async_register(dom, svc, make_extra(dom, svc))
+    hass.states.async_set(
+        "number.accent_level", "40",
+        {"friendly_name": "Accent Level", "min": 0, "max": 100, "step": 10, "unit_of_measurement": "%", "icon": "mdi:brightness-percent"},
+    )
+    hass.states.async_set(
+        "select.tv_scene", "Movie",
+        {"friendly_name": "TV Mode", "options": ["Movie", "Sports", "Game"]},
+    )
+    hass.states.async_set(
+        "media_player.avr", "on",
+        {"friendly_name": "Receiver", "source": "Apple TV", "source_list": ["Apple TV", "PS5", "Vinyl"]},
+    )
+    hass.states.async_set(
+        "climate.dual_zone", "heat_cool",
+        {"friendly_name": "Upstairs", "target_temp_low": 68, "target_temp_high": 74, "current_temperature": 71, "supported_features": 2},
+    )
+    hass.states.async_set(
+        "cover.garage_main", "unknown",
+        {"friendly_name": "Garage Main", "device_class": "garage"},
+    )
+    hass.states.async_set(
+        "cover.side_gate", "closed",
+        {"friendly_name": "Side Gate", "device_class": "gate"},
+    )
+    hass.states.async_set(
+        "sensor.last_motion", (datetime.now(UTC) - timedelta(minutes=12)).isoformat(),
+        {"friendly_name": "Front Porch", "device_class": "timestamp"},
+    )
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={
+            "quick_controls": [
+                "number.accent_level",
+                "select.tv_scene",
+                "media_player.avr",
+                "climate.dual_zone",
+                "cover.garage_main",
+                "cover.side_gate",
+                "sensor.last_motion",
+                "sensor.nonexistent_sensor",
+            ],
+            "quick_controls_position": "bottom",
+            "quick_controls_layout": "grid",
+            "quick_controls_appearance": "square",
+            "quick_controls_dock": "panel",
+            "quick_controls_overrides": {
+                "media_player.avr": {"step": "source", "variant": "icon"},
+                "cover.side_gate": {"confirm": False},
+            },
+        },
+    )
+    await until(
+        lambda: "qc_sensor_nonexistent_sensor" in a.chips
+        and a.settings["display"]["chip_layouts"] == {"bottom": "grid"}
+    )
+    num_chip = a.chips["qc_number_accent_level"]
+    assert num_chip["variant"] == "square" and num_chip["icon"] == "mdi:brightness-percent", num_chip
+    assert num_chip["meter"]["value"] == 40.0 and num_chip["button"]["step"] is True, num_chip
+    sel_chip = a.chips["qc_select_tv_scene"]
+    assert sel_chip["sublabel"] == "Movie" and sel_chip["button"]["step_hint"] == "Option", sel_chip
+    avr_chip = a.chips["qc_media_player_avr"]
+    assert avr_chip["variant"] == "icon" and avr_chip["button"]["step_hint"] == "Source" and "meter" not in avr_chip, avr_chip
+    dual_chip = a.chips["qc_climate_dual_zone"]
+    assert "68–74°" in dual_chip["sublabel"] and "step" not in dual_chip["button"] and "meter" not in dual_chip, dual_chip
+    garage_unknown = a.chips["qc_cover_garage_main"]
+    assert garage_unknown["sublabel"] == "Unknown" and "button" not in garage_unknown and garage_unknown["color"] == "#94A3B8", garage_unknown
+    gate_chip = a.chips["qc_cover_side_gate"]
+    assert "confirm" not in gate_chip["button"], gate_chip  # explicit confirm: False opted out
+    ts_chip = a.chips["qc_sensor_last_motion"]
+    assert ts_chip["sublabel"].endswith("m ago"), ts_chip
+    missing_chip = a.chips["qc_sensor_nonexistent_sensor"]
+    assert missing_chip["sublabel"] == "Unavailable" and "button" not in missing_chip, missing_chip
+    # Dual-setpoint step must NOT send climate.set_temperature; unknown cover press must be ignored.
+    before_step = len(step_calls)
+    a.emit("chip.button", id="qc_climate_dual_zone", button="step_up")
+    a.emit("chip.button", id="qc_cover_garage_main", button="toggle")
+    # Number, select, and media source actions work cleanly.
+    a.emit("chip.button", id="qc_number_accent_level", button="step_up")
+    a.emit("chip.button", id="qc_select_tv_scene", button="step_down")
+    a.emit("chip.button", id="qc_select_tv_scene", button="toggle")
+    a.emit("chip.button", id="qc_media_player_avr", button="step_up")
+    await until(lambda: len(extra_calls) == 4)
+    assert ("number", "set_value", {"entity_id": "number.accent_level", "value": 50}) in extra_calls, extra_calls
+    assert ("select", "select_previous", {"entity_id": "select.tv_scene", "cycle": True}) in extra_calls, extra_calls
+    assert ("select", "select_next", {"entity_id": "select.tv_scene", "cycle": True}) in extra_calls, extra_calls
+    assert ("media_player", "select_source", {"entity_id": "media_player.avr", "source": "PS5"}) in extra_calls, extra_calls
+    assert len(step_calls) == before_step, f"dual setpoint climate unexpectedly stepped: {step_calls[before_step:]}"
+    # Held-key coalescing: 3 rapid step_downs on climate at 70° accumulate pending target to 67° without losing steps.
+    step_calls.clear()
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={"quick_controls": ["climate.hallway"], "quick_controls_position": "bottom_left"},
+    )
+    await until(lambda: "qc_climate_hallway" in a.chips)
+    a.emit("chip.button", id="qc_climate_hallway", button="step_down")
+    a.emit("chip.button", id="qc_climate_hallway", button="step_down")
+    a.emit("chip.button", id="qc_climate_hallway", button="step_down")
+    await until(lambda: any(c == ("climate", "set_temperature", {"entity_id": "climate.hallway", "temperature": 67}) for c in step_calls))
+    assert len(step_calls) <= 2, f"expected coalesced rapid steps (<=2 calls), got {step_calls}"
+    # Light brightness step coalescing: 3 rapid step_ups send +10 immediately and coalesce the next two into +20.
+    step_calls.clear()
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={"quick_controls": ["light.living_room"], "quick_controls_position": "bottom_left"},
+    )
+    await until(lambda: "qc_light_living_room" in a.chips)
+    a.emit("chip.button", id="qc_light_living_room", button="step_up")
+    a.emit("chip.button", id="qc_light_living_room", button="step_up")
+    a.emit("chip.button", id="qc_light_living_room", button="step_up")
+    await until(
+        lambda: sum(
+            c[2].get("brightness_step_pct", 0)
+            for c in step_calls
+            if c[0] == "light" and c[1] == "turn_on" and c[2].get("entity_id") == "light.living_room"
+        ) == 30
+    )
+    light_step_calls = [c for c in step_calls if c[0] == "light" and c[1] == "turn_on"]
+    assert len(light_step_calls) == 2 and light_step_calls[0][2]["brightness_step_pct"] == 10 and light_step_calls[1][2]["brightness_step_pct"] == 20, light_step_calls
+    # Blocker 5 regression: external on->off during coalescing window MUST cancel the queued light.turn_on step!
+    step_calls.clear()
+    await asyncio.sleep(0.30)
+    hass.states.async_set("light.living_room", "on", {"friendly_name": "Living Room Lamp", "brightness": 128, "supported_color_modes": ["brightness"]})
+    a.emit("chip.button", id="qc_light_living_room", button="step_up")
+    await until(lambda: len(step_calls) == 1)
+    a.emit("chip.button", id="qc_light_living_room", button="step_up")  # queued in 250ms coalesce window
+    await until(lambda: box.quick_controls._step_pending.get("light.living_room", {}).get("delta") == 10)
+    hass.states.async_set("light.living_room", "off", {"friendly_name": "Living Room Lamp", "supported_color_modes": ["brightness"]})
+    await asyncio.sleep(0.35)
+    assert len(step_calls) == 1, f"queued brightness step undid external off: {step_calls}"
+    # Rapid direction reversal at brightness limit (+10, +10, -10) flushes +10 before queueing -10 instead of netting to 0.
+    step_calls.clear()
+    hass.states.async_set("light.living_room", "on", {"friendly_name": "Living Room Lamp", "brightness": 242, "supported_color_modes": ["brightness"]})
+    await until(lambda: a.chips.get("qc_light_living_room", {}).get("state") == "on")
+    a.emit("chip.button", id="qc_light_living_room", button="step_up")
+    await until(lambda: len(step_calls) == 1)
+    a.emit("chip.button", id="qc_light_living_room", button="step_up")
+    a.emit("chip.button", id="qc_light_living_room", button="step_down")
+    await until(lambda: len(step_calls) == 3)
+    deltas = [c[2]["brightness_step_pct"] for c in step_calls]
+    assert deltas == [10, 10, -10], f"expected ordered [10, 10, -10] on reversal, got {deltas}"
+    # Per-chip parallel action dispatch: a slow blocking toggle on switch.slow_a must NOT stall switch.fast_b.
+    slow_started = asyncio.Event()
+    slow_release = asyncio.Event()
+    fast_done = asyncio.Event()
+    async def parallel_toggle(call):
+        eid = call.data["entity_id"]
+        if eid == "switch.slow_a":
+            slow_started.set()
+            await slow_release.wait()
+        elif eid == "switch.fast_b":
+            fast_done.set()
+        toggled.append(eid)
+    hass.services.async_register("homeassistant", "toggle", parallel_toggle)
+    hass.states.async_set("switch.slow_a", "off", {"friendly_name": "Slow A"})
+    hass.states.async_set("switch.fast_b", "off", {"friendly_name": "Fast B"})
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={"quick_controls": ["switch.slow_a", "switch.fast_b"], "quick_controls_position": "bottom_left"},
+    )
+    await until(lambda: "qc_switch_slow_a" in a.chips and "qc_switch_fast_b" in a.chips)
+    a.emit("chip.button", id="qc_switch_slow_a", button="toggle")
+    await asyncio.wait_for(slow_started.wait(), timeout=2.0)
+    a.emit("chip.button", id="qc_switch_fast_b", button="toggle")
+    await asyncio.wait_for(fast_done.wait(), timeout=2.0)
+    assert not slow_release.is_set()
+    slow_release.set()
+    await until(lambda: "switch.slow_a" in toggled and "switch.fast_b" in toggled)
+    hass.services.async_register("homeassistant", "toggle", fake_toggle)
+    # Rejected chip (HTTP 400): tier-1 keeps look/style with domain default icon (and caches fallback level);
+    # tier-2 (when look itself is rejected) strips look/style and falls back to built-in icon.
+    a.next["PUT", "chips/qc_light_living_room"] = (400, {"ok": False, "error": "bad icon"})
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={
+            "quick_controls": ["light.living_room"],
+            "quick_controls_position": "bottom_left",
+            "quick_controls_look": "vfd",
+            "quick_controls_overrides": {"light.living_room": {"icon": "mdi:unknown-custom-glyph"}},
+        },
+    )
+    await until(lambda: "qc_light_living_room" in a.chips and a.chips["qc_light_living_room"].get("icon") == "mdi:lightbulb")
+    assert a.chips["qc_light_living_room"].get("look") == "vfd", a.chips["qc_light_living_room"]
+    # Subsequent state change uses cached tier-1 fallback directly (no repeated failing custom icon PUT).
+    before_puts = len(a.seen("PUT", "chips/qc_light_living_room"))
+    hass.states.async_set(
+        "light.living_room", "on",
+        {"friendly_name": "Living Room Lamp", "brightness": 200, "supported_color_modes": ["brightness"]},
+    )
+    await until(lambda: len(a.seen("PUT", "chips/qc_light_living_room")) == before_puts + 1)
+    assert a.seen("PUT", "chips/qc_light_living_room")[-1]["icon"] == "mdi:lightbulb"
+    # N1-N5 & S4 edge cases: astral emoji UTF-16 trim, number at min/step=False/sub-0.01, guarded garage cover no-step,
+    # and optimistic assumed_state unknown switch stays toggleable.
+    from custom_components.herald.quick_controls import build_chip_payload
+    from types import SimpleNamespace
+    emoji_chip = build_chip_payload(
+        "light.emoji",
+        SimpleNamespace(state="on", attributes={"friendly_name": "🔥" * 25, "supported_color_modes": ["onoff"]}),
+        "bottom_left",
+    )
+    assert len(emoji_chip["text"].encode("utf-16-le")) // 2 <= 40, emoji_chip
+    assert len(emoji_chip["button"]["label"].encode("utf-16-le")) // 2 <= 40, emoji_chip
+    num_min = build_chip_payload(
+        "number.min_test",
+        SimpleNamespace(state="0", attributes={"friendly_name": "Min Num", "min": 0, "max": 10, "step": 0.005}),
+        "bottom_left",
+        appearance="tile",
+    )
+    assert "state" not in num_min and num_min["meter"]["value"] == 0.0, num_min
+    num_nostep = build_chip_payload(
+        "number.min_test",
+        SimpleNamespace(state="5", attributes={"friendly_name": "Min Num", "min": 0, "max": 10, "step": 1}),
+        "bottom_left",
+        {"step": False},
+        appearance="tile",
+    )
+    assert "button" not in num_nostep, num_nostep
+    garage_pos = build_chip_payload(
+        "cover.pos_garage",
+        SimpleNamespace(state="closed", attributes={"friendly_name": "Main Garage", "device_class": "garage", "supported_features": 4, "current_position": 0}),
+        "bottom_left",
+        appearance="tile",
+    )
+    assert garage_pos["button"]["confirm"] is True and "step" not in garage_pos["button"] and "meter" not in garage_pos, garage_pos
+    assumed_sw = build_chip_payload(
+        "switch.rf_plug",
+        SimpleNamespace(state="unknown", attributes={"friendly_name": "RF Plug", "assumed_state": True}),
+        "bottom_left",
+        appearance="tile",
+    )
+    assert assumed_sw["sublabel"] == "Unknown" and assumed_sw["button"]["id"] == "toggle", assumed_sw
+    # Auto-raise chip_max_visible when >5 quick controls are configured, without clobbering a later manual TV lowering.
+    a.settings["display"]["chip_max_visible"] = 5
+    await box.snapshot()
+    eight = [f"light.qc_auto_{i}" for i in range(8)]
+    for eid in eight:
+        hass.states.async_set(eid, "off", {"friendly_name": eid})
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": eight})
+    await until(
+        lambda: a.settings["display"].get("chip_max_visible") == 8
+        and a.settings["display"]["chip_layouts"] == {"bottom_right": "grid"}
+        and a.settings["display"]["chip_docks"] == {"bottom_right": "panel"}
+    )
+    a.settings["display"]["chip_max_visible"] = 6
+    await box.snapshot()
+    await box.quick_controls.async_reload()
+    assert a.settings["display"]["chip_max_visible"] == 6, a.settings["display"]
+    a.settings["display"].pop("chip_max_visible", None)
+    await box.snapshot()
+    # 4. Quick Controls parity: quick_control variant, animated fan/climate/camera, room temp badge, on_color,
+    #    icon_on/icon_off, real camera-on-tap -> POST monitors, alarm_control_panel (code_arm_required & ARM_AWAY),
+    #    lock code_format, custom tap confirm/label, failed service skips auto-close, long entity IDs,
+    #    orphan qc_* pruning, restart-safe chip_dock_* clearing, and fallback_level=2 stripping.
+    from custom_components.herald.quick_controls import QuickControls, chip_id_for
+    long_a = "light." + "zwave_living_room_recessed_dimmer_channel_one_" * 2 + "a"
+    long_b = "light." + "zwave_living_room_recessed_dimmer_channel_one_" * 2 + "b"
+    assert chip_id_for(long_a) != chip_id_for(long_b) and len(chip_id_for(long_a)) <= 60
+    # H9: fallback_level=2 strips v3-only fields cleanly.
+    fb2 = build_chip_payload(
+        "climate.fb_test",
+        SimpleNamespace(state="cool", attributes={"friendly_name": "AC", "temperature": 72, "current_temperature": 75}),
+        "bottom_right",
+        appearance="quick_control",
+        fallback_level=2,
+    )
+    assert "variant" not in fb2 and "indicator" not in fb2 and "sublabel" not in fb2 and "meter" not in fb2 and "badge" not in fb2, fb2
+    # Cover closing state shows Closing…
+    closing_cov = build_chip_payload(
+        "cover.closing_garage",
+        SimpleNamespace(state="closing", attributes={"friendly_name": "Garage", "device_class": "garage"}),
+        "bottom_right",
+        appearance="quick_control",
+    )
+    assert closing_cov["sublabel"] == "Closing…" and closing_cov["icon"] == "mdi:garage-open", closing_cov
+    # H4: locked lock with code_format omits unlock button and shows Code needed.
+    pin_lock = build_chip_payload(
+        "lock.pin_door",
+        SimpleNamespace(state="locked", attributes={"friendly_name": "Side Door", "code_format": "^\\d{4}$"}),
+        "bottom_right",
+        appearance="quick_control",
+    )
+    assert "button" not in pin_lock and pin_lock["sublabel"] == "Code needed", pin_lock
+    # H5: custom tap on alarm/lock defaults to confirm: True and honors tap_label.
+    custom_alarm = build_chip_payload(
+        "alarm_control_panel.armed_house",
+        SimpleNamespace(state="armed_home", attributes={"friendly_name": "House Alarm"}),
+        "bottom_right",
+        {"tap_service": "script.disarm_helper", "tap_label": "Run disarm helper"},
+        appearance="quick_control",
+    )
+    assert custom_alarm["button"]["confirm"] is True and custom_alarm["button"]["label"] == "Run disarm helper", custom_alarm
+    # Unified Look theming: themed look with auto on_color omits on_color for generic entities so TV Look drives it,
+    # while preserving semantic climate cool/heat and live RGB light colors.
+    vp_switch = build_chip_payload(
+        "switch.porch",
+        SimpleNamespace(state="on", attributes={"friendly_name": "Porch"}),
+        "bottom_left",
+        appearance="quick_control",
+        bar_look="viewport",
+    )
+    assert vp_switch.get("look") == "viewport" and "on_color" not in vp_switch, vp_switch
+    vp_clim = build_chip_payload(
+        "climate.ac",
+        SimpleNamespace(state="cool", attributes={"friendly_name": "AC", "temperature": 70, "current_temperature": 72}),
+        "bottom_left",
+        appearance="quick_control",
+        bar_look="viewport",
+    )
+    assert vp_clim.get("on_color") == "#4FC3F7", vp_clim
+    vp_rgb = build_chip_payload(
+        "light.strip",
+        SimpleNamespace(state="on", attributes={"friendly_name": "Strip", "rgb_color": [200, 80, 255], "supported_color_modes": ["rgb"]}),
+        "bottom_left",
+        appearance="quick_control",
+        bar_look="viewport",
+    )
+    assert vp_rgb.get("on_color") == "#C850FF", vp_rgb
+    inherit_switch = build_chip_payload(
+        "switch.porch",
+        SimpleNamespace(state="on", attributes={"friendly_name": "Porch"}),
+        "bottom_left",
+        appearance="quick_control",
+    )
+    assert inherit_switch.get("on_color") == "#87D1EB", inherit_switch
+    # SF6: inherited non-default TV chip_look omits on_color so TV Look themes ON tiles consistently with dock/OFF tiles.
+    ember_inherited = build_chip_payload(
+        "switch.porch",
+        SimpleNamespace(state="on", attributes={"friendly_name": "Porch"}),
+        "bottom_left",
+        appearance="quick_control",
+        tv_chip_look="ember",
+    )
+    assert "on_color" not in ember_inherited, ember_inherited
+    # SF2: off thermostat with retained numeric target temperature omits step and requires confirm.
+    off_clim = build_chip_payload(
+        "climate.ac",
+        SimpleNamespace(state="off", attributes={"friendly_name": "AC", "temperature": 70, "current_temperature": 72}),
+        "bottom_left",
+        appearance="quick_control",
+    )
+    assert off_clim["button"]["id"] == "toggle" and off_clim["button"].get("confirm") is True and "step" not in off_clim["button"], off_clim
+    # SF3: fallback level 2 on active climate omits unusable adjust button instead of sending a dead action.
+    fb_clim = build_chip_payload(
+        "climate.ac",
+        SimpleNamespace(state="cool", attributes={"friendly_name": "AC", "temperature": 70, "current_temperature": 72}),
+        "bottom_left",
+        appearance="quick_control",
+        fallback_level=2,
+    )
+    assert "button" not in fb_clim, fb_clim
+
+    qb_calls = []
+    def make_qb_spy(dom, svc, fail=False):
+        async def _handler(call):
+            if fail:
+                raise RuntimeError("boom")
+            qb_calls.append((dom, svc, dict(call.data)))
+        return _handler
+    hass.services.async_register("alarm_control_panel", "alarm_arm_home", make_qb_spy("alarm_control_panel", "alarm_arm_home"))
+    hass.services.async_register("alarm_control_panel", "alarm_arm_away", make_qb_spy("alarm_control_panel", "alarm_arm_away"))
+    hass.services.async_register("climate", "turn_off", make_qb_spy("climate", "turn_off"))
+    hass.services.async_register("climate", "turn_on", make_qb_spy("climate", "turn_on"))
+    hass.services.async_register("climate", "set_hvac_mode", make_qb_spy("climate", "set_hvac_mode"))
+    hass.services.async_register("script", "toggle_porch", make_qb_spy("script", "toggle_porch"))
+    hass.services.async_register("script", "failing_script", make_qb_spy("script", "failing_script", fail=True))
+
+    # Plant both an integration-owned orphan (must be pruned) and a manual qc_ chip + manual panel (must survive B1!).
+    a.chips["qc_stale_orphan"] = {"id": "qc_stale_orphan", "text": "Old"}
+    a.chips["qc_my_manual_status"] = {"id": "qc_my_manual_status", "text": "Manual"}
+    box.quick_controls._owned_chips.add("qc_stale_orphan")
+    await box.quick_controls._save_owned()
+    a.settings["display"]["chip_dock_titles"] = {"top_left": "Manual Panel"}
+    await box.snapshot()
+    pre_qc_snap_id = box.snapshots[-1]["id"]
+    pre_qc_snap_titles = dict(box.snapshots[-1]["settings"]["display"]["chip_dock_titles"])
+    # Register a real test camera entity so camera-on-tap exercises the real herald.show_monitor schema & POST monitors!
+    from unittest.mock import patch
+    cam_ent = "camera.fixture"
+    hass.states.async_set(cam_ent, "recording", {"friendly_name": "Front Door Cam"})
+    hass.states.async_set(
+        "climate.living_room", "heat",
+        {"friendly_name": "Living Room AC", "temperature": 71, "current_temperature": 68, "hvac_action": "heating", "min_temp": 60, "max_temp": 85},
+    )
+    hass.states.async_set(
+        "fan.ceiling", "on",
+        {"friendly_name": "Ceiling Fan", "percentage": 75, "supported_features": 1},
+    )
+    hass.states.async_set(
+        "light.sconces", "on",
+        {"friendly_name": "Sconces", "brightness": 180, "supported_color_modes": ["brightness"]},
+    )
+    hass.states.async_set(
+        "alarm_control_panel.home_alarm", "disarmed",
+        {"friendly_name": "Home Alarm", "code_arm_required": False, "code_format": "number", "supported_features": 1},
+    )
+    hass.states.async_set(
+        "alarm_control_panel.away_alarm", "disarmed",
+        {"friendly_name": "Away Alarm", "code_arm_required": False, "supported_features": 2},
+    )
+    hass.states.async_set(
+        "alarm_control_panel.pin_alarm", "disarmed",
+        {"friendly_name": "PIN Alarm", "code_arm_required": True, "code_format": "number"},
+    )
+    hass.states.async_set(
+        "sensor.porch_temp", "74",
+        {"friendly_name": "Porch Temp", "unit_of_measurement": "°F", "device_class": "temperature"},
+    )
+    hass.states.async_set(
+        "script.failing_script", "off",
+        {"friendly_name": "Broken Script"},
+    )
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={
+            "quick_controls": [
+                "climate.living_room",
+                "fan.ceiling",
+                "light.sconces",
+                cam_ent,
+                "alarm_control_panel.home_alarm",
+                "alarm_control_panel.away_alarm",
+                "alarm_control_panel.pin_alarm",
+                "sensor.porch_temp",
+                "script.failing_script",
+            ],
+            "quick_controls_position": "bottom_right",
+            "quick_controls_layout": "grid",
+            "quick_controls_appearance": "quick_control",
+            "quick_controls_dock": "panel",
+            "quick_controls_title": "Living Room",
+            "quick_controls_show_clock": True,
+            "quick_controls_on_color": "sky",
+            "quick_controls_dock_color": "#0F1416",
+            "quick_controls_dock_opacity": 90,
+            "quick_controls_transition": "slide",
+            "quick_controls_auto_close": 45,
+            "quick_controls_auto_close_domains": ["camera", "script"],
+            "quick_controls_overrides": {
+                "light.sconces": {"icon_on": "mdi:wall-sconce-flat", "icon_off": "mdi:wall-sconce-flat-outline"},
+                cam_ent: {"expanded": True},
+                "sensor.porch_temp": {"tap_service": "script.toggle_porch", "tap_data": {"source": "hud"}, "tap_label": "Toggle porch"},
+                "script.failing_script": {"tap_service": "script.failing_script"},
+            },
+        },
+    )
+    await until(
+        lambda: "qc_script_failing_script" in a.chips
+        and "qc_stale_orphan" not in a.chips
+        and "qc_my_manual_status" in a.chips
+        and a.settings["display"]["chip_dock_titles"] == {"top_left": "Manual Panel", "bottom_right": "Living Room"}
+        and a.settings["display"]["chip_dock_clocks"] == {"bottom_right": True}
+        and a.settings["display"]["chip_dock_colors"] == {"bottom_right": "#0F1416"}
+        and a.settings["display"]["chip_dock_opacities"] == {"bottom_right": 90}
+        and a.settings["display"]["chip_dock_transitions"] == {"bottom_right": "slide"}
+        and a.settings["display"]["hud_idle_timeout"] == 45
+    )
+    # B2: Quick Controls settings write must NOT mutate existing restore snapshot in place!
+    pre_snap_now = next((s for s in box.snapshots if s["id"] == pre_qc_snap_id), None)
+    assert pre_snap_now is not None and pre_snap_now["settings"]["display"]["chip_dock_titles"] == pre_qc_snap_titles, (
+        pre_snap_now, pre_qc_snap_titles
+    )
+    qb_clim = a.chips["qc_climate_living_room"]
+    assert qb_clim["variant"] == "quick_control" and qb_clim["tile_size"] == "tall", qb_clim
+    assert qb_clim["badge"] == "68°" and qb_clim["icon_animation"] == "pulse", qb_clim
+    assert qb_clim["button"]["id"] == "adjust" and qb_clim["button"]["step"] is True, qb_clim
+    # Climate safety: adjust button never toggles power; turning back on from off restores last mode ("cool") with confirm guard.
+    hass.states.async_set(
+        "climate.living_room", "cool",
+        {"friendly_name": "Living Room AC", "temperature": 70, "current_temperature": 72, "hvac_modes": ["off", "cool", "heat"], "min_temp": 60, "max_temp": 85},
+    )
+    await until(lambda: a.chips["qc_climate_living_room"]["sublabel"] == "Cool")
+    a.emit("chip.button", id="qc_climate_living_room", button="adjust")
+    await asyncio.sleep(0.1)
+    assert not any(dom == "climate" for dom, _, _ in qb_calls), qb_calls
+    hass.states.async_set(
+        "climate.living_room", "off",
+        {"friendly_name": "Living Room AC", "temperature": 70, "current_temperature": 72, "hvac_modes": ["off", "cool", "heat"], "min_temp": 60, "max_temp": 85},
+    )
+    await until(lambda: a.chips["qc_climate_living_room"]["button"]["id"] == "toggle")
+    assert a.chips["qc_climate_living_room"]["button"]["confirm"] is True, a.chips["qc_climate_living_room"]
+    assert "step" not in a.chips["qc_climate_living_room"]["button"], a.chips["qc_climate_living_room"]
+    # SF2: stepping while off must be rejected even if a temperature attribute is still present.
+    assert await box.quick_controls.async_handle_chip_button({"id": "qc_climate_living_room", "button": "step_up"}) is False
+    a.emit("chip.button", id="qc_climate_living_room", button="toggle")
+    await until(lambda: ("climate", "set_hvac_mode", {"entity_id": "climate.living_room", "hvac_mode": "cool"}) in qb_calls)
+    assert not any(svc == "turn_on" for dom, svc, _ in qb_calls if dom == "climate"), qb_calls
+    qb_calls.clear()
+    qb_fan = a.chips["qc_fan_ceiling"]
+    assert qb_fan["variant"] == "quick_control" and qb_fan["tile_size"] == "medium", qb_fan
+    assert qb_fan["icon_animation"] == "spin" and qb_fan["on_color"] == "#87D1EB", qb_fan
+    qb_light = a.chips["qc_light_sconces"]
+    assert qb_light["icon"] == "mdi:wall-sconce-flat" and qb_light["on_color"] == "#87D1EB", qb_light
+    hass.states.async_set(
+        "light.sconces", "off",
+        {"friendly_name": "Sconces", "supported_color_modes": ["brightness"]},
+    )
+    await until(lambda: a.chips["qc_light_sconces"]["icon"] == "mdi:wall-sconce-flat-outline")
+    cam_cid = chip_id_for(cam_ent)
+    qb_cam = a.chips[cam_cid]
+    assert qb_cam["icon"] == "mdi:cctv" and qb_cam["button"]["id"] == "show", qb_cam
+    # H3: code_arm_required=False with code_format still arms home; ARM_AWAY-only panel arms away.
+    qb_alarm = a.chips["qc_alarm_control_panel_home_alarm"]
+    assert qb_alarm["button"]["id"] == "arm_home" and qb_alarm["button"]["confirm"] is True, qb_alarm
+    qb_away = a.chips["qc_alarm_control_panel_away_alarm"]
+    assert qb_away["button"]["id"] == "arm_away" and qb_away["button"]["confirm"] is True, qb_away
+    assert "button" not in a.chips["qc_alarm_control_panel_pin_alarm"]
+    qb_sensor = a.chips["qc_sensor_porch_temp"]
+    assert qb_sensor["kind"] == "control" and qb_sensor["button"]["id"] == "tap" and qb_sensor["button"]["label"] == "Toggle porch", qb_sensor
+    # H7: failing script must NOT auto-close HUD.
+    a.flags["hud_open"] = True
+    a.emit("chip.button", id="qc_script_failing_script", button="tap")
+    await asyncio.sleep(0.15)
+    assert a.flags["hud_open"] is True
+    # Real camera tap goes through herald.show_monitor -> POST monitors and auto-closes HUD!
+    before_mons = len(a.seen("POST", "monitors"))
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://127.0.0.1:8554/front"):
+        a.emit("chip.button", id=cam_cid, button="show")
+        a.emit("chip.button", id="qc_alarm_control_panel_home_alarm", button="arm_home")
+        a.emit("chip.button", id="qc_alarm_control_panel_away_alarm", button="arm_away")
+        a.emit("chip.button", id="qc_sensor_porch_temp", button="tap")
+        await until(lambda: len(a.seen("POST", "monitors")) == before_mons + 1 and len(qb_calls) == 3 and a.flags["hud_open"] is False)
+    mon_body = a.seen("POST", "monitors")[-1]
+    assert mon_body["id"] == "qc_camera" and mon_body["look"] == "viewport" and mon_body["start"] == "expanded", mon_body
+    # Camera tile reflects active state ("Showing" / "Close ...") and tapping it again closes qc_camera!
+    await until(lambda: a.chips[cam_cid]["sublabel"] == "Showing" and a.chips[cam_cid]["button"]["label"] == "Close Front Door Cam")
+    before_del = len(a.seen("DELETE", "cards/qc_camera"))
+    a.emit("chip.button", id=cam_cid, button="show")
+    await until(lambda: len(a.seen("DELETE", "cards/qc_camera")) == before_del + 1)
+    await until(lambda: a.chips[cam_cid]["button"]["label"] == "Show Front Door Cam")
+    # Re-opening camera then dismissing on TV (card.ended) also resets the Quick Controls camera tile.
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://127.0.0.1:8554/front"):
+        a.emit("chip.button", id=cam_cid, button="show")
+        await until(lambda: a.chips[cam_cid]["sublabel"] == "Showing")
+    # A card.ended(reason="replaced") event must NOT clear the active camera tile.
+    a.emit("card.ended", id="qc_camera", reason="replaced")
+    await asyncio.sleep(0.05)
+    assert a.chips[cam_cid]["sublabel"] == "Showing", a.chips[cam_cid]
+    a.emit("card.ended", id="qc_camera", reason="dismissed")
+    await until(lambda: a.chips[cam_cid]["button"]["label"] == "Show Front Door Cam")
+    # A DND-skipped monitor response (state="skipped") must NOT label the camera tile "Showing".
+    a.next["POST", "monitors"] = (200, {"ok": True, "id": "qc_camera", "state": "skipped", "reason": "dnd"})
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://127.0.0.1:8554/front"):
+        before_skip_mon = len(a.seen("POST", "monitors"))
+        a.emit("chip.button", id=cam_cid, button="show")
+        await until(lambda: len(a.seen("POST", "monitors")) == before_skip_mon + 1)
+    await asyncio.sleep(0.05)
+    assert a.chips[cam_cid]["sublabel"] != "Showing" and a.chips[cam_cid]["button"]["label"] == "Show Front Door Cam", a.chips[cam_cid]
+    assert ("alarm_control_panel", "alarm_arm_home", {"entity_id": "alarm_control_panel.home_alarm"}) in qb_calls, qb_calls
+    assert ("alarm_control_panel", "alarm_arm_away", {"entity_id": "alarm_control_panel.away_alarm"}) in qb_calls, qb_calls
+    assert ("script", "toggle_porch", {"source": "hud"}) in qb_calls, qb_calls
+    # H2 + B1: Simulate HA restart (fresh QuickControls loads persisted ownership) then clear QC — manual panel & chip stay!
+    box.quick_controls.async_stop()
+    box.quick_controls = QuickControls(hass, box)
+    await box.snapshot()
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": []})
+    await box.quick_controls.async_start()
+    await until(
+        lambda: a.settings["display"]["chip_layouts"] == {}
+        and a.settings["display"]["chip_docks"] == {}
+        and a.settings["display"]["chip_dock_titles"] == {"top_left": "Manual Panel"}
+        and a.settings["display"]["chip_dock_clocks"] == {}
+        and a.settings["display"]["chip_dock_colors"] == {}
+        and a.settings["display"]["chip_dock_opacities"] == {}
+        and a.settings["display"]["chip_dock_transitions"] == {}
+        and a.settings["display"]["hud_idle_timeout"] == 0
+    )
+    assert "qc_my_manual_status" in a.chips, "manual qc_ chip must survive clear"
+    # B1: Empty-options startup and async_remove_entry never delete manual qc_ chips or manual panels,
+    # while async_remove_entry DOES clean up chips & display keys owned by that entry.
+    from custom_components.herald import async_remove_entry
+    from custom_components.herald.quick_controls import owned_store_for
+    a.chips["qc_owned_by_removed"] = {"id": "qc_owned_by_removed", "text": "Owned"}
+    a.settings["display"]["chip_docks"] = {"bottom_right": "panel", "top_left": "scrim"}
+    a.settings["display"]["hud_idle_timeout"] = 60
+    rem_store = owned_store_for(hass, "removed_entry_id")
+    await rem_store.async_save(
+        {
+            "chips": ["qc_owned_by_removed"],
+            "positions": {"chip_docks": ["bottom_right", "panel"]},
+            "idle": 60,
+        }
+    )
+    await async_remove_entry(
+        hass,
+        SimpleNamespace(entry_id="removed_entry_id", unique_id="removed_uid", data=dict(box.entry.data)),
+    )
+    assert "qc_owned_by_removed" not in a.chips, a.chips
+    assert "qc_my_manual_status" in a.chips, a.chips
+    assert a.settings["display"]["chip_docks"] == {"top_left": "scrim"}, a.settings["display"]["chip_docks"]
+    assert a.settings["display"]["chip_dock_titles"] == {"top_left": "Manual Panel"}, a.settings["display"]["chip_dock_titles"]
+    assert a.settings["display"]["hud_idle_timeout"] == 0, a.settings["display"]
+    # Additional Astra re-review regression probes:
+    # 1. Older TV (style_v3=False): selecting & clearing an entity NEVER deletes a pre-existing manual chip at that ID.
+    a.chips["qc_switch_porch"] = {"id": "qc_switch_porch", "text": "Manual Porch"}
+    hass.states.async_set("switch.porch", "off", {"friendly_name": "Porch"})
+    a.flags["style_v3"] = False
+    await box.async_refresh()
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": ["switch.porch"]})
+    await asyncio.sleep(0.05)
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": []})
+    await asyncio.sleep(0.05)
+    assert "qc_switch_porch" in a.chips, "older TV clear must never delete unowned manual chip"
+    a.flags["style_v3"] = True
+    await box.async_refresh()
+    a.chips.pop("qc_switch_porch", None)
+    # 2. SF11: 40-emoji title (40 code points, 80 UTF-16 units) is preserved intact, not truncated to 20.
+    emoji_title = "🏠" * 40
+    hass.config_entries.async_update_entry(
+        box.entry,
+        options={
+            "quick_controls": ["switch.porch"],
+            "quick_controls_position": "bottom_right",
+            "quick_controls_appearance": "square",
+            "quick_controls_dock": "panel",
+            "quick_controls_title": emoji_title,
+            "quick_controls_overrides": {"switch.porch": {"variant": "quick_control"}},
+        },
+    )
+    await until(lambda: a.settings["display"]["chip_dock_titles"].get("bottom_right") == emoji_title and "qc_switch_porch" in a.chips)
+    assert a.chips["qc_switch_porch"].get("on_color") == "#87D1EB" or a.chips["qc_switch_porch"]["variant"] == "quick_control"
+    # 3. SF6: square bar with per-entity variant=quick_control override resyncs when TV chip_look changes to ember.
+    hass.states.async_set("switch.porch", "on", {"friendly_name": "Porch"})
+    await until(lambda: a.chips["qc_switch_porch"].get("on_color") == "#87D1EB")
+    a.settings["display"]["chip_look"] = "ember"
+    a.emit("settings.changed", revision=a.settings["revision"] + 1)
+    await until(lambda: "on_color" not in a.chips["qc_switch_porch"])
+    a.settings["display"]["chip_look"] = "glass"
+    a.emit("settings.changed", revision=a.settings["revision"] + 1)
+    await until(lambda: a.chips["qc_switch_porch"].get("on_color") == "#87D1EB")
+    # 4. B1 manual panel edit preserved on clear: user changes bottom_right dock from panel -> scrim manually, then clears QC.
+    a.settings["display"]["chip_docks"]["bottom_right"] = "scrim"
+    a.emit("settings.changed", revision=a.settings["revision"] + 1)
+    await until(lambda: box.display.get("chip_docks", {}).get("bottom_right") == "scrim")
+    # 5. B1 in-flight PUT race: hold a PUT in flight, clear options, release PUT -> chip must NOT reappear!
+    put_started = asyncio.Event()
+    release_put = asyncio.Event()
+    orig_req = box.request
+    async def slow_put(method, path, body=None, **kw):
+        if method == "PUT" and path == "chips/qc_switch_porch":
+            put_started.set()
+            await release_put.wait()
+        return await orig_req(method, path, body, **kw)
+    box.request = slow_put
+    try:
+        hass.states.async_set("switch.porch", "off", {"friendly_name": "Porch"})
+        await asyncio.wait_for(put_started.wait(), timeout=2)
+        hass.config_entries.async_update_entry(box.entry, options={"quick_controls": []})
+        await asyncio.sleep(0.05)
+        release_put.set()
+        await until(lambda: "qc_switch_porch" not in a.chips and "qc_switch_porch" not in box.quick_controls._owned_chips and not box.quick_controls._entities)
+        await asyncio.sleep(0.05)
+    finally:
+        box.request = orig_req
+    assert a.settings["display"]["chip_docks"].get("bottom_right") == "scrim", "manual dock edit must survive clear"
+    # 6. Queued action >30s expired at dequeue is dropped without calling HA service.
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": ["switch.porch"]})
+    await until(lambda: "qc_switch_porch" in a.chips)
+    stale_calls = []
+    hass.services.async_register("homeassistant", "toggle", lambda call: stale_calls.append(dict(call.data)))
+    box.quick_controls.enqueue_chip_button(
+        {"id": "qc_switch_porch", "button": "toggle", "time": int(time.time() * 1000) - 35000}
+    )
+    await asyncio.sleep(0.1)
+    assert not stale_calls, f"stale queued press should be dropped: {stale_calls}"
+    # 7. SF2 deferred climate step callback rechecks OFF state before firing set_temperature.
+    temp_calls = []
+    hass.services.async_register("climate", "set_temperature", lambda call: temp_calls.append(dict(call.data)))
+    hass.states.async_set(
+        "climate.living_room", "cool",
+        {"friendly_name": "Living Room AC", "temperature": 70, "current_temperature": 72, "min_temp": 60, "max_temp": 85},
+    )
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": ["climate.living_room"]})
+    await until(lambda: "qc_climate_living_room" in a.chips)
+    assert await box.quick_controls.async_handle_chip_button({"id": "qc_climate_living_room", "button": "step_up"}) is True
+    assert await box.quick_controls.async_handle_chip_button({"id": "qc_climate_living_room", "button": "step_up"}) is True
+    # Immediately turn climate off before the 0.35s coalesced step timer fires.
+    hass.states.async_set(
+        "climate.living_room", "off",
+        {"friendly_name": "Living Room AC", "temperature": 71, "current_temperature": 72, "min_temp": 60, "max_temp": 85},
+    )
+    await asyncio.sleep(0.5)
+    assert len(temp_calls) == 1 and temp_calls[0]["temperature"] == 71, f"deferred step fired while off: {temp_calls}"
+    # 8. SF1 dirty chip retries on healthy poll even without disconnect/reconcile.
+    a.next["PUT", "chips/qc_switch_porch"] = (500, {"ok": False})
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": ["switch.porch"]})
+    await until(lambda: "switch.porch" in box.quick_controls._dirty_entities)
+    assert "qc_switch_porch" not in a.chips
+    a.next["GET", "events"] = (200, {"ok": True, "stream": a.stream, "gap": False, "reset": False, "seq": a.events[-1]["seq"], "events": []})
+    a.wake.set()
+    a.wake = asyncio.Event()
+    await until(lambda: "qc_switch_porch" in a.chips and "switch.porch" not in box.quick_controls._dirty_entities)
+    hass.config_entries.async_update_entry(box.entry, options={"quick_controls": []})
+    await until(lambda: "qc_switch_porch" not in a.chips)
+    # 9. Herald Pro Free-tier cap (3 entities, row/square/scrim, custom Look preserved, Pro Look stripped)
+    #    + live license.changed unlock + Pro->Free downgrade with failed excess delete retry + independent household sync.
+    from custom_components.herald import async_remove_entry, pro as herald_pro
+    from custom_components.herald.quick_controls import owned_store_for
+    from fake_herald import make_test_pro_keypair, sign_test_pro_token
+
+    test_priv, test_pub_der = make_test_pro_keypair()
+    orig_pub_der = herald_pro._PUBLIC_KEY_DER
+    herald_pro._PUBLIC_KEY_DER = test_pub_der
+    try:
+        good_pro_token = sign_test_pro_token(test_priv, "ord_events_household")
+        for i in range(4):
+            hass.states.async_set(f"light.free_{i}", "on", {"friendly_name": f"Free {i}", "brightness": 180, "supported_color_modes": ["brightness"]})
+        a.flags["pro"] = False
+        a.flags["pro_source"] = "free"
+        await box.async_refresh()
+        # User custom Look survives on Free; Pro built-in Look (ember) is stripped.
+        hass.config_entries.async_update_entry(
+            box.entry,
+            options={
+                "quick_controls": [f"light.free_{i}" for i in range(4)],
+                "quick_controls_position": "bottom_left",
+                "quick_controls_layout": "grid",
+                "quick_controls_appearance": "quick_control",
+                "quick_controls_dock": "panel",
+                "quick_controls_title": "Should Hide On Free",
+                "quick_controls_look": "my_custom_look",
+            },
+        )
+        await until(lambda: "qc_light_free_2" in a.chips)
+        assert a.chips["qc_light_free_0"].get("look") == "my_custom_look", a.chips["qc_light_free_0"]
+        hass.config_entries.async_update_entry(
+            box.entry,
+            options={
+                "quick_controls": [f"light.free_{i}" for i in range(4)],
+                "quick_controls_position": "bottom_left",
+                "quick_controls_layout": "grid",
+                "quick_controls_appearance": "quick_control",
+                "quick_controls_dock": "panel",
+                "quick_controls_title": "Should Hide On Free",
+                "quick_controls_look": "ember",
+            },
+        )
+        await until(lambda: a.chips.get("qc_light_free_0", {}).get("look") is None)
+        assert "qc_light_free_3" not in a.chips, "Free tier caps Quick Controls at 3 entities"
+        assert a.chips["qc_light_free_0"]["variant"] == "square", a.chips["qc_light_free_0"]
+        assert "step" not in (a.chips["qc_light_free_0"].get("button") or {}), a.chips["qc_light_free_0"]
+        assert a.settings["display"]["chip_layouts"].get("bottom_left") == "row", a.settings["display"]
+        assert a.settings["display"]["chip_docks"].get("bottom_left") == "scrim", a.settings["display"]
+        assert "bottom_left" not in a.settings["display"].get("chip_dock_titles", {}), a.settings["display"]
+        # Simulate TV QR unlock -> license.changed persists to independent store (even with NO Herald settings entry!) & expands!
+        a.license_token = good_pro_token
+        a.flags["pro"] = True
+        a.flags["pro_source"] = "license"
+        a.emit("license.changed", pro=True, source="license")
+        await until(
+            lambda: "qc_light_free_3" in a.chips
+            and a.chips["qc_light_free_0"]["variant"] == "quick_control"
+            and a.settings["display"]["chip_layouts"].get("bottom_left") == "grid"
+            and a.settings["display"]["chip_docks"].get("bottom_left") == "panel"
+            and a.settings["display"]["chip_dock_titles"].get("bottom_left") == "Should Hide On Free"
+        )
+        assert await herald_pro.async_stored_token(hass) == good_pro_token
+
+        # Legacy pre-rename HA options migrate cleanly while preserving a genuine custom "quickbars" Look.
+        from custom_components.herald.quick_controls import (
+            normalize_appearance,
+            normalize_look_id,
+            normalize_overrides,
+        )
+        assert normalize_appearance("quickbar") == "quick_control"
+        assert normalize_look_id("quickbars") == "quick-controls"
+        assert normalize_look_id("quickbars", frozenset({"quickbars"})) == "quickbars"
+        migrated_ov = normalize_overrides({"light.free_0": {"variant": "quickbar", "look": "quickbars"}})
+        assert migrated_ov["light.free_0"]["variant"] == "quick_control"
+        assert migrated_ov["light.free_0"]["look"] == "quick-controls"
+        custom_ov = normalize_overrides(
+            {"light.free_0": {"variant": "quickbar", "look": "quickbars"}},
+            frozenset({"quickbars"}),
+        )
+        assert custom_ov["light.free_0"]["look"] == "quickbars"
+
+        # Same-position Free downgrade protects a manual TV edit at that same position (grid -> manual column stays column).
+        a.settings["display"]["chip_layouts"]["bottom_left"] = "column"
+
+        # Pro -> Free downgrade with a failed excess-chip DELETE retries orphan cleanup cleanly on next healthy poll.
+        a.next["DELETE", "chips/qc_light_free_3"] = (503, {"ok": False, "error": "busy"})
+        a.license_token = None
+        a.flags["pro"] = False
+        a.flags["pro_source"] = "free"
+        a.emit("license.changed", pro=False, source="free")
+        await until(lambda: a.chips.get("qc_light_free_0", {}).get("variant") == "square")
+        assert a.settings["display"]["chip_layouts"].get("bottom_left") == "column", (
+            "Same-position Free downgrade must preserve manual TV edit"
+        )
+        assert a.settings["display"]["chip_docks"].get("bottom_left") == "scrim", (
+            "Unchanged Pro dock downgrades cleanly to scrim"
+        )
+        # Runtime stepping is gated on Free even if a step event arrives.
+        assert await box.quick_controls.async_handle_chip_button({"id": "qc_light_free_0", "button": "step_up"}) is False
+        # B2: Free-tier climate tile stays focusable/toggleable when active (does not strip button to None).
+        from custom_components.herald.quick_controls import build_chip_payload
+        free_clim_st = SimpleNamespace(
+            state="heat",
+            attributes={"friendly_name": "Hallway Thermostat", "temperature": 71.0, "current_temperature": 69.0},
+        )
+        free_clim_chip = build_chip_payload("climate.hallway", free_clim_st, "bottom_left", allow_step=False)
+        assert free_clim_chip.get("button", {}).get("id") == "toggle", free_clim_chip
+        assert "step" not in free_clim_chip.get("button", {}), free_clim_chip
+        assert free_clim_chip["button"].get("confirm") is True, free_clim_chip
+        # Explicit TV deactivation opts that TV out of automatic HA re-activation on reconnect.
+        await herald_pro.async_reconcile_box(hass, box)
+        assert a.flags.get("pro") is False and a.license_token is None, (
+            "Explicit TV deactivation must not be undone by reconnect reconcile"
+        )
+        # B5: Failed Pro household store load must NOT clobber household_opt_out or adopt a Pro TV's token.
+        orig_store_fn = herald_pro._license_store
+        store_state = {"household_opt_out": True}
+        load_attempts = [0]
+        saved_writes = []
+        class _FlakyStore:
+            async def async_load(self):
+                load_attempts[0] += 1
+                if load_attempts[0] == 1:
+                    raise OSError("disk busy")
+                return dict(store_state)
+            async def async_save(self, payload):
+                saved_writes.append(dict(payload))
+                store_state.clear()
+                store_state.update(payload)
+            async def async_remove(self):
+                store_state.clear()
+        saved_pro_cache = {k: hass.data["herald"].get(k) for k in ("pro_token", "pro_token_loaded", "pro_store_load_failed", "pro_opted_out", "pro_household_opt_out")}
+        try:
+            herald_pro._license_store = lambda _h: _FlakyStore()
+            for k in ("pro_token", "pro_token_loaded", "pro_store_load_failed", "pro_opted_out", "pro_household_opt_out"):
+                hass.data["herald"].pop(k, None)
+            class _ProTvBox:
+                device_id = "pro-tv-b5"
+                data = {"pro": True, "pro_source": "license"}
+                async def request(self, method, path, body=None):
+                    assert path == "license/export"
+                    return {"ok": True, "token": good_pro_token}
+            retry_needed = await herald_pro.async_reconcile_box(hass, _ProTvBox())
+            assert retry_needed is True and saved_writes == [] and store_state == {"household_opt_out": True}
+            # Next reconcile succeeds on read, honors household_opt_out=True, and still does NOT adopt token.
+            retry_needed2 = await herald_pro.async_reconcile_box(hass, _ProTvBox())
+            assert retry_needed2 is False and saved_writes == [] and store_state == {"household_opt_out": True}
+            assert load_attempts[0] == 2
+        finally:
+            herald_pro._license_store = orig_store_fn
+            for k, v in saved_pro_cache.items():
+                if v is None:
+                    hass.data["herald"].pop(k, None)
+                else:
+                    hass.data["herald"][k] = v
+        # HTTP 402 from TV surfaces a clear Herald Pro error rather than generic 'request failed'.
+        from custom_components.herald.client import ApiError as HeraldApiError
+        a.next["POST", "cards"] = (
+            402,
+            {"ok": False, "error": "Herald Pro required for metrics cards (https://herald.tbrkr.co)"},
+        )
+        try:
+            await box.request("POST", "cards", {"title": "CPU"})
+            assert False, "expected 402 ApiError"
+        except HeraldApiError as exc:
+            assert exc.status == 402 and "Herald Pro required for metrics cards" in exc.error, exc.error
+
+        # Household fan-out skips legacy 0.6.3 TVs that do not advertise 'pro' in /v1/status.
+        legacy_hits = []
+        class _LegacyBox:
+            device_id = "legacy-063-tv"
+            data = {"ok": True, "screen_on": True}
+            entry = SimpleNamespace(title="Legacy TV")
+            async def request(self, *args, **kwargs):
+                legacy_hits.append((args, kwargs))
+                raise AssertionError("must not POST /v1/license to 0.6.3 TV")
+        hass.data["herald"]["boxes"]["legacy-063-tv"] = _LegacyBox()
+        try:
+            await herald_pro.async_sync_license_to_all_boxes(hass, good_pro_token)
+            assert legacy_hits == []
+        finally:
+            hass.data["herald"]["boxes"].pop("legacy-063-tv", None)
+
+        assert "qc_light_free_3" in a.chips and box.quick_controls.has_dirty(), "Failed excess delete stays dirty for retry"
+        a.next["GET", "events"] = (200, {"ok": True, "stream": a.stream, "gap": False, "reset": False, "seq": a.events[-1]["seq"], "events": []})
+        a.wake.set()
+        a.wake = asyncio.Event()
+        await until(lambda: "qc_light_free_3" not in a.chips)
+
+        # Manual edit directly on TV WITHOUT waiting for HA snapshot is still protected on clear (live GET /v1/settings check!).
+        a.settings["display"]["chip_docks"]["bottom_left"] = "panel"
+        hass.config_entries.async_update_entry(box.entry, options={"quick_controls": []})
+        await until(lambda: "qc_light_free_0" not in a.chips)
+        assert a.settings["display"]["chip_docks"].get("bottom_left") == "panel", "Unseen manual TV edit preserved on clear"
+
+        # Two-receiver household sync WITHOUT Herald settings entry:
+        #   - Free TV B paired AFTER Pro TV A gets auto-unlocked on start from independent store.
+        #   - Sleeping/offline TV B receives stored token when its coordinator recovers.
+        from fake_herald import FakeHerald
+
+        b_free = await FakeHerald("Bedroom").start()
+        try:
+            b_free.flags["pro"] = False
+            b_free.flags["pro_source"] = "free"
+            b_entry = await pair(hass, b_free)
+            await until(lambda: b_free.flags.get("pro") is True and b_free.license_token == good_pro_token)
+            # Now simulate B losing license while offline and recovering -> reconcile_due re-pushes stored household license.
+            b_free.license_token = None
+            b_free.flags["pro"] = False
+            b_free.flags["pro_source"] = "free"
+            b_box = b_entry.runtime_data
+            b_box.data = {**b_box.data, "pro": False, "pro_source": "free"}
+            retries_before = b_box.health.counts["retries"]
+            b_free.next["GET", "events"] = (503, {"ok": False, "error": "sleeping"})
+            b_free.wake.set()
+            b_free.wake = asyncio.Event()
+            await until(lambda: b_box.health.counts["retries"] > retries_before, timeout=5)
+            # Wake the post-backoff events poll immediately once the TV comes back online.
+            b_free.emit("screen", on=True)
+            await until(lambda: b_free.flags.get("pro") is True and b_free.license_token == good_pro_token, timeout=10)
+            await hass.config_entries.async_unload(b_entry.entry_id)
+        finally:
+            await b_free.close()
+
+        # B1: Legacy position-only / idle:true records must NOT clobber TV settings on async_remove_entry,
+        # and missing connection data must retain non-empty ownership store.
+        legacy_store = owned_store_for(hass, "legacy-entry-1")
+        await legacy_store.async_save({"chips": [], "positions": {"chip_docks": "bottom_left"}, "idle": True})
+        a.settings["display"]["chip_docks"]["bottom_left"] = "panel"
+        a.settings["display"]["hud_idle_timeout"] = 45
+        await async_remove_entry(
+            hass,
+            SimpleNamespace(entry_id="legacy-entry-1", unique_id="legacy-box-1", data=dict(box.entry.data)),
+        )
+        assert a.settings["display"]["chip_docks"].get("bottom_left") == "panel"
+        assert a.settings["display"].get("hud_idle_timeout") == 45
+
+        # S4: async_remove_entry clears an open qc_camera monitor recorded in the ownership store.
+        cam_remove_store = owned_store_for(hass, "cam-remove-entry-1")
+        await cam_remove_store.async_save({"chips": [], "positions": {}, "idle": None, "open_camera": "camera.front_door"})
+        a.cards["qc_camera"] = {"id": "qc_camera", "category": "camera", "state": "showing", "reason": None}
+        before_cam_rm = len(a.seen("DELETE", "cards/qc_camera"))
+        await async_remove_entry(
+            hass,
+            SimpleNamespace(entry_id="cam-remove-entry-1", unique_id="cam-remove-box-1", data=dict(box.entry.data)),
+        )
+        assert len(a.seen("DELETE", "cards/qc_camera")) == before_cam_rm + 1
+        assert await cam_remove_store.async_load() is None
+
+        nodata_store = owned_store_for(hass, "nodata-entry-1")
+        await nodata_store.async_save({"chips": ["qc_switch_porch"], "positions": {}, "idle": None})
+        await async_remove_entry(
+            hass,
+            SimpleNamespace(entry_id="nodata-entry-1", unique_id="nodata-box-1", data={}),
+        )
+        assert (await nodata_store.async_load()) == {"chips": ["qc_switch_porch"], "positions": {}, "idle": None}
+        await nodata_store.async_remove()
+
+        await herald_pro.async_save_stored_token(hass, None)
+        a.flags["pro"] = True
+        a.flags["pro_source"] = "license"
+        a.license_token = None
+        await box.async_refresh()
+    finally:
+        herald_pro._PUBLIC_KEY_DER = orig_pub_der
+    a.chips.pop("qc_my_manual_status", None)
+    a.settings["display"]["chip_docks"] = {}
+    a.settings["display"]["chip_dock_titles"] = {}
+    a.settings["display"]["hud_idle_timeout"] = 0
+    observed.clear()
+    print("PASS HUD quick controls support Quick Controls parity, real camera-on-tap, alarm/lock safety, restart-safe clear, orphan pruning, and 400 fallback")
     for flag in (None, False):
         if flag is None:
             del a.flags["chip_actions_v1"]
@@ -92,13 +1337,15 @@ async def exercise(hass, a, b, root):
         await box.async_refresh()
         assert state("binary_sensor","screen_on").attributes["chip_actions_v1"] is False
     a.flags["chip_actions_v1"] = True
+    card_before_chip = state("event","button").attributes["card"]
+    assert card_before_chip == "qc_camera", card_before_chip
     a.emit("chip.button", id="old-load", button="done", time=int(time.time()*1000)-31000)
     a.emit("chip.button", id="load", button="done", occurrence="load-203")
     await until(lambda: any(e.get("id") == "load" for e in observed))
     receipt, = [e for e in observed if e["type"] == "chip.button"]
     assert (receipt["button"],receipt["occurrence"],receipt["entry_id"],receipt["device_id"]) == (
         "done","load-203",box.entry.entry_id,box.device_id)
-    assert isinstance(receipt["seq"],int) and state("event","button").attributes["card"] == "cams"
+    assert isinstance(receipt["seq"],int) and state("event","button").attributes["card"] == card_before_chip
     print("PASS only fresh chip actions reach the HA bus with TV identity and leave the card button entity alone")
     from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
 
@@ -106,6 +1353,8 @@ async def exercise(hass, a, b, root):
         return await async_get_config_entry_diagnostics(hass, box.entry)
 
     # Older receivers also supply enough to join the observations without another request.
+    from custom_components.herald.diagnostics import CARD_REASONS
+    assert "dnd" in CARD_REASONS
     a.emit("card.shown", id="private-feed", ms=17)
     a.emit("card.media", id="private-feed", kind="image", state="shown", ms=32)
     a.emit("card.media", id="private-feed", kind="video", state="playing", ms=1200)

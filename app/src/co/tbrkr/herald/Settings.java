@@ -20,10 +20,13 @@ final class Settings {
 
     private final Consumer<String> save;
     private final EventLog events;
+    private Entitlements entitlements = Entitlements.memory(true);
     private Map<String, Object> groups;
     private Map<String, Category> categories = Category.defaults();
     private Map<String, Look> customLooks = new TreeMap<>();
-    private final boolean discardedStored;
+    private Map<String, String> migratedLookIds = Collections.emptyMap();
+    private Map<String, String> lookAliases = Collections.emptyMap();
+    private boolean discardedStored;
     private int revision;
 
     Settings(String name, String stored, Consumer<String> save, EventLog events) {
@@ -38,7 +41,11 @@ final class Settings {
                         "clock_font", "sans", "clock_weight", "normal", "clock_size", "small", "clock_stroke", "none", "clock_shadow", "soft", "clock_pill", false, "clock_date", "none", "clock_seconds", false,
                         "status_edge_inset", 16, "clock_color", "#FFFFFF", "tint_color", "#000000", "tint_opacity", 0,
                         "chip_look", "glass", "chip_placement", "top_left", "chip_max_visible", 5, "chip_layout", "row",
-                        "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true),
+                        "chip_layouts", Collections.emptyMap(), "chip_docks", Collections.emptyMap(),
+                        "chip_dock_titles", Collections.emptyMap(), "chip_dock_clocks", Collections.emptyMap(),
+                        "chip_dock_colors", Collections.emptyMap(), "chip_dock_opacities", Collections.emptyMap(),
+                        "chip_dock_transitions", Collections.emptyMap(), "hud_idle_timeout", 0,
+                        "dnd", false, "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true),
                 "audio", Json.fields("volume_tv", 70, "volume_speaker", 50, "speaker_at_night", "urgent", "chime", true),
                 "mqtt", Json.fields("enabled", false, "host", "", "port", 1883, "tls", false, "username", "",
                         "password", "", "base_topic", "herald", "discovery", true, "discovery_prefix", "homeassistant", "commands", true),
@@ -46,9 +53,17 @@ final class Settings {
                         "allowed", Collections.emptyList(), "category", "general")),
                 "ntfy", Json.fields("enabled", false, "server", "https://ntfy.sh", "token", "", "token_server", "",
                         "catch_up", 120, "topics", Collections.emptyList()));
-        Map<String, Object> doc = stored == null ? Collections.emptyMap() : Json.parse(stored);
+        Map<String, Object> doc = Collections.emptyMap();
+        boolean unreadable = false;
+        if (stored != null) {
+            try {
+                doc = Json.parse(stored);
+            } catch (RuntimeException badJson) {
+                unreadable = true;
+            }
+        }
         Object schema = doc.get("schema");
-        discardedStored = stored != null && !(schema instanceof Number && ((Number) schema).doubleValue() == 2);
+        discardedStored = stored != null && (unreadable || !(schema instanceof Number && ((Number) schema).doubleValue() == 2));
         if (stored == null || discardedStored) {
             apply(Collections.emptyMap(), true);
         } else {
@@ -87,7 +102,43 @@ final class Settings {
         }
     }
 
+    synchronized void setEntitlements(Entitlements entitlements) {
+        this.entitlements = entitlements == null ? Entitlements.memory(true) : entitlements;
+    }
+
+    synchronized void enforceCard(CardSpec spec) {
+        entitlements.enforceCard(spec);
+    }
+
     boolean discardedStored() { return discardedStored; }
+
+    synchronized Map<String, String> migratedLookIds() { return migratedLookIds; }
+
+    synchronized Map<String, String> lookAliases() { return lookAliases; }
+
+    synchronized String resolveExternalLookId(String id) {
+        if (id == null) return null;
+        String alias = lookAliases.get(id);
+        if (alias != null && customLooks.containsKey(alias)) return alias;
+        return id;
+    }
+
+    synchronized String migratedLook(String id) {
+        if (id == null) return null;
+        String mapped = migratedLookIds.get(id);
+        if (mapped != null) return mapped;
+        String alias = lookAliases.get(id);
+        if (alias != null && customLooks.containsKey(alias)) return alias;
+        if ("quickbars".equals(id) && !customLooks.containsKey(id)) return "quick-controls";
+        return id;
+    }
+
+    synchronized void persistMigration() {
+        if (migratedLookIds.isEmpty()) return;
+        int updated = Math.incrementExact(revision);
+        save.accept(Json.stringify(document(updated, groups, categories, customLooks, lookAliases)));
+        revision = updated;
+    }
 
     synchronized Map<String, Object> mqttPrivate() { return new LinkedHashMap<>(object(groups.get("mqtt"), "mqtt")); }
 
@@ -105,6 +156,75 @@ final class Settings {
 
     synchronized String categoryId(String id) { return categories.containsKey(id) ? id : "general"; }
     synchronized Map<String, Object> display() { return object(groups.get("display"), "display"); }
+
+    synchronized String chipLayout(String position) {
+        Map<String, Object> d = display();
+        Object raw = d.get("chip_layouts");
+        if (raw instanceof Map && position != null) {
+            Object perPos = ((Map<?, ?>) raw).get(position);
+            if (perPos instanceof String) return (String) perPos;
+        }
+        return (String) d.get("chip_layout");
+    }
+
+    synchronized String chipDock(String position) {
+        Map<String, Object> d = display();
+        Object raw = d.get("chip_docks");
+        if (raw instanceof Map && position != null) {
+            Object perPos = ((Map<?, ?>) raw).get(position);
+            if (perPos instanceof String) return (String) perPos;
+        }
+        return "none";
+    }
+
+    synchronized String chipDockTitle(String position) {
+        Map<String, Object> d = display();
+        Object raw = d.get("chip_dock_titles");
+        if (raw instanceof Map && position != null) {
+            Object perPos = ((Map<?, ?>) raw).get(position);
+            if (perPos instanceof String && !((String) perPos).isEmpty()) return (String) perPos;
+        }
+        return null;
+    }
+
+    synchronized boolean chipDockClock(String position) {
+        Map<String, Object> d = display();
+        Object raw = d.get("chip_dock_clocks");
+        if (raw instanceof Map && position != null) {
+            return Boolean.TRUE.equals(((Map<?, ?>) raw).get(position));
+        }
+        return false;
+    }
+
+    synchronized String chipDockColor(String position) {
+        Map<String, Object> d = display();
+        Object raw = d.get("chip_dock_colors");
+        if (raw instanceof Map && position != null) {
+            Object perPos = ((Map<?, ?>) raw).get(position);
+            if (perPos instanceof String) return (String) perPos;
+        }
+        return null;
+    }
+
+    synchronized Integer chipDockOpacity(String position) {
+        Map<String, Object> d = display();
+        Object raw = d.get("chip_dock_opacities");
+        if (raw instanceof Map && position != null) {
+            Object perPos = ((Map<?, ?>) raw).get(position);
+            if (perPos instanceof Number) return ((Number) perPos).intValue();
+        }
+        return null;
+    }
+
+    synchronized String chipDockTransition(String position) {
+        Map<String, Object> d = display();
+        Object raw = d.get("chip_dock_transitions");
+        if (raw instanceof Map && position != null) {
+            Object perPos = ((Map<?, ?>) raw).get(position);
+            if (perPos instanceof String) return (String) perPos;
+        }
+        return null;
+    }
 
     synchronized Style resolve(String categoryId, Map<String, Object> requestStyle) {
         return resolve(categoryId, null, requestStyle);
@@ -162,11 +282,27 @@ final class Settings {
     synchronized Map<String, Object> putLook(String key, Map<String, Object> patch) {
         writableLookId(key);
         Look updated = Look.validate(key, patch, "look");
+        Look existing = customLooks.get(key);
+        if (!entitlements.isPro() && Entitlements.hasNewProStyleOverride(existing == null ? null : existing.style, updated.style)) {
+            entitlements.requirePro("advanced visual effects");
+        }
         if (customLooks.size() == 32 && !customLooks.containsKey(key)) throw new Api.Failure(409, "too many looks");
         Map<String, Look> next = new TreeMap<>(customLooks);
         next.put(key, updated);
-        commit(groups, categories, next);
+        commit(groups, categories, next, lookAliases);
         return updated.row();
+    }
+
+    synchronized Map<String, Object> copyBuiltinLook(String key, String name, String builtinId) {
+        Look source = Look.builtin(builtinId);
+        if (source == null) throw new Api.Failure(404, "unknown look");
+        if (!entitlements.isPro() && Entitlements.isProBuiltinLook(builtinId)) {
+            entitlements.requirePro("the " + builtinId + " look");
+        }
+        Map<String, Object> style = entitlements.isPro()
+                ? source.style
+                : Entitlements.stripProStyleKeys(source.style);
+        return putLook(key, Json.fields("name", name, "style", style));
     }
 
     synchronized void deleteLook(String key) {
@@ -193,7 +329,8 @@ final class Settings {
         }
         ntfy.put("topics", Collections.unmodifiableList(topics));
         next.put("ntfy", Collections.unmodifiableMap(ntfy));
-        commit(next, entries, remaining);
+        Map<String, String> nextAliases = pruneAliases(lookAliases, remaining);
+        commit(next, entries, remaining, nextAliases);
     }
 
     private static List<Map<String, Object>> rows(Map<String, Category> entries) {
@@ -214,16 +351,29 @@ final class Settings {
         return result;
     }
 
-    private static Map<String, Object> document(int revision, Map<String, Object> groups, Map<String, Category> categories, Map<String, Look> looks) {
+    private static Map<String, String> pruneAliases(Map<String, String> aliases, Map<String, Look> looks) {
+        if (aliases.isEmpty()) return Collections.emptyMap();
+        Map<String, String> next = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : aliases.entrySet()) {
+            if (looks.containsKey(e.getValue())) next.put(e.getKey(), e.getValue());
+        }
+        return next.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(next);
+    }
+
+    private static Map<String, Object> document(int revision, Map<String, Object> groups,
+            Map<String, Category> categories, Map<String, Look> looks, Map<String, String> aliases) {
         Map<String, Object> result = Json.fields("schema", 2, "revision", revision);
         result.putAll(groups);
         result.put("categories", rows(categories));
         result.put("looks", lookDocuments(looks));
+        if (aliases != null && !aliases.isEmpty()) {
+            result.put("look_aliases", new LinkedHashMap<>(aliases));
+        }
         return result;
     }
 
     synchronized Map<String, Object> document() {
-        Map<String, Object> result = document(revision, groups, categories, customLooks);
+        Map<String, Object> result = document(revision, groups, categories, customLooks, lookAliases);
         Map<String, Object> mqtt = new LinkedHashMap<>(object(result.get("mqtt"), "mqtt"));
         mqtt.put("password_set", !"".equals(mqtt.remove("password")));
         result.put("mqtt", mqtt);
@@ -240,13 +390,69 @@ final class Settings {
     }
 
     private void apply(Map<String, Object> patch, boolean restoring) {
+        boolean replaceFull = restoring;
+        if (!restoring && patch.containsKey("replace")) {
+            Object rawReplace = patch.get("replace");
+            if (!(rawReplace instanceof Boolean)) throw new Invalid("replace");
+            replaceFull = (Boolean) rawReplace;
+            patch = new LinkedHashMap<>(patch);
+            patch.remove("replace");
+        }
         if (patch.containsKey("schema")) integer(patch.get("schema"), "schema", 2, 2);
+        boolean legacySnapshot = !restoring && !replaceFull && patch.containsKey("looks")
+                && patch.containsKey("categories") && patch.containsKey("display") && patch.containsKey("device");
+        Map<String, String> newlyMigrated = Collections.emptyMap();
+        if ((replaceFull || legacySnapshot) && patch.containsKey("looks")) {
+            Map<String, String> captured = new LinkedHashMap<>();
+            patch = migrateCollidingLooks(patch, restoring, captured);
+            newlyMigrated = captured;
+        } else if (restoring) {
+            Map<String, String> captured = new LinkedHashMap<>();
+            patch = migrateRenamedLooks(patch, Collections.emptySet(), captured);
+            newlyMigrated = captured;
+        }
         Map<String, Look> looks = patch.containsKey("looks") ? replaceLooks(patch.get("looks")) : customLooks;
+        Map<String, String> nextAliases = new LinkedHashMap<>(replaceFull && !patch.containsKey("look_aliases") ? Collections.emptyMap() : lookAliases);
+        if (patch.containsKey("look_aliases")) {
+            Object rawAliases = patch.get("look_aliases");
+            if (rawAliases != null) {
+                Map<String, Object> aliasMap = object(rawAliases, "look_aliases");
+                if (replaceFull || restoring) nextAliases.clear();
+                for (Map.Entry<String, Object> entry : aliasMap.entrySet()) {
+                    if (entry.getValue() instanceof String) {
+                        nextAliases.put(entry.getKey(), (String) entry.getValue());
+                    } else if (!restoring) {
+                        throw new Invalid("look_aliases." + entry.getKey());
+                    }
+                }
+            }
+        }
+        for (Map.Entry<String, String> entry : newlyMigrated.entrySet()) {
+            if (!"quickbars".equals(entry.getKey()) && looks.containsKey(entry.getValue())) {
+                nextAliases.put(entry.getKey(), entry.getValue());
+            }
+        }
+        Map<String, String> finalAliases = pruneAliases(nextAliases, looks);
+        if (!restoring && !replaceFull && !legacySnapshot && !finalAliases.isEmpty()
+                && patch.get("display") instanceof Map) {
+            Map<String, Object> dispPatch = object(patch.get("display"), "display");
+            if (dispPatch.get("chip_look") instanceof String) {
+                String rawChipLook = (String) dispPatch.get("chip_look");
+                String aliased = finalAliases.get(rawChipLook);
+                if (aliased != null && !aliased.equals(rawChipLook) && looks.containsKey(aliased)) {
+                    Map<String, Object> copiedRoot = new LinkedHashMap<>(patch);
+                    Map<String, Object> copiedDisp = new LinkedHashMap<>(dispPatch);
+                    copiedDisp.put("chip_look", aliased);
+                    copiedRoot.put("display", copiedDisp);
+                    patch = copiedRoot;
+                }
+            }
+        }
         Map<String, Object> next = new LinkedHashMap<>();
         for (String key : groups.keySet()) {
             Map<String, Object> current = object(groups.get(key), key);
             Map<String, Object> edit = object(patch.getOrDefault(key, Collections.emptyMap()), key);
-            next.put(key, mergeGroup(key, current, edit, next, patch, restoring));
+            next.put(key, mergeGroup(key, current, edit, next, patch, restoring, replaceFull));
         }
         Map<String, Category> entries = categories;
         if (patch.containsKey("categories")) entries = replaceCategories(patch.get("categories"));
@@ -264,18 +470,26 @@ final class Settings {
         }
         String chipLook = (String) object(next.get("display"), "display").get("chip_look");
         if (Look.builtin(chipLook) == null && !looks.containsKey(chipLook)) throw new Invalid("display.chip_look");
-        rejectUnknown(patch, document(revision, next, entries, looks), "");
+        if (!restoring) {
+            Map<String, Object> allowedRoot = new LinkedHashMap<>(document(revision, next, entries, looks, finalAliases));
+            allowedRoot.put("look_aliases", Collections.emptyMap());
+            rejectUnknown(patch, allowedRoot, "");
+        }
+        if (!restoring && !entitlements.isPro()) {
+            enforceProSettings(patch, next, entries, looks);
+        }
         if (restoring) {
             groups = next;
             categories = entries;
             customLooks = looks;
+            lookAliases = finalAliases;
         } else {
-            commit(next, entries, looks);
+            commit(next, entries, looks, finalAliases);
         }
     }
 
     private Map<String, Object> mergeGroup(String path, Map<String, Object> current, Map<String, Object> patch,
-            Map<String, Object> candidate, Map<String, Object> rootPatch, boolean restoring) {
+            Map<String, Object> candidate, Map<String, Object> rootPatch, boolean restoring, boolean replaceFull) {
         Map<String, Object> next = new LinkedHashMap<>();
         for (String key : current.keySet()) {
             String field = path + "." + key;
@@ -292,9 +506,30 @@ final class Settings {
             } else if (field.equals("ntfy.token_server")) {
                 if (!restoring && patch.containsKey(key)) throw new Invalid(field);
                 v = "".equals(next.get("token")) ? "" : next.get("server");
+            } else if (field.equals("display.chip_layouts")) {
+                Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
+                v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "row column grid") : base;
+            } else if (field.equals("display.chip_docks")) {
+                Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
+                v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "none scrim panel") : base;
+            } else if (field.equals("display.chip_dock_titles")) {
+                Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
+                v = patch.containsKey(key) ? validatePositionTitleMap(base, patch.get(key), field) : base;
+            } else if (field.equals("display.chip_dock_clocks")) {
+                Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
+                v = patch.containsKey(key) ? validatePositionBoolMap(base, patch.get(key), field) : base;
+            } else if (field.equals("display.chip_dock_colors")) {
+                Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
+                v = patch.containsKey(key) ? validatePositionColorMap(base, patch.get(key), field) : base;
+            } else if (field.equals("display.chip_dock_opacities")) {
+                Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
+                v = patch.containsKey(key) ? validatePositionOpacityMap(base, patch.get(key), field) : base;
+            } else if (field.equals("display.chip_dock_transitions")) {
+                Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
+                v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "slide fade none") : base;
             } else if (old instanceof Map) {
                 Map<String, Object> nested = object(patch.getOrDefault(key, Collections.emptyMap()), field);
-                v = mergeGroup(field, object(old, field), nested, candidate, rootPatch, restoring);
+                v = mergeGroup(field, object(old, field), nested, candidate, rootPatch, restoring, replaceFull);
             } else {
                 if (old instanceof String && !(v instanceof String) || old instanceof Boolean && !(v instanceof Boolean)) {
                     throw new Invalid(field);
@@ -316,7 +551,8 @@ final class Settings {
                     case "display.clock_format": v = choice(v, field, "system 12h 24h"); break;
                     case "display.clock_date": v = choice(v, field, "none short full"); break;
                     case "display.chip_max_visible": v = integer(v, field, 1, 10); break;
-                    case "display.chip_layout": v = choice(v, field, "row column"); break;
+                    case "display.chip_layout": v = choice(v, field, "row column grid"); break;
+                    case "display.hud_idle_timeout": v = integer(v, field, 0, 600); break;
                     case "display.clock_font": v = FontNames.validate(v, field); break;
                     case "display.clock_weight": v = FontNames.weight(v, field); break;
                     case "display.clock_stroke": v = choice(v, field, "none thin thick"); break;
@@ -358,7 +594,91 @@ final class Settings {
         Map<String, Object> writable = new LinkedHashMap<>(patch);
         if (path.equals("ntfy")) writable.remove("token_set");
         if (path.equals("mqtt")) writable.remove("password_set");
-        rejectUnknown(writable, current, path);
+        if (!restoring) rejectUnknown(writable, current, path);
+        return Collections.unmodifiableMap(next);
+    }
+
+    private static Map<String, Object> validatePositionMap(Map<String, Object> current, Object raw, String field, String allowedValues) {
+        Map<String, Object> patch = object(raw, field);
+        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
+        Map<String, Object> next = new LinkedHashMap<>(current);
+        for (Map.Entry<String, Object> entry : patch.entrySet()) {
+            String pos = entry.getKey();
+            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
+            Object val = entry.getValue();
+            if (val == null) next.remove(pos);
+            else next.put(pos, choice(val, field + "." + pos, allowedValues));
+        }
+        return Collections.unmodifiableMap(next);
+    }
+
+    private static Map<String, Object> validatePositionTitleMap(Map<String, Object> current, Object raw, String field) {
+        Map<String, Object> patch = object(raw, field);
+        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
+        Map<String, Object> next = new LinkedHashMap<>(current);
+        for (Map.Entry<String, Object> entry : patch.entrySet()) {
+            String pos = entry.getKey();
+            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
+            Object val = entry.getValue();
+            if (val == null || "".equals(val)) next.remove(pos);
+            else if (!(val instanceof String)) throw new Invalid(field + "." + pos);
+            else {
+                String s = ((String) val).trim();
+                if (s.isEmpty()) next.remove(pos);
+                else if (s.codePointCount(0, s.length()) > 40
+                        || s.codePoints().anyMatch(ch -> Character.isISOControl(ch) || ch == 0x2028 || ch == 0x2029))
+                    throw new Invalid(field + "." + pos);
+                else next.put(pos, s);
+            }
+        }
+        return Collections.unmodifiableMap(next);
+    }
+
+    private static Map<String, Object> validatePositionBoolMap(Map<String, Object> current, Object raw, String field) {
+        Map<String, Object> patch = object(raw, field);
+        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
+        Map<String, Object> next = new LinkedHashMap<>(current);
+        for (Map.Entry<String, Object> entry : patch.entrySet()) {
+            String pos = entry.getKey();
+            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
+            Object val = entry.getValue();
+            if (val == null) next.remove(pos);
+            else if (!(val instanceof Boolean)) throw new Invalid(field + "." + pos);
+            else next.put(pos, val);
+        }
+        return Collections.unmodifiableMap(next);
+    }
+
+    private static Map<String, Object> validatePositionColorMap(Map<String, Object> current, Object raw, String field) {
+        Map<String, Object> patch = object(raw, field);
+        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
+        Map<String, Object> next = new LinkedHashMap<>(current);
+        for (Map.Entry<String, Object> entry : patch.entrySet()) {
+            String pos = entry.getKey();
+            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
+            Object val = entry.getValue();
+            if (val == null || "".equals(val)) next.remove(pos);
+            else if (!Style.validColor(val)) throw new Invalid(field + "." + pos);
+            else next.put(pos, ((String) val).toUpperCase(java.util.Locale.ROOT));
+        }
+        return Collections.unmodifiableMap(next);
+    }
+
+    private static Map<String, Object> validatePositionOpacityMap(Map<String, Object> current, Object raw, String field) {
+        Map<String, Object> patch = object(raw, field);
+        Set<String> validPositions = new HashSet<>(Arrays.asList(ChipSpec.POSITIONS.split(" ")));
+        Map<String, Object> next = new LinkedHashMap<>(current);
+        for (Map.Entry<String, Object> entry : patch.entrySet()) {
+            String pos = entry.getKey();
+            if (!validPositions.contains(pos)) throw new Invalid(field + "." + pos);
+            Object val = entry.getValue();
+            if (val == null) next.remove(pos);
+            else {
+                int op = integer(val, field + "." + pos, 0, 100);
+                if (op % 5 != 0) throw new Invalid(field + "." + pos);
+                next.put(pos, op);
+            }
+        }
         return Collections.unmodifiableMap(next);
     }
 
@@ -422,6 +742,125 @@ final class Settings {
         return (String) value;
     }
 
+    private Map<String, Object> migrateCollidingLooks(Map<String, Object> doc, boolean restoring, Map<String, String> captured) {
+        Object rawLooks = doc.get("looks");
+        if (!(rawLooks instanceof List)) return restoring ? migrateRenamedLooks(doc, Collections.emptySet(), captured) : doc;
+        List<?> list = (List<?>) rawLooks;
+        Set<String> customIds = new HashSet<>();
+        Set<String> taken = new HashSet<>(Look.BUILTIN_IDS);
+        for (Object item : list) {
+            if (item instanceof Map && ((Map<?, ?>) item).get("id") instanceof String) {
+                String id = (String) ((Map<?, ?>) item).get("id");
+                taken.add(id);
+                customIds.add(id);
+            }
+        }
+        Map<String, String> renamed = new LinkedHashMap<>();
+        List<Object> nextLooks = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (item instanceof Map) {
+                @SuppressWarnings("unchecked")
+                Map<String, Object> row = new LinkedHashMap<>((Map<String, Object>) item);
+                Object rawId = row.get("id");
+                if (rawId instanceof String && ((String) rawId).matches("[a-z0-9_]{1,32}")
+                        && Look.builtin((String) rawId) != null && !renamed.containsKey(rawId)) {
+                    String oldId = (String) rawId;
+                    String stem = oldId.substring(0, Math.min(oldId.length(), 25)) + "_custom";
+                    String candidate = stem;
+                    for (int n = 2; taken.contains(candidate) || Look.builtin(candidate) != null; n++) {
+                        String suffix = "_custom_" + n;
+                        candidate = oldId.substring(0, Math.min(oldId.length(), 32 - suffix.length())) + suffix;
+                    }
+                    taken.add(candidate);
+                    customIds.remove(oldId);
+                    customIds.add(candidate);
+                    renamed.put(oldId, candidate);
+                    row.put("id", candidate);
+                    nextLooks.add(row);
+                    continue;
+                }
+            }
+            nextLooks.add(item);
+        }
+        if (restoring && !customIds.contains("quickbars") && referencesLook(doc, "quickbars")) {
+            renamed.put("quickbars", "quick-controls");
+        }
+        if (renamed.isEmpty()) return doc;
+        captured.putAll(renamed);
+        return applyLookRenames(doc, nextLooks, renamed, restoring);
+    }
+
+    private Map<String, Object> migrateRenamedLooks(Map<String, Object> doc, Set<String> customIds, Map<String, String> captured) {
+        if (customIds.contains("quickbars") || !referencesLook(doc, "quickbars")) return doc;
+        Map<String, String> renamed = new LinkedHashMap<>();
+        renamed.put("quickbars", "quick-controls");
+        captured.putAll(renamed);
+        return applyLookRenames(doc, null, renamed, true);
+    }
+
+    private static boolean referencesLook(Map<String, Object> doc, String lookId) {
+        if (doc.get("display") instanceof Map && lookId.equals(((Map<?, ?>) doc.get("display")).get("chip_look"))) {
+            return true;
+        }
+        if (doc.get("categories") instanceof List) {
+            for (Object item : (List<?>) doc.get("categories")) {
+                if (item instanceof Map && lookId.equals(((Map<?, ?>) item).get("look"))) return true;
+            }
+        }
+        if (doc.get("ntfy") instanceof Map && ((Map<?, ?>) doc.get("ntfy")).get("topics") instanceof List) {
+            for (Object item : (List<?>) ((Map<?, ?>) doc.get("ntfy")).get("topics")) {
+                if (item instanceof Map && lookId.equals(((Map<?, ?>) item).get("look"))) return true;
+            }
+        }
+        return false;
+    }
+
+    private Map<String, Object> applyLookRenames(Map<String, Object> doc, List<Object> nextLooks, Map<String, String> renamed, boolean restoring) {
+        if (restoring) migratedLookIds = Collections.unmodifiableMap(renamed);
+        Map<String, Object> migrated = new LinkedHashMap<>(doc);
+        if (nextLooks != null) migrated.put("looks", nextLooks);
+        if (migrated.get("categories") instanceof List) {
+            List<?> cats = (List<?>) migrated.get("categories");
+            List<Object> nextCats = new ArrayList<>(cats.size());
+            for (Object item : cats) {
+                if (item instanceof Map && renamed.containsKey(((Map<?, ?>) item).get("look"))) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> row = new LinkedHashMap<>((Map<String, Object>) item);
+                    row.put("look", renamed.get(row.get("look")));
+                    nextCats.add(row);
+                } else {
+                    nextCats.add(item);
+                }
+            }
+            migrated.put("categories", nextCats);
+        }
+        if (migrated.get("display") instanceof Map && renamed.containsKey(((Map<?, ?>) migrated.get("display")).get("chip_look"))) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> display = new LinkedHashMap<>((Map<String, Object>) migrated.get("display"));
+            display.put("chip_look", renamed.get(display.get("chip_look")));
+            migrated.put("display", display);
+        }
+        if (migrated.get("ntfy") instanceof Map && ((Map<?, ?>) migrated.get("ntfy")).get("topics") instanceof List) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> ntfy = new LinkedHashMap<>((Map<String, Object>) migrated.get("ntfy"));
+            List<?> topicsList = (List<?>) ntfy.get("topics");
+            List<Object> nextTopics = new ArrayList<>(topicsList.size());
+            for (Object item : topicsList) {
+                if (item instanceof Map && renamed.containsKey(((Map<?, ?>) item).get("look"))) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> row = new LinkedHashMap<>((Map<String, Object>) item);
+                    row.put("look", renamed.get(row.get("look")));
+                    nextTopics.add(row);
+                } else {
+                    nextTopics.add(item);
+                }
+            }
+            ntfy.put("topics", nextTopics);
+            migrated.put("ntfy", ntfy);
+        }
+        return migrated;
+    }
+
     private static Map<String, Look> replaceLooks(Object value) {
         if (!(value instanceof List) || ((List<?>) value).size() > 32) throw new Invalid("looks");
         Map<String, Look> result = new TreeMap<>();
@@ -453,8 +892,27 @@ final class Settings {
     synchronized Map<String, Object> putCategory(String key, Map<String, Object> patch) {
         String id = id(key, "id");
         if (!categories.containsKey(id) && categories.size() == 32) throw new Api.Failure(409, "too many categories");
-        Category updated = categories.getOrDefault(id, Category.base(id)).merge(patch, "category", true);
+        Category existing = categories.get(id);
+        Map<String, Object> effectivePatch = patch;
+        if (patch != null && patch.get("look") instanceof String) {
+            String rawLook = (String) patch.get("look");
+            String mappedLook = resolveExternalLookId(rawLook);
+            if (mappedLook != null && !mappedLook.equals(rawLook)) {
+                effectivePatch = new LinkedHashMap<>(patch);
+                effectivePatch.put("look", mappedLook);
+            }
+        }
+        Category updated = (existing == null ? Category.base(id) : existing).merge(effectivePatch, "category", true);
         if (!hasLook(updated.look)) throw new Invalid("category.look");
+        if (!entitlements.isPro()) {
+            if (Entitlements.isProBuiltinLook(updated.look)
+                    && (existing == null || !updated.look.equals(existing.look))) {
+                entitlements.requirePro("the " + updated.look + " look");
+            }
+            if (Entitlements.hasNewProStyleOverride(existing == null ? null : existing.overrides, updated.overrides)) {
+                entitlements.requirePro("advanced visual effects");
+            }
+        }
         Map<String, Category> next = new LinkedHashMap<>(categories);
         next.put(id, updated);
         commit(groups, next, customLooks);
@@ -470,14 +928,137 @@ final class Settings {
         apply(Json.fields("categories", rows(next)), false);
     }
 
+    private void enforceProSettings(Map<String, Object> patch, Map<String, Object> next,
+            Map<String, Category> entries, Map<String, Look> looks) {
+        if (patch.containsKey("looks")) {
+            for (Look l : looks.values()) {
+                Look prev = customLooks.get(l.id);
+                if (Entitlements.hasNewProStyleOverride(prev == null ? null : prev.style, l.style)) {
+                    entitlements.requirePro("advanced visual effects");
+                }
+            }
+        }
+        if (patch.containsKey("categories")) {
+            for (Category c : entries.values()) {
+                Category prev = categories.get(c.id);
+                if (Entitlements.isProBuiltinLook(c.look) && (prev == null || !c.look.equals(prev.look))) {
+                    entitlements.requirePro("the " + c.look + " look");
+                }
+                if (Entitlements.hasNewProStyleOverride(prev == null ? null : prev.overrides, c.overrides)) {
+                    entitlements.requirePro("advanced visual effects");
+                }
+            }
+        }
+        if (patch.get("ntfy") instanceof Map && ((Map<?, ?>) patch.get("ntfy")).containsKey("topics")) {
+            Map<String, String> prevTopicLooks = new LinkedHashMap<>();
+            for (Map<String, Object> prevTopic : topics(object(groups.get("ntfy"), "ntfy"))) {
+                if (prevTopic.get("topic") instanceof String && prevTopic.get("look") instanceof String) {
+                    prevTopicLooks.put((String) prevTopic.get("topic"), (String) prevTopic.get("look"));
+                }
+            }
+            for (Map<String, Object> topic : topics(object(next.get("ntfy"), "ntfy"))) {
+                String look = (String) topic.get("look");
+                String prevLook = topic.get("topic") instanceof String ? prevTopicLooks.get(topic.get("topic")) : null;
+                if (Entitlements.isProBuiltinLook(look) && !look.equals(prevLook)) {
+                    entitlements.requirePro("the " + look + " look");
+                }
+            }
+        }
+        if (patch.get("display") instanceof Map) {
+            Map<String, Object> dp = object(patch.get("display"), "display");
+            Map<String, Object> curDisp = display();
+            if (dp.containsKey("chip_look")) {
+                String cl = (String) object(next.get("display"), "display").get("chip_look");
+                if (Entitlements.isProBuiltinLook(cl) && !cl.equals(curDisp.get("chip_look"))) {
+                    entitlements.requirePro("the " + cl + " look");
+                }
+            }
+            if ("grid".equals(dp.get("chip_layout")) && !"grid".equals(curDisp.get("chip_layout"))) {
+                entitlements.requirePro("grid layout");
+            }
+            if (dp.get("chip_layouts") instanceof Map) {
+                Map<?, ?> curMap = curDisp.get("chip_layouts") instanceof Map ? (Map<?, ?>) curDisp.get("chip_layouts") : Collections.emptyMap();
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_layouts")).entrySet()) {
+                    if ("grid".equals(e.getValue()) && !"grid".equals(curMap.get(e.getKey()))) {
+                        entitlements.requirePro("grid layout");
+                    }
+                }
+            }
+            if (dp.get("chip_docks") instanceof Map) {
+                Map<?, ?> curMap = curDisp.get("chip_docks") instanceof Map ? (Map<?, ?>) curDisp.get("chip_docks") : Collections.emptyMap();
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_docks")).entrySet()) {
+                    if ("panel".equals(e.getValue()) && !"panel".equals(curMap.get(e.getKey()))) {
+                        entitlements.requirePro("Quick Controls panel dock");
+                    }
+                }
+            }
+            if (dp.get("chip_dock_titles") instanceof Map) {
+                Map<?, ?> curMap = curDisp.get("chip_dock_titles") instanceof Map ? (Map<?, ?>) curDisp.get("chip_dock_titles") : Collections.emptyMap();
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_dock_titles")).entrySet()) {
+                    Object v = e.getValue();
+                    if (v instanceof String && !((String) v).trim().isEmpty() && !v.equals(curMap.get(e.getKey()))) {
+                        entitlements.requirePro("Quick Controls panel styling");
+                    }
+                }
+            }
+            if (dp.get("chip_dock_clocks") instanceof Map) {
+                Map<?, ?> curMap = curDisp.get("chip_dock_clocks") instanceof Map ? (Map<?, ?>) curDisp.get("chip_dock_clocks") : Collections.emptyMap();
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_dock_clocks")).entrySet()) {
+                    if (Boolean.TRUE.equals(e.getValue()) && !Boolean.TRUE.equals(curMap.get(e.getKey()))) {
+                        entitlements.requirePro("Quick Controls panel styling");
+                    }
+                }
+            }
+            if (dp.get("chip_dock_colors") instanceof Map) {
+                Map<?, ?> curMap = curDisp.get("chip_dock_colors") instanceof Map ? (Map<?, ?>) curDisp.get("chip_dock_colors") : Collections.emptyMap();
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_dock_colors")).entrySet()) {
+                    Object v = e.getValue();
+                    if (v instanceof String && !((String) v).isEmpty() && !v.equals(curMap.get(e.getKey()))) {
+                        entitlements.requirePro("Quick Controls panel styling");
+                    }
+                }
+            }
+            if (dp.get("chip_dock_opacities") instanceof Map) {
+                Map<?, ?> curMap = curDisp.get("chip_dock_opacities") instanceof Map ? (Map<?, ?>) curDisp.get("chip_dock_opacities") : Collections.emptyMap();
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_dock_opacities")).entrySet()) {
+                    Object v = e.getValue();
+                    if (v instanceof Number && !v.equals(curMap.get(e.getKey()))) {
+                        entitlements.requirePro("Quick Controls panel styling");
+                    }
+                }
+            }
+            if (dp.get("chip_dock_transitions") instanceof Map) {
+                Map<?, ?> curMap = curDisp.get("chip_dock_transitions") instanceof Map ? (Map<?, ?>) curDisp.get("chip_dock_transitions") : Collections.emptyMap();
+                for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_dock_transitions")).entrySet()) {
+                    if ("slide".equals(e.getValue()) && !"slide".equals(curMap.get(e.getKey()))) {
+                        entitlements.requirePro("Quick Controls panel styling");
+                    }
+                }
+            }
+            if (dp.get("hud_idle_timeout") instanceof Number && ((Number) dp.get("hud_idle_timeout")).intValue() > 0) {
+                Object curTimeout = curDisp.get("hud_idle_timeout");
+                int curVal = curTimeout instanceof Number ? ((Number) curTimeout).intValue() : 0;
+                if (((Number) dp.get("hud_idle_timeout")).intValue() != curVal) {
+                    entitlements.requirePro("HUD idle auto-close");
+                }
+            }
+        }
+    }
+
     private void commit(Map<String, Object> next, Map<String, Category> entries, Map<String, Look> looks) {
+        commit(next, entries, looks, lookAliases);
+    }
+
+    private void commit(Map<String, Object> next, Map<String, Category> entries, Map<String, Look> looks, Map<String, String> nextAliases) {
         if (groups.equals(next) && rows(categories).equals(rows(entries))
-                && lookDocuments(customLooks).equals(lookDocuments(looks))) return;
+                && lookDocuments(customLooks).equals(lookDocuments(looks))
+                && lookAliases.equals(nextAliases)) return;
         int updated = Math.incrementExact(revision);
-        save.accept(Json.stringify(document(updated, next, entries, looks)));
+        save.accept(Json.stringify(document(updated, next, entries, looks, nextAliases)));
         groups = next;
         categories = entries;
         customLooks = looks;
+        lookAliases = nextAliases;
         revision = updated;
         events.add("settings.changed", Json.fields("revision", revision));
     }

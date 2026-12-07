@@ -55,7 +55,7 @@ actions:
 
 ## Show the porch camera when the doorbell rings
 
-When the doorbell rings, show its muted feed over the program. Select **Expand** for fullscreen or **Dismiss** to close. [Watch the same controls with a meadow camera](../docs/images/field-camera.mp4)
+When the doorbell rings, show its muted feed over the program. Select **Expand** for fullscreen or **Dismiss** to close. [Watch the Front Porch doorbell expand](../docs/images/field-camera.mp4)
 
 ```yaml
 alias: Show the live porch camera when the doorbell rings
@@ -476,3 +476,65 @@ actions:
 ```
 
 A press is applied locally even while Home Assistant is disconnected. Home Assistant drops button presses more than 30 seconds old. Keep pending work in a helper or sensor if another controller needs to reconcile it later.
+
+## Control lights, climate, and cameras from the TV HUD
+
+![Quick Controls Pro 2-column drawer with Living Room AC, spinning Ceiling Fan, Sconces dimmer slider, and active Front Porch live PiP](../docs/images/quick-controls-panel.webp)
+
+You don’t need custom chip automations for everyday smart-home controls. Open **Settings → Devices & services → Herald → Configure → HUD Quick Controls** on any paired TV, select up to **3 entities Free** (or up to **10 with [Herald Pro](https://herald.tbrkr.co/#pro)** — lights, switches, fans, thermostats, cameras, locks, garage doors, media players, scripts, or sensors), and choose **Square tiles**, **Control tiles**, **Icon only**, **Status chips**, or Pro **Quick Controls** cards.
+
+To add a dashboard button that opens the TV’s Quick Controls HUD on demand:
+
+```yaml
+type: button
+name: Living Room Quick Controls
+icon: mdi:remote-tv
+tap_action:
+  action: perform-action
+  perform_action: herald.set_hud
+  data:
+    entity_id: notify.living_room_tv
+    state: open
+```
+
+[Full HUD Quick Controls guide (layouts, remote cheat sheet, per-domain table, and YAML overrides)](../docs/QUICK_CONTROLS.md)
+
+## Show a live-updating Metrics card (Herald Pro)
+
+Send up to 6 configurable rows of `label`, optional `value`, optional `progress` (`0–100`), and optional `#RRGGBB` `color`. Reuse the same `id` from any automation or script to update values and progress bars in place:
+
+```yaml
+action: herald.show_card
+data:
+  id: home_energy_snapshot
+  title: Home Energy
+  look: vfd
+  metrics:
+    - label: Solar generation
+      value: "{{ states('sensor.solar_power') }} W"
+      progress: 78
+      color: "#FBBF24"
+    - label: Home battery
+      value: "{{ states('sensor.battery_soc') }}%"
+      progress: "{{ states('sensor.battery_soc') | int(0) }}"
+      color: "#34D399"
+    - label: Grid import
+      value: "{{ states('sensor.grid_power') }} W"
+```
+
+## Float a Home Assistant Lovelace view over TV (Herald Pro)
+
+Display any local Home Assistant dashboard path directly over live TV (requires Home Assistant `trusted_networks` login bypass for the TV's local IP because TV WebViews do not carry HA session credentials). Omit `title` to render a frameless edge-to-edge dashboard card:
+
+```yaml
+action: herald.show_card
+data:
+  id: weather_radar
+  title: Weather
+  web:
+    lovelace_path: /lovelace/weather?kiosk
+    height: 420
+    zoom: 95
+  style:
+    duration: 25
+```

@@ -1,0 +1,113 @@
+blueprint:
+  name: Herald — Doorbell / Motion Camera PiP (Cinema PiP)
+  description: >-
+    Show a frameless live camera feed using Herald's Cinema PiP (viewport) Look
+    when a doorbell rings or motion is detected, and clear it automatically after motion stops.
+  domain: automation
+  input:
+    trigger_entity:
+      name: Doorbell or motion binary sensor
+      selector:
+        entity:
+          domain: binary_sensor
+    camera_entity:
+      name: Camera
+      selector:
+        entity:
+          domain: camera
+    card_title:
+      name: Card title
+      default: Front Door
+      selector:
+        text: {}
+    target_tvs:
+      name: Target Herald TVs
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    cooldown_seconds:
+      name: Keep visible after clear (seconds)
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 180
+          unit_of_measurement: s
+    play_chime:
+      name: Play TV chime
+      default: true
+      selector:
+        boolean: {}
+    audio_focus:
+      name: TV audio focus while chiming
+      default: duck
+      selector:
+        select:
+          options:
+            - none
+            - duck
+            - pause
+
+mode: restart
+
+trigger:
+  - platform: state
+    entity_id: !input trigger_entity
+    to: "on"
+    id: active
+  - platform: state
+    entity_id: !input trigger_entity
+    to: "off"
+    for:
+      seconds: !input cooldown_seconds
+    id: clear
+
+variables:
+  target_devices: !input target_tvs
+  cam: !input camera_entity
+  title_text: !input card_title
+  use_chime: !input play_chime
+  focus_mode: !input audio_focus
+  card_key: "{{ 'bp_cam_' ~ (cam | slugify)[:44] ~ '_' ~ (cam | sha256)[:8] }}"
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: active
+        sequence:
+          - action: herald.show_card
+            data: >-
+              {% set d = {
+                'id': card_key,
+                'category': 'doorbell',
+                'look': 'viewport',
+                'title': title_text | string,
+                'video': {'camera': cam},
+                'buttons': [
+                  {'id': 'expand', 'label': 'Expand', 'action': 'expand'},
+                  {'id': 'dismiss', 'label': 'Dismiss', 'action': 'dismiss'}
+                ],
+                'style': {
+                  'duration': 120,
+                  'sound': 'chime' if use_chime else 'none',
+                  'audio_focus': focus_mode
+                }
+              } %}
+              {% if target_devices | length > 0 %}
+                {% set d = dict(d, device_id=target_devices) %}
+              {% endif %}
+              {{ d }}
+      - conditions:
+          - condition: trigger
+            id: clear
+        sequence:
+          - action: herald.clear_card
+            data: >-
+              {% set d = {'id': card_key} %}
+              {% if target_devices | length > 0 %}
+                {% set d = dict(d, device_id=target_devices) %}
+              {% endif %}
+              {{ d }}

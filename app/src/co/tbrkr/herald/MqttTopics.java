@@ -56,11 +56,17 @@ final class MqttTopics {
 
         switch (name) {
             case "notify": case "card":
-                Map<String,Object> answer = SpokenCards.post(new CardSpec(body, settings),
+                CardSpec spec = new CardSpec(body, settings);
+                settings.enforceCard(spec);
+                Map<String,Object> answer = SpokenCards.post(spec,
                         name.equals("card") && body.containsKey("announce"), body.get("announce"), settings, backend, cards, ids);
                 if (name.equals("card") && answer.containsKey("announce")) result.put("announce", answer.get("announce"));
                 break;
-            case "announce": backend.announce(new AnnounceSpec(body, settings)); break;
+            case "announce":
+                AnnounceSpec announcement = new AnnounceSpec(body, settings);
+                if (announcement.card != null) settings.enforceCard(announcement.card);
+                backend.announce(announcement);
+                break;
             case "clear":
                 if (body.size() != 1) throw CardSpec.bad("json");
                 if (body.containsKey("id")) {

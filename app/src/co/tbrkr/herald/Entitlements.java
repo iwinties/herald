@@ -1,0 +1,257 @@
+package co.tbrkr.herald;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Single source of truth for Herald Free vs. Pro feature entitlements.
+ *
+ * <p>Combines offline ECDSA P-256 household licenses (activated via QR phone checkout or Home Assistant)
+ * with a clean hook for Google Play Billing ({@link #setPlayPro(boolean)}) when Play Store builds ship.
+ */
+final class Entitlements {
+    /**
+     * False for GitHub/direct APKs (shows QR phone activation). Set true via manifest meta-data
+     * ({@code co.tbrkr.herald.PLAY_BUILD}) in Play Store AAB builds so external checkout links/QR
+     * codes are omitted.
+     */
+    static final String PLAY_BUILD_META = "co.tbrkr.herald.PLAY_BUILD";
+    private static volatile boolean playBuild = false;
+    static final String PRO_BASE_URL = "https://herald.tbrkr.co";
+    static final String PRO_PRICE_LABEL = "$5.99 one-time · whole household";
+    static final int FREE_QUICK_CONTROLS_LIMIT = 3;
+
+    static boolean isPlayBuild() { return playBuild; }
+
+    static void setPlayBuild(boolean value) { playBuild = value; }
+
+    /** All 9 built-in Looks from 0.6.3 plus Cinema PiP (viewport) remain free forever. */
+    static final Set<String> FREE_LOOKS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "classic", "glass", "minimal", "banner", "alert", "pill",
+            "paper-note", "night-shift", "on-air", "viewport")));
+
+    /** Style v3 visual primitives gated on explicit user/card/chip/custom-Look overrides. */
+    static final Set<String> PRO_STYLE_KEYS = Style.VISUAL_PRIMITIVES_DEFAULTS.keySet();
+
+    private final File file;
+    private final File deactivatedFile;
+    private final byte[] publicKey;
+    private volatile Runnable onChange;
+    private LicenseToken.Claim claim;
+    private boolean playPro;
+    private boolean deactivated;
+
+    Entitlements(File file) {
+        this(file, null);
+    }
+
+    Entitlements(File file, byte[] customPublicKey) {
+        this.file = file;
+        this.deactivatedFile = file == null ? null : new File(file.getParentFile(), file.getName() + ".deactivated");
+        this.publicKey = customPublicKey;
+        load();
+    }
+
+    /** Test/helper constructor for an in-memory entitlement state with no disk backing. */
+    static Entitlements memory(boolean pro) {
+        Entitlements e = new Entitlements(null, null);
+        e.playPro = pro;
+        return e;
+    }
+
+    void setOnChange(Runnable listener) {
+        this.onChange = listener;
+    }
+
+    synchronized boolean isPro() {
+        if (playPro) return true;
+        return claim != null && claim.isActive(System.currentTimeMillis() / 1000L);
+    }
+
+    synchronized void setPlayPro(boolean owned) {
+        boolean before = isPro();
+        playPro = owned;
+        if (before != isPro()) notifyChanged();
+    }
+
+    synchronized LicenseToken.Claim activate(String token) {
+        LicenseToken.Claim verified = publicKey == null
+                ? LicenseToken.verify(token)
+                : LicenseToken.verify(token, publicKey, System.currentTimeMillis() / 1000L);
+        if (verified == null) throw new Api.Failure(400, "invalid license");
+        boolean changed = claim == null || !verified.rawToken.equals(claim.rawToken);
+        // Commit durable storage before mutating memory or notifying listeners.
+        save(verified.rawToken);
+        if (deactivatedFile != null && deactivatedFile.exists()) {
+            deactivatedFile.delete();
+        }
+        claim = verified;
+        deactivated = false;
+        if (changed) notifyChanged();
+        return verified;
+    }
+
+    synchronized boolean clearLicense() {
+        boolean had = claim != null;
+        if (file != null && file.exists() && !file.delete()) {
+            throw new Api.Failure(500, "license store failed");
+        }
+        claim = null;
+        deactivated = true;
+        if (deactivatedFile != null) {
+            try {
+                File dir = deactivatedFile.getParentFile();
+                if (dir != null) dir.mkdirs();
+                try (FileOutputStream out = new FileOutputStream(deactivatedFile)) {
+                    out.write("1\n".getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
+            } catch (IOException ignored) { /* best effort opt-out marker */ }
+        }
+        if (had) notifyChanged();
+        return had;
+    }
+
+    synchronized boolean isDeactivated() {
+        return !isPro() && deactivated;
+    }
+
+    synchronized String rawToken() {
+        if (claim == null || !claim.isActive(System.currentTimeMillis() / 1000L)) return null;
+        return claim.rawToken;
+    }
+
+    synchronized Map<String, Object> status() {
+        boolean active = isPro();
+        String source = playPro ? "play" : (active ? "license" : "free");
+        Map<String, Object> m = Json.fields(
+                "pro", active,
+                "source", source,
+                "deactivated", !active && deactivated,
+                "play_build", isPlayBuild());
+        if (claim != null && claim.isActive(System.currentTimeMillis() / 1000L)) {
+            m.put("id", claim.id);
+            m.put("issued_at", claim.issuedAt);
+            if (claim.expiresAt != null) m.put("expires_at", claim.expiresAt);
+        }
+        return m;
+    }
+
+    static boolean isFreeLook(String lookId) {
+        return lookId == null || FREE_LOOKS.contains(lookId);
+    }
+
+    static boolean isProBuiltinLook(String lookId) {
+        return lookId != null && Look.builtin(lookId) != null && !FREE_LOOKS.contains(lookId);
+    }
+
+    static boolean hasProStyleOverride(Map<String, Object> style) {
+        return hasNewProStyleOverride(null, style);
+    }
+
+    static boolean hasNewProStyleOverride(Map<String, Object> existing, Map<String, Object> next) {
+        if (next == null || next.isEmpty()) return false;
+        if ("edge_glow".equals(next.get("layout")) && (existing == null || !"edge_glow".equals(existing.get("layout")))) {
+            return true;
+        }
+        for (Map.Entry<String, Object> def : Style.VISUAL_PRIMITIVES_DEFAULTS.entrySet()) {
+            String key = def.getKey();
+            if (!next.containsKey(key)) continue;
+            Object v = next.get(key);
+            if (v == null || def.getValue().equals(v)) continue;
+            if (existing != null && v.equals(existing.get(key))) continue;
+            return true;
+        }
+        return false;
+    }
+
+    static Map<String, Object> stripProStyleKeys(Map<String, Object> style) {
+        java.util.LinkedHashMap<String, Object> cleaned = new java.util.LinkedHashMap<>();
+        if (style == null) return cleaned;
+        for (Map.Entry<String, Object> entry : style.entrySet()) {
+            String key = entry.getKey();
+            if (PRO_STYLE_KEYS.contains(key)) continue;
+            if ("layout".equals(key) && "edge_glow".equals(entry.getValue())) continue;
+            cleaned.put(key, entry.getValue());
+        }
+        return cleaned;
+    }
+
+    void enforceCard(CardSpec spec) {
+        if (isPro() || spec == null) return;
+        if (!spec.metrics.isEmpty()) requirePro("metrics cards");
+        if (spec.web != null) requirePro("web cards");
+        if (isProBuiltinLook(spec.requestedLook)) requirePro("the " + spec.requestedLook + " look");
+        if (hasProStyleOverride(spec.requestedStyle)) requirePro("advanced visual effects");
+        if (spec.wall != null) {
+            for (CardSpec cell : spec.wall) enforceCard(cell);
+        }
+    }
+
+    void requirePro(String feature) {
+        if (!isPro()) {
+            String msg = isPlayBuild()
+                    ? "Herald Pro required for " + feature
+                    : "Herald Pro required for " + feature + " (" + PRO_BASE_URL + ")";
+            throw new Api.Failure(402, msg);
+        }
+    }
+
+    private void load() {
+        if (deactivatedFile != null && deactivatedFile.isFile()) {
+            deactivated = true;
+        }
+        if (file == null || !file.isFile()) return;
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[LicenseToken.MAX_LENGTH + 16];
+            int n = in.read(buf);
+            if (n <= 0) return;
+            String raw = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+            LicenseToken.Claim verified = publicKey == null
+                    ? LicenseToken.verify(raw)
+                    : LicenseToken.verify(raw, publicKey, System.currentTimeMillis() / 1000L);
+            if (verified != null) {
+                claim = verified;
+                deactivated = false;
+            }
+        } catch (IOException ignored) {
+            // Treat unreadable license file as free tier until reactivated.
+        }
+    }
+
+    private void save(String token) {
+        if (file == null) return;
+        File parent = file.getParentFile();
+        if (parent != null && !parent.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+        File tmp = new File(file.getPath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(token.getBytes(StandardCharsets.UTF_8));
+            out.getFD().sync();
+        } catch (IOException e) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            throw new Api.Failure(500, "license store failed");
+        }
+        if (!tmp.renameTo(file)) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            throw new Api.Failure(500, "license store failed");
+        }
+    }
+
+    private void notifyChanged() {
+        Runnable r = onChange;
+        if (r != null) r.run();
+    }
+}

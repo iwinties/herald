@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
+import java.util.function.UnaryOperator;
 
 final class ChipBoard {
     private Map<String, ChipSpec> chips = new LinkedHashMap<>();
@@ -20,18 +21,67 @@ final class ChipBoard {
     private final LongSupplier clock;
 
     private final Predicate<String> knownLook;
+    private final UnaryOperator<String> remapLook;
+    private final UnaryOperator<String> externalAlias;
+    private Entitlements entitlements = Entitlements.memory(true);
+    private boolean discardedStored;
 
     ChipBoard(File file, LongSupplier clock, Predicate<String> knownLook) {
+        this(file, clock, knownLook, UnaryOperator.identity(), UnaryOperator.identity());
+    }
+
+    ChipBoard(File file, LongSupplier clock, Predicate<String> knownLook, UnaryOperator<String> remapLook) {
+        this(file, clock, knownLook, remapLook, UnaryOperator.identity());
+    }
+
+    ChipBoard(File file, LongSupplier clock, Predicate<String> knownLook, UnaryOperator<String> remapLook,
+            UnaryOperator<String> externalAlias) {
         this.knownLook = knownLook;
+        this.remapLook = remapLook == null ? UnaryOperator.identity() : remapLook;
+        this.externalAlias = externalAlias == null ? UnaryOperator.identity() : externalAlias;
         this.file = file;
         this.clock = clock;
         if (file.isFile()) {
+            String json = null;
+            boolean readFailed = false;
             try {
-                String json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-                chips = parse(Json.parse(json), true);
-            } catch (IOException e) { throw storeFailed(); }
+                json = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                discardedStored = true;
+                readFailed = true;
+            }
+            if (!readFailed) {
+                boolean[] remapped = new boolean[1];
+                Map<String, ChipSpec> loaded;
+                try {
+                    loaded = parse(Json.parse(json), true, remapped);
+                } catch (RuntimeException e) {
+                    discardedStored = true;
+                    backupCorrupt(file);
+                    loaded = new LinkedHashMap<>();
+                    remapped[0] = true;
+                }
+                chips = loaded;
+                if (remapped[0]) {
+                    try {
+                        save(chips);
+                    } catch (Api.Failure ignored) {
+                        // Preserve valid loaded chips in memory and leave the original file intact on
+                        // disk when migration persistence fails, so it retries on the next write/restart.
+                    }
+                }
+            }
         }
     }
+
+    private static void backupCorrupt(File src) {
+        try {
+            File backup = new File(src.getParentFile(), src.getName() + ".corrupt");
+            Files.copy(src.toPath(), backup.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException ignored) { /* best-effort recovery backup */ }
+    }
+
+    boolean discardedStored() { return discardedStored; }
 
     private static Api.Failure storeFailed() { return new Api.Failure(500, "store failed"); }
 
@@ -45,14 +95,45 @@ final class ChipBoard {
     }
 
     private Map<String, ChipSpec> parse(Map<String, Object> doc, boolean stored) {
+        return parse(doc, stored, null);
+    }
+
+    private Map<String, ChipSpec> parse(Map<String, Object> doc, boolean stored, boolean[] remapped) {
         Object rows = doc.get("chips");
         if (!(rows instanceof List)) throw CardSpec.bad("chip");
         Map<String, ChipSpec> result = new LinkedHashMap<>();
         for (Object item : (List<?>) rows) {
-            Map<String, Object> row = CardSpec.object(item, "chip");
-            Object id = row.get("id");
-            if (!CardSpec.key(id) || result.containsKey(id)) throw CardSpec.bad("chip");
-            result.put((String) id, ChipSpec.parse((String) id, row, clock.getAsLong() / 1000, stored, knownLook));
+            try {
+                Map<String, Object> row = CardSpec.object(item, "chip");
+                if (stored) {
+                    Map<String, Object> copy = null;
+                    if (row.get("look") instanceof String) {
+                        String original = (String) row.get("look");
+                        String mapped = remapLook.apply(original);
+                        if (!original.equals(mapped)) {
+                            copy = new LinkedHashMap<>(row);
+                            copy.put("look", mapped);
+                        }
+                    }
+                    if ("quickbar".equals(row.get("variant"))) {
+                        if (copy == null) copy = new LinkedHashMap<>(row);
+                        copy.put("variant", "quick_control");
+                    }
+                    if (copy != null) {
+                        row = copy;
+                        if (remapped != null) remapped[0] = true;
+                    }
+                } else {
+                    row = applyExternalAlias(row);
+                }
+                Object id = row.get("id");
+                if (!CardSpec.key(id) || result.containsKey(id)) throw CardSpec.bad("chip");
+                result.put((String) id, ChipSpec.parse((String) id, row, clock.getAsLong() / 1000, stored, knownLook));
+            } catch (RuntimeException e) {
+                if (!stored) throw e;
+                discardedStored = true;
+                if (remapped != null) remapped[0] = true;
+            }
         }
         return result;
     }
@@ -70,19 +151,75 @@ final class ChipBoard {
         chips = next;
     }
 
+    synchronized void setEntitlements(Entitlements entitlements) {
+        this.entitlements = entitlements == null ? Entitlements.memory(true) : entitlements;
+    }
+
+    private void enforceProChip(ChipSpec chip) {
+        if (entitlements.isPro()) return;
+        if ("quick_control".equals(chip.variant)) entitlements.requirePro("Quick Controls cards");
+        if (chip.button != null && Boolean.TRUE.equals(chip.button.get("step"))) {
+            entitlements.requirePro("live dimmer and thermostat stepping");
+        }
+        if (Entitlements.isProBuiltinLook(chip.look)) {
+            entitlements.requirePro("the " + chip.look + " look");
+        }
+        if (Entitlements.hasProStyleOverride(chip.style)) {
+            entitlements.requirePro("advanced chip visual effects");
+        }
+    }
+
+    private static int countControls(Map<String, ChipSpec> board) {
+        int controls = 0;
+        for (ChipSpec c : board.values()) {
+            if ("control".equals(c.kind)) controls++;
+        }
+        return controls;
+    }
+
+    private void enforceProControlCount(Map<String, ChipSpec> previous, Map<String, ChipSpec> next, ChipSpec incoming) {
+        if (entitlements.isPro()) return;
+        int nextControls = countControls(next);
+        if (nextControls <= Entitlements.FREE_QUICK_CONTROLS_LIMIT) return;
+        // On an already over-limit board (e.g., after Pro -> Free downgrade), never block unrelated
+        // non-control chips (reminders/status), and allow any write that reduces the control count.
+        if (incoming != null && !"control".equals(incoming.kind)) return;
+        if (nextControls < countControls(previous)) return;
+        entitlements.requirePro("more than " + Entitlements.FREE_QUICK_CONTROLS_LIMIT + " quick controls");
+    }
+
+    private Map<String, Object> applyExternalAlias(Map<String, Object> doc) {
+        Object look = doc.get("look");
+        if (!(look instanceof String)) return doc;
+        String mapped = externalAlias.apply((String) look);
+        if (mapped == null || mapped.equals(look)) return doc;
+        Map<String, Object> copy = new LinkedHashMap<>(doc);
+        copy.put("look", mapped);
+        return copy;
+    }
+
     synchronized void put(String id, Map<String, Object> doc) {
         checkId(id);
-        ChipSpec chip = ChipSpec.parse(id, doc, clock.getAsLong() / 1000, false, knownLook);
-        Map<String, ChipSpec> next = live();
+        ChipSpec chip = ChipSpec.parse(id, applyExternalAlias(doc), clock.getAsLong() / 1000, false, knownLook);
+        enforceProChip(chip);
+        Map<String, ChipSpec> current = live();
+        Map<String, ChipSpec> next = new LinkedHashMap<>(current);
         // Renewing a reminder lease preserves its place while still invalidating any armed press.
         ChipSpec previous = next.get(id);
         if (previous != null && (!previous.text.equals(chip.text)
                 || !java.util.Objects.equals(previous.occurrence, chip.occurrence))) next.remove(id);
         next.put(id, chip);
+        enforceProControlCount(current, next, chip);
         save(next);
     }
 
-    synchronized void replace(Map<String, Object> doc) { save(parse(doc, false)); }
+    synchronized void replace(Map<String, Object> doc) {
+        Map<String, ChipSpec> current = live();
+        Map<String, ChipSpec> next = parse(doc, false);
+        for (ChipSpec chip : next.values()) enforceProChip(chip);
+        enforceProControlCount(current, next, null);
+        save(next);
+    }
 
     synchronized boolean delete(String id) {
         checkId(id);
@@ -99,10 +236,21 @@ final class ChipBoard {
     }
 
     synchronized boolean press(ChipSpec selected, EventLog events) {
+        if (selected == null || selected.button == null) return false;
+        return pressAction(selected, (String) selected.button.get("id"), Boolean.TRUE.equals(selected.button.get("keep")), events);
+    }
+
+    synchronized boolean step(ChipSpec selected, boolean up, EventLog events) {
+        if (!entitlements.isPro()) return false;
+        if (selected == null || selected.button == null || !Boolean.TRUE.equals(selected.button.get("step"))) return false;
+        return pressAction(selected, up ? "step_up" : "step_down", true, events);
+    }
+
+    private boolean pressAction(ChipSpec selected, String buttonId, boolean keep, EventLog events) {
         if (selected == null || selected.button == null || chips.get(selected.id) != selected
                 || selected.expiresAt != 0 && selected.expiresAt <= clock.getAsLong() / 1000) return false;
-        if (!Boolean.TRUE.equals(selected.button.get("keep")) && !delete(selected.id)) return false;
-        Map<String,Object> fields = Json.fields("id", selected.id, "button", selected.button.get("id"));
+        if (!keep && !delete(selected.id)) return false;
+        Map<String,Object> fields = Json.fields("id", selected.id, "button", buttonId);
         if (selected.occurrence != null) fields.put("occurrence", selected.occurrence);
         events.add("chip.button", fields);
         return true;
@@ -113,7 +261,14 @@ final class ChipBoard {
         if (next.size() != chips.size()) save(next);
         List<ChipSpec> sorted = new ArrayList<>(next.values());
         Collections.reverse(sorted);
-        sorted.sort(Comparator.comparing(c -> !c.priority.equals("high")));
+        sorted.sort((a, b) -> {
+            int p = Boolean.compare(!a.priority.equals("high"), !b.priority.equals("high"));
+            if (p != 0) return p;
+            if (a.order != null && b.order != null) return Integer.compare(a.order, b.order);
+            if (a.order != null) return -1;
+            if (b.order != null) return 1;
+            return 0;
+        });
         List<Map<String, Object>> rows = new ArrayList<>();
         for (ChipSpec chip : sorted) rows.add(chip.row());
         return rows;

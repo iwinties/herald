@@ -11,13 +11,17 @@ interface Backend {
     EventLog events();
     boolean soundPlaying();
     void ownVideoAudio(long generation, boolean playing);
+    default void ownVideoAudio(long generation, boolean playing, String audioFocus) { ownVideoAudio(generation, playing); }
     void playCardSound(String sound, int volume);
+    default void playCardSound(String sound, int volume, String audioFocus) { playCardSound(sound, volume); }
     void testChime(int volume);
     boolean screenOn();
     boolean overlayAllowed();
     boolean pairingAllowed();
     default boolean pairingVisible() { return false; }
     default boolean hasHudChips() { return false; }
+    /** Installed build edition: "standard", "remote_shortcut", or "play". */
+    default String edition() { return "standard"; }
     /** Google Fonts this TV has downloaded, by file name. */
     default java.util.List<String> downloadedFonts() { return java.util.Collections.emptyList(); }
     boolean showPairingCode(String client, String code, int seconds);

@@ -39,6 +39,7 @@ SAFE_ERRORS = {
     "busy",
     "certificate changed",
     "empty card",
+    "herald pro required",
     "method not allowed",
     "no pairing",
     "not cached",
@@ -155,6 +156,17 @@ class HeraldClient:
                     200 <= response.status < 300 and data.get("ok") is True
                 ):
                     error = data.get("error") if isinstance(data, dict) else None
+                    if response.status == 402:
+                        pro_msg = (
+                            error
+                            if isinstance(error, str)
+                            and re.fullmatch(
+                                r"Herald Pro required for [A-Za-z0-9 _.-]{1,64}(?: \(https://herald\.tbrkr\.co\))?",
+                                error,
+                            )
+                            else "Herald Pro required — unlock on your TV under Settings -> Herald Pro (herald.tbrkr.co)"
+                        )
+                        raise ApiError(402, pro_msg)
                     raise ApiError(
                         response.status,
                         error

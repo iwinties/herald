@@ -5,18 +5,20 @@ import java.util.function.Predicate;
 
 final class ChipSpec {
     static final String POSITIONS = "top_left top top_right bottom_left bottom bottom_right";
-    final String id, text, icon, color, priority, look, position;
+    final String id, text, sublabel, icon, color, priority, look, position;
     /** Null follows display.chip_visibility; otherwise always, with_cards or on_demand for this chip. */
     final String visibility;
     final long expiresAt;
-    final Long outsideUntil;
-    final Map<String,Object> button;
+    final Long outsideUntil, countdownUntil;
+    final String countdownFormat, state, kind, variant, indicator, iconAnimation, badge, tileSize, onColor;
+    final Integer order;
+    final Map<String,Object> button, meter;
     final String occurrence;
     final Map<String,Object> style;
     private static final Style BASE_STYLE = Style.defaults("none", "#FFFFFF", 10, "queue", "medium", "normal");
     private static final java.util.Set<String> STYLE_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
             "icon_color", "text_color", "background", "opacity", "border", "border_color", "chip_shape",
-            "transition_in", "transition_out", "font", "font_weight"));
+            "transition_in", "transition_out", "font", "font_weight", "blur", "surface"));
 
 
     static {
@@ -32,13 +34,34 @@ final class ChipSpec {
             throw CardSpec.bad("chip");
         occurrence = (String) doc.get("occurrence");
         outsideUntil = doc.containsKey("outside_until") ? unixSeconds(doc.get("outside_until")) : null;
+        countdownUntil = doc.containsKey("countdown_until") ? unixSeconds(doc.get("countdown_until")) : null;
         Object t = doc.getOrDefault("text", "");
         Object c = doc.getOrDefault("color", "#FFFFFF");
         if (!(t instanceof String) || ((String) t).length() > 40 || !(c instanceof String)
                 || !((String) c).matches("#[0-9a-fA-F]{6}")) throw CardSpec.bad("chip");
         text = (String) t;
         color = (String) c;
+        sublabel = doc.get("sublabel") == null ? null : singleLine(doc.get("sublabel"), 40);
+        meter = doc.get("meter") == null ? null : parseMeter(doc.get("meter"));
         try {
+            countdownFormat = doc.get("countdown_format") == null ? null
+                    : Settings.choice(doc.get("countdown_format"), "", "auto mmss short");
+            if (countdownFormat != null && countdownUntil == null) throw CardSpec.bad("chip");
+            state = doc.get("state") == null ? null : Settings.choice(doc.get("state"), "", "on off");
+            kind = doc.get("kind") == null ? null : Settings.choice(doc.get("kind"), "", "status control");
+            variant = doc.get("variant") == null ? null : Settings.choice(doc.get("variant"), "", "chip tile compact square icon quick_control");
+            indicator = doc.get("indicator") == null ? null : Settings.choice(doc.get("indicator"), "", "none toggle action level lock");
+            iconAnimation = doc.get("icon_animation") == null ? null : Settings.choice(doc.get("icon_animation"), "", "none spin pulse");
+            badge = doc.get("badge") == null ? null : singleLine(doc.get("badge"), 16);
+            tileSize = doc.get("tile_size") == null ? null : Settings.choice(doc.get("tile_size"), "", "auto compact medium tall");
+            if (doc.get("on_color") != null) {
+                Object oc = doc.get("on_color");
+                if (!(oc instanceof String) || !((String) oc).matches("#[0-9a-fA-F]{6}")) throw CardSpec.bad("chip");
+                onColor = (String) oc;
+            } else {
+                onColor = null;
+            }
+            order = doc.get("order") == null ? null : Settings.integer(doc.get("order"), "", 0, 999);
             Map<String,Object> overrides = CardSpec.object(doc.getOrDefault("style", Json.fields()), "chip");
             if (!STYLE_KEYS.containsAll(overrides.keySet())) throw CardSpec.bad("chip");
             style = java.util.Collections.unmodifiableMap(BASE_STYLE.sparse(overrides, "chip"));
@@ -51,7 +74,7 @@ final class ChipSpec {
             look = (String) requested;
             if (!stored && look != null && !knownLook.test(look)) throw CardSpec.bad("look");
             priority = Settings.choice(doc.getOrDefault("priority", "normal"), "", "normal high");
-            if (text.isEmpty() && icon.equals("none")) throw CardSpec.bad("chip");
+            if (text.isEmpty() && icon.equals("none") && countdownUntil == null) throw CardSpec.bad("chip");
             if (stored) {
                 Object end = doc.get("expires_at");
                 expiresAt = end == null ? 0 : ((Number) end).longValue();
@@ -62,17 +85,113 @@ final class ChipSpec {
         } catch (Settings.Invalid invalid) { throw CardSpec.bad("chip"); }
     }
 
+    private static String singleLine(Object raw, int maxCodePoints) {
+        if (!(raw instanceof String)) throw CardSpec.bad("chip");
+        String s = (String) raw;
+        if (s.codePointCount(0, s.length()) > maxCodePoints
+                || s.codePoints().allMatch(ch -> Character.isWhitespace(ch) || Character.isSpaceChar(ch))
+                || s.codePoints().anyMatch(ch -> Character.isISOControl(ch) || ch == 0x2028 || ch == 0x2029))
+            throw CardSpec.bad("chip");
+        return s;
+    }
+
     private static Map<String,Object> parseButton(Object raw) {
         Map<String,Object> fields = CardSpec.object(raw, "chip");
-        if (!java.util.Arrays.asList("id", "label", "keep").containsAll(fields.keySet())
+        if (!java.util.Arrays.asList("id", "label", "keep", "step", "step_hint", "confirm", "confirm_label").containsAll(fields.keySet())
                 || !CardSpec.key(fields.get("id")) || !(fields.get("label") instanceof String)
-                || !(fields.getOrDefault("keep", false) instanceof Boolean)) throw CardSpec.bad("chip");
-        String label = (String)fields.get("label");
-        if (label.codePointCount(0, label.length()) > 40
-                || label.codePoints().allMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))
-                || label.codePoints().anyMatch(c -> Character.isISOControl(c) || c == 0x2028 || c == 0x2029))
-            throw CardSpec.bad("chip");
+                || !(fields.getOrDefault("keep", false) instanceof Boolean)
+                || !(fields.getOrDefault("step", false) instanceof Boolean)
+                || !(fields.getOrDefault("confirm", false) instanceof Boolean)) throw CardSpec.bad("chip");
+        boolean step = Boolean.TRUE.equals(fields.get("step"));
+        if (step && !Boolean.TRUE.equals(fields.get("keep"))) throw CardSpec.bad("chip");
+        if (fields.containsKey("step_hint")) {
+            if (!step) throw CardSpec.bad("chip");
+            singleLine(fields.get("step_hint"), 24);
+        }
+        boolean confirm = Boolean.TRUE.equals(fields.get("confirm"));
+        if (fields.containsKey("confirm_label")) {
+            if (!confirm) throw CardSpec.bad("chip");
+            singleLine(fields.get("confirm_label"), 40);
+        }
+        singleLine(fields.get("label"), 40);
         return java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(fields));
+    }
+
+    private static double finiteNumber(Object raw, double lo, double hi) {
+        if (!(raw instanceof Number)) throw CardSpec.bad("chip");
+        double v = ((Number) raw).doubleValue();
+        if (!Double.isFinite(v) || v < lo || v > hi) throw CardSpec.bad("chip");
+        return v;
+    }
+
+    private static Map<String,Object> parseMeter(Object raw) {
+        Map<String,Object> fields = CardSpec.object(raw, "chip");
+        if (!java.util.Arrays.asList("value", "min", "max", "step", "unit", "color", "style").containsAll(fields.keySet())
+                || !fields.containsKey("value")) throw CardSpec.bad("chip");
+        double value = finiteNumber(fields.get("value"), -1000d, 10000d);
+        double min = fields.containsKey("min") ? finiteNumber(fields.get("min"), -1000d, 10000d) : 0d;
+        double max = fields.containsKey("max") ? finiteNumber(fields.get("max"), -1000d, 10000d) : 100d;
+        if (max <= min) throw CardSpec.bad("chip");
+        double step = fields.containsKey("step") ? finiteNumber(fields.get("step"), 0.01d, max - min)
+                : Math.min(max - min, Math.max(1d, (max - min) / 10d));
+        String unit = "";
+        if (fields.containsKey("unit") && fields.get("unit") != null) {
+            if (!(fields.get("unit") instanceof String)) throw CardSpec.bad("chip");
+            String u = (String) fields.get("unit");
+            if (u.codePointCount(0, u.length()) > 8
+                    || u.codePoints().anyMatch(ch -> Character.isISOControl(ch) || ch == 0x2028 || ch == 0x2029))
+                throw CardSpec.bad("chip");
+            unit = u;
+        }
+        String color = null;
+        if (fields.containsKey("color") && fields.get("color") != null) {
+            if (!(fields.get("color") instanceof String) || !((String) fields.get("color")).matches("#[0-9a-fA-F]{6}"))
+                throw CardSpec.bad("chip");
+            color = (String) fields.get("color");
+        }
+        String style = "bar";
+        if (fields.containsKey("style") && fields.get("style") != null) {
+            try { style = Settings.choice(fields.get("style"), "", "bar ticks segmented"); }
+            catch (Settings.Invalid invalid) { throw CardSpec.bad("chip"); }
+        }
+        Map<String,Object> out = new java.util.LinkedHashMap<>();
+        out.put("value", value);
+        out.put("min", min);
+        out.put("max", max);
+        out.put("step", step);
+        if (!unit.isEmpty()) out.put("unit", unit);
+        if (color != null) out.put("color", color);
+        if (!"bar".equals(style)) out.put("style", style);
+        return java.util.Collections.unmodifiableMap(out);
+    }
+
+    static float meterFraction(Map<?,?> meter, double value) {
+        if (meter == null) return 0f;
+        double min = meter.get("min") instanceof Number ? ((Number) meter.get("min")).doubleValue() : 0d;
+        double max = meter.get("max") instanceof Number ? ((Number) meter.get("max")).doubleValue() : 100d;
+        if (max <= min) return 0f;
+        return (float) Math.max(0d, Math.min(1d, (value - min) / (max - min)));
+    }
+
+    static double stepMeterValue(Map<?,?> meter, double current, boolean up) {
+        double min = meter.get("min") instanceof Number ? ((Number) meter.get("min")).doubleValue() : 0d;
+        double max = meter.get("max") instanceof Number ? ((Number) meter.get("max")).doubleValue() : 100d;
+        double step = meter.get("step") instanceof Number ? ((Number) meter.get("step")).doubleValue() : 10d;
+        double next = current + (up ? step : -step);
+        double scale = Math.rint(step) == step ? 1d : (Math.abs(step * 10d - Math.rint(step * 10d)) < 1e-6 ? 10d : 100d);
+        next = Math.rint(next * scale) / scale;
+        return Math.max(min, Math.min(max, next));
+    }
+
+    static String formatMeterValue(double value, String unit) {
+        String num;
+        if (Math.abs(value - Math.rint(value)) < 0.001d) num = String.valueOf((long) Math.rint(value));
+        else if (Math.abs(value * 10d - Math.rint(value * 10d)) < 0.001d)
+            num = String.format(java.util.Locale.ROOT, "%.1f", value);
+        else num = String.format(java.util.Locale.ROOT, "%.2f", value);
+        if (unit == null || unit.isEmpty()) return num;
+        if (unit.startsWith("%") || unit.startsWith("°")) return num + unit;
+        return num + " " + unit;
     }
 
     private static long unixSeconds(Object value) {
@@ -88,10 +207,50 @@ final class ChipSpec {
         return new ChipSpec(id, doc, seconds, stored, knownLook);
     }
 
+    static String formatCountdown(long remainingSeconds, String format) {
+        long rem = Math.max(0L, remainingSeconds);
+        long h = rem / 3600L, m = (rem % 3600L) / 60L, s = rem % 60L;
+        if ("short".equals(format)) {
+            if (h >= 24L) return (h / 24L) + "d " + (h % 24L) + "h";
+            if (h > 0L) return m > 0L ? h + "h " + m + "m" : h + "h";
+            if (m > 0L) return m + "m";
+            return s + "s";
+        }
+        if ("mmss".equals(format)) {
+            return h > 0L ? String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s)
+                    : String.format(java.util.Locale.ROOT, "%d:%02d", m, s);
+        }
+        // "auto" (default): crisp tabular clock countdown; switches to d/h beyond 24h.
+        if (h >= 24L) return (h / 24L) + "d " + (h % 24L) + "h";
+        if (h > 0L) return String.format(java.util.Locale.ROOT, "%d:%02d:%02d", h, m, s);
+        return String.format(java.util.Locale.ROOT, "%d:%02d", m, s);
+    }
+
+    static String displayText(String text, Long countdownUntil, String countdownFormat, long nowEpochSec) {
+        if (countdownUntil == null) return text == null ? "" : text;
+        String formatted = formatCountdown(countdownUntil - nowEpochSec, countdownFormat);
+        if (text == null || text.isEmpty()) return formatted;
+        if (text.contains("{remaining}")) return text.replace("{remaining}", formatted);
+        return text + " · " + formatted;
+    }
+
     Map<String, Object> row() {
         Map<String,Object> row = Json.fields("id", id, "text", text, "icon", icon, "color", color, "priority", priority,
                 "look", look, "position", position, "expires_at", expiresAt == 0 ? null : expiresAt);
+        if (sublabel != null) row.put("sublabel", sublabel);
         if (outsideUntil != null) row.put("outside_until", outsideUntil);
+        if (countdownUntil != null) row.put("countdown_until", countdownUntil);
+        if (countdownFormat != null) row.put("countdown_format", countdownFormat);
+        if (state != null) row.put("state", state);
+        if (kind != null) row.put("kind", kind);
+        if (variant != null) row.put("variant", variant);
+        if (indicator != null) row.put("indicator", indicator);
+        if (iconAnimation != null) row.put("icon_animation", iconAnimation);
+        if (badge != null) row.put("badge", badge);
+        if (tileSize != null) row.put("tile_size", tileSize);
+        if (onColor != null) row.put("on_color", onColor);
+        if (order != null) row.put("order", order);
+        if (meter != null) row.put("meter", meter);
         if (button != null) row.put("button", button);
         if (occurrence != null) row.put("occurrence", occurrence);
         if (!style.isEmpty()) row.put("style", style);
