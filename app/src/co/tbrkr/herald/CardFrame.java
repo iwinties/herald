@@ -77,5 +77,46 @@ final class CardFrame {
         return sideImage || !headerHidden;
     }
 
+    static int wallColumns(int n) { return n <= 1 ? 1 : n <= 4 ? 2 : 3; }
+
+    static int wallRows(int n) { return (n + wallColumns(n) - 1) / wallColumns(n); }
+
+    /** Largest 16:9 tile [w, h] that fits one wall grid slot inside (width, height). */
+    static int[] wallBox(int n, int width, int height) {
+        int count = Math.max(1, n), cols = wallColumns(count), rows = wallRows(count);
+        int gap = Math.round(Math.min(width, height) * .01f);
+        int slotW = Math.max(1, (width - gap * (cols - 1)) / cols);
+        int slotH = Math.max(1, (height - gap * (rows - 1)) / rows);
+        int w = Math.min(slotW, slotH * 16 / 9);
+        return new int[]{w, w * 9 / 16};
+    }
+
+    /** Uniform scale so a wallW x wallH WebView covers (gridW, gridH) with zero aspect distortion. */
+    static float wallSharedScale(int gridW, int gridH, int wallW, int wallH) {
+        return Math.max(gridW / (float) Math.max(1, wallW), gridH / (float) Math.max(1, wallH));
+    }
+
+    /**
+     * Normalized [left, top, width, height] (0..1) inside the uniformly-scaled wallW x wallH WebView
+     * landing each tile squarely on its laid-out native WallGrid cell for any (gridW, gridH) aspect.
+     */
+    static java.util.List<double[]> wallSharedTileFractions(int n, int gridW, int gridH, int wallW, int wallH) {
+        int count = Math.max(1, n), cols = wallColumns(count), rows = wallRows(count);
+        int gap = Math.round(Math.min(gridW, gridH) * .01f);
+        int[] box = wallBox(count, gridW, gridH);
+        int slotW = (gridW - gap * (cols - 1)) / cols, slotH = (gridH - gap * (rows - 1)) / rows;
+        float scale = wallSharedScale(gridW, gridH, wallW, wallH);
+        double scaledW = Math.max(1.0, scale * wallW);
+        double scaledH = Math.max(1.0, scale * wallH);
+        java.util.List<double[]> out = new java.util.ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            int col = i % cols, row = i / cols;
+            int x = col * (slotW + gap) + (slotW - box[0]) / 2;
+            int y = row * (slotH + gap) + (slotH - box[1]) / 2;
+            out.add(new double[]{x / scaledW, y / scaledH, box[0] / scaledW, box[1] / scaledH});
+        }
+        return out;
+    }
+
     private static int clamp(int value, int limit) { return Math.max(0, Math.min(value, limit)); }
 }

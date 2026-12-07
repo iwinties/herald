@@ -1120,6 +1120,96 @@ async def exercise(hass, a, b, root):
     await east("clear_card", id="fb_exc")
     print("PASS failed native WebRTC falls back to HA provider or notifies TV immediately")
 
+    # Muted audio SDP rewriting: go2rtc primary & fallback skip audio transcoding when TV reports muted=True,
+    # while unmuted offers and native non-go2rtc cameras keep their untouched SDP.
+    sample_sdp = (
+        "v=0\r\n"
+        "o=- 1 2 IN IP4 127.0.0.1\r\n"
+        "m=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
+        "a=mid:0\r\n"
+        "a=recvonly\r\n"
+        "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+        "a=mid:1\r\n"
+        "a=recvonly\r\n"
+        "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        "a=mid:2\r\n"
+    )
+    muted_sdp = broker._mute_audio_sdp(sample_sdp)
+    assert "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\na=recvonly\r\n" in muted_sdp, muted_sdp
+    assert "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:1\r\na=inactive\r\n" in muted_sdp, muted_sdp
+    assert "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:2\r\n" in muted_sdp, muted_sdp
+    assert broker._mute_audio_sdp("v=0\r\nm=video 9 RTP/AVP 96\r\na=recvonly\r\n") == "v=0\r\nm=video 9 RTP/AVP 96\r\na=recvonly\r\n"
+
+    # Fallback to go2rtc with muted=True sends inactive audio to go2rtc while native saw untouched recvonly.
+    fb_muted = FallbackProvider()
+    native_seen_sdps = []
+    assert (await east("show_monitor", id="mute_mon", streams=[entity]))["ok"]
+    mon_prep = (await diagnostic())["last_camera_preparation"]
+    assert mon_prep["action"] == "show_monitor" and mon_prep["source"] == "camera", mon_prep
+    assert mon_prep["transport"] == "webrtc" and mon_prep["streams"] == 1 and mon_prep["state"] == "prepared", mon_prep
+    assert entity not in str(mon_prep)
+    mt_tok = last(a, "monitors")["streams"][0]["webrtc"]["token"]
+    a.webrtc_offers[mt_tok] = sample_sdp
+    a.webrtc_attempts[mt_tok] = 1
+    a.webrtc_muted[mt_tok] = True
+    before_mt = len([p for p in a.webrtc_posts if p[0] == mt_tok])
+    before_muted_cnt = x.webrtc_stats["muted_audio_sdps"]
+
+    async def capture_native_then_fail(offer_sdp, session_id, send_message):
+        native_seen_sdps.append(offer_sdp)
+        raise RuntimeError("native 404")
+
+    with patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=capture_native_then_fail), \
+         patch("custom_components.herald.webrtc._fallback_provider", return_value=fb_muted):
+        a.emit("video.offer", id="mute_mon", token=mt_tok, attempt=1)
+        await until(lambda: len([p for p in a.webrtc_posts if p[0] == mt_tok]) >= before_mt + 2)
+    assert len(native_seen_sdps) == 1 and "a=mid:1\r\na=recvonly\r\n" in native_seen_sdps[0]
+    assert len(fb_muted.offers) == 1 and "a=mid:1\r\na=inactive\r\n" in fb_muted.offers[0][1]
+    assert "a=mid:0\r\na=recvonly\r\n" in fb_muted.offers[0][1]
+    assert x.webrtc_stats["muted_audio_sdps"] == before_muted_cnt + 1
+
+    # Provider-backed go2rtc camera: muted=True strips audio, muted=False leaves audio recvonly.
+    go2rtc_primary_sdps = []
+
+    async def capture_go2rtc_primary(offer_sdp, session_id, send_message):
+        go2rtc_primary_sdps.append(offer_sdp)
+        send_message(WebRTCAnswer(answer="v=0 go2rtc-primary-answer"))
+
+    fake_go2rtc = SimpleNamespace(domain="go2rtc")
+    a.webrtc_attempts[mt_tok] = 2
+    a.webrtc_muted[mt_tok] = True
+    with patch.object(native_cam, "_webrtc_provider", fake_go2rtc), \
+         patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=capture_go2rtc_primary):
+        a.emit("video.offer", id="mute_mon", token=mt_tok, attempt=2)
+        await until(lambda: len(go2rtc_primary_sdps) == 1)
+    assert "a=mid:1\r\na=inactive\r\n" in go2rtc_primary_sdps[0]
+
+    a.webrtc_attempts[mt_tok] = 3
+    a.webrtc_muted[mt_tok] = False
+    with patch.object(native_cam, "_webrtc_provider", fake_go2rtc), \
+         patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=capture_go2rtc_primary):
+        a.emit("video.offer", id="mute_mon", token=mt_tok, attempt=3)
+        await until(lambda: len(go2rtc_primary_sdps) == 2)
+    assert "a=mid:1\r\na=recvonly\r\n" in go2rtc_primary_sdps[1]
+
+    # Diagnostics exposes safe WebRTC summary counters without leaking tokens, entities, or unsafe strings.
+    diag_now = await diagnostic()
+    wdiag = diag_now["webrtc"]
+    assert wdiag["offers"] >= 3 and wdiag["answers"] >= 3 and wdiag["fallbacks"] >= 1, wdiag
+    assert wdiag["muted_audio_sdps"] >= 2 and wdiag["last_path"] == "provider" and wdiag["last_provider"] == "go2rtc", wdiag
+    assert entity not in str(wdiag) and mt_tok not in str(wdiag)
+    from custom_components.herald.diagnostics import webrtc_summary
+    sanitized = webrtc_summary(
+        {"offers": 1, "last_path": "evil", "last_provider": "rtsp://secret@host", "last_error": "http://bad/url"},
+        {},
+    )
+    assert sanitized["last_path"] == "other" and sanitized["last_provider"] == "other" and sanitized["last_error"] == "other", sanitized
+    a.emit("video.closed", id="mute_mon", token=mt_tok, attempt=3)
+    await until(lambda: x.webrtc[mt_tok]["session"] is None)
+    await east("clear_card", id="mute_mon")
+    a.webrtc_muted.pop(mt_tok, None)
+    print("PASS muted go2rtc offers mark audio inactive and diagnostics summarize WebRTC safely")
+
     # A monitor that cannot bind every source releases the ones it bound.
     saved = dict(x.webrtc)
     x.webrtc.clear()
@@ -2108,6 +2198,173 @@ async def exercise(hass, a, b, root):
     b.flags["style_v3"] = True
     await y.async_refresh()
     print("PASS set_display chip_layouts/chip_docks and set_chip tile/meter/confirm buttons gate cleanly on style_v3")
+
+    # v0.7.1 camera transports (HLS, MJPEG, snapshot), capability gating, decoder/buffer_ms gating, and video_decoder select
+    cam_entity = "camera.herald_fixture_camera"
+    assert reach.transports_of([x]) == reach.BASE_TRANSPORTS
+    a.flags["video_transports"] = ["direct", "webrtc", "whep", "mjpeg", "snapshot"]
+    await x.async_refresh()
+    assert "mjpeg" in reach.transports_of([x]) and "snapshot" in reach.transports_of([x])
+    assert reach.transports_of([x, y]) == reach.BASE_TRANSPORTS
+    # Explicit mjpeg/snapshot refused for older TV without video_transports
+    try:
+        await reach.resolve(hass, cam_entity, "mjpeg", reach.PLAYABLE, reach.BASE_TRANSPORTS)
+        raise AssertionError("expected mjpeg refusal on 0.7.0 TV")
+    except ServiceValidationError as exc:
+        assert "Update the TV app" in str(exc), str(exc)
+    # Explicit HLS, MJPEG, and snapshot on 0.7.1 TV for show_card (short-lived, use_content_user=True)
+    with patch("homeassistant.components.camera.async_request_stream", new=AsyncMock(return_value="/api/hls/tok/master_playlist.m3u8")):
+        hls_res = await reach.resolve(hass, cam_entity, "hls")
+        assert hls_res["url"].endswith("/api/hls/tok/master_playlist.m3u8"), hls_res
+    with patch("custom_components.herald.webrtc.async_sign_path", wraps=reach.async_sign_path) as sign_spy:
+        mjpeg_res = await reach.resolve(hass, cam_entity, "mjpeg", reach.PLAYABLE, reach.transports_of([x]))
+        assert "/api/camera_proxy_stream/" in mjpeg_res["mjpeg"] and "authSig=" in mjpeg_res["mjpeg"], mjpeg_res
+        snap_res = await reach.resolve(hass, cam_entity, "snapshot", reach.PLAYABLE, reach.transports_of([x]))
+        assert "/api/camera_proxy/" in snap_res["snapshot"] and "authSig=" in snap_res["snapshot"], snap_res
+        assert sign_spy.call_count == 2
+        for call in sign_spy.call_args_list:
+            assert call.args[2] == reach.SIGNED_CAMERA_TTL and call.kwargs.get("use_content_user") is True, call
+    # NEW-SF1: long timed/capped sticky cards scale signed-URL TTL to lifetime+margin; uncapped sticky disallows ephemeral transports
+    with patch("custom_components.herald.webrtc.async_sign_path", wraps=reach.async_sign_path) as ttl_spy:
+        assert (await east("show_card", id="long-snap", title="Long", style={"duration": 3600}, video={"camera": cam_entity, "transport": "snapshot"}))["ok"]
+        assert ttl_spy.call_args_list[-1].args[2] == timedelta(seconds=3600) + reach.SIGNED_CAMERA_MARGIN
+        assert ttl_spy.call_args_list[-1].kwargs.get("use_content_user") is True
+        # Sticky card with default TV sticky_cap (3600) and explicit sticky_cap (7200)
+        assert (await east("show_card", id="sticky-default", title="Sticky", style={"duration": 0}, video={"camera": cam_entity, "transport": "mjpeg"}))["ok"]
+        assert ttl_spy.call_args_list[-1].args[2] == timedelta(seconds=3600) + reach.SIGNED_CAMERA_MARGIN
+        assert (await east("show_card", id="sticky-2h", title="Sticky2h", style={"duration": 0, "sticky_cap": 7200}, video={"camera": cam_entity, "transport": "snapshot"}))["ok"]
+        assert ttl_spy.call_args_list[-1].args[2] == timedelta(seconds=7200) + reach.SIGNED_CAMERA_MARGIN
+        # 24h sticky_cap is bounded at MAX_SIGNED_CAMERA_TTL
+        assert (await east("show_card", id="sticky-24h", title="Sticky24h", style={"duration": 0, "sticky_cap": 86400}, video={"camera": cam_entity, "transport": "snapshot"}))["ok"]
+        assert ttl_spy.call_args_list[-1].args[2] == reach.MAX_SIGNED_CAMERA_TTL
+    # Uncapped sticky card (explicit sticky_cap: 0 or TV display.sticky_cap: 0) refuses ephemeral transports like a monitor
+    for bad_t in ("hls", "mjpeg", "snapshot"):
+        uncapped = await east("show_card", id="sticky-uncapped", title="Uncapped", style={"duration": 0, "sticky_cap": 0}, video={"camera": cam_entity, "transport": bad_t})
+        assert not uncapped["ok"] and "expire on idle or Home Assistant restart" in str(uncapped), uncapped
+    prev_cap = a.settings["display"].get("sticky_cap", 3600)
+    a.settings["display"]["sticky_cap"] = 0
+    await x.snapshot()
+    alarm_uncapped = await east("show_card", id="alarm-uncapped", title="Alarm", category="alarm", video={"camera": cam_entity, "transport": "snapshot"})
+    assert not alarm_uncapped["ok"] and "expire on idle or Home Assistant restart" in str(alarm_uncapped), alarm_uncapped
+    # Uncapped sticky card also skips HLS/MJPEG in auto fallback
+    with (
+        patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)),
+        patch.object(type(reach.get_camera_from_entity_id(hass, cam_entity)), "camera_capabilities", new=SimpleNamespace(frontend_stream_types={reach.StreamType.HLS})),
+    ):
+        auto_uncapped = await east("show_card", id="auto-uncapped", title="AutoUncapped", style={"duration": 0}, video={"camera": cam_entity})
+        assert not auto_uncapped["ok"] and "no live stream" in str(auto_uncapped), auto_uncapped
+    a.settings["display"]["sticky_cap"] = prev_cap
+    await x.snapshot()
+    for cid in ("long-snap", "sticky-default", "sticky-2h", "sticky-24h"):
+        await east("clear_card", id=cid)
+    # B3: Monitors disallow ephemeral HA camera HLS/MJPEG/snapshot (both explicit and auto fallback)
+    for bad_t in ("hls", "mjpeg", "snapshot"):
+        try:
+            await east("show_monitor", streams=[{"camera": cam_entity, "transport": bad_t}])
+            raise AssertionError(f"show_monitor accepted ephemeral camera transport {bad_t}")
+        except ServiceValidationError as exc:
+            assert "expire on idle or Home Assistant restart" in str(exc), str(exc)
+    # Direct LAN mjpeg:/snapshot: URLs work in show_monitor on 0.7.1 TVs and are refused on 0.7.0 TVs
+    assert (await east("show_monitor", streams=[{"mjpeg": "http://192.0.2.20/mjpg", "decoder": "software", "buffer_ms": 500}]))["ok"]
+    assert last(a, "monitors")["streams"] == [{"mjpeg": "http://192.0.2.20/mjpg", "decoder": "software", "buffer_ms": 500}]
+    try:
+        await action(hass, "show_monitor", streams=[{"mjpeg": "http://192.0.2.20/mjpg"}])
+        raise AssertionError("mixed show_monitor accepted mjpeg for 0.7.0 TV")
+    except ServiceValidationError as exc:
+        assert "Update the TV app" in str(exc), str(exc)
+    # SF1: decoder and buffer_ms validate values and gate on 0.7.1+ in both show_card and show_monitor
+    for bad_opt in (
+        {"url": stream, "decoder": "gpu"},
+        {"url": stream, "buffer_ms": 50},
+        {"url": stream, "buffer_ms": 20000},
+        {"url": stream, "buffer_ms": True},
+    ):
+        try:
+            await east("show_monitor", streams=[bad_opt])
+            raise AssertionError(f"show_monitor accepted invalid video option {bad_opt}")
+        except ServiceValidationError:
+            pass
+    for gated in (
+        {"url": stream, "decoder": "software"},
+        {"url": stream, "buffer_ms": 400},
+        {"camera": cam_entity, "decoder": "hardware"},
+    ):
+        try:
+            await action(hass, "show_monitor", streams=[gated])
+            raise AssertionError(f"mixed show_monitor accepted {gated} on 0.7.0 TV")
+        except ServiceValidationError as exc:
+            assert "Update the TV app" in str(exc), str(exc)
+        card_replies = await action(hass, "show_card", id="opt-gate", title="Opt", video=gated)
+        assert card_replies[x.device_id]["ok"], card_replies
+        assert "Update the TV app" in str(card_replies[y.device_id].get("error")), card_replies
+    await east("clear_card", id="opt-gate")
+    # Auto fallback ladder for show_card: no stream_source, no WebRTC -> HLS first, then native MJPEG only
+    cam_obj = reach.get_camera_from_entity_id(hass, cam_entity)
+    orig_caps = cam_obj.camera_capabilities
+    with (
+        patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)),
+        patch("homeassistant.components.camera.async_request_stream", new=AsyncMock(return_value="/api/hls/auto1/master_playlist.m3u8")),
+        patch.object(type(cam_obj), "camera_capabilities", new=SimpleNamespace(frontend_stream_types={reach.StreamType.HLS})),
+    ):
+        auto_hls = await reach.resolve(hass, cam_entity, "auto", reach.PLAYABLE, reach.transports_of([x]))
+        assert auto_hls["url"].endswith("/api/hls/auto1/master_playlist.m3u8"), auto_hls
+        # Monitors (allow_ephemeral=False) must NOT auto-fall back to HLS
+        try:
+            await east("show_monitor", streams=[cam_entity])
+            raise AssertionError("show_monitor auto fell back to ephemeral HLS")
+        except ServiceValidationError as exc:
+            assert "no live stream" in str(exc), str(exc)
+    # Still-only camera (does not override handle_async_mjpeg_stream) must NOT auto-poll at 2 Hz
+    with (
+        patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)),
+        patch.object(type(cam_obj), "camera_capabilities", new=SimpleNamespace(frontend_stream_types=set())),
+    ):
+        try:
+            await reach.resolve(hass, cam_entity, "auto", reach.PLAYABLE, reach.transports_of([x]))
+            raise AssertionError("auto polled still-only camera at 2 Hz")
+        except ServiceValidationError:
+            pass
+    # Camera overriding handle_async_mjpeg_stream falls back to MJPEG in show_card, never in show_monitor
+    async def native_mjpeg_stub(self, request):
+        return None
+    with (
+        patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)),
+        patch("homeassistant.components.camera.async_request_stream", new=AsyncMock(side_effect=RuntimeError("hls boom"))),
+        patch.object(type(cam_obj), "camera_capabilities", new=SimpleNamespace(frontend_stream_types={reach.StreamType.HLS})),
+        patch.object(type(cam_obj), "handle_async_mjpeg_stream", new=native_mjpeg_stub),
+    ):
+        auto_mjpeg = await reach.resolve(hass, cam_entity, "auto", reach.PLAYABLE, reach.transports_of([x]))
+        assert "/api/camera_proxy_stream/" in auto_mjpeg["mjpeg"], auto_mjpeg
+        assert (await east("show_card", id="cam-mjpeg", title="ESP", video={"camera": cam_entity}))["ok"]
+        assert "mjpeg" in last(a, "cards")["video"]
+        diag_mjpeg = await diagnostic()
+        assert diag_mjpeg["last_camera_preparation"]["transport"] == "mjpeg"
+        assert "mjpeg" in diag_mjpeg["status"]["video_transports"]
+        try:
+            await east("show_monitor", streams=[cam_entity])
+            raise AssertionError("show_monitor auto fell back to ephemeral signed MJPEG")
+        except ServiceValidationError as exc:
+            assert "no live stream" in str(exc), str(exc)
+    await east("clear_card", id="cam-mjpeg")
+    assert cam_obj.camera_capabilities == orig_caps
+    # Video decoder select entity and set_display gating
+    await x.snapshot()
+    x.async_update_listeners()
+    await hass.async_block_till_done()
+    dec_entity = next(e for e in hass.states.async_entity_ids("select") if "video_decoder" in e and "east" in e)
+    assert hass.states.get(dec_entity).state == "auto"
+    await hass.services.async_call("select", "select_option", {"entity_id": dec_entity, "option": "software"}, blocking=True)
+    assert a.settings["display"]["video_decoder"] == "software"
+    assert (await east("set_display", video_decoder="hardware"))["ok"]
+    assert a.settings["display"]["video_decoder"] == "hardware"
+    b.settings["display"].pop("video_decoder", None)
+    dec_replies = await action(hass, "set_display", video_decoder="auto")
+    assert dec_replies[x.device_id]["ok"] and "update the TV app" in str(dec_replies[y.device_id])
+    b.settings["display"]["video_decoder"] = "auto"
+    await x.snapshot()
+    diag_dec = await diagnostic()
+    assert diag_dec["snapshots"][-1]["display"]["video_decoder"] == "auto"
+    print("PASS v0.7.1 HLS/MJPEG/snapshot transports, monitor ephemeral guard, decoder/buffer_ms gating, video_decoder select and diagnostics")
 
     bootstrap = HeraldClient(hass, "127.0.0.1", b.port, token=b.token)
     await bootstrap.request("GET", "info")

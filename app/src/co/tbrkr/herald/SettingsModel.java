@@ -73,6 +73,7 @@ final class SettingsModel {
             case "pixel_shift": return "Pixel shift";
             case "sticky_cap": return "Maximum sticky duration";
             case "focus_while_playing": return "Allow button focus during playback";
+            case "video_decoder": return "Video decoder";
             case "volume_tv": return "Announcement volume (TV)";
             case "volume_speaker": return "Announcement volume (box speaker)";
             case "allowed": return "Allow pairing";
@@ -144,6 +145,7 @@ final class SettingsModel {
             case "hud_on_card": return "Pause hides the HUD until the card clears, Keep leaves it visible alongside the card, or Close dismisses it.";
             case "pixel_shift": return "Moves persistent chips slightly to reduce burn-in.";
             case "focus_while_playing": return "Lets card buttons use the remote while media plays.";
+            case "video_decoder": return "Auto and Hardware try hardware decoding first and fall back to software on failure. Choose Software if live TV or another app locks the hardware decoder.";
             case "base_topic": return "Prefix shared by this TV’s MQTT topics.";
             case "Catch-up (seconds)": return "How far back to fetch messages after reconnecting.";
             case "Allowed senders (comma-separated)": return "Separate trusted IP addresses or network ranges with commas.";

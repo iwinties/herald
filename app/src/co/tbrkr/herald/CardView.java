@@ -33,7 +33,8 @@ final class CardView extends FrameLayout {
     final CardSpec spec;
     String placement;
     int width;
-    final TextureView videoTexture;
+    TextureView videoTexture;
+    java.util.function.Consumer<Boolean> onExpandedChanged;
     /** Grid of a camera wall page; null otherwise (PLAN-20261201-camera-wall). */
     final WallGrid wallGrid;
     private TextView monitorHint;
@@ -99,6 +100,8 @@ final class CardView extends FrameLayout {
     private final int screenWidth;
     /** The WebView player, laid out once at the screen's size and fitted by transform, so it never resizes. */
     private View webVideo;
+    /** The zero-decoder ImageView player for MJPEG/snapshot feeds. */
+    private ImageView imageVideo;
     /** Opt-in sandboxed web / Lovelace widget WebView for spec.web cards; null otherwise. */
     private android.webkit.WebView webCard;
     /** A resize motion drawn over the compact layout (PLAN-20261201-monitor-buttons T14): fraction and window scale. */
@@ -118,6 +121,10 @@ final class CardView extends FrameLayout {
 
     void wallAttach(int i, View player) { if (wallGrid != null) wallGrid.attach(i, player); }
 
+    void wallAttachImage(int i, ImageView player) { if (wallGrid != null) wallGrid.attachImage(i, player); }
+
+    void wallShowTexture(int i) { if (wallGrid != null) wallGrid.showTexture(i); }
+
     /**
      * A WebView player above the texture and below the still (PLAN-20261201-webrtc-via-ha). It keeps the screen's
      * size and is scaled to the media like the texture: a WebView that resizes shows its old picture cropped to the
@@ -129,17 +136,53 @@ final class CardView extends FrameLayout {
                 new LayoutParams(screenWidth, screenHeight, Gravity.TOP | Gravity.LEFT));
     }
 
+    /** Zero-decoder ImageView for MJPEG and snapshot streams; fitted by fitVideo() once size is known. */
+    void addImageVideoView(ImageView view) {
+        if (imageVideo != null && imageVideo.getParent() == media) media.removeView(imageVideo);
+        imageVideo = view;
+        view.setScaleType(cropMedia ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+        media.addView(view, Math.max(0, media.indexOfChild(still)), new LayoutParams(-1, -1));
+    }
+
+    boolean isExpanded() { return full; }
+
+    /** Replaces videoTexture with a fresh SurfaceTexture/BufferQueue before software/muted decoder retries. */
+    TextureView replaceVideoTexture() {
+        if (videoTexture == null) return null;
+        TextureView old = videoTexture;
+        TextureView fresh = new TextureView(getContext());
+        fresh.setPivotX(0);
+        fresh.setPivotY(0);
+        android.view.ViewGroup.LayoutParams lp = old.getLayoutParams();
+        int idx = media.indexOfChild(old);
+        if (idx >= 0) {
+            media.removeViewAt(idx);
+            media.addView(fresh, idx, lp == null ? new LayoutParams(-1, -1) : lp);
+        } else {
+            media.addView(fresh, 0, lp == null ? new LayoutParams(-1, -1) : lp);
+        }
+        videoTexture = fresh;
+        requestLayout();
+        return fresh;
+    }
+
     void videoSize(int width, int height, float pixelRatio) {
         if (width <= 0 || height <= 0 || videoTexture == null) return;
         float aspect = width * pixelRatio / height;
         if (!Float.isFinite(aspect) || aspect <= 0) return;
         videoAspect = aspect;
         fitCamera(aspect);
-        // Keep the decoder texture at a stable source-sized buffer while its viewport changes.
+        // Keep the decoder texture (and any MJPEG ImageView) at a stable source-sized box while its viewport changes.
         LayoutParams fixed = new LayoutParams(width,height,Gravity.TOP | Gravity.LEFT);
         videoTexture.setPivotX(0);
         videoTexture.setPivotY(0);
         videoTexture.setLayoutParams(fixed);
+        if (imageVideo != null && imageVideo.getParent() == media) {
+            imageVideo.setScaleType(ImageView.ScaleType.FIT_XY);
+            imageVideo.setPivotX(0);
+            imageVideo.setPivotY(0);
+            imageVideo.setLayoutParams(new LayoutParams(width, height, Gravity.TOP | Gravity.LEFT));
+        }
     }
     private void fitCamera(float aspect) {
         if (steadyMonitor) return;
@@ -987,6 +1030,10 @@ final class CardView extends FrameLayout {
         if (videoTexture != null && videoAspect > 0)
             fit(videoTexture, 0, 0, videoTexture.getLayoutParams().width, videoTexture.getLayoutParams().height,
                     videoAspect, kx, ky);
+        if (imageVideo != null && imageVideo.getParent() == media && videoAspect > 0
+                && imageVideo.getLayoutParams().width > 0 && imageVideo.getLayoutParams().height > 0)
+            fit(imageVideo, 0, 0, imageVideo.getLayoutParams().width, imageVideo.getLayoutParams().height,
+                    videoAspect, kx, ky);
         if (webVideo != null && webVideo.getParent() == media) {
             // The page shows the video at its own shape inside the screen-sized box; fit that picture.
             float aspect = videoAspect > 0 ? videoAspect : media.getWidth() * kx / (media.getHeight() * ky);
@@ -1290,6 +1337,7 @@ final class CardView extends FrameLayout {
                 ((TextView) buttons.getChildAt(i)).setText(buttonText(button, full ? "Minimize" : (String) button.get("label")));
             }
         }
+        if (onExpandedChanged != null) onExpandedChanged.accept(full);
     }
 
     static void applyFill(GradientDrawable drawable, int[] colors, String surface, float width, float height) {
@@ -1365,12 +1413,19 @@ final class CardView extends FrameLayout {
     }
 
     void freezeVideo() {
-        if (webCard != null) return;
-        if (videoTexture == null || !videoTexture.isAvailable() || still.getVisibility() == VISIBLE) return;
-        int width = Math.min(640, videoTexture.getWidth());
-        if (width <= 0) return;
-        int height = Math.max(1, Math.round(width * (float)videoTexture.getHeight()/videoTexture.getWidth()));
-        Bitmap last = videoTexture.getBitmap(width, Math.min(640,height));
+        if (webCard != null || still.getVisibility() == VISIBLE) return;
+        Bitmap last = null;
+        if (imageVideo != null && imageVideo.getParent() == media
+                && imageVideo.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
+            last = ((android.graphics.drawable.BitmapDrawable) imageVideo.getDrawable()).getBitmap();
+        } else if (videoTexture != null && videoTexture.isAvailable()) {
+            int width = Math.min(640, videoTexture.getWidth());
+            if (width > 0) {
+                int height = Math.max(1, Math.round(width * (float) videoTexture.getHeight() / videoTexture.getWidth()));
+                last = videoTexture.getBitmap(width, Math.min(640, height));
+            }
+        }
+        if (last == null && (videoTexture == null || !videoTexture.isAvailable())) return;
         if (last != null) {
             removeCallbacks(expirePreview);
             if (snapshotTime != null) snapshotTime.setVisibility(GONE);

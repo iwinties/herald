@@ -920,6 +920,7 @@ final class Overlay implements CardBoard.Display {
         CardView view;
         VideoCard video;
         java.util.List<WallCell> wall;
+        WebRtcWall wallWeb;
         /** Wall cell stills by source position (page * max + cell) for the window's current monitor. */
         final Map<Integer, WallGrid.Still> wallStills = new java.util.HashMap<>();
         /** Token for this window's snapshot expiry callbacks, removed with the stills they reference. */
@@ -1364,6 +1365,10 @@ final class Overlay implements CardBoard.Display {
                 for (WallCell c : wall) c.close();
                 wall = null;
             }
+            if (wallWeb != null) {
+                wallWeb.release();
+                wallWeb = null;
+            }
             if (view != null) view.releaseWebCard();
             main.removeCallbacksAndMessages(stillToken);
             wallStills.clear();
@@ -1669,7 +1674,7 @@ final class Overlay implements CardBoard.Display {
                     if (!switching) {
                         if (w.view != null) w.cancelMotion();
                         w.release();
-                        if (e.monitor != null) w.preload = new MonitorPreload(service,e.monitor);
+                        if (e.monitor != null) w.preload = new MonitorPreload(service,service,e.monitor);
                     } else {
                         if (ValueAnimator.areAnimatorsEnabled() && !"none".equals(e.appearance.fields.get("transition_stream")))
                             previous.freezeVideo();
@@ -1684,6 +1689,10 @@ final class Overlay implements CardBoard.Display {
                             keepWallFrames(w, e.monitor);
                             for (WallCell c : w.wall) c.close();
                             w.wall = null;
+                        }
+                        if (w.wallWeb != null) {
+                            w.wallWeb.release();
+                            w.wallWeb = null;
                         }
                     }
                     if (!switching && e.monitor != null && e.monitor.wall()) fetchWallSnapshots(w, e.monitor);
@@ -1760,13 +1769,27 @@ final class Overlay implements CardBoard.Display {
                         CardSpec page = e.spec;
                         WallCell.Report report = new WallCell.Report(() -> cards.videoMedia(page, "playing", false),
                                 failure -> cards.videoMedia(page, "failed", false, failure), page.wall.size());
+                        WebRtcWall shared = null;
+                        String sharedOrigin = WebRtcSessions.sharedWallOrigin(page.wall);
+                        if (sharedOrigin != null && w.view.wallGrid != null) {
+                            try {
+                                shared = new WebRtcWall(service, service, sharedOrigin,
+                                        w.view.wallGrid.tileFractions(), w.view.wallGrid.cropMedia());
+                                shared.attachTo(w.view.wallGrid);
+                                w.wallWeb = shared;
+                            } catch (java.io.IOException | RuntimeException fallback) {
+                                android.util.Log.w("Herald", "shared webrtc wall unavailable: " + fallback.getMessage());
+                                if (shared != null) shared.release();
+                                shared = null;
+                            }
+                        }
                         w.wall = new ArrayList<>();
                         for (int i = 0; i < page.wall.size(); i++) {
                             if (e.monitor != null && w.view.wallGrid != null)
                                 w.view.wallGrid.still(i, w.wallStills.get(e.streamIndex * e.monitor.max + i));
                             WallCell c = new WallCell(w.view, i, page.wall.get(i), service, report,
                                     w.tile(e.streamIndex, i, e.streamIndex * (e.monitor == null ? page.wall.size() : e.monitor.max) + i,
-                                            page.wall.get(i), "wall"));
+                                            page.wall.get(i), "wall"), shared);
                             w.wall.add(c);
                         }
                         List<WallCell> cells = w.wall;

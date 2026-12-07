@@ -22,7 +22,8 @@ final class MonitorSpec {
     boolean wall() { return "wall".equals(mode); }
 
     boolean wantsWarm(int selected, int direction, int index) {
-        if (index == selected || CardSpec.web(streams.get(index))) return false; // WebRTC sessions are never preloaded.
+        CardSpec stream = streams.get(index);
+        if (index == selected || CardSpec.web(stream) || CardSpec.imageStream(stream)) return false;
         return "all".equals(preload) || "next".equals(preload)
                 && index == Math.floorMod(selected + direction, streams.size());
     }
@@ -103,7 +104,7 @@ final class MonitorSpec {
                     : new LinkedHashMap<>(CardSpec.object(source, "streams"));
             Object name = video.remove("name");
             for (String field : video.keySet())
-                if (!Arrays.asList("url","whep","webrtc","tcp","muted","timeout","preview","cert_sha256").contains(field))
+                if (!Arrays.asList("url","whep","webrtc","mjpeg","snapshot","tcp","muted","timeout","preview","cert_sha256","decoder","buffer_ms").contains(field))
                     throw CardSpec.bad("streams");
             if (name != null && (!(name instanceof String) || ((String)name).trim().isEmpty()))
                 throw CardSpec.bad("streams");

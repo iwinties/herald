@@ -142,6 +142,7 @@ class FakeHerald:
         self.announce_supported = True
         self.webrtc_offers = {}
         self.webrtc_attempts = {}
+        self.webrtc_muted = {}
         self.webrtc_live = {}
         self.webrtc_list_stream = None
         self.webrtc_posts = []
@@ -169,6 +170,7 @@ class FakeHerald:
                 "chip_docks": {},
                 "tint_opacity": 0,
                 "dnd": False,
+                "video_decoder": "auto",
             },
             "audio": {
                 "speaker_at_night": "urgent",
@@ -451,7 +453,10 @@ class FakeHerald:
                 return fail(404, "unknown token")
             attempt = self.webrtc_attempts.get(key, 1)
             if method == "GET":
-                return ok(sdp=self.webrtc_offers[key], attempt=attempt)
+                reply = {"sdp": self.webrtc_offers[key], "attempt": attempt}
+                if key in self.webrtc_muted:
+                    reply["muted"] = bool(self.webrtc_muted[key])
+                return ok(**reply)
             if body.get("attempt") != attempt:
                 return fail(409, "stale attempt")
             self.webrtc_posts.append((key, {k: v for k, v in body.items() if k != "attempt"}))

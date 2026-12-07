@@ -59,7 +59,8 @@ final class PlaybackFailure {
             if (message == null) continue;
             Matcher m = STATUS.matcher(message.trim());
             if (m.matches()) return status(Integer.parseInt(m.group(1)));
-            if (message.equals("No playable track.") || message.equals("SDP format error."))
+            if (message.equals("No playable track.") || message.equals("SDP format error.")
+                    || message.toLowerCase(java.util.Locale.ROOT).contains("missing attribute fmtp"))
                 return new PlaybackFailure("format", "Unsupported video format");
         }
         if (code == IO_NETWORK_CONNECTION_FAILED) return connect(where);
@@ -68,14 +69,18 @@ final class PlaybackFailure {
         if (code == IO_BAD_HTTP_STATUS) return new PlaybackFailure("status", "The camera refused the stream");
         if (code == DECODING_FORMAT_UNSUPPORTED || code >= 3001 && code <= 3004)
             return new PlaybackFailure("format", "Unsupported video format");
-        if (code >= 4001 && code <= 4006) return new PlaybackFailure("decode", "Can't decode this video");
+        if ((code >= 4001 && code <= 4006) || (code >= 7000 && code <= 7001))
+            return new PlaybackFailure("decode", "Can't decode this video");
+        if (code >= 5001 && code <= 5004)
+            return new PlaybackFailure("audio", "Audio playback failed");
         return UNKNOWN;
     }
 
-    /** A WebRTC page failure: "connection failed", "whep 404", "remote <code>" or a script error. */
+    /** A WebRTC page failure: "connection failed", "connection disconnected", "whep 404", "remote <code>" or a script error. */
     static PlaybackFailure web(String message, String whepUrl) {
         String m = message == null ? "" : message.trim();
         if (m.startsWith("remote ")) return new PlaybackFailure("relay", "Home Assistant could not open the camera");
+        if (m.equals("connection disconnected")) return new PlaybackFailure("webrtc", "WebRTC connection lost");
         Matcher whep = Pattern.compile("^whep (\\d{3})$").matcher(m);
         if (whep.matches()) return status(Integer.parseInt(whep.group(1)));
         return new PlaybackFailure("webrtc", "WebRTC connection failed");

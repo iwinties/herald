@@ -314,7 +314,8 @@ public final class PureTest {
         pass("video accepts rtsp, rtsps, http and https, refuses other schemes, and bounds timeout 3-60");
         webrtcFields();
         rtspsFields();
-        pass("video accepts exactly one of url, whep or webrtc with bounded fields");
+        cameraReliability071();
+        pass("video accepts exactly one of url, whep, webrtc, mjpeg or snapshot with bounded fields and v0.7.1 camera helpers");
         webrtcSessions();
         pass("webrtc tokens are keyed per client, signaling follows the current attempt, and tokens retire once nothing holds or plays them");
         eventOwners();
@@ -3620,8 +3621,9 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 pro pro_source pro_deactivated edition video_schemes clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
+        eq(List.of("direct", "webrtc", "whep", "mjpeg", "snapshot"), status.get("video_transports"), "video_transports");
         eq("standard", status.get("edition"), "default status edition");
         eq("standard", ok(f.request("GET", "/v1/info", "", "")).get("edition"), "default info edition");
         for (String ed : List.of("remote_shortcut", "play")) {
@@ -4644,6 +4646,13 @@ public final class PureTest {
         StallWatch quiet = new StallWatch(4000, 30000);
         eq(-1, quiet.sample(0, 1), "baseline");
         eq(StallWatch.ENDED, quiet.sample(30000, 1), "end without a prior stall sample");
+        // WebRTC/WHEP uses a longer 7 s stall threshold so 4-6 s GOP keyframe waits do not flash Reconnecting…
+        StallWatch web = new StallWatch(StallWatch.WEB_SHOW_MS, StallWatch.END_MS);
+        eq(7000L, StallWatch.WEB_SHOW_MS, "WebRTC stall threshold is 7 s");
+        eq(-1, web.sample(0, 10), "web baseline");
+        eq(-1, web.sample(6999, 10), "web quiet under 7 s");
+        eq(StallWatch.STALLED, web.sample(7000, 10), "web stalls at 7 s");
+        eq(StallWatch.LIVE, web.sample(8000, 11), "web clears on next frame");
     }
 
     static void rtspsFields() {
@@ -4709,6 +4718,16 @@ public final class PureTest {
         Map<String,Object> offer = ok(get.apply(a, "/v1/webrtc/" + token));
         eq("v=0", offer.get("sdp"), "offer served");
         eq((double) session.attempt, offer.get("attempt"), "offer names its attempt");
+        eq(Boolean.FALSE, offer.get("muted"), "default 2-arg register reports muted=false");
+        WebRtcSessions.Session mutedSession = WebRtcSessions.register(mine, scripts::add, true);
+        mutedSession.offer = "v=0-muted";
+        Map<String,Object> mutedOffer = ok(get.apply(a, "/v1/webrtc/" + token));
+        eq("v=0-muted", mutedOffer.get("sdp"), "muted offer served");
+        eq(Boolean.TRUE, mutedOffer.get("muted"), "3-arg register reports muted=true");
+        // Restore original session for the remaining answer/candidate checks below.
+        WebRtcSessions.remove(mutedSession);
+        session = WebRtcSessions.register(mine, scripts::add);
+        session.offer = "v=0";
         eq(200, f.settingsRequest("POST", "/v1/webrtc/" + token, a, Json.fields("answer", "v=1", "attempt", session.attempt)).code, "answer");
         eq(200, f.settingsRequest("POST", "/v1/webrtc/" + token, a, Json.fields("candidate", "candidate:1", "sdpMid", "0",
                 "sdpMLineIndex", 0, "attempt", session.attempt)).code, "candidate");
@@ -5470,6 +5489,9 @@ public final class PureTest {
         check(where.length() == 64 && where.endsWith("…"), "a long host is shortened: " + where);
         check(PlaybackFailure.where("not a url") == null && PlaybackFailure.where(null) == null, "no host, no place");
         eq("webrtc", PlaybackFailure.web("connection failed", null).reason, "ICE failure");
+        PlaybackFailure lost = PlaybackFailure.web("connection disconnected", null);
+        eq("webrtc", lost.reason, "ICE disconnected reason");
+        eq("WebRTC connection lost", lost.detail, "ICE disconnected detail");
         eq("not_found", PlaybackFailure.web("whep 404", "https://h/whep").reason, "WHEP 404");
         eq("login", PlaybackFailure.web("whep 401", "https://h/whep").reason, "WHEP 401");
         f = PlaybackFailure.web("remote go2rtc_webrtc_offer_failed", null);
@@ -6119,6 +6141,238 @@ public final class PureTest {
         List<String> l = new ArrayList<>(Arrays.asList(names));
         l.sort(null);
         return l;
+    }
+
+    static void cameraReliability071() {
+        // Audio error classification & video decoder error classification
+        check(MediaState.isAudioError(5001, null), "audio track init error");
+        check(MediaState.isAudioError(5004, null), "audio offload init error");
+        check(MediaState.isAudioError(4003, "MediaCodecAudioRenderer"), "audio renderer decoding error");
+        check(!MediaState.isAudioError(4003, "MediaCodecVideoRenderer"), "video renderer is not audio");
+        check(MediaState.isVideoDecoderError(4001, null), "decoder init error");
+        check(MediaState.isVideoDecoderError(4002, null), "decoder query error");
+        check(MediaState.isVideoDecoderError(4005, null), "decoder format unsupported");
+        check(MediaState.isVideoDecoderError(7000, null), "frame processor init error");
+        check(MediaState.isVideoDecoderError(7001, null), "frame processor error");
+        check(MediaState.isVideoDecoderError(1003, "androidx.media3.exoplayer.mediacodec.MediaCodecRenderer$DecoderInitializationException"), "timeout with mediacodec cause");
+        check(!MediaState.isVideoDecoderError(1003, "java.net.SocketTimeoutException"), "network timeout is not decoder error");
+        check(!MediaState.isVideoDecoderError(2001, null), "network error is not decoder error");
+        check(MediaState.fallbackSoftwareCodecNames("video/avc").contains("OMX.google.h264.decoder"), "h264 software fallback");
+        check(MediaState.fallbackSoftwareCodecNames("video/hevc").contains("c2.android.hevc.decoder"), "hevc software fallback");
+        check(MediaState.fallbackSoftwareCodecNames("audio/mp4a-latm").isEmpty(), "non-video has no sw video fallback");
+
+        // Buffer durations & decoder policy resolution
+        int[] defBuf = MediaState.bufferDurations(null);
+        check(defBuf[0] == 500 && defBuf[1] == 2000 && defBuf[2] == 250 && defBuf[3] == 500, "default low-latency buffer");
+        int[] customBuf = MediaState.bufferDurations(500);
+        check(customBuf[2] == 500 && customBuf[3] == 1000 && customBuf[0] >= customBuf[3] && customBuf[1] >= customBuf[0], "500ms buffer invariant");
+        int[] clampedLo = MediaState.bufferDurations(10);
+        check(clampedLo[2] == 100 && clampedLo[0] >= clampedLo[3] && clampedLo[1] >= clampedLo[0], "clamped low buffer");
+        int[] clampedHi = MediaState.bufferDurations(99999);
+        check(clampedHi[2] == 10000 && clampedHi[0] >= clampedHi[3] && clampedHi[1] >= clampedHi[0], "clamped high buffer");
+        eq("software", MediaState.resolveDecoder(Json.fields("decoder", "software"), "hardware"), "video decoder overrides tv");
+        eq("hardware", MediaState.resolveDecoder(Json.fields("url", "rtsp://a/b"), "hardware"), "tv decoder fallback");
+        eq("auto", MediaState.resolveDecoder(null, null), "auto default decoder");
+
+        // PlaybackFailure Reolink NVR fmtp & frame processor & audio codes
+        PlaybackFailure fmtp = PlaybackFailure.of(3001, new IllegalArgumentException("missing attribute fmtp"), "rtsp://nvr/sub");
+        eq("format", fmtp.reason, "fmtp reason");
+        eq("Unsupported video format", fmtp.detail, "fmtp detail");
+        eq("decode", PlaybackFailure.of(7000, new RuntimeException("vfp"), "rtsp://a/b").reason, "vfp decode failure");
+        eq("audio", PlaybackFailure.of(5001, new RuntimeException("sink"), "rtsp://a/b").reason, "audio failure");
+
+        // Settings display.video_decoder validation
+        Fake f = new Fake();
+        eq("auto", f.settings.videoDecoder(), "default video_decoder");
+        f.settings.put(Json.fields("display", Json.fields("video_decoder", "software")));
+        eq("software", f.settings.videoDecoder(), "set software video_decoder");
+        boolean rejectedDecoder = false;
+        try { f.settings.put(Json.fields("display", Json.fields("video_decoder", "gpu"))); }
+        catch (Settings.Invalid invalid) { rejectedDecoder = true; }
+        check(rejectedDecoder, "invalid video_decoder rejected");
+
+        // CardSpec & MonitorSpec mjpeg, snapshot, decoder, buffer_ms
+        CardSpec mjpegSpec = videoSpec(f, Json.fields("mjpeg", "http://cam.local/mjpg", "decoder", "software", "buffer_ms", 500));
+        check(CardSpec.imageStream(mjpegSpec) && !CardSpec.web(mjpegSpec), "mjpeg spec recognized");
+        eq("software", mjpegSpec.video.get("decoder"), "decoder preserved");
+        eq(500, mjpegSpec.video.get("buffer_ms"), "buffer_ms preserved");
+        CardSpec snapSpec = videoSpec(f, Json.fields("snapshot", "https://cam.local/snap.jpg"));
+        check(CardSpec.imageStream(snapSpec), "snapshot spec recognized");
+        failure(() -> videoSpec(f, Json.fields("mjpeg", "rtsp://cam.local/mjpg")), 400, "bad video");
+        failure(() -> videoSpec(f, Json.fields("mjpeg", "http://cam.local/a", "url", "rtsp://cam.local/b")), 400, "bad video");
+        failure(() -> videoSpec(f, Json.fields("url", "rtsp://cam.local/a", "buffer_ms", 50)), 400, "bad video");
+        failure(() -> videoSpec(f, Json.fields("url", "rtsp://cam.local/a", "decoder", "bogus")), 400, "bad video");
+        MonitorSpec mon = new MonitorSpec(Json.fields("preload", "all", "streams", List.of(
+                Json.fields("url", "rtsp://cam.local/1"),
+                Json.fields("mjpeg", "http://cam.local/2"),
+                Json.fields("snapshot", "http://cam.local/3"))), f.settings);
+        check(!mon.wantsWarm(0, 1, 1) && !mon.wantsWarm(0, 1, 2), "mjpeg and snapshot are not preloaded");
+
+        // WebRtcSessions credential splitting, origin, Basic auth, shared wall origin, slot routing
+        String[] split = WebRtcSessions.splitUrlCredentials("http://admin:p%40ss+1@192.0.2.5:1984/api/webrtc?src=front");
+        eq("http://192.0.2.5:1984/api/webrtc?src=front", split[0], "stripped whep url");
+        eq("admin:p@ss+1", split[1], "decoded whep creds keeping +");
+        eq("http://192.0.2.5:1984/", WebRtcSessions.originOf("http://admin:pw@192.0.2.5:1984/api/webrtc?src=front"), "whep origin without creds");
+        eq("http://herald.invalid/", WebRtcSessions.originOf("rtsp://192.0.2.5/live"), "non-http origin fallback");
+        check(WebRtcSessions.basicAuth("user:pass").equals("Basic dXNlcjpwYXNz"), "basic auth header");
+        eq("", WebRtcSessions.basicAuth(null), "null basic auth");
+        check(WebRtcSessions.sameOrigin("http://192.0.2.5:1984/session/1", "http://u:p@192.0.2.5:1984/api/webrtc?src=a"), "sameOrigin ignores creds");
+        String tok1 = "1~abcdefghijklmnopqrstuv", tok2 = "1~wxyzabcdefghijklmnopqr";
+        CardSpec w1 = videoSpec(f, Json.fields("webrtc", Json.fields("token", tok1)));
+        CardSpec w2 = videoSpec(f, Json.fields("webrtc", Json.fields("token", tok2)));
+        CardSpec whepA1 = videoSpec(f, Json.fields("whep", "http://u:p@192.0.2.5:1984/api/webrtc?src=a"));
+        CardSpec whepA2 = videoSpec(f, Json.fields("whep", "http://192.0.2.5:1984/api/webrtc?src=b"));
+        CardSpec whepB = videoSpec(f, Json.fields("whep", "http://192.0.2.6:1984/api/webrtc?src=c"));
+        CardSpec rtsp = videoSpec(f, Json.fields("url", "rtsp://192.0.2.5/a"));
+        eq(null, WebRtcSessions.sharedWallOrigin(List.of(w1)), "single cell not shared");
+        eq(null, WebRtcSessions.sharedWallOrigin(List.of(w1, rtsp)), "mixed rtsp+webrtc not shared");
+        eq(null, WebRtcSessions.sharedWallOrigin(List.of(whepA1, whepB)), "two whep origins not shared");
+        eq("http://herald.invalid/", WebRtcSessions.sharedWallOrigin(List.of(w1, w2)), "all brokered shares herald.invalid");
+        eq("http://192.0.2.5:1984/", WebRtcSessions.sharedWallOrigin(List.of(whepA1, whepA2)), "same whep origin shared");
+        eq("http://192.0.2.5:1984/", WebRtcSessions.sharedWallOrigin(List.of(w1, whepA1)), "brokered+whep shares whep origin");
+        eq("answerSlot(2,7,\"v=0\")", WebRtcSessions.routeSlot(2, 7, "answer(\"v=0\")"), "routeSlot answer");
+        eq("candidateSlot(1,9,{\"candidate\":\"x\"})", WebRtcSessions.routeSlot(1, 9, "candidate({\"candidate\":\"x\"})"), "routeSlot candidate");
+        eq("remoteErrorSlot(0,3,\"fail\")", WebRtcSessions.routeSlot(0, 3, "remoteError(\"fail\")"), "routeSlot remoteError");
+
+        // MjpegParser: content-type classification, surelyVideoUrl, boundary extraction, EXIF FF D9 safety, raw fallback
+        eq(MjpegParser.Kind.MJPEG, MjpegParser.kindOf("multipart/x-mixed-replace; boundary=--frame"), "mjpeg kind");
+        eq(MjpegParser.Kind.IMAGE, MjpegParser.kindOf("image/jpeg; charset=binary"), "image kind");
+        eq(MjpegParser.Kind.VIDEO, MjpegParser.kindOf("application/vnd.apple.mpegurl"), "hls video kind");
+        check(MjpegParser.surelyVideoUrl("rtsp://1.2.3.4/a") && MjpegParser.surelyVideoUrl("http://ha:8123/api/hls/1/master_playlist.m3u8?x=1"), "video urls skip probe");
+        check(!MjpegParser.surelyVideoUrl("http://192.0.2.10:81/mjpg/front") && !MjpegParser.surelyVideoUrl("http://ha:8123/api/camera_proxy_stream/camera.a"), "mjpeg urls probed");
+        eq("frame", MjpegParser.extractBoundary("multipart/x-mixed-replace; boundary=\"--frame\""), "boundary normalized");
+        // Multipart with Content-Length containing embedded FF D9 (EXIF thumbnail end) fed 1 byte at a time
+        byte[] jpegWithExif = new byte[]{(byte) 0xFF, (byte) 0xD8, 0x01, (byte) 0xFF, (byte) 0xD9, 0x02, (byte) 0xFF, (byte) 0xD9};
+        byte[] hdr = ("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + jpegWithExif.length + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1);
+        byte[] stream1 = concat(hdr, jpegWithExif);
+        MjpegParser clParser = new MjpegParser("frame");
+        List<byte[]> out1 = new ArrayList<>();
+        for (int i = 0; i < stream1.length; i++) out1.addAll(clParser.feed(new byte[]{stream1[i]}, 1));
+        eq(1, out1.size(), "content-length parsed 1 frame");
+        check(Arrays.equals(jpegWithExif, out1.get(0)), "content-length kept embedded FF D9 intact");
+        // Multipart without Content-Length (boundary-delimited) also preserves embedded FF D9
+        byte[] noCl = concat(concat("--b\r\nContent-Type: image/jpeg\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), jpegWithExif),
+                "\r\n--b\r\n".getBytes(StandardCharsets.ISO_8859_1));
+        List<byte[]> out2 = new MjpegParser("b").feed(noCl, noCl.length);
+        eq(1, out2.size(), "boundary-delimited parsed 1 frame");
+        check(Arrays.equals(jpegWithExif, out2.get(0)), "boundary-delimited kept embedded FF D9 intact");
+        // Raw SOI/EOI fallback when no boundary
+        byte[] rawJpeg = new byte[]{0x00, (byte) 0xFF, (byte) 0xD8, 0x11, 0x22, (byte) 0xFF, (byte) 0xD9, 0x00};
+        List<byte[]> out3 = new MjpegParser(null).feed(rawJpeg, rawJpeg.length);
+        eq(1, out3.size(), "raw jpeg parsed 1 frame");
+        check(out3.get(0).length == 6 && (out3.get(0)[0] & 0xFF) == 0xFF && (out3.get(0)[5] & 0xFF) == 0xD9, "raw jpeg bytes");
+
+        // MjpegParser edge cases: >8KB first chunk valid multipart stays multipart & keeps embedded FF D9
+        byte[] bigPayload = new byte[10_000];
+        bigPayload[0] = (byte) 0xFF; bigPayload[1] = (byte) 0xD8;
+        bigPayload[500] = (byte) 0xFF; bigPayload[501] = (byte) 0xD9; // embedded EXIF EOI
+        bigPayload[9998] = (byte) 0xFF; bigPayload[9999] = (byte) 0xD9;
+        byte[] bigStream = concat(("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: " + bigPayload.length + "\r\n\r\n")
+                .getBytes(StandardCharsets.ISO_8859_1), bigPayload);
+        List<byte[]> outBig = new MjpegParser("frame").feed(bigStream, bigStream.length);
+        eq(1, outBig.size(), ">8KB first chunk multipart yields 1 frame");
+        check(Arrays.equals(bigPayload, outBig.get(0)), ">8KB first chunk preserves embedded FF D9");
+
+        // MjpegParser edge case: declared boundary omitted "--" (>8KB without "--frame") falls back to raw SOI/EOI
+        byte[] noDashHeader = ("frame\r\nContent-Type: image/jpeg\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1);
+        byte[] noDashJpeg = new byte[9_000];
+        noDashJpeg[0] = (byte) 0xFF; noDashJpeg[1] = (byte) 0xD8;
+        noDashJpeg[8998] = (byte) 0xFF; noDashJpeg[8999] = (byte) 0xD9;
+        byte[] noDashStream = concat(noDashHeader, noDashJpeg);
+        List<byte[]> outNoDash = new MjpegParser("frame").feed(noDashStream, noDashStream.length);
+        eq(1, outNoDash.size(), "missing -- boundary falls back to SOI/EOI");
+        eq(9_000, outNoDash.get(0).length, "missing -- boundary frame length");
+
+        // MjpegParser edge case: parts with empty headers (--b\r\n\r\n<JPEG>) and headerless (--b\r\n<JPEG>)
+        byte[] tinyJpeg = new byte[]{(byte) 0xFF, (byte) 0xD8, 0x33, (byte) 0xFF, (byte) 0xD9};
+        byte[] emptyHdrs = concat(concat(concat("--b\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), tinyJpeg),
+                concat("\r\n--b\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), tinyJpeg)),
+                concat(concat("\r\n--b\r\n".getBytes(StandardCharsets.ISO_8859_1), tinyJpeg),
+                        "\r\n--b\r\n".getBytes(StandardCharsets.ISO_8859_1)));
+        List<byte[]> outEmptyHdrs = new MjpegParser("b").feed(emptyHdrs, emptyHdrs.length);
+        eq(3, outEmptyHdrs.size(), "empty-header and headerless parts yield all 3 frames");
+
+        // MjpegParser edge case: Content-Length overstated by +3..+14 bytes (including straddling
+        // --myboundary across 1-byte, 7-byte, and full-buffer reads) recovers all 10 frames exact.
+        for (int overBy : new int[] {3, 5, 11, 12, 13, 14, 20}) {
+            java.io.ByteArrayOutputStream overStream = new java.io.ByteArrayOutputStream();
+            for (int i = 0; i < 10; i++) {
+                byte[] h = ("--myboundary\r\nContent-Type: image/jpeg\r\nContent-Length: " + (tinyJpeg.length + overBy) + "\r\n\r\n")
+                        .getBytes(StandardCharsets.ISO_8859_1);
+                overStream.write(h, 0, h.length);
+                overStream.write(tinyJpeg, 0, tinyJpeg.length);
+                byte[] crlf = "\r\n".getBytes(StandardCharsets.ISO_8859_1);
+                overStream.write(crlf, 0, crlf.length);
+            }
+            byte[] tail = "--myboundary\r\n".getBytes(StandardCharsets.ISO_8859_1);
+            overStream.write(tail, 0, tail.length);
+            byte[] overBytes = overStream.toByteArray();
+            for (int step : new int[] {1, 7, overBytes.length}) {
+                MjpegParser p = new MjpegParser("myboundary");
+                List<byte[]> got = new ArrayList<>();
+                for (int off = 0; off < overBytes.length; off += step) {
+                    int n = Math.min(step, overBytes.length - off);
+                    byte[] chunk = new byte[n];
+                    System.arraycopy(overBytes, off, chunk, 0, n);
+                    got.addAll(p.feed(chunk, n));
+                }
+                eq(10, got.size(), "overstated CL +" + overBy + " step=" + step + " recovers all 10 frames");
+                for (int i = 0; i < got.size(); i++) {
+                    check(java.util.Arrays.equals(tinyJpeg, got.get(i)),
+                            "overstated CL +" + overBy + " step=" + step + " frame " + i + " exact");
+                }
+            }
+        }
+
+        // MediaState.releaseAudio releases held audio claim on mutedRetry without affecting newer generations
+        Fake af = new Fake();
+        Playback pb = new Playback(af, false);
+        pb.state.audioAdvancing(pb.token);
+        eq(List.of(pb.token + ":true"), af.videoAudio, "unmuted audioAdvancing claims audio");
+        pb.state.releaseAudio(pb.token + 99);
+        eq(List.of(pb.token + ":true"), af.videoAudio, "stale token does not release audio");
+        pb.state.releaseAudio(pb.token);
+        eq(List.of(pb.token + ":true", pb.token + ":false"), af.videoAudio, "matching token releases audio");
+        pb.state.releaseAudio(pb.token);
+        eq(2, af.videoAudio.size(), "second releaseAudio is idempotent");
+        pb.state.release();
+        eq(2, af.videoAudio.size(), "final release does not double-release audio");
+
+        // Shared WebRTC wall geometry: every tile lands squarely on its laid-out native WallGrid cell
+        // across all n=1..9 in compact (cols*16 : rows*9), fullscreen (1920x1080), and non-16:9 grids.
+        int screenW = 1920, screenH = 1080;
+        for (int n = 1; n <= 9; n++) {
+            int cols = CardFrame.wallColumns(n), rows = CardFrame.wallRows(n);
+            int compactW = cols <= 2 ? 614 : 920;
+            int compactH = Math.max(1, Math.round(compactW * (rows * 9f) / (cols * 16f)));
+            int[][] sizes = {{compactW, compactH}, {screenW, screenH}, {1000, 400}, {400, 1000}};
+            for (int[] sz : sizes) {
+                int gw = sz[0], gh = sz[1];
+                int gap = Math.round(Math.min(gw, gh) * .01f);
+                int[] box = CardFrame.wallBox(n, gw, gh);
+                int slotW = (gw - gap * (cols - 1)) / cols;
+                int slotH = (gh - gap * (rows - 1)) / rows;
+                float scale = CardFrame.wallSharedScale(gw, gh, screenW, screenH);
+                List<double[]> fracs = CardFrame.wallSharedTileFractions(n, gw, gh, screenW, screenH);
+                eq(n, fracs.size(), "wall tile fraction count for n=" + n);
+                for (int i = 0; i < n; i++) {
+                    int col = i % cols, row = i / cols;
+                    int expectX = col * (slotW + gap) + (slotW - box[0]) / 2;
+                    int expectY = row * (slotH + gap) + (slotH - box[1]) / 2;
+                    double[] r = fracs.get(i);
+                    double gotX = r[0] * scale * screenW;
+                    double gotY = r[1] * scale * screenH;
+                    double gotW = r[2] * scale * screenW;
+                    double gotH = r[3] * scale * screenH;
+                    check(Math.abs(gotX - expectX) < 0.01 && Math.abs(gotY - expectY) < 0.01,
+                            "shared wall tile origin matches cell n=" + n + " i=" + i + " grid=" + gw + "x" + gh);
+                    check(Math.abs(gotW - box[0]) < 0.01 && Math.abs(gotH - box[1]) < 0.01,
+                            "shared wall tile size matches 16:9 cell n=" + n + " i=" + i + " grid=" + gw + "x" + gh);
+                    check(r[0] >= 0 && r[1] >= 0 && r[0] + r[2] <= 1.0001 && r[1] + r[3] <= 1.0001,
+                            "shared wall tile within WebView bounds n=" + n + " i=" + i + " grid=" + gw + "x" + gh);
+                }
+            }
+        }
     }
 
     static void deleteTree(File f) {

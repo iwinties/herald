@@ -45,8 +45,8 @@ EXIT_REASONS = (
 RESTART_CAUSES = ("boot", "update", "setup", "shell", "open", "watchdog", "system")
 # Why a camera feed failed on the TV (PlaybackFailure.java).
 PLAYBACK_FAILURES = (
-    "host", "connect", "timeout", "login", "not_found", "status", "format", "decode", "no_picture",
-    "webrtc", "relay", "certificate", "tls",
+    "host", "connect", "timeout", "login", "not_found", "status", "format", "decode", "audio",
+    "no_picture", "webrtc", "relay", "certificate", "tls",
 )
 NIGHT_POLICY = ("urgent", "always", "never")
 CATEGORIES = [
@@ -121,6 +121,12 @@ def receiver_status(source):
     if "outputs" in source:
         result["outputs"] = [
             out for out in ("speaker", "tv") if out in rows(source["outputs"])
+        ]
+    if "video_transports" in source:
+        result["video_transports"] = [
+            t
+            for t in ("direct", "webrtc", "whep", "mjpeg", "snapshot")
+            if t in rows(source["video_transports"])
         ]
     card = source.get("last_card")
     if isinstance(card, Mapping):
@@ -211,6 +217,7 @@ def settings_summary(settings):
             display,
             flags="pixel_shift focus_while_playing",
             numbers="max_visible sticky_cap",
+            video_decoder=("auto", "hardware", "software"),
         )
         result["display"].update(night_hours(display))
     if "audio" in settings:
@@ -276,6 +283,34 @@ def snapshot_history(snapshots):
     return history
 
 
+_SAFE_PROVIDER = re.compile(r"^[a-z0-9_]{1,32}$")
+_SAFE_ERROR = re.compile(r"^[A-Za-z0-9_.-]{1,48}(?: \(HTTP \d{3}\))?$")
+
+
+def webrtc_summary(stats, bindings):
+    src = mapping(stats)
+    result = fields(
+        src,
+        numbers="offers answers fallbacks offer_failures closes muted_audio_sdps",
+        last_path=("native", "provider", "fallback"),
+    )
+    provider = src.get("last_provider")
+    if isinstance(provider, str):
+        result["last_provider"] = (
+            provider if _SAFE_PROVIDER.fullmatch(provider) else "other"
+        )
+    for key in ("last_fallback_reason", "last_error"):
+        val = src.get(key)
+        if isinstance(val, str):
+            result[key] = val if _SAFE_ERROR.fullmatch(val) else "other"
+    tokens = mapping(bindings)
+    result["active_tokens"] = len(tokens)
+    result["active_sessions"] = sum(
+        1 for entry in tokens.values() if isinstance(entry, Mapping) and entry.get("session") is not None
+    )
+    return result
+
+
 async def async_get_config_entry_diagnostics(hass, entry):
     if entry.unique_id == SPEAKERS:
         opts_summary = speaker_options(entry.options)
@@ -309,6 +344,13 @@ async def async_get_config_entry_diagnostics(hass, entry):
         result["connection"] = box.health.snapshot()
         if box.camera_prepare is not None:
             result["last_camera_preparation"] = dict(box.camera_prepare)
+        wstats = mapping(getattr(box, "webrtc_stats", None))
+        wbindings = mapping(getattr(box, "webrtc", None))
+        if wbindings or any(
+            type(wstats.get(k)) is int and wstats[k] > 0
+            for k in ("offers", "offer_failures", "fallbacks", "closes")
+        ):
+            result["webrtc"] = webrtc_summary(wstats, wbindings)
         if box.audio_receipts.latest is not None:
             result["last_announcement"] = box.audio_receipts.latest.snapshot()
         status = mapping(box.data)

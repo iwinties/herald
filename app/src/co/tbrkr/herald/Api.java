@@ -151,6 +151,7 @@ final class Api {
                 status.put("edition", backend.edition());
                 // Video URL schemes this app plays; the integration sends rtsps only when listed (PLAN-20261204-rtsps-direct).
                 status.put("video_schemes", Arrays.asList("http", "https", "rtsp", "rtsps"));
+                status.put("video_transports", Arrays.asList("direct", "webrtc", "whep", "mjpeg", "snapshot"));
                 status.put("chips", chips.rows().size());
                 status.put("images", images.count());
                 status.put("event_seq", events.latest());

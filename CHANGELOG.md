@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.1
+
+Camera reliability, shared-WebView WebRTC walls, native MJPEG/snapshot streams, and decoder hardening.
+
+### Camera & Transport Improvements (included free for everyone)
+- **Single shared WebView for WebRTC camera walls.** Multi-camera WebRTC/WHEP walls now run all active streams inside one shared WebView instead of spinning up a WebView per tile, with live geometry syncing across compact, fullscreen, and morph transitions (measured **3× faster** 4-camera wall startup and **-75% WebViews** on Android TV).
+- **Native zero-WebView MJPEG and snapshot transports.** Added `mjpeg` and `snapshot` video transports (plus automatic HTTP `Content-Type` probing on plain `url` streams) rendered directly via `ImageView` with zero WebViews and zero hardware video decoders. Includes EXIF-safe streaming boundary parsing, backpressure, decode caps, and cross-origin redirect `Authorization` stripping.
+- **Authenticated and CORS-less WHEP support.** WHEP streams with embedded credentials or servers lacking CORS headers now proxy their SDP `POST`/`DELETE` exchange through Herald's local HTTPS server (`GET/POST /v1/webrtc/<token>`), keeping credentials out of browser logs and aborting redirects before sending `Authorization`.
+- **WebRTC disconnect recovery and go2rtc/MediaMTX audio handling.** Frame-gated ICE disconnect recovery prevents tearing down healthy streams on transient disconnects; muted `go2rtc` streams no longer hang waiting on unused audio tracks; MediaMTX WHEP audio negotiates cleanly; snapshot warmups back off gracefully.
+- **ExoPlayer reliability & decoder control.** Added audio-track fallback (automatic muted retry when unsupported audio codecs fail), fresh `TextureView` swap on stalled/shed playback retries, adaptive compact-tile track caps, `buffer_ms` tuning (`100–10000 ms`), and per-stream or TV-wide `video_decoder` policy (`auto` / `hardware` / `software`, exposed in Settings and as `select.<tv>_video_decoder` in Home Assistant).
+- **Home Assistant transport selection and 0.7.0 compatibility.** Added `transport` (`auto`, `direct`, `webrtc`, `hls`, `mjpeg`, `snapshot`), `decoder`, and `buffer_ms` options to `herald.show_card` / `herald.show_monitor` with automatic signed proxy TTL sizing for short-lived cards, safe gating on `/v1/status` `video_transports` so older 0.7.0 TVs get a clear update message, and diagnostic fields for `video_transports` and `video_decoder`.
+
+**Upgrade.** Install the same APK edition (`0.7.1`, version code 20) over `0.7.0` (or click **Update** on `update.<tv>_herald_app` if LAN ADB updates are enabled), update Herald in HACS, and restart Home Assistant. Existing pairings, TLS pins, cameras, Quick Controls, Looks, and Pro unlocks carry over unchanged.
+
 ## 0.7.0
 
 Showcase, Looks gallery & Herald Pro: **[herald.tbrkr.co](https://herald.tbrkr.co)**

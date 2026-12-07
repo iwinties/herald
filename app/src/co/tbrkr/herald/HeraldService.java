@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.7.0";
+    static final String VERSION = "0.7.1";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -296,6 +296,10 @@ public class HeraldService extends Service implements Backend {
         return detectEdition(this);
     }
 
+    @Override public String videoDecoder() {
+        return settings == null ? "auto" : settings.videoDecoder();
+    }
+
     static boolean receiving(Context c) {
         SharedPreferences p = c.getSharedPreferences("herald", MODE_PRIVATE);
         Boolean stored = p.contains("receiving") ? p.getBoolean("receiving", false) : null;
@@ -405,6 +409,7 @@ public class HeraldService extends Service implements Backend {
 
     @Override public void onCreate() {
         super.onCreate();
+        DecoderPolicy.prime();
         prefs = getSharedPreferences("herald", MODE_PRIVATE);
         startPending = false;
         try {

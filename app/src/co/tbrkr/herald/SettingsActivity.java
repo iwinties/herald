@@ -1043,7 +1043,7 @@ public final class SettingsActivity extends Activity {
                 if (moreOptions()) {
                     monitorShortcut();
                     group("display", "clock_weight", "clock_format", "clock_stroke", "clock_shadow", "status_edge_inset", "tint_color", "tint_opacity",
-                        "dnd", "pixel_shift", "sticky_cap", "focus_while_playing");
+                        "dnd", "pixel_shift", "sticky_cap", "focus_while_playing", "video_decoder");
                 }
                 break;
             case "Sound & voice":
@@ -2871,6 +2871,7 @@ public final class SettingsActivity extends Activity {
                 return list;
             case "clock_weight": case "font_weight": words = FontNames.WEIGHTS; break;
             case "clock_visibility": case "chip_visibility": words = "always with_cards on_demand"; break;
+            case "video_decoder": words = "auto hardware software"; break;
             case "hud_close_visibility": words = "always briefly never"; break;
             case "hud_on_card": words = "pause keep close"; break;
             case "clock_format": words = "system 12h 24h"; break;

@@ -32,12 +32,14 @@ final class WebRtcSessions {
         final long attempt;
         final Object owner;
         final Consumer<String> script;
-        Session(String key, String token, long attempt, Object owner, Consumer<String> script) {
+        final boolean muted;
+        Session(String key, String token, long attempt, Object owner, Consumer<String> script, boolean muted) {
             this.key = key;
             this.token = token;
             this.attempt = attempt;
             this.owner = owner;
             this.script = script;
+            this.muted = muted;
         }
     }
 
@@ -159,11 +161,15 @@ final class WebRtcSessions {
 
     /** Opens a new playback attempt for a key, or returns null when no paired client sent it. */
     static Session register(String key, Consumer<String> script) {
+        return register(key, script, false);
+    }
+
+    static Session register(String key, Consumer<String> script, boolean muted) {
         Object owner = owner(key);
         synchronized (known) {
             if (owner == null || !known.containsKey(key)) return null;
         }
-        Session session = new Session(key, token(key), attempts.incrementAndGet(), owner, script);
+        Session session = new Session(key, token(key), attempts.incrementAndGet(), owner, script, muted);
         sessions.put(key, session);
         return session;
     }
@@ -242,7 +248,8 @@ final class WebRtcSessions {
     static boolean sameOrigin(String location, String whep) {
         if (location == null || whep == null) return false;
         try {
-            java.net.URI a = new java.net.URI(location), b = new java.net.URI(whep);
+            java.net.URI a = new java.net.URI(splitUrlCredentials(location)[0]);
+            java.net.URI b = new java.net.URI(splitUrlCredentials(whep)[0]);
             String scheme = a.getScheme();
             return scheme != null && (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))
                     && scheme.equalsIgnoreCase(b.getScheme()) && a.getHost() != null
@@ -250,6 +257,85 @@ final class WebRtcSessions {
         } catch (java.net.URISyntaxException bad) {
             return false;
         }
+    }
+
+    /**
+     * Splits embedded user:pass credentials off an http(s) URL so WebView fetch() and base URLs
+     * never carry credentials directly (fetch() throws TypeError on URLs with userinfo).
+     * Returns [cleanUrl, decodedCredentialsOrNull].
+     */
+    static String[] splitUrlCredentials(String url) {
+        if (url == null) return new String[]{null, null};
+        int schemeEnd = url.indexOf("://");
+        if (schemeEnd < 0) return new String[]{url, null};
+        int start = schemeEnd + 3;
+        int end = url.length();
+        for (int i = start; i < url.length(); i++) {
+            char c = url.charAt(i);
+            if (c == '/' || c == '?' || c == '#') { end = i; break; }
+        }
+        int at = url.lastIndexOf('@', end - 1);
+        if (at < start) return new String[]{url, null};
+        String raw = url.substring(start, at);
+        String decoded;
+        try {
+            decoded = java.net.URLDecoder.decode(raw.replace("+", "%2B"), "UTF-8");
+        } catch (java.io.UnsupportedEncodingException | IllegalArgumentException bad) {
+            decoded = raw;
+        }
+        return new String[]{url.substring(0, start) + url.substring(at + 1), decoded};
+    }
+
+    /** Same-origin base URL ("scheme://host[:port]/") for a WHEP endpoint, never containing credentials. */
+    static String originOf(String url) {
+        if (url == null) return "http://herald.invalid/";
+        try {
+            java.net.URI u = new java.net.URI(splitUrlCredentials(url)[0]);
+            String scheme = u.getScheme();
+            String host = u.getHost();
+            if (scheme == null || host == null || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https")))
+                return "http://herald.invalid/";
+            String authority = u.getPort() >= 0 ? host + ":" + u.getPort() : host;
+            return scheme.toLowerCase(java.util.Locale.ROOT) + "://" + authority + "/";
+        } catch (java.net.URISyntaxException bad) {
+            return "http://herald.invalid/";
+        }
+    }
+
+    /** Encodes decoded "user:pass" credentials as an HTTP Basic Authorization header value, or "" when null. */
+    static String basicAuth(String credentials) {
+        if (credentials == null) return "";
+        return "Basic " + java.util.Base64.getEncoder()
+                .encodeToString(credentials.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Returns the base URL for a single shared WebView wall when every cell (>= 2) is WebRTC/WHEP
+     * and all WHEP cells share at most one origin; returns null when cells must use separate players.
+     */
+    static String sharedWallOrigin(List<CardSpec> cells) {
+        if (cells == null || cells.size() < 2) return null;
+        String whepOrigin = null;
+        for (CardSpec cell : cells) {
+            if (!CardSpec.web(cell)) return null;
+            Object whep = cell.video.get("whep");
+            if (whep instanceof String) {
+                String origin = originOf((String) whep);
+                if (whepOrigin == null) whepOrigin = origin;
+                else if (!whepOrigin.equals(origin)) return null;
+            }
+        }
+        return whepOrigin != null ? whepOrigin : "http://herald.invalid/";
+    }
+
+    /** Rewrites a single-camera session script call (answer/candidate/remoteError) to target one wall slot. */
+    static String routeSlot(int slot, long gen, String call) {
+        if (call == null) return "";
+        String prefix = "(" + slot + "," + gen + ",";
+        if (call.startsWith("answer(")) return "answerSlot" + prefix + call.substring("answer(".length());
+        if (call.startsWith("candidate(")) return "candidateSlot" + prefix + call.substring("candidate(".length());
+        if (call.startsWith("remoteError(")) return "remoteErrorSlot" + prefix + call.substring("remoteError(".length());
+        return call;
     }
 
     private static int port(java.net.URI uri) {
@@ -272,7 +358,7 @@ final class WebRtcSessions {
     static Map<String, Object> offer(String token, Object client) {
         Session session = owned(token, client);
         if (session.offer == null) throw new Api.Failure(409, "try later");
-        return Json.fields("ok", true, "sdp", session.offer, "attempt", session.attempt);
+        return Json.fields("ok", true, "sdp", session.offer, "attempt", session.attempt, "muted", session.muted);
     }
 
     static Map<String, Object> post(String token, Object client, Map<String, Object> body) {

@@ -7,7 +7,8 @@ package co.tbrkr.herald;
  */
 final class StallWatch {
     static final int LIVE = 0, STALLED = 1, ENDED = 2;
-    static final long SHOW_MS = 4000, END_MS = 30000;
+    /** WebRTC/WHEP allows a longer gap before showing Reconnecting… so 4–6 s GOP keyframe waits don't flash. */
+    static final long SHOW_MS = 4000, WEB_SHOW_MS = 7000, END_MS = 30000;
     /** Seconds between rendered-frame checks that keep a copy of a healthy frame for a later stall. */
     static final int STILL_EVERY = 5;
 

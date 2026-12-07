@@ -42,7 +42,7 @@ javac -d "$w/test" "$p/TlsIdentity.java" "$p/Http.java" "$p/Json.java" "$p/Api.j
   "$p/LicenseToken.java" "$p/Entitlements.java" "$p/QrCode.java" "$p/ProClient.java" \
   "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/SurfaceStyle.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
   "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/CameraPerf.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
-  "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" /src/app/test/co/tbrkr/herald/PureTest.java >&2
+  "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" /src/app/test/co/tbrkr/herald/PureTest.java >&2
 keytool -genkeypair -keystore "$w/tls-test.p12" -storetype PKCS12 -storepass herald-test \
   -keypass herald-test -alias test -keyalg EC -groupname secp256r1 -dname CN=herald-test -validity 2
 # A camera certificate for 127.0.0.1 (CameraTls host checks).

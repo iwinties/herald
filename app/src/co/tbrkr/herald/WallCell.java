@@ -62,18 +62,28 @@ final class WallCell implements MediaState.Output {
     private ExoPlayer player;
     private Player.Listener listener;
     private WebRtcPlayer web;
+    private MjpegPlayer mjpeg;
+    private java.net.HttpURLConnection[] probe;
+    private final WebRtcWall sharedWall;
+    private boolean usingSharedWall;
     /** Rendered frames and the stall watch over them (PLAN-20261201-video-stall). */
     private final java.util.concurrent.atomic.AtomicLong frames = new java.util.concurrent.atomic.AtomicLong();
     private androidx.media3.exoplayer.video.VideoFrameMetadataListener frameCounter;
     private Runnable framePoll;
 
     WallCell(CardView view, int index, CardSpec cell, Backend backend, Report report, CameraPerf.Tile tile) {
+        this(view, index, cell, backend, report, tile, null);
+    }
+
+    WallCell(CardView view, int index, CardSpec cell, Backend backend, Report report,
+            CameraPerf.Tile tile, WebRtcWall sharedWall) {
         this.tile = tile;
         this.view = view;
         this.index = index;
         this.cell = cell;
         this.report = report;
         this.backend = backend;
+        this.sharedWall = sharedWall;
     }
 
     void start() {
@@ -90,8 +100,72 @@ final class WallCell implements MediaState.Output {
             startWeb(generation);
             return;
         }
+        if (CardSpec.imageStream(cell)) {
+            startMjpeg(generation, null, null, null);
+            return;
+        }
+        String url = (String) cell.video.get("url");
+        if (!MjpegParser.surelyVideoUrl(url)) {
+            probeHttp(generation, url);
+            return;
+        }
+        startExo(generation);
+    }
+
+    private void probeHttp(long generation, String url) {
+        main.postDelayed(timeout, (int) cell.video.get("timeout") * 1000L);
+        java.net.HttpURLConnection[][] ref = new java.net.HttpURLConnection[1][];
+        java.net.HttpURLConnection[] handle = MjpegPlayer.probeAsync(url, (kind, conn, ct) -> {
+            if (probe == ref[0]) probe = null;
+            if (!state.owns(generation)) {
+                if (conn != null) MjpegPlayer.cancelProbe(new java.net.HttpURLConnection[]{conn});
+                return;
+            }
+            main.removeCallbacks(timeout);
+            if (kind == MjpegParser.Kind.MJPEG || kind == MjpegParser.Kind.IMAGE) {
+                startMjpeg(generation, conn, ct, kind);
+            } else {
+                startExo(generation);
+            }
+        });
+        ref[0] = handle;
+        probe = handle;
+    }
+
+    private void startMjpeg(long generation, java.net.HttpURLConnection existing, String existingCt,
+            MjpegParser.Kind probedKind) {
         try {
-            player = VideoCard.create(view.getContext(), cell, true);
+            boolean snapshotOnly = cell.video.containsKey("snapshot") || probedKind == MjpegParser.Kind.IMAGE;
+            String targetUrl = cell.video.containsKey("mjpeg") ? (String) cell.video.get("mjpeg")
+                    : cell.video.containsKey("snapshot") ? (String) cell.video.get("snapshot")
+                    : (String) cell.video.get("url");
+            mjpeg = new MjpegPlayer(view.getContext(), cell.id, targetUrl, snapshotOnly, 640, 100, state,
+                    new MjpegPlayer.Surface() {
+                        @Override public void attach(android.widget.ImageView img) { view.wallAttachImage(index, img); }
+                        @Override public void size(int width, int height) { view.wallVideoSize(index, width, height, 1f); }
+                        @Override public void frames(long count) {
+                            if (perf != null && !perf.hasFirst()) perf.stage("first_release");
+                            WallCell.this.frames.set(count);
+                            watchFrames(state.generation);
+                        }
+                        @Override public void still(android.graphics.Bitmap frame) {
+                            view.wallLastSeen(index, new WallGrid.Still(frame, System.currentTimeMillis() / 1000, false));
+                        }
+                    });
+            main.postDelayed(timeout, (int) cell.video.get("timeout") * 1000L);
+            mjpeg.start(existing, existingCt);
+        } catch (RuntimeException unavailable) {
+            if (existing != null) MjpegPlayer.cancelProbe(new java.net.HttpURLConnection[]{existing});
+            state.failed(generation);
+        }
+    }
+
+    private void startExo(long generation) {
+        try {
+            view.wallShowTexture(index);
+            String policy = MediaState.resolveDecoder(cell.video, backend.videoDecoder());
+            boolean swOnly = "software".equals(policy);
+            player = VideoCard.create(view.getContext(), cell, true, swOnly, true);
             listener = new Player.Listener() {
                 @Override public void onRenderedFirstFrame() {
                     if (listener == this) {
@@ -126,6 +200,22 @@ final class WallCell implements MediaState.Output {
 
     private void startWeb(long generation) {
         try {
+            if (sharedWall != null && !sharedWall.isDead()) {
+                usingSharedWall = true;
+                sharedWall.startSlot(index, cell, state, perf, new WebRtcWall.SlotCallbacks() {
+                    @Override public void size(int width, int height) { view.wallVideoSize(index, width, height, 1f); }
+                    @Override public void frames(long count) {
+                        WallCell.this.frames.set(count);
+                        watchFrames(state.generation);
+                    }
+                    @Override public void still(android.graphics.Bitmap frame) {
+                        view.wallLastSeen(index, new WallGrid.Still(frame, System.currentTimeMillis() / 1000, false));
+                    }
+                });
+                main.postDelayed(timeout, (int) cell.video.get("timeout") * 1000L);
+                return;
+            }
+            usingSharedWall = false;
             web = new WebRtcPlayer(view.getContext(), cell, state, backend, new WebRtcPlayer.Surface() {
                 @Override public void attach(android.webkit.WebView page) { view.wallAttach(index, page); }
                 @Override public void size(int width, int height) { view.wallVideoSize(index, width, height, 1f); }
@@ -139,7 +229,10 @@ final class WallCell implements MediaState.Output {
             }, true, perf);
             main.postDelayed(timeout, (int) cell.video.get("timeout") * 1000L);
             web.start();
-        } catch (java.io.IOException | RuntimeException unavailable) { state.failed(generation); }
+        } catch (java.io.IOException | RuntimeException unavailable) {
+            usingSharedWall = false;
+            state.failed(generation);
+        }
     }
 
     void close() {
@@ -154,6 +247,19 @@ final class WallCell implements MediaState.Output {
         if (perfPoll != null) perfPoll.close();
         perfPoll = null;
         main.removeCallbacks(timeout);
+        if (probe != null) {
+            MjpegPlayer.cancelProbe(probe);
+            probe = null;
+        }
+        if (mjpeg != null) {
+            MjpegPlayer img = mjpeg;
+            mjpeg = null;
+            img.release();
+        }
+        if (usingSharedWall && sharedWall != null) {
+            usingSharedWall = false;
+            sharedWall.stopSlot(index);
+        }
         if (web != null) {
             WebRtcPlayer page = web;
             web = null;
@@ -166,7 +272,7 @@ final class WallCell implements MediaState.Output {
             if (frameCounter != null) player.clearVideoFrameMetadataListener(frameCounter);
             listener = null;
             frameCounter = null;
-            player.release();
+            VideoCard.releaseExoPlayer(player, view.wallTexture(index), false);
             player = null;
         }
     }
@@ -176,7 +282,8 @@ final class WallCell implements MediaState.Output {
         String detail = PlaybackFailure.detailOf(caption);
         String head = closed ? "Unavailable" : "Reconnecting…";
         view.wallCell(index, playing, playing ? "" : detail.isEmpty() ? head : head + "\n" + detail);
-        if (playing && !CardSpec.web(cell)) watchFrames(state.generation);
+        boolean pageOrImage = CardSpec.web(cell) || CardSpec.imageStream(cell) || mjpeg != null;
+        if (playing && !pageOrImage) watchFrames(state.generation);
     }
 
     /** The next attempt for a failed feed while the page stays open (an HA restart or a camera hiccup). */
@@ -194,10 +301,12 @@ final class WallCell implements MediaState.Output {
         main.postDelayed(retry, delay);
     }
 
-    /** After the first frame: a stall notice after 4 s without a new frame, Unavailable after 30 s. */
+    /** After the first frame: a stall notice after 4 s (7 s on WebRTC/WHEP/MJPEG) without a new frame, Unavailable after 30 s. */
     private void watchFrames(long generation) {
         if (framePoll != null || !state.owns(generation)) return;
-        StallWatch watch = new StallWatch(StallWatch.SHOW_MS, StallWatch.END_MS);
+        boolean pageOrImage = CardSpec.web(cell) || CardSpec.imageStream(cell) || mjpeg != null;
+        long showMs = pageOrImage ? StallWatch.WEB_SHOW_MS : StallWatch.SHOW_MS;
+        StallWatch watch = new StallWatch(showMs, StallWatch.END_MS);
         watch.sample(android.os.SystemClock.elapsedRealtime(), frames.get());
         framePoll = new Runnable() {
             private int ticks;
@@ -206,9 +315,9 @@ final class WallCell implements MediaState.Output {
                 if (framePoll != this || !state.owns(generation)) return;
                 long count = frames.get();
                 int change = watch.sample(android.os.SystemClock.elapsedRealtime(), count);
-                // Texture feeds: keep a healthy frame every few seconds (page players send their own).
+                // Texture feeds: keep a healthy frame every few seconds (page/image players send their own).
                 if (++ticks % StallWatch.STILL_EVERY == 0 && count > kept && watch.state() == StallWatch.LIVE
-                        && !CardSpec.web(cell)) {
+                        && !pageOrImage) {
                     kept = count;
                     view.wallLastSeen(index, view.wallCapture(index));
                 }

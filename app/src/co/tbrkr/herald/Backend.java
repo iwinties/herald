@@ -22,6 +22,8 @@ interface Backend {
     default boolean hasHudChips() { return false; }
     /** Installed build edition: "standard", "remote_shortcut", or "play". */
     default String edition() { return "standard"; }
+    /** Preferred video decoder policy from TV display settings: "auto", "hardware", or "software". */
+    default String videoDecoder() { return "auto"; }
     /** Google Fonts this TV has downloaded, by file name. */
     default java.util.List<String> downloadedFonts() { return java.util.Collections.emptyList(); }
     boolean showPairingCode(String client, String code, int seconds);

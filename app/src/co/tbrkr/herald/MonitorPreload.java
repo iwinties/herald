@@ -15,14 +15,16 @@ import java.util.Set;
 final class MonitorPreload {
     final MonitorSpec monitor;
     private final Context context;
+    private final Backend backend;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Map<Integer, Spare> spares = new HashMap<>();
     private final Set<Integer> attempted = new HashSet<>();
     private int selected, direction = 1;
     private boolean foregroundReady, stopped;
 
-    MonitorPreload(Context context, MonitorSpec monitor) {
+    MonitorPreload(Context context, Backend backend, MonitorSpec monitor) {
         this.context = context;
+        this.backend = backend;
         this.monitor = monitor;
     }
 
@@ -67,7 +69,7 @@ final class MonitorPreload {
 
     private void drop(int index) {
         ExoPlayer player = take(index);
-        if (player != null) player.release();
+        if (player != null) VideoCard.releaseExoPlayer(player, null, false);
     }
 
     ExoPlayer take(int index) {
@@ -115,7 +117,11 @@ final class MonitorPreload {
             if (!monitor.wantsWarm(selected,direction,index) || spares.containsKey(index)
                     || !attempted.add(index)) continue;
             try {
-                ExoPlayer player = VideoCard.create(context,monitor.streams.get(index),true);
+                CardSpec stream = monitor.streams.get(index);
+                if (!MjpegParser.surelyVideoUrl((String) stream.video.get("url"))) continue;
+                String policy = MediaState.resolveDecoder(stream.video, backend.videoDecoder());
+                boolean swOnly = "software".equals(policy);
+                ExoPlayer player = VideoCard.create(context, stream, true, swOnly, true);
                 add(index,player);
                 player.prepare();
                 player.play();

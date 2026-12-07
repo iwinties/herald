@@ -234,6 +234,7 @@ FIELDS = {
         "night_start": _clock_hhmm,
         "night_end": _clock_hhmm,
         "dnd": bool,
+        "video_decoder": vol.In(["auto", "hardware", "software"]),
     },
     "set_chip": {
         "look": str,
@@ -421,16 +422,25 @@ async def prepare_card(hass, box, data):
         video = dict(card["video"])
         transport = video.pop("transport", "auto")
         schemes = webrtc.schemes_of([box])
-        if one(video, ("url", "camera", "whep")) == "camera":
+        transports = webrtc.transports_of([box])
+        if one(video, ("url", "camera", "whep", "mjpeg", "snapshot")) == "camera":
             entity = video.pop("camera")
             if CONF_VERIFY_SSL in video:
-                raise ServiceValidationError(CAMERA_VERIFY)
+                raise Failure("prepare", CAMERA_VERIFY)
             try:
-                resolved = await webrtc.resolve(hass, entity, transport, schemes)
+                webrtc.validate_options(video, transports)
+                ephemeral_ttl = webrtc.card_ephemeral_ttl(box, card)
+                resolved = await webrtc.resolve(
+                    hass,
+                    entity,
+                    transport,
+                    schemes,
+                    transports,
+                    allow_ephemeral=ephemeral_ttl is not None,
+                    signed_ttl=ephemeral_ttl or webrtc.SIGNED_CAMERA_TTL,
+                )
             except ServiceValidationError as exc:
-                if transport == "auto":
-                    raise Failure("prepare", str(exc)) from None
-                raise
+                raise Failure("prepare", str(exc)) from None
             try:
                 video.update(webrtc.bind(box, resolved))
             except webrtc.Full:
@@ -439,7 +449,7 @@ async def prepare_card(hass, box, data):
                 raise Failure("prepare", "TV unloaded") from None
         else:
             try:
-                video = await webrtc.typed(video, schemes)
+                video = await webrtc.typed(video, schemes, transports)
             except ServiceValidationError as exc:
                 raise Failure("prepare", str(exc)) from None
         card["video"] = video
@@ -456,10 +466,13 @@ async def check_camera(hass, entity, user_id):
             raise ServiceValidationError("Camera access denied")
 
 
-async def prepare_monitor(hass, sources, user_id, schemes=webrtc.PLAYABLE):
+async def prepare_monitor(
+    hass, sources, user_id, schemes=webrtc.PLAYABLE, transports=webrtc.BASE_TRANSPORTS
+):
     """Resolve camera references once for the entire fan-out, without opening a player.
 
     schemes: the video schemes every target TV plays (webrtc.schemes_of).
+    transports: the video transports every target TV plays (webrtc.transports_of).
     """
     prepared = []
     for index, source in enumerate(sources):
@@ -470,19 +483,24 @@ async def prepare_monitor(hass, sources, user_id, schemes=webrtc.PLAYABLE):
             else:
                 video = dict(source)
             transport = video.pop("transport", "auto")
-            if one(video, ("camera", "url", "whep")) != "camera":
-                video = await webrtc.typed(video, schemes)
+            if one(video, ("camera", "url", "whep", "mjpeg", "snapshot")) != "camera":
+                video = await webrtc.typed(video, schemes, transports)
             else:
                 entity = video.pop("camera")
                 if CONF_VERIFY_SSL in video:
                     raise ServiceValidationError(CAMERA_VERIFY)
+                webrtc.validate_options(video, transports)
                 await check_camera(hass, entity, user_id)
                 state = hass.states.get(entity)
                 if state is not None:
                     video.setdefault("name", state.name)
                 resolving = webrtc.perf_start()
                 try:
-                    video.update(await webrtc.resolve(hass, entity, transport, schemes))
+                    video.update(
+                        await webrtc.resolve(
+                            hass, entity, transport, schemes, transports, allow_ephemeral=False
+                        )
+                    )
                 except ServiceValidationError:
                     webrtc.prepare_span("resolve_failed", resolving, index)
                     raise
@@ -499,6 +517,21 @@ async def prepare_monitor(hass, sources, user_id, schemes=webrtc.PLAYABLE):
     return prepared
 
 
+def _video_transport_kind(v):
+    if "webrtc" in v:
+        return "webrtc"
+    if "whep" in v:
+        return "whep"
+    if "mjpeg" in v:
+        return "mjpeg"
+    if "snapshot" in v:
+        return "snapshot"
+    url = v.get("url")
+    if isinstance(url, str) and "/api/hls/" in url:
+        return "hls"
+    return "direct"
+
+
 async def prepare_for_tv(hass, box, card, preview):
     if "video" not in card:
         return await prepare_card(hass, box, card)
@@ -510,6 +543,7 @@ async def prepare_for_tv(hass, box, card, preview):
     start = monotonic()
     try:
         result = await prepare_card(hass, box, card)
+        report["transport"] = _video_transport_kind(result.get("video", {}))
     except Exception:
         report["state"] = "failed"
         if preview == "offered":
@@ -638,6 +672,10 @@ async def simple(hass, box, name, data, preview):
         current = await request(box, "prepare", "GET", "settings")
         if "hud_close_visibility" not in current.get("display", {}):
             raise Failure("prepare", "update the TV app to change the Close HUD hint")
+    if name == "set_display" and "video_decoder" in data:
+        current = await request(box, "prepare", "GET", "settings")
+        if "video_decoder" not in current.get("display", {}):
+            raise Failure("prepare", "update the TV app to change the Video decoder setting")
     if name == "set_hud":
         return await request(box, "request", "PUT", "hud", {"open": data["state"] == "open"})
     if name == "show_card":
@@ -1090,9 +1128,44 @@ def register(hass):
                 raise ServiceValidationError("Select at least one camera or stream URL")
             if len(sources) > 16:
                 raise ServiceValidationError("Select at most 16 streams in total")
-            data["streams"] = await prepare_monitor(
-                hass, sources, call.context.user_id, webrtc.schemes_of(boxes.values())
+            src_kinds = {
+                (
+                    "camera"
+                    if (isinstance(s, str) and s.startswith("camera."))
+                    or (isinstance(s, dict) and "camera" in s)
+                    else "url"
+                )
+                for s in sources
+            }
+            mon_report = {
+                "action": "show_monitor",
+                "source": next(iter(src_kinds)) if len(src_kinds) == 1 else "mixed",
+                "streams": len(sources),
+            }
+            mon_start = monotonic()
+            try:
+                prepared_streams = await prepare_monitor(
+                    hass,
+                    sources,
+                    call.context.user_id,
+                    webrtc.schemes_of(boxes.values()),
+                    webrtc.transports_of(boxes.values()),
+                )
+            except Exception:
+                mon_report["state"] = "failed"
+                mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
+                for box in boxes.values():
+                    box.camera_prepare = dict(mon_report)
+                raise
+            transports = {_video_transport_kind(s) for s in prepared_streams}
+            mon_report["transport"] = (
+                next(iter(transports)) if len(transports) == 1 else "mixed"
             )
+            mon_report["state"] = "prepared"
+            mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
+            for box in boxes.values():
+                box.camera_prepare = dict(mon_report)
+            data["streams"] = prepared_streams
         if call.service in ("announce", "play_sound") or (
             call.service == "show_card" and data.get("announce")
         ):

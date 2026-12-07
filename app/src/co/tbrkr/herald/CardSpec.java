@@ -74,7 +74,9 @@ final class CardSpec {
     /** Exactly one source: url (ExoPlayer; rtsps through CameraTls), whep or webrtc (WebView; PLAN-20261201-webrtc-via-ha). */
     private static Map<String, Object> video(Map<String, Object> m) {
         Object tcp = m.getOrDefault("tcp", true);
-        int sources = (m.containsKey("url") ? 1 : 0) + (m.containsKey("whep") ? 1 : 0) + (m.containsKey("webrtc") ? 1 : 0);
+        int sources = (m.containsKey("url") ? 1 : 0) + (m.containsKey("whep") ? 1 : 0)
+                + (m.containsKey("webrtc") ? 1 : 0) + (m.containsKey("mjpeg") ? 1 : 0)
+                + (m.containsKey("snapshot") ? 1 : 0);
         if (sources != 1 || !(tcp instanceof Boolean)
                 || !(m.getOrDefault("muted", true) instanceof Boolean)) throw bad("video");
         if (m.containsKey("url") && !url(m.get("url"), true)) throw bad("video");
@@ -83,15 +85,25 @@ final class CardSpec {
         if (m.containsKey("cert_sha256") && !(pin instanceof String && CameraTls.PIN.matcher((String) pin).matches()
                 && CameraTls.secure((String) m.get("url")))) throw bad("video");
         if (m.containsKey("whep") && !url(m.get("whep"), false)) throw bad("video");
+        if (m.containsKey("mjpeg") && !url(m.get("mjpeg"), false)) throw bad("video");
+        if (m.containsKey("snapshot") && !url(m.get("snapshot"), false)) throw bad("video");
         Map<String, Object> webrtc = m.containsKey("webrtc") ? webrtc(m.get("webrtc")) : null;
+        Object decoder = m.get("decoder");
+        if (m.containsKey("decoder") && !("auto".equals(decoder) || "hardware".equals(decoder) || "software".equals(decoder)))
+            throw bad("video");
         try {
             int timeout = Settings.integer(m.getOrDefault("timeout", 12), "", 3, 60);
+            Integer bufferMs = m.containsKey("buffer_ms") ? Settings.integer(m.get("buffer_ms"), "", 100, 10000) : null;
             Map<String, Object> result = Json.fields("tcp", tcp, "timeout", timeout);
             if (m.containsKey("url")) result.put("url", m.get("url"));
             if (m.containsKey("whep")) result.put("whep", m.get("whep"));
             if (webrtc != null) result.put("webrtc", webrtc);
+            if (m.containsKey("mjpeg")) result.put("mjpeg", m.get("mjpeg"));
+            if (m.containsKey("snapshot")) result.put("snapshot", m.get("snapshot"));
             if (m.containsKey("muted")) result.put("muted", m.get("muted"));
             if (pin != null) result.put("cert_sha256", pin);
+            if (decoder != null) result.put("decoder", decoder);
+            if (bufferMs != null) result.put("buffer_ms", bufferMs);
             return result;
         } catch (Settings.Invalid invalid) { throw bad("video"); }
     }
@@ -114,6 +126,11 @@ final class CardSpec {
     /** True when the source plays in the WebView rather than ExoPlayer. */
     static boolean web(CardSpec spec) {
         return spec.video != null && (spec.video.containsKey("whep") || spec.video.containsKey("webrtc"));
+    }
+
+    /** True when the source plays in MjpegPlayer (zero video decoder) rather than ExoPlayer or WebView. */
+    static boolean imageStream(CardSpec spec) {
+        return spec.video != null && (spec.video.containsKey("mjpeg") || spec.video.containsKey("snapshot"));
     }
 
     /** Up to 6 compact native metric / progress rows (label, optional value, optional 0..100 progress, optional color). */

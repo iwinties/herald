@@ -45,7 +45,8 @@ final class Settings {
                         "chip_dock_titles", Collections.emptyMap(), "chip_dock_clocks", Collections.emptyMap(),
                         "chip_dock_colors", Collections.emptyMap(), "chip_dock_opacities", Collections.emptyMap(),
                         "chip_dock_transitions", Collections.emptyMap(), "hud_idle_timeout", 0,
-                        "dnd", false, "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true),
+                        "dnd", false, "pixel_shift", true, "sticky_cap", 3600, "focus_while_playing", true,
+                        "video_decoder", "auto"),
                 "audio", Json.fields("volume_tv", 70, "volume_speaker", 50, "speaker_at_night", "urgent", "chime", true),
                 "mqtt", Json.fields("enabled", false, "host", "", "port", 1883, "tls", false, "username", "",
                         "password", "", "base_topic", "herald", "discovery", true, "discovery_prefix", "homeassistant", "commands", true),
@@ -156,6 +157,7 @@ final class Settings {
 
     synchronized String categoryId(String id) { return categories.containsKey(id) ? id : "general"; }
     synchronized Map<String, Object> display() { return object(groups.get("display"), "display"); }
+    synchronized String videoDecoder() { return (String) display().get("video_decoder"); }
 
     synchronized String chipLayout(String position) {
         Map<String, Object> d = display();
@@ -546,6 +548,8 @@ final class Settings {
                         break;
                     case "display.clock_visibility": case "display.chip_visibility":
                         v = choice(v, field, "always with_cards on_demand"); break;
+                    case "display.video_decoder":
+                        v = choice(v, field, "auto hardware software"); break;
                     case "display.hud_close_visibility": v = choice(v, field, "always briefly never"); break;
                     case "display.hud_on_card": v = choice(v, field, "pause keep close"); break;
                     case "display.clock_format": v = choice(v, field, "system 12h 24h"); break;

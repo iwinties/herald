@@ -21,17 +21,21 @@ import hashlib
 import ipaddress
 import json
 import logging
+import re
 import secrets
 import time
 from collections import OrderedDict
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from homeassistant.components import camera
 from homeassistant.components.camera import Camera, CameraEntityFeature, StreamType
 from homeassistant.components.camera.helper import get_camera_from_entity_id
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.const import CONF_VERIFY_SSL
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.network import get_url
 from homeassistant.util.ssl import get_default_no_verify_context
 from homeassistant.util.ulid import ulid_now
 
@@ -66,7 +70,26 @@ def prepare_span(stage, started, source):
 # The TV holds at most 256 tokens across clients; idle bindings beyond that are leftovers.
 MAX_TOKENS = 256
 SENDING_LIMIT = 120
-TRANSPORTS = ("auto", "stream", "webrtc")
+TRANSPORTS = ("auto", "stream", "webrtc", "hls", "mjpeg", "snapshot")
+# Video transports supported by every TV app; mjpeg/snapshot require TV advertising them in video_transports.
+BASE_TRANSPORTS = ("direct", "webrtc", "whep")
+IMAGE_TRANSPORTS = ("mjpeg", "snapshot")
+EPHEMERAL_TRANSPORTS = ("hls", "mjpeg", "snapshot")
+DECODERS = ("auto", "hardware", "software")
+SIGNED_CAMERA_TTL = timedelta(minutes=15)
+SIGNED_CAMERA_MARGIN = timedelta(minutes=5)
+MAX_SIGNED_CAMERA_TTL = timedelta(hours=24, minutes=5)
+DEFAULT_STICKY_CAP = 3600
+_BUILTIN_DURATIONS = {
+    "general": 10,
+    "doorbell": 30,
+    "camera": 30,
+    "alarm": 0,
+    "media": 12,
+    "announcement": 15,
+    "reminder": 12,
+    "system": 30,
+}
 # Video schemes every TV app plays (CardSpec.url); other camera streams go through WebRTC.
 PLAYABLE = ("rtsp", "http", "https")
 # rtsps plays on TVs whose status lists it in video_schemes (Herald 0.6.2, CameraTls).
@@ -81,6 +104,61 @@ _WARNED = set()
 _FALLBACK_WARNED = set()
 _OFFER_WARNED = set()
 STORE_VERSION = 1
+_SAFE_SLUG = re.compile(r"^[a-z0-9_]{1,32}$")
+_SAFE_CODE = re.compile(r"^[A-Za-z0-9_.-]{1,48}$")
+
+
+def stats():
+    return {
+        "offers": 0,
+        "answers": 0,
+        "fallbacks": 0,
+        "offer_failures": 0,
+        "closes": 0,
+        "muted_audio_sdps": 0,
+        "last_path": None,
+        "last_provider": None,
+        "last_fallback_reason": None,
+        "last_error": None,
+    }
+
+
+def _provider_domain(provider):
+    domain = getattr(provider, "domain", None)
+    return domain if isinstance(domain, str) and _SAFE_SLUG.fullmatch(domain) else None
+
+
+def _safe_error_tag(err, code):
+    if err is not None:
+        return _error_summary(err)
+    if isinstance(code, str) and _SAFE_CODE.fullmatch(code):
+        return code
+    return "other" if code else None
+
+
+def _mute_audio_sdp(sdp):
+    """Mark m=audio sections inactive so go2rtc skips audio transcoding for muted TV playback."""
+    if not isinstance(sdp, str) or "m=audio" not in sdp:
+        return sdp
+    out = []
+    in_audio = False
+    for line in sdp.splitlines(keepends=True):
+        body = line.rstrip("\r\n")
+        eol = line[len(body):]
+        if body.startswith("m="):
+            in_audio = body.startswith("m=audio ")
+            out.append(line)
+        elif in_audio and body in ("a=recvonly", "a=sendrecv"):
+            out.append("a=inactive" + eol)
+        else:
+            out.append(line)
+    return "".join(out)
+
+
+def _offer_sdp_for_provider(sdp, muted, domain):
+    if muted and domain == "go2rtc":
+        return _mute_audio_sdp(sdp)
+    return sdp
 
 
 def store_for(hass, unique_id):
@@ -218,11 +296,146 @@ async def _direct(hass, entity_id, source):
     return {"url": source, "cert_sha256": await certificate(source)}
 
 
-async def typed(video, schemes):
+def transports_of(boxes):
+    """Video transports supported by every target TV (from /v1/status video_transports)."""
+    found = None
+    for box in boxes:
+        raw = (getattr(box, "data", None) or {}).get("video_transports")
+        if not isinstance(raw, list):
+            return BASE_TRANSPORTS
+        supported = {t for t in raw if isinstance(t, str)}
+        found = supported if found is None else found & supported
+    if not found:
+        return BASE_TRANSPORTS
+    return tuple(
+        t for t in ("direct", "webrtc", "whep", "mjpeg", "snapshot") if t in found
+    ) or BASE_TRANSPORTS
+
+
+def _internal_base(hass):
+    try:
+        return get_url(hass, prefer_external=False).rstrip("/")
+    except Exception:  # noqa: BLE001
+        raise ServiceValidationError("Home Assistant internal URL is not configured") from None
+
+
+async def _hls_url(hass, entity_id):
+    path = await camera.async_request_stream(hass, entity_id, "hls")
+    if not isinstance(path, str) or not path:
+        raise ServiceValidationError(f"Home Assistant could not start an HLS stream for {entity_id}")
+    if path.startswith("/"):
+        return {"url": _internal_base(hass) + path}
+    return {"url": path}
+
+
+def _signed_camera_url(hass, entity_id, kind, ttl=SIGNED_CAMERA_TTL):
+    prefix = "/api/camera_proxy_stream/" if kind == "mjpeg" else "/api/camera_proxy/"
+    signed = async_sign_path(hass, prefix + entity_id, ttl, use_content_user=True)
+    return {kind: _internal_base(hass) + signed}
+
+
+def card_ephemeral_ttl(box, card):
+    """Return the signed-URL TTL for a card, or None when the card is uncapped sticky.
+
+    Mirrors Settings.resolve + CardBoard.Entry on the TV: merges built-in category defaults,
+    category/look overrides from the TV's latest settings snapshot, and the card's own style.
+    A sticky card (duration == 0) with sticky_cap == 0 has no upper lifetime bound and is treated
+    like a monitor (returns None -> allow_ephemeral=False).
+    """
+    settings = (box.snapshots[-1].get("settings") if getattr(box, "snapshots", None) else None) or {}
+    categories = {
+        row["id"]: row
+        for row in (settings.get("categories") or ())
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    looks = {
+        row["id"]: row
+        for row in (settings.get("looks") or ())
+        if isinstance(row, dict) and isinstance(row.get("id"), str)
+    }
+    raw_aliases = settings.get("look_aliases")
+    aliases = raw_aliases if isinstance(raw_aliases, dict) else {}
+
+    def look_style(look_id):
+        if not isinstance(look_id, str):
+            return None
+        resolved_id = aliases.get(look_id, look_id)
+        entry = looks.get(resolved_id) if isinstance(resolved_id, str) else None
+        return entry.get("style") if isinstance(entry, dict) else None
+
+    cat_id = card.get("category") if isinstance(card.get("category"), str) else "general"
+    if cat_id not in categories and cat_id not in _BUILTIN_DURATIONS:
+        cat_id = "general"
+    cat = categories.get(cat_id) or {}
+    duration = _BUILTIN_DURATIONS.get(cat_id, 10)
+    sticky_cap = "inherit"
+
+    def apply(patch):
+        nonlocal duration, sticky_cap
+        if not isinstance(patch, dict):
+            return
+        d = patch.get("duration")
+        if type(d) is int and d >= 0:
+            duration = d
+        c = patch.get("sticky_cap")
+        if c == "inherit" or (type(c) is int and c >= 0):
+            sticky_cap = c
+
+    apply(look_style(cat.get("look")))
+    apply(cat.get("style"))
+    apply(look_style(card.get("look")))
+    apply(card.get("style"))
+
+    if duration == 0:
+        if sticky_cap == "inherit":
+            display = getattr(box, "display", None) or settings.get("display") or {}
+            raw_cap = display.get("sticky_cap", DEFAULT_STICKY_CAP)
+            cap = raw_cap if type(raw_cap) is int and raw_cap >= 0 else DEFAULT_STICKY_CAP
+        else:
+            cap = sticky_cap
+        if cap == 0:
+            return None
+        lifetime = cap
+    else:
+        lifetime = duration
+
+    ttl = timedelta(seconds=lifetime) + SIGNED_CAMERA_MARGIN
+    return max(SIGNED_CAMERA_TTL, min(MAX_SIGNED_CAMERA_TTL, ttl))
+
+
+def _has_native_mjpeg(entity):
+    """True when the camera overrides HA's base MJPEG handler instead of polling still images at 2 Hz."""
+    return (
+        entity is not None
+        and type(entity).handle_async_mjpeg_stream is not Camera.handle_async_mjpeg_stream
+    )
+
+
+def validate_options(video, transports=BASE_TRANSPORTS):
+    """Validate optional per-stream decoder/buffer_ms fields and gate them on 0.7.1+ TVs."""
+    if not isinstance(video, dict):
+        return
+    if "decoder" in video:
+        decoder = video["decoder"]
+        if not isinstance(decoder, str) or decoder not in DECODERS:
+            raise ServiceValidationError("Select decoder auto, hardware or software")
+    if "buffer_ms" in video:
+        buf = video["buffer_ms"]
+        if type(buf) is not int or not (100 <= buf <= 10000):
+            raise ServiceValidationError("buffer_ms must be an integer between 100 and 10000")
+    if ("decoder" in video or "buffer_ms" in video) and "mjpeg" not in transports:
+        raise ServiceValidationError("Update the TV app to use video decoder or buffer_ms options")
+
+
+async def typed(video, schemes, transports=BASE_TRANSPORTS):
     """A typed stream URL: verify_ssl (default true) false pins the rtsps certificate Home Assistant reads."""
+    validate_options(video, transports)
     verify = video.pop(CONF_VERIFY_SSL, True)
     if not isinstance(verify, bool):
         raise ServiceValidationError("verify_ssl must be true or false")
+    for kind in IMAGE_TRANSPORTS:
+        if kind in video and kind not in transports:
+            raise ServiceValidationError(f"Update the TV app to play {kind} streams")
     url = video.get("url")
     secure = isinstance(url, str) and _scheme(url) == SECURE
     if not verify and not secure:
@@ -241,16 +454,53 @@ def _scheme(source):
     return source.partition(":")[0].lower() or "unknown"
 
 
-async def resolve(hass, entity_id, transport="auto", schemes=PLAYABLE):
-    """Return {"url": source, "cert_sha256"?} or {"webrtc": {"camera", "ice_servers", "data_channel"?}}.
+async def resolve(
+    hass,
+    entity_id,
+    transport="auto",
+    schemes=PLAYABLE,
+    transports=BASE_TRANSPORTS,
+    *,
+    allow_ephemeral=True,
+    signed_ttl=SIGNED_CAMERA_TTL,
+):
+    """Return {"url": ...}, {"webrtc": ...}, {"mjpeg": ...}, or {"snapshot": ...}.
 
     auto plays the stream source on the TV when the TV can play it (schemes: what every target TV
-    plays) and reach its host. Otherwise Home Assistant brokers WebRTC when the camera offers it;
-    without WebRTC a playable address is still sent (with one warning), and an unplayable one is
-    refused by name. An rtsps source Home Assistant does not verify carries its certificate's pin.
+    plays) and reach its host. Otherwise Home Assistant brokers WebRTC when the camera offers it.
+    For bounded cards (allow_ephemeral=True), auto also falls back to Home Assistant HLS (when
+    the camera exposes HLS) or signed MJPEG (when the target TVs advertise mjpeg support and the
+    camera provides a native MJPEG stream rather than 2 Hz still polling). Monitors and uncapped
+    sticky cards (allow_ephemeral=False) disallow ephemeral HA HLS/MJPEG/snapshot tokens because
+    they expire on idle or Home Assistant restart; direct LAN mjpeg:/snapshot:/url: streams remain
+    supported there.
     """
     if transport not in TRANSPORTS:
-        raise ServiceValidationError("Select transport auto, stream or webrtc")
+        raise ServiceValidationError("Select transport auto, stream, webrtc, hls, mjpeg or snapshot")
+    if not allow_ephemeral and transport in EPHEMERAL_TRANSPORTS:
+        raise ServiceValidationError(
+            f"Camera entity {transport} streams expire on idle or Home Assistant restart; "
+            "use a timed or capped show_card, transport webrtc, or a direct stream/mjpeg/snapshot URL"
+        )
+    if transport == "hls":
+        try:
+            return await _hls_url(hass, entity_id)
+        except ServiceValidationError:
+            raise
+        except Exception:  # noqa: BLE001
+            raise ServiceValidationError(
+                f"Home Assistant could not start an HLS stream for {entity_id}"
+            ) from None
+    if transport in IMAGE_TRANSPORTS:
+        if transport not in transports:
+            raise ServiceValidationError(f"Update the TV app to play {transport} camera streams")
+        try:
+            entity = get_camera_from_entity_id(hass, entity_id)
+        except Exception:  # noqa: BLE001
+            entity = None
+        if entity is None and hass.states.get(entity_id) is None:
+            raise ServiceValidationError(f"{entity_id} is unavailable")
+        return _signed_camera_url(hass, entity_id, transport, ttl=signed_ttl)
     source = None
     unreadable = None
     playable = False
@@ -273,12 +523,26 @@ async def resolve(hass, entity_id, transport="auto", schemes=PLAYABLE):
             )
     try:
         entity = get_camera_from_entity_id(hass, entity_id)
-        webrtc = StreamType.WEB_RTC in entity.camera_capabilities.frontend_stream_types
-    except Exception:  # noqa: BLE001 - a missing or off camera has no WebRTC either
-        webrtc = False
-    if not webrtc:
+        stream_types = entity.camera_capabilities.frontend_stream_types
+        has_webrtc = StreamType.WEB_RTC in stream_types
+        has_hls = StreamType.HLS in stream_types
+    except Exception:  # noqa: BLE001 - a missing or off camera has no WebRTC/HLS either
+        entity = None
+        has_webrtc = False
+        has_hls = False
+    if not has_webrtc:
         if transport == "webrtc":
             raise ServiceValidationError(f"{entity_id} does not support WebRTC in Home Assistant")
+        if allow_ephemeral and has_hls:
+            try:
+                return await _hls_url(hass, entity_id)
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.debug("HLS fallback failed for %s: %s", entity_id, err)
+        if allow_ephemeral and "mjpeg" in transports and _has_native_mjpeg(entity):
+            try:
+                return _signed_camera_url(hass, entity_id, "mjpeg", ttl=signed_ttl)
+            except ServiceValidationError as err:
+                _LOGGER.debug("MJPEG fallback skipped for %s: %s", entity_id, err)
         if playable:
             host = urlsplit(source).hostname
             if (entity_id, host) not in _WARNED:
@@ -415,6 +679,7 @@ async def _fallback_provider(hass, entity):
     try:
         from homeassistant.components.camera.webrtc import async_get_supported_provider
     except ImportError:
+        _LOGGER.debug("HA WebRTC provider lookup helper unavailable; skipping fallback")
         return None
     try:
         return await async_get_supported_provider(hass, entity)
@@ -435,9 +700,13 @@ async def handle_offer(box, token, entry, attempt, run):
 
     offer_fetched = False
     answered = False
+    st = getattr(box, "webrtc_stats", None)
 
     async def fail_attempt(err):
         summary = _error_summary(err)
+        if st is not None:
+            st["offer_failures"] += 1
+            st["last_error"] = _safe_error_tag(err, None)
         warn_key = (entry["entity_id"], type(err).__name__, getattr(err, "status", None))
         if warn_key not in _OFFER_WARNED:
             _OFFER_WARNED.add(warn_key)
@@ -474,6 +743,9 @@ async def handle_offer(box, token, entry, attempt, run):
         if reply.get("attempt") != attempt or not _current(box, token, entry, run):
             return
         offer_fetched = True
+        offer_muted = reply.get("muted") is True
+        if st is not None:
+            st["offers"] += 1
         span("offer_fetched")
         entity = get_camera_from_entity_id(box.hass, entry["entity_id"])
         queue = asyncio.Queue()
@@ -534,8 +806,20 @@ async def handle_offer(box, token, entry, attempt, run):
                 if reason_exc is not None:
                     await fail_attempt(reason_exc)
                 else:
+                    if st is not None:
+                        st["offer_failures"] += 1
+                        st["last_error"] = _safe_error_tag(None, reason_code)
                     queue.put_nowait({"error": reason_code})
                 return
+            fb_domain = _provider_domain(provider)
+            fb_sdp = _offer_sdp_for_provider(reply["sdp"], offer_muted, fb_domain)
+            if st is not None:
+                st["fallbacks"] += 1
+                st["last_path"] = "fallback"
+                st["last_provider"] = fb_domain
+                st["last_fallback_reason"] = _safe_error_tag(reason_exc, reason_code)
+                if fb_sdp != reply["sdp"]:
+                    st["muted_audio_sdps"] += 1
             warn_key = (entry["entity_id"], provider.domain)
             summary = _error_summary(reason_exc) if reason_exc is not None else "WebRTCError"
             if warn_key not in _FALLBACK_WARNED:
@@ -561,7 +845,7 @@ async def handle_offer(box, token, entry, attempt, run):
             entry["session"], entry["provider"] = fb_session, provider
             try:
                 await provider.async_handle_async_webrtc_offer(
-                    entity, reply["sdp"], fb_session, make_sender(fb_session, False)
+                    entity, fb_sdp, fb_session, make_sender(fb_session, False)
                 )
                 span("provider_return")
             except asyncio.CancelledError:
@@ -591,6 +875,9 @@ async def handle_offer(box, token, entry, attempt, run):
                 kind = data.get("type")
                 if kind == "answer":
                     answered = True
+                    if st is not None:
+                        st["answers"] += 1
+                        st["last_error"] = None
                     span("provider_answer")
                     queue.put_nowait({"answer": data["answer"]})
                     if is_native and pending_native_candidates:
@@ -625,6 +912,9 @@ async def handle_offer(box, token, entry, attempt, run):
                                 f"herald webrtc fallback {str(token)[:6]}",
                             )
                     else:
+                        if st is not None:
+                            st["offer_failures"] += 1
+                            st["last_error"] = _safe_error_tag(None, code)
                         queue.put_nowait({"error": code})
 
             return send_message
@@ -632,11 +922,18 @@ async def handle_offer(box, token, entry, attempt, run):
         active_session = session_id
         active_provider = None
         native_exc = None
+        primary_domain = None if has_native else _provider_domain(getattr(entity, "webrtc_provider", None))
+        primary_sdp = _offer_sdp_for_provider(reply["sdp"], offer_muted, primary_domain)
+        if st is not None:
+            st["last_path"] = "native" if has_native else "provider"
+            st["last_provider"] = primary_domain
+            if primary_sdp != reply["sdp"]:
+                st["muted_audio_sdps"] += 1
         try:
             span("provider_call")
             try:
                 await entity.async_handle_async_webrtc_offer(
-                    reply["sdp"], session_id, make_sender(session_id, has_native)
+                    primary_sdp, session_id, make_sender(session_id, has_native)
                 )
             except asyncio.CancelledError:
                 raise
@@ -655,6 +952,9 @@ async def handle_offer(box, token, entry, attempt, run):
                 elif native_exc is not None:
                     await fail_attempt(native_exc)
                 else:
+                    if st is not None:
+                        st["offer_failures"] += 1
+                        st["last_error"] = _safe_error_tag(None, native_error)
                     queue.put_nowait({"error": native_error})
             else:
                 if native_exc is not None:
@@ -685,7 +985,11 @@ async def handle_offer(box, token, entry, attempt, run):
 def handle_closed(box, event):
     entry = box.webrtc.get(event.get("token"))
     if entry is not None and event.get("attempt") in (None, entry["attempt"]):
+        had_active = entry.get("session") is not None or entry.get("attempt") is not None
         _close(box.hass, entry)
+        st = getattr(box, "webrtc_stats", None)
+        if had_active and st is not None:
+            st["closes"] += 1
 
 
 def handle_retired(box, event):

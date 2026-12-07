@@ -46,6 +46,8 @@ final class WebRtcPlayer {
     private WebView web;
     private WebRtcSessions.Session session;
     private String whepSession;
+    private String whepUrl;
+    private String whepAuth = "";
     private boolean released;
     /** A WHEP POST is in flight; a page released meanwhile drains until it answers. */
     private volatile boolean whepPosting;
@@ -81,23 +83,33 @@ final class WebRtcPlayer {
     void start() throws IOException {
         Map<String, Object> video = spec.video;
         Map<String, Object> brokered = (Map<String, Object>) video.get("webrtc");
+        String baseUrl = "http://herald.invalid/";
+        String targetUrl = "";
         if (brokered != null) {
-            session = WebRtcSessions.register((String) brokered.get("token"), this::deliver);
+            session = WebRtcSessions.register((String) brokered.get("token"), this::deliver, muted);
             if (session == null) throw new IOException("no paired client sent this camera");
             if (perf != null) perf.bind(session.token, session.attempt);
+        } else {
+            String[] split = WebRtcSessions.splitUrlCredentials((String) video.get("whep"));
+            targetUrl = split[0] == null ? "" : split[0];
+            whepUrl = targetUrl;
+            whepAuth = WebRtcSessions.basicAuth(split[1]);
+            baseUrl = WebRtcSessions.originOf(targetUrl);
         }
         String html;
         try (InputStream in = context.getResources().openRawResource(R.raw.webrtc)) { html = read(in); }
         String call = "start(" + Json.stringify(brokered != null ? "webrtc" : "whep")
-                + "," + Json.stringify(video.getOrDefault("whep", ""))
+                + "," + Json.stringify(targetUrl)
                 + "," + Json.stringify(brokered == null ? new ArrayList<>() : brokered.getOrDefault("ice_servers", new ArrayList<>()))
                 + "," + Json.stringify(brokered == null ? "" : brokered.getOrDefault("data_channel", ""))
-                + "," + muted + "," + (perf != null) + ")";
+                + "," + muted + "," + (perf != null) + "," + Json.stringify(whepAuth) + ")";
         WebView page = new WebView(context);
         web = page;
         WebSettings settings = page.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         page.setBackgroundColor(Color.BLACK);
@@ -115,9 +127,19 @@ final class WebRtcPlayer {
                     page.evaluateJavascript(call, null);
                 }
             }
+            @Override public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail detail) {
+                if (web == page) {
+                    Log.w("Herald", "webrtc " + spec.id + " WebView renderer died");
+                    if (!released && state.owns(generation)) {
+                        if (perf != null) perf.stage("failure");
+                        state.failed(generation, PlaybackFailure.web("renderer died", whepUrl));
+                    }
+                }
+                return true;
+            }
         });
         surface.attach(page);
-        page.loadDataWithBaseURL("http://herald.invalid/", html, "text/html", "utf-8", null);
+        page.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null);
     }
 
     void release() {
@@ -142,7 +164,7 @@ final class WebRtcPlayer {
                     "attempt", session.attempt), session.owner);
             session = null;
         }
-        if (whepSession != null) endWhep(whepSession);
+        if (whepSession != null) endWhep(whepSession, whepAuth);
         whepSession = null;
     }
 
@@ -156,13 +178,15 @@ final class WebRtcPlayer {
     }
 
     /** Ends a WHEP session explicitly instead of waiting for the server to notice the closed connection. */
-    private static void endWhep(String location) {
+    static void endWhep(String location, String authHeader) {
         Thread delete = new Thread(() -> {
             HttpURLConnection connection = null;
             try {
                 connection = (HttpURLConnection) new URL(location).openConnection();
                 connection.setInstanceFollowRedirects(false); // A redirect could point anywhere.
                 connection.setRequestMethod("DELETE");
+                if (authHeader != null && !authHeader.isEmpty())
+                    connection.setRequestProperty("Authorization", authHeader);
                 connection.setConnectTimeout(3000);
                 connection.setReadTimeout(3000);
                 connection.getResponseCode();
@@ -219,12 +243,12 @@ final class WebRtcPlayer {
                 if (page != null) drained(page);
                 if (location == null || location.isEmpty()) return;
                 // Only the configured WHEP server's own sessions are deleted; the server chose this address.
-                if (!WebRtcSessions.sameOrigin(location, (String) spec.video.get("whep"))) {
+                if (!WebRtcSessions.sameOrigin(location, whepUrl)) {
                     Log.w("Herald", "webrtc " + spec.id + " ignores a WHEP session on another server");
                     return;
                 }
                 if (!released) whepSession = location;
-                else endWhep(location);
+                else endWhep(location, whepAuth);
             });
         }
         @JavascriptInterface public void audible() {

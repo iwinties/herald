@@ -1,33 +1,94 @@
 <!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}video{width:100%;height:100%;object-fit:contain;display:block}</style>
-</head><body><video id="v" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#v{width:100%;height:100%;object-fit:contain;display:block}#wall{display:none;position:fixed;inset:0;background:#000}.tile{position:absolute;overflow:hidden;background:#000}.tile video{width:100%;height:100%;display:block}</style>
+</head><body><video id="v" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><div id="wall"></div>
 <script>
-// Herald WebRTC player (PLAN-20261201-webrtc-via-ha). WHEP or HA-brokered offer/answer.
-// Candidates that arrive before the answer wait until the remote description is set.
-// Audio counts as playing only while the unmuted element is playing and the receiver's decoded samples
-// advance, checked every second. A WHEP POST reports its answer's session Location before anything else,
-// so a player released mid-POST can still delete the session the server created.
-var pc = null, framed = false, chain = Promise.resolve(), answered = false, early = [], media = null;
-var playing = false, stopped = false, gotAnswer = false;
+// Herald WebRTC player (PLAN-20261201-webrtc-via-ha + PLAN-20261207-camera-reliability).
+// Supports both single-camera mode (slot 0 via herald.*) and multi-tile shared-WebView wall mode
+// (slots 0..N-1 via heraldWall.*). Candidates arriving before the answer wait until remoteDescription
+// is set. A WHEP POST reports its answer Location before anything else so teardown deletes it cleanly.
+var BLANK_POSTER = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+var DISCONNECT_GRACE_MS = 10000;
+var wallMode = false;
+var wallVideos = [];
+var wallBoxes = [];
+var slots = {};
+var pc = null;
+
+function bridge(slot, gen, fn) {
+  var args = Array.prototype.slice.call(arguments, 3);
+  if (wallMode) {
+    if (typeof heraldWall !== 'undefined' && heraldWall[fn]) heraldWall[fn].apply(heraldWall, [slot, gen].concat(args));
+  } else {
+    if (typeof herald !== 'undefined' && herald[fn]) herald[fn].apply(herald, args);
+  }
+}
+
+function layoutWall(rects) {
+  for (var i = 0; i < rects.length && i < wallBoxes.length; i++) {
+    var r = rects[i], box = wallBoxes[i];
+    box.style.left = (r[0] * 100).toFixed(4) + '%';
+    box.style.top = (r[1] * 100).toFixed(4) + '%';
+    box.style.width = (r[2] * 100).toFixed(4) + '%';
+    box.style.height = (r[3] * 100).toFixed(4) + '%';
+  }
+}
+
+function initWall(rects, crop) {
+  wallMode = true;
+  var single = document.getElementById('v');
+  if (single) single.style.display = 'none';
+  var wall = document.getElementById('wall');
+  wall.innerHTML = '';
+  wall.style.display = 'block';
+  wallVideos = [];
+  wallBoxes = [];
+  for (var i = 0; i < rects.length; i++) {
+    var box = document.createElement('div');
+    box.className = 'tile';
+    var vid = document.createElement('video');
+    vid.autoplay = true;
+    vid.playsInline = true;
+    vid.muted = true;
+    vid.poster = BLANK_POSTER;
+    vid.style.objectFit = crop ? 'cover' : 'contain';
+    box.appendChild(vid);
+    wall.appendChild(box);
+    wallBoxes.push(box);
+    wallVideos.push(vid);
+  }
+  layoutWall(rects);
+}
+
+function clearDisconnect(s) {
+  if (s.disconnectTimer !== null) { clearTimeout(s.disconnectTimer); s.disconnectTimer = null; }
+}
+
+function failOnce(s, reason) {
+  if (s.stopped || s.failedSent) return;
+  s.failedSent = true;
+  clearDisconnect(s);
+  bridge(s.slot, s.gen, 'failed', reason);
+}
+
+function phase(s, name) {
+  if (s.diag && !s.stopped && !s.diag.seen.has(name)) {
+    s.diag.seen.add(name);
+    bridge(s.slot, s.gen, 'perfStage', name);
+  }
+}
+
 // Diagnostic values are counts over the interval unless named otherwise. Null means unavailable.
 // origin 1 = rVFC metadata, 2 = playback quality estimate, 0 = unavailable.
 // codec 1..5 = H264, VP8, VP9, AV1, H265. No browser identifiers leave this page.
-var diag = null;
-function phase(name) {
-  if (diag && !stopped && !diag.seen.has(name)) {
-    diag.seen.add(name);
-    herald.perfStage(name);
-  }
-}
-function beginDiagnostics(p, v) {
+function beginDiagnostics(s, p, v) {
   var previous = new Map(), then = performance.now(), shown = null, lastShown = null;
   var lastCallback = null, missed = 0, gaps = Array(8).fill(0), callback, read;
   var d = {seen: new Set(), timer: null, sample: sample, read: readStats, close: close};
   var bounds = [33, 67, 133, 250, 500, 1000, 4000];
   var origin = v.requestVideoFrameCallback ? 1 : v.getVideoPlaybackQuality ? 2 : 0;
   function frame(now, meta) {
-    if (diag !== d || stopped) return;
+    if (s.diag !== d || s.stopped) return;
     if (lastCallback !== null) {
       var i = bounds.findIndex(function (b) { return now - lastCallback <= b; });
       gaps[i < 0 ? 7 : i]++;
@@ -36,7 +97,7 @@ function beginDiagnostics(p, v) {
     if (Number.isFinite(meta.presentedFrames)) {
       if (shown !== null) missed += Math.max(0, meta.presentedFrames - shown - 1);
       shown = meta.presentedFrames;
-      phase('presented');
+      phase(s, 'presented');
     }
     callback = v.requestVideoFrameCallback(frame);
   }
@@ -63,13 +124,13 @@ function beginDiagnostics(p, v) {
     freezes:'freezeCount', buffer:'jitterBufferDelay', emitted:'jitterBufferEmittedCount', decode:'totalDecodeTime'};
   var pending = false;
   async function sample() {
-    if (pending || stopped || diag !== d) return;
+    if (pending || s.stopped || s.diag !== d) return;
     pending = true;
     var generation = epoch;
     try {
       var stats;
       try { stats = await readStats(); } catch (_) { stats = new Map(); }
-      if (stopped || diag !== d || generation !== epoch) return;
+      if (s.stopped || s.diag !== d || generation !== epoch) return;
       var now = performance.now(), next = new Map(), rows = [], sums = {}, changed = false;
       var m = {dt:Math.round(now - then), origin:origin, hw:null, width:null, height:null, fps:null, codec:null, jitter_us:null};
       var transceiver = p.getTransceivers().find(function (t) { return t.receiver.track.kind === 'video'; });
@@ -80,20 +141,18 @@ function beginDiagnostics(p, v) {
         if (transceiver && transceiver.mid != null && r.mid != null && r.mid !== transceiver.mid) return;
         var codec = stats.get(r.codecId), mime = codec && String(codec.mimeType).toLowerCase();
         if (['video/rtx','video/red','video/ulpfec','video/flexfec-03'].includes(mime)) return;
-        // The report ID with SSRC distinguishes replacements; keep at most eight inbound layers.
         var id = String(r.id) + '/' + String(r.ssrc);
         if (next.has(id) || rows.length >= 8) return;
         var old = previous.get(id), resetCounter = !old || Object.keys(fields).some(function (key) {
           var f = fields[key];
           return key !== 'lost' && Number.isFinite(r[f]) && Number.isFinite(old[f]) && r[f] < old[f];
         });
-        next.set(id,r);
+        next.set(id, r);
         changed = changed || resetCounter;
-        rows.push([r,resetCounter ? null : old]);
-        if (r.packetsReceived > 0) phase('packet');
-        if (r.framesReceived > 0) phase('received');
-        if (r.framesDecoded > 0) phase('decoded');
-        // Gauges describe the currently largest reporting layer.
+        rows.push([r, resetCounter ? null : old]);
+        if (r.packetsReceived > 0) phase(s, 'packet');
+        if (r.framesReceived > 0) phase(s, 'received');
+        if (r.framesDecoded > 0) phase(s, 'decoded');
         if (m.width === null || (r.frameWidth || 0) >= m.width) {
           m.width = Number.isFinite(r.frameWidth) ? r.frameWidth : null;
           m.height = Number.isFinite(r.frameHeight) ? r.frameHeight : null;
@@ -103,12 +162,12 @@ function beginDiagnostics(p, v) {
           m.efficient = typeof r.powerEfficientDecoder === 'boolean' ? Number(r.powerEfficientDecoder) : null;
         }
       });
-      previous.forEach(function (_,id) { if (!next.has(id)) changed = true; });
+      previous.forEach(function (_, id) { if (!next.has(id)) changed = true; });
       Object.keys(fields).forEach(function (key) {
         var f = fields[key];
         sums[key] = rows.length && !changed && rows.every(function (pair) {
           return pair[1] && Number.isFinite(pair[0][f]) && Number.isFinite(pair[1][f]);
-        }) ? rows.reduce(function (n,pair) { return n + pair[0][f] - pair[1][f]; },0) : null;
+        }) ? rows.reduce(function (n, pair) { return n + pair[0][f] - pair[1][f]; }, 0) : null;
       });
       previous = next;
       ['packets','bytes','received','decoded','dropped','keys','lost','freezes'].forEach(function (k) { m[k] = sums[k]; });
@@ -120,78 +179,100 @@ function beginDiagnostics(p, v) {
       }
       m.shown = shown !== null && lastShown !== null && shown >= lastShown ? shown - lastShown : null;
       m.missed = origin === 1 ? missed : null;
-      ['g33','g67','g133','g250','g500','g1000','g4000','glong'].forEach(function (key,i) {
+      ['g33','g67','g133','g250','g500','g1000','g4000','glong'].forEach(function (key, i) {
         m[key] = origin === 1 ? gaps[i] : null;
       });
       m.reset = Number(changed);
       lastShown = shown; then = now; gaps.fill(0); missed = 0;
-      herald.perfSample(JSON.stringify(m));
+      bridge(s.slot, s.gen, 'perfSample', JSON.stringify(m));
     } finally { pending = false; }
   }
-  diag = d;
+  s.diag = d;
   if (origin === 1) callback = v.requestVideoFrameCallback(frame);
   document.addEventListener('visibilitychange', reset);
-  d.timer = setInterval(sample,1000);
+  d.timer = setInterval(sample, 1000);
 }
 
-function first(v) {
-  if (framed || stopped) return;
-  framed = true;
-  if (v.videoWidth && v.videoHeight) herald.size(v.videoWidth, v.videoHeight);
-  herald.firstFrame();
-  count(v);
+function firstFrame(s, v) {
+  if (s.framed || s.stopped) return;
+  s.framed = true;
+  if (v.videoWidth && v.videoHeight) bridge(s.slot, s.gen, 'size', v.videoWidth, v.videoHeight);
+  bridge(s.slot, s.gen, 'firstFrame');
+  startFrameCount(s, v);
 }
-// Reports frames shown so far once a second, so the TV can tell a stalled feed (PLAN-20261201-video-stall).
-// Without a frame counter the page reports nothing, and the TV runs no stall watch for it. Every five seconds
-// that frames advanced, it also sends a small JPEG of the picture, which the TV shows if the feed then stalls.
-function count(v) {
+
+function startFrameCount(s, v) {
   var n = 0, shown;
   if (v.requestVideoFrameCallback) {
-    var tick = function () { n++; v.requestVideoFrameCallback(tick); };
-    v.requestVideoFrameCallback(tick);
+    var tick = function () {
+      if (s.stopped) return;
+      n++;
+      s.rVfcId = v.requestVideoFrameCallback(tick);
+    };
+    s.rVfcId = v.requestVideoFrameCallback(tick);
     shown = function () { return n; };
   } else if (v.getVideoPlaybackQuality) {
     shown = function () { var q = v.getVideoPlaybackQuality(); return q.totalVideoFrames - q.droppedVideoFrames; };
   } else return;
-  var ticks = 0, kept = -1, canvas = null;
+  s.frameRead = shown;
+  var ticks = 0, kept = -1, canvas = null, stillEvery = 5, nextStill = 2, stillSamples = 0;
   var timer = setInterval(function () {
-    if (stopped || !pc) { clearInterval(timer); return; }
+    if (s.stopped || !s.pc) { clearInterval(timer); return; }
     var now = shown();
-    herald.frames(now);
-    if (++ticks % 5 || now <= kept || !v.videoWidth || !v.videoHeight) return;
+    bridge(s.slot, s.gen, 'frames', now);
+    ticks++;
+    if (ticks < nextStill || now <= kept || v.paused || v.readyState < 2 || !v.videoWidth || !v.videoHeight) return;
     kept = now;
     try {
+      var t0 = performance.now();
       var w = Math.min(480, v.videoWidth), h = Math.max(1, Math.round(w * v.videoHeight / v.videoWidth));
       canvas = canvas || document.createElement('canvas');
       canvas.width = w;
       canvas.height = h;
       canvas.getContext('2d').drawImage(v, 0, 0, w, h);
-      herald.still(canvas.toDataURL('image/jpeg', 0.7));
+      var dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+      var readbackMs = performance.now() - t0;
+      if (stillSamples++ > 0) {
+        if (readbackMs >= 300) stillEvery = 60;
+        else if (readbackMs >= 100) stillEvery = Math.max(stillEvery, 15);
+        else if (readbackMs < 60 && stillEvery > 5) stillEvery = 5;
+      }
+      bridge(s.slot, s.gen, 'still', dataUrl);
     } catch (e) {}
+    nextStill = ticks + stillEvery;
   }, 1000);
+  s.timers.push(timer);
 }
-function listen() {
+
+function listenAudio(s, v) {
   var last = -1;
   var timer = setInterval(function () {
-    if (!pc) { clearInterval(timer); return; }
-    (diag ? diag.read() : pc.getStats()).then(function (stats) {
-      var v = document.getElementById('v'), total = -1;
+    if (s.stopped || !s.pc) { clearInterval(timer); return; }
+    (s.diag ? s.diag.read() : s.pc.getStats()).then(function (stats) {
+      if (s.stopped) return;
+      var total = -1;
       stats.forEach(function (r) {
         if (r.type !== 'inbound-rtp' || (r.kind || r.mediaType) !== 'audio') return;
-        // Decoded samples only: packets arrive whether or not anything is played.
         if (r.totalSamplesReceived !== undefined) total = Math.max(total, 0) + r.totalSamplesReceived;
       });
-      // Packets arrive whether or not anything plays them; only a playing, unmuted element is heard.
-      if (total < 0 || !playing || v.paused || v.muted) { last = -1; return; }
-      if (last >= 0 && total > last) { clearInterval(timer); herald.audible(); }
+      if (total < 0 || !s.playing || v.paused || v.muted) { last = -1; return; }
+      if (last >= 0 && total > last) { clearInterval(timer); bridge(s.slot, s.gen, 'audible'); }
       last = total;
     }).catch(function () {});
   }, 1000);
+  s.timers.push(timer);
 }
-function watch(v) {
-  var f = function () { phase(v.requestVideoFrameCallback ? 'presented' : 'playing_estimate'); first(v); };
-  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(f); else v.addEventListener('playing', f, {once: true});
+
+function watchFirst(s, v) {
+  var f = function () {
+    if (s.stopped) return;
+    phase(s, v.requestVideoFrameCallback ? 'presented' : 'playing_estimate');
+    firstFrame(s, v);
+  };
+  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(f);
+  else v.addEventListener('playing', f, {once: true});
 }
+
 function gather(p) {
   return new Promise(function (done) {
     if (p.iceGatheringState === 'complete') return done();
@@ -201,89 +282,182 @@ function gather(p) {
     });
   });
 }
-async function start(kind, url, servers, channel, muted, diagnostics) {
+
+function stopSlot(slot) {
+  var s = slots[slot];
+  if (!s) return;
+  s.stopped = true;
+  clearDisconnect(s);
+  for (var i = 0; i < s.timers.length; i++) clearInterval(s.timers[i]);
+  s.timers = [];
+  if (s.rVfcId != null && s.v && s.v.cancelVideoFrameCallback) {
+    try { s.v.cancelVideoFrameCallback(s.rVfcId); } catch (e) {}
+  }
+  if (s.diag) { s.diag.close(); s.diag = null; }
+  if (s.v) {
+    try { s.v.onplaying = s.v.onpause = s.v.onemptied = null; s.v.srcObject = null; } catch (e) {}
+  }
+  if (s.pc) { try { s.pc.close(); } catch (e) {} s.pc = null; }
+  if (slot === 0) pc = null;
+  delete slots[slot];
+}
+
+async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnostics, auth) {
+  stopSlot(slot);
+  var v = wallMode ? wallVideos[slot] : document.getElementById('v');
+  var s = {
+    slot: slot, gen: gen, v: v, pc: null, framed: false, chain: Promise.resolve(),
+    answered: false, early: [], media: null, playing: false, stopped: false,
+    gotAnswer: false, failedSent: false, disconnectTimer: null, frameRead: null,
+    diag: null, timers: [], rVfcId: null
+  };
+  slots[slot] = s;
   try {
-    var v = document.getElementById('v');
+    if (!v) throw new Error('no video slot');
     v.muted = muted;
-    v.addEventListener('playing', function () { playing = true; });
-    v.addEventListener('pause', function () { playing = false; });
-    v.addEventListener('emptied', function () { playing = false; });
-    pc = new RTCPeerConnection({iceServers: servers || []});
-    if (diagnostics) { beginDiagnostics(pc, v); phase('peer'); }
-    pc.addTransceiver('video', {direction: 'recvonly'});
-    pc.addTransceiver('audio', {direction: 'recvonly'});
-    if (channel) pc.createDataChannel(channel);
-    // One stream for every track, whether the sender groups audio and video or not. A new stream per
-    // track restarts the element, so the first-frame watch is armed again; first() runs once.
-    pc.ontrack = function (e) {
-      if (e.track.kind === 'video') phase('track');
-      var tracks = media ? media.getTracks() : [];
+    v.onplaying = function () { s.playing = true; };
+    v.onpause = function () { s.playing = false; };
+    v.onemptied = function () { s.playing = false; };
+    var p = s.pc = new RTCPeerConnection({iceServers: servers || []});
+    if (slot === 0) pc = p;
+    if (diagnostics) { beginDiagnostics(s, p, v); phase(s, 'peer'); }
+    p.addTransceiver('video', {direction: 'recvonly'});
+    p.addTransceiver('audio', {direction: 'recvonly'});
+    if (channel) p.createDataChannel(channel);
+    p.ontrack = function (e) {
+      if (s.stopped || s.pc !== p) return;
+      if (e.track.kind === 'video') phase(s, 'track');
+      var tracks = s.media ? s.media.getTracks() : [];
       if (tracks.indexOf(e.track) < 0) tracks.push(e.track);
-      media = new MediaStream(tracks);
-      v.srcObject = media;
+      s.media = new MediaStream(tracks);
+      v.srcObject = s.media;
       v.play().catch(function () {});
-      if (media.getVideoTracks().length) watch(v);
+      if (s.media.getVideoTracks().length) watchFirst(s, v);
     };
-    if (!muted) listen();
-    pc.onconnectionstatechange = function () {
-      if (pc.connectionState === 'connected') phase('connected');
-      herald.log('pc ' + pc.connectionState);
-      if (pc.connectionState === 'failed') herald.failed('connection failed');
-    };
-    await pc.setLocalDescription(await pc.createOffer());
-    phase('offer');
-    await gather(pc);
-    phase(pc.iceGatheringState === 'complete' ? 'gather_ready' : 'gather_cap');
-    if (kind === 'webrtc') { phase('dispatch'); herald.offer(pc.localDescription.sdp); return; }
-    if (stopped) return;
-    phase('dispatch');
-    herald.posting();
+    if (!muted) listenAudio(s, v);
+    function currentState() {
+      return s.pc && (s.pc.connectionState || s.pc.iceConnectionState) || '';
+    }
+    function armDisconnectCheck() {
+      if (s.disconnectTimer !== null) return;
+      var baseline = s.frameRead ? s.frameRead() : null;
+      s.disconnectTimer = setTimeout(function () {
+        s.disconnectTimer = null;
+        if (s.stopped || s.pc !== p) return;
+        if (currentState() !== 'disconnected') return;
+        if (s.frameRead && s.frameRead() > (baseline !== null ? baseline : 0)) {
+          armDisconnectCheck();
+          return;
+        }
+        failOnce(s, 'connection disconnected');
+      }, DISCONNECT_GRACE_MS);
+    }
+    function syncConnectionState() {
+      if (s.stopped || s.pc !== p) return;
+      var st = currentState();
+      if (st === 'connected' || st === 'completed') {
+        phase(s, 'connected');
+        clearDisconnect(s);
+      }
+      bridge(s.slot, s.gen, 'log', 'pc ' + (p.connectionState || '-') + ' ice ' + (p.iceConnectionState || '-'));
+      if (st === 'failed') failOnce(s, 'connection failed');
+      else if (st === 'disconnected') armDisconnectCheck();
+    }
+    p.onconnectionstatechange = syncConnectionState;
+    if (!('connectionState' in p)) p.oniceconnectionstatechange = syncConnectionState;
+    await p.setLocalDescription(await p.createOffer());
+    if (s.stopped || s.pc !== p) return;
+    phase(s, 'offer');
+    await gather(p);
+    if (s.stopped || s.pc !== p) return;
+    phase(s, p.iceGatheringState === 'complete' ? 'gather_ready' : 'gather_cap');
+    if (kind === 'webrtc') {
+      phase(s, 'dispatch');
+      bridge(s.slot, s.gen, 'offer', p.localDescription.sdp);
+      return;
+    }
+    if (s.stopped || s.pc !== p) return;
+    phase(s, 'dispatch');
+    bridge(s.slot, s.gen, 'posting');
+    var headers = {'Content-Type': 'application/sdp'};
+    if (auth) headers['Authorization'] = auth;
     var r;
     try {
-      r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/sdp'}, body: pc.localDescription.sdp});
+      var opts = {method: 'POST', headers: headers, body: p.localDescription.sdp};
+      if (auth) opts.redirect = 'error';
+      r = await fetch(url, opts);
     } catch (e) {
-      herald.session(''); // The POST is over: nothing to drain.
+      bridge(s.slot, s.gen, 'session', '');
       throw e;
     }
-    // A relative Location belongs to the answering URL, which differs from url after a redirect.
-    var where = r.headers.get('Location');
-    // Only a created session (an ok answer) is deleted later; an error reply's Location names nothing of ours.
-    herald.session(r.ok && where ? new URL(where, r.url || url).href : '');
-    if (stopped) return;
-    if (!r.ok) { herald.failed('whep ' + r.status); return; }
-    await pc.setRemoteDescription({type: 'answer', sdp: await r.text()});
-    phase('answer');
-  } catch (e) { herald.failed(String(e)); }
+    if (auth && r.redirected && r.url) {
+      try {
+        if (new URL(r.url).origin !== new URL(url).origin) {
+          bridge(s.slot, s.gen, 'session', '');
+          failOnce(s, 'whep redirect');
+          return;
+        }
+      } catch (e) {}
+    }
+    var loc = r.headers.get('Location');
+    bridge(s.slot, s.gen, 'session', loc ? new URL(loc, r.url || url).toString() : '');
+    if (s.stopped || s.pc !== p) return;
+    if (!r.ok) { failOnce(s, 'whep ' + r.status); return; }
+    phase(s, 'answer');
+    await p.setRemoteDescription({type: 'answer', sdp: await r.text()});
+  } catch (e) {
+    failOnce(s, String(e));
+  }
 }
-function add(c) {
-  return pc.addIceCandidate({candidate: c.candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex})
-    .catch(function (e) { herald.log('candidate ' + e); });
+
+function addCandidate(s, c) {
+  if (!c) return Promise.resolve();
+  var init = c;
+  if (c.candidate && c.sdpMid == null && c.sdpMLineIndex == null) {
+    init = {candidate: c.candidate, sdpMid: '0'};
+  }
+  return s.pc.addIceCandidate(init).catch(function () {});
 }
-function answer(sdp) {
-  // A resent answer (its acknowledgement was lost) must not be applied twice: that fails a working player.
-  if (gotAnswer) { herald.log('duplicate answer ignored'); return; }
-  gotAnswer = true;
-  chain = chain.then(function () { return pc.setRemoteDescription({type: 'answer', sdp: sdp}); })
-    .then(function () {
-      phase('answer');
-      answered = true;
-      var waiting = early;
-      early = [];
-      return waiting.reduce(function (p, c) { return p.then(function () { return add(c); }); }, Promise.resolve());
-    })
-    .catch(function (e) { herald.failed('answer ' + e); });
+
+function answerSlot(slot, gen, sdp) {
+  var s = slots[slot];
+  if (!s || s.gen !== gen || s.stopped || s.gotAnswer) return;
+  s.gotAnswer = true;
+  phase(s, 'answer');
+  s.chain = s.chain.then(async function () {
+    if (!s.pc || s.stopped) return;
+    await s.pc.setRemoteDescription({type: 'answer', sdp: sdp});
+    s.answered = true;
+    for (var i = 0; i < s.early.length; i++) await addCandidate(s, s.early[i]);
+    s.early = [];
+  }).catch(function (e) { failOnce(s, String(e)); });
 }
-function candidate(c) {
-  if (!answered) { early.push(c); return; }
-  chain = chain.then(function () { return add(c); });
+
+function candidateSlot(slot, gen, c) {
+  var s = slots[slot];
+  if (!s || s.gen !== gen || s.stopped) return;
+  s.chain = s.chain.then(function () {
+    if (!s.pc || s.stopped) return;
+    if (!s.answered) { s.early.push(c); return; }
+    return addCandidate(s, c);
+  });
 }
-function remoteError(code) { herald.failed('remote ' + code); }
-// Released while a WHEP POST is in flight: play nothing, but let the POST finish to report its session.
+
+function remoteErrorSlot(slot, gen, code) {
+  var s = slots[slot];
+  if (!s || s.gen !== gen) return;
+  failOnce(s, 'remote ' + code);
+}
+
+// Single-camera entrypoints (slot 0, gen 0) — backwards-compatible with existing WebRtcPlayer and tests.
+async function start(kind, url, servers, channel, muted, diagnostics, auth) {
+  wallMode = false;
+  return startSlot(0, 0, kind, url, servers, channel, muted, diagnostics, auth || '');
+}
+function answer(sdp) { answerSlot(0, 0, sdp); }
+function candidate(c) { candidateSlot(0, 0, c); }
+function remoteError(code) { remoteErrorSlot(0, 0, code); }
 function stop() {
-  stopped = true;
-  if (diag) { diag.close(); diag = null; }
-  if (pc) { try { pc.close(); } catch (e) {} }
-  var v = document.getElementById('v');
-  v.srcObject = null;
+  Object.keys(slots).forEach(function (k) { stopSlot(Number(k)); });
 }
 </script></body></html>

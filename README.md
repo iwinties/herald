@@ -9,7 +9,7 @@ Herald shows notifications, live cameras, Quick Controls, and Home Assistant Lov
 ## Highlight reel
 
 <details>
-<summary>Watch the 1-minute 0.7.0 highlight reel on GitHub (or open the 13s shareable GIF)</summary>
+<summary>Watch the 1-minute highlight reel on GitHub (or open the 13s shareable GIF)</summary>
 
 ![Multi-corner Looks, live Quick Controls dimmers and camera pop, Doorbell PiP fullscreen expand, 4-camera security wall, Home Assistant Lovelace Web and live Metrics cards, multi-camera switching, and scrolling On Air ticker](docs/images/highlights.webp)
 
@@ -44,4 +44,4 @@ Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimite
 
 Questions, setups and ideas go in [Discussions](https://github.com/iwinties/herald/discussions). Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
 
-[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.0 changes and upgrade notes](CHANGELOG.md#070) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.1 changes and upgrade notes](CHANGELOG.md#071) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)

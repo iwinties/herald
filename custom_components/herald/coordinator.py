@@ -63,6 +63,7 @@ class Box(DataUpdateCoordinator):
         self.snapshot_lock = asyncio.Lock()
         self.unreachable_since = None
         self.webrtc = webrtc.tokens()
+        self.webrtc_stats = webrtc.stats()
         self.webrtc_store = webrtc.store_for(hass, entry.unique_id)
         self.webrtc_tasks = set()
         self.event_stream = None
