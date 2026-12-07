@@ -355,22 +355,53 @@ async def exercise(hass, a, b, root):
         except adb_updater.AdbUpdateError as exc:
             assert exc.code == "manifest_mismatch", exc.code
 
+    def _extract_v2_leaf_cert_sha256(apk_bytes: bytes) -> str:
+        eocd_off = apk_bytes.rfind(b"PK\x05\x06")
+        _cd_sz, cd_off = struct.unpack_from("<II", apk_bytes, eocd_off + 12)
+        blk_sz = struct.unpack_from("<Q", apk_bytes, cd_off - 24)[0]
+        p = cd_off - (blk_sz + 8) + 8
+        end = cd_off - 24
+        while p < end:
+            plen = struct.unpack_from("<Q", apk_bytes, p)[0]
+            p += 8
+            pid = struct.unpack_from("<I", apk_bytes, p)[0]
+            pval = apk_bytes[p + 4 : p + plen]
+            p += plen
+            if pid == 0x7109871A:
+                s_buf, _ = adb_updater._read_len_prefixed(pval, 0)
+                signer0 = adb_updater._iter_len_prefixed(s_buf)[0]
+                sd, _ = adb_updater._read_len_prefixed(signer0, 0)
+                _, dp = adb_updater._read_len_prefixed(sd, 0)
+                certs_buf, _ = adb_updater._read_len_prefixed(sd, dp)
+                return hashlib.sha256(adb_updater._iter_len_prefixed(certs_buf)[0]).hexdigest()
+        raise AssertionError("built APK missing v2 signing block")
+
     repo_root = Path(__file__).resolve().parents[2]
+    has_release_manifest = any((repo_root / "out").glob("herald-*.release.json"))
     for built_name, built_ed in [("herald.apk", "standard"), ("herald-remote-shortcut.apk", "remote_shortcut")]:
         bpath = repo_root / "out" / built_name
         if bpath.is_file():
-            bsha = hashlib.sha256(bpath.read_bytes()).hexdigest()
+            raw = bpath.read_bytes()
+            bsha = hashlib.sha256(raw).hexdigest()
+            built_cert = _extract_v2_leaf_cert_sha256(raw)
+            if has_release_manifest:
+                assert built_cert == adb_updater.RELEASE_CERT_SHA256, "release build must use pinned cert"
+            elif built_cert != adb_updater.RELEASE_CERT_SHA256:
+                # Ephemeral CI signing keys MUST be rejected against the pinned release certificate.
+                try:
+                    adb_updater.verify_apk_file(
+                        bpath, bsha, adb_updater.RELEASE_CERT_SHA256, expected_edition=built_ed
+                    )
+                    assert False, f"expected signature_mismatch for ephemeral-signed {built_name}"
+                except adb_updater.AdbUpdateError as exc:
+                    assert exc.code == "signature_mismatch", exc.code
             assert (
-                adb_updater.verify_apk_file(
-                    bpath, bsha, adb_updater.RELEASE_CERT_SHA256, expected_edition=built_ed
-                )
+                adb_updater.verify_apk_file(bpath, bsha, built_cert, expected_edition=built_ed)
                 == bsha
             )
             wrong_ed = "remote_shortcut" if built_ed == "standard" else "standard"
             try:
-                adb_updater.verify_apk_file(
-                    bpath, bsha, adb_updater.RELEASE_CERT_SHA256, expected_edition=wrong_ed
-                )
+                adb_updater.verify_apk_file(bpath, bsha, built_cert, expected_edition=wrong_ed)
                 assert False, f"expected manifest_mismatch on real {built_name}"
             except adb_updater.AdbUpdateError as exc:
                 assert exc.code == "manifest_mismatch", exc.code
