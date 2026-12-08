@@ -1,0 +1,149 @@
+blueprint:
+  name: "Herald Pro: Live Metrics card"
+  description: >-
+    Show up to six sensors as a native Metrics card on your TVs while a switch,
+    helper or binary sensor is on. Values refresh in place, sensors measured in
+    percent get a progress bar, and the card clears when the entity turns off.
+    Good for a running washer, solar and battery, or a 3D print.
+    Needs Herald Pro on the TV.
+  domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/live_metrics_card.yaml
+  input:
+    show_while:
+      name: Show while this is on
+      description: >-
+        For example the washer's running sensor, a "Show energy on TV" helper,
+        or the TV's power switch.
+      selector:
+        entity:
+          domain:
+            - input_boolean
+            - binary_sensor
+            - switch
+    sensors:
+      name: Sensors
+      description: Up to six, shown in this order. Sensors measured in % get a progress bar.
+      selector:
+        entity:
+          domain: sensor
+          multiple: true
+    card_title:
+      name: Card title
+      default: Home
+      selector:
+        text: {}
+    look:
+      name: Look
+      default: blueprint
+      selector:
+        select:
+          options:
+            - label: Blueprint
+              value: blueprint
+            - label: Hi-Fi VFD
+              value: vfd
+            - label: Terminal
+              value: terminal
+            - label: Ember
+              value: ember
+            - label: Daylight
+              value: daylight
+            - label: Keep the category's Look
+              value: category
+    refresh_seconds:
+      name: Refresh every
+      default: 15
+      selector:
+        number:
+          min: 5
+          max: 300
+          unit_of_measurement: s
+    target_tvs:
+      name: Target Herald TVs
+      description: Leave empty to show the card on every Herald TV.
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+
+mode: restart
+
+trigger:
+  - platform: state
+    entity_id: !input show_while
+    to: "on"
+    id: show
+  - platform: homeassistant
+    event: start
+    id: show
+  - platform: state
+    entity_id: !input show_while
+    to:
+      - "off"
+      - unavailable
+      - unknown
+    id: clear
+
+variables:
+  show_entity: !input show_while
+  sensor_list: !input sensors
+  title_text: !input card_title
+  look_id: !input look
+  refresh: !input refresh_seconds
+  target_devices: !input target_tvs
+  card_key: "{{ 'bp_metrics_' ~ (this.entity_id | sha256)[:12] }}"
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: show
+          - condition: template
+            value_template: "{{ is_state(show_entity, 'on') and sensor_list | length > 0 }}"
+        sequence:
+          - repeat:
+              while:
+                - condition: template
+                  value_template: "{{ is_state(show_entity, 'on') }}"
+              sequence:
+                - action: herald.show_card
+                  data: >-
+                    {% set ns = namespace(rows=[]) %}
+                    {% for e in sensor_list[:6] %}
+                      {% set raw = states(e) %}
+                      {% set row = {
+                        'label': ((state_attr(e, 'friendly_name') or e) | string)[:32],
+                        'value': (states(e, rounded=True, with_unit=True) | string)[:32]
+                      } %}
+                      {% if state_attr(e, 'unit_of_measurement') == '%' and is_number(raw) %}
+                        {% set row = dict(row, progress=([([raw | float | round(0) | int, 0] | max), 100] | min)) %}
+                      {% endif %}
+                      {% set ns.rows = ns.rows + [row] %}
+                    {% endfor %}
+                    {% set d = {
+                      'id': card_key,
+                      'title': title_text | string,
+                      'metrics': ns.rows,
+                      'style': {'duration': ([([refresh | int * 3, 30] | max), 3600] | min)}
+                    } %}
+                    {% if look_id != 'category' %}
+                      {% set d = dict(d, look=look_id) %}
+                    {% endif %}
+                    {% if target_devices | length > 0 %}
+                      {% set d = dict(d, device_id=target_devices) %}
+                    {% endif %}
+                    {{ d }}
+                - delay:
+                    seconds: "{{ refresh | int }}"
+      - conditions:
+          - condition: trigger
+            id: clear
+        sequence:
+          - action: herald.clear_card
+            data: >-
+              {% set d = {'id': card_key} %}
+              {% if target_devices | length > 0 %}
+                {% set d = dict(d, device_id=target_devices) %}
+              {% endif %}
+              {{ d }}

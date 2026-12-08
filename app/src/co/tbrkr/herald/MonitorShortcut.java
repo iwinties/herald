@@ -46,11 +46,10 @@ public final class MonitorShortcut extends AccessibilityService {
 
     static boolean supported(int mode) {
         if (mode == 0) return true;
-        if (connected == null) return false;
-        if (mode == 1) return true;
-        if (Build.VERSION.SDK_INT < 30 || mode == 3 && Build.VERSION.SDK_INT < 33) return false;
-        int action = mode == 2 ? GLOBAL_ACTION_BACK : GLOBAL_ACTION_DPAD_CENTER;
-        return connected.getSystemActions().stream().anyMatch(item -> item.getId() == action);
+        MonitorShortcut service = connected;
+        if (service == null) return false;
+        return KeyPolicy.shortcutSupported(mode, Build.VERSION.SDK_INT, m -> service.getSystemActions().stream()
+                .anyMatch(item -> item.getId() == (m == 2 ? GLOBAL_ACTION_BACK : GLOBAL_ACTION_DPAD_CENTER)));
     }
 
     static void select(Context context, int mode) {

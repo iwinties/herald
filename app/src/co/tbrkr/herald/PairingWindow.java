@@ -180,6 +180,7 @@ final class PairingWindow {
             params.x = window[0];
             params.y = window[1];
             if (Build.VERSION.SDK_INT >= 30) params.setFitInsetsTypes(0);
+            else params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
             try {
                 windows.addView(panel, params);
             } catch (RuntimeException e) {

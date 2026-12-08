@@ -10,6 +10,17 @@ final class KeyPolicy {
         return (aligned ? 0 : 1e12) + (double)dx * dx + (double)dy * dy;
     }
 
+    /** Remote-shortcut availability by MonitorShortcut.MODES index (Off, Mute, Hold Back, Hold OK).
+     *  {@code listed} asks Android 11+'s system-action list whether a mode's short-press replay is offered. */
+    static boolean shortcutSupported(int mode, int sdk, java.util.function.IntPredicate listed) {
+        switch (mode) {
+            case 0: case 1: return true;                    // Off; Mute replays nothing
+            case 2: return sdk < 30 || listed.test(mode);   // GLOBAL_ACTION_BACK dates from API 16; only API 30+ can list it
+            case 3: return sdk >= 33 && listed.test(mode);  // GLOBAL_ACTION_DPAD_CENTER is API 33
+            default: return false;
+        }
+    }
+
     static boolean isCardKey(int keyCode) {
         switch (keyCode) {
             case 4:   // BACK

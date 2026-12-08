@@ -428,6 +428,11 @@ final class ChipBar extends LinearLayout {
             float clockPx = height * ("huge".equals(size) ? .10f : "xlarge".equals(size) ? .07f
                     : "large".equals(size) ? .04f : "medium".equals(size) ? .03f : .022f);
             timeView.setTextSize(TypedValue.COMPLEX_UNIT_PX, clockPx);
+            boolean system24h = android.text.format.DateFormat.is24HourFormat(getContext());
+            String activeTimePattern = ChipLayout.clockPattern(format, system24h, shortTime, longTime);
+            java.util.Calendar nowCal = java.util.Calendar.getInstance();
+            // On API 26-28 TextClock leaves text empty until attached; seed it so measure() reserves full width.
+            timeView.setText(android.text.format.DateFormat.format(activeTimePattern, nowCal));
             timeView.measure(0,0);
             // Reserve the widest digit for each digit position, and space for the longer day period.
             float digit = 0;
@@ -463,6 +468,7 @@ final class ChipBar extends LinearLayout {
                     dateView.setAlpha(.85f);
                     dateView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, clockPx * .52f));
                     dateView.setGravity(clockGravity);
+                    dateView.setText(android.text.format.DateFormat.format(pattern, nowCal));
                     LayoutParams dateLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
                     dateLp.topMargin = Math.max(1, Math.round(clockPx * .06f));
                     box.addView(dateView, dateLp);
@@ -878,6 +884,9 @@ final class ChipBar extends LinearLayout {
             tc.setTextSize(TypedValue.COMPLEX_UNIT_PX, textPx);
             tc.setTextColor(ink);
             if (dockThemedLook) tc.setTypeface(headerTf);
+            String activeDockPattern = ChipLayout.clockPattern(format,
+                    android.text.format.DateFormat.is24HourFormat(getContext()), shortTime, longTime);
+            tc.setText(android.text.format.DateFormat.format(activeDockPattern, java.util.Calendar.getInstance()));
             LayoutParams clp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
             clp.setMarginStart(Math.max(12, Math.round(height * .014f)));
             row.addView(tc, clp);

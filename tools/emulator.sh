@@ -461,8 +461,10 @@ def start_settings():
     require(resumed(), "SettingsActivity did not resume")
 
 def focused():
-    matches = [n.get("text") for n in ui().iter("node") if n.get("package") == pkg and
-               n.get("focused") == "true"]
+    # Settings buttons and rows (0.7.0+) carry an accessible name "Title, value. help" as content-desc;
+    # the visible text sits in child views. Compare the title.
+    matches = [n.get("text") or (n.get("content-desc") or "").split(", ")[0] for n in ui().iter("node")
+               if n.get("package") == pkg and n.get("focused") == "true"]
     require(len(matches) == 1, "missing unique focused Herald control")
     return matches[0]
 
@@ -480,9 +482,9 @@ def navigation():
     move_down_to("Categories")
     key("DPAD_RIGHT")
     first = focused()
-    require(first == "General", "first category did not receive focus")
+    require(first == "General", f"first category did not receive focus (focused {first!r})")
     key("DPAD_CENTER")
-    require(focused().startswith("Look "), "category editor rows missing")
+    require(focused().startswith("Look"), "category editor rows missing")
     key("BACK")
     require(resumed() and focused() == first, "first BACK did not restore category list")
     key("BACK")
@@ -507,11 +509,16 @@ def insets():
         require(len(matches) == 1, f"expected one {name}, saw {matches}")
         columns.append(matches[0])
     rail, content = columns
-    require((rail[0], rail[1], content[2], rail[3]) == limit
-            and rail[2] == content[0] and content[1::2] == rail[1::2],
+    # 0.7.0 layout: rail (weight 25) | divider (sh .0015) | right pane (weight 75) holding the content
+    # scroll above a footer line and key-hint bar.
+    height = limit[3] - limit[1]
+    divider = content[0] - rail[2]
+    require((rail[0], rail[1], rail[3]) == (limit[0], limit[1], limit[3])
+            and (content[1], content[2]) == (limit[1], limit[2]) and 1 <= divider <= 4
+            and limit[3] - .1 * height <= content[3] < limit[3],
             f"rail/content {columns} do not fill inset bounds {limit}")
-    require(abs(rail[2] - rail[0] - .24 * (limit[2] - limit[0])) <= 1,
-            f"rail width differs from 24 percent: {rail}")
+    require(abs(rail[2] - rail[0] - .25 * (limit[2] - limit[0] - divider)) <= 1,
+            f"rail width differs from 25 percent: {rail}")
     suffix = "" if any((left,top,right,bottom)) else ", non-zero insets not device-verified"
     return f"window {rows[-1][0]}, insets {rows[-1][1]}, content {columns}{suffix}"
 
@@ -714,8 +721,11 @@ def chip_hud():
         key("DPAD_CENTER")
         require([(e["button"],e.get("occurrence")) for e in presses()] == [("return","loan-1")], "chip-overflow wrong action")
         require(readable_hint(), "chip button worked; tooltip text missing from the corner capture")
+        # docs/EXAMPLES.md: with the Close HUD hint on classic bars, Back first leaves the chip, then closes.
         key("BACK")
-        require(not request("hud")["open"], "chip-hud-close left the HUD open")
+        require(request("hud")["open"], "first Back closed the HUD instead of leaving the chip")
+        key("BACK")
+        require(not request("hud")["open"], "chip-hud-close left the HUD open after the second Back")
         request("monitors","POST",{"id":monitor,"visibility":"hud","streams":"http://127.0.0.1:9/synthetic.mp4",
                 "style":{"placement":"bottom_left","focus":"auto"}})
         created_monitor = True
@@ -793,11 +803,15 @@ def chip_navigation():
         require(presses() == [ids[0],ids[1],ids[0]], "wrong chip after direction change")
         key("DPAD_UP")
         restored = close_face()
+        for label, face in (("focused", focused), ("idle", idle), ("restored", restored)):
+            face.save(f"/tmp/herald-e16-{label}.png")
         def changed_pixels(a,b):
             return sum(ImageChops.difference(a,b).convert("L").histogram()[9:])
-        require(changed_pixels(focused,idle) > 100 and changed_pixels(restored,idle) > 100
-                and changed_pixels(restored,focused) < changed_pixels(restored,idle),
-                "Close HUD focus decoration did not leave and return")
+        left_px, back_px, kept_px = (changed_pixels(focused,idle), changed_pixels(restored,idle),
+                                     changed_pixels(restored,focused))
+        require(left_px > 100 and back_px > 100 and kept_px < back_px,
+                f"Close HUD focus decoration did not leave and return (focused/idle {left_px}, "
+                f"restored/idle {back_px}, restored/focused {kept_px})")
         # An empty HUD closes by design. Keep passive content to isolate the expiry gesture.
         request("chips/nav-status","PUT",{"text":"Ready","position":"bottom_left","visibility":"on_demand"})
         for ident in ids[:2]:
@@ -1370,6 +1384,11 @@ done
 if inside test -s /tmp/herald-chip-overflow.png; then
     inside cat /tmp/herald-chip-overflow.png > "$root/out/hud-chip-overflow.png"
 fi
+for label in focused idle restored; do
+    if inside test -s "/tmp/herald-e16-$label.png"; then
+        inside cat "/tmp/herald-e16-$label.png" > "$root/out/e16-close-$label.png"
+    fi
+done
 if inside test -s /tmp/herald-hud-chip-focus.webp; then
     inside cat /tmp/herald-hud-chip-focus.webp > "$root/out/hud-chip-focus.webp"
 fi

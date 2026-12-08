@@ -61,10 +61,12 @@ final class Fonts {
             String family = google.group(1);
             int wanted = google.group(2) == null ? weight : Integer.parseInt(google.group(2));
             Typeface face = google(family, wanted);
+            if (face != null) return FontNames.needsSyntheticWeight(true, wanted) ? weighted(face, wanted) : face;
             // A family without that weight falls back to its regular file, drawn at the weight.
-            if (face == null && wanted != 400 && failedAt.containsKey(FontNames.fileName(family, wanted)))
+            if (wanted != 400 && failedAt.containsKey(FontNames.fileName(family, wanted))) {
                 face = google(family, 400);
-            if (face != null) return weighted(face, wanted);
+                if (face != null) return FontNames.needsSyntheticWeight(false, wanted) ? weighted(face, wanted) : face;
+            }
         }
         return weighted(Typeface.create(FontNames.builtinFamily(value), Typeface.NORMAL), weight);
     }

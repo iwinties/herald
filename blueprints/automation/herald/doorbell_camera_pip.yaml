@@ -1,8 +1,9 @@
 blueprint:
-  name: Herald — Doorbell / Motion Camera PiP (Cinema PiP)
+  name: "Herald: Doorbell / Motion Camera PiP (Cinema PiP)"
   description: >-
     Show a frameless live camera feed using Herald's Cinema PiP (viewport) Look
     when a doorbell rings or motion is detected, and clear it automatically after motion stops.
+    Set "Longest time on screen" to 0 to keep the camera up for as long as the motion lasts.
   domain: automation
   input:
     trigger_entity:
@@ -34,6 +35,18 @@ blueprint:
         number:
           min: 0
           max: 180
+          unit_of_measurement: s
+    max_seconds:
+      name: Longest time on screen
+      description: >-
+        The camera closes after this long even if the sensor is still on.
+        0 keeps it until the sensor clears, up to the TV's sticky limit (1 hour by default).
+      default: 120
+      selector:
+        number:
+          min: 0
+          max: 3600
+          step: 5
           unit_of_measurement: s
     play_chime:
       name: Play TV chime
@@ -70,6 +83,7 @@ variables:
   title_text: !input card_title
   use_chime: !input play_chime
   focus_mode: !input audio_focus
+  max_on_screen: !input max_seconds
   card_key: "{{ 'bp_cam_' ~ (cam | slugify)[:44] ~ '_' ~ (cam | sha256)[:8] }}"
 
 action:
@@ -91,7 +105,7 @@ action:
                   {'id': 'dismiss', 'label': 'Dismiss', 'action': 'dismiss'}
                 ],
                 'style': {
-                  'duration': 120,
+                  'duration': (0 if max_on_screen | int == 0 else ([max_on_screen | int, 3] | max)),
                   'sound': 'chime' if use_chime else 'none',
                   'audio_focus': focus_mode
                 }

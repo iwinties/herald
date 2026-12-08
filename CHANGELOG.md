@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.7.2
+
+Fixes for older Android TVs and two new Pro blueprints.
+
+### Fixes
+- **Remote shortcut on Android 8 to 10.** Hold Back now works on Android 8, 9 and 10. Hold OK still needs Android 13. ([#6](https://github.com/iwinties/herald/issues/6))
+- **Clock on Android 8 and 9.** Shows the full time instead of only AM or PM.
+- **Cameras on older Android System WebView.** WebRTC and WHEP cameras no longer fail with a script error.
+- **Audio on Android 8.** Chime and speech stay on the same output. Choosing a specific output needs Android 9 or newer.
+- **Display on Android 8 to 10.** Bold Google Fonts no longer look extra heavy, and full-screen layers such as Edge Glow cover the whole screen.
+- **Close HUD focus.** The Close HUD button shows a focus ring again when it has focus.
+
+### Blueprints
+- **New Pro blueprints:** Live Metrics card and Show a dashboard on the TV.
+- **Doorbell / motion camera:** set **Longest time on screen** to 0 to keep the camera up while motion lasts.
+- Every blueprint in the Home Assistant guide has a one-click import button.
+
+**Upgrade.** Install the same APK edition over 0.7.1, update Herald in HACS, and restart Home Assistant.
+
 ## 0.7.1
 
 Camera reliability, shared-WebView WebRTC walls, native MJPEG/snapshot streams, and decoder hardening.

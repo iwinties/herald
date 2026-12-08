@@ -592,7 +592,7 @@ herald -sS -H @<(auth) -X POST "$box/v1/stop"
 | Announcement field | Meaning |
 |---|---|
 | `text`, `clip`, `audio`, `url` | Choose one. Local TTS trims text and truncates to 500 UTF-16 units. A clip must be cached. Inline audio is nonempty base64, whitespace ignored, up to 2097152 decoded bytes. The box fetches an HTTP/S URL once, up to 4194304 bytes within 10 s. Inline and fetched audio are temporary. |
-| `output`, `volume` | `auto` (HDMI TV first, then box speaker), `tv` or `speaker`. Integer volume clamps to 0–100. Default comes from the resolved output. |
+| `output`, `volume` | `auto` (HDMI TV first, then box speaker), `tv` or `speaker`. Integer volume clamps to 0–100. Default comes from the resolved output. Choosing a specific speaker or TV output requires Android 9 or newer; Android 8 uses the system default audio output. |
 | `chime`, `urgent`, `duck`, `audio_focus` | Chime is boolean or `clip:<key>`, defaults to audio.chime. Boolean `urgent` and `duck` default false. Night restrictions apply to the box speaker. `audio_focus` accepts `none`, `duck` (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`), or `pause` (`AUDIOFOCUS_GAIN_TRANSIENT`); when omitted, `duck: true` maps to `duck`. Refused focus still permits playback. |
 | `request_id` | Optional key shared across retries of one logical announcement. Holds the outcome for 600 s. |
 | `card` | Native card object without id. Its sound is suppressed. It appears at voice start after the chime, for at least its own duration or known audio length + 3 s, whichever is longer. Zero stays until cleared or capped. A refused card does not interrupt the audio. Stop clears the job's card; audio failure ends it as failed. |

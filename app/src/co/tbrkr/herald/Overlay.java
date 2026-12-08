@@ -720,8 +720,18 @@ final class Overlay implements CardBoard.Display {
             float radius = "none".equals(corner) ? 0f : "small".equals(corner) ? .012f * h
                     : "medium".equals(corner) ? .02f * h : "large".equals(corner) ? .03f * h : h / 2f;
             bg.setCornerRadius(radius);
-            setBackground(bg);
-            setTextColor(android.graphics.Color.parseColor((String) style.get("text_color")));
+            int textColor = android.graphics.Color.parseColor((String) style.get("text_color"));
+            // Focused, the hint gets a ring in its text color at the Quick Controls focus width.
+            // onCreateDrawableState drops the focused state while a chip holds the visual focus.
+            android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
+            ring.setColor(fill);
+            ring.setStroke(Math.max(3, Math.round(.0036f * h)), textColor);
+            ring.setCornerRadius(radius);
+            android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+            states.addState(new int[]{android.R.attr.state_focused}, ring);
+            states.addState(new int[0], bg);
+            setBackground(states);
+            setTextColor(textColor);
             setTypeface(Fonts.face((String) style.get("font"), FontNames.weightValue(style.get("font_weight"))));
             float textPx = Math.max(12f, h * .020f);
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, textPx);

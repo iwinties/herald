@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.7.1";
+    static final String VERSION = "0.7.2";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -1168,7 +1168,7 @@ public class HeraldService extends Service implements Backend {
             if (t.write(chimePcm, 0, chimePcm.length) != chimePcm.length) {
                 throw new IllegalStateException("chime write failed");
             }
-            if (j.device != null) t.setPreferredDevice(j.device);
+            if (j.device != null && AudioTiming.supportsOutputRouting(Build.VERSION.SDK_INT)) t.setPreferredDevice(j.device);
             t.setVolume(j.volume);
             synchronized (enqueue) {
                 if (!canStart(j, name)) {
@@ -1205,7 +1205,7 @@ public class HeraldService extends Service implements Backend {
                 player.setDataSource(in.getFD());
             }
             player.prepare();
-            if (j.device != null && Build.VERSION.SDK_INT >= 28) player.setPreferredDevice(j.device);
+            if (j.device != null && AudioTiming.supportsOutputRouting(Build.VERSION.SDK_INT)) player.setPreferredDevice(j.device);
             player.setVolume(j.volume, j.volume);
             try {
                 fade = player.createVolumeShaper(FADE_IN);

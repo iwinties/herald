@@ -33,6 +33,8 @@ Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimite
 
    [![Open Herald in your Home Assistant Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add the Herald integration to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
+   Then start from a ready-made [blueprint](docs/HOME_ASSISTANT.md#blueprints): a doorbell or motion camera, phone notifications, Now Playing or timers, and with Herald Pro a live sensor card or a dashboard you can open from the remote.
+
 | Connect with | Guide |
 |---|---|
 | Local HTTPS clients | [Routes, bounds and event stream](docs/API.md) |
@@ -44,4 +46,4 @@ Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimite
 
 Questions, setups and ideas go in [Discussions](https://github.com/iwinties/herald/discussions). Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
 
-[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.1 changes and upgrade notes](CHANGELOG.md#071) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.2 changes and upgrade notes](CHANGELOG.md#072) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)

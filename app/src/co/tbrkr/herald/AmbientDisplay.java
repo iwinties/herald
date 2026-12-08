@@ -78,6 +78,7 @@ final class AmbientDisplay {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, flags, PixelFormat.TRANSLUCENT);
         p.gravity = Gravity.TOP | Gravity.LEFT;
         if (Build.VERSION.SDK_INT >= 30) p.setFitInsetsTypes(0);
+        else p.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
         if (nextBlur > 0 && Build.VERSION.SDK_INT >= 31) p.setBlurBehindRadius(nextBlur);
         p.alpha = nextAlpha;
         layer.setBackgroundColor(nextPercent == 0 ? Color.TRANSPARENT : next);

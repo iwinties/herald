@@ -1866,20 +1866,27 @@ async def exercise(hass, a, b, root):
     assert (await east("show_card", title="RelArt", image={"url": "/api/media_player_proxy/test?token=ok"}))["ok"]
     assert a.seen("POST", "cards")[-1]["image"]["url"].startswith("http") and a.seen("POST", "cards")[-1]["image"]["url"].endswith("/api/media_player_proxy/test?token=ok")
     print("PASS quick control chip fields, native metrics cards, lovelace_path, sweep/radial surfaces, and relative image URLs work")
-    # Real Home Assistant blueprint loading and execution (all 4 blueprints with default empty target_tvs and edge cases).
+    # Real Home Assistant blueprint loading and execution (every automation and script blueprint, default empty target_tvs and edge cases).
     import shutil
+    from homeassistant.setup import async_setup_component
 
     cfg_dir = Path(hass.config.config_dir)
-    bp_src = Path(__file__).parents[2] / "blueprints/automation/herald"
-    bp_dst = cfg_dir / "blueprints/automation/herald"
-    bp_dst.mkdir(parents=True, exist_ok=True)
-    for bp_file in bp_src.glob("*.yaml"):
-        shutil.copy2(bp_file, bp_dst / bp_file.name)
+    for bp_domain in ("automation", "script"):
+        bp_src = Path(__file__).parents[2] / f"blueprints/{bp_domain}/herald"
+        bp_dst = cfg_dir / f"blueprints/{bp_domain}/herald"
+        bp_dst.mkdir(parents=True, exist_ok=True)
+        for bp_file in bp_src.glob("*.yaml"):
+            shutil.copy2(bp_file, bp_dst / bp_file.name)
     hass.states.async_set("binary_sensor.bp_doorbell", "off")
     hass.states.async_set("camera.bp_front", "idle")
     hass.states.async_set("timer.bp_kitchen", "idle", {"friendly_name": "Kitchen"})
     hass.states.async_set("media_player.bp_stereo", "paused", {"media_title": "Old", "media_artist": "Artist"})
     hass.states.async_set("sensor.bp_phone", "idle")
+    hass.states.async_set("binary_sensor.bp_motion", "off")
+    hass.states.async_set("input_boolean.bp_show_metrics", "off")
+    hass.states.async_set("sensor.bp_washer", "72", {"friendly_name": "Washer", "unit_of_measurement": "%"})
+    hass.states.async_set("sensor.bp_battery", "unavailable", {"friendly_name": "Battery", "unit_of_measurement": "%"})
+    hass.states.async_set("sensor.bp_solar", "1234", {"friendly_name": "Solar", "unit_of_measurement": "W"})
     cfg_yaml = cfg_dir / "configuration.yaml"
     existing_cfg = yaml.safe_load(cfg_yaml.read_text()) if cfg_yaml.exists() else {}
     existing_cfg = existing_cfg if isinstance(existing_cfg, dict) else {}
@@ -1919,11 +1926,49 @@ async def exercise(hass, a, b, root):
                 "input": {"notification_sensor": "sensor.bp_phone"},
             },
         },
+        {
+            "id": "bp_motion_test",
+            "alias": "BP Motion",
+            "use_blueprint": {
+                "path": "herald/doorbell_camera_pip.yaml",
+                "input": {
+                    "trigger_entity": "binary_sensor.bp_motion",
+                    "camera_entity": "camera.bp_front",
+                    "max_seconds": 0,
+                    "play_chime": False,
+                },
+            },
+        },
+        {
+            "id": "bp_metrics_test",
+            "alias": "BP Metrics",
+            "use_blueprint": {
+                "path": "herald/live_metrics_card.yaml",
+                "input": {
+                    "show_while": "input_boolean.bp_show_metrics",
+                    "sensors": ["sensor.bp_washer", "sensor.bp_battery", "sensor.bp_solar"],
+                    "card_title": "Laundry",
+                },
+            },
+        },
     ]
+    existing_cfg["script"] = {
+        "bp_dash_test": {
+            "use_blueprint": {
+                "path": "herald/show_dashboard.yaml",
+                "input": {"dashboard_path": " /lovelace/weather?kiosk ", "height": 50, "seconds": 0},
+            },
+        },
+    }
     cfg_yaml.write_text(yaml.safe_dump(existing_cfg))
     await hass.services.async_call("automation", "reload", blocking=True)
+    if "script" in hass.config.components:
+        await hass.services.async_call("script", "reload", blocking=True)
+    else:
+        assert await async_setup_component(hass, "script", {"script": existing_cfg["script"]})
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("automation")) == 4
+    assert len(hass.states.async_all("automation")) == 6
+    assert hass.states.get("script.bp_dash_test") is not None
     import hashlib
     cam_bp_id = f"bp_cam_camera_bp_front_{hashlib.sha256(b'camera.bp_front').hexdigest()[:8]}"
     timer_bp_id = f"bp_timer_timer_bp_kitchen_{hashlib.sha256(b'timer.bp_kitchen').hexdigest()[:8]}"
@@ -2001,7 +2046,40 @@ async def exercise(hass, a, b, root):
     await until(lambda: len(a.seen("POST", "cards")) > cards_before)
     phone_num = a.seen("POST", "cards")[-1]
     assert phone_num["title"] == "True" and phone_num["message"] == "123456", phone_num
-    print("PASS all 4 blueprints load and fire cleanly in real Home Assistant across empty target_tvs and null-attribute edge cases")
+    # 6. Motion camera with "Longest time on screen" 0 posts a sticky card (no fixed duration, no chime).
+    cards_before = len(a.seen("POST", "cards"))
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
+        hass.states.async_set("binary_sensor.bp_motion", "on")
+        await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    motion_card = a.seen("POST", "cards")[-1]
+    assert motion_card["id"] == cam_bp_id and motion_card["style"]["duration"] == 0, motion_card
+    assert motion_card["style"]["sound"] == "none" and motion_card["video"]["url"] == stream
+    assert doorbell_card["style"]["duration"] == 120, doorbell_card
+    # 7. Pro Live Metrics card: % sensors get a clamped progress bar, unavailable % sensors none; off clears by ID.
+    metrics_bp_id = f"bp_metrics_{hashlib.sha256(b'automation.bp_metrics').hexdigest()[:12]}"
+    cards_before = len(a.seen("POST", "cards"))
+    hass.states.async_set("input_boolean.bp_show_metrics", "on")
+    await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    metrics_card = a.seen("POST", "cards")[-1]
+    assert metrics_card["id"] == metrics_bp_id and metrics_card["title"] == "Laundry", metrics_card
+    assert metrics_card["look"] == "blueprint" and metrics_card["style"]["duration"] == 45, metrics_card
+    rows = metrics_card["metrics"]
+    assert [r["label"] for r in rows] == ["Washer", "Battery", "Solar"], rows
+    assert rows[0]["progress"] == 72 and "72" in rows[0]["value"] and "%" in rows[0]["value"], rows
+    assert "progress" not in rows[1] and "progress" not in rows[2] and "W" in rows[2]["value"], rows
+    deletes_before = len(a.seen("DELETE", f"cards/{metrics_bp_id}"))
+    hass.states.async_set("input_boolean.bp_show_metrics", "off")
+    await until(lambda: len(a.seen("DELETE", f"cards/{metrics_bp_id}")) > deletes_before)
+    # 8. Pro dashboard script: trimmed path, small height raised to 120, 0 seconds is sticky, frameless without a title.
+    cards_before = len(a.seen("POST", "cards"))
+    await hass.services.async_call("script", "bp_dash_test", blocking=True)
+    await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    dash_card = a.seen("POST", "cards")[-1]
+    assert dash_card["id"] == f"bp_dash_{hashlib.sha256(b'/lovelace/weather?kiosk').hexdigest()[:12]}", dash_card
+    assert dash_card["web"]["url"].endswith("/lovelace/weather?kiosk") and dash_card["web"]["height"] == 120, dash_card
+    assert dash_card["web"]["zoom"] == 100 and dash_card["style"]["duration"] == 0 and "title" not in dash_card, dash_card
+    assert dash_card["buttons"] == [{"id": "close", "label": "Close", "action": "dismiss"}], dash_card
+    print("PASS all automation and script blueprints load and fire cleanly in real Home Assistant across empty target_tvs and null-attribute edge cases")
     assert (await east("delete_look", id="custom"))["ok"] and not a.settings["looks"]
     for service, fields in (("save_look", {"style": {}}), ("delete_look", {})):
         reply = await east(service, id="glass", **fields)

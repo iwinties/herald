@@ -266,6 +266,13 @@ final class ChipLayout {
         return (width - (right - left)) / 2 - left;
     }
 
+    /** Active time pattern for a detached TextClock before API 26-28's mShouldRunTicker populates text. */
+    static String clockPattern(String format, boolean system24h, String shortTime, String longTime) {
+        if ("24h".equals(format)) return longTime;
+        if ("12h".equals(format)) return shortTime;
+        return system24h ? longTime : shortTime;
+    }
+
     static int tooltipX(int center, int width, int screenWidth) {
         return Math.max(0, Math.min(center - width / 2, screenWidth - width));
     }

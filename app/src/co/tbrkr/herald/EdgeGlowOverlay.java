@@ -79,6 +79,7 @@ final class EdgeGlowOverlay {
             p.gravity = Gravity.TOP | Gravity.LEFT;
             p.alpha = windowAlphaCap;
             if (Build.VERSION.SDK_INT >= 30) p.setFitInsetsTypes(0);
+            else p.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
             try {
                 view.setLayerType(View.LAYER_TYPE_HARDWARE, null);
                 view.setAlpha(ValueAnimator.areAnimatorsEnabled() ? 0f : 0.90f);

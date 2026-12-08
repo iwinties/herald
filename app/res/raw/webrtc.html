@@ -1,6 +1,6 @@
 <!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#v{width:100%;height:100%;object-fit:contain;display:block}#wall{display:none;position:fixed;inset:0;background:#000}.tile{position:absolute;overflow:hidden;background:#000}.tile video{width:100%;height:100%;display:block}</style>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}#v{width:100%;height:100%;object-fit:contain;display:block}#wall{display:none;position:fixed;top:0;right:0;bottom:0;left:0;background:#000}.tile{position:absolute;overflow:hidden;background:#000}.tile video{width:100%;height:100%;display:block}</style>
 </head><body><video id="v" autoplay playsinline muted poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video><div id="wall"></div>
 <script>
 // Herald WebRTC player (PLAN-20261201-webrtc-via-ha + PLAN-20261207-camera-reliability).
@@ -86,7 +86,8 @@ function beginDiagnostics(s, p, v) {
   var lastCallback = null, missed = 0, gaps = Array(8).fill(0), callback, read;
   var d = {seen: new Set(), timer: null, sample: sample, read: readStats, close: close};
   var bounds = [33, 67, 133, 250, 500, 1000, 4000];
-  var origin = v.requestVideoFrameCallback ? 1 : v.getVideoPlaybackQuality ? 2 : 0;
+  var origin = v.requestVideoFrameCallback ? 1
+    : (v.getVideoPlaybackQuality || typeof v.webkitDecodedFrameCount === 'number') ? 2 : 0;
   function frame(now, meta) {
     if (s.diag !== d || s.stopped) return;
     if (lastCallback !== null) {
@@ -102,7 +103,10 @@ function beginDiagnostics(s, p, v) {
     callback = v.requestVideoFrameCallback(frame);
   }
   function readStats() {
-    if (!read) read = p.getStats().finally(function () { read = null; });
+    if (!read) read = p.getStats().then(
+      function (r) { read = null; return r; },
+      function (e) { read = null; throw e; }
+    );
     return read;
   }
   function close() {
@@ -133,7 +137,9 @@ function beginDiagnostics(s, p, v) {
       if (s.stopped || s.diag !== d || generation !== epoch) return;
       var now = performance.now(), next = new Map(), rows = [], sums = {}, changed = false;
       var m = {dt:Math.round(now - then), origin:origin, hw:null, width:null, height:null, fps:null, codec:null, jitter_us:null};
-      var transceiver = p.getTransceivers().find(function (t) { return t.receiver.track.kind === 'video'; });
+      var transceiver = typeof p.getTransceivers === 'function'
+        ? p.getTransceivers().find(function (t) { return t.receiver && t.receiver.track && t.receiver.track.kind === 'video'; })
+        : null;
       var track = transceiver && transceiver.receiver.track;
       stats.forEach(function (r) {
         if (r.type !== 'inbound-rtp' || (r.kind || r.mediaType) !== 'video' || r.isRemote) return;
@@ -174,8 +180,12 @@ function beginDiagnostics(s, p, v) {
       m.buffer_us = sums.emitted > 0 && sums.buffer !== null ? Math.round(1e6 * sums.buffer / sums.emitted) : null;
       m.decode_us = sums.decoded > 0 && sums.decode !== null ? Math.round(1e6 * sums.decode / sums.decoded) : null;
       if (origin === 2) {
-        var quality = v.getVideoPlaybackQuality();
-        shown = quality.totalVideoFrames - quality.droppedVideoFrames;
+        if (v.getVideoPlaybackQuality) {
+          var quality = v.getVideoPlaybackQuality();
+          shown = quality.totalVideoFrames - quality.droppedVideoFrames;
+        } else {
+          shown = v.webkitDecodedFrameCount - (v.webkitDroppedFrameCount || 0);
+        }
       }
       m.shown = shown !== null && lastShown !== null && shown >= lastShown ? shown - lastShown : null;
       m.missed = origin === 1 ? missed : null;
@@ -213,6 +223,8 @@ function startFrameCount(s, v) {
     shown = function () { return n; };
   } else if (v.getVideoPlaybackQuality) {
     shown = function () { var q = v.getVideoPlaybackQuality(); return q.totalVideoFrames - q.droppedVideoFrames; };
+  } else if (typeof v.webkitDecodedFrameCount === 'number') {
+    shown = function () { return v.webkitDecodedFrameCount - (v.webkitDroppedFrameCount || 0); };
   } else return;
   s.frameRead = shown;
   var ticks = 0, kept = -1, canvas = null, stillEvery = 5, nextStill = 2, stillSamples = 0;
@@ -318,11 +330,14 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
     v.onplaying = function () { s.playing = true; };
     v.onpause = function () { s.playing = false; };
     v.onemptied = function () { s.playing = false; };
-    var p = s.pc = new RTCPeerConnection({iceServers: servers || []});
+    var p = s.pc = new RTCPeerConnection({iceServers: servers || [], sdpSemantics: 'unified-plan'});
     if (slot === 0) pc = p;
     if (diagnostics) { beginDiagnostics(s, p, v); phase(s, 'peer'); }
-    p.addTransceiver('video', {direction: 'recvonly'});
-    p.addTransceiver('audio', {direction: 'recvonly'});
+    var hasTransceiver = typeof p.addTransceiver === 'function';
+    if (hasTransceiver) {
+      p.addTransceiver('video', {direction: 'recvonly'});
+      p.addTransceiver('audio', {direction: 'recvonly'});
+    }
     if (channel) p.createDataChannel(channel);
     p.ontrack = function (e) {
       if (s.stopped || s.pc !== p) return;
@@ -365,7 +380,10 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
     }
     p.onconnectionstatechange = syncConnectionState;
     if (!('connectionState' in p)) p.oniceconnectionstatechange = syncConnectionState;
-    await p.setLocalDescription(await p.createOffer());
+    var offer = hasTransceiver
+      ? await p.createOffer()
+      : await p.createOffer({offerToReceiveVideo: true, offerToReceiveAudio: true});
+    await p.setLocalDescription(offer);
     if (s.stopped || s.pc !== p) return;
     phase(s, 'offer');
     await gather(p);

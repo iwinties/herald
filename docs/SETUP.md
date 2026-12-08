@@ -52,9 +52,9 @@ For Home Assistant, [add the TV in Devices & services](HOME_ASSISTANT.md#add-a-b
 
 Press **Back** to minimize a fullscreen monitor. From an independent corner monitor, press **Back** to leave the feed on screen and return the remote to the program.
 
-In **Herald with remote shortcut**, the shortcut starts **off**. To enable it, open **Display → More options → Remote shortcut** in Herald and enable **Herald monitor shortcut** in Android Accessibility. On a supported TV, the default is **Hold Back**. Hold Back for the TV’s normal long-press interval to return to the last parked monitor at the same camera. While the shortcut is listening, a short Back runs Android’s standard Back action when you release the button.
+In **Herald with remote shortcut**, the shortcut starts **off**. To enable it, open **Display → More options → Remote shortcut** in Herald and enable **Herald monitor shortcut** in Android Accessibility. The default is **Hold Back**, which works on Android 8 and newer. Hold Back for the TV’s normal long-press interval to return to the last parked monitor at the same camera. While the shortcut is listening, a short Back runs Android’s standard Back action when you release the button.
 
-Other choices are **Off**, **Hold OK** on supported TVs, and **Mute**. With Mute selected, one press focuses the monitor and the next controls sound. A remote that sends Mute straight to a TV or soundbar bypasses Herald. Android reserves Home. The [Home Assistant Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv) works with either APK.
+Other choices are **Off**, **Hold OK** on Android 13 and newer, and **Mute**. With Mute selected, one press focuses the monitor and the next controls sound. A remote that sends Mute straight to a TV or soundbar bypasses Herald. Android reserves Home. The [Home Assistant Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv) works with either APK.
 
 ### Open the clock and status chips on demand
 

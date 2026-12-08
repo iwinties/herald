@@ -1,0 +1,94 @@
+blueprint:
+  name: "Herald Pro: Show a dashboard on the TV"
+  description: >-
+    Float a Home Assistant dashboard view over whatever is playing, such as the
+    weather, the energy view or a camera dashboard. Add the script to Herald
+    Quick Controls to open it from the TV remote, or run it from any automation.
+    Needs Herald Pro on the TV. The TV opens the dashboard without signing in,
+    so Home Assistant must let the TV's address in through trusted_networks with
+    allow_bypass_login.
+  domain: script
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/script/herald/show_dashboard.yaml
+  input:
+    dashboard_path:
+      name: Dashboard path
+      description: >-
+        The part of the dashboard address after the host, starting with /.
+        For example /lovelace/weather or /energy.
+      default: /lovelace/0
+      selector:
+        text: {}
+    card_title:
+      name: Title
+      description: Leave empty for a frameless card.
+      default: ""
+      selector:
+        text: {}
+    height:
+      name: Height
+      description: 0 fits the dashboard's content. Otherwise 120 to 900 pixels at 1080p.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 900
+          step: 10
+          unit_of_measurement: px
+    zoom:
+      name: Zoom
+      default: 100
+      selector:
+        number:
+          min: 50
+          max: 200
+          step: 5
+          unit_of_measurement: "%"
+    seconds:
+      name: Keep on screen for
+      description: 0 keeps it until you close it with the remote.
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 3600
+          unit_of_measurement: s
+    target_tvs:
+      name: Target Herald TVs
+      description: Leave empty to show the dashboard on every Herald TV.
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+
+mode: restart
+
+sequence:
+  - variables:
+      path: !input dashboard_path
+      title_text: !input card_title
+      height_px: !input height
+      zoom_pct: !input zoom
+      keep_seconds: !input seconds
+      target_devices: !input target_tvs
+  - action: herald.show_card
+    data: >-
+      {% set p = path | string | trim %}
+      {% set w = {'lovelace_path': p, 'zoom': zoom_pct | int} %}
+      {% if height_px | int > 0 %}
+        {% set w = dict(w, height=([height_px | int, 120] | max)) %}
+      {% endif %}
+      {% set secs = keep_seconds | int %}
+      {% set d = {
+        'id': 'bp_dash_' ~ (p | sha256)[:12],
+        'web': w,
+        'buttons': [{'id': 'close', 'label': 'Close', 'action': 'dismiss'}],
+        'style': {'duration': (0 if secs == 0 else ([secs, 3] | max))}
+      } %}
+      {% if title_text | string | trim | length > 0 %}
+        {% set d = dict(d, title=(title_text | string | trim)) %}
+      {% endif %}
+      {% if target_devices | length > 0 %}
+        {% set d = dict(d, device_id=target_devices) %}
+      {% endif %}
+      {{ d }}

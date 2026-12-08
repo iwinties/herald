@@ -43,6 +43,11 @@ final class FontNames {
         return i < 0 ? 400 : (i + 1) * 100;
     }
 
+    /** Exact-weight downloaded font files already carry their weight; only the weight-400 fallback needs synthetic weighting. */
+    static boolean needsSyntheticWeight(boolean exactWeightLoaded, int wantedWeight) {
+        return !exactWeightLoaded && wantedWeight != 400;
+    }
+
     /** The Android family for a built-in name (sans for anything else). */
     static String builtinFamily(String value) {
         switch (value == null ? "" : value) {
