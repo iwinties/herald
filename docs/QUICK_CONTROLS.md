@@ -14,6 +14,7 @@ Quick Controls mirror Home Assistant entities into Herald’s on-demand HUD: up 
 
 - **Herald TV app** and **Herald Home Assistant integration** both on the same current release (Quick Controls require a receiver advertising `style_v3`).
 - On an older TV app without `style_v3`, the Home Assistant integration logs a warning and displays an update note in **Configure → HUD Quick Controls** instead of pushing unsupported chip fields.
+- Colors with alpha (`#AARRGGBB`) need TV app 0.7.4 or newer. An older TV app gets the same color without its alpha.
 
 ---
 
@@ -71,8 +72,8 @@ Every setting below applies to the Quick Controls bar independently of your regu
 | **Dock backdrop** | `panel` (Pro — rounded container), `scrim` (subtle dark backing), `none` (floating) | `scrim` (Free) / `panel` (Pro) |
 | **Panel header title** | Single-line text, up to 40 characters (leave empty to hide) | *(empty)* |
 | **Embedded panel clock** | Shows a live clock opposite the panel title (`clock_format` from TV settings) | Off |
-| **Active (ON) card color** | `auto` (follows the selected Look while keeping climate Cool/Heat and live RGB light colors), `sky` (`#87D1EB`), `amber` (`#FFB74D`), `lavender` (`#C2C3EB`), `coral` (`#FFB4AB`), `mint` (`#81C784`), or any `#RRGGBB` | `auto` |
-| **Panel background color** | Optional `#RRGGBB` override (clear to follow the selected Look automatically) | Automatic |
+| **Active (ON) card color** | `auto` (follows the selected Look while keeping climate Cool/Heat and live RGB light colors), `sky` (`#87D1EB`), `amber` (`#FFB74D`), `lavender` (`#C2C3EB`), `coral` (`#FFB4AB`), `mint` (`#81C784`), or any `#RRGGBB` or `#AARRGGBB` | `auto` |
+| **Panel background color** | Optional `#RRGGBB` or `#AARRGGBB` override (clear to follow the selected Look automatically). An alpha sets the panel's opacity itself. | Automatic |
 | **Panel background opacity** | `Automatic` (95% Quick Controls cards, 89% panel, 65% scrim) or `0%–100%` in steps of 5 | `Automatic` |
 | **Panel transition** | `auto` (`slide` for Quick Controls panels), `slide`, `fade`, `none` | `auto` |
 
@@ -150,14 +151,14 @@ Supply a YAML map keyed by `entity_id`. Unknown keys are rejected with a form va
 | `icon_on`, `icon_off` | `mdi:...`, `emoji:...`, or built-in | Separate icons for ON vs OFF states |
 | `icon_animation` | `none`, `spin`, `pulse` | Override automatic icon animation |
 | `tile_size` | `auto`, `compact`, `medium`, `tall` | Card height hint in Quick Controls 2-col masonry grids |
-| `on_color` | preset (`sky`, `amber`, `lavender`, `coral`, `mint`) or `#RRGGBB` | Per-tile Quick Controls ON-state fill color |
+| `on_color` | preset (`sky`, `amber`, `lavender`, `coral`, `mint`), `#RRGGBB` or `#AARRGGBB` | Per-tile Quick Controls ON-state fill color |
 | `show_room_temp` | boolean (default `true`) | Show/hide the top-right room temperature pill on Quick Controls climate cards |
-| `color` | `#RRGGBB` | Custom accent/icon color |
+| `color` | `#RRGGBB` or `#AARRGGBB` | Custom accent/icon color |
 | `look` | look ID | Per-tile Herald Look override |
 | `variant` | `quick_control`, `square`, `tile`, `icon`, `chip`, `compact` | Per-tile presentation override |
 | `step` | number (`0.1–50`), `false`, or `"source"` | Custom step size, disable stepping, or step `media_player` input sources |
 | `meter_style` | `bar`, `ticks`, `segmented` | Slider style in the focus tooltip |
-| `meter_color` | `#RRGGBB` | Custom slider color |
+| `meter_color` | `#RRGGBB` or `#AARRGGBB` | Custom slider color |
 | `confirm` | boolean | Force or disable double-press confirmation |
 | `confirm_label` | string (≤ 40 chars) | Custom confirmation tooltip prompt |
 | `muted` | boolean (default `true`) | Initial audio mute state when tapping a `camera` tile |
@@ -197,7 +198,7 @@ cover.side_gate:
 
 ## Limits & behavior notes
 
-- **10 Quick Controls per TV**; the TV holds **up to 12 chips total** across all positions (Quick Controls + status chips). If regular status chips fill the remaining slots, Home Assistant logs a warning on HTTP 409.
+- **10 Quick Controls per TV** (3 without Herald Pro). They have their own room on the TV, so status chips from your automations still get **up to 12** however many Quick Controls you use. This needs the TV app and the integration at 0.7.4 or newer. With an older TV app or integration, Quick Controls and status chips share 12, and Home Assistant logs a warning on HTTP 409 when they are full.
 - **`chip_max_visible` (1–10, default 5)** is a TV-wide per-bar cap. When you configure more than 5 Quick Controls, Herald raises `chip_max_visible` automatically once to match your count without clobbering a later manual change on the TV.
 - **Panel header titles** accept up to **40 characters** on a single line.
 - Removing a TV entry from Home Assistant automatically cleans up its `qc_*` chips on the TV, and full syncs prune any orphaned `qc_*` chips.

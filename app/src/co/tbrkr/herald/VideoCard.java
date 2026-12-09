@@ -54,6 +54,10 @@ final class VideoCard implements MediaState.Output {
     private boolean software;
     private boolean framed;
     private Runnable stall;
+    /** The player whose RtspSetup reports count, and whether a probe paused timeout and stall
+     *  (PLAN-20261209-rtsp-slow-keyframes); main thread only. */
+    private Object setupAttempt;
+    private boolean setupPaused;
     /** Rendered frames of the current attempt and the stall watch over them (PLAN-20261201-video-stall). */
     private final java.util.concurrent.atomic.AtomicLong frames = new java.util.concurrent.atomic.AtomicLong();
     private androidx.media3.exoplayer.video.VideoFrameMetadataListener frameCounter;
@@ -119,6 +123,32 @@ final class VideoCard implements MediaState.Output {
 
     static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted,
             boolean softwareOnly, boolean compactCap) {
+        return create(context, spec, muted, softwareOnly, compactCap, null);
+    }
+
+    /** Any failed play, including a timeout or a stall with no error, reads the setup from the stream again next time. */
+    private void forgetSetup() {
+        Object url = view.spec.video == null ? null : view.spec.video.get("url");
+        RtspSetup.forget(url instanceof String ? rtspSessionUrl((String) url) : null);
+    }
+
+    /** The session URL an RtspSetup for this video url is built with (its cache and forget() key), or null
+     *  when the url is not rtsp or rtsps. */
+    static String rtspSessionUrl(String url) {
+        if (url == null) return null;
+        if (CameraTls.secure(url)) return CameraTls.sessionUrl(url);
+        return "rtsp".equals(Uri.parse(url).normalizeScheme().getScheme()) ? url : null;
+    }
+
+    /** setup: a card's RtspSetup listener, which also gets the longer card probe window; null for walls and preload. */
+    private static RtspSetup rtspSetup(javax.net.SocketFactory base, String sessionUrl, RtspSetup.Listener setup) {
+        java.util.function.Consumer<String> log = m -> android.util.Log.i("Herald", m);
+        return setup == null ? new RtspSetup(base, sessionUrl, log)
+                : new RtspSetup(base, sessionUrl, log, RtspSetup.CARD_PROBE_MS, setup);
+    }
+
+    static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted,
+            boolean softwareOnly, boolean compactCap, RtspSetup.Listener setup) {
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF);
         String url = (String) spec.video.get("url");
         Uri uri = Uri.parse(url).normalizeScheme();
@@ -128,12 +158,11 @@ final class VideoCard implements MediaState.Output {
             uri = Uri.parse(CameraTls.sessionUrl(url));
             // RtspSetup fills in a missing H.264/H.265 setup and drops audio Media3 would refuse (PLAN-20261209 T04).
             factory = new RtspMediaSource.Factory().setForceUseRtpTcp(true)
-                    .setSocketFactory(new RtspSetup(new CameraTls((String) spec.video.get("cert_sha256")),
-                            CameraTls.sessionUrl(url), m -> android.util.Log.i("Herald", m)));
+                    .setSocketFactory(rtspSetup(new CameraTls((String) spec.video.get("cert_sha256")),
+                            rtspSessionUrl(url), setup));
         } else if ("rtsp".equals(uri.getScheme())) {
             factory = new RtspMediaSource.Factory().setForceUseRtpTcp((boolean) spec.video.get("tcp"))
-                    .setSocketFactory(new RtspSetup(javax.net.SocketFactory.getDefault(), url,
-                            m -> android.util.Log.i("Herald", m)));
+                    .setSocketFactory(rtspSetup(javax.net.SocketFactory.getDefault(), rtspSessionUrl(url), setup));
         } else factory = new DefaultMediaSourceFactory(context);
         MediaSource source = factory.createMediaSource(MediaItem.fromUri(uri));
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(context).setEnableDecoderFallback(true);
@@ -231,6 +260,7 @@ final class VideoCard implements MediaState.Output {
     /** The backup MJPEG view after the primary failed before its first frame (T05). */
     @Override public void startFallback(String url) {
         if (closed || !state.owns(state.generation)) return;
+        forgetSetup();
         framed = false;
         frames.set(0);
         perf = tile == null ? null : tile.start();
@@ -273,8 +303,12 @@ final class VideoCard implements MediaState.Output {
         CardSpec spec = view.spec;
         try {
             boolean effectiveMuted = MediaState.muted(spec) || mutedFallback;
+            Object attempt = new Object();
+            setupAttempt = prepared == null ? attempt : null;
+            setupPaused = false;
             player = prepared == null
-                    ? create(view.getContext(), spec, effectiveMuted, software, !view.isExpanded())
+                    ? create(view.getContext(), spec, effectiveMuted, software, !view.isExpanded(),
+                            setupListener(generation, attempt))
                     : prepared;
             if (prepared != null) {
                 audio(player, effectiveMuted);
@@ -314,7 +348,11 @@ final class VideoCard implements MediaState.Output {
                         start(null);
                     } else if (!isAudio && !software && MediaState.isVideoDecoderError(code, causeName)) {
                         softwareRetry(generation, "error " + code, false);
-                    } else state.failed(generation, PlaybackFailure.of(code, error, (String) spec.video.get("url")));
+                    } else {
+                        // A setup that no longer plays is read from the stream again next time.
+                        RtspSetup.forget(rtspSessionUrl((String) spec.video.get("url")));
+                        state.failed(generation, PlaybackFailure.of(code, error, (String) spec.video.get("url")));
+                    }
                 }
                 @Override public void onPlaybackStateChanged(int playbackState) {
                     if (listener != this || !state.owns(generation)) return;
@@ -497,7 +535,37 @@ final class VideoCard implements MediaState.Output {
         releasePlayer(false);
     }
 
+    /** Time spent reading a missing setup from the stream does not count toward the card's timeout or the
+     *  stall watch: both stop when a probe starts and start again in full when the setup is done. */
+    private RtspSetup.Listener setupListener(long generation, Object attempt) {
+        return new RtspSetup.Listener() {
+            @Override public void probing() {
+                main.post(() -> {
+                    if (setupAttempt != attempt || !state.owns(generation) || framed) return;
+                    main.removeCallbacks(timeout);
+                    if (stall != null) main.removeCallbacks(stall);
+                    setupPaused = true;
+                });
+            }
+
+            @Override public void finished(RtspSetup.Result result) {
+                main.post(() -> {
+                    if (setupAttempt != attempt || !state.owns(generation)) return;
+                    if (setupPaused) {
+                        setupPaused = false;
+                        long cardTimeout = (int) view.spec.video.get("timeout") * 1000L;
+                        main.postDelayed(timeout, cardTimeout);
+                        if (stall != null) main.postDelayed(stall, software ? cardTimeout : STALL_BEFORE_READY_MS);
+                    }
+                    cards.videoSetup(view.spec, result);
+                });
+            }
+        };
+    }
+
     private void releasePlayer(boolean fastTeardown) {
+        setupAttempt = null;
+        setupPaused = false;
         view.onExpandedChanged = null;
         if (perf != null) perf.close();
         if (perfPoll != null) perfPoll.close();
@@ -590,7 +658,10 @@ final class VideoCard implements MediaState.Output {
 
     @Override public void receipt(String status, boolean afterFirstFrame, String failure, String fallback) {
         boolean first = failures == 0 && retry == null;
-        if ("failed".equals(status)) scheduleRetry();
+        if ("failed".equals(status)) {
+            forgetSetup();
+            scheduleRetry();
+        }
         // Retries report only a recovery, not every failed attempt.
         if (!first && !"playing".equals(status)) return;
         long ms = cards.videoMedia(view.spec, status, afterFirstFrame, failure, fallback);

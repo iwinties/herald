@@ -47,7 +47,7 @@ final class ChipTooltip extends FrameLayout {
 
     private int ink(String hex) {
         int rgb = Color.parseColor(hex);
-        return dim ? Color.rgb(Math.round(Color.red(rgb) * .72f), Math.round(Color.green(rgb) * .72f),
+        return dim ? Color.argb(Color.alpha(rgb), Math.round(Color.red(rgb) * .72f), Math.round(Color.green(rgb) * .72f),
                 Math.round(Color.blue(rgb) * .72f)) : rgb;
     }
 
@@ -114,10 +114,10 @@ final class ChipTooltip extends FrameLayout {
         int keyY = Math.max(2, Math.round(textSize * .11f));
         if (showOk) {
             KeyCap ok = new KeyCap(context, "OK", typeface, textSize * .74f,
-                    (foreground & 0xffffff) | 0xd0000000, keyX, keyY);
+                    Style.scaleAlpha((foreground & 0xffffff) | 0xd0000000, foreground >>> 24), keyX, keyY);
             GradientDrawable outline = new GradientDrawable();
             outline.setColor(Color.TRANSPARENT);
-            outline.setStroke(Math.max(1, Math.round(h * .001f)), (foreground & 0xffffff) | 0x73000000);
+            outline.setStroke(Math.max(1, Math.round(h * .001f)), Style.scaleAlpha((foreground & 0xffffff) | 0x73000000, foreground >>> 24));
             outline.setCornerRadius(Math.max(2f, textSize * .22f));
             ok.setBackground(outline);
             LinearLayout.LayoutParams keyParams = new LinearLayout.LayoutParams(-2, -2);
@@ -127,10 +127,10 @@ final class ChipTooltip extends FrameLayout {
 
         if (stepArrows != null && !stepArrows.isEmpty()) {
             KeyCap stepCap = new KeyCap(context, stepArrows, typeface, textSize * .74f,
-                    (foreground & 0xffffff) | 0xd0000000, keyX, keyY);
+                    Style.scaleAlpha((foreground & 0xffffff) | 0xd0000000, foreground >>> 24), keyX, keyY);
             GradientDrawable stepOutline = new GradientDrawable();
             stepOutline.setColor(Color.TRANSPARENT);
-            stepOutline.setStroke(Math.max(1, Math.round(h * .001f)), (foreground & 0xffffff) | 0x73000000);
+            stepOutline.setStroke(Math.max(1, Math.round(h * .001f)), Style.scaleAlpha((foreground & 0xffffff) | 0x73000000, foreground >>> 24));
             stepOutline.setCornerRadius(Math.max(2f, textSize * .22f));
             stepCap.setBackground(stepOutline);
             LinearLayout.LayoutParams stepParams = new LinearLayout.LayoutParams(-2, -2);
@@ -140,7 +140,7 @@ final class ChipTooltip extends FrameLayout {
                 TextView hint = new TextView(context);
                 hint.setIncludeFontPadding(false);
                 hint.setText(stepHint);
-                hint.setTextColor((foreground & 0xffffff) | 0xc8000000);
+                hint.setTextColor(Style.scaleAlpha((foreground & 0xffffff) | 0xc8000000, foreground >>> 24));
                 hint.setTypeface(typeface);
                 hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize * .85f);
                 LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-2, -2);
@@ -163,7 +163,7 @@ final class ChipTooltip extends FrameLayout {
                 hint.setIncludeFontPadding(false);
                 hint.setSingleLine(true);
                 hint.setText(stepHint);
-                hint.setTextColor((foreground & 0xffffff) | 0xb8000000);
+                hint.setTextColor(Style.scaleAlpha((foreground & 0xffffff) | 0xb8000000, foreground >>> 24));
                 hint.setTypeface(typeface);
                 hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize * .80f);
                 LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(-2, -2);
@@ -195,7 +195,7 @@ final class ChipTooltip extends FrameLayout {
             valueView.setFontFeatureSettings("tnum");
             valueView.setTypeface(Typeface.create(typeface, Typeface.BOLD));
             valueView.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize * .86f);
-            valueView.setTextColor(0xff000000 | accentRgb);
+            valueView.setTextColor(accentRgb);
             valueView.setGravity(Gravity.END);
             String formattedVal = ChipSpec.formatMeterValue(val, unit);
             valueView.setText(formattedVal);
@@ -246,10 +246,11 @@ final class ChipTooltip extends FrameLayout {
     private int resolveMeterAccent(Map<?, ?> meter, String fallbackColorHex, int defaultInk) {
         String hex = meter != null && meter.get("color") instanceof String
                 ? (String) meter.get("color") : fallbackColorHex;
-        int rgb = (hex != null && hex.matches("#[0-9a-fA-F]{6}")) ? (ink(hex) & 0xffffff) : (defaultInk & 0xffffff);
+        int argb = Style.validColor(hex) ? ink(hex) : defaultInk;
+        int rgb = argb & 0xffffff;
         if (lightBg && SurfaceStyle.luminance(rgb) >= 165) rgb = SurfaceStyle.mixRgb(rgb, 0x000000, .35f);
         else if (!lightBg && SurfaceStyle.luminance(rgb) < 70) rgb = SurfaceStyle.mixRgb(rgb, 0xFFFFFF, .35f);
-        return rgb;
+        return SurfaceStyle.withAlpha(rgb, argb >>> 24); // ARGB: keeps the meter colour's alpha
     }
 
     void updateInPlace(String label, Map<?, ?> nextMeter, String fallbackColorHex, boolean animate) {
@@ -263,7 +264,7 @@ final class ChipTooltip extends FrameLayout {
             currentAccentRgb = accentRgb;
             meterBar.setAccent(accentRgb);
             meterBar.setFraction(ChipSpec.meterFraction(meterSpec, val), animate);
-            valueView.setTextColor(0xff000000 | accentRgb);
+            valueView.setTextColor(accentRgb);
             valueView.setText(ChipSpec.formatMeterValue(val, unit));
         }
     }
@@ -272,12 +273,12 @@ final class ChipTooltip extends FrameLayout {
         if (adjusting == active) return;
         adjusting = active;
         if (active && !confirming) {
-            int accent = currentAccentRgb != 0 ? currentAccentRgb : (lightBg ? 0x0284C7 : 0x4FC3F7);
+            int accent = SurfaceStyle.adjustingAccent(currentAccentRgb, lightBg);
             String label = stepHintText != null && !stepHintText.isEmpty()
                     ? "Adjust " + stepHintText + " · Done" : "Adjusting · Done";
             actionView.setText(label);
-            actionView.setTextColor(0xff000000 | accent);
-            fill.setStroke(Math.max(borderStrokePx, Math.max(2, Math.round(heightPx * .0020f))), 0xff000000 | accent);
+            actionView.setTextColor(accent);
+            fill.setStroke(Math.max(borderStrokePx, Math.max(2, Math.round(heightPx * .0020f))), accent);
         } else if (!confirming) {
             actionView.setText(baseLabel);
             actionView.setTextColor(foreground);
@@ -370,7 +371,7 @@ final class ChipTooltip extends FrameLayout {
                 int lit = Math.round(fraction * count);
                 if (fraction > 0f && lit == 0) lit = 1;
                 trackPaint.setColor(trackColor);
-                fillPaint.setColor(0xff000000 | accentRgb);
+                fillPaint.setColor(accentRgb);
                 for (int i = 0; i < count; i++) {
                     float left = i * (segW + gap);
                     rect.set(left, top, left + segW, top + barH);
@@ -390,7 +391,7 @@ final class ChipTooltip extends FrameLayout {
             canvas.drawRoundRect(rect, trackH / 2f, trackH / 2f, trackPaint);
 
             if (fraction > 0f) {
-                fillPaint.setColor(0xff000000 | accentRgb);
+                fillPaint.setColor(accentRgb);
                 rect.set(left, cy - trackH / 2f, Math.max(left + trackH, fillEnd), cy + trackH / 2f);
                 canvas.drawRoundRect(rect, trackH / 2f, trackH / 2f, fillPaint);
             }
@@ -406,11 +407,11 @@ final class ChipTooltip extends FrameLayout {
             }
 
             // Soft halo + crisp thumb dot.
-            thumbPaint.setColor(SurfaceStyle.withAlpha(accentRgb, 72));
+            thumbPaint.setColor(Style.scaleAlpha(SurfaceStyle.withAlpha(accentRgb, 72), accentRgb >>> 24));
             canvas.drawCircle(fillEnd, cy, thumbR * 1.45f, thumbPaint);
             thumbPaint.setColor(thumbRingColor);
             canvas.drawCircle(fillEnd, cy, thumbR, thumbPaint);
-            thumbPaint.setColor(0xff000000 | accentRgb);
+            thumbPaint.setColor(accentRgb);
             canvas.drawCircle(fillEnd, cy, thumbR * .68f, thumbPaint);
         }
     }

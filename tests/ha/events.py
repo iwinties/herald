@@ -99,6 +99,13 @@ async def exercise(hass, a, b, root):
     report = receiver_status({"last_stop": {"reason": "x", "restart": "open"}})
     assert report["last_stop"] == {"reason": "other", "restart": "open"}
     print("PASS diagnostics report the last stop reason and restart cause")
+    setup = {"rtsp_setup": "added", "rtsp_setup_ms": 4800, "rtsp_audio_dropped": True,
+             "rtsp_setup_failure": "timeout"}
+    assert receiver_status({"last_camera": setup})["last_camera"] == setup
+    odd = receiver_status({"last_camera": {"rtsp_setup": "weird", "rtsp_setup_failure": "rtsp://u:p@cam/x",
+                                           "rtsp_setup_ms": -1}})["last_camera"]
+    assert odd == {"rtsp_setup": "other", "rtsp_setup_failure": "other"}, odd
+    print("PASS diagnostics keep the RTSP setup outcome as typed fields")
     await box.async_refresh()
     herald_const.NOT_RECEIVING_AFTER = 0
     try:
@@ -565,6 +572,9 @@ async def exercise(hass, a, b, root):
         "bottom_left",
     )
     assert len(emoji_chip["text"].encode("utf-16-le")) // 2 <= 40, emoji_chip
+    # PLAN-20261209-quick-controls-chip-budget T02: Quick Controls chips use their own TV budget.
+    assert emoji_chip["source"] == "quick_controls", emoji_chip
+    assert a.seen("PUT", "chips/qc_light_living_room")[-1]["source"] == "quick_controls"
     assert len(emoji_chip["button"]["label"].encode("utf-16-le")) // 2 <= 40, emoji_chip
     num_min = build_chip_payload(
         "number.min_test",
@@ -825,6 +835,32 @@ async def exercise(hass, a, b, root):
     assert pre_snap_now is not None and pre_snap_now["settings"]["display"]["chip_dock_titles"] == pre_qc_snap_titles, (
         pre_snap_now, pre_qc_snap_titles
     )
+    # PLAN-20261209-button-color-alpha T03: a TV without style_v5 gets #AARRGGBB cut to #RRGGBB; message text is left alone.
+    saved_data = box.data
+    box.data = dict(saved_data or {}, style_v5=False)
+    old_tv = box.quick_controls._tv_colors(
+        {"color": "#80FF0000", "on_color": "#66FFB74D", "meter": {"color": "#CC00FF00", "value": 3},
+         "style": {"text_color": "#80FFFFFF"}, "text": "#12345678", "chip_dock_colors": {"bottom_right": "#80112233"}}
+    )
+    assert old_tv == {"color": "#FF0000", "on_color": "#FFB74D", "meter": {"color": "#00FF00", "value": 3},
+                      "style": {"text_color": "#FFFFFF"}, "text": "#12345678",
+                      "chip_dock_colors": {"bottom_right": "#112233"}}, old_tv
+    box.data = dict(saved_data or {}, style_v5=True)
+    assert box.quick_controls._tv_colors({"color": "#80FF0000"}) == {"color": "#80FF0000"}
+    box.data = saved_data
+    # The dock colour reaches PUT settings through _sync_bar_settings: six digits for a TV without style_v5.
+    dock_options = dict(box.entry.options)
+    a.flags["style_v5"] = False
+    await box.async_refresh()
+    hass.config_entries.async_update_entry(box.entry, options=dict(dock_options, quick_controls_dock_color="#80112233"))
+    await until(lambda: a.settings["display"]["chip_dock_colors"] == {"bottom_right": "#112233"})
+    a.flags["style_v5"] = True
+    await box.async_refresh()
+    hass.config_entries.async_update_entry(box.entry, options=dict(dock_options, quick_controls_dock_color="#80112244"))
+    await until(lambda: a.settings["display"]["chip_dock_colors"] == {"bottom_right": "#80112244"})
+    hass.config_entries.async_update_entry(box.entry, options=dock_options)
+    await until(lambda: a.settings["display"]["chip_dock_colors"] == {"bottom_right": "#0F1416"})
+    print("PASS Quick Controls send six-digit colours to TVs without style_v5")
     qb_clim = a.chips["qc_climate_living_room"]
     assert qb_clim["variant"] == "quick_control" and qb_clim["tile_size"] == "tall", qb_clim
     assert qb_clim["badge"] == "68°" and qb_clim["icon_animation"] == "pulse", qb_clim
@@ -1102,6 +1138,7 @@ async def exercise(hass, a, b, root):
         )
         await until(lambda: a.chips.get("qc_light_free_0", {}).get("look") is None)
         assert "qc_light_free_3" not in a.chips, "Free tier caps Quick Controls at 3 entities"
+        assert all(a.chips[f"qc_light_free_{i}"]["source"] == "quick_controls" for i in range(3)), a.chips
         assert a.chips["qc_light_free_0"]["variant"] == "square", a.chips["qc_light_free_0"]
         assert "step" not in (a.chips["qc_light_free_0"].get("button") or {}), a.chips["qc_light_free_0"]
         assert a.settings["display"]["chip_layouts"].get("bottom_left") == "row", a.settings["display"]

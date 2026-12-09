@@ -179,7 +179,9 @@ final class ChipBar extends LinearLayout {
         boolean panel = "panel".equals(dockMode);
         int baseRgb = resolvedDockRgb();
         int opPct = dockOpacityPct != null ? dockOpacityPct : (barHasQuickControl ? 95 : (panel ? 89 : 65));
-        int fillAlpha = Math.round(255 * opPct / 100f);
+        // A dock colour with alpha sets the panel's opacity itself; chip_dock_opacities stays for #RRGGBB.
+        int fillAlpha = dockColorHex != null && dockColorHex.length() == 9 ? Style.alpha(dockColorHex)
+                : Math.round(255 * opPct / 100f);
         dockFillPaint.setColor(SurfaceStyle.withAlpha(baseRgb, fillAlpha));
         dockStrokePaint.setColor(SurfaceStyle.dockStrokeColor(baseRgb, dockMode, barHasQuickControl, dockThemedLook, dockLookStyle));
         dockStrokePaint.setStrokeWidth(Math.max(1f, dockScreenHeight * .0012f));
@@ -477,7 +479,7 @@ final class ChipBar extends LinearLayout {
                     GradientDrawable bgShape = new GradientDrawable();
                     int pillBase = Color.parseColor((String) chipBase.get("background")) & 0xffffff;
                     int pillOp = (int) chipBase.get("opacity");
-                    int[] pillFills = SurfaceStyle.fillColors(pillBase, pillOp, clockColor & 0xffffff,
+                    int[] pillFills = SurfaceStyle.fillColors(pillBase, pillOp, SurfaceStyle.over(pillBase, clockColor, clockColor >>> 24),
                             (String) chipBase.get("surface"), (String) chipBase.get("blur"), false);
                     CardView.applyFill(bgShape, pillFills, (String) chipBase.get("surface"), clockPx * 4f, clockPx * 2f);
                     String pillBorder = (String) chipBase.get("border");
@@ -1245,7 +1247,7 @@ final class ChipBar extends LinearLayout {
             if (w <= 0 || h <= 0) return;
             float r = h / 2f;
             rect.set(0, 0, w, h);
-            paint.setColor(blendArgb(trackOffColor, 0xff000000 | accentRgb, progress));
+            paint.setColor(blendArgb(trackOffColor, accentRgb, progress)); // accentRgb carries the chip colour's alpha
             canvas.drawRoundRect(rect, r, r, paint);
             float pad = Math.max(2f, h * .14f);
             float thumbR = (h - 2f * pad) / 2f;
@@ -1305,10 +1307,10 @@ final class ChipBar extends LinearLayout {
             if (w <= 0 || h <= 0) return;
             float r = Math.min(w, h) * .36f;
             if (lit) {
-                paint.setColor(SurfaceStyle.withAlpha(dotRgb, 64));
+                paint.setColor(Style.scaleAlpha(SurfaceStyle.withAlpha(dotRgb, 64), dotRgb >>> 24));
                 canvas.drawCircle(w / 2f, h / 2f, r * 1.38f, paint);
             }
-            paint.setColor(SurfaceStyle.withAlpha(dotRgb, lit ? 245 : 175));
+            paint.setColor(Style.scaleAlpha(SurfaceStyle.withAlpha(dotRgb, lit ? 245 : 175), dotRgb >>> 24));
             canvas.drawCircle(w / 2f, h / 2f, r, paint);
         }
     }
@@ -1337,6 +1339,8 @@ final class ChipBar extends LinearLayout {
         private final boolean hasMeter, explicitOpacity, themedLook;
         private int lastOnTintRgb, optimisticTintRgb;
         private int meterAccentRgb;
+        /** Alpha of the chip colour and of the meter colour (255 for #RRGGBB). */
+        private int tintAlpha = 255, meterAlpha = 255;
         private float serverMeterFraction, optimisticTargetFraction;
         private String serverLevelText;
         private float meterFraction;
@@ -1344,7 +1348,7 @@ final class ChipBar extends LinearLayout {
         private String optimisticToggleState;
         private android.animation.ValueAnimator iconAnim, fillAnim, meterAnim;
         final DropShadow shadow;
-        final int glow, glowRgb;
+        final int glow, glowRgb, glowColorAlpha;
         final int[] edges;
         final int padL, padR, padT, padB;
         final boolean steadyGlow;
@@ -1388,6 +1392,7 @@ final class ChipBar extends LinearLayout {
             String color = (String) row.get("color");
             int tint = Color.parseColor(color);
             tintRgb = tint & 0xffffff;
+            tintAlpha = tint >>> 24;
             Object rawState = row.get("state");
             chipState = rawState instanceof String ? (String) rawState : null;
             if ("on".equals(chipState) || tintRgb != 0x94A3B8) lastOnTintRgb = tintRgb;
@@ -1397,7 +1402,7 @@ final class ChipBar extends LinearLayout {
                 boolean overflowTile = "~more".equals(id);
                 boolean passiveOff = chipState == null && ("status".equals(row.get("kind")) || overflowTile);
                 boolean unavailable = chipState == null && row.get("button") == null && !passiveOff;
-                int[] qbColors = SurfaceStyle.quickControlTileColors(lit, unavailable, onColorHex, tintRgb, themedLook, style);
+                int[] qbColors = SurfaceStyle.quickControlTileColors(lit, unavailable, onColorHex, tintRgb, tintAlpha, themedLook, style);
                 qbFillColor = qbColors[0];
                 qbInkColor = qbColors[1];
                 currentQbFillColor = qbFillColor;
@@ -1419,15 +1424,20 @@ final class ChipBar extends LinearLayout {
                 serverMeterFraction = meterFraction;
                 serverLevelText = "off".equals(chipState) ? "Off" : ChipSpec.formatMeterValue(mVal, mUnit);
                 String mCol = meter.get("color") instanceof String ? (String) meter.get("color") : color;
-                meterAccentRgb = (mCol != null && mCol.matches("#[0-9a-fA-F]{6}")) ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;
+                boolean ownMeterColor = Style.validColor(mCol);
+                meterAccentRgb = ownMeterColor ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;
+                meterAlpha = ownMeterColor ? Style.alpha(mCol) : tintAlpha;
             } else {
                 serverMeterFraction = 0f;
                 serverLevelText = null;
                 meterAccentRgb = tintRgb;
+                meterAlpha = tintAlpha;
             }
             String resolvedGlow = ChipLayout.glowColor(style, color);
             steadyGlow = resolvedGlow != null;
-            glowRgb = Color.parseColor(steadyGlow ? resolvedGlow : color) & 0xffffff;
+            int glowArgb = Color.parseColor(steadyGlow ? resolvedGlow : color);
+            glowRgb = glowArgb & 0xffffff;
+            glowColorAlpha = glowArgb >>> 24;
             glow = Math.round(.006f * h);
             shadow = new DropShadow((String) style.get("shadow"), h);
             edges = CardFrame.insets(shadow.reach, shadow.offset, steadyGlow || started >= 0 ? glow : 0);
@@ -1503,15 +1513,16 @@ final class ChipBar extends LinearLayout {
             int chipBaseRgb = Color.parseColor((String) style.get("background")) & 0xffffff;
             int chipOpacity = effectiveRestingOpacity(style);
             int lookTextRgb = Color.parseColor((String) style.get("text_color")) & 0xffffff;
+            int lookTextAlpha = Style.alpha((String) style.get("text_color"));
             boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
             int resolvedIconTint = isQuickControl ? qbInkColor
-                    : (0xff000000 | SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb));
+                    : (ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha));
             int resolvedLabelColor = isQuickControl ? qbInkColor
                     : overrides.containsKey("text_color")
                             ? Color.parseColor((String) overrides.get("text_color"))
                             : isCardTile
-                                    ? (0xff000000 | SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb))
-                                    : (0xff000000 | SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb));
+                                    ? (SurfaceStyle.withAlpha(SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb), lookTextAlpha))
+                                    : (ink(SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha));
             int iconPx = isIcon ? Math.max(1, Math.round(size * 1.24f))
                     : isQuickControl ? Math.max(1, Math.round(size * (qbCompactRow ? 1.04f : 1.22f)))
                     : isSquare ? Math.max(1, Math.round(size * .96f))
@@ -1562,7 +1573,7 @@ final class ChipBar extends LinearLayout {
                         sublabelView.setSingleLine(true);
                         sublabelView.setFontFeatureSettings("tnum");
                         sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, size * .70f));
-                        sublabelView.setTextColor((resolvedLabelColor & 0xffffff) | 0xcc000000);
+                        sublabelView.setTextColor(Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0xcc000000, resolvedLabelColor >>> 24));
                         sublabelView.setTypeface(android.graphics.Typeface.create(tf, android.graphics.Typeface.BOLD));
                         sublabelView.setText(sub);
                         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
@@ -1624,7 +1635,7 @@ final class ChipBar extends LinearLayout {
                             sublabelView.setSingleLine(true);
                             sublabelView.setEllipsize(TextUtils.TruncateAt.END);
                             sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, size * .68f));
-                            sublabelView.setTextColor((resolvedLabelColor & 0xffffff) | 0xd8000000);
+                            sublabelView.setTextColor(Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0xd8000000, resolvedLabelColor >>> 24));
                             sublabelView.setTypeface(tf);
                             sublabelView.setText(sub);
                             foot.addView(sublabelView, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
@@ -1680,7 +1691,7 @@ final class ChipBar extends LinearLayout {
                     iconBadgeBg = new GradientDrawable();
                     boolean lit = "on".equals(chipState) || (chipState == null && !"status".equals(row.get("kind")));
                     int badgeColor = lit
-                            ? SurfaceStyle.withAlpha(tintRgb, lightSurface ? 44 : 58)
+                            ? Style.scaleAlpha(SurfaceStyle.withAlpha(tintRgb, lightSurface ? 44 : 58), tintAlpha)
                             : SurfaceStyle.withAlpha(lightSurface ? 0x000000 : 0xFFFFFF, lightSurface ? 18 : 22);
                     iconBadgeBg.setColor(badgeColor);
                     iconBadgeBg.setCornerRadius(badgeSize * .28f);
@@ -1715,7 +1726,7 @@ final class ChipBar extends LinearLayout {
                     sublabelView.setSingleLine(true);
                     sublabelView.setEllipsize(TextUtils.TruncateAt.END);
                     sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, size * .70f));
-                    sublabelView.setTextColor((resolvedLabelColor & 0xffffff) | 0xb8000000);
+                    sublabelView.setTextColor(Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0xb8000000, resolvedLabelColor >>> 24));
                     sublabelView.setTypeface(tf);
                     sublabelView.setFontFeatureSettings("tnum");
                     sublabelView.setText(sub);
@@ -1730,7 +1741,7 @@ final class ChipBar extends LinearLayout {
                     iconBadgeBg = new GradientDrawable();
                     boolean lit = "on".equals(chipState) || (chipState == null && !"status".equals(row.get("kind")));
                     int badgeColor = lit
-                            ? SurfaceStyle.withAlpha(tintRgb, lightSurface ? 44 : 58)
+                            ? Style.scaleAlpha(SurfaceStyle.withAlpha(tintRgb, lightSurface ? 44 : 58), tintAlpha)
                             : SurfaceStyle.withAlpha(lightSurface ? 0x000000 : 0xFFFFFF, lightSurface ? 18 : 22);
                     iconBadgeBg.setColor(badgeColor);
                     iconBadgeBg.setCornerRadius(badgeSize * .28f);
@@ -1760,7 +1771,7 @@ final class ChipBar extends LinearLayout {
                     sublabelView.setSingleLine(true);
                     sublabelView.setEllipsize(TextUtils.TruncateAt.END);
                     sublabelView.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(10f, size * .74f));
-                    sublabelView.setTextColor((resolvedLabelColor & 0xffffff) | 0xb8000000);
+                    sublabelView.setTextColor(Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0xb8000000, resolvedLabelColor >>> 24));
                     sublabelView.setTypeface(tf);
                     sublabelView.setFontFeatureSettings("tnum");
                     sublabelView.setText(sub);
@@ -1845,19 +1856,19 @@ final class ChipBar extends LinearLayout {
             if ("toggle".equals(indicator)) {
                 boolean on = "on".equals(chipState);
                 int offTrack = lightSurface ? 0x2A000000 : 0x33FFFFFF;
-                toggleBadge = new ToggleBadge(context, on, tintRgb, offTrack, 0xFFFFFFFF);
+                toggleBadge = new ToggleBadge(context, on, SurfaceStyle.withAlpha(tintRgb, tintAlpha), offTrack, 0xFFFFFFFF);
                 LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                         Math.max(24, Math.round(size * 1.48f)), Math.max(14, Math.round(size * .84f)));
                 tlp.setMarginStart(indMargin);
                 target.addView(toggleBadge, tlp);
             } else if ("action".equals(indicator)) {
-                chevronBadge = new ChevronBadge(context, (resolvedLabelColor & 0xffffff) | 0x99000000);
+                chevronBadge = new ChevronBadge(context, Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0x99000000, resolvedLabelColor >>> 24));
                 int chevH = Math.max(12, Math.round(size * .74f));
                 LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(Math.round(chevH * .7f), chevH);
                 clp.setMarginStart(indMargin);
                 target.addView(chevronBadge, clp);
             } else if ("lock".equals(indicator)) {
-                statusDotBadge = new StatusDotBadge(context, "on".equals(chipState), tintRgb);
+                statusDotBadge = new StatusDotBadge(context, "on".equals(chipState), SurfaceStyle.withAlpha(tintRgb, tintAlpha));
                 int dotSz = Math.max(12, Math.round(size * .70f));
                 LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dotSz, dotSz);
                 dlp.setMarginStart(indMargin);
@@ -1872,13 +1883,18 @@ final class ChipBar extends LinearLayout {
                 levelBadge.setTypeface(android.graphics.Typeface.create(tf, android.graphics.Typeface.BOLD));
                 levelBadge.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(11f, size * .80f));
                 levelBadge.setTextColor("off".equals(chipState)
-                        ? ((resolvedLabelColor & 0xffffff) | 0x80000000)
+                        ? (Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0x80000000, resolvedLabelColor >>> 24))
                         : resolvedIconTint);
                 levelBadge.setText("off".equals(chipState) ? "Off" : ChipSpec.formatMeterValue(mVal, mUnit));
                 LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
                 llp.setMarginStart(indMargin);
                 target.addView(levelBadge, llp);
             }
+        }
+
+        /** A picked chip ink RGB with the alpha of the colour it came from: the Look text colour or the chip colour. */
+        private int ink(int rgb, int tintUsed, int lookTextRgb, int lookTextAlpha) {
+            return SurfaceStyle.withAlpha(rgb, rgb == lookTextRgb && rgb != tintUsed ? lookTextAlpha : tintAlpha);
         }
 
         private int effectiveRestingOpacity(Map<String, Object> resolved) {
@@ -1889,7 +1905,7 @@ final class ChipBar extends LinearLayout {
         private void applyQuickControlInk(int inkColor) {
             currentQbInkColor = inkColor;
             if (label != null) label.setTextColor(inkColor);
-            if (sublabelView != null) sublabelView.setTextColor((inkColor & 0xffffff) | (qbCompactRow ? 0xcc000000 : 0xd8000000));
+            if (sublabelView != null) sublabelView.setTextColor(Style.scaleAlpha((inkColor & 0xffffff) | (qbCompactRow ? 0xcc000000 : 0xd8000000), inkColor >>> 24));
             if (levelBadge != null) levelBadge.setTextColor(inkColor);
             if (badgeView != null) badgeView.setTextColor(inkColor);
             applyIconTint(inkColor);
@@ -2049,7 +2065,7 @@ final class ChipBar extends LinearLayout {
                 boolean overflowTile = "~more".equals(id);
                 boolean passiveOff = displayedState == null && ("status".equals(row.get("kind")) || overflowTile);
                 boolean unavailable = displayedState == null && row.get("button") == null && !passiveOff;
-                int[] qbColors = SurfaceStyle.quickControlTileColors(lit, unavailable, displayedOnColor, displayedTintRgb, themedLook, resolved);
+                int[] qbColors = SurfaceStyle.quickControlTileColors(lit, unavailable, displayedOnColor, displayedTintRgb, tintAlpha, themedLook, resolved);
                 qbFocusRingColor = SurfaceStyle.quickControlFocusRing(qbColors[0], dockBgRgb, themedLook, resolved);
                 animateQuickControlColors(qbColors[0], qbColors[1], animate);
                 if (focused) {
@@ -2060,6 +2076,7 @@ final class ChipBar extends LinearLayout {
             int chipBaseRgb = Color.parseColor((String) resolved.get("background")) & 0xffffff;
             int chipOpacity = effectiveRestingOpacity(resolved);
             int lookTextRgb = Color.parseColor((String) resolved.get("text_color")) & 0xffffff;
+            int lookTextAlpha = Style.alpha((String) resolved.get("text_color"));
             boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
             if (!focused) {
                 String savedState = chipState;
@@ -2072,30 +2089,30 @@ final class ChipBar extends LinearLayout {
                 content.setAlpha("off".equals(displayedState) ? (isCardTile ? .86f : .78f) : 1f);
             }
             if (toggleBadge != null) {
-                toggleBadge.setActive("on".equals(displayedState), displayedTintRgb, animate);
+                toggleBadge.setActive("on".equals(displayedState), SurfaceStyle.withAlpha(displayedTintRgb, tintAlpha), animate);
             }
             if (statusDotBadge != null) {
-                statusDotBadge.setState("on".equals(displayedState), displayedTintRgb);
+                statusDotBadge.setState("on".equals(displayedState), SurfaceStyle.withAlpha(displayedTintRgb, tintAlpha));
             }
             if (iconBadgeBg != null) {
                 boolean lit = "on".equals(displayedState) || (displayedState == null && !"status".equals(row.get("kind")));
                 int badgeColor = lit
-                        ? SurfaceStyle.withAlpha(displayedTintRgb, lightSurface ? 44 : 58)
+                        ? Style.scaleAlpha(SurfaceStyle.withAlpha(displayedTintRgb, lightSurface ? 44 : 58), tintAlpha)
                         : SurfaceStyle.withAlpha(lightSurface ? 0x000000 : 0xFFFFFF, lightSurface ? 18 : 22);
                 iconBadgeBg.setColor(badgeColor);
             }
             if (!overrides.containsKey("icon_color") && resolved.get("icon_color") == null) {
-                int resolvedIconTint = 0xff000000 | SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb);
+                int resolvedIconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha);
                 applyIconTint(resolvedIconTint);
             }
             if (levelBadge != null && !focused) {
                 int restLabelColor = overrides.containsKey("text_color")
                         ? Color.parseColor((String) overrides.get("text_color"))
                         : isCardTile
-                                ? (0xff000000 | SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb))
-                                : (0xff000000 | SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb));
-                int iconTint = 0xff000000 | SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb);
-                levelBadge.setTextColor("off".equals(displayedState) ? ((restLabelColor & 0xffffff) | 0x80000000) : iconTint);
+                                ? (SurfaceStyle.withAlpha(SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb), lookTextAlpha))
+                                : (ink(SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha));
+                int iconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha);
+                levelBadge.setTextColor("off".equals(displayedState) ? (Style.scaleAlpha((restLabelColor & 0xffffff) | 0x80000000, restLabelColor >>> 24)) : iconTint);
             }
             invalidate();
         }
@@ -2155,7 +2172,9 @@ final class ChipBar extends LinearLayout {
             this.row.clear();
             this.row.putAll(nextRow);
             String color = (String) nextRow.get("color");
-            tintRgb = Color.parseColor(color) & 0xffffff;
+            int nextTint = Color.parseColor(color);
+            tintRgb = nextTint & 0xffffff;
+            tintAlpha = nextTint >>> 24;
             Object rawState = nextRow.get("state");
             String nextServerState = rawState instanceof String ? (String) rawState : null;
             if ("on".equals(nextServerState) || tintRgb != 0x94A3B8) lastOnTintRgb = tintRgb;
@@ -2200,7 +2219,9 @@ final class ChipBar extends LinearLayout {
                 serverMeterFraction = nextFrac;
                 serverLevelText = "off".equals(chipState) ? "Off" : ChipSpec.formatMeterValue(mVal, mUnit);
                 String mCol = meter.get("color") instanceof String ? (String) meter.get("color") : color;
-                meterAccentRgb = (mCol != null && mCol.matches("#[0-9a-fA-F]{6}")) ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;
+                boolean ownMeterColor = Style.validColor(mCol);
+                meterAccentRgb = ownMeterColor ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;
+                meterAlpha = ownMeterColor ? Style.alpha(mCol) : tintAlpha;
                 if (optimisticDirty) {
                     if (Math.abs(nextFrac - optimisticTargetFraction) <= 0.025f) {
                         optimisticDirty = false;
@@ -2338,14 +2359,14 @@ final class ChipBar extends LinearLayout {
             int chipOpacity = effectiveRestingOpacity(resolved);
             if ("on".equals(chipState)) {
                 boolean light = SurfaceStyle.isLight(chipBaseRgb);
-                int activeRgb = SurfaceStyle.mixRgb(chipBaseRgb, tintRgb, isCardTile ? (light ? 0.14f : 0.20f) : (light ? 0.18f : 0.28f));
+                int activeRgb = SurfaceStyle.mixRgb(chipBaseRgb, SurfaceStyle.over(chipBaseRgb, tintRgb, tintAlpha), isCardTile ? (light ? 0.14f : 0.20f) : (light ? 0.18f : 0.28f));
                 int activeAlpha = Math.round(255 * Math.min(100, Math.max(chipOpacity, isCardTile ? 92 : 82)) / 100f);
                 shape.setColor(SurfaceStyle.withAlpha(activeRgb, activeAlpha));
                 int strokeRgb = light ? SurfaceStyle.mixRgb(tintRgb, 0x000000, .28f) : tintRgb;
-                shape.setStroke(Math.max(1, Math.round(.0016f * h)), SurfaceStyle.withAlpha(strokeRgb, isCardTile ? 190 : 215));
+                shape.setStroke(Math.max(1, Math.round(.0016f * h)), Style.scaleAlpha(SurfaceStyle.withAlpha(strokeRgb, isCardTile ? 190 : 215), tintAlpha));
                 return;
             }
-            int[] chipFills = SurfaceStyle.fillColors(chipBaseRgb, chipOpacity, tintRgb,
+            int[] chipFills = SurfaceStyle.fillColors(chipBaseRgb, chipOpacity, SurfaceStyle.over(chipBaseRgb, tintRgb, tintAlpha),
                     (String) resolved.get("surface"), (String) resolved.get("blur"), false);
             CardView.applyFill(shape, chipFills, (String) resolved.get("surface"),
                     fittedWidth > 0 ? fittedWidth : h * .18f, fittedHeight > 0 ? fittedHeight : h * .04f);
@@ -2388,6 +2409,7 @@ final class ChipBar extends LinearLayout {
             int chipBaseRgb = Color.parseColor((String) resolved.get("background")) & 0xffffff;
             int chipOpacity = effectiveRestingOpacity(resolved);
             int lookTextRgb = Color.parseColor((String) resolved.get("text_color")) & 0xffffff;
+            int lookTextAlpha = Style.alpha((String) resolved.get("text_color"));
             boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
             if (value) {
                 shape.setColor(Color.parseColor((String)resolved.get("chip_focus_background")));
@@ -2404,11 +2426,12 @@ final class ChipBar extends LinearLayout {
             int restLabelColor = overrides.containsKey("text_color")
                     ? Color.parseColor((String) overrides.get("text_color"))
                     : isCardTile
-                            ? (0xff000000 | SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb))
-                            : (0xff000000 | SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb));
+                            ? (SurfaceStyle.withAlpha(SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb), lookTextAlpha))
+                            : (ink(SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha));
             if (label != null) label.setTextColor(value ? focusTextColor : restLabelColor);
-            if (sublabelView != null) sublabelView.setTextColor(((value ? focusTextColor : restLabelColor) & 0xffffff) | 0xb8000000);
-            if (chevronBadge != null) chevronBadge.setColor(((value ? focusTextColor : restLabelColor) & 0xffffff) | 0x99000000);
+            int shownText = value ? focusTextColor : restLabelColor;
+            if (sublabelView != null) sublabelView.setTextColor(Style.scaleAlpha((shownText & 0xffffff) | 0xb8000000, shownText >>> 24));
+            if (chevronBadge != null) chevronBadge.setColor(Style.scaleAlpha((shownText & 0xffffff) | 0x99000000, shownText >>> 24));
             if (toggleBadge != null) {
                 int bg = value ? (Color.parseColor((String) resolved.get("chip_focus_background")) & 0xffffff) : chipBaseRgb;
                 boolean bgLight = SurfaceStyle.isLight(bg);
@@ -2418,8 +2441,8 @@ final class ChipBar extends LinearLayout {
                 if (value) {
                     levelBadge.setTextColor(focusTextColor);
                 } else {
-                    int iconTint = 0xff000000 | SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb);
-                    levelBadge.setTextColor("off".equals(chipState) ? ((restLabelColor & 0xffffff) | 0x80000000) : iconTint);
+                    int iconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha);
+                    levelBadge.setTextColor("off".equals(chipState) ? (Style.scaleAlpha((restLabelColor & 0xffffff) | 0x80000000, restLabelColor >>> 24)) : iconTint);
                 }
             }
             setSelected(value);
@@ -2492,7 +2515,7 @@ final class ChipBar extends LinearLayout {
             if (steadyGlow || pulse) {
                 int glowAlpha = steadyGlow ? Math.round(0x59 + 0x26 * wave) : Math.round(0x66 * wave);
                 if (glowAlpha > 0) {
-                    paint.setColor(glowRgb | (glowAlpha << 24));
+                    paint.setColor(Style.scaleAlpha(glowRgb | (glowAlpha << 24), glowColorAlpha));
                     canvas.drawRoundRect(left - glow, top - glow, right + glow, bottom + glow,
                             radius + glow, radius + glow, paint);
                 }
@@ -2517,7 +2540,7 @@ final class ChipBar extends LinearLayout {
                         meterPaint.setColor(0x28FFFFFF);
                         canvas.drawArc(meterRect, 0f, 360f, false, meterPaint);
                         if (meterFraction > 0f) {
-                            meterPaint.setColor(0xff000000 | meterAccentRgb);
+                            meterPaint.setColor(SurfaceStyle.withAlpha(meterAccentRgb, meterAlpha));
                             canvas.drawArc(meterRect, -90f, Math.max(8f, 360f * meterFraction), false, meterPaint);
                         }
                         meterPaint.setStyle(Paint.Style.FILL);
@@ -2540,7 +2563,7 @@ final class ChipBar extends LinearLayout {
                         canvas.drawRoundRect(meterRect, barH / 2f, barH / 2f, meterPaint);
                         if (meterFraction > 0f) {
                             float fillRight = Math.max(bx1 + barH, bx1 + (bx2 - bx1) * meterFraction);
-                            meterPaint.setColor(isQuickControl ? activeInk : (0xff000000 | meterAccentRgb));
+                            meterPaint.setColor(isQuickControl ? activeInk : SurfaceStyle.withAlpha(meterAccentRgb, meterAlpha));
                             meterRect.set(bx1, by1, fillRight, by2);
                             canvas.drawRoundRect(meterRect, barH / 2f, barH / 2f, meterPaint);
                         }

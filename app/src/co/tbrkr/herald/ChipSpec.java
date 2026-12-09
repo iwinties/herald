@@ -11,6 +11,8 @@ final class ChipSpec {
     final long expiresAt;
     final Long outsideUntil, countdownUntil;
     final String countdownFormat, state, kind, variant, indicator, iconAnimation, badge, tileSize, onColor;
+    /** "quick_controls" for a chip the integration manages as a Quick Control; it uses that budget, not the 12 status chips. */
+    final String source;
     final Integer order;
     final Map<String,Object> button, meter;
     final String occurrence;
@@ -38,7 +40,7 @@ final class ChipSpec {
         Object t = doc.getOrDefault("text", "");
         Object c = doc.getOrDefault("color", "#FFFFFF");
         if (!(t instanceof String) || ((String) t).length() > 40 || !(c instanceof String)
-                || !((String) c).matches("#[0-9a-fA-F]{6}")) throw CardSpec.bad("chip");
+                || !Style.validColor(c)) throw CardSpec.bad("chip");
         text = (String) t;
         color = (String) c;
         sublabel = doc.get("sublabel") == null ? null : singleLine(doc.get("sublabel"), 40);
@@ -50,13 +52,14 @@ final class ChipSpec {
             state = doc.get("state") == null ? null : Settings.choice(doc.get("state"), "", "on off");
             kind = doc.get("kind") == null ? null : Settings.choice(doc.get("kind"), "", "status control");
             variant = doc.get("variant") == null ? null : Settings.choice(doc.get("variant"), "", "chip tile compact square icon quick_control");
+            source = doc.get("source") == null ? null : Settings.choice(doc.get("source"), "", "quick_controls");
             indicator = doc.get("indicator") == null ? null : Settings.choice(doc.get("indicator"), "", "none toggle action level lock");
             iconAnimation = doc.get("icon_animation") == null ? null : Settings.choice(doc.get("icon_animation"), "", "none spin pulse");
             badge = doc.get("badge") == null ? null : singleLine(doc.get("badge"), 16);
             tileSize = doc.get("tile_size") == null ? null : Settings.choice(doc.get("tile_size"), "", "auto compact medium tall");
             if (doc.get("on_color") != null) {
                 Object oc = doc.get("on_color");
-                if (!(oc instanceof String) || !((String) oc).matches("#[0-9a-fA-F]{6}")) throw CardSpec.bad("chip");
+                if (!Style.validColor(oc)) throw CardSpec.bad("chip");
                 onColor = (String) oc;
             } else {
                 onColor = null;
@@ -145,7 +148,7 @@ final class ChipSpec {
         }
         String color = null;
         if (fields.containsKey("color") && fields.get("color") != null) {
-            if (!(fields.get("color") instanceof String) || !((String) fields.get("color")).matches("#[0-9a-fA-F]{6}"))
+            if (!Style.validColor(fields.get("color")))
                 throw CardSpec.bad("chip");
             color = (String) fields.get("color");
         }
@@ -244,6 +247,7 @@ final class ChipSpec {
         if (state != null) row.put("state", state);
         if (kind != null) row.put("kind", kind);
         if (variant != null) row.put("variant", variant);
+        if (source != null) row.put("source", source);
         if (indicator != null) row.put("indicator", indicator);
         if (iconAnimation != null) row.put("icon_animation", iconAnimation);
         if (badge != null) row.put("badge", badge);

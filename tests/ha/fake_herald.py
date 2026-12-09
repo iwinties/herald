@@ -195,6 +195,7 @@ class FakeHerald:
             "style_v2": True,
             "style_v3": True,
             "style_v4": True,
+            "style_v5": True,
             "pro": True,
             "pro_source": "license",
             "edition": "remote_shortcut",

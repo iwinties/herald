@@ -592,7 +592,7 @@ set_chip:
           - {label: Tall, value: tall}
     on_color:
       name: Active (ON) color
-      description: Solid ON-state card fill hex color (#RRGGBB) for Quick Controls cards.
+      description: ON-state card fill hex color (#RRGGBB, or #AARRGGBB with the alpha first) for Quick Controls cards.
       selector:
         text: {}
     indicator:
@@ -621,7 +621,7 @@ set_chip:
             max: {label: Maximum, selector: {number: {min: -1000, max: 10000, step: 1, mode: box}}}
             step: {label: Step increment, selector: {number: {min: 0.1, max: 1000, step: 0.5, mode: box}}}
             unit: {label: "Unit (e.g. % or °)", selector: {text: {}}}
-            color: {label: "Slider color (#RRGGBB)", selector: {text: {}}}
+            color: {label: "Slider color (#RRGGBB or #AARRGGBB)", selector: {text: {}}}
             style: {label: Slider style, selector: {select: {options: [bar, ticks, segmented]}}}
     style:
       name: Chip appearance
@@ -1214,7 +1214,7 @@ set_display:
             bottom_right: {label: Bottom right, selector: {boolean: {}}}
     chip_dock_colors:
       name: Per-position panel color
-      description: Optional #RRGGBB panel background color per position (defaults to #0F1416 for Quick Controls panels, #0E131D for standard panels, #0A0E16 for scrim). Set a position to null in YAML to clear.
+      description: Optional #RRGGBB panel background color per position, or #AARRGGBB whose alpha sets the panel opacity (defaults to #0F1416 for Quick Controls panels, #0E131D for standard panels, #0A0E16 for scrim). Set a position to null in YAML to clear.
       selector:
         object:
           fields:

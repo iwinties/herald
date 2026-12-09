@@ -1198,8 +1198,9 @@ def rtsp_setup():
     # RtspSetup (PLAN-20261209-camera-icons-and-rtsp-setup T04) fills in a missing H.264 setup from the
     # stream and drops AAC audio Media3 would refuse. Plain RTSP over TCP, one path per SDP variant:
     # sprop (complete), nosprop (fmtp without sprop), nofmtp (no fmtp line), once (no sprop, and SPS/PPS
-    # only in each session's first access unit), badaudio (complete video plus AAC without fmtp), and
-    # never (no sprop and no SPS/PPS in the stream), which must fail with failure format.
+    # only in each session's first access unit), badaudio (complete video plus AAC without fmtp),
+    # never (no sprop and no SPS/PPS in the stream), which must fail with failure format, and slow (no fmtp
+    # line and a first keyframe 7 s after PLAY, like a camera with slow keyframes; PLAN-20261209-rtsp-slow-keyframes).
     address = socket.gethostbyname(socket.gethostname())
     with open("/tmp/herald-testsrc.h264", "rb") as clip:
         nals = [n for n in re.split(b"\x00\x00\x00\x01|\x00\x00\x01", clip.read()) if n]
@@ -1209,6 +1210,8 @@ def rtsp_setup():
         if nal[0] & 0x1F in (1, 5):
             units.append(unit)
             unit = []
+    # Frames without a keyframe or parameter sets: what a slow-keyframe camera sends between keyframes.
+    filler = [u for u in units if all(n[0] & 0x1F not in (5, 7, 8) for n in u)]
     sps = next(n for n in nals if n[0] & 0x1F == 7)
     pps = next(n for n in nals if n[0] & 0x1F == 8)
     head = ("v=0\r\no=- 0 0 IN IP4 {a}\r\ns=Herald camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\na=control:*\r\n"
@@ -1224,6 +1227,8 @@ def rtsp_setup():
         "badaudio": head + full + video_control
                     + "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=control:trackID=1\r\n",
         "never": head + "a=fmtp:96 packetization-mode=1\r\n" + video_control,
+        "slow": head + video_control,
+        "stale": head + video_control,
     }
     stop = threading.Event()
     server = socket.socket()
@@ -1232,6 +1237,7 @@ def rtsp_setup():
     server.settimeout(0.5)
     port = server.getsockname()[1]
     describes = {}
+    dark = threading.Event()  # stale: while set, a new session answers PLAY and then sends nothing
 
     def packets(unit, seq, stamp):
         out = []
@@ -1253,6 +1259,23 @@ def rtsp_setup():
 
     def stream(conn, lock, done, variant):
         seq, stamp, first = 1, 0, True
+        if variant == "stale" and dark.is_set():
+            done.wait()  # a camera gone dark: the card times out with no player error
+            return
+        if variant == "slow":
+            # Every session, the probe's and the player's, waits 7 s for its first keyframe.
+            began, i = time.monotonic(), 0
+            while time.monotonic() - began < 7.0 and not stop.is_set() and not done.is_set():
+                frames, seq = packets(filler[i % len(filler)], seq, stamp)
+                i += 1
+                stamp = (stamp + 9000) & 0xFFFFFFFF
+                try:
+                    with lock:
+                        for frame in frames:
+                            conn.sendall(frame)
+                except OSError:
+                    return
+                time.sleep(0.1)
         while not stop.is_set() and not done.is_set():
             for unit in units:
                 keep = unit
@@ -1339,32 +1362,100 @@ def rtsp_setup():
     threading.Thread(target=accept, daemon=True).start()
     readings = []
     try:
-        cases = [("sprop", "playing", None), ("nosprop", "playing", None), ("nofmtp", "playing", None),
-                 ("once", "playing", None), ("badaudio", "playing", None), ("never", "failed", "format")]
-        for variant, state, reason in cases:
-            ident = "setup-" + variant
+        # (ident, variant, state, reason, last_camera rtsp_setup). setup-slow-again reuses the found setup.
+        cases = [("setup-sprop", "sprop", "playing", None, "complete"),
+                 ("setup-nosprop", "nosprop", "playing", None, "added"),
+                 ("setup-nofmtp", "nofmtp", "playing", None, "added"),
+                 ("setup-once", "once", "playing", None, "added"),
+                 ("setup-badaudio", "badaudio", "playing", None, "complete"),
+                 ("setup-never", "never", "failed", "format", "failed"),
+                 ("setup-slow", "slow", "playing", None, "added"),
+                 ("setup-slow-again", "slow", "playing", None, "cached")]
+        for ident, variant, state, reason, setup in cases:
+            shell("logcat", "-c")
             cursor = request("status")["event_seq"]
             request("cards", "POST", {"id": ident, "title": "Camera check",
                                       "video": {"url": f"rtsp://{address}:{port}/{variant}", "timeout": 60},
                                       "style": {"duration": 0}})
             try:
                 seen = None
-                for _ in range(60):
+                for _ in range(120):
                     seen = next((e for e in request(f"events?after={cursor}&wait=0")["events"]
                                  if e["type"] == "card.media" and e.get("id") == ident
                                  and e.get("state") in ("playing", "failed")), None)
                     if seen:
                         break
                     time.sleep(0.25)
-                require(seen, f"{variant}: no card.media playing or failed event within 15 s")
+                require(seen, f"{ident}: no card.media playing or failed event within 30 s")
                 require(seen["state"] == state and seen.get("failure") == reason,
-                        f"{variant}: {seen.get('state')} {seen.get('failure')!r}, want {state} {reason}")
-                readings.append(f"{variant} {state}" + (f" {reason}" if reason else f" in {seen.get('ms')} ms"))
+                        f"{ident}: {seen.get('state')} {seen.get('failure')!r}, want {state} {reason}")
+                camera = request("status").get("last_camera") or {}
+                require(camera.get("rtsp_setup") == setup,
+                        f"{ident}: last_camera rtsp_setup {camera.get('rtsp_setup')!r}, want {setup}: {camera}")
+                probe_ms = camera.get("rtsp_setup_ms")
+                if ident == "setup-slow":
+                    require(isinstance(probe_ms, int) and 6500 <= probe_ms <= 10000,
+                            f"setup-slow: probe took {probe_ms!r} ms, want 6500-10000")
+                    log = shell("logcat", "-d", "-s", "Herald:I", "*:S")
+                    require("video setup-slow software decoder retry" not in log,
+                            "setup-slow: the probe's wait sent the card to the software decoder")
+                if ident == "setup-never":
+                    require(camera.get("rtsp_setup_failure") == "timeout" and isinstance(probe_ms, int) and probe_ms >= 9500,
+                            f"setup-never: {camera.get('rtsp_setup_failure')!r} after {probe_ms!r} ms, want timeout after >= 9500")
+                if ident == "setup-badaudio":
+                    require(camera.get("rtsp_audio_dropped") is True, f"setup-badaudio: audio not reported dropped: {camera}")
+                readings.append(f"{ident} {state}" + (f" {reason}" if reason else f" in {seen.get('ms')} ms")
+                                + f" ({setup}" + (f" {probe_ms} ms" if probe_ms is not None else "") + ")")
             finally:
                 request("cards/" + ident, "DELETE")
-        # A complete SDP is never probed; a missing setup is probed once on a second connection.
+        # A complete SDP is never probed; a missing setup is probed once on a second connection, and a found
+        # setup is reused (slow: probe plus session for the first card, session only for the second).
         require(describes.get("sprop") == 1 and describes.get("badaudio") == 1, f"probed a complete SDP: {describes}")
         require(all(describes.get(v, 0) >= 2 for v in ("nosprop", "nofmtp", "once")), f"no probe: {describes}")
+        require(describes.get("slow") == 3, f"slow: want 3 DESCRIBEs (probe, session, cached session): {describes}")
+        # Any failed play drops a cached setup, also a timeout with no player error: after a camera goes dark
+        # and its card or camera wall cell times out, the next card reads the setup from the stream again.
+        for ident, go_dark, timeout, state, setup in (("setup-stale", False, 60, "playing", "added"),
+                                                      ("setup-stale-cached", False, 60, "playing", "cached"),
+                                                      ("setup-stale-dark", True, 4, "failed", None),
+                                                      ("setup-stale-again", False, 60, "playing", "added"),
+                                                      ("setup-stale-wall", True, 4, "failed", None),
+                                                      ("setup-stale-after-wall", False, 60, "playing", "added")):
+            if go_dark:
+                dark.set()
+            cursor = request("status")["event_seq"]
+            video = {"url": f"rtsp://{address}:{port}/stale", "timeout": timeout}
+            wall = ident == "setup-stale-wall"
+            if wall:
+                # Wall mode, so the stream plays in a WallCell (a one-stream monitor otherwise plays as a card).
+                request("monitors", "POST", {"id": ident, "mode": "wall", "streams": [video]})
+            else:
+                request("cards", "POST", {"id": ident, "title": "Camera check", "video": video,
+                                          "style": {"duration": 0}})
+            try:
+                seen = None
+                for _ in range(120):
+                    seen = next((e for e in request(f"events?after={cursor}&wait=0")["events"]
+                                 if e["type"] == "card.media" and e.get("id") == ident
+                                 and e.get("state") in ("playing", "failed")), None)
+                    if seen:
+                        break
+                    time.sleep(0.25)
+                # A dark card fails with no_picture; for the wall only the failure itself matters here.
+                want = (state, "no_picture" if state == "failed" and not wall else None)
+                require(seen and (seen["state"], None if wall else seen.get("failure")) == want,
+                        f"{ident}: {seen and seen.get('state')} {seen and seen.get('failure')!r}, want {want}")
+                if setup:
+                    camera = request("status").get("last_camera") or {}
+                    require(camera.get("rtsp_setup") == setup,
+                            f"{ident}: last_camera rtsp_setup {camera.get('rtsp_setup')!r}, want {setup}")
+                readings.append(f"{ident} {state}" + ((" no_picture" if not wall else "") if state == "failed"
+                                                      else f" ({setup})"))
+            finally:
+                request("cards/" + ident, "DELETE")
+                if go_dark:
+                    time.sleep(1.0)
+                    dark.clear()
         return "rtsp setup: " + ", ".join(readings) + f"; DESCRIBE counts {describes}"
     finally:
         stop.set()
@@ -1607,6 +1698,18 @@ def camera_icons():
         width, height = right - left, bottom - top
         top_end = white_pixels(frame, (right - width // 4, top, right, top + 3 * height // 10))
         require(top_end >= 1500, f"top_end under a header bar: only {top_end} selected pixels inside the picture's top corner")
+        # PLAN-20261209-button-color-alpha T04: a #AARRGGBB selected face lets the picture through.
+        show_camera("icons", {"mjpeg": url}, dict(style, button_focus_background="#4DFFFFFF"), icons)
+        time.sleep(1.5)
+        _, frame = screenshot()
+        left, top, right, bottom = frame_box(frame)
+        width, height = right - left, bottom - top
+        seen = (right - width // 4, bottom - 3 * height // 10, right, bottom)
+        see_white = white_pixels(frame, seen)
+        mix = tuple(round(c + .3 * (255 - c)) for c in SOLID)
+        see_blend = sum(1 for p in frame.crop(seen).getdata() if all(abs(a - b) <= 24 for a, b in zip(p, mix)))
+        require(see_white < 100, f"see-through face: still {see_white} white pixels")
+        require(see_blend >= 300, f"see-through face: only {see_blend} picture-through-white pixels (want {mix})")
         show_camera("icons", {"mjpeg": url}, dict(style, camera_icon_buttons="bar"), icons)
         time.sleep(1.5)
         _, frame = screenshot()
@@ -1619,6 +1722,7 @@ def camera_icons():
         return (f"corner faces: bottom strip {clear:.0%} picture, {corner} selected pixels in the corner, "
                 f"Right then OK pressed b, Back dismissed; bottom_start {start} pixels in the start corner, "
                 f"top_end under a header bar {top_end} pixels in the picture's top corner, "
+                f"#4DFFFFFF face {see_white} white and {see_blend} see-through pixels, "
                 f"bar leaves {barred:.0%} picture in the strip")
     finally:
         request("cards/clear", "POST", {"all": True})

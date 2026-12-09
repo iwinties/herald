@@ -60,8 +60,30 @@ final class Style {
         return new Style(values);
     }
 
+    /** #RRGGBB, or #AARRGGBB with the alpha first (00 clear, FF solid). */
     static boolean validColor(Object value) {
-        return value instanceof String && ((String) value).matches("#[A-Fa-f0-9]{6}");
+        return value instanceof String && ((String) value).matches("#(?:[A-Fa-f0-9]{6}|[A-Fa-f0-9]{8})");
+    }
+
+    /** The colour's alpha, 0-255; 255 for #RRGGBB. */
+    static int alpha(String hex) {
+        return hex != null && hex.length() == 9 ? Integer.parseInt(hex.substring(1, 3), 16) : 255;
+    }
+
+    /** argb with its alpha multiplied by alpha/255; exact (unchanged) when alpha is 255. */
+    static int scaleAlpha(int argb, int alpha) {
+        if (alpha >= 255) return argb;
+        return (argb & 0xffffff) | (Math.round(((argb >>> 24) * alpha) / 255f) << 24);
+    }
+
+    /** Colours that have their own opacity setting: an alpha on them becomes that opacity when saved. */
+    private static final String[][] PAIRED = {
+            {"background", "opacity", "100"},
+            {"backdrop_color", "backdrop_opacity", "60"},
+            {"chip_tooltip_background", "chip_tooltip_opacity", "100"}};
+
+    static int opacityOfAlpha(int alpha, int max) {
+        return Math.min(max, Math.round(alpha * 100 / 255f / 5f) * 5);
     }
 
     static int tintOpacity(Object value, String field) {
@@ -87,7 +109,12 @@ final class Style {
 
     Map<String, Object> sparse(Map<String, Object> patch, String path) {
         Map<String, Object> validated = new LinkedHashMap<>(merge(patch, path).fields);
-        validated.keySet().retainAll(patch.keySet());
+        java.util.Set<String> keep = new java.util.HashSet<>(patch.keySet());
+        for (String[] pair : PAIRED) {
+            Object colour = patch.get(pair[0]);
+            if (colour instanceof String && ((String) colour).length() == 9) keep.add(pair[1]);
+        }
+        validated.keySet().retainAll(keep);
         return Collections.unmodifiableMap(validated);
     }
 
@@ -182,6 +209,14 @@ final class Style {
             result.put("transition_in", "slide".equals(old) ? "slide_auto" : old);
         }
         Settings.rejectUnknown(patch, fields, path);
+        for (String[] pair : PAIRED) {
+            Object colour = patch.get(pair[0]);
+            if (!(colour instanceof String) || ((String) colour).length() != 9
+                    || !fields.containsKey(pair[0]) || !fields.containsKey(pair[1])) continue;
+            String hex = (String) colour;
+            result.put(pair[0], "#" + hex.substring(3));
+            result.put(pair[1], opacityOfAlpha(alpha(hex), Integer.parseInt(pair[2])));
+        }
         return new Style(result);
     }
 }

@@ -246,7 +246,8 @@ final class CardView extends FrameLayout {
         String surface = (String) s.get("surface");
         surfaceMode = surface;
         String blur = (String) s.get("blur");
-        int[] fillColors = SurfaceStyle.fillColors(baseRgb, opacityPct, accent & 0xffffff, surface, blur, false);
+        int[] fillColors = SurfaceStyle.fillColors(baseRgb, opacityPct, SurfaceStyle.over(baseRgb, accent, accent >>> 24),
+                surface, blur, false);
         int bg = fillColors[fillColors.length / 2];
         corner = (String) s.get("corner");
         textColor = color(s, "text_color");
@@ -295,11 +296,11 @@ final class CardView extends FrameLayout {
                 } else shadow.draw(canvas, left, top, dw, dh, frameRadius);
                 if (attentionGlow > 0 && halo > 0) {
                     shadow.drawGlow(canvas, left, top, dw, dh, frameRadius, halo,
-                            (Math.round(165 * attentionGlow) << 24) | (accent & 0xffffff));
+                            Style.scaleAlpha((Math.round(165 * attentionGlow) << 24) | (accent & 0xffffff), accent >>> 24));
                 }
                 if (glow > 0) {
                     shadow.drawGlow(canvas, left, top, dw, dh, frameRadius, glow,
-                            (0x88 << 24) | (glowColor & 0xffffff));
+                            Style.scaleAlpha((0x88 << 24) | (glowColor & 0xffffff), glowColor >>> 24));
                 }
             }
         };
@@ -913,10 +914,11 @@ final class CardView extends FrameLayout {
 
     private View makeLiveBadge(String mode, Object colorPref, float size, int pad) {
         if ("hide".equals(mode)) return null;
-        int custom = "auto".equals(colorPref) ? 0 : Color.parseColor((String) colorPref);
+        boolean auto = "auto".equals(colorPref);
+        int custom = auto ? 0 : Color.parseColor((String) colorPref);
         if ("show".equals(mode)) {
             TextView text = label("Live", size, true);
-            if (custom != 0) text.setTextColor(custom);
+            if (!auto) text.setTextColor(custom);
             return text;
         }
         LinearLayout box = new LinearLayout(getContext());
@@ -924,11 +926,11 @@ final class CardView extends FrameLayout {
         box.setGravity(Gravity.CENTER_VERTICAL);
         int dotSize = Math.max(6, Math.round(size * .55f));
         View dotView = new View(getContext());
-        dotView.setBackground(circle(custom != 0 ? custom : 0xFFFF5252));
+        dotView.setBackground(circle(!auto ? custom : 0xFFFF5252));
         box.addView(dotView, new LinearLayout.LayoutParams(dotSize, dotSize));
         if ("dot_live".equals(mode)) {
             TextView text = label("Live", size, true);
-            if (custom != 0) text.setTextColor(custom);
+            if (!auto) text.setTextColor(custom);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.setMarginStart(Math.max(4, pad / 4));
             box.addView(text, lp);
@@ -945,7 +947,8 @@ final class CardView extends FrameLayout {
         key.setIncludeFontPadding(false);
         GradientDrawable outline = new GradientDrawable();
         outline.setColor(Color.TRANSPARENT);
-        outline.setStroke(Math.max(1, Math.round(screenHeight * .001f)), (textColor & 0x00ffffff) | 0x99000000);
+        outline.setStroke(Math.max(1, Math.round(screenHeight * .001f)),
+                Style.scaleAlpha((textColor & 0x00ffffff) | 0x99000000, textColor >>> 24));
         outline.setCornerRadius(pad * .24f);
         key.setBackground(outline);
         key.setPaddingRelative(pad / 3, 1, pad / 3, 1);
@@ -980,7 +983,7 @@ final class CardView extends FrameLayout {
         GradientDrawable face = buttonFace(fill, radius);
         int contrast = Color.luminance(fill) > .179f ? Color.BLACK : Color.WHITE;
         if (selected) face.setStroke(line, (contrast & 0xffffff) | 0xd9000000);
-        else if ("outline".equals(finish)) face.setStroke(line, (text & 0xffffff) | 0x99000000);
+        else if ("outline".equals(finish)) face.setStroke(line, Style.scaleAlpha((text & 0xffffff) | 0x99000000, text >>> 24));
         if ("raised".equals(finish)) {
             LayerDrawable raised = new LayerDrawable(new Drawable[]{buttonFace(Color.argb(Color.alpha(fill),
                     Color.red(fill) / 2, Color.green(fill) / 2, Color.blue(fill) / 2), radius), face});
@@ -988,7 +991,8 @@ final class CardView extends FrameLayout {
             return raised;
         }
         if ("underline".equals(finish)) {
-            GradientDrawable rule = buttonFace((text & 0xffffff) | (selected ? 0xe6000000 : 0x99000000), line);
+            GradientDrawable rule = buttonFace(Style.scaleAlpha((text & 0xffffff) | (selected ? 0xe6000000 : 0x99000000),
+                    text >>> 24), line);
             LayerDrawable underlined = new LayerDrawable(new Drawable[]{face, rule});
             underlined.setLayerGravity(1, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL);
             underlined.setLayerHeight(1, line);

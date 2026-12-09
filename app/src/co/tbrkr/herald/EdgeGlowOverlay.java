@@ -182,7 +182,7 @@ final class EdgeGlowOverlay {
         private final Paint leftPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint rightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private String mode = "none";
-        private int accentRgb = 0x4FC3F7;
+        private int accentRgb = 0x4FC3F7, accentAlpha = 255;
         private int lastW, lastH;
         private float topDepth, bottomDepth, sideDepth;
 
@@ -191,6 +191,7 @@ final class EdgeGlowOverlay {
         void configure(String mode, int accentColor) {
             this.mode = mode == null ? "none" : mode;
             this.accentRgb = accentColor & 0xFFFFFF;
+            this.accentAlpha = accentColor >>> 24;
             rebuildShaders(getWidth(), getHeight());
             invalidate();
         }
@@ -205,9 +206,9 @@ final class EdgeGlowOverlay {
             lastH = h;
             if (w <= 0 || h <= 0 || "none".equals(mode)) return;
             // Soft exponential-feeling 4-stop fade from vibrant bezel edge to transparent interior.
-            int c0 = (0xFF << 24) | accentRgb;
-            int c1 = (0xA8 << 24) | accentRgb;
-            int c2 = (0x40 << 24) | accentRgb;
+            int c0 = Style.scaleAlpha((0xFF << 24) | accentRgb, accentAlpha);
+            int c1 = Style.scaleAlpha((0xA8 << 24) | accentRgb, accentAlpha);
+            int c2 = Style.scaleAlpha((0x40 << 24) | accentRgb, accentAlpha);
             int c3 = accentRgb; // alpha 0
             int[] colors = {c0, c1, c2, c3};
             float[] stops = {0f, 0.22f, 0.58f, 1f};

@@ -39,6 +39,8 @@ final class AmbientDisplay {
         if (!enabled) { close(); return; }
         int nextPercent = (int)display.get("tint_opacity");
         String nextColor = (String)display.get("tint_color");
+        // A tint colour with alpha sets the tint itself (rounded to 5, at most 60); tint_opacity stays for #RRGGBB.
+        if (nextColor != null && nextColor.length() == 9) nextPercent = Style.opacityOfAlpha(Style.alpha(nextColor), 60);
         int nextBlur = 0;
         CardBoard.Entry winner = null;
         for (CardBoard.Entry card : visible) {
@@ -61,7 +63,7 @@ final class AmbientDisplay {
         }
         if (pairing) { nextPercent = 0; nextBlur = 0; }
         if (nextPercent == 0 && nextBlur == 0 && visible.isEmpty() && !otherLayers) { close(); return; }
-        int next = Color.parseColor(nextColor);
+        int next = Color.parseColor(nextColor) | 0xff000000; // the window alpha carries the opacity
         float cap = extraObscuringAlpha <= 0f || Build.VERSION.SDK_INT < 31 ? maxOpacity
                 : (float)Math.max(0d, 1d - (1d - Math.max(0d, maxOpacity - .05d))
                         / Math.max(.05d, 1d - Math.min(extraObscuringAlpha, maxOpacity)));

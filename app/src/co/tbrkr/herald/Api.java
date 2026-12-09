@@ -146,6 +146,7 @@ final class Api {
                 status.put("style_v2", true);
                 status.put("style_v3", true);
                 status.put("style_v4", true);
+                status.put("style_v5", true);
                 status.put("pro", entitlements.isPro());
                 status.put("pro_source", entitlements.status().get("source"));
                 status.put("pro_deactivated", entitlements.isDeactivated());

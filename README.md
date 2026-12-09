@@ -46,4 +46,4 @@ Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimite
 
 Questions, setups and ideas go in [Discussions](https://github.com/iwinties/herald/discussions). Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
 
-[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.3 changes and upgrade notes](CHANGELOG.md#073) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.4 changes and upgrade notes](CHANGELOG.md#074) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)

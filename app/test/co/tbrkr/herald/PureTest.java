@@ -356,6 +356,9 @@ public final class PureTest {
         stallWatch();
         pass("video: no new frame for 4 s reports a stall, new frames clear it, 30 s ends it");
         videoLate();
+        colorAlpha();
+        colorAlphaDraw();
+        videoSetupStatus();
         pass("video callbacks from a released player are ignored");
         videoSound();
         pass("video sound follows the category video_sound unless the request sets muted");
@@ -691,6 +694,56 @@ public final class PureTest {
         eq("Never", SettingsModel.fieldValue("hud_idle_timeout", 0), "hud_idle_timeout 0");
         eq("60 s", SettingsModel.fieldValue("hud_idle_timeout", 60), "hud_idle_timeout 60");
         try { proEntitlements(); } catch (Exception e) { throw new RuntimeException(e); }
+        try { quickControlChipBudget(); } catch (IOException e) { throw new RuntimeException(e); }
+    }
+
+    /** PLAN-20261209-quick-controls-chip-budget T01: Quick Controls chips have their own budget; tiers stay as they were. */
+    private static void quickControlChipBudget() throws IOException {
+        // Pro: 10 Quick Controls chips and 12 status chips fit together; each budget stops on its own.
+        Fake pro = new Fake();
+        List<Map<String,Object>> mixed = new ArrayList<>();
+        for (int i = 0; i < 10; i++) mixed.add(Json.fields("id", "qc" + i, "text", "Q" + i, "kind", "control", "source", "quick_controls"));
+        for (int i = 0; i < 12; i++) mixed.add(Json.fields("id", "s" + i, "text", "S" + i));
+        ok(pro.route("PUT", "chips", Json.fields("chips", mixed)));
+        eq(22, pro.chips.rows().size(), "Pro: 10 Quick Controls and 12 status chips");
+        error(pro.route("PUT", "chips/qc10", Json.fields("text", "Q", "source", "quick_controls")), 409, "too many chips");
+        error(pro.route("PUT", "chips/s12", Json.fields("text", "S")), 409, "too many chips");
+        error(pro.route("PUT", "chips/s0", Json.fields("text", "S0", "source", "quick_controls")), 409, "too many chips");
+        error(pro.route("PUT", "chips/s0", Json.fields("text", "S0", "source", "other")), 400, "bad chip");
+        ok(pro.route("PUT", "chips/qc0", Json.fields("text", "Q0", "kind", "control", "state", "on", "source", "quick_controls")));
+        List<?> listed = (List<?>) ok(pro.route("GET", "chips", Json.fields())).get("chips");
+        eq(10L, listed.stream().filter(r -> "quick_controls".equals(((Map<?, ?>) r).get("source"))).count(), "GET /v1/chips shows source");
+        pro.restart();
+        eq(22, pro.chips.rows().size(), "both budgets survive a restart");
+        error(pro.route("PUT", "chips/s12", Json.fields("text", "S")), 409, "too many chips");
+        // Unmarked chips (an older integration) keep the single limit of 12.
+        Fake legacy = new Fake();
+        for (int i = 0; i < 12; i++) ok(legacy.route("PUT", "chips/c" + i, Json.fields("text", "C" + i, "kind", i < 10 ? "control" : "status")));
+        error(legacy.route("PUT", "chips/c12", Json.fields("text", "C")), 409, "too many chips");
+
+        // Free: 3 Quick Controls chips and 12 status chips; a 4th Quick Control needs Pro, as in the integration.
+        Fake free = new Fake();
+        free.chips.setEntitlements(Entitlements.memory(false));
+        for (int i = 0; i < 3; i++) ok(free.route("PUT", "chips/qc" + i, Json.fields("text", "Q" + i, "kind", "control", "variant", "square", "source", "quick_controls")));
+        for (int i = 0; i < 12; i++) ok(free.route("PUT", "chips/s" + i, Json.fields("text", "S" + i)));
+        eq(15, free.chips.rows().size(), "Free: 3 Quick Controls and 12 status chips");
+        eq(402, free.route("PUT", "chips/qc3", Json.fields("text", "Q3", "kind", "status", "source", "quick_controls")).code, "Free: 4th Quick Controls chip needs Pro");
+        error(free.route("PUT", "chips/s12", Json.fields("text", "S")), 409, "too many chips");
+        ok(free.route("PUT", "chips/qc0", Json.fields("text", "Q0 on", "kind", "control", "variant", "square", "source", "quick_controls")));
+        eq(402, free.route("PUT", "chips/qc0", Json.fields("text", "Q0", "kind", "control", "variant", "quick_control", "source", "quick_controls")).code, "Free: quick_control variant still needs Pro");
+        // A 4th control still needs Pro whether or not it is marked.
+        ok(free.route("DELETE", "chips/s11", Json.fields()));
+        eq(402, free.route("PUT", "chips/s11", Json.fields("text", "C", "kind", "control")).code, "Free: 4th control chip still needs Pro");
+
+        // Pro -> Free with 5 Quick Controls: status chips and deletes still work, a new Quick Control does not.
+        Fake downgraded = new Fake();
+        for (int i = 0; i < 5; i++) ok(downgraded.route("PUT", "chips/qc" + i, Json.fields("text", "Q" + i, "kind", "status", "source", "quick_controls")));
+        downgraded.chips.setEntitlements(Entitlements.memory(false));
+        ok(downgraded.route("PUT", "chips/door", Json.fields("text", "Front door open", "priority", "high")));
+        eq(402, downgraded.route("PUT", "chips/qc5", Json.fields("text", "Q5", "kind", "status", "source", "quick_controls")).code, "downgraded: new Quick Control needs Pro");
+        ok(downgraded.route("DELETE", "chips/qc4", Json.fields()));
+        eq(5, downgraded.chips.rows().size(), "downgraded: status chip kept, Quick Control removed");
+        pass("chips: Quick Controls chips have their own budget (10 Pro, 3 Free) beside 12 status chips; unmarked chips keep one limit of 12; Free and Pro rules unchanged, including after a downgrade");
     }
 
     private static String signTestLicense(java.security.PrivateKey priv, Map<String, Object> claim) throws Exception {
@@ -3671,7 +3724,7 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 style_v4 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 style_v4 style_v5 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(List.of("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback"), status.get("video_transports"), "video_transports");
         eq("standard", status.get("edition"), "default status edition");
@@ -6044,9 +6097,95 @@ public final class PureTest {
         check(!RtspSetup.replied("RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\n", 4), "another CSeq");
         check(!RtspSetup.replied("RTSP/1.0 200 OK\r\nCSeq: 4\r\n", 4), "headers not complete");
         check(RtspSetup.replied("RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\nRTSP/1.0 200 OK\ncseq: 4\n\n", 4), "second reply, LF only");
+        // (22) PLAN-20261209-rtsp-slow-keyframes: the setup result for status, a per-card probe window, forget().
+        final class Recorder implements RtspSetup.Listener {
+            final java.util.concurrent.atomic.AtomicInteger probes = new java.util.concurrent.atomic.AtomicInteger();
+            final List<RtspSetup.Result> results = java.util.Collections.synchronizedList(new ArrayList<>());
+            @Override public void probing() { probes.incrementAndGet(); }
+            @Override public void finished(RtspSetup.Result result) { results.add(result); }
+            RtspSetup.Result last() { return results.get(results.size() - 1); }
+        }
+        RtspSetup.clearCache();
+        Recorder complete = new Recorder();
+        try (FakeRtsp fake = new FakeRtsp(video)) {
+            describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null, RtspSetup.CARD_PROBE_MS, complete),
+                    fake, "/live", null);
+            eq("complete", complete.last().outcome, "result: complete");
+            eq(-1L, complete.last().probeMs, "complete: no probe time");
+            eq(null, complete.last().failure, "complete: no failure");
+            check(!complete.last().audioDropped, "complete: no audio dropped");
+            eq(0, complete.probes.get(), "complete: probing not called");
+        }
+        RtspSetup.clearCache();
+        Recorder twice = new Recorder();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            RtspSetup setup = new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null, RtspSetup.CARD_PROBE_MS, twice);
+            describe(setup, fake, "/live", null);
+            describe(setup, fake, "/live", null);
+            eq(2, twice.results.size(), "one result per repaired response");
+            eq("added", twice.results.get(0).outcome, "result: added");
+            check(twice.results.get(0).probeMs >= 0, "added: probe time " + twice.results.get(0).probeMs);
+            eq("cached", twice.results.get(1).outcome, "result: cached");
+            eq(-1L, twice.results.get(1).probeMs, "cached: no probe time");
+            eq(1, twice.probes.get(), "probing once, not on the cache hit");
+        }
+        RtspSetup.clearCache();
+        Recorder profile = new Recorder();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1;sprop-parameter-sets=" + sprop))) {
+            describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null, RtspSetup.CARD_PROBE_MS, profile),
+                    fake, "/live", null);
+            eq("profile", profile.last().outcome, "result: profile");
+            eq(0, profile.probes.get(), "profile: no probe");
+        }
+        RtspSetup.clearCache();
+        Recorder audio = new Recorder();
+        try (FakeRtsp fake = new FakeRtsp(video + "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=control:trackID=2\r\n")) {
+            describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null, RtspSetup.CARD_PROBE_MS, audio),
+                    fake, "/live", null);
+            eq("complete", audio.last().outcome, "bad audio: video complete");
+            check(audio.last().audioDropped, "bad audio: audioDropped");
+        }
+        RtspSetup.clearCache();
+        Recorder slow = new Recorder();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = List.of(IDR);
+            long start = System.nanoTime();
+            describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null, 1500, slow), fake, "/live", null);
+            long took = (System.nanoTime() - start) / 1_000_000L;
+            check(took < 3000, "probe window 1500 ms: returned in " + took + " ms");
+            eq("failed", slow.last().outcome, "result: failed");
+            eq("timeout", slow.last().failure, "failed: timeout");
+            check(slow.last().probeMs >= 1400, "failed: probe time " + slow.last().probeMs);
+            eq(1, slow.probes.get(), "failed: probing called once");
+        }
+        RtspSetup.clearCache();
+        try (FakeRtsp a = new FakeRtsp(sdp264("packetization-mode=1")); FakeRtsp b = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            a.payloads = plain;
+            b.payloads = plain;
+            Recorder ra = new Recorder(), rb = new Recorder();
+            RtspSetup sa = new RtspSetup(javax.net.SocketFactory.getDefault(), a.url("/live"), null, RtspSetup.CARD_PROBE_MS, ra);
+            RtspSetup sb = new RtspSetup(javax.net.SocketFactory.getDefault(), b.url("/live"), null, RtspSetup.CARD_PROBE_MS, rb);
+            describe(sa, a, "/live", null);
+            describe(sb, b, "/live", null);
+            RtspSetup.forget(a.url("/live"));
+            RtspSetup.forget(null);
+            describe(sa, a, "/live", null);
+            describe(sb, b, "/live", null);
+            eq("added", ra.last().outcome, "forget: A probes again");
+            eq(2, a.setups.get(), "forget: A probed twice");
+            eq("cached", rb.last().outcome, "forget: B still cached");
+            eq(1, b.setups.get(), "forget: B probed once");
+        }
+        eq("timeout", RtspSetup.failureOf(new RtspSetup.ProbeFailure("timeout")), "failureOf timeout");
+        eq("closed", RtspSetup.failureOf(new RtspSetup.ProbeFailure("closed")), "failureOf closed");
+        eq("login", RtspSetup.failureOf(new RtspSetup.ProbeFailure("401")), "failureOf 401");
+        eq("other", RtspSetup.failureOf(new RtspSetup.ProbeFailure("no session")), "failureOf no session");
+        eq("other", RtspSetup.failureOf(new java.net.ConnectException()), "failureOf connect");
         System.out.println("PASS rtsp setup: complete SDP untouched, sets harvested (plain, STAP-A/FU-A, H.265 AP/FU, Digest), "
                 + "bad AAC dropped, Annex-B sprop cleaned, cache, query-preserving probe, Digest preferred, close ends probe, "
-                + "mixed line endings untouched, AAC mode, fresh nonce, TEARDOWN ends at its reply");
+                + "mixed line endings untouched, AAC mode, fresh nonce, TEARDOWN ends at its reply, setup result for status, "
+                + "per-card probe window, forget");
     }
 
     static void playbackFailures() {
@@ -6221,6 +6360,95 @@ public final class PureTest {
         }
     }
 
+    static void colorAlpha() throws IOException {
+        // PLAN-20261209-button-color-alpha T01: every colour takes #AARRGGBB; paired colours turn the alpha into opacity.
+        check(Style.validColor("#303A46") && Style.validColor("#99303A46") && Style.validColor("#00000000"), "6 and 8 digits");
+        check(!Style.validColor("303A46") && !Style.validColor("#303A4") && !Style.validColor("#1234567")
+                && !Style.validColor("#GG000000") && !Style.validColor(null), "bad colours");
+        eq(255, Style.alpha("#303A46"), "6 digits are solid");
+        eq(128, Style.alpha("#80303A46"), "alpha first");
+        eq(0x80123456, Style.scaleAlpha(0xFF123456, 128), "scaleAlpha halves a solid colour");
+        eq(0x88123456, Style.scaleAlpha(0x88123456, 255), "scaleAlpha by 255 is exact");
+        eq(0x112233, SurfaceStyle.rgb("#80112233"), "rgb reads the last six digits");
+
+        Fake f = new Fake();
+        Map<String, Object> drawn = Json.fields("text_color", "#80FFFFFF", "accent", "#CC4FC3F7", "border_color", "#40FFFFFF",
+                "button_focus_background", "#66FFFFFF", "chip_focus_background", "#99112233", "title_color", "#B3FFFFFF");
+        ok(f.route("POST", "cards", Json.fields("id", "a", "title", "Alpha", "style", drawn, "buttons", List.of(
+                Json.fields("id", "x", "label", "X", "style", Json.fields("focus_background", "#4D000000"))))));
+        Map<String, Object> look = f.cards.showing().get(0).appearance.fields;
+        for (Map.Entry<String, Object> e : drawn.entrySet()) eq(e.getValue(), look.get(e.getKey()), "kept as written: " + e.getKey());
+        eq("#4D000000", Settings.object(f.cards.showing().get(0).spec.buttons.get(0).get("style"), "buttons").get("focus_background"),
+                "button style kept as written");
+        eq(400, f.route("POST", "cards", Json.fields("id", "b", "title", "Bad", "style", Json.fields("text_color", "#FFFFFFF"))).code,
+                "7 digits are refused");
+
+        Fake pf = new Fake();
+        ok(pf.route("POST", "cards", Json.fields("id", "p", "title", "Paired", "style", Json.fields(
+                "background", "#80112233", "opacity", 90, "backdrop_color", "#CC000000", "chip_tooltip_background", "#33000000"))));
+        Map<String, Object> paired = pf.cards.showing().get(0).appearance.fields;
+        eq("#112233", paired.get("background"), "paired colour stored as #RRGGBB");
+        eq(50, paired.get("opacity"), "alpha wins over opacity in the same style");
+        eq("#000000", paired.get("backdrop_color"), "backdrop colour");
+        eq(60, paired.get("backdrop_opacity"), "backdrop alpha capped at 60");
+        eq(20, paired.get("chip_tooltip_opacity"), "tooltip alpha 0x33 is 20%");
+
+        Fake lf = new Fake();
+        Map<String, Object> saved = Settings.object(ok(lf.route("PUT", "looks/den", Json.fields("style", Json.fields("background", "#80112233")))).get("look"), "look");
+        Map<String, Object> savedStyle = Settings.object(saved.get("style"), "style");
+        eq(java.util.Set.of("background", "opacity"), savedStyle.keySet(), "a Look keeps the opacity its alpha set");
+        eq("#112233", savedStyle.get("background"), "Look colour as #RRGGBB");
+        eq(50, ((Number) savedStyle.get("opacity")).intValue(), "Look opacity from the alpha");
+        ok(lf.route("POST", "cards", Json.fields("id", "l", "title", "Layered", "look", "den", "style", Json.fields("opacity", 80))));
+        Map<String, Object> layered = lf.cards.showing().get(0).appearance.fields;
+        eq(80, layered.get("opacity"), "a card's own opacity still beats its Look's alpha");
+        eq("#112233", layered.get("background"), "the Look's colour");
+
+        ok(f.route("PUT", "chips/c", Json.fields("text", "C", "color", "#80FF0000", "on_color", "#66FFB74D",
+                "meter", Json.fields("value", 5, "color", "#CC00FF00"))));
+        Map<String, Object> chip = f.chips.rows().get(0);
+        eq("#80FF0000", chip.get("color"), "chip colour kept");
+        eq("#66FFB74D", chip.get("on_color"), "on colour kept");
+        eq("#CC00FF00", Settings.object(chip.get("meter"), "meter").get("color"), "meter colour kept");
+
+        ok(f.route("PUT", "settings", at("display.tint_color", "#4D000000")));
+        ok(f.route("PUT", "settings", at("display.chip_dock_colors", Json.fields("bottom_right", "#80112233"))));
+        eq("#4D000000", f.settings.display().get("tint_color"), "tint colour kept");
+        eq("#80112233", f.settings.chipDockColor("bottom_right"), "dock colour kept");
+        eq(true, ok(f.route("GET", "status", Json.fields())).get("style_v5"), "style_v5");
+        pass("colours: #AARRGGBB on every colour key; background, backdrop and tooltip alpha become their opacity (rounded to 5, backdrop at most 60), layering kept; style_v5");
+    }
+
+    static void colorAlphaDraw() {
+        // PLAN-20261209-button-color-alpha T02: a colour's alpha multiplies what is drawn in it; 6 digits draw as before
+        // (the #RRGGBB results are pinned by the dock and Quick Controls checks above).
+        eq(0xFFFFFF, SurfaceStyle.over(0x000000, 0xFFFFFF, 255), "over: solid is the colour");
+        eq(0x808080, SurfaceStyle.over(0x000000, 0xFFFFFF, 128), "over: half white on black");
+        // The tooltip's adjusting accent: black (any alpha) still falls back to the default blue, as #000000 did before.
+        eq(0xFF0284C7, SurfaceStyle.adjustingAccent(0xFF000000, true), "adjusting: solid black accent falls back (light)");
+        eq(0xFF4FC3F7, SurfaceStyle.adjustingAccent(0xFF000000, false), "adjusting: solid black accent falls back (dark)");
+        eq(0xFF0284C7, SurfaceStyle.adjustingAccent(0x80000000, true), "adjusting: see-through black falls back too");
+        eq(0xFF4FC3F7, SurfaceStyle.adjustingAccent(0xFF4FC3F7, true), "adjusting: a solid accent is kept");
+        eq(0x804FC3F7, SurfaceStyle.adjustingAccent(0x804FC3F7, false), "adjusting: the accent keeps its alpha");
+        eq(0x112233, SurfaceStyle.dockRgb("#80112233", "panel", true, true, null), "dock colour RGB; its alpha is the opacity");
+        Map<String, Object> look = Json.fields("border", "thin", "border_color", "#80FFFFFF", "title_color", "#80FFFFFF",
+                "background", "#0B0C0F", "button_background", "#80303A46", "button_text_color", "#CCDCE3EA",
+                "chip_focus_background", "#4D526579", "chip_focus_border_color", "#80FFFFFF");
+        eq(0x3CFFFFFF, SurfaceStyle.dockStrokeColor(0x101216, "panel", true, true, look), "dock stroke 120 * 128/255");
+        eq(0x80FFFFFF, SurfaceStyle.dockHeaderInk(0x101216, true, look), "dock title keeps its alpha");
+        int[] off = SurfaceStyle.quickControlTileColors(false, false, null, 0x4FC3F7, true, look);
+        eq(0x80303A46, off[0], "off tile fill alpha");
+        eq(0xCCDCE3EA, off[1], "off tile ink alpha");
+        eq(0x4D526579, SurfaceStyle.quickControlTileColors(true, false, null, 0x4FC3F7, true, look)[0], "lit tile Look fill alpha");
+        eq(0x66FFB74D, SurfaceStyle.quickControlTileColors(true, false, "#66FFB74D", 0x4FC3F7, true, look)[0], "on_color alpha");
+        eq(0x804FC3F7, SurfaceStyle.quickControlTileColors(true, false, null, 0x4FC3F7, 0x80, false, null)[0], "chip colour alpha");
+        eq(0xFF4FC3F7, SurfaceStyle.quickControlTileColors(true, false, null, 0x4FC3F7, false, null)[0], "#RRGGBB chip colour solid");
+        eq(0x80FFFFFF, SurfaceStyle.quickControlFocusRing(0xFF000000, 0x0B0C0F, true, look), "focus ring alpha");
+        eq(0xFF38BDF8, SurfaceStyle.quickControlFocusRing(0xFFFFFFFF, 0x0B0C0F, true, Json.fields("chip_focus_border_color", "#80FFFFFF")),
+                "a ring replaced for contrast is solid");
+        pass("colour drawing: dock stroke and title, Quick Controls fills, inks and focus ring keep each colour's alpha; over() mixes a see-through tint");
+    }
+
     static void videoLate() {
         Fake f = new Fake();
         Playback old = new Playback(f,false);
@@ -6242,6 +6470,35 @@ public final class PureTest {
         eq(0,f.since(start).size(),"no stale receipts");
         fresh.state.failed(fresh.token);
         eq(List.of(old.token+":true",old.token+":false",fresh.token+":true",fresh.token+":false"),f.videoAudio,"balanced distinct owners");
+    }
+
+    // PLAN-20261209-rtsp-slow-keyframes: how a card's RTSP setup went reaches last_camera; the first result stays.
+    static void videoSetupStatus() {
+        Fake f = new Fake();
+        CardSpec first = videoSpec(f,Json.fields("url","rtsp://fixture.invalid/live"));
+        f.cards.post(first);
+        f.attach();
+        f.cards.videoSetup(first,new RtspSetup.Result("added",4800,null,true));
+        f.cards.videoSetup(first,new RtspSetup.Result("cached",-1,null,false));
+        Map<?,?> report = (Map<?,?>)f.cards.status().get("last_camera");
+        eq("added",report.get("rtsp_setup"),"setup outcome");
+        eq(4800L,report.get("rtsp_setup_ms"),"setup probe time");
+        eq(true,report.get("rtsp_audio_dropped"),"setup audio dropped");
+        check(!report.containsKey("rtsp_setup_failure"),"no failure for added: " + report);
+        f.cards.delete(first.id);
+        CardSpec second = new CardSpec(Json.fields("id","cam2","category","camera",
+                "video",Json.fields("url","rtsp://fixture.invalid/live")),f.settings);
+        f.cards.post(second);
+        f.attach();
+        f.cards.videoSetup(second,new RtspSetup.Result("failed",10000,"timeout",false));
+        report = (Map<?,?>)f.cards.status().get("last_camera");
+        eq("failed",report.get("rtsp_setup"),"failed setup outcome");
+        eq(10000L,report.get("rtsp_setup_ms"),"failed probe time");
+        eq("timeout",report.get("rtsp_setup_failure"),"failed setup reason");
+        check(!report.containsKey("rtsp_audio_dropped"),"no audio flag: " + report);
+        f.cards.videoSetup(first,new RtspSetup.Result("complete",-1,null,false));
+        eq(report,f.cards.status().get("last_camera"),"a deleted card's setup changes nothing");
+        System.out.println("PASS camera status: rtsp_setup, its probe time and failure reach last_camera; the first result stays");
     }
 
     static void videoSound() {

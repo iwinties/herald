@@ -79,13 +79,15 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | reminder | Reminder | bell | #90A4AE | 12 | queue | dim at night |
 | system | System | tv | #B0BEC5 | 30 | replace | |
 
+Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` solid) to make that color see-through. Alpha needs TV app 0.7.4 or newer. `background`, `backdrop_color` and `chip_tooltip_background` also have their own opacity field. An alpha on one of them sets that field when the style is saved, rounded to 5% (backdrop at most 60%). The opacity fields still work with `#RRGGBB`.
+
 | Field | Values and effect | Default |
 |---|---|---|
 | placement | top_left, top, top_right, left, center, right, bottom_left, bottom, bottom_right, fullscreen | top_right |
 | size | small (24% screen width), medium (32%), large (44%), full (screen width). Fullscreen uses the screen bounds. | medium |
 | text_size | small, medium, large, xlarge. Title/body sizes as % of height are 2.4/1.8, 3.0/2.2, 3.8/2.8 and 4.6/3.4. | medium |
 | accent | #RRGGBB accent bar. On side and corner cards the bar faces the screen center. Other placements use the left edge. | Category accent |
-| background | #RRGGBB background color | #000000 |
+| background | #RRGGBB background color. An #AARRGGBB alpha sets `opacity`. | #000000 |
 | opacity | Background opacity, 0–100 in steps of 5. At 0 the content remains visible. Android 12+ draws pass-through overlays at most about 80 % opaque, as seen on the onn 4K Pro and Android TV 16 emulator. | 90 |
 | icon | none, info, bell, door, camera, alarm, warning, home, media, megaphone, person, package, tv, timer, check, `mdi:<name>` (offline Material Design Icon), `emoji:<text>` (1–8 Unicode code points, no whitespace, space characters or ISO controls), `image:<key>` (cached image key). A missing picture draws no icon. | Category icon |
 | duration | Integer seconds 3–3600, or 0 until cleared or capped | Category duration |
@@ -119,7 +121,7 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | accent_style | bar, badge, dot, underline, none | bar |
 | icon_color | `auto` uses the contextual tint, or choose #RRGGBB for a vector icon, MDI artwork or a cached header icon. Emoji keep their own colors. | auto |
 | chip_shape | auto, pill, rounded, rectangle or circle. Applies when a chip uses this look. | auto |
-| backdrop_color, backdrop_opacity | Color behind a visible card (#RRGGBB) and opacity (0–60 in steps of 5). | #000000, 0 |
+| backdrop_color, backdrop_opacity | Color behind a visible card (#RRGGBB) and opacity (0–60 in steps of 5). An #AARRGGBB alpha sets `backdrop_opacity`. | #000000, 0 |
 | title_color, text_color | #RRGGBB for title and body respectively | #FFFFFF |
 | title_weight | bold, normal | bold |
 | font, font_weight | The text font for cards, notifications and chips, with the same values as the clock font, and a weight from thin to black. Bold text such as a bold title uses at least bold. Built-in looks keep the defaults. | sans, normal |
@@ -139,7 +141,7 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | live_badge_color | `auto` (uses text color for text, `#FF5252` red for dot) or `#RRGGBB`. | auto |
 | camera_buttons | always, on_focus. Controls action buttons on camera cards and monitors. `on_focus` floats buttons over the bottom of the video and slides/fades them in only while focused. When every button has only an icon, `on_focus` shows small buttons in a corner of the picture instead of a bar (see `camera_icon_buttons`). | always |
 | camera_icon_buttons | bottom_end, bottom_start, top_end, bar. Where icon-only `on_focus` camera buttons sit; `bar` keeps the bar. They follow `button_shape`, `button_style` and the button colours. Needs TV app 0.7.3 or newer. | bottom_end |
-| camera_icon_opacity | 0 to 100. How opaque unselected icon-only camera buttons are. Needs TV app 0.7.3 or newer. | 65 |
+| camera_icon_opacity | 0 to 100. How opaque unselected icon-only camera buttons are. Needs TV app 0.7.3 or newer. The selected button uses `button_focus_background`; give it an alpha, such as `#4DFFFFFF`, to see the picture through it. | 65 |
 | wall_labels | show (bottom-left of each cell), top (top-left, moving stamps to bottom-left), hide. Controls per-cell camera name labels in wall monitors. | show |
 | media_fit | fit (letterbox/pillarbox, full frame), crop (center-crop to fill without black bars). | fit |
 | chip_size, chip_padding, chip_gap | Chip text/icon size (`small`, `medium`, `large`), inner padding (`compact`, `normal`, `roomy`), and bar-level gap between chips (`compact`, `normal`, `roomy`, read from `display.chip_look`). | medium, normal, normal |
@@ -213,7 +215,7 @@ Set these in a Look to share them, or in an individual chip’s `style` to overr
 | `chip_focus_background`, `chip_focus_text_color`, `chip_focus_border_color` | Hex colors | `#283B4A`, `#F3F8FF`, `#C7EAFF` |
 | `chip_tooltip_font`, `chip_tooltip_font_weight` | Same font names and weights as cards | `sans`, `normal` |
 | `chip_tooltip_size` | small, medium, large | small |
-| `chip_tooltip_background`, `chip_tooltip_text_color` | Hex colors | `#27292C`, `#EBEBEB` |
+| `chip_tooltip_background`, `chip_tooltip_text_color` | Hex colors. An alpha on the background sets `chip_tooltip_opacity`. | `#27292C`, `#EBEBEB` |
 | `chip_tooltip_opacity` | 0–100 in steps of 5 | 95 |
 | `chip_tooltip_corner` | none, small, medium, large, pill | small |
 | `chip_tooltip_border`, `chip_tooltip_border_color` | none, thin, medium or thick and a hex color | none, `#667078` |

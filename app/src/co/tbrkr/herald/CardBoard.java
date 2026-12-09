@@ -472,6 +472,18 @@ final class CardBoard {
         return videoMedia(spec, state, afterFirstFrame, failure, null);
     }
 
+    /** How the latest camera card's RTSP setup went (PLAN-20261209-rtsp-slow-keyframes); the first result stays. */
+    synchronized void videoSetup(CardSpec spec, RtspSetup.Result result) {
+        if (result == null) return;
+        Entry e = active.get(spec.id);
+        if (e == null || e.spec != spec || !"showing".equals(e.state)) return;
+        if (cameraOrder != e.order || camera.containsKey("rtsp_setup")) return;
+        camera.put("rtsp_setup", result.outcome);
+        if (result.probeMs >= 0) camera.put("rtsp_setup_ms", result.probeMs);
+        if (result.failure != null) camera.put("rtsp_setup_failure", result.failure);
+        if (result.audioDropped) camera.put("rtsp_audio_dropped", true);
+    }
+
     /** failure: a PlaybackFailure reason key for a failed video, or null; fallback: the primary's failure
      *  once the backup view took over (T05), or null. */
     synchronized long videoMedia(CardSpec spec, String state, boolean afterFirstFrame, String failure,

@@ -2702,7 +2702,7 @@ public final class SettingsActivity extends Activity {
             valWrap.setOrientation(LinearLayout.HORIZONTAL);
             valWrap.setGravity(Gravity.CENTER_VERTICAL);
             TextView leftChev = heading(valWrap, "‹ ", .024f, 0x33ffffff, true);
-            if (value instanceof String && ((String)value).matches("#[a-fA-F0-9]{6}")) {
+            if (Style.validColor(value)) {
                 View swatch = new View(this);
                 GradientDrawable fill = shape(Color.parseColor((String)value), false);
                 fill.setStroke(1, 0xffb5bdc5);
@@ -2786,7 +2786,7 @@ public final class SettingsActivity extends Activity {
             input.setSingleLine();
             input.setText(value.toString());
             input.setSelectAllOnFocus(true);
-            input.setHint(key.equals("icon") ? "mdi:doorbell" : "#RRGGBB");
+            input.setHint(key.equals("icon") ? "mdi:doorbell" : "#RRGGBB or #AARRGGBB");
             panel.addView(input);
         } else {
             android.widget.ArrayAdapter<Object> adapter = new android.widget.ArrayAdapter<>(this,
@@ -2814,7 +2814,7 @@ public final class SettingsActivity extends Activity {
                         && !(key.equals("icon_color") && "auto".equals(next))) valid = false;
             } catch (Settings.Invalid invalid) { valid = false; }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid);
-            hint.setText(valid ? "" : key.equals("icon") ? "Enter a built-in icon or a bundled mdi:name." : "Enter a six-digit hex color.");
+            hint.setText(valid ? "" : key.equals("icon") ? "Enter a built-in icon or a bundled mdi:name." : "Enter a hex color: #RRGGBB, or #AARRGGBB with alpha first.");
             sample.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
             if (!valid) return;
             ChipLayout.Group group = new ChipLayout.Group();
@@ -2913,7 +2913,7 @@ public final class SettingsActivity extends Activity {
                 for (int i=1; i<=10; i++) list.add(i);
                 return list;
             case "button_background": case "button_text_color": case "button_focus_background": case "button_focus_text_color":
-                words = COLORS + " #303744 #111827 #303A46 #DCE3EA #526579 #F3F6F8"; break;
+                words = COLORS + " #303744 #111827 #303A46 #DCE3EA #526579 #F3F6F8 #99111827 #66FFFFFF"; break;
             case "title_weight": words = "bold normal"; break;
             case "accent": case "background": case "border_color": words = COLORS; break;
             case "icon": words = "none info bell door camera alarm warning home media megaphone person package tv timer check"; break;

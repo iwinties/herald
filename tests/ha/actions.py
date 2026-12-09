@@ -1865,6 +1865,58 @@ async def exercise(hass, a, b, root):
         except vol.Invalid:
             pass
     print("PASS style_v4 pre-check protects older TVs and forwards camera icon button options on updated TVs")
+    # Colours with alpha (PLAN-20261209-button-color-alpha T03) need style_v5.
+    b.flags["style_v5"] = False
+    await y.async_refresh()
+    for svc, kwargs in (
+        ("show_card", {"title": "Hi", "style": {"text_color": "#80FFFFFF"}}),
+        ("show_card", {"title": "Hi", "buttons": [{"id": "x", "label": "X", "style": {"focus_background": "#4D000000"}}]}),
+        ("show_card", {"title": "Hi", "metrics": [{"label": "Power", "value": 3, "color": "#CC00FF00"}]}),
+        ("show_monitor", {"streams": [stream], "style": {"button_background": "#00000000"}}),
+        ("save_look", {"id": "old_tv_v5", "style": {"background": "#80112233"}}),
+        ("set_chip", {"id": "c_alpha", "text": "A", "color": "#80FF0000"}),
+        ("set_display", {"tint_color": "#4D000000"}),
+    ):
+        res = (await action(hass, svc, device_id=y.device_id, **kwargs))[y.device_id]
+        assert not res["ok"] and res["error"] == "Update the TV app to use colors with alpha", (svc, res)
+    assert (await action(hass, "show_card", device_id=y.device_id, title="Solid",
+                         style={"text_color": "#FFFFFF"}))[y.device_id]["ok"]
+    assert (await action(hass, "show_card", device_id=y.device_id, title="Hash",
+                         message="#DEADBEEF"))[y.device_id]["ok"], "message text is not a colour"
+    b.flags["style_v5"] = True
+    await y.async_refresh()
+    assert (await action(hass, "show_card", device_id=y.device_id, title="Alpha",
+                         style={"text_color": "#80FFFFFF", "button_focus_background": "#66FFFFFF"}))[y.device_id]["ok"]
+    sent = b.seen("POST", "cards")[-1]
+    assert sent["style"]["text_color"] == "#80FFFFFF" and sent["style"]["button_focus_background"] == "#66FFFFFF", sent
+    assert (await action(hass, "set_display", device_id=y.device_id, tint_color="#4D000000"))[y.device_id]["ok"]
+    for svc, bad in (("set_display", {"tint_color": "#FFFFFFF"}), ("set_chip", {"id": "c_bad", "text": "B", "on_color": "#GG000000"})):
+        try:
+            await action(hass, svc, device_id=y.device_id, **bad)
+            assert False, f"expected invalid colour {bad!r} to be rejected"
+        except vol.Invalid:
+            pass
+    print("PASS style_v5 pre-check protects older TVs and forwards colors with alpha on updated TVs")
+    # restore_settings checks style_v5 too when the snapshot holds a colour with alpha.
+    await y.snapshot()
+    alpha_snap = y.snapshots[-1]
+    assert alpha_snap["settings"]["display"]["tint_color"] == "#4D000000", alpha_snap["settings"]["display"]
+    assert (await action(hass, "set_display", device_id=y.device_id, tint_color="#000000"))[y.device_id]["ok"]
+    await y.snapshot()
+    solid_snap = y.snapshots[-1]
+    assert solid_snap["id"] != alpha_snap["id"] and solid_snap["settings"]["display"]["tint_color"] == "#000000"
+    b.flags["style_v5"] = False
+    await y.async_refresh()
+    puts = len(b.seen("PUT", "settings"))
+    res = (await action(hass, "restore_settings", device_id=y.device_id, snapshot=alpha_snap["id"]))[y.device_id]
+    assert not res["ok"] and res["error"] == "Update the TV app to use colors with alpha", res
+    assert len(b.seen("PUT", "settings")) == puts and b.settings["display"]["tint_color"] == "#000000"
+    assert (await action(hass, "restore_settings", device_id=y.device_id, snapshot=solid_snap["id"]))[y.device_id]["ok"]
+    b.flags["style_v5"] = True
+    await y.async_refresh()
+    assert (await action(hass, "restore_settings", device_id=y.device_id, snapshot=alpha_snap["id"]))[y.device_id]["ok"]
+    assert b.settings["display"]["tint_color"] == "#4D000000", b.settings["display"]
+    print("PASS restore_settings refuses a snapshot with alpha colors on TVs without style_v5 and restores it on updated TVs")
     # Phase 2: timer_entity active/paused/idle + explicit countdown_until/countdown_format.
     from datetime import datetime, timedelta, timezone
     future_iso = (datetime.now(timezone.utc) + timedelta(minutes=12)).isoformat()

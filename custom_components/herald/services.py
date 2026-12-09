@@ -26,6 +26,7 @@ from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
 from . import pro, webrtc
+from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
 from .preview import prepare_preview
@@ -67,7 +68,7 @@ def integer(value):
     return value
 
 
-COLOR = vol.Match(r"^#[0-9a-fA-F]{6}\Z")
+COLOR = vol.Match(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\Z")  # #AARRGGBB needs style_v5
 CHIP_FOCUS_STYLE = {
     "chip_focus_background": COLOR, "chip_focus_text_color": COLOR, "chip_focus_border_color": COLOR,
     "chip_tooltip_font": FONT, "chip_tooltip_font_weight": WEIGHT,
@@ -233,8 +234,8 @@ FIELDS = {
         "hud_idle_timeout": vol.All(integer, vol.Range(min=0, max=600)),
         "status_edge_inset": vol.All(int, vol.Range(min=0, max=96)),
         "clock_size": vol.In(["small", "medium", "large", "xlarge", "huge"]),
-        "clock_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
-        "tint_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+        "clock_color": COLOR,
+        "tint_color": COLOR,
         "tint_opacity": vol.In(range(0, 61, 5)),
         "night_start": _clock_hhmm,
         "night_end": _clock_hhmm,
@@ -281,12 +282,12 @@ FIELDS = {
             **CHIP_STYLE_V2,
             **CHIP_STYLE_V3,
             "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
-            "icon_color": vol.Any("auto", vol.Match(r"^#[0-9a-fA-F]{6}\Z")),
-            "text_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
-            "background": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+            "icon_color": vol.Any("auto", COLOR),
+            "text_color": COLOR,
+            "background": COLOR,
             "opacity": vol.In(range(0, 101, 5)),
             "border": vol.In(["none", "thin", "medium", "thick"]),
-            "border_color": vol.Match(r"^#[0-9a-fA-F]{6}\Z"),
+            "border_color": COLOR,
             "transition_in": TRANSITIONS,
             "transition_out": TRANSITIONS,
             "font": FONT,
@@ -625,6 +626,14 @@ async def require_style_v4(box):
         raise Failure("prepare", "Update the TV app to use camera icon button options")
 
 
+async def require_style_v5(box):
+    if (box.data or {}).get("style_v5") is True:
+        return
+    status = await request(box, "prepare", "GET", "status")
+    if status.get("style_v5") is not True:
+        raise Failure("prepare", "Update the TV app to use colors with alpha")
+
+
 NEW_BUILTIN_LOOKS_070 = pro.PRO_BUILTIN_LOOKS | frozenset({"viewport"})
 
 
@@ -636,6 +645,8 @@ async def _prepare_card_payload(hass, box, data, preview):
         await require_style_v3(box)
     if uses_style_v4(style):
         await require_style_v4(box)
+    if uses_alpha_color(data):
+        await require_style_v5(box)
     if "metrics" in data:
         await require_style_v3(box, "Metrics cards")
     if "web" in data:
@@ -688,6 +699,8 @@ async def simple(hass, box, name, data, preview):
         await require_style_v3(box)
     if name in ("show_monitor", "save_look") and uses_style_v4(data.get("style")):
         await require_style_v4(box)
+    if name in ("show_monitor", "save_look", "set_chip", "set_display") and uses_alpha_color(data):
+        await require_style_v5(box)
     if name == "set_display" and (bool(DISPLAY_V3_KEYS & data.keys()) or data.get("chip_layout") == "grid"):
         await require_style_v3(box, "the new display, HUD dock, and Quick Controls options")
     if name == "set_display" and "hud_close_visibility" in data:
@@ -763,6 +776,8 @@ async def simple(hass, box, name, data, preview):
         if not rows:
             raise Failure("prepare", "unknown snapshot")
         payload = rows[-1]["settings"]
+        if uses_alpha_color(payload):
+            await require_style_v5(box)
         if (box.data or {}).get("style_v3") is True:
             payload = {**payload, "replace": True}
         return await request(box, "request", "PUT", "settings", payload)

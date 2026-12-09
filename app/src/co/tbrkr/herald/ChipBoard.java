@@ -138,8 +138,15 @@ final class ChipBoard {
         return result;
     }
 
+    /** Status chips a TV keeps, whatever its Quick Controls use. */
+    static final int STATUS_CHIP_LIMIT = 12;
+    /** Quick Controls chips (source quick_controls) a TV keeps with Pro; Free stops at FREE_QUICK_CONTROLS_LIMIT. */
+    static final int QUICK_CONTROL_CHIP_LIMIT = 10;
+
     private void save(Map<String, ChipSpec> next) {
-        if (next.size() > 12) throw new Api.Failure(409, "too many chips");
+        int quickControls = countQuickControls(next);
+        if (next.size() - quickControls > STATUS_CHIP_LIMIT || quickControls > QUICK_CONTROL_CHIP_LIMIT)
+            throw new Api.Failure(409, "too many chips");
         List<Map<String, Object>> rows = new ArrayList<>();
         for (ChipSpec chip : next.values()) rows.add(chip.row());
         File tmp = new File(file.getParentFile(), ".chips.tmp");
@@ -167,6 +174,27 @@ final class ChipBoard {
         if (Entitlements.hasProStyleOverride(chip.style)) {
             entitlements.requirePro("advanced chip visual effects");
         }
+    }
+
+    private static boolean quickControl(ChipSpec chip) {
+        return chip != null && "quick_controls".equals(chip.source);
+    }
+
+    private static int countQuickControls(Map<String, ChipSpec> board) {
+        int count = 0;
+        for (ChipSpec c : board.values()) if (quickControl(c)) count++;
+        return count;
+    }
+
+    /** Free keeps the integration's three Quick Controls; the marker never buys more without Pro. */
+    private void enforceProQuickControlCount(Map<String, ChipSpec> previous, Map<String, ChipSpec> next, ChipSpec incoming) {
+        if (entitlements.isPro()) return;
+        int nextCount = countQuickControls(next);
+        if (nextCount <= Entitlements.FREE_QUICK_CONTROLS_LIMIT) return;
+        // As with controls: an over-limit board (after Pro -> Free) never blocks status chips or a write that lowers the count.
+        if (incoming != null && !quickControl(incoming)) return;
+        if (nextCount < countQuickControls(previous)) return;
+        entitlements.requirePro("more than " + Entitlements.FREE_QUICK_CONTROLS_LIMIT + " quick controls");
     }
 
     private static int countControls(Map<String, ChipSpec> board) {
@@ -210,6 +238,7 @@ final class ChipBoard {
                 || !java.util.Objects.equals(previous.occurrence, chip.occurrence))) next.remove(id);
         next.put(id, chip);
         enforceProControlCount(current, next, chip);
+        enforceProQuickControlCount(current, next, chip);
         save(next);
     }
 
@@ -218,6 +247,7 @@ final class ChipBoard {
         Map<String, ChipSpec> next = parse(doc, false);
         for (ChipSpec chip : next.values()) enforceProChip(chip);
         enforceProControlCount(current, next, null);
+        enforceProQuickControlCount(current, next, null);
         save(next);
     }
 

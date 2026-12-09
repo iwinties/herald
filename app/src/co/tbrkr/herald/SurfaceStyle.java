@@ -7,9 +7,9 @@ package co.tbrkr.herald;
 final class SurfaceStyle {
     private SurfaceStyle() {}
 
-    /** Parse #RRGGBB into 0x00RRGGBB. */
+    /** Parse #RRGGBB or #AARRGGBB into 0x00RRGGBB (the alpha is read with Style.alpha). */
     static int rgb(String hex) {
-        return Integer.parseInt(hex.substring(1), 16) & 0xFFFFFF;
+        return Integer.parseInt(hex.substring(hex.length() - 6), 16) & 0xFFFFFF;
     }
 
     /** Perceived luminance in [0, 255]. */
@@ -29,6 +29,16 @@ final class SurfaceStyle {
         int g = Math.round(ag + (bg - ag) * t);
         int bl = Math.round(ab + (bb - ab) * t);
         return (clamp(r) << 16) | (clamp(g) << 8) | clamp(bl);
+    }
+
+    /** RGB of rgb drawn at alpha/255 over baseRgb; rgb itself when alpha is 255. */
+    static int over(int baseRgb, int rgb, int alpha) {
+        return alpha >= 255 ? rgb & 0xFFFFFF : mixRgb(baseRgb, rgb, alpha / 255f);
+    }
+
+    /** The tooltip's adjusting accent: the meter accent (ARGB), or the default blue when its RGB is black, as before alpha. */
+    static int adjustingAccent(int accentArgb, boolean lightBg) {
+        return (accentArgb & 0xFFFFFF) != 0 ? accentArgb : (lightBg ? 0xFF0284C7 : 0xFF4FC3F7);
     }
 
     static int withAlpha(int rgb, int alpha) {
@@ -179,10 +189,10 @@ final class SurfaceStyle {
     /** Resolve the 24-bit dock panel backdrop RGB from explicit override, active Look, or built-in default. */
     static int dockRgb(String dockColorHex, String dockMode, boolean hasQuickControl,
             boolean themedLook, java.util.Map<String, Object> lookStyle) {
-        if (dockColorHex != null && dockColorHex.matches("#[0-9a-fA-F]{6}")) return rgb(dockColorHex);
+        if (Style.validColor(dockColorHex)) return rgb(dockColorHex); // its alpha is the dock opacity (ChipBar)
         if (themedLook && lookStyle != null && lookStyle.get("background") instanceof String) {
             String bg = (String) lookStyle.get("background");
-            if (bg.matches("#[0-9a-fA-F]{6}")) return rgb(bg);
+            if (Style.validColor(bg)) return rgb(bg);
         }
         return hasQuickControl ? 0x0F1416 : ("panel".equals(dockMode) ? 0x0E131D : 0x0A0E16);
     }
@@ -194,10 +204,10 @@ final class SurfaceStyle {
                 && !"none".equals(lookStyle.get("border"))
                 && lookStyle.get("border_color") instanceof String) {
             String hex = (String) lookStyle.get("border_color");
-            if (hex.matches("#[0-9a-fA-F]{6}")) {
+            if (Style.validColor(hex)) {
                 String bw = String.valueOf(lookStyle.get("border"));
                 int alpha = "thick".equals(bw) ? 200 : "medium".equals(bw) ? 175 : 120;
-                return withAlpha(rgb(hex), alpha);
+                return Style.scaleAlpha(withAlpha(rgb(hex), alpha), Style.alpha(hex));
             }
         }
         boolean panel = "panel".equals(dockMode);
@@ -210,9 +220,9 @@ final class SurfaceStyle {
     static int dockHeaderInk(int dockRgb, boolean themedLook, java.util.Map<String, Object> lookStyle) {
         if (themedLook && lookStyle != null && lookStyle.get("title_color") instanceof String) {
             String hex = (String) lookStyle.get("title_color");
-            if (hex.matches("#[0-9a-fA-F]{6}")) {
+            if (Style.validColor(hex)) {
                 int tc = rgb(hex);
-                if (Math.abs(luminance(tc) - luminance(dockRgb)) >= 65) return withAlpha(tc, 255);
+                if (Math.abs(luminance(tc) - luminance(dockRgb)) >= 65) return withAlpha(tc, Style.alpha(hex));
             }
         }
         return isLight(dockRgb) ? 0xFF1A2024 : 0xFFDEE3E6;
@@ -225,49 +235,64 @@ final class SurfaceStyle {
      */
     static int[] quickControlTileColors(boolean lit, boolean unavailable, String onColorHex, int tintRgb,
             boolean themedLook, java.util.Map<String, Object> lookStyle) {
+        return quickControlTileColors(lit, unavailable, onColorHex, tintRgb, 255, themedLook, lookStyle);
+    }
+
+    /** As above; tintAlpha is the chip colour's alpha. Every colour keeps its own alpha (255 for #RRGGBB). */
+    static int[] quickControlTileColors(boolean lit, boolean unavailable, String onColorHex, int tintRgb, int tintAlpha,
+            boolean themedLook, java.util.Map<String, Object> lookStyle) {
         if (lit) {
-            if (onColorHex != null && onColorHex.matches("#[0-9a-fA-F]{6}")) {
+            if (Style.validColor(onColorHex)) {
                 int onRgb = rgb(onColorHex);
                 int ink = isLight(onRgb) ? 0xFF003543 : 0xFFFFFFFF;
-                return new int[]{withAlpha(onRgb, 255), ink};
+                return new int[]{withAlpha(onRgb, Style.alpha(onColorHex)), ink};
             }
             if (themedLook && lookStyle != null && lookStyle.get("chip_focus_background") instanceof String) {
                 String bgHex = (String) lookStyle.get("chip_focus_background");
-                if (bgHex.matches("#[0-9a-fA-F]{6}")) {
+                if (Style.validColor(bgHex)) {
                     int onRgb = rgb(bgHex);
                     int inkRgb = isLight(onRgb) ? 0x003543 : 0xFFFFFF;
+                    int inkAlpha = 255;
                     if (lookStyle.get("chip_focus_text_color") instanceof String) {
                         String inkHex = (String) lookStyle.get("chip_focus_text_color");
-                        if (inkHex.matches("#[0-9a-fA-F]{6}")) {
+                        if (Style.validColor(inkHex)) {
                             int cand = rgb(inkHex);
-                            if (Math.abs(luminance(cand) - luminance(onRgb)) >= 70) inkRgb = cand;
+                            if (Math.abs(luminance(cand) - luminance(onRgb)) >= 70) {
+                                inkRgb = cand;
+                                inkAlpha = Style.alpha(inkHex);
+                            }
                         }
                     }
-                    return new int[]{withAlpha(onRgb, 255), withAlpha(inkRgb, 255)};
+                    return new int[]{withAlpha(onRgb, Style.alpha(bgHex)), withAlpha(inkRgb, inkAlpha)};
                 }
             }
             int ink = isLight(tintRgb) ? 0xFF003543 : 0xFFFFFFFF;
-            return new int[]{withAlpha(tintRgb, 255), ink};
+            return new int[]{withAlpha(tintRgb, tintAlpha), ink};
         }
         if (themedLook && lookStyle != null && lookStyle.get("button_background") instanceof String) {
             String offHex = (String) lookStyle.get("button_background");
-            if (offHex.matches("#[0-9a-fA-F]{6}")) {
+            if (Style.validColor(offHex)) {
                 int offRgb = rgb(offHex);
                 int dockBg = (lookStyle.get("background") instanceof String
-                        && ((String) lookStyle.get("background")).matches("#[0-9a-fA-F]{6}"))
+                        && Style.validColor(lookStyle.get("background")))
                         ? rgb((String) lookStyle.get("background")) : 0x0F1416;
                 if (offRgb == dockBg) {
                     offRgb = isLight(dockBg) ? mixRgb(dockBg, 0x000000, .10f) : mixRgb(dockBg, 0xFFFFFF, .14f);
                 }
                 int inkRgb = isLight(offRgb) ? 0x1D1D20 : 0xDEE3E6;
+                int inkAlpha = 255;
                 if (lookStyle.get("button_text_color") instanceof String) {
                     String inkHex = (String) lookStyle.get("button_text_color");
-                    if (inkHex.matches("#[0-9a-fA-F]{6}")) {
+                    if (Style.validColor(inkHex)) {
                         int cand = rgb(inkHex);
-                        if (Math.abs(luminance(cand) - luminance(offRgb)) >= 65) inkRgb = cand;
+                        if (Math.abs(luminance(cand) - luminance(offRgb)) >= 65) {
+                            inkRgb = cand;
+                            inkAlpha = Style.alpha(inkHex);
+                        }
                     }
                 }
-                return new int[]{withAlpha(offRgb, unavailable ? 216 : 255), withAlpha(inkRgb, unavailable ? 153 : 255)};
+                return new int[]{Style.scaleAlpha(withAlpha(offRgb, unavailable ? 216 : 255), Style.alpha(offHex)),
+                        Style.scaleAlpha(withAlpha(inkRgb, unavailable ? 153 : 255), inkAlpha)};
             }
         }
         return unavailable
@@ -279,18 +304,23 @@ final class SurfaceStyle {
     static int quickControlFocusRing(int fillArgb, int dockRgb, boolean themedLook, java.util.Map<String, Object> lookStyle) {
         int fillRgb = fillArgb & 0xFFFFFF;
         int ringRgb = 0xFFFFFF;
+        int ringAlpha = 255;
         if (themedLook && lookStyle != null && lookStyle.get("chip_focus_border_color") instanceof String) {
             String hex = (String) lookStyle.get("chip_focus_border_color");
-            if (hex.matches("#[0-9a-fA-F]{6}")) ringRgb = rgb(hex);
+            if (Style.validColor(hex)) {
+                ringRgb = rgb(hex);
+                ringAlpha = Style.alpha(hex);
+            }
         }
         if (Math.abs(luminance(ringRgb) - luminance(fillRgb)) < 55) {
+            ringAlpha = 255;
             if (isLight(fillRgb)) {
                 ringRgb = isLight(dockRgb) ? 0x0F1416 : 0x38BDF8;
             } else {
                 ringRgb = 0xFFFFFF;
             }
         }
-        return withAlpha(ringRgb, 255);
+        return withAlpha(ringRgb, ringAlpha);
     }
 
     /**

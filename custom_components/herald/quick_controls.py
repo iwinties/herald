@@ -14,6 +14,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .client import ApiError
+from .colors import without_alpha
 from .const import DOMAIN
 from .pro import FREE_QUICK_CONTROLS, PRO_BUILTIN_LOOKS, is_pro_style_override
 
@@ -118,7 +119,7 @@ BUILTIN_LOOK_LABELS = {
     "subtitle": "Subtitle",
 }
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
-_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}\Z")
+_COLOR_RE = re.compile(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\Z")
 _LOOK_RE = re.compile(r"^[a-z0-9_-]{1,32}\Z")
 # Must match Style.java built-in icon list verbatim.
 _BUILTIN_ICONS = frozenset({
@@ -1242,6 +1243,8 @@ def build_chip_payload(
         "position": position,
         "visibility": "on_demand",
         "kind": chip_kind,
+        # Its own budget on the TV (10 Pro, 3 Free), so status chips keep their 12; older TVs ignore it.
+        "source": "quick_controls",
     }
     if variant != "chip":
         payload["variant"] = variant
@@ -1556,6 +1559,12 @@ class QuickControls:
     def _is_pro(self) -> bool:
         return isinstance(self.box.data, dict) and self.box.data.get("pro") is True
 
+    def _tv_colors(self, value):
+        """Colours as this TV takes them: a TV without style_v5 gets #AARRGGBB cut to #RRGGBB."""
+        if (self.box.data or {}).get("style_v5") is True:
+            return value
+        return without_alpha(value)
+
     def _configured(self):
         opts = self.box.entry.options or {}
         is_pro = self._is_pro()
@@ -1781,7 +1790,7 @@ class QuickControls:
             "chip_docks": (self._position, self._dock) if (active and self._dock in ("scrim", "panel")) else None,
             "chip_dock_titles": (self._position, self._title) if (active and self._title) else None,
             "chip_dock_clocks": (self._position, True) if (active and self._show_clock) else None,
-            "chip_dock_colors": (self._position, self._dock_color) if (active and self._dock_color) else None,
+            "chip_dock_colors": (self._position, self._tv_colors({"color": self._dock_color})["color"]) if (active and self._dock_color) else None,
             "chip_dock_opacities": (self._position, self._dock_opacity) if (active and self._dock_opacity is not None) else None,
             "chip_dock_transitions": (self._position, self._transition) if (active and self._transition in ("slide", "fade", "none")) else None,
         }
@@ -2025,6 +2034,7 @@ class QuickControls:
                             if btn.get("id") == "adjust":
                                 btn["id"] = "toggle"
                             payload["button"] = btn
+                    payload = self._tv_colors(payload)
                 except Exception:
                     _LOGGER.warning("Quick control failed to build payload for %s", entity_id, exc_info=True)
                     return
@@ -2064,7 +2074,7 @@ class QuickControls:
                 except ApiError as exc:
                     if exc.status in (409, 429) or "too many" in exc.error.lower():
                         _LOGGER.warning(
-                            "Quick control chip limit reached while syncing %s (%s); TV holds at most 12 chips",
+                            "Quick control chip limit reached while syncing %s (%s); the TV has no room for more chips",
                             entity_id,
                             exc.error,
                         )

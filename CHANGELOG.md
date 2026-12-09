@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.4
+
+Colors with alpha, more room for status chips and steadier RTSP cameras.
+
+### New
+- **Colors with alpha.** Every color field also takes `#AARRGGBB` (alpha first) to make that color see-through, for example `button_focus_background: "#4DFFFFFF"` for a see-through selected camera button. On `background`, `backdrop_color` and `chip_tooltip_background` the alpha sets their opacity. Home Assistant asks you to update an older TV app. ([#8](https://github.com/iwinties/herald/issues/8))
+
+### Fixes
+- **Quick Controls no longer use status chip slots.** A TV keeps up to 12 status chips beside its Quick Controls (10 with Pro, 3 without).
+- **Cameras with slow keyframes.** A stream that leaves out its video setup gets up to 10 seconds to send it, outside the card's timeout, and later views reuse it. Device diagnostics show how the setup went. ([#1](https://github.com/iwinties/herald/issues/1))
+
+**Upgrade.** Install the same APK edition over 0.7.3, update Herald in HACS, and restart Home Assistant.
+
 ## 0.7.3
 
 Camera card updates: corner icon buttons, a backup view and RTSP fixes.

@@ -134,7 +134,7 @@
             "data_description": {
               "quick_controls_title": "Optional room or header label (up to 40 characters, e.g. Living Room).",
               "quick_controls_on_color": "Auto follows the selected Look and entity colors, or pick a preset / hex value.",
-              "quick_controls_dock_color": "Optional #RRGGBB override (leave blank to follow the selected Look)."
+              "quick_controls_dock_color": "Optional #RRGGBB override, or #AARRGGBB with the alpha first (leave blank to follow the selected Look)."
             }
           },
           "hud_behavior": {
@@ -173,7 +173,7 @@
     },
     "error": {
       "unsupported_speaker": "Select players that support playback and volume control.",
-      "invalid_color": "Enter a 6-digit hex color such as #87D1EB or #0F1416.",
+      "invalid_color": "Enter a hex color such as #87D1EB, or #800F1416 with the alpha first.",
       "invalid_title": "Title must be a single line of at most 40 characters.",
       "too_many_entities": "Select at most 10 entities for HUD Quick Controls.",
       "too_many_entities_free": "Free tier supports up to 3 Quick Controls. Unlock Herald Pro on your TV (herald.tbrkr.co) for up to 10 controls, 2-column grid, Quick Controls dock styling, and live stepping.",

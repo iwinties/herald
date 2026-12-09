@@ -180,6 +180,7 @@ final class WallCell implements MediaState.Output {
                 @Override public void onPlayerError(PlaybackException error) {
                     if (listener == this) {
                         if (perf != null) perf.stage("failure");
+                        RtspSetup.forget(VideoCard.rtspSessionUrl((String) cell.video.get("url")));
                         state.failed(generation, PlaybackFailure.of(error.errorCode, error, (String) cell.video.get("url")));
                     }
                 }
@@ -337,7 +338,12 @@ final class WallCell implements MediaState.Output {
 
     @Override public void receipt(String status, boolean afterFirstFrame, String failure, String fallback) {
         boolean first = failures == 0 && retry == null;
-        if ("failed".equals(status)) scheduleRetry();
+        if ("failed".equals(status)) {
+            // Any failed play, including a timeout or a stall with no error, reads the setup from the stream again.
+            Object url = cell.video == null ? null : cell.video.get("url");
+            RtspSetup.forget(url instanceof String ? VideoCard.rtspSessionUrl((String) url) : null);
+            scheduleRetry();
+        }
         // The page report counts each cell once: a retry reports only that it plays.
         if (!afterFirstFrame && (first || "playing".equals(status))) report.cell(status, failure);
     }

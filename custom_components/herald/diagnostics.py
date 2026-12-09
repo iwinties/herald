@@ -145,14 +145,17 @@ def receiver_status(source):
     if isinstance(camera, Mapping):
         result["last_camera"] = fields(
             camera,
-            numbers="display_ms still_ms first_frame_ms failure_ms",
-            flags="timestamped_preview reused_window",
+            numbers="display_ms still_ms first_frame_ms failure_ms rtsp_setup_ms",
+            flags="timestamped_preview reused_window rtsp_audio_dropped",
             state=CARD_STATES,
             reason=CARD_REASONS,
             preview=("none", "offered", "displayed", "live_first", "failed"),
             playback=("playing", "failed_before_frame", "failed_after_frame"),
             failure=PLAYBACK_FAILURES,
             fallback=PLAYBACK_FAILURES + ("unknown",),
+            # How the TV filled in a missing RTSP setup (PLAN-20261209-rtsp-slow-keyframes).
+            rtsp_setup=("complete", "cleaned", "profile", "cached", "added", "failed"),
+            rtsp_setup_failure=("timeout", "closed", "login", "other"),
         )
     audio = source.get("last_audio")
     if isinstance(audio, str):

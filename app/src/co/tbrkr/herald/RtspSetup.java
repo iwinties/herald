@@ -34,13 +34,15 @@ import javax.net.SocketFactory;
  */
 final class RtspSetup extends SocketFactory {
     static final int PROBE_MS = 6000;
+    /** Cards pause their own timers while a probe runs (PLAN-20261209-rtsp-slow-keyframes), so they can wait longer. */
+    static final int CARD_PROBE_MS = 10_000;
     static final int PROBE_BYTES = 8 << 20;
     static final int HEADER_BYTES = 16384;
     static final int SDP_BYTES = 65536;
     static final int LINE_BYTES = 4096;
     static final int LINGER_MS = 3000;
     static final int TEARDOWN_MS = 500;
-    static final long CACHE_MS = 600_000;
+    /** Found setups stay until the app restarts or forget() drops them after a playback failure. */
     static final int CACHE_SIZE = 32;
 
     private static final Map<String, Cached> CACHE = new LinkedHashMap<String, Cached>(16, .75f, true) {
@@ -52,12 +54,45 @@ final class RtspSetup extends SocketFactory {
     private final SocketFactory base;
     private final String sessionUrl;
     private final Consumer<String> note;
+    private final int probeMs;
+    private final Listener listener;
+
+    /** How one SDP response was set up; outcome complete, cleaned, profile, cached, added or failed. */
+    static final class Result {
+        final String outcome;
+        /** The probe's duration for added and for a failed probe, else -1. */
+        final long probeMs;
+        /** timeout, closed, login or other, for failed only. */
+        final String failure;
+        final boolean audioDropped;
+
+        Result(String outcome, long probeMs, String failure, boolean audioDropped) {
+            this.outcome = outcome;
+            this.probeMs = probeMs;
+            this.failure = failure;
+            this.audioDropped = audioDropped;
+        }
+    }
+
+    /** Called on the RTSP reader thread: probing() just before a probe (never on a cache hit), finished() once per
+     *  repaired SDP response. */
+    interface Listener {
+        void probing();
+        void finished(Result result);
+    }
 
     /** sessionUrl: the URL Media3 opens (user info supplies the probe's login); note gets one line per repaired response. */
     RtspSetup(SocketFactory base, String sessionUrl, Consumer<String> note) {
+        this(base, sessionUrl, note, PROBE_MS, null);
+    }
+
+    /** probeMs bounds one probe (DESCRIBE, SETUP, PLAY and the wait for the parameter sets); listener may be null. */
+    RtspSetup(SocketFactory base, String sessionUrl, Consumer<String> note, int probeMs, Listener listener) {
         this.base = base;
         this.sessionUrl = sessionUrl;
         this.note = note;
+        this.probeMs = probeMs;
+        this.listener = listener;
     }
 
     @Override public Socket createSocket() throws IOException {
@@ -84,10 +119,39 @@ final class RtspSetup extends SocketFactory {
         synchronized (CACHE) { CACHE.clear(); }
     }
 
+    /** Drops every setup stored for this session URL, so the next view probes again. */
+    static void forget(String sessionUrl) {
+        if (sessionUrl == null) return;
+        synchronized (CACHE) { CACHE.values().removeIf(c -> sessionUrl.equals(c.sessionUrl)); }
+    }
+
+    /** A probe failure as a fixed word for status and diagnostics. */
+    static String failureOf(Throwable failure) {
+        if (failure instanceof ProbeFailure) {
+            String why = failure.getMessage();
+            if ("timeout".equals(why) || "closed".equals(why)) return why;
+            if ("401".equals(why)) return "login";
+        }
+        return "other";
+    }
+
     private static final class Cached {
         final byte[][] sets;
-        final long at;
-        Cached(byte[][] sets, long at) { this.sets = sets; this.at = at; }
+        final String sessionUrl;
+        Cached(byte[][] sets, String sessionUrl) { this.sets = sets; this.sessionUrl = sessionUrl; }
+    }
+
+    /** What fix() did, for Result. */
+    private static final class Tally {
+        boolean audioDropped, cleaned, profile, cached, added, failed;
+        long probeMs = -1;
+        String failure;
+
+        Result result() {
+            String outcome = failed ? "failed" : added ? "added" : cached ? "cached" : profile ? "profile"
+                    : cleaned ? "cleaned" : "complete";
+            return new Result(outcome, added || failed ? probeMs : -1, failed ? failure : null, audioDropped);
+        }
     }
 
     /** A socket that repairs the first SDP response it reads; every other call goes to the real socket. */
@@ -307,14 +371,25 @@ final class RtspSetup extends SocketFactory {
     /** The response with its SDP repaired and Content-Length rewritten; other header bytes are kept. */
     byte[] repaired(Wrapped owner, String headers, String sdp) {
         List<String> notes = new ArrayList<>();
+        Tally tally = new Tally();
         String fixed;
         try {
-            fixed = fix(sdp, owner, notes);
+            fixed = fix(sdp, owner, notes, tally);
         } catch (RuntimeException failure) {
             notes.add("repair failed (" + failure.getClass().getSimpleName() + ")");
             fixed = sdp;
+            tally = new Tally();
+            tally.failed = true;
+            tally.failure = "other";
         }
         if (note != null) note.accept("rtsp setup: " + (notes.isEmpty() ? "complete" : String.join("; ", notes)));
+        if (listener != null) {
+            try {
+                listener.finished(tally.result());
+            } catch (RuntimeException ignored) {
+                // A listener error never changes the response Media3 reads.
+            }
+        }
         boolean changed = false;
         for (String n : notes) changed |= !n.startsWith("probe failed") && !n.startsWith("repair failed");
         // Sdp.text() writes one line ending; an unchanged description goes out exactly as it came.
@@ -323,18 +398,23 @@ final class RtspSetup extends SocketFactory {
         return (withContentLength(headers, body.length) + fixed).getBytes(StandardCharsets.ISO_8859_1);
     }
 
-    private String fix(String text, Wrapped owner, List<String> notes) {
+    private String fix(String text, Wrapped owner, List<String> notes, Tally tally) {
         Sdp sdp = new Sdp(text);
-        if (sdp.dropBadAudio()) notes.add("audio dropped");
+        if (sdp.dropBadAudio()) {
+            notes.add("audio dropped");
+            tally.audioDropped = true;
+        }
         Sdp.Media video = sdp.video();
         if (video != null) {
             Need need = video.clean(notes);
+            tally.cleaned = notes.contains("sprop cleaned");
             if (need == Need.PROFILE) {
                 byte[] sps = Base64.getDecoder().decode(video.fmtp().get("sprop-parameter-sets").split(",")[0]);
                 LinkedHashMap<String, String> change = new LinkedHashMap<>();
                 change.put("profile-level-id", profileLevel(sps));
                 video.set(change);
                 notes.add("profile added");
+                tally.profile = true;
             } else if (need == Need.SETS) {
                 String key = owner.host + ":" + owner.port + " " + pathAndQuery(owner.requestUri()) + " "
                         + video.control() + " " + video.codec;
@@ -342,6 +422,7 @@ final class RtspSetup extends SocketFactory {
                 if (sets != null) {
                     video.repair(sets);
                     notes.add("sets cached");
+                    tally.cached = true;
                 } else {
                     long start = System.nanoTime();
                     Probe probe = new Probe(owner, video);
@@ -349,12 +430,24 @@ final class RtspSetup extends SocketFactory {
                     try {
                         // Wrapped.close() ends owner.probe; one that closed just before the line above ends here.
                         if (owner.closed || owner.isClosed()) throw new ProbeFailure("closed");
+                        if (listener != null) {
+                            try {
+                                listener.probing();
+                            } catch (RuntimeException ignored) {
+                                // The probe runs whatever the listener does.
+                            }
+                        }
                         sets = probe.run();
-                        store(key, sets);
+                        store(key, sets, sessionUrl);
                         video.repair(sets);
-                        notes.add("sets added (" + (System.nanoTime() - start) / 1_000_000 + " ms)");
+                        tally.probeMs = (System.nanoTime() - start) / 1_000_000;
+                        tally.added = true;
+                        notes.add("sets added (" + tally.probeMs + " ms)");
                     } catch (IOException | RuntimeException failure) {
                         probe.abort();
+                        tally.probeMs = (System.nanoTime() - start) / 1_000_000;
+                        tally.failed = true;
+                        tally.failure = failureOf(failure);
                         String why = failure.getMessage();
                         notes.add("probe failed (" + (failure instanceof ProbeFailure && why != null ? why
                                 : failure.getClass().getSimpleName()) + ")");
@@ -368,17 +461,12 @@ final class RtspSetup extends SocketFactory {
     static byte[][] cached(String key) {
         synchronized (CACHE) {
             Cached hit = CACHE.get(key);
-            if (hit == null) return null;
-            if (System.currentTimeMillis() - hit.at > CACHE_MS) {
-                CACHE.remove(key);
-                return null;
-            }
-            return hit.sets;
+            return hit == null ? null : hit.sets;
         }
     }
 
-    private static void store(String key, byte[][] sets) {
-        synchronized (CACHE) { CACHE.put(key, new Cached(sets, System.currentTimeMillis())); }
+    private static void store(String key, byte[][] sets, String sessionUrl) {
+        synchronized (CACHE) { CACHE.put(key, new Cached(sets, sessionUrl)); }
     }
 
     enum Need { NOTHING, PROFILE, SETS }
@@ -715,7 +803,7 @@ final class RtspSetup extends SocketFactory {
             this.owner = owner;
             this.video = video;
             this.h265 = "H265".equals(video.codec);
-            this.deadline = System.nanoTime() + PROBE_MS * 1_000_000L;
+            this.deadline = System.nanoTime() + RtspSetup.this.probeMs * 1_000_000L;
         }
 
         byte[][] run() throws IOException {
