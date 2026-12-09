@@ -114,6 +114,7 @@ If it plays in Home Assistant but not on the TV, the TV cannot reach or play its
 | Login refused | The address needs a user name and password |
 | Stream not found | The path names no stream, such as a go2rtc stream with another name |
 | Unsupported video format, Can't decode this video | The TV cannot decode the codec or resolution; try a substream |
+| Stream is missing its video setup | The stream leaves out its H.264 or H.265 setup and the camera never sends it in the video; see the go2rtc tip below |
 | No picture from the camera | Connected, but no video arrived in time |
 | WebRTC connection failed, Home Assistant could not open the camera | The relay through Home Assistant failed; check Home Assistant's log |
 | Camera certificate not trusted | An `rtsps` camera's certificate is self-signed or names another host, or changed after Home Assistant read it; see [rtsps cameras](#rtsps-cameras) |
@@ -125,7 +126,10 @@ Additional TV and camera tips:
 - **TV hardware decoder conflicts (Live TV / Netflix / Sony / MediaTek / Amlogic):** Herald automatically retries muted if audio fails and falls back to software decoding if the hardware decoder errors or stalls (`auto` and `hardware` both try hardware first). On TVs where Live TV or another app always holds the hardware decoder, set `select.<tv>_video_decoder` (or TV Settings → Display → More options → Video decoder) to **Software** to skip the hardware wait, or use a direct `mjpeg:` / `snapshot:` stream (or `transport: mjpeg` / `snapshot` on `show_card`) which uses no video decoder at all.
 - **WebRTC stuck on snapshot on some Android TV boxes (small UDP `rmem_max`):** WebRTC sends each keyframe as a rapid burst of UDP packets. Boxes with a small default kernel UDP receive buffer can drop large high-bitrate keyframes and stay on the poster. Lower the camera's stream bitrate or resolution (or put a lighter sub-stream first in `live.streams`) so keyframes fit comfortably in the TV's receive buffer.
 - **Slow WHEP startup on LAN-only go2rtc:** go2rtc waits for STUN gathering before answering WHEP; on LAN-only setups, setting `webrtc: { ice_servers: [] }` in go2rtc removes external STUN waits.
-- **Reolink NVR H.264 substreams (missing `fmtp` / `sprop-parameter-sets`):** Some Reolink NVR substreams omit `a=fmtp` or `sprop-parameter-sets` in RTSP SDP (`SDP format error` / `missing sprop parameter`), which Media3 rejects as `Unsupported video format`; use WebRTC/WHEP (via go2rtc) or a direct MJPEG stream for those channels.
+- **Streams that leave out their video setup (some Reolink NVR substreams, some go2rtc streams):** Some RTSP streams describe H.264 or H.265 video without its setup (`sprop-parameter-sets`). Herald reads the setup from the video itself and plays the stream. For a camera that never sends it, add a go2rtc stream that copies the video through ffmpeg, such as `front_fixed: ffmpeg:front#video=copy` (in Frigate, under `go2rtc` `streams`), and point the card at it. Frigate releases that bundle go2rtc older than 1.10.0 can send a broken H.264 setup; the same copy stream avoids it.
+- **Incomplete AAC audio:** A stream whose AAC audio track has an incomplete description plays without audio instead of failing.
+- **Backup view:** When `herald.show_card` shows a camera entity on a timed card and its direct stream fails before the first frame, the TV switches once to Home Assistant's MJPEG stream of that camera and shows **Backup view** in a corner of the picture. For a camera without its own MJPEG stream this is a still picture about twice a second. Sticky cards with no time limit, monitors and an explicit `transport` do not use it. Needs TV app 0.7.3 or newer.
+- **Frigate audio:** A muted card no longer asks Frigate's own WebRTC for the camera's audio.
 
 #### Diagnose a slow or uneven camera
 

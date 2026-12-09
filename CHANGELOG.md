@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.3
+
+Camera card updates: corner icon buttons, a backup view and RTSP fixes.
+
+### New
+- **Camera icon buttons.** Icon-only `on_focus` camera buttons sit in a corner of the picture and follow the Look. `camera_icon_buttons` picks the corner or keeps the bar, and `camera_icon_opacity` sets their opacity. ([#8](https://github.com/iwinties/herald/issues/8))
+- **Backup view.** If a timed camera card's stream fails before it starts, the TV switches to Home Assistant's MJPEG view of that camera and marks it **Backup view**.
+
+### Fixes
+- **RTSP streams missing their video setup** now play when the camera sends it in the video, and otherwise say so on the card. ([#1](https://github.com/iwinties/herald/issues/1))
+- **RTSP streams with incomplete AAC audio** play muted instead of failing.
+- **Frigate:** muted cards no longer ask Frigate's WebRTC for audio.
+- **Centered camera titles** keep their icon.
+
+**Upgrade.** Install the same APK edition over 0.7.2, update Herald in HACS, and restart Home Assistant.
+
 ## 0.7.2
 
 Fixes for older Android TVs and two new Pro blueprints.

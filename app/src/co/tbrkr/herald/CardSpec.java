@@ -87,6 +87,14 @@ final class CardSpec {
         if (m.containsKey("whep") && !url(m.get("whep"), false)) throw bad("video");
         if (m.containsKey("mjpeg") && !url(m.get("mjpeg"), false)) throw bad("video");
         if (m.containsKey("snapshot") && !url(m.get("snapshot"), false)) throw bad("video");
+        // A backup MJPEG view for a url source (PLAN-20261209-camera-icons-and-rtsp-setup T05).
+        Map<String, Object> fallback = null;
+        if (m.containsKey("fallback")) {
+            Object f = m.get("fallback");
+            if (!(f instanceof Map) || ((Map<?, ?>) f).size() != 1 || !m.containsKey("url")
+                    || !url(((Map<?, ?>) f).get("mjpeg"), false)) throw bad("video");
+            fallback = java.util.Collections.unmodifiableMap(Json.fields("mjpeg", ((Map<?, ?>) f).get("mjpeg")));
+        }
         Map<String, Object> webrtc = m.containsKey("webrtc") ? webrtc(m.get("webrtc")) : null;
         Object decoder = m.get("decoder");
         if (m.containsKey("decoder") && !("auto".equals(decoder) || "hardware".equals(decoder) || "software".equals(decoder)))
@@ -104,6 +112,7 @@ final class CardSpec {
             if (pin != null) result.put("cert_sha256", pin);
             if (decoder != null) result.put("decoder", decoder);
             if (bufferMs != null) result.put("buffer_ms", bufferMs);
+            if (fallback != null) result.put("fallback", fallback);
             return result;
         } catch (Settings.Invalid invalid) { throw bad("video"); }
     }

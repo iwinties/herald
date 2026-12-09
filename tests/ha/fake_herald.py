@@ -194,6 +194,7 @@ class FakeHerald:
             "chip_actions_v1": True,
             "style_v2": True,
             "style_v3": True,
+            "style_v4": True,
             "pro": True,
             "pro_source": "license",
             "edition": "remote_shortcut",

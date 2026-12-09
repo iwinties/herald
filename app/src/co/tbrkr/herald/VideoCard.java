@@ -126,10 +126,14 @@ final class VideoCard implements MediaState.Output {
         if (CameraTls.secure(url)) {
             // rtsps: Media3 opens rtsp://host:port over a TLS socket, with RTP inside it (PLAN-20261204-rtsps-direct).
             uri = Uri.parse(CameraTls.sessionUrl(url));
+            // RtspSetup fills in a missing H.264/H.265 setup and drops audio Media3 would refuse (PLAN-20261209 T04).
             factory = new RtspMediaSource.Factory().setForceUseRtpTcp(true)
-                    .setSocketFactory(new CameraTls((String) spec.video.get("cert_sha256")));
+                    .setSocketFactory(new RtspSetup(new CameraTls((String) spec.video.get("cert_sha256")),
+                            CameraTls.sessionUrl(url), m -> android.util.Log.i("Herald", m)));
         } else if ("rtsp".equals(uri.getScheme())) {
-            factory = new RtspMediaSource.Factory().setForceUseRtpTcp((boolean) spec.video.get("tcp"));
+            factory = new RtspMediaSource.Factory().setForceUseRtpTcp((boolean) spec.video.get("tcp"))
+                    .setSocketFactory(new RtspSetup(javax.net.SocketFactory.getDefault(), url,
+                            m -> android.util.Log.i("Herald", m)));
         } else factory = new DefaultMediaSourceFactory(context);
         MediaSource source = factory.createMediaSource(MediaItem.fromUri(uri));
         DefaultRenderersFactory renderers = new DefaultRenderersFactory(context).setEnableDecoderFallback(true);
@@ -191,7 +195,7 @@ final class VideoCard implements MediaState.Output {
         frames.set(0);
         perf = tile == null ? null : tile.start();
         if (CardSpec.web(spec)) { startWeb(generation); return; }
-        if (CardSpec.imageStream(spec)) { startMjpeg(generation, null, null, null); return; }
+        if (CardSpec.imageStream(spec)) { startMjpeg(generation, null, null, null, null); return; }
         String url = (String) spec.video.get("url");
         if (prepared == null && !MjpegParser.surelyVideoUrl(url)) {
             probeHttp(generation, url);
@@ -204,14 +208,16 @@ final class VideoCard implements MediaState.Output {
         main.postDelayed(timeout, (int) view.spec.video.get("timeout") * 1000L);
         java.net.HttpURLConnection[][] ref = new java.net.HttpURLConnection[1][];
         java.net.HttpURLConnection[] handle = MjpegPlayer.probeAsync(url, (kind, conn, ct) -> {
-            if (probe == ref[0]) probe = null;
-            if (!state.owns(generation)) {
+            // releasePlayer() clears probe, so a cancelled probe (released, retried, or replaced by the
+            // backup view under the same generation) must not start a second player.
+            if (probe != ref[0] || !state.owns(generation)) {
                 if (conn != null) MjpegPlayer.cancelProbe(new java.net.HttpURLConnection[]{conn});
                 return;
             }
+            probe = null;
             main.removeCallbacks(timeout);
             if (kind == MjpegParser.Kind.MJPEG || kind == MjpegParser.Kind.IMAGE) {
-                startMjpeg(generation, conn, ct, kind);
+                startMjpeg(generation, conn, ct, kind, null);
             } else {
                 startExo(generation, null);
             }
@@ -220,12 +226,26 @@ final class VideoCard implements MediaState.Output {
         probe = handle;
     }
 
+    @Override public boolean canFallBack() { return true; }
+
+    /** The backup MJPEG view after the primary failed before its first frame (T05). */
+    @Override public void startFallback(String url) {
+        if (closed || !state.owns(state.generation)) return;
+        framed = false;
+        frames.set(0);
+        perf = tile == null ? null : tile.start();
+        startMjpeg(state.generation, null, null, null, url);
+    }
+
+    /** targetOverride: the backup view's URL, or null to play the card's own source. */
     private void startMjpeg(long generation, java.net.HttpURLConnection existing, String existingCt,
-            MjpegParser.Kind probedKind) {
+            MjpegParser.Kind probedKind, String targetOverride) {
         CardSpec spec = view.spec;
         try {
-            boolean snapshotOnly = spec.video.containsKey("snapshot") || probedKind == MjpegParser.Kind.IMAGE;
-            String targetUrl = spec.video.containsKey("mjpeg") ? (String) spec.video.get("mjpeg")
+            boolean snapshotOnly = targetOverride == null
+                    && (spec.video.containsKey("snapshot") || probedKind == MjpegParser.Kind.IMAGE);
+            String targetUrl = targetOverride != null ? targetOverride
+                    : spec.video.containsKey("mjpeg") ? (String) spec.video.get("mjpeg")
                     : spec.video.containsKey("snapshot") ? (String) spec.video.get("snapshot")
                     : (String) spec.video.get("url");
             MjpegPlayer page = new MjpegPlayer(view.getContext(), spec.id, targetUrl, snapshotOnly,
@@ -568,12 +588,12 @@ final class VideoCard implements MediaState.Output {
         main.postDelayed(framePoll, 1000);
     }
 
-    @Override public void receipt(String status, boolean afterFirstFrame, String failure) {
+    @Override public void receipt(String status, boolean afterFirstFrame, String failure, String fallback) {
         boolean first = failures == 0 && retry == null;
         if ("failed".equals(status)) scheduleRetry();
         // Retries report only a recovery, not every failed attempt.
         if (!first && !"playing".equals(status)) return;
-        long ms = cards.videoMedia(view.spec, status, afterFirstFrame, failure);
+        long ms = cards.videoMedia(view.spec, status, afterFirstFrame, failure, fallback);
         if (ms >= 0) Log.i("Herald", "video " + view.spec.id + " " + (afterFirstFrame ? "ended" : status) + " " + ms);
     }
 }

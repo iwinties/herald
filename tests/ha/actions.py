@@ -1168,6 +1168,28 @@ async def exercise(hass, a, b, root):
     assert "a=mid:0\r\na=recvonly\r\n" in fb_muted.offers[0][1]
     assert x.webrtc_stats["muted_audio_sdps"] == before_muted_cnt + 1
 
+    # T10 (PLAN-20261209): Frigate's native WebRTC relays to its go2rtc, so a muted offer marks audio
+    # inactive there; an unmuted one keeps audio. The non-Frigate native case above stays recvonly.
+    frigate_sdps = []
+
+    async def capture_frigate(offer_sdp, session_id, send_message):
+        frigate_sdps.append(offer_sdp)
+        send_message(WebRTCAnswer(answer="v=0 frigate-answer"))
+
+    frigate_platform = SimpleNamespace(platform_name="frigate")
+    for attempt, muted, want in ((2, True, "a=mid:1\r\na=inactive\r\n"), (3, False, "a=mid:1\r\na=recvonly\r\n")):
+        before = x.webrtc_stats["muted_audio_sdps"]
+        a.webrtc_attempts[mt_tok] = attempt
+        a.webrtc_muted[mt_tok] = muted
+        with patch.object(native_cam, "platform", frigate_platform), \
+             patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=capture_frigate):
+            a.emit("video.offer", id="mute_mon", token=mt_tok, attempt=attempt)
+            await until(lambda: len(frigate_sdps) == (1 if muted else 2))
+        assert want in frigate_sdps[-1], frigate_sdps[-1]
+        assert "a=mid:0\r\na=recvonly\r\n" in frigate_sdps[-1], frigate_sdps[-1]
+        assert x.webrtc_stats["muted_audio_sdps"] == before + (1 if muted else 0)
+    print("PASS Frigate native WebRTC: muted offers mark audio inactive, unmuted keep it")
+
     # Provider-backed go2rtc camera: muted=True strips audio, muted=False leaves audio recvonly.
     go2rtc_primary_sdps = []
 
@@ -1176,19 +1198,19 @@ async def exercise(hass, a, b, root):
         send_message(WebRTCAnswer(answer="v=0 go2rtc-primary-answer"))
 
     fake_go2rtc = SimpleNamespace(domain="go2rtc")
-    a.webrtc_attempts[mt_tok] = 2
+    a.webrtc_attempts[mt_tok] = 4
     a.webrtc_muted[mt_tok] = True
     with patch.object(native_cam, "_webrtc_provider", fake_go2rtc), \
          patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=capture_go2rtc_primary):
-        a.emit("video.offer", id="mute_mon", token=mt_tok, attempt=2)
+        a.emit("video.offer", id="mute_mon", token=mt_tok, attempt=4)
         await until(lambda: len(go2rtc_primary_sdps) == 1)
     assert "a=mid:1\r\na=inactive\r\n" in go2rtc_primary_sdps[0]
 
-    a.webrtc_attempts[mt_tok] = 3
+    a.webrtc_attempts[mt_tok] = 5
     a.webrtc_muted[mt_tok] = False
     with patch.object(native_cam, "_webrtc_provider", fake_go2rtc), \
          patch.object(native_cam, "async_handle_async_webrtc_offer", side_effect=capture_go2rtc_primary):
-        a.emit("video.offer", id="mute_mon", token=mt_tok, attempt=3)
+        a.emit("video.offer", id="mute_mon", token=mt_tok, attempt=5)
         await until(lambda: len(go2rtc_primary_sdps) == 2)
     assert "a=mid:1\r\na=recvonly\r\n" in go2rtc_primary_sdps[1]
 
@@ -1204,7 +1226,7 @@ async def exercise(hass, a, b, root):
         {},
     )
     assert sanitized["last_path"] == "other" and sanitized["last_provider"] == "other" and sanitized["last_error"] == "other", sanitized
-    a.emit("video.closed", id="mute_mon", token=mt_tok, attempt=3)
+    a.emit("video.closed", id="mute_mon", token=mt_tok, attempt=5)
     await until(lambda: x.webrtc[mt_tok]["session"] is None)
     await east("clear_card", id="mute_mon")
     a.webrtc_muted.pop(mt_tok, None)
@@ -1819,6 +1841,30 @@ async def exercise(hass, a, b, root):
                        style={"blur": "soft", "surface": "gradient", "frame_accent": "brackets", "edge_glow": "top"}))["ok"]
     assert (await east("set_chip", id="c_v3_ok", text="Hi", style={"blur": "soft", "surface": "tinted"}))["ok"]
     print("PASS style_v3 pre-check protects older TVs and forwards all 4 visual primitives on updated TVs")
+    # Camera icon button options (PLAN-20261209-camera-icons-and-rtsp-setup T09) need style_v4.
+    b.flags["style_v4"] = False
+    await y.async_refresh()
+    for svc, kwargs in (
+        ("show_card", {"title": "Hi", "style": {"camera_icon_opacity": 40}}),
+        ("show_card", {"title": "Hi", "style": {"camera_icon_buttons": "top_end"}}),
+        ("show_monitor", {"streams": [stream], "style": {"camera_icon_buttons": "bar"}}),
+        ("save_look", {"id": "old_tv_v4", "style": {"camera_icon_buttons": "bottom_start"}}),
+    ):
+        res = (await action(hass, svc, device_id=y.device_id, **kwargs))[y.device_id]
+        assert not res["ok"] and res["error"] == "Update the TV app to use camera icon button options", (svc, res)
+    b.flags["style_v4"] = True
+    await y.async_refresh()
+    assert (await action(hass, "show_card", device_id=y.device_id, title="Icons",
+                         style={"camera_icon_buttons": "bottom_start", "camera_icon_opacity": 40}))[y.device_id]["ok"]
+    sent = b.seen("POST", "cards")[-1]
+    assert sent["style"]["camera_icon_buttons"] == "bottom_start" and sent["style"]["camera_icon_opacity"] == 40, sent
+    for bad in ({"camera_icon_opacity": 101}, {"camera_icon_buttons": "left"}):
+        try:
+            await action(hass, "show_card", device_id=y.device_id, title="Bad", style=bad)
+            assert False, f"expected invalid style {bad!r} to be rejected"
+        except vol.Invalid:
+            pass
+    print("PASS style_v4 pre-check protects older TVs and forwards camera icon button options on updated TVs")
     # Phase 2: timer_entity active/paused/idle + explicit countdown_until/countdown_format.
     from datetime import datetime, timedelta, timezone
     future_iso = (datetime.now(timezone.utc) + timedelta(minutes=12)).isoformat()
@@ -2425,6 +2471,62 @@ async def exercise(hass, a, b, root):
             assert "no live stream" in str(exc), str(exc)
     await east("clear_card", id="cam-mjpeg")
     assert cam_obj.camera_capabilities == orig_caps
+    # T06 (PLAN-20261209-camera-icons-and-rtsp-setup): a timed card's direct url gets a backup MJPEG view
+    # (HA's camera_proxy_stream) on TVs that list fallback, for any camera, never for monitors.
+    with_fallback = ("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback")
+    direct = {"url": "rtsp://fixture.invalid/live"}
+    backed = reach.add_fallback(hass, cam_entity, direct, "auto", with_fallback, timedelta(seconds=60))
+    assert backed["url"] == direct["url"], backed
+    assert "/api/camera_proxy_stream/" in backed["fallback"]["mjpeg"] and "authSig=" in backed["fallback"]["mjpeg"], backed
+    assert reach.add_fallback(hass, cam_entity, direct, "auto", with_fallback[:-1], timedelta(seconds=60)) == direct  # 0.7.2 TV
+    assert reach.add_fallback(hass, cam_entity, direct, "auto", with_fallback, None) == direct  # uncapped sticky
+    assert reach.add_fallback(hass, cam_entity, direct, "stream", with_fallback, timedelta(seconds=60)) == direct  # explicit transport
+    assert reach.add_fallback(hass, cam_entity, {"mjpeg": "x"}, "auto", with_fallback, timedelta(seconds=60)) == {"mjpeg": "x"}
+    assert not reach._has_native_mjpeg(cam_obj) and "fallback" in backed  # still-only camera still gets a backup
+    assert reach.transports_of([x]) == ("direct", "webrtc", "whep", "mjpeg", "snapshot")
+    a.flags["video_transports"] = list(with_fallback)
+    await x.async_refresh()
+    assert reach.transports_of([x]) == with_fallback
+    rtsp_source = patch("homeassistant.components.camera.async_get_stream_source",
+                        new=AsyncMock(return_value="rtsp://fixture.invalid/live"))
+    with rtsp_source:
+        # (1) timed card on a fallback TV: url plus a signed backup view
+        assert (await east("show_card", id="cam-fb", title="Porch", video={"camera": cam_entity}))["ok"]
+        posted = last(a, "cards")["video"]
+        assert posted["url"] == "rtsp://fixture.invalid/live", posted
+        assert "/api/camera_proxy_stream/" in posted["fallback"]["mjpeg"] and "authSig=" in posted["fallback"]["mjpeg"], posted
+        await east("clear_card", id="cam-fb")
+        # (3) uncapped sticky card: no backup, its signed URL would outlive nothing
+        assert (await east("show_card", id="cam-fb", title="Porch", style={"duration": 0, "sticky_cap": 0},
+                           video={"camera": cam_entity}))["ok"]
+        assert "fallback" not in last(a, "cards")["video"], last(a, "cards")["video"]
+        await east("clear_card", id="cam-fb")
+        # (4) explicit transport stream: no backup
+        assert (await east("show_card", id="cam-fb", title="Porch", video={"camera": cam_entity, "transport": "stream"}))["ok"]
+        assert "fallback" not in last(a, "cards")["video"], last(a, "cards")["video"]
+        await east("clear_card", id="cam-fb")
+    # (2) a 0.7.2 TV without fallback in video_transports never receives the key
+    a.flags["video_transports"] = list(with_fallback[:-1])
+    await x.async_refresh()
+    with rtsp_source:
+        assert (await east("show_card", id="cam-fb", title="Porch", video={"camera": cam_entity}))["ok"]
+        assert "fallback" not in last(a, "cards")["video"], last(a, "cards")["video"]
+        await east("clear_card", id="cam-fb")
+    # (6) diagnostics keep fallback reasons; an unknown value reads as other
+    a.flags["video_transports"] = list(with_fallback)
+    a.flags["last_camera"] = {"playback": "playing", "fallback": "connect"}
+    a.flags["last_card"] = {"state": "showing", "fallback": "sideways"}
+    await x.async_refresh()
+    diag_fb = await diagnostic()
+    assert diag_fb["status"]["last_camera"]["fallback"] == "connect", diag_fb["status"]["last_camera"]
+    assert diag_fb["status"]["last_card"]["fallback"] == "other", diag_fb["status"]["last_card"]
+    assert "fallback" in diag_fb["status"]["video_transports"]
+    a.flags.pop("last_camera")
+    a.flags["last_card"] = {}
+    a.flags["video_transports"] = ["direct", "webrtc", "whep", "mjpeg", "snapshot"]
+    await x.async_refresh()
+    print("PASS backup view: timed cards on fallback TVs get a signed camera_proxy_stream next to url, any camera; "
+          "0.7.2 TVs, uncapped sticky and explicit stream do not; diagnostics keep fallback")
     # Video decoder select entity and set_display gating
     await x.snapshot()
     x.async_update_listeners()

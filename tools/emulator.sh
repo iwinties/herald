@@ -1194,6 +1194,436 @@ def camera_rtsps():
         stop.set()
         server.close()
 
+def rtsp_setup():
+    # RtspSetup (PLAN-20261209-camera-icons-and-rtsp-setup T04) fills in a missing H.264 setup from the
+    # stream and drops AAC audio Media3 would refuse. Plain RTSP over TCP, one path per SDP variant:
+    # sprop (complete), nosprop (fmtp without sprop), nofmtp (no fmtp line), once (no sprop, and SPS/PPS
+    # only in each session's first access unit), badaudio (complete video plus AAC without fmtp), and
+    # never (no sprop and no SPS/PPS in the stream), which must fail with failure format.
+    address = socket.gethostbyname(socket.gethostname())
+    with open("/tmp/herald-testsrc.h264", "rb") as clip:
+        nals = [n for n in re.split(b"\x00\x00\x00\x01|\x00\x00\x01", clip.read()) if n]
+    units, unit = [], []
+    for nal in nals:
+        unit.append(nal)
+        if nal[0] & 0x1F in (1, 5):
+            units.append(unit)
+            unit = []
+    sps = next(n for n in nals if n[0] & 0x1F == 7)
+    pps = next(n for n in nals if n[0] & 0x1F == 8)
+    head = ("v=0\r\no=- 0 0 IN IP4 {a}\r\ns=Herald camera\r\nc=IN IP4 0.0.0.0\r\nt=0 0\r\na=control:*\r\n"
+            "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n").format(a=address)
+    full = "a=fmtp:96 packetization-mode=1;profile-level-id={p};sprop-parameter-sets={s},{q}\r\n".format(
+        p=sps[1:4].hex(), s=base64.b64encode(sps).decode(), q=base64.b64encode(pps).decode())
+    video_control = "a=control:trackID=0\r\n"
+    sdps = {
+        "sprop": head + full + video_control,
+        "nosprop": head + "a=fmtp:96 packetization-mode=1\r\n" + video_control,
+        "nofmtp": head + video_control,
+        "once": head + "a=fmtp:96 packetization-mode=1\r\n" + video_control,
+        "badaudio": head + full + video_control
+                    + "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=control:trackID=1\r\n",
+        "never": head + "a=fmtp:96 packetization-mode=1\r\n" + video_control,
+    }
+    stop = threading.Event()
+    server = socket.socket()
+    server.bind((address, 0))
+    server.listen(16)
+    server.settimeout(0.5)
+    port = server.getsockname()[1]
+    describes = {}
+
+    def packets(unit, seq, stamp):
+        out = []
+        for i, nal in enumerate(unit):
+            last = i == len(unit) - 1
+            if len(nal) <= 1400:
+                parts = [nal]
+            else:
+                body = nal[1:]
+                chunks = [body[o:o + 1398] for o in range(0, len(body), 1398)]
+                parts = [bytes([(nal[0] & 0xE0) | 28, (nal[0] & 0x1F) | (0x80 if j == 0 else 0)
+                                | (0x40 if j == len(chunks) - 1 else 0)]) + c for j, c in enumerate(chunks)]
+            for j, part in enumerate(parts):
+                marker = 0x80 if last and j == len(parts) - 1 else 0
+                header = bytes([0x80, marker | 96]) + seq.to_bytes(2, "big") + stamp.to_bytes(4, "big") + b"HRLD"
+                out.append(b"$\x00" + len(header + part).to_bytes(2, "big") + header + part)
+                seq = (seq + 1) & 0xFFFF
+        return out, seq
+
+    def stream(conn, lock, done, variant):
+        seq, stamp, first = 1, 0, True
+        while not stop.is_set() and not done.is_set():
+            for unit in units:
+                keep = unit
+                if variant == "never" or (variant == "once" and not first):
+                    keep = [n for n in unit if n[0] & 0x1F not in (7, 8)]
+                first = False
+                frames, seq = packets(keep, seq, stamp)
+                stamp = (stamp + 9000) & 0xFFFFFFFF
+                try:
+                    with lock:
+                        for frame in frames:
+                            conn.sendall(frame)
+                except OSError:
+                    return
+                time.sleep(0.1)
+                if stop.is_set() or done.is_set():
+                    return
+
+    def answer(conn):
+        lock, done = threading.Lock(), threading.Event()
+        with conn:
+            conn.settimeout(30)
+            data = b""
+            variant = None
+            try:
+                while not stop.is_set():
+                    while True:
+                        if data[:1] == b"$":
+                            if len(data) >= 4 and len(data) >= 4 + int.from_bytes(data[2:4], "big"):
+                                data = data[4 + int.from_bytes(data[2:4], "big"):]  # RTCP from the player
+                                continue
+                        elif b"\r\n\r\n" in data:
+                            break
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            return
+                        data += chunk
+                    head_bytes, data = data.split(b"\r\n\r\n", 1)
+                    lines = head_bytes.decode("latin-1").split("\r\n")
+                    method, target = lines[0].split(" ")[:2]
+                    cseq = next((l.split(":", 1)[1].strip() for l in lines[1:] if l.lower().startswith("cseq:")), "0")
+                    extra, body = "", ""
+                    path = target.split("://", 1)[-1].split("/", 1)[-1].split("/")[0].split("?")[0]
+                    if method == "DESCRIBE":
+                        if path not in sdps:
+                            with lock:
+                                conn.sendall(f"RTSP/1.0 404 Not Found\r\nCSeq: {cseq}\r\n\r\n".encode())
+                            continue
+                        variant = path
+                        describes[path] = describes.get(path, 0) + 1
+                        body = sdps[path]
+                        extra = f"Content-Base: rtsp://{address}:{port}/{path}/\r\nContent-Type: application/sdp\r\n"
+                    elif method == "OPTIONS":
+                        extra = "Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN, GET_PARAMETER\r\n"
+                    elif method == "SETUP":
+                        extra = "Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nSession: 4F2A92;timeout=60\r\n"
+                    elif method == "PLAY":
+                        extra = (f"Session: 4F2A92\r\nRange: npt=0.000-\r\n"
+                                 f"RTP-Info: url=rtsp://{address}:{port}/{variant}/trackID=0;seq=1;rtptime=0\r\n")
+                    elif method == "TEARDOWN":
+                        done.set()
+                    reply = f"RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n{extra}Content-Length: {len(body)}\r\n\r\n{body}"
+                    with lock:
+                        conn.sendall(reply.encode())
+                    if method == "PLAY":
+                        threading.Thread(target=stream, args=(conn, lock, done, variant), daemon=True).start()
+                    if method == "TEARDOWN":
+                        return
+            except (OSError, ValueError):
+                return
+            finally:
+                done.set()
+
+    def accept():
+        while not stop.is_set():
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            threading.Thread(target=answer, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=accept, daemon=True).start()
+    readings = []
+    try:
+        cases = [("sprop", "playing", None), ("nosprop", "playing", None), ("nofmtp", "playing", None),
+                 ("once", "playing", None), ("badaudio", "playing", None), ("never", "failed", "format")]
+        for variant, state, reason in cases:
+            ident = "setup-" + variant
+            cursor = request("status")["event_seq"]
+            request("cards", "POST", {"id": ident, "title": "Camera check",
+                                      "video": {"url": f"rtsp://{address}:{port}/{variant}", "timeout": 60},
+                                      "style": {"duration": 0}})
+            try:
+                seen = None
+                for _ in range(60):
+                    seen = next((e for e in request(f"events?after={cursor}&wait=0")["events"]
+                                 if e["type"] == "card.media" and e.get("id") == ident
+                                 and e.get("state") in ("playing", "failed")), None)
+                    if seen:
+                        break
+                    time.sleep(0.25)
+                require(seen, f"{variant}: no card.media playing or failed event within 15 s")
+                require(seen["state"] == state and seen.get("failure") == reason,
+                        f"{variant}: {seen.get('state')} {seen.get('failure')!r}, want {state} {reason}")
+                readings.append(f"{variant} {state}" + (f" {reason}" if reason else f" in {seen.get('ms')} ms"))
+            finally:
+                request("cards/" + ident, "DELETE")
+        # A complete SDP is never probed; a missing setup is probed once on a second connection.
+        require(describes.get("sprop") == 1 and describes.get("badaudio") == 1, f"probed a complete SDP: {describes}")
+        require(all(describes.get(v, 0) >= 2 for v in ("nosprop", "nofmtp", "once")), f"no probe: {describes}")
+        return "rtsp setup: " + ", ".join(readings) + f"; DESCRIBE counts {describes}"
+    finally:
+        stop.set()
+        server.close()
+
+SOLID = (40, 120, 200)
+
+def solid_mjpeg(rgb=SOLID):
+    """An MJPEG camera that streams one solid 1280x720 frame, for pixel checks."""
+    frame = io.BytesIO()
+    Image.new("RGB", (1280, 720), rgb).save(frame, "JPEG", quality=95)
+    jpeg = frame.getvalue()
+
+    class Camera(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.end_headers()
+            try:
+                while True:
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpeg)
+                                     + jpeg + b"\r\n")
+                    self.wfile.flush()
+                    time.sleep(0.25)
+            except OSError:
+                return
+
+    server = ThreadingHTTPServer((socket.gethostbyname(socket.gethostname()), 0), Camera)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, f"http://{server.server_address[0]}:{server.server_address[1]}/camera.mjpg"
+
+def wait_event(cursor, match, seconds):
+    for _ in range(int(seconds * 4)):
+        found = next((e for e in request(f"events?after={cursor}&wait=0")["events"] if match(e)), None)
+        if found:
+            return found
+        time.sleep(0.25)
+    return None
+
+def frame_box(image, rgb=SOLID, tolerance=24):
+    """Box (left, top, right, bottom) of the camera frame: the dense region of frame-coloured pixels.
+    Thin UI accents in a similar blue (the sidebar's selected-row outline) must not widen it, so keep
+    the columns holding >= 30% of the busiest column's matches, then the rows within that span."""
+    width, height = image.size
+    data = list(image.getdata())
+    near = [all(abs(a - b) <= tolerance for a, b in zip(p, rgb)) for p in data]
+    columns = [sum(near[y * width + x] for y in range(height)) for x in range(width)]
+    if not max(columns):
+        return None
+    dense = [x for x, n in enumerate(columns) if n >= 0.3 * max(columns)]
+    left, right = dense[0], dense[-1] + 1
+    rows = [sum(near[y * width + left:y * width + right]) for y in range(height)]
+    dense = [y for y, n in enumerate(rows) if n >= 0.3 * max(rows)]
+    return left, dense[0], right, dense[-1] + 1
+
+def show_camera(ident, video, style, buttons=None, title=""):
+    request("cards/clear", "POST", {"all": True})
+    time.sleep(1.0)
+    cursor = request("status")["event_seq"]
+    card = {"id": ident, "title": title, "look": "viewport", "video": video, "style": dict({"duration": 0}, **style)}
+    if buttons:
+        card["buttons"] = buttons
+    request("cards", "POST", card)
+    playing = wait_event(cursor, lambda e: e["type"] == "card.media" and e.get("id") == ident
+                         and e.get("state") in ("playing", "failed"), 15)
+    require(playing and playing["state"] == "playing", f"{ident}: {playing and playing.get('state')!r}, want playing")
+    return playing
+
+def white_pixels(image, box):
+    return sum(1 for p in image.crop(box).getdata() if min(p) >= 235)
+
+def camera_title():
+    # PLAN-20261209-camera-icons-and-rtsp-setup T02: on a camera card whose header sits over the video, a
+    # centered title keeps its icon on the same line instead of stacking the icon above it.
+    server, url = solid_mjpeg()
+    shots = {}
+    try:
+        for name, icon in (("icon", "mdi:doorbell-video"), ("plain", "none")):
+            style = {"focus": "never", "camera_header": "overlay", "live_badge": "hide", "text_align": "center",
+                     "icon": icon}
+            show_camera("title", {"mjpeg": url}, style, title="Front Porch")
+            time.sleep(1.0)
+            png, frame = screenshot()
+            if name == "icon":
+                with open("/tmp/herald-e21-camera-title.png", "wb") as out:
+                    out.write(png)
+            box = frame_box(frame)
+            require(box and box[2] - box[0] >= 400, f"{name}: camera frame not found: {box}")
+            # The header's scrim darkens the top of the picture, so take the top from the 16:9 frame's width.
+            left, _, right, bottom = box
+            top = bottom - round((right - left) * 9 / 16)
+            region = (left, top, right, top + 3 * (bottom - top) // 10)
+            crop = frame.crop(region)
+            white = [(x, y) for y in range(crop.height) for x in range(crop.width) if min(crop.getpixel((x, y))) >= 235]
+            require(len(white) >= 150, f"{name}: only {len(white)} white title pixels")
+            ys = [y for _, y in white]
+            xs = [x for x, _ in white]
+            shots[name] = (max(ys) - min(ys) + 1, (min(xs) + max(xs)) / 2, right - left)
+        # Stacked, the icon adds its own line above the title, so the white group gets about twice as tall.
+        icon_span, icon_centre, width = shots["icon"]
+        plain_span = shots["plain"][0]
+        require(icon_span <= 1.4 * plain_span,
+                f"title group {icon_span} px tall with an icon vs {plain_span} px without: the icon stacks above the title")
+        require(abs(icon_centre - width / 2) <= 0.06 * width,
+                f"title group centre {icon_centre:.0f} of {width}: not centred")
+        return (f"centered overlay title: group {icon_span} px tall with icon, {plain_span} px without; "
+                f"centre {icon_centre:.0f} of {width}")
+    finally:
+        request("cards/clear", "POST", {"all": True})
+        server.shutdown()
+
+def camera_fallback():
+    # PLAN-20261209-camera-icons-and-rtsp-setup T05: a card whose url fails before its first frame switches to
+    # video.fallback.mjpeg, plays it with a Backup view label in a corner, and reports the first failure as fallback.
+    server, url = solid_mjpeg()
+    address = socket.gethostbyname(socket.gethostname())
+    # An http source that accepts and never answers: the card times out while the TV's HTTP probe still waits.
+    hang = socket.socket()
+    hang.bind((address, 0))
+    hang.listen(8)
+    hang.settimeout(0.5)
+    held, stop = [], threading.Event()
+
+    def hold():
+        while not stop.is_set():
+            try:
+                conn, _ = hang.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            held.append(conn)
+
+    threading.Thread(target=hold, daemon=True).start()
+
+    def backup(ident, source, timeout):
+        request("cards/clear", "POST", {"all": True})
+        time.sleep(1.0)
+        cursor = request("status")["event_seq"]
+        request("cards", "POST", {"id": ident, "title": "Backup", "look": "viewport",
+                                  "style": {"duration": 0, "camera_header": "overlay"},
+                                  "video": {"url": source, "timeout": timeout, "fallback": {"mjpeg": url}}})
+        return cursor, wait_event(cursor, lambda e: e["type"] == "card.media" and e.get("id") == ident
+                                  and e.get("state") in ("playing", "failed"), 15)
+
+    try:
+        transports = request("status").get("video_transports") or []
+        require("fallback" in transports, f"video_transports {transports} lacks fallback")
+        _, seen = backup("fallback", f"rtsp://{address}:1/x", 12)
+        require(seen and seen["state"] == "playing" and seen.get("fallback") == "connect",
+                f"fallback card: {seen}, want playing with fallback connect")
+        # After the stall watch has started: the label is still there, in the bottom start corner (a header over
+        # the video keeps the top), and the middle is picture.
+        time.sleep(2.5)
+        png, frame = screenshot()
+        with open("/tmp/herald-e23-camera-fallback.png", "wb") as out:
+            out.write(png)
+        box = frame_box(frame)
+        require(box and box[2] - box[0] >= 400, f"backup MJPEG frame not on screen: {box}")
+        left, top, right, bottom = box
+        width, height = right - left, bottom - top
+        label = white_pixels(frame, (left, bottom - height // 4, left + width // 2, bottom))
+        require(label >= 40, f"Backup view label not in the bottom start corner ({label} white pixels)")
+        middle = frame.getpixel(((left + right) // 2, (top + bottom) // 2))
+        require(all(abs(a - b) <= 24 for a, b in zip(middle, SOLID)), f"middle of the picture covered: {middle}")
+        camera = request("status").get("last_camera") or {}
+        require(camera.get("fallback") == "connect", f"last_camera {camera} lacks fallback connect")
+        first_ms = seen.get("ms")
+        # A probe still waiting on the first source when the backup takes over must not start a second player.
+        cursor, seen = backup("fallback-http", f"http://{address}:{hang.getsockname()[1]}/live", 3)
+        require(seen and seen["state"] == "playing" and seen.get("fallback") == "no_picture",
+                f"hanging http card: {seen}, want playing with fallback no_picture")
+        time.sleep(8)
+        failed = [e for e in request(f"events?after={cursor}&wait=0")["events"]
+                  if e["type"] == "card.media" and e.get("id") == "fallback-http" and e.get("state") == "failed"]
+        require(len(held) == 1 and not failed,
+                f"after the probe gave up: {len(held)} connections to the first source (want 1), failed events {failed}")
+        return (f"backup view playing in {first_ms} ms; label {label} px in the corner, middle clear; "
+                f"hanging http source: backup in {seen.get('ms')} ms, one connection, no second player")
+    finally:
+        request("cards/clear", "POST", {"all": True})
+        stop.set()
+        hang.close()
+        for conn in held:
+            conn.close()
+        server.shutdown()
+
+def camera_icons():
+    # iwinties/herald#8 (PLAN-20261209-camera-icons-and-rtsp-setup T01): icon-only on_focus buttons are
+    # small faces in the card's corner, not a bar across the picture; Right moves, OK presses, Back dismisses.
+    server, url = solid_mjpeg()
+    try:
+        icons = [{"id": "a", "icon": "mdi:arrow-expand", "action": "event", "keep": True},
+                 {"id": "b", "icon": "mdi:close", "action": "event"}]
+        style = {"focus": "auto", "camera_buttons": "on_focus", "camera_header": "none"}
+        show_camera("icons", {"mjpeg": url}, style, icons)
+        time.sleep(1.5)
+        png, frame = screenshot()
+        with open("/tmp/herald-e20-camera-icons.png", "wb") as out:
+            out.write(png)
+        box = frame_box(frame)
+        require(box and box[2] - box[0] >= 400, f"camera frame not found: {box}")
+        left, top, right, bottom = box
+        width, height = right - left, bottom - top
+        row = bottom - round(0.12 * height)
+        strip = [frame.getpixel((x, row)) for x in range(left + width // 10, left + 6 * width // 10)]
+        clear = sum(1 for p in strip if all(abs(a - b) <= 24 for a, b in zip(p, SOLID))) / len(strip)
+        require(clear >= 0.95, f"bottom strip only {clear:.0%} picture: a bar covers the video")
+        corner = white_pixels(frame, (right - width // 4, bottom - 3 * height // 10, right, bottom))
+        require(corner >= 300, f"selected corner button not found ({corner} white pixels)")
+        cursor = request("status")["event_seq"]
+        key("DPAD_RIGHT")
+        time.sleep(0.8)
+        key("DPAD_CENTER")
+        pressed = wait_event(cursor, lambda e: e["type"] == "card.button" and e.get("id") == "icons", 3)
+        require(pressed and pressed.get("button") == "b", f"press after Right: {pressed!r}")
+        show_camera("icons", {"mjpeg": url}, style, icons)
+        cursor = request("status")["event_seq"]
+        key("BACK")
+        ended = wait_event(cursor, lambda e: e["type"] == "card.ended" and e.get("id") == "icons", 3)
+        require(ended and ended.get("reason") == "dismissed", f"Back: {ended!r}")
+        # T09: camera_icon_buttons moves the faces to the start corner, or opts back into the bar.
+        show_camera("icons", {"mjpeg": url}, dict(style, camera_icon_buttons="bottom_start"), icons)
+        time.sleep(1.5)
+        _, frame = screenshot()
+        left, top, right, bottom = frame_box(frame)
+        width, height = right - left, bottom - top
+        start = white_pixels(frame, (left, bottom - 3 * height // 10, left + width // 4, bottom))
+        require(start >= 300, f"bottom_start: selected button not in the start corner ({start} white pixels)")
+        # top_end under the default header bar: the faces sit in the picture's top corner, below the bar.
+        show_camera("icons", {"mjpeg": url}, dict(style, camera_header="bar", camera_icon_buttons="top_end"), icons,
+                    title="Porch")
+        time.sleep(1.5)
+        _, frame = screenshot()
+        left, top, right, bottom = frame_box(frame)
+        width, height = right - left, bottom - top
+        top_end = white_pixels(frame, (right - width // 4, top, right, top + 3 * height // 10))
+        require(top_end >= 1500, f"top_end under a header bar: only {top_end} selected pixels inside the picture's top corner")
+        show_camera("icons", {"mjpeg": url}, dict(style, camera_icon_buttons="bar"), icons)
+        time.sleep(1.5)
+        _, frame = screenshot()
+        left, top, right, bottom = frame_box(frame)
+        width, height = right - left, bottom - top
+        row = bottom - round(0.12 * height)
+        strip = [frame.getpixel((x, row)) for x in range(left + width // 10, left + 6 * width // 10)]
+        barred = sum(1 for p in strip if all(abs(a - b) <= 24 for a, b in zip(p, SOLID))) / len(strip)
+        require(barred < 0.6, f"bar: bottom strip still {barred:.0%} picture, want the bar across it")
+        return (f"corner faces: bottom strip {clear:.0%} picture, {corner} selected pixels in the corner, "
+                f"Right then OK pressed b, Back dismissed; bottom_start {start} pixels in the start corner, "
+                f"top_end under a header bar {top_end} pixels in the picture's top corner, "
+                f"bar leaves {barred:.0%} picture in the strip")
+    finally:
+        request("cards/clear", "POST", {"all": True})
+        server.shutdown()
+
 def tls():
     info = request("info")
     for flag in ("-tls1_2", "-tls1_3"):  # Both supported by the API 36 image.
@@ -1361,6 +1791,10 @@ when(paired, "E16", chip_navigation)
 when(paired, "E17", chip_monitor_sides)
 when(paired, "E18", camera_failures)
 when(paired, "E19", camera_rtsps)
+when(paired, "E20", camera_icons)
+when(paired, "E21", camera_title)
+when(paired, "E22", rtsp_setup)
+when(paired, "E23", camera_fallback)
 when(paired, "E02", lambda: card_back(False))
 when(paired, "E03", lambda: card_back(True))
 when(installed, "E04", navigation)
@@ -1387,6 +1821,11 @@ fi
 for label in focused idle restored; do
     if inside test -s "/tmp/herald-e16-$label.png"; then
         inside cat "/tmp/herald-e16-$label.png" > "$root/out/e16-close-$label.png"
+    fi
+done
+for shot in e20-camera-icons e21-camera-title e23-camera-fallback; do
+    if inside test -s "/tmp/herald-$shot.png"; then
+        inside cat "/tmp/herald-$shot.png" > "$root/out/$shot.png"
     fi
 done
 if inside test -s /tmp/herald-hud-chip-focus.webp; then

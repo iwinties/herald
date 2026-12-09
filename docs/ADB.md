@@ -9,7 +9,7 @@ From a computer with Android platform-tools (`adb` on PATH) and either `aapt2` o
 ```sh
 tools/install-adb.sh 192.0.2.10
 # Use this edition to keep the physical remote shortcut.
-tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-0.7.2-remote-shortcut.apk'
+tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-0.7.3-remote-shortcut.apk'
 ```
 
 The helper defaults to TCP 5555 for a bare host and to `out/herald.apk`. It installs or updates the package and checks the package path and installed version against the APK. When `aapt2` is unavailable, it checks that the installed APK matches the source checksum before reporting its version. For an update, select the same edition you want to keep. Both editions use the same app ID.
@@ -26,7 +26,7 @@ tools/install-adb.sh '<box>:<connection-port>' --start-receiving --port 8080
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.7.2
+version=0.7.3
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
@@ -51,7 +51,7 @@ The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<vers
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.7.2  # Set this to the release you downloaded.
+version=0.7.3  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 sha256sum -c "$apk.sha256"
 adb connect "$serial"

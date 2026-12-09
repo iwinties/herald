@@ -19,7 +19,8 @@ final class Style {
             "chip_tooltip_padding", "normal", "chip_tooltip_shadow", "soft"));
     static final Map<String, Object> CAMERA_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "camera_header", "bar", "live_badge", "show", "live_badge_color", "auto",
-            "camera_buttons", "always", "wall_labels", "show", "media_fit", "fit"));
+            "camera_buttons", "always", "camera_icon_buttons", "bottom_end", "camera_icon_opacity", 65,
+            "wall_labels", "show", "media_fit", "fit"));
     static final Map<String, Object> CARD_STYLE_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "padding", "normal", "image_position", "bottom", "max_lines", 0,
             "text_align", "start", "progress_bar", "none"));
@@ -158,6 +159,8 @@ final class Style {
                 case "camera_header": v = Settings.choice(v, field, "bar overlay brief none"); break;
                 case "live_badge": v = Settings.choice(v, field, "show dot dot_live hide"); break;
                 case "camera_buttons": v = Settings.choice(v, field, "always on_focus"); break;
+                case "camera_icon_buttons": v = Settings.choice(v, field, "bottom_end bottom_start top_end bar"); break;
+                case "camera_icon_opacity": v = Settings.integer(v, field, 0, 100); break;
                 case "wall_labels": v = Settings.choice(v, field, "show top hide"); break;
                 case "media_fit": v = Settings.choice(v, field, "fit crop"); break;
                 case "image_position": v = Settings.choice(v, field, "bottom left right"); break;

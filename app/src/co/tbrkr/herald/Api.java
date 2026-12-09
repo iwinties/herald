@@ -145,13 +145,14 @@ final class Api {
                 status.put("chip_actions_v1", true);
                 status.put("style_v2", true);
                 status.put("style_v3", true);
+                status.put("style_v4", true);
                 status.put("pro", entitlements.isPro());
                 status.put("pro_source", entitlements.status().get("source"));
                 status.put("pro_deactivated", entitlements.isDeactivated());
                 status.put("edition", backend.edition());
                 // Video URL schemes this app plays; the integration sends rtsps only when listed (PLAN-20261204-rtsps-direct).
                 status.put("video_schemes", Arrays.asList("http", "https", "rtsp", "rtsps"));
-                status.put("video_transports", Arrays.asList("direct", "webrtc", "whep", "mjpeg", "snapshot"));
+                status.put("video_transports", Arrays.asList("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback"));
                 status.put("chips", chips.rows().size());
                 status.put("images", images.count());
                 status.put("event_seq", events.latest());

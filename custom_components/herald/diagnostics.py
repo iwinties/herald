@@ -125,7 +125,7 @@ def receiver_status(source):
     if "video_transports" in source:
         result["video_transports"] = [
             t
-            for t in ("direct", "webrtc", "whep", "mjpeg", "snapshot")
+            for t in ("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback")
             if t in rows(source["video_transports"])
         ]
     card = source.get("last_card")
@@ -139,6 +139,7 @@ def receiver_status(source):
             kind=("image", "video"),
             reason=CARD_REASONS,
             failure=PLAYBACK_FAILURES,
+            fallback=PLAYBACK_FAILURES + ("unknown",),
         )
     camera = source.get("last_camera")
     if isinstance(camera, Mapping):
@@ -151,6 +152,7 @@ def receiver_status(source):
             preview=("none", "offered", "displayed", "live_first", "failed"),
             playback=("playing", "failed_before_frame", "failed_after_frame"),
             failure=PLAYBACK_FAILURES,
+            fallback=PLAYBACK_FAILURES + ("unknown",),
         )
     audio = source.get("last_audio")
     if isinstance(audio, str):

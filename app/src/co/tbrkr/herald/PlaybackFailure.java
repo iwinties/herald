@@ -25,6 +25,10 @@ final class PlaybackFailure {
     static final PlaybackFailure NO_PICTURE = new PlaybackFailure("no_picture", "No picture from the camera");
     static final PlaybackFailure CERTIFICATE = new PlaybackFailure("certificate", "Camera certificate not trusted");
     static final PlaybackFailure TLS = new PlaybackFailure("tls", "Secure connection failed");
+    /** Media3 refused the stream description: no H.264/H.265 setup (sprop) or no fmtp (PLAN-20261209 T03). */
+    static final PlaybackFailure SETUP = new PlaybackFailure("format", "Stream is missing its video setup");
+    private static final String[] SETUP_MESSAGES = {
+        "missing attribute fmtp", "missing sprop", "empty sprop value", "missing profile-level-id"};
 
     /** Media3's RTSP refusal ("DESCRIBE 404") and HTTP status ("Response code: 404") messages. */
     private static final Pattern STATUS = Pattern.compile(
@@ -59,8 +63,9 @@ final class PlaybackFailure {
             if (message == null) continue;
             Matcher m = STATUS.matcher(message.trim());
             if (m.matches()) return status(Integer.parseInt(m.group(1)));
-            if (message.equals("No playable track.") || message.equals("SDP format error.")
-                    || message.toLowerCase(java.util.Locale.ROOT).contains("missing attribute fmtp"))
+            String lower = message.toLowerCase(java.util.Locale.ROOT);
+            for (String setup : SETUP_MESSAGES) if (lower.contains(setup)) return SETUP;
+            if (message.equals("No playable track.") || message.equals("SDP format error."))
                 return new PlaybackFailure("format", "Unsupported video format");
         }
         if (code == IO_NETWORK_CONNECTION_FAILED) return connect(where);

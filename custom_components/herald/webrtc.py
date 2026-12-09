@@ -123,6 +123,14 @@ def stats():
     }
 
 
+def _is_frigate(entity):
+    """True for a Frigate integration camera (its native WebRTC relays the offer to Frigate's go2rtc)."""
+    try:
+        return getattr(getattr(entity, "platform", None), "platform_name", None) == "frigate"
+    except Exception:  # noqa: BLE001 - an odd entity is simply not Frigate
+        return False
+
+
 def _provider_domain(provider):
     domain = getattr(provider, "domain", None)
     return domain if isinstance(domain, str) and _SAFE_SLUG.fullmatch(domain) else None
@@ -308,8 +316,29 @@ def transports_of(boxes):
     if not found:
         return BASE_TRANSPORTS
     return tuple(
-        t for t in ("direct", "webrtc", "whep", "mjpeg", "snapshot") if t in found
+        t for t in ("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback") if t in found
     ) or BASE_TRANSPORTS
+
+
+def add_fallback(hass, entity_id, resolved, transport, transports, signed_ttl):
+    """A timed card's direct url gets a backup MJPEG view (PLAN-20261209-camera-icons-and-rtsp-setup T06).
+
+    HA's camera_proxy_stream serves any camera: the integration's own MJPEG, or HA's base stream of
+    async_camera_image every frame_interval (0.5 s). Only TVs that list fallback receive it.
+    """
+    if (
+        transport != "auto"
+        or "url" not in resolved
+        or "mjpeg" not in transports
+        or "fallback" not in transports
+        or signed_ttl is None
+    ):
+        return resolved
+    try:
+        backup = _signed_camera_url(hass, entity_id, "mjpeg", ttl=signed_ttl)["mjpeg"]
+    except ServiceValidationError:
+        return resolved  # no internal URL: the card still plays its direct url, just without a backup
+    return {**resolved, "fallback": {"mjpeg": backup}}
 
 
 def _internal_base(hass):
@@ -923,7 +952,10 @@ async def handle_offer(box, token, entry, attempt, run):
         active_provider = None
         native_exc = None
         primary_domain = None if has_native else _provider_domain(getattr(entity, "webrtc_provider", None))
-        primary_sdp = _offer_sdp_for_provider(reply["sdp"], offer_muted, primary_domain)
+        # Frigate's native WebRTC hands the offer to its go2rtc, so a muted card marks audio inactive
+        # there too (PLAN-20261209-camera-icons-and-rtsp-setup T10); other native providers keep the SDP.
+        mute_domain = "go2rtc" if has_native and _is_frigate(entity) else primary_domain
+        primary_sdp = _offer_sdp_for_provider(reply["sdp"], offer_muted, mute_domain)
         if st is not None:
             st["last_path"] = "native" if has_native else "provider"
             st["last_provider"] = primary_domain

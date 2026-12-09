@@ -350,6 +350,8 @@ public final class PureTest {
         videoEnded();
         pass("video error after the first frame shows Live view ended and keeps the card");
         playbackFailures();
+        rtspSetup();
+        mediaFallback();
         pass("a failed feed names its reason: host, connection, timeout, login, missing stream, format, decoder, WebRTC");
         stallWatch();
         pass("video: no new frame for 4 s reports a stall, new frames clear it, 30 s ends it");
@@ -565,6 +567,8 @@ public final class PureTest {
         eq("Off", SettingsModel.fieldValue("enabled", false), "boolean");
         eq("3 s", SettingsModel.fieldValue("duration", 3), "duration unit");
         eq("Top left", SettingsModel.fieldValue("chip_placement", "top_left"), "placement");
+        eq("Bottom end", SettingsModel.fieldValue("camera_icon_buttons", "bottom_end"), "icon button corner label");
+        eq("Bar", SettingsModel.fieldValue("camera_icon_buttons", "bar"), "icon button bar label");
         eq("my_Look", SettingsModel.fieldValue("chip_look", "my_Look"), "literal look id");
         eq(7, SettingsModel.statusRows(Json.fields(), List.of(), List.of(), false).size(), "compact status");
         pass("settings app: the sections and the Status rows, with — for unknown values");
@@ -1558,6 +1562,7 @@ public final class PureTest {
                 {"label","none category"}, {"size","full"},
                 {"camera_header","bar overlay brief none"}, {"live_badge","show dot dot_live hide"},
                 {"live_badge_color","auto #FF5252"}, {"camera_buttons","always on_focus"},
+                {"camera_icon_buttons","bottom_end bottom_start top_end bar"},
                 {"wall_labels","show top hide"}, {"media_fit","fit crop"},
                 {"padding","compact normal roomy"}, {"image_position","bottom left right"},
                 {"text_align","start center"}, {"progress_bar","none bottom"},
@@ -1576,11 +1581,20 @@ public final class PureTest {
             s.resolve("general", Json.fields("max_lines", 11));
             throw new AssertionError("accepted invalid max_lines");
         } catch (Settings.Invalid invalid) { eq("style.max_lines", invalid.field, "max_lines bound"); }
+        eq(0, s.resolve("general", Json.fields("camera_icon_opacity", 0)).fields.get("camera_icon_opacity"), "camera_icon_opacity 0");
+        eq(100, s.resolve("general", Json.fields("camera_icon_opacity", 100)).fields.get("camera_icon_opacity"), "camera_icon_opacity 100");
+        for (int bad : new int[] {101, -1}) {
+            try {
+                s.resolve("general", Json.fields("camera_icon_opacity", bad));
+                throw new AssertionError("accepted camera_icon_opacity " + bad);
+            } catch (Settings.Invalid invalid) { eq("style.camera_icon_opacity", invalid.field, "camera_icon_opacity bound"); }
+        }
         // Camera, card, chip style & display options propagate Look -> Category -> Card/Monitor/Chip and restore cleanly from legacy JSON.
         Fake f = new Fake();
         f.settings.putLook("clean_cam", Json.fields("name", "Clean Cam", "style", Json.fields(
                 "camera_header", "brief", "live_badge", "dot_live", "live_badge_color", "#FF4040",
                 "camera_buttons", "on_focus", "wall_labels", "top", "media_fit", "crop",
+                "camera_icon_buttons", "top_end", "camera_icon_opacity", 40,
                 "padding", "compact", "image_position", "left", "max_lines", 3,
                 "text_align", "center", "progress_bar", "bottom",
                 "chip_size", "large", "chip_padding", "roomy", "chip_gap", "compact")));
@@ -1596,6 +1610,8 @@ public final class PureTest {
         eq("#FF4040", fromCat.get("live_badge_color"), "look propagates live_badge_color to card");
         eq("compact", fromCat.get("padding"), "look propagates padding to card");
         eq("on_focus", fromCat.get("camera_buttons"), "look propagates camera_buttons to card");
+        eq("top_end", fromCat.get("camera_icon_buttons"), "look propagates camera_icon_buttons to card");
+        eq(40, fromCat.get("camera_icon_opacity"), "look propagates camera_icon_opacity to card");
         eq("top", fromCat.get("wall_labels"), "look propagates wall_labels to card");
         eq("crop", fromCat.get("media_fit"), "look propagates media_fit to card");
         eq("left", fromCat.get("image_position"), "look propagates image_position to card");
@@ -2008,6 +2024,8 @@ public final class PureTest {
         eq("auto", restored.effective("camera").get("live_badge_color"), "legacy settings default live_badge_color");
         eq("normal", restored.effective("camera").get("padding"), "legacy settings default padding");
         eq("always", restored.effective("camera").get("camera_buttons"), "legacy settings default camera_buttons");
+        eq("bottom_end", restored.effective("camera").get("camera_icon_buttons"), "legacy settings default camera_icon_buttons");
+        eq(65, restored.effective("camera").get("camera_icon_opacity"), "legacy settings default camera_icon_opacity");
         eq("show", restored.effective("camera").get("wall_labels"), "legacy settings default wall_labels");
         eq("fit", restored.effective("camera").get("media_fit"), "legacy settings default media_fit");
         eq("bottom", restored.effective("camera").get("image_position"), "legacy settings default image_position");
@@ -3653,9 +3671,9 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 style_v4 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
-        eq(List.of("direct", "webrtc", "whep", "mjpeg", "snapshot"), status.get("video_transports"), "video_transports");
+        eq(List.of("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback"), status.get("video_transports"), "video_transports");
         eq("standard", status.get("edition"), "default status edition");
         eq("standard", ok(f.request("GET", "/v1/info", "", "")).get("edition"), "default info edition");
         for (String ed : List.of("remote_shortcut", "play")) {
@@ -5438,16 +5456,89 @@ public final class PureTest {
         int releases;
         String caption = "";
         boolean playing;
+        final List<String> fallbackStarts = new ArrayList<>();
         Playback(Fake f, boolean muted) {
+            this(f, Json.fields("url","rtsp://fixture.invalid/live","muted",muted));
+        }
+        Playback(Fake f, Map<String, Object> video) {
             this.f = f;
-            spec = videoSpec(f,Json.fields("url","rtsp://fixture.invalid/live","muted",muted));
+            spec = videoSpec(f,video);
             f.cards.post(spec);
             state = new MediaState(spec,f,this);
             token = state.generation;
         }
         public void show(boolean live, String text) { playing = live; caption = text; }
         public void releasePlayer() { releases++; }
-        public void receipt(String value, boolean after, String failure) { f.cards.videoMedia(spec,value,after,failure); }
+        public void receipt(String value, boolean after, String failure, String fallback) {
+            f.cards.videoMedia(spec,value,after,failure,fallback);
+        }
+        @Override public boolean canFallBack() { return true; }
+        @Override public void startFallback(String url) { fallbackStarts.add(url); }
+    }
+
+    static void mediaFallback() {
+        // PLAN-20261209-camera-icons-and-rtsp-setup T05: a card whose url fails before its first frame
+        // switches once to its backup MJPEG view, which says so.
+        String backup = "http://fixture.invalid/backup.mjpg";
+        Map<String, Object> withBackup = Json.fields("url", "rtsp://fixture.invalid/live", "fallback", Json.fields("mjpeg", backup));
+        PlaybackFailure refused = PlaybackFailure.of(2001, new java.net.ConnectException("refused"), "rtsp://fixture.invalid/live");
+        eq("connect", refused.reason, "fixture failure is connect");
+        // (1) Switch, then the backup plays with the caption Backup view.
+        Fake f = new Fake();
+        Playback p = new Playback(f, withBackup);
+        long start = f.events.latest();
+        p.state.failed(p.token, refused);
+        eq(List.of(backup), p.fallbackStarts, "backup started once with its URL");
+        eq(1, p.releases, "primary released before the backup");
+        eq(0, f.since(start).size(), "no failed receipt before the backup");
+        p.state.firstFrame(p.token);
+        eq("Backup view", p.caption, "backup caption");
+        Map<?, ?> event = (Map<?, ?>) f.since(start).get(0);
+        eq("playing", event.get("state"), "backup playing");
+        eq("connect", event.get("fallback"), "event carries the primary's reason");
+        eq("connect", ((Map<?, ?>) f.cards.status().get("last_camera")).get("fallback"), "camera status carries fallback");
+        eq("connect", p.state.fallback(), "MediaState.fallback");
+        // (2) A failure of the backup ends the card as today, once.
+        Fake g = new Fake();
+        Playback q = new Playback(g, withBackup);
+        long gs = g.events.latest();
+        q.state.failed(q.token, refused);
+        q.state.timeout(q.token);
+        eq(List.of(backup), q.fallbackStarts, "only one switch");
+        eq("Live view unavailable\nNo picture from the camera", q.caption, "backup failure caption");
+        eq(1, g.since(gs).size(), "one failed receipt");
+        Map<?, ?> failed = (Map<?, ?>) g.since(gs).get(0);
+        eq("failed", failed.get("state"), "backup failure ends");
+        eq("no_picture", failed.get("failure"), "backup failure reason");
+        eq("connect", failed.get("fallback"), "failed event names the primary's reason");
+        // (3) After a first frame there is no switch.
+        Fake h = new Fake();
+        Playback r = new Playback(h, withBackup);
+        r.state.firstFrame(r.token);
+        eq("", r.caption, "primary playing shows no caption");
+        r.state.failed(r.token, refused);
+        eq(List.of(), r.fallbackStarts, "no switch after a frame");
+        // (4) Without fallback in the spec nothing changes.
+        Fake k = new Fake();
+        Playback plain = new Playback(k, false);
+        long ks = k.events.latest();
+        plain.state.failed(plain.token, refused);
+        eq(List.of(), plain.fallbackStarts, "no backup without fallback");
+        eq("failed", ((Map<?, ?>) k.since(ks).get(0)).get("state"), "fails as today");
+        check(!((Map<?, ?>) k.since(ks).get(0)).containsKey("fallback"), "no fallback field without a backup");
+        check(!((Map<?, ?>) k.cards.status().get("last_camera")).containsKey("fallback"), "no fallback in the camera status");
+        // (5) CardSpec accepts fallback only as {mjpeg: http(s) URL} next to url.
+        eq(Json.fields("mjpeg", backup), videoSpec(k, withBackup).video.get("fallback"), "fallback accepted next to url");
+        for (Map<String, Object> bad : List.of(
+                Json.fields("mjpeg", "http://h/a", "fallback", Json.fields("mjpeg", backup)),
+                Json.fields("whep", "http://h/whep", "fallback", Json.fields("mjpeg", backup)),
+                Json.fields("url", "rtsp://h/x", "fallback", Json.fields("snapshot", backup)),
+                Json.fields("url", "rtsp://h/x", "fallback", Json.fields("mjpeg", "ftp://x")),
+                Json.fields("url", "rtsp://h/x", "fallback", Json.fields("mjpeg", backup, "snapshot", backup)),
+                Json.fields("url", "rtsp://h/x", "fallback", "http://h/a"))) {
+            failure(() -> videoSpec(k, bad), 400, "bad video");
+        }
+        pass("media fallback: one switch before the first frame, Backup view caption, fallback in events and camera status, strict video.fallback");
     }
 
     static void cameraAttemptReplacements() {
@@ -5489,6 +5580,475 @@ public final class PureTest {
         eq(List.of(p.token+":true",p.token+":false"),f.videoAudio,"audio balanced");
     }
 
+    // PLAN-20261209-camera-icons-and-rtsp-setup T04: RtspSetup repairs the SDP Media3 reads.
+    static final byte[] SPS = {0x67, 0x42, (byte) 0xC0, 0x1E, (byte) 0xDA, 0x01, 0x40, 0x16, (byte) 0xE8};
+    static final byte[] PPS = {0x68, (byte) 0xCE, 0x38, (byte) 0x80};
+    static final byte[] IDR = {0x65, (byte) 0x88, (byte) 0x84, 0x00, 0x33};
+    static final byte[] VPS5 = {0x40, 0x01, 0x0C, 0x01, (byte) 0xFF, 0x01};
+    static final byte[] SPS5 = {0x42, 0x01, 0x01, 0x01, 0x60, 0x00};
+    static final byte[] PPS5 = {0x44, 0x01, (byte) 0xC1, 0x72, (byte) 0xB0, 0x62};
+    static final byte[] IDR5 = {0x26, 0x01, (byte) 0xAF, 0x09};
+
+    static String sdp264(String fmtp) {
+        return "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=Herald\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n"
+                + (fmtp == null ? "" : "a=fmtp:96 " + fmtp + "\r\n") + "a=control:trackID=1\r\n";
+    }
+
+    static String sdp265(String fmtp) {
+        return "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=Herald\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\n"
+                + (fmtp == null ? "" : "a=fmtp:96 " + fmtp + "\r\n") + "a=control:trackID=1\r\n";
+    }
+
+    static byte[] cat(byte[]... parts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] p : parts) out.write(p, 0, p.length);
+        return out.toByteArray();
+    }
+
+    static byte[] size16(byte[] nal) {
+        return cat(new byte[] {(byte) (nal.length >> 8), (byte) nal.length}, nal);
+    }
+
+    /** A small RTSP server: answers OPTIONS/DESCRIBE/SETUP/PLAY/TEARDOWN and streams RTP payloads after PLAY. */
+    static final class FakeRtsp implements AutoCloseable {
+        final ServerSocket server = new ServerSocket(0, 16, InetAddress.getLoopbackAddress());
+        final AtomicInteger connections = new AtomicInteger();
+        final AtomicInteger setups = new AtomicInteger();
+        final List<String> lines = java.util.Collections.synchronizedList(new ArrayList<>());
+        final List<String> authorizations = java.util.Collections.synchronizedList(new ArrayList<>());
+        volatile String sdp;
+        volatile List<byte[]> payloads = new ArrayList<>();
+        volatile List<String> challenges = null;
+        volatile byte[] afterDescribe = null;
+        volatile byte[] lastDescribe = null;
+        volatile boolean stall;
+        volatile boolean closed;
+        /** Digest nonce; rotateOn issues a fresh one (stale=true) on the first request of that method. */
+        volatile String nonce = "n";
+        volatile String rotateOn = null;
+        /** Reply to TEARDOWN but keep the connection (and its RTP) open, as most servers do. */
+        volatile boolean keepAfterTeardown;
+
+        FakeRtsp(String sdp) throws IOException {
+            this.sdp = sdp;
+            Thread accept = new Thread(() -> {
+                while (!closed) {
+                    try {
+                        Socket s = server.accept();
+                        Thread t = new Thread(() -> serve(s));
+                        t.setDaemon(true);
+                        t.start();
+                    } catch (IOException e) {
+                        return;
+                    }
+                }
+            });
+            accept.setDaemon(true);
+            accept.start();
+        }
+
+        int port() { return server.getLocalPort(); }
+
+        String url(String path) { return "rtsp://u:p@127.0.0.1:" + port() + path; }
+
+        private boolean authorized(String request, String method, String uri) {
+            if (challenges == null) return true;
+            String header = RtspSetup.header(request, "Authorization");
+            if (header == null) return false;
+            authorizations.add(header.split(" ")[0]);
+            if (header.startsWith("Basic ")) {
+                return header.equals("Basic " + Base64.getEncoder().encodeToString("u:p".getBytes(StandardCharsets.UTF_8)));
+            }
+            Map<String, String> a = RtspSetup.Auth.authParams(header.substring(7));
+            String n = nonce;
+            if (!n.equals(a.get("nonce"))) return false;
+            String ha1 = RtspSetup.md5("u:r:p");
+            String ha2 = RtspSetup.md5(method + ":" + a.get("uri"));
+            String want = a.containsKey("qop")
+                    ? RtspSetup.md5(ha1 + ":" + n + ":" + a.get("nc") + ":" + a.get("cnonce") + ":auth:" + ha2)
+                    : RtspSetup.md5(ha1 + ":" + n + ":" + ha2);
+            return "u".equals(a.get("username")) && uri.equals(a.get("uri")) && want.equals(a.get("response"));
+        }
+
+        private void serve(Socket s) {
+            connections.incrementAndGet();
+            try (Socket socket = s) {
+                InputStream in = socket.getInputStream();
+                java.io.OutputStream out = socket.getOutputStream();
+                while (true) {
+                    ByteArrayOutputStream head = new ByteArrayOutputStream();
+                    if (RtspSetup.readHeaders(in, head, 16384) < 0) return;
+                    String request = new String(head.toByteArray(), StandardCharsets.ISO_8859_1);
+                    String line = request.split("\r\n")[0];
+                    lines.add(line);
+                    String[] parts = line.split(" ");
+                    String method = parts[0];
+                    String cseq = RtspSetup.header(request, "CSeq");
+                    StringBuilder reply = new StringBuilder();
+                    if (method.equals(rotateOn) && "n".equals(nonce)) {
+                        nonce = "n2";
+                        challenges = List.of("Digest realm=\"r\", nonce=\"n2\", stale=true");
+                    }
+                    if (!authorized(request, method, parts[1])) {
+                        reply.append("RTSP/1.0 401 Unauthorized\r\nCSeq: ").append(cseq).append("\r\n");
+                        for (String c : challenges) reply.append("WWW-Authenticate: ").append(c).append("\r\n");
+                        reply.append("\r\n");
+                        write(out, reply.toString().getBytes(StandardCharsets.ISO_8859_1));
+                        continue;
+                    }
+                    reply.append("RTSP/1.0 200 OK\r\nCSeq: ").append(cseq).append("\r\n");
+                    switch (method) {
+                        case "DESCRIBE": {
+                            byte[] body = sdp.getBytes(StandardCharsets.ISO_8859_1);
+                            reply.append("Content-Type: application/sdp\r\nContent-Length: ").append(body.length).append("\r\n\r\n");
+                            byte[] message = cat(reply.toString().getBytes(StandardCharsets.ISO_8859_1), body);
+                            if (lastDescribe == null) lastDescribe = message;
+                            write(out, afterDescribe == null ? message : cat(message, afterDescribe));
+                            continue;
+                        }
+                        case "SETUP":
+                            setups.incrementAndGet();
+                            reply.append("Session: 1234;timeout=60\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n");
+                            break;
+                        case "PLAY":
+                            reply.append("Session: 1234\r\n");
+                            write(out, (reply + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                            Thread sender = new Thread(() -> stream(socket, out));
+                            sender.setDaemon(true);
+                            sender.start();
+                            continue;
+                        case "TEARDOWN":
+                            write(out, (reply + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                            if (keepAfterTeardown) continue;
+                            return;
+                        default:
+                            reply.append("Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n");
+                    }
+                    write(out, (reply + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+                }
+            } catch (IOException ignored) {
+                // client went away
+            }
+        }
+
+        private void stream(Socket socket, java.io.OutputStream out) {
+            int seq = 0;
+            try {
+                while (!socket.isClosed() && !closed) {
+                    if (!stall) {
+                        for (byte[] payload : payloads) {
+                            byte[] rtp = cat(new byte[] {(byte) 0x80, 96, (byte) (seq >> 8), (byte) seq++, 0, 0, 0, 0, 0, 0, 0, 1}, payload);
+                            write(out, cat(new byte[] {'$', 0, (byte) (rtp.length >> 8), (byte) rtp.length}, rtp));
+                        }
+                    }
+                    Thread.sleep(20);
+                }
+            } catch (IOException | InterruptedException ignored) {
+                // closed
+            }
+        }
+
+        private void write(java.io.OutputStream out, byte[] bytes) throws IOException {
+            synchronized (out) {
+                out.write(bytes);
+                out.flush();
+            }
+        }
+
+        @Override public void close() throws IOException {
+            closed = true;
+            server.close();
+        }
+    }
+
+    /** Media3's side: DESCRIBE through the wrapper, then read one whole response through it. */
+    static String[] describe(RtspSetup setup, FakeRtsp fake, String path, Socket[] keep) throws IOException {
+        Socket socket = setup.createSocket("127.0.0.1", fake.port());
+        if (keep != null) keep[0] = socket;
+        String uri = "rtsp://127.0.0.1:" + fake.port() + path;
+        StringBuilder request = new StringBuilder("DESCRIBE ").append(uri).append(" RTSP/1.0\r\nCSeq: 2\r\nAccept: application/sdp\r\n");
+        if (fake.challenges != null) {
+            RtspSetup.Auth auth = RtspSetup.Auth.from(List.of("Digest realm=\"r\", nonce=\"n\""), new String[] {"u", "p"});
+            request.append("Authorization: ").append(auth.header("DESCRIBE", uri)).append("\r\n");
+        }
+        socket.getOutputStream().write((request + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
+        InputStream in = socket.getInputStream();
+        ByteArrayOutputStream head = new ByteArrayOutputStream();
+        check(RtspSetup.readHeaders(in, head, 65536) > 0, "describe headers");
+        String headers = new String(head.toByteArray(), StandardCharsets.ISO_8859_1);
+        byte[] body = new byte[RtspSetup.contentLength(headers)];
+        eq(body.length, RtspSetup.readFully(in, body), "describe body read to Content-Length");
+        if (keep == null) socket.close();
+        return new String[] {headers, new String(body, StandardCharsets.ISO_8859_1)};
+    }
+
+    static String fmtpOf(String sdp) {
+        for (String line : sdp.split("\r\n")) if (line.startsWith("a=fmtp:96")) return line;
+        return null;
+    }
+
+    static void rtspSetup() throws Exception {
+        String sprop = RtspSetup.b64(SPS) + "," + RtspSetup.b64(PPS);
+        List<byte[]> plain = List.of(SPS, PPS, IDR);
+        // Pure helpers.
+        eq(RtspSetup.Need.NOTHING, RtspSetup.needs(sdp264("packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop)), "needs: complete");
+        eq(RtspSetup.Need.PROFILE, RtspSetup.needs(sdp264("packetization-mode=1;sprop-parameter-sets=" + sprop)), "needs: profile only");
+        eq(RtspSetup.Need.SETS, RtspSetup.needs(sdp264("packetization-mode=1")), "needs: no sprop");
+        eq(RtspSetup.Need.SETS, RtspSetup.needs(sdp264(null)), "needs: no fmtp");
+        eq(RtspSetup.Need.SETS, RtspSetup.needs(sdp264("sprop-parameter-sets=," + RtspSetup.b64(PPS))), "needs: empty sps part");
+        eq(RtspSetup.Need.SETS, RtspSetup.needs(sdp265("sprop-vps=" + RtspSetup.b64(VPS5) + ";sprop-sps=" + RtspSetup.b64(SPS5))), "needs: h265 without pps");
+        eq(RtspSetup.Need.NOTHING, RtspSetup.needs("v=0\r\nm=video 0 RTP/AVP 26\r\na=rtpmap:26 JPEG/90000\r\n"), "needs: not h264/h265");
+        String repaired = RtspSetup.repair(sdp264(null), new byte[][] {SPS, PPS});
+        eq("a=fmtp:96 packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop, fmtpOf(repaired), "repair inserts fmtp");
+        check(repaired.indexOf("a=rtpmap:96") < repaired.indexOf("a=fmtp:96") && repaired.indexOf("a=fmtp:96") < repaired.indexOf("a=control"), "fmtp after rtpmap");
+        eq("a=fmtp:96 packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop,
+                fmtpOf(RtspSetup.repair(sdp264("packetization-mode=1"), new byte[][] {SPS, PPS})), "repair appends to fmtp");
+        check(RtspSetup.repair(sdp264("x=1").replace("\r\n", "\n"), new byte[][] {SPS, PPS}).indexOf('\r') < 0, "repair keeps LF line endings");
+        eq("rtsp://h/live/trackID=1?channel=1", RtspSetup.control("rtsp://h/live?channel=1", "trackID=1"), "control before query");
+        eq("rtsp://h/live/trackID=1", RtspSetup.control("rtsp://h/live/", "trackID=1"), "control after slash");
+        eq("rtsp://x/y", RtspSetup.control("rtsp://h/live", "rtsp://x/y"), "absolute control");
+        eq("rtsp://h/live", RtspSetup.control("rtsp://h/live", "*"), "star control");
+        eq("rtsp://h:554/a?b", RtspSetup.withoutUserInfo("rtsp://us%40er:p%3Aw@h:554/a?b"), "user info removed");
+        check(Arrays.equals(new String[] {"us@er", "p:w"}, RtspSetup.userInfo("rtsp://us%40er:p%3Aw@h/a")), "user info percent-decoded");
+
+        // (1) Complete SDP: byte-identical, one connection.
+        RtspSetup.clearCache();
+        List<String> notes = java.util.Collections.synchronizedList(new ArrayList<>());
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop))) {
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), notes::add), fake, "/live", null);
+            check(Arrays.equals(fake.lastDescribe, (r[0] + r[1]).getBytes(StandardCharsets.ISO_8859_1)), "complete SDP byte-identical");
+            eq(1, fake.connections.get(), "complete SDP opens one connection");
+            eq(List.of("rtsp setup: complete"), notes, "complete note");
+        }
+        // (2) No sprop: sets added from the stream.
+        RtspSetup.clearCache();
+        notes.clear();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), notes::add), fake, "/live", null);
+            eq("a=fmtp:96 packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop, fmtpOf(r[1]), "sets added to fmtp");
+            eq(String.valueOf(r[1].getBytes(StandardCharsets.ISO_8859_1).length), RtspSetup.header(r[0], "Content-Length"), "Content-Length rewritten");
+            check(notes.size() == 1 && notes.get(0).startsWith("rtsp setup: sets added ("), "sets added note: " + notes);
+            eq(1, fake.setups.get(), "one probe SETUP");
+        }
+        // (3) No fmtp line: inserted after rtpmap.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264(null))) {
+            fake.payloads = plain;
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", null);
+            check(r[1].contains("a=rtpmap:96 H264/90000\r\na=fmtp:96 packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop + "\r\n"),
+                    "fmtp line inserted after rtpmap");
+        }
+        // (4) SPS inside STAP-A, PPS split over FU-A.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = List.of(cat(new byte[] {0x78}, size16(SPS), size16(IDR)),
+                    cat(new byte[] {0x7C, (byte) 0x88}, Arrays.copyOfRange(PPS, 1, 2)),
+                    cat(new byte[] {0x7C, 0x48}, Arrays.copyOfRange(PPS, 2, PPS.length)), IDR);
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", null);
+            eq("a=fmtp:96 packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop, fmtpOf(r[1]), "STAP-A and FU-A harvest");
+        }
+        // (5) Digest on every request.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            fake.challenges = List.of("Digest realm=\"r\", nonce=\"n\"");
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", null);
+            eq("a=fmtp:96 packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop, fmtpOf(r[1]), "digest probe repaired");
+            eq(1, fake.setups.get(), "digest probe SETUP authorized");
+        }
+        // (6) A stream that never sends SPS/PPS: original bytes within 7 s, probe failed.
+        RtspSetup.clearCache();
+        notes.clear();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = List.of(IDR);
+            long start = System.nanoTime();
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), notes::add), fake, "/live", null);
+            check((System.nanoTime() - start) / 1_000_000L < 7000, "never: returned within 7 s");
+            check(Arrays.equals(fake.lastDescribe, (r[0] + r[1]).getBytes(StandardCharsets.ISO_8859_1)), "never: original bytes");
+            eq(List.of("rtsp setup: probe failed (timeout)"), notes, "never: probe failed note");
+        }
+        // (7) H.265 without sprop: AP + FU harvest.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp265(null))) {
+            fake.payloads = List.of(cat(new byte[] {0x60, 0x01}, size16(VPS5), size16(SPS5)),
+                    cat(new byte[] {0x62, 0x01, (byte) 0xA2}, Arrays.copyOfRange(PPS5, 2, 4)),
+                    cat(new byte[] {0x62, 0x01, 0x62}, Arrays.copyOfRange(PPS5, 4, PPS5.length)), IDR5);
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", null);
+            eq("a=fmtp:96 sprop-vps=" + RtspSetup.b64(VPS5) + ";sprop-sps=" + RtspSetup.b64(SPS5) + ";sprop-pps=" + RtspSetup.b64(PPS5),
+                    fmtpOf(r[1]), "h265 sets added");
+        }
+        // (8) A 70000-byte SDP passes unchanged.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1") + "a=x-pad:" + "x".repeat(70000) + "\r\n")) {
+            fake.payloads = plain;
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", null);
+            check(Arrays.equals(fake.lastDescribe, (r[0] + r[1]).getBytes(StandardCharsets.ISO_8859_1)), "oversized SDP unchanged");
+            eq(1, fake.connections.get(), "oversized SDP: no probe");
+        }
+        // (9) After the repaired response, an interleaved frame and an RTSP reply pass through unchanged.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            byte[] after = cat(new byte[] {'$', 0, 0, 3, 1, 2, 3}, "RTSP/1.0 200 OK\r\nCSeq: 9\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1));
+            fake.afterDescribe = after;
+            Socket[] keep = new Socket[1];
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", keep);
+            check(r[1].contains("sprop-parameter-sets=" + sprop), "pipe case repaired");
+            byte[] rest = new byte[after.length];
+            eq(after.length, RtspSetup.readFully(keep[0].getInputStream(), rest), "pipe bytes read");
+            check(Arrays.equals(after, rest), "frame and reply pass through unchanged");
+            keep[0].close();
+        }
+        // (10) Complete video plus AAC audio without fmtp: the audio section is dropped, no probe.
+        RtspSetup.clearCache();
+        notes.clear();
+        String video = sdp264("packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop);
+        try (FakeRtsp fake = new FakeRtsp(video + "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=control:trackID=2\r\n")) {
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), notes::add), fake, "/live", null);
+            eq(video, r[1], "bad AAC audio dropped, video lines identical");
+            eq(String.valueOf(video.length()), RtspSetup.header(r[0], "Content-Length"), "Content-Length after audio drop");
+            eq(1, fake.connections.get(), "audio drop: no probe");
+            eq(List.of("rtsp setup: audio dropped"), notes, "audio dropped note");
+        }
+        // (11) LATM cpresent=1 dropped; Opus and a valid LATM pass.
+        String latmBad = "m=audio 0 RTP/AVP 98\r\na=rtpmap:98 MP4A-LATM/16000\r\na=fmtp:98 cpresent=1\r\n";
+        String latmOk = "m=audio 0 RTP/AVP 99\r\na=rtpmap:99 MP4A-LATM/16000\r\na=fmtp:99 cpresent=0;config=400028103fc0\r\n";
+        String opus = "m=audio 0 RTP/AVP 111\r\na=rtpmap:111 opus/48000/2\r\n";
+        eq(video + latmOk + opus, RtspSetup.clean(video + latmBad + latmOk + opus), "LATM cpresent=1 dropped, valid LATM and Opus kept");
+        String genericOk = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 mpeg4-generic/16000\r\na=fmtp:97 profile-level-id=1;mode=AAC-hbr;config=1408\r\n";
+        eq(video + genericOk, RtspSetup.clean(video + genericOk), "valid MPEG4-GENERIC kept");
+        // (12) sprop with Annex-B start codes: cleaned, no probe.
+        RtspSetup.clearCache();
+        notes.clear();
+        String annexB = Base64.getEncoder().encodeToString(cat(new byte[] {0, 0, 0, 1}, SPS, new byte[] {0, 0, 0, 1}, PPS));
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + annexB))) {
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), notes::add), fake, "/live", null);
+            eq("a=fmtp:96 packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop, fmtpOf(r[1]), "Annex-B sprop cleaned");
+            eq(1, fake.connections.get(), "Annex-B clean: no probe");
+            eq(List.of("rtsp setup: sprop cleaned"), notes, "sprop cleaned note");
+        }
+        // (13) Cache: a second start of the same stream skips the probe.
+        RtspSetup.clearCache();
+        notes.clear();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            RtspSetup setup = new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), notes::add);
+            describe(setup, fake, "/live", null);
+            String[] again = describe(setup, fake, "/live", null);
+            check(again[1].contains("sprop-parameter-sets=" + sprop), "cached sets applied");
+            eq(1, fake.setups.get(), "cache: one probe");
+            eq("rtsp setup: sets cached", notes.get(notes.size() - 1), "sets cached note");
+        }
+        // (14) The probe follows Media3's DESCRIBE target, keeping its query; control goes before the query.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/other"), null), fake, "/live?channel=1", null);
+            String base = "rtsp://127.0.0.1:" + fake.port();
+            check(fake.lines.contains("DESCRIBE " + base + "/live?channel=1 RTSP/1.0"), "probe DESCRIBE keeps query: " + fake.lines);
+            check(fake.lines.contains("SETUP " + base + "/live/trackID=1?channel=1 RTSP/1.0"), "probe SETUP control before query: " + fake.lines);
+        }
+        // (15) A 401 offering Basic then Digest is answered with Digest.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            fake.challenges = List.of("Basic realm=\"r\"", "Digest realm=\"r\", nonce=\"n\", qop=\"auth\"");
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", null);
+            check(r[1].contains("sprop-parameter-sets=" + sprop), "Basic+Digest probe repaired");
+            check(!fake.authorizations.contains("Basic"), "Digest preferred over Basic: " + fake.authorizations);
+        }
+        // (16) Closing the socket during a probe ends it at once.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.stall = true;
+            Socket[] keep = new Socket[1];
+            long[] closedAt = new long[1];
+            Thread closer = new Thread(() -> {
+                try {
+                    Thread.sleep(800);
+                    closedAt[0] = System.nanoTime();
+                    keep[0].close();
+                } catch (Exception ignored) {
+                    // the read below reports
+                }
+            });
+            RtspSetup setup = new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null);
+            closer.start();
+            try {
+                describe(setup, fake, "/live", keep);
+            } catch (IOException expected) {
+                // the socket was closed under the read
+            }
+            long after = (System.nanoTime() - closedAt[0]) / 1_000_000L;
+            check(closedAt[0] != 0 && after < 1000, "probe ended " + after + " ms after close");
+            closer.join();
+        }
+        // Review fixes (Neon 4, 2026-12-09).
+        // (17) A complete SDP with mixed line endings passes byte-identical.
+        RtspSetup.clearCache();
+        notes.clear();
+        String mixed = sdp264("packetization-mode=1;profile-level-id=42c01e;sprop-parameter-sets=" + sprop).replaceFirst("\r\n", "\n");
+        try (FakeRtsp fake = new FakeRtsp(mixed)) {
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), notes::add), fake, "/live", null);
+            check(Arrays.equals(fake.lastDescribe, (r[0] + r[1]).getBytes(StandardCharsets.ISO_8859_1)), "mixed line endings byte-identical");
+            eq(List.of("rtsp setup: complete"), notes, "mixed line endings: complete");
+        }
+        // (18) MPEG4-GENERIC without a mode Media3's AAC reader takes is dropped; AAC-lbr is kept.
+        String noMode = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 profile-level-id=1;config=1408\r\n";
+        String oddMode = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 profile-level-id=1;mode=generic;config=1408\r\n";
+        String lbr = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/8000\r\na=fmtp:97 profile-level-id=1;mode=AAC-lbr;config=1588\r\n";
+        eq(video, RtspSetup.clean(video + noMode), "MPEG4-GENERIC without mode dropped");
+        eq(video, RtspSetup.clean(video + oddMode), "MPEG4-GENERIC with an unsupported mode dropped");
+        eq(video + lbr, RtspSetup.clean(video + lbr), "MPEG4-GENERIC AAC-lbr kept");
+        // Media3 looks fmtp keys up as written, so capitalized keys count as missing; values stay case-blind.
+        String capMode = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 profile-level-id=1;Mode=AAC-hbr;config=1408\r\n";
+        String capLevel = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 PROFILE-LEVEL-ID=1;mode=AAC-hbr;config=1408\r\n";
+        String lowerValue = "m=audio 0 RTP/AVP 97\r\na=rtpmap:97 MPEG4-GENERIC/16000\r\na=fmtp:97 profile-level-id=1;mode=aac-HBR;config=1408\r\n";
+        String capLatm = "m=audio 0 RTP/AVP 96\r\na=rtpmap:96 MP4A-LATM/16000\r\na=fmtp:96 CPresent=0;config=400028103fc0\r\n";
+        String latm = "m=audio 0 RTP/AVP 96\r\na=rtpmap:96 MP4A-LATM/16000\r\na=fmtp:96 cpresent=0;config=400028103fc0\r\n";
+        eq(video, RtspSetup.clean(video + capMode), "MPEG4-GENERIC with Mode= dropped");
+        eq(video, RtspSetup.clean(video + capLevel), "MPEG4-GENERIC with PROFILE-LEVEL-ID= dropped");
+        eq(video + lowerValue, RtspSetup.clean(video + lowerValue), "MPEG4-GENERIC mode value in any case kept");
+        eq(video, RtspSetup.clean(video + capLatm), "MP4A-LATM with CPresent= dropped");
+        eq(video + latm, RtspSetup.clean(video + latm), "MP4A-LATM with cpresent=0 kept");
+        // (19) A fresh Digest nonce on the probe's SETUP is answered once.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            fake.challenges = List.of("Digest realm=\"r\", nonce=\"n\"");
+            fake.rotateOn = "SETUP";
+            String[] r = describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", null);
+            check(r[1].contains("sprop-parameter-sets=" + sprop), "probe repaired after a fresh nonce");
+            eq("n2", fake.nonce, "nonce rotated on SETUP");
+            eq(1, fake.setups.get(), "SETUP authorized with the fresh nonce");
+        }
+        // (20) A server that keeps the connection after TEARDOWN does not hold Media3's SETUP to the deadline.
+        RtspSetup.clearCache();
+        try (FakeRtsp fake = new FakeRtsp(sdp264("packetization-mode=1"))) {
+            fake.payloads = plain;
+            fake.keepAfterTeardown = true;
+            Socket[] keep = new Socket[1];
+            describe(new RtspSetup(javax.net.SocketFactory.getDefault(), fake.url("/live"), null), fake, "/live", keep);
+            String base = "rtsp://127.0.0.1:" + fake.port();
+            long start = System.nanoTime();
+            keep[0].getOutputStream().write(("SETUP " + base + "/live/trackID=1 RTSP/1.0\r\nCSeq: 3\r\n\r\n")
+                    .getBytes(StandardCharsets.ISO_8859_1));
+            long waited = (System.nanoTime() - start) / 1_000_000L;
+            check(waited < 300, "Media3 SETUP waited " + waited + " ms for the probe's TEARDOWN");
+            check(fake.lines.stream().anyMatch(l -> l.startsWith("TEARDOWN ")), "probe sent TEARDOWN first: " + fake.lines);
+            keep[0].close();
+        }
+        // (21) replied(): the reply with our CSeq, after interleaved frames and another reply.
+        check(RtspSetup.replied("$\0\0\3abcRTSP/1.0 200 OK\r\nCSeq: 4\r\n\r\n", 4), "reply after a frame");
+        check(!RtspSetup.replied("RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\n", 4), "another CSeq");
+        check(!RtspSetup.replied("RTSP/1.0 200 OK\r\nCSeq: 4\r\n", 4), "headers not complete");
+        check(RtspSetup.replied("RTSP/1.0 200 OK\r\nCSeq: 3\r\n\r\nRTSP/1.0 200 OK\ncseq: 4\n\n", 4), "second reply, LF only");
+        System.out.println("PASS rtsp setup: complete SDP untouched, sets harvested (plain, STAP-A/FU-A, H.265 AP/FU, Digest), "
+                + "bad AAC dropped, Annex-B sprop cleaned, cache, query-preserving probe, Digest preferred, close ends probe, "
+                + "mixed line endings untouched, AAC mode, fresh nonce, TEARDOWN ends at its reply");
+    }
+
     static void playbackFailures() {
         String frigate = "rtsp://user:secret@ccab4aaf-frigate:8554/front";
         PlaybackFailure f = PlaybackFailure.of(2000, new IOException("x", new java.net.UnknownHostException("Unable to resolve host")), frigate);
@@ -5509,6 +6069,17 @@ public final class PureTest {
         f = PlaybackFailure.of(2004, new IOException("Response code: 500"), "http://h/x.m3u8");
         eq("status", f.reason, "HTTP 500"); eq("The camera replied 500", f.detail, "status text");
         eq("format", PlaybackFailure.of(2000, new IOException("No playable track."), "rtsp://h/x").reason, "no playable RTSP track");
+        // PLAN-20261209-camera-icons-and-rtsp-setup T03: Media3's parameter-set refusals get their own detail.
+        for (String m : new String[] {"missing sprop parameter", "empty sprop value", "missing profile-level-id param",
+                "missing sprop-vps parameter", "missing sprop-sps parameter", "missing sprop-pps parameter", "missing attribute fmtp"}) {
+            PlaybackFailure setup = PlaybackFailure.of(2000,
+                    new IOException("java.lang.IllegalArgumentException: " + m, new IllegalArgumentException(m)), "rtsp://h/x");
+            eq("format", setup.reason, "setup reason " + m);
+            eq("Stream is missing its video setup", setup.detail, "setup detail " + m);
+            eq("Live view unavailable\nStream is missing its video setup", setup.caption(false), "setup caption " + m);
+        }
+        eq("Unsupported video format", PlaybackFailure.of(2000, new IOException("SDP format error."), "rtsp://h/x").detail,
+                "SDP format error keeps its detail");
         eq("format", PlaybackFailure.of(3003, null, "http://h/x").reason, "unsupported container");
         eq("format", PlaybackFailure.of(4005, null, "http://h/x").reason, "unsupported video format");
         eq("decode", PlaybackFailure.of(4003, null, "http://h/x").reason, "decoder failure");
@@ -6209,7 +6780,7 @@ public final class PureTest {
         // PlaybackFailure Reolink NVR fmtp & frame processor & audio codes
         PlaybackFailure fmtp = PlaybackFailure.of(3001, new IllegalArgumentException("missing attribute fmtp"), "rtsp://nvr/sub");
         eq("format", fmtp.reason, "fmtp reason");
-        eq("Unsupported video format", fmtp.detail, "fmtp detail");
+        eq("Stream is missing its video setup", fmtp.detail, "fmtp detail");
         eq("decode", PlaybackFailure.of(7000, new RuntimeException("vfp"), "rtsp://a/b").reason, "vfp decode failure");
         eq("audio", PlaybackFailure.of(5001, new RuntimeException("sink"), "rtsp://a/b").reason, "audio failure");
 

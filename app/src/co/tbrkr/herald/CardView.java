@@ -49,6 +49,9 @@ final class CardView extends FrameLayout {
     private final TextView caption, pauseHint, snapshotTime;
     /** "Last seen · time" over a video feed's last healthy frame once it stalls or fails; null without video. */
     private final TextView seenTime;
+    /** "Backup view" in a corner of a feed that switched to its backup (PLAN-20261209 T05); null without video. */
+    private final TextView backupBadge;
+    private boolean backupShown;
     private Bitmap lastSeen;
     private long lastSeenAt;
     private boolean showingLastSeen, feedPlaying;
@@ -68,7 +71,9 @@ final class CardView extends FrameLayout {
     private int compactWidth;
     final boolean cameraCard;
     private final boolean hasDismiss;
-    private final boolean headerHidden, overlayHeader, briefHeader, overlayButtons, floatingHint, cropMedia, sideImage, sideImageRight;
+    private final boolean headerHidden, overlayHeader, briefHeader, overlayButtons, compactIcons, floatingHint, cropMedia, sideImage, sideImageRight;
+    /** Where compact icon buttons sit: bottom_end, bottom_start or top_end (camera_icon_buttons). */
+    private final String iconCorner;
     private final int basePad, sideThumb;
     private final LinearLayout sideRow;
     private final View progressBar;
@@ -343,7 +348,9 @@ final class CardView extends FrameLayout {
         String liveMode = (String) s.get("live_badge");
         live = spec.video == null || "none".equals(headerMode) ? null
                 : makeLiveBadge(liveMode, s.get("live_badge_color"), body * .8f, pad);
-        boolean stackedCenteredHeader = centered && !single && !ticker && live == null;
+        // A camera header over the video keeps its icon beside a centered title (PLAN-20261209 T02).
+        boolean overlayCopy = cameraCard && ("overlay".equals(headerMode) || "brief".equals(headerMode));
+        boolean stackedCenteredHeader = centered && !single && !ticker && live == null && !overlayCopy;
         LinearLayout header = new LinearLayout(context);
         header.setOrientation(stackedCenteredHeader ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         header.setGravity(centered ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
@@ -630,8 +637,28 @@ final class CardView extends FrameLayout {
         // Keep status in the text area so fullscreen copy cannot cover it.
         if (!cameraCard && !emptyWebHeader) copy.addView(caption);
         else media.addView(caption, new LayoutParams(-2, -2, Gravity.CENTER));
-        cameraControls = cameraCard && !spec.buttons.isEmpty() ? new CameraControls(context, pad, bg, Math.round(sw * .32f), spec.buttons) : null;
-        overlayButtons = cameraControls != null && "on_focus".equals(s.get("camera_buttons"));
+        if (videoTexture != null) {
+            // Above the picture in the corner the still's labels use; it never covers the middle of the feed.
+            backupBadge = label("", body * .8f, true);
+            backupBadge.setTextColor(Color.WHITE);
+            backupBadge.setBackgroundColor(0xcc151515);
+            backupBadge.setPadding(pad/2, pad/4, pad/2, pad/4);
+            backupBadge.setVisibility(GONE);
+            LayoutParams backupPosition = new LayoutParams(-2, -2, badgeGravity);
+            if (overlayHeader) backupPosition.bottomMargin = pad/2;
+            else backupPosition.topMargin = pad/2;
+            backupPosition.setMarginStart(pad/2);
+            media.addView(backupBadge, backupPosition);
+        } else backupBadge = null;
+        boolean controls = cameraCard && !spec.buttons.isEmpty();
+        overlayButtons = controls && "on_focus".equals(s.get("camera_buttons"));
+        // Icon-only buttons over the picture float as small faces in a corner, not a strip across it,
+        // unless the style keeps the bar (camera_icon_buttons: bar).
+        iconCorner = (String) s.get("camera_icon_buttons");
+        compactIcons = overlayButtons && !"bar".equals(iconCorner) && spec.buttons.stream()
+                .allMatch(button -> button.containsKey("icon") && !button.containsKey("label"));
+        cameraControls = controls ? new CameraControls(context, pad, compactIcons ? Color.TRANSPARENT : bg | 0xff000000,
+                Math.round(sw * .32f), spec.buttons) : null;
         buttons = new LinearLayout(context);
         if (!spec.buttons.isEmpty()) {
             String spacing = (String) s.get("button_spacing");
@@ -652,14 +679,29 @@ final class CardView extends FrameLayout {
                 int focusFill = buttonColor(s, colors, "focus_background");
                 int normalText = buttonColor(s, colors, "text_color");
                 int focusText = buttonColor(s, colors, "focus_text_color");
-                StateListDrawable states = new StateListDrawable();
-                states.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, radius, line, true));
-                states.addState(BUTTON_STATES[1], buttonSurface(finish, normalFill, normalText, radius, line, false));
-                label.setBackground(states);
+                if (!compactIcons) {
+                    StateListDrawable states = new StateListDrawable();
+                    states.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, radius, line, true));
+                    states.addState(BUTTON_STATES[1], buttonSurface(finish, normalFill, normalText, radius, line, false));
+                    label.setBackground(states);
+                }
                 label.setTextColor(new ColorStateList(BUTTON_STATES, new int[]{
                         focusText, normalText}));
                 LinearLayout.LayoutParams cell;
-                if (cameraControls != null) {
+                if (compactIcons) {
+                    int side = Math.round(Math.max(sh * .052f, body * 2.2f));
+                    label.setPadding(0, 0, 0, 0);
+                    label.setIncludeFontPadding(false);
+                    // The Look's shape and finish; unselected faces let the picture through (camera_icon_opacity).
+                    float iconRadius = "pill".equals(buttonShape) ? side / 2f : "square".equals(buttonShape) ? 0 : side * .28f;
+                    int rest = (normalFill & 0xffffff)
+                            | Math.round(Color.alpha(normalFill) * (int) s.get("camera_icon_opacity") / 100f) << 24;
+                    StateListDrawable faces = new StateListDrawable();
+                    faces.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, iconRadius, line, true));
+                    faces.addState(BUTTON_STATES[1], buttonSurface(finish, rest, normalText, iconRadius, line, false));
+                    label.setBackground(faces);
+                    cell = new LinearLayout.LayoutParams(side, side);
+                } else if (cameraControls != null) {
                     label.setPadding(pad, gap, pad, gap);
                     label.setMinHeight(Math.round(sh * .043f));
                     label.setMaxLines(2);
@@ -681,8 +723,11 @@ final class CardView extends FrameLayout {
             pauseHint.setVisibility(GONE);
             if (cameraControls != null) {
                 cameraControls.addButtons(buttons);
-                cameraControls.addView(backHint, new LinearLayout.LayoutParams(-2, -2));
-                cameraControls.addView(pauseHint, new LinearLayout.LayoutParams(-2, -2));
+                // The circles carry no hint lines; Back still closes the card.
+                if (!compactIcons) {
+                    cameraControls.addView(backHint, new LinearLayout.LayoutParams(-2, -2));
+                    cameraControls.addView(pauseHint, new LinearLayout.LayoutParams(-2, -2));
+                }
             } else {
                 LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, -2);
                 row.topMargin = 2 * gap;
@@ -937,7 +982,7 @@ final class CardView extends FrameLayout {
         if (selected) face.setStroke(line, (contrast & 0xffffff) | 0xd9000000);
         else if ("outline".equals(finish)) face.setStroke(line, (text & 0xffffff) | 0x99000000);
         if ("raised".equals(finish)) {
-            LayerDrawable raised = new LayerDrawable(new Drawable[]{buttonFace(Color.rgb(
+            LayerDrawable raised = new LayerDrawable(new Drawable[]{buttonFace(Color.argb(Color.alpha(fill),
                     Color.red(fill) / 2, Color.green(fill) / 2, Color.blue(fill) / 2), radius), face});
             raised.setLayerInset(1, 0, 0, 0, 2 * line);
             return raised;
@@ -1107,17 +1152,22 @@ final class CardView extends FrameLayout {
         caption.setPivotY(caption.getHeight() / 2f);
         caption.setScaleX(1 / kx);
         caption.setScaleY(1 / ky);
+        backupScale(1 / kx, 1 / ky);
         if (!steadyMonitor) media.setBackgroundColor(Math.round(255 * fraction) << 24);
         if (cameraControls != null) {
             cameraControls.animate().cancel();
             float width = w * sx, height = h * sy;
             int controlsWidth = cameraControls.getMeasuredWidth();
             boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-            float left = overlayButtons ? (width - controlsWidth) / 2f
+            float inset = overlayButtons
+                    ? CardMotion.mix(compactIcons ? basePad : basePad / 2f, screenHeight * .035f, fraction)
+                    : screenHeight * .035f * fraction;
+            boolean leftSide = rtl != "bottom_start".equals(iconCorner);
+            float left = compactIcons ? (leftSide ? inset : width - controlsWidth - inset)
+                    : overlayButtons ? (width - controlsWidth) / 2f
                     : CardMotion.mix(rtl ? width - controlsWidth : 0, (width - controlsWidth) / 2f, fraction);
-            float baseline = height - (overlayButtons
-                    ? CardMotion.mix(basePad / 2f, screenHeight * .035f, fraction)
-                    : screenHeight * .035f * fraction);
+            float baseline = compactIcons && "top_end".equals(iconCorner)
+                    ? inset + iconHeaderOffset(fraction) * sy + controlsHeight : height - inset;
             place(cameraControls, 1 / sx, 1 / sy, left / sx - cameraControls.getLeft(),
                     (baseline - controlsHeight) / sy - cameraControls.getTop());
             cameraControls.getBackground().setAlpha(overlayButtons ? 232 : Math.round(232 * fraction));
@@ -1125,6 +1175,15 @@ final class CardView extends FrameLayout {
         }
         setFrameRadius(Math.round(cornerRadius(h * sy)) * rest / (float) Math.sqrt(sx * sy));
         decoration.setAlpha(rest);
+    }
+
+    /** The Backup view badge sits in media, so it undoes media's own stretch from the corner it hangs in. */
+    private void backupScale(float x, float y) {
+        if (backupBadge == null) return;
+        backupBadge.setPivotX(getLayoutDirection() == LAYOUT_DIRECTION_RTL ? backupBadge.getWidth() : 0);
+        backupBadge.setPivotY(overlayHeader ? backupBadge.getHeight() : 0);
+        backupBadge.setScaleX(x);
+        backupBadge.setScaleY(y);
     }
 
     private void badgeScale(float s) {
@@ -1154,6 +1213,7 @@ final class CardView extends FrameLayout {
         }
         caption.setScaleX(1);
         caption.setScaleY(1);
+        backupScale(1, 1);
         media.setBackgroundColor(full || steadyMonitor ? Color.BLACK : Color.TRANSPARENT);
         decoration.setAlpha(1);
         requestLayout();
@@ -1183,14 +1243,24 @@ final class CardView extends FrameLayout {
         if (cameraControls == null) return;
         int controlsWidth = cameraControls.getMeasuredWidth();
         boolean rtl = getLayoutDirection() == LAYOUT_DIRECTION_RTL;
-        int left = overlayButtons ? Math.round((w - controlsWidth) / 2f)
-                : Math.round(CardMotion.mix(rtl ? w - controlsWidth : 0,(w-controlsWidth)/2f,fraction));
-        int baseline = h - Math.round(overlayButtons
-                ? CardMotion.mix(basePad / 2f, screenHeight * .035f, fraction)
+        int inset = Math.round(overlayButtons
+                ? CardMotion.mix(compactIcons ? basePad : basePad / 2f, screenHeight * .035f, fraction)
                 : screenHeight * .035f * fraction);
+        boolean leftSide = rtl != "bottom_start".equals(iconCorner);
+        int left = compactIcons ? (leftSide ? inset : w - controlsWidth - inset)
+                : overlayButtons ? Math.round((w - controlsWidth) / 2f)
+                : Math.round(CardMotion.mix(rtl ? w - controlsWidth : 0,(w-controlsWidth)/2f,fraction));
+        int baseline = compactIcons && "top_end".equals(iconCorner)
+                ? inset + Math.round(iconHeaderOffset(fraction)) + controlsHeight : h - inset;
         cameraControls.layout(left, baseline-controlsHeight, left+controlsWidth, baseline);
         cameraControls.getBackground().setAlpha(overlayButtons ? 232 : Math.round(232 * fraction));
         cameraControls.reveal(buttons.getChildAt(selected));
+    }
+
+    /** Top-corner icon buttons sit below the header, whether it is a bar above the video or drawn over it;
+     *  the header leaves as the card expands. */
+    private float iconHeaderOffset(float fraction) {
+        return !headerHidden ? copy.getMeasuredHeight() * (1 - fraction) : 0;
     }
 
     private final class CameraControls extends LinearLayout {
@@ -1205,10 +1275,11 @@ final class CardView extends FrameLayout {
             this.specs = specs;
             this.maxExpandedWidth = maxExpandedWidth;
             setOrientation(VERTICAL);
-            setPadding(pad/2, pad/2, pad/2, pad/2);
+            int edge = compactIcons ? 0 : pad/2;
+            setPadding(edge, edge, edge, edge);
             setGravity(Gravity.CENTER);
             GradientDrawable surface = new GradientDrawable();
-            surface.setColor(background | 0xff000000);
+            surface.setColor(background);
             surface.setCornerRadius(pad);
             surface.setAlpha(0);
             setBackground(surface);
@@ -1234,6 +1305,16 @@ final class CardView extends FrameLayout {
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
             int measured = MeasureSpec.getSize(widthSpec);
+            if (compactIcons) {
+                int width = getPaddingLeft() + getPaddingRight();
+                for (int i=0; i<row.getChildCount(); i++) {
+                    LayoutParams cell = (LayoutParams) row.getChildAt(i).getLayoutParams();
+                    width += cell.width + cell.getMarginStart();
+                }
+                if (MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) width = Math.min(width, measured);
+                super.onMeasure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY), heightSpec);
+                return;
+            }
             float fraction = presentedFull < 0 ? (full ? 1 : 0) : presentedFull;
             int compact = overlayButtons ? Math.max(1, measured - basePad) : measured;
             int width = Math.round(CardMotion.mix(compact, Math.min(measured,maxExpandedWidth), fraction));
@@ -1470,7 +1551,14 @@ final class CardView extends FrameLayout {
         still.setVisibility(VISIBLE);
     }
 
+    /** message: a failure caption, or while playing a corner label such as "Backup view" (empty for none). */
     void showVideo(boolean playing, boolean liveStream, String message) {
+        backupShown = playing && !message.isEmpty() && backupBadge != null;
+        if (backupBadge != null) {
+            backupBadge.setText(backupShown ? message : "");
+            backupBadge.setVisibility(backupShown ? VISIBLE : GONE);
+        }
+        if (backupShown) message = "";
         liveBadge = playing && liveStream;
         feedPlaying = playing;
         still.setVisibility(playing ? GONE : VISIBLE);
@@ -1493,6 +1581,8 @@ final class CardView extends FrameLayout {
         if (live != null) live.setVisibility(liveBadge && !on ? VISIBLE : INVISIBLE);
         caption.setText(on ? detail.isEmpty() ? "Reconnecting…" : "Reconnecting…\n" + detail : "");
         caption.setVisibility(on ? VISIBLE : GONE);
+        // The still's "Last seen" label takes the corner while stalled; the backup label returns with the feed.
+        if (backupBadge != null) backupBadge.setVisibility(backupShown && !on ? VISIBLE : GONE);
         if (on) coverFeed();
         else if (feedPlaying) {
             still.setVisibility(GONE);

@@ -102,6 +102,11 @@ STYLE_V3 = {
     "edge_glow": vol.In(["none", "top", "edges", "frame"]),
     "audio_focus": vol.In(["none", "duck", "pause"]),
 }
+# Icon-only camera buttons (PLAN-20261209-camera-icons-and-rtsp-setup T09); TVs report style_v4.
+STYLE_V4 = {
+    "camera_icon_buttons": vol.In(["bottom_end", "bottom_start", "top_end", "bar"]),
+    "camera_icon_opacity": vol.All(integer, vol.Range(min=0, max=100)),
+}
 CHIP_STYLE_V2 = {k: STYLE_V2[k] for k in ("chip_size", "chip_padding")}
 CHIP_STYLE_V3 = {k: STYLE_V3[k] for k in ("blur", "surface")}
 DISPLAY_V2_KEYS = {"clock_pill", "clock_date", "clock_seconds", "chip_max_visible", "chip_layout", "hud_on_card"}
@@ -178,7 +183,7 @@ FIELDS = {
         "web": dict,
         "image": dict,
         "video": dict,
-        "style": vol.Schema({**STYLE_V2, **STYLE_V3}, extra=vol.ALLOW_EXTRA),
+        "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4}, extra=vol.ALLOW_EXTRA),
         "priority": str,
         "icon": str,
     },
@@ -193,12 +198,12 @@ FIELDS = {
         "urls": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [str]),
         "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=3), [dict]),
         "id": KEY, "title": str, "category": str, "look": str, "icon": str,
-        "style": vol.Schema({**STYLE_V2, **STYLE_V3}, extra=vol.ALLOW_EXTRA),
+        "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4}, extra=vol.ALLOW_EXTRA),
     },
     "set_hud": {"state": vol.In(["open", "closed"])},
     "focus_monitor": {"id": KEY},
     "clear_card": {"id": KEY, "category": str, "all": vol.In([True])},
-    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **STYLE_V2, **STYLE_V3}, extra=vol.ALLOW_EXTRA)},
+    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **STYLE_V2, **STYLE_V3, **STYLE_V4}, extra=vol.ALLOW_EXTRA)},
     "delete_look": {"id": LOOK_ID},
     "set_display": {
         "clock_enabled": bool,
@@ -439,6 +444,7 @@ async def prepare_card(hass, box, data):
                     allow_ephemeral=ephemeral_ttl is not None,
                     signed_ttl=ephemeral_ttl or webrtc.SIGNED_CAMERA_TTL,
                 )
+                resolved = webrtc.add_fallback(hass, entity, resolved, transport, transports, ephemeral_ttl)
             except ServiceValidationError as exc:
                 raise Failure("prepare", str(exc)) from None
             try:
@@ -607,6 +613,18 @@ async def require_style_v3(box, feature: str = "blur, surface, frame accent, or 
         raise Failure("prepare", f"Update the TV app to use {feature}")
 
 
+def uses_style_v4(style):
+    return isinstance(style, dict) and bool(STYLE_V4.keys() & style.keys())
+
+
+async def require_style_v4(box):
+    if (box.data or {}).get("style_v4") is True:
+        return
+    status = await request(box, "prepare", "GET", "status")
+    if status.get("style_v4") is not True:
+        raise Failure("prepare", "Update the TV app to use camera icon button options")
+
+
 NEW_BUILTIN_LOOKS_070 = pro.PRO_BUILTIN_LOOKS | frozenset({"viewport"})
 
 
@@ -616,6 +634,8 @@ async def _prepare_card_payload(hass, box, data, preview):
         await require_style_v2(box)
     if uses_style_v3(style):
         await require_style_v3(box)
+    if uses_style_v4(style):
+        await require_style_v4(box)
     if "metrics" in data:
         await require_style_v3(box, "Metrics cards")
     if "web" in data:
@@ -666,6 +686,8 @@ async def simple(hass, box, name, data, preview):
         await require_style_v2(box)
     if name in ("show_monitor", "save_look", "set_chip") and uses_style_v3(data.get("style")):
         await require_style_v3(box)
+    if name in ("show_monitor", "save_look") and uses_style_v4(data.get("style")):
+        await require_style_v4(box)
     if name == "set_display" and (bool(DISPLAY_V3_KEYS & data.keys()) or data.get("chip_layout") == "grid"):
         await require_style_v3(box, "the new display, HUD dock, and Quick Controls options")
     if name == "set_display" and "hud_close_visibility" in data:

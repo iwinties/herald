@@ -236,6 +236,18 @@ show_card:
                   options:
                   - {"label": "Always", "value": "always"}
                   - {"label": "Only when focused", "value": "on_focus"}
+            camera_icon_buttons: &herald_camera_icon_buttons
+              label: Icon-only camera buttons
+              selector:
+                select:
+                  options:
+                  - {"label": "Bottom corner, end side", "value": "bottom_end"}
+                  - {"label": "Bottom corner, start side", "value": "bottom_start"}
+                  - {"label": "Top corner, end side", "value": "top_end"}
+                  - {"label": "Full-width bar", "value": "bar"}
+            camera_icon_opacity: &herald_camera_icon_opacity
+              label: Unselected icon button opacity (%)
+              selector: {"number": {"min": 0, "max": 100, "step": 5, "mode": "slider"}}
             wall_labels: &herald_wall_labels
               label: Wall camera labels
               selector:
@@ -1019,6 +1031,8 @@ save_look:
             live_badge: *herald_live_badge
             live_badge_color: *herald_live_badge_color
             camera_buttons: *herald_camera_buttons
+            camera_icon_buttons: *herald_camera_icon_buttons
+            camera_icon_opacity: *herald_camera_icon_opacity
             wall_labels: *herald_wall_labels
             media_fit: *herald_media_fit
             chip_size: *herald_chip_size

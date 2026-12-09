@@ -1377,7 +1377,8 @@ public final class SettingsActivity extends Activity {
                 "label", "text_align", "max_lines", "padding", "image_position", "progress_bar");
         lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style",
                 "blur", "surface", "frame_accent", "edge_glow",
-                "camera_header", "live_badge", "live_badge_color", "camera_buttons", "wall_labels", "media_fit",
+                "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
+                "wall_labels", "media_fit",
                 "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
         lookFields(settings, look, Style.CHIP_FOCUS_DEFAULTS.keySet().toArray(new String[0]));
         action("Delete Look", () -> confirm("Delete " + look.name + "?", "Categories using this Look will use their fallback.",
@@ -1547,7 +1548,8 @@ public final class SettingsActivity extends Activity {
                         "blur", "surface", "frame_accent", "edge_glow", "audio_focus",
                         "font", "font_weight", "text_size", "title_color", "text_color", "label",
                         "text_align", "max_lines", "image_position", "progress_bar",
-                        "camera_header", "live_badge", "live_badge_color", "camera_buttons", "wall_labels", "media_fit",
+                        "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
+                "wall_labels", "media_fit",
                         "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
                 action("Reset to default", () -> confirm("Reset " + item.get("name") + "?",
                         "Restore its Look, speech and appearance defaults.", "Reset", () -> {
@@ -2893,6 +2895,7 @@ public final class SettingsActivity extends Activity {
             case "camera_header": words = "bar overlay brief none"; break;
             case "live_badge": words = "show dot dot_live hide"; break;
             case "camera_buttons": words = "always on_focus"; break;
+            case "camera_icon_buttons": words = "bottom_end bottom_start top_end bar"; break;
             case "wall_labels": words = "show top hide"; break;
             case "media_fit": words = "fit crop"; break;
             case "image_position": words = "bottom left right"; break;
@@ -2923,7 +2926,7 @@ public final class SettingsActivity extends Activity {
             case "focus": words = "auto never"; break;
             case "animation": words = "slide fade none"; break;
             case "speaker_at_night": words = "urgent always never"; break;
-            case "opacity": case "sound_volume": case "volume_tv": case "volume_speaker":
+            case "opacity": case "sound_volume": case "volume_tv": case "volume_speaker": case "camera_icon_opacity":
                 for (int i=0; i<=100; i+=5) list.add(i);
                 return list;
             case "max_visible":

@@ -335,7 +335,7 @@ final class WallCell implements MediaState.Output {
         main.postDelayed(framePoll, 1000);
     }
 
-    @Override public void receipt(String status, boolean afterFirstFrame, String failure) {
+    @Override public void receipt(String status, boolean afterFirstFrame, String failure, String fallback) {
         boolean first = failures == 0 && retry == null;
         if ("failed".equals(status)) scheduleRetry();
         // The page report counts each cell once: a retry reports only that it plays.

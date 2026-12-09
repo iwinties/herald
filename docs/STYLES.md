@@ -132,12 +132,14 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | padding | compact, normal, roomy. Inner spacing around card text and headers. | normal |
 | image_position | bottom, left, right. Stacks still images below copy or places a thumbnail beside copy on non-camera image cards. | bottom |
 | max_lines | Integer 0–10 (0 = unlimited). Caps card message lines with ellipsis. | 0 |
-| text_align | start, center. Horizontal alignment of card header, title, message and sender. | start |
+| text_align | start, center. Horizontal alignment of card header, title, message and sender. On camera cards whose header sits over the video (`camera_header: overlay` or `brief`), the icon stays beside a centered title. | start |
 | progress_bar | none, bottom. Draws a thin accent countdown bar along the bottom edge of timed cards. | none |
 | camera_header | bar (above video), overlay (translucent top scrim over video), brief (overlay that fades out after 3 s on arrival and camera switch), none (hides the top bar on camera cards and monitors; focused monitors float a compact hint pill over the video while browsing). | bar |
 | live_badge | show (`Live` text), dot (colored circle), dot_live (`● Live`), hide. If hidden on a video card with no title, message, sender, icon or category label, the empty header bar collapses. | show |
 | live_badge_color | `auto` (uses text color for text, `#FF5252` red for dot) or `#RRGGBB`. | auto |
-| camera_buttons | always, on_focus. Controls action buttons on camera cards and monitors. `on_focus` floats buttons over the bottom of the video and slides/fades them in only while focused. | always |
+| camera_buttons | always, on_focus. Controls action buttons on camera cards and monitors. `on_focus` floats buttons over the bottom of the video and slides/fades them in only while focused. When every button has only an icon, `on_focus` shows small buttons in a corner of the picture instead of a bar (see `camera_icon_buttons`). | always |
+| camera_icon_buttons | bottom_end, bottom_start, top_end, bar. Where icon-only `on_focus` camera buttons sit; `bar` keeps the bar. They follow `button_shape`, `button_style` and the button colours. Needs TV app 0.7.3 or newer. | bottom_end |
+| camera_icon_opacity | 0 to 100. How opaque unselected icon-only camera buttons are. Needs TV app 0.7.3 or newer. | 65 |
 | wall_labels | show (bottom-left of each cell), top (top-left, moving stamps to bottom-left), hide. Controls per-cell camera name labels in wall monitors. | show |
 | media_fit | fit (letterbox/pillarbox, full frame), crop (center-crop to fill without black bars). | fit |
 | chip_size, chip_padding, chip_gap | Chip text/icon size (`small`, `medium`, `large`), inner padding (`compact`, `normal`, `roomy`), and bar-level gap between chips (`compact`, `normal`, `roomy`, read from `display.chip_look`). | medium, normal, normal |

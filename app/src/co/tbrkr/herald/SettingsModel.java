@@ -108,6 +108,8 @@ final class SettingsModel {
             case "live_badge_color": return "Live badge color";
             case "padding": return "Card padding";
             case "camera_buttons": return "Camera buttons";
+            case "camera_icon_buttons": return "Camera icon buttons";
+            case "camera_icon_opacity": return "Camera icon opacity";
             case "wall_labels": return "Wall camera labels";
             case "media_fit": return "Media framing";
             case "image_position": return "Image position";
@@ -154,6 +156,8 @@ final class SettingsModel {
             case "live_badge_color": return "Auto or a custom hex color for the Live badge or dot.";
             case "padding": return "Inner spacing around card text and headers.";
             case "camera_buttons": return "Show camera buttons always, or reveal them only when focused.";
+            case "camera_icon_buttons": return "Where icon-only camera buttons sit, or keep the bar.";
+            case "camera_icon_opacity": return "How solid unselected icon buttons are over the video.";
             case "wall_labels": return "Show camera names at the bottom or top of each wall cell, or hide them.";
             case "media_fit": return "Fit the full picture or crop to fill the frame without black bars.";
             case "image_position": return "Stack still images below text, or place a thumbnail on the left or right.";
@@ -182,12 +186,14 @@ final class SettingsModel {
     static String fieldValue(String key, Object value) {
         if (value instanceof Boolean) return (boolean) value ? "On" : "Off";
         if (key.equals("speaker_at_night") && "urgent".equals(value)) return "Urgent only";
-        if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")) return value + "%";
+        if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")
+                || key.equals("camera_icon_opacity")) return value + "%";
         if (key.equals("status_edge_inset")) return value + " px at 1080p";
         if (key.equals("duration") || key.equals("sticky_cap")) return value.equals(0) ? "Until cleared" : value + " s";
         if (key.equals("hud_idle_timeout")) return value.equals(0) ? "Never" : value + " s";
         if (key.equals("max_lines")) return value.equals(0) ? "Unlimited" : String.valueOf(value);
-        if (key.endsWith("_visibility") || key.equals("placement") || key.equals("chip_placement")) return fieldLabel(value.toString().replace('_', ' '));
+        if (key.endsWith("_visibility") || key.equals("placement") || key.equals("chip_placement")
+                || key.equals("camera_icon_buttons")) return fieldLabel(value.toString().replace('_', ' '));
         return "".equals(value) ? "Not set" : String.valueOf(value);
     }
 

@@ -7,8 +7,13 @@ final class MediaState {
     interface Output {
         void releasePlayer();
         void show(boolean playing, String caption);
-        /** failure is a PlaybackFailure reason key, or null when unknown or playing. */
-        void receipt(String state, boolean afterFirstFrame, String failure);
+        /** failure is a PlaybackFailure reason key, or null when unknown or playing; fallback is the
+         *  primary source's failure once the backup view took over, else null. */
+        void receipt(String state, boolean afterFirstFrame, String failure, String fallback);
+        /** True when this output can show a backup view (pop-up cards; camera walls cannot). */
+        default boolean canFallBack() { return false; }
+        /** Show the backup MJPEG view in place of the failed source, reporting to the same MediaState. */
+        default void startFallback(String url) {}
     }
 
     private static final AtomicLong generations = new AtomicLong();
@@ -18,6 +23,9 @@ final class MediaState {
     private final boolean muted;
     private final String audioFocus;
     private boolean live = true, rendered, audible;
+    /** video.fallback.mjpeg, and the primary's failure reason once the backup took over (T05). */
+    private final String fallbackUrl;
+    private String fellBack;
 
     MediaState(CardSpec spec, Backend backend, Output output) {
         this.backend = backend;
@@ -25,6 +33,8 @@ final class MediaState {
         muted = muted(spec);
         Object f = spec.style.fields.get("audio_focus");
         audioFocus = f instanceof String ? (String) f : "none";
+        Object backup = spec.video.get("fallback");
+        fallbackUrl = backup instanceof java.util.Map ? (String) ((java.util.Map<?, ?>) backup).get("mjpeg") : null;
     }
 
     /** True for a software decoder, by flag or by name, since some Android 10 OMX builds misreport the flag. */
@@ -95,8 +105,8 @@ final class MediaState {
     void firstFrame(long token) {
         if (!owns(token) || rendered) return;
         rendered = true;
-        output.show(true, "");
-        output.receipt("playing", false, null);
+        output.show(true, fellBack != null ? "Backup view" : "");
+        output.receipt("playing", false, null, fellBack);
     }
 
     void audioAdvancing(long token) {
@@ -124,10 +134,24 @@ final class MediaState {
 
     void failed(long token, PlaybackFailure why) {
         if (!owns(token)) return;
+        if (!rendered && fallbackUrl != null && fellBack == null && output.canFallBack()) {
+            // Before any frame, switch once to the backup view instead of failing.
+            fellBack = why.reason == null ? "unknown" : why.reason;
+            if (audible) {
+                audible = false;
+                backend.ownVideoAudio(generation, false, "none");
+            }
+            output.releasePlayer();
+            output.startFallback(fallbackUrl);
+            return;
+        }
         release();
         output.show(false, why.caption(rendered));
-        output.receipt("failed", rendered, why.reason);
+        output.receipt("failed", rendered, why.reason, fellBack);
     }
+
+    /** The primary source's failure reason after a switch to the backup view, else null. */
+    String fallback() { return fellBack; }
 
     void release() {
         if (!live) return;

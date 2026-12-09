@@ -328,6 +328,32 @@ data:
     media_fit: crop           # fit | crop
 ```
 
+When every button has only an icon, `on_focus` buttons are small buttons in a corner instead of a bar. To keep the title over the video, centered with its icon beside it:
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  category: camera
+  title: Front Door
+  video:
+    camera: camera.front_door
+  buttons:
+    - id: open
+      icon: mdi:arrow-expand
+      action: expand
+    - id: close
+      icon: mdi:close
+      action: dismiss
+  style:
+    camera_header: overlay
+    live_badge: hide
+    text_align: center
+    camera_buttons: on_focus
+    camera_icon_buttons: bottom_end   # bottom_end | bottom_start | top_end | bar
+    camera_icon_opacity: 65
+```
+
 ## Show every camera on one screen
 
 Show up to four cameras at once, full screen. Press Back to return to the corner, or Dismiss to close it.
