@@ -96,6 +96,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | sound_volume | Integer 0–100 | 60 |
 | video_sound | on, off. An explicit video.muted boolean overrides it. | off |
 | audio_focus | none, duck (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`), pause (`AUDIOFOCUS_GAIN_TRANSIENT`). Requests audio focus for card chimes, spoken cards (overridden by explicit `announce.duck` / `announce.audio_focus`), and audible camera video. | none |
+| focus_while_shown | true, false. Keeps the `audio_focus` request while the card is on screen, so most players stay paused or ducked until it ends. Needs TV app 0.7.5 or newer. | false |
 | show_here | true, false | true |
 | over_playback | show, skip | show |
 | night | normal, dim, hide | normal |
@@ -130,6 +131,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | button_spacing | compact, normal, roomy | normal |
 | button_background, button_text_color | #RRGGBB fill and label for an unselected action | #303A46, #DCE3EA |
 | button_focus_background, button_focus_text_color | #RRGGBB fill and label for the action selected with the remote | #526579, #F3F6F8 |
+| focus_ring | `normal`, `strong`, `large`. Thicker double-contrast focus ring and subtle lift on card and chip buttons. Needs TV app 0.7.5 or newer. | normal |
 | label | none, category (uppercase category name) | none |
 | padding | compact, normal, roomy. Inner spacing around card text and headers. | normal |
 | image_position | bottom, left, right. Stacks still images below copy or places a thumbnail beside copy on non-camera image cards. | bottom |
@@ -198,7 +200,7 @@ The default button uses a dark slate fill. Remote focus lightens it to blue-gray
 
 On the TV, open **Looks** and edit a custom look, or open **Categories** and choose a category. Choose **Preview buttons** to try the current colors and move selection between two actions. Both sample actions close the preview.
 
-`button_spacing` controls the gap above the row, the space between actions, the padding inside each button and the gap before the remote hint. A card without buttons reserves no action space. The selected button also gets a light or dark outline against its selected fill. Use a contrasting label color for each fill.
+`button_spacing` controls the gap above the row, the space between actions, the padding inside each button and the gap before the remote hint. A card without buttons reserves no action space. The selected button also gets a light or dark outline against its selected fill. Set `focus_ring: strong` or `large` (or **Remote focus ring** in a Look or category) for a thicker double-contrast focus ring and subtle scale lift that is easy to read from 3 m across a room. Use a contrasting label color for each fill.
 
 A single action can override any of the four palette colors through its own `style` object. Shape and spacing apply to the whole row. See the [Home Assistant example](HOME_ASSISTANT.md#actions).
 
@@ -213,6 +215,7 @@ Set these in a Look to share them, or in an individual chip’s `style` to overr
 | Field | Choices | Default |
 |---|---|---|
 | `chip_focus_background`, `chip_focus_text_color`, `chip_focus_border_color` | Hex colors | `#283B4A`, `#F3F8FF`, `#C7EAFF` |
+| `focus_ring` | `normal`, `strong`, `large` | `normal` |
 | `chip_tooltip_font`, `chip_tooltip_font_weight` | Same font names and weights as cards | `sans`, `normal` |
 | `chip_tooltip_size` | small, medium, large | small |
 | `chip_tooltip_background`, `chip_tooltip_text_color` | Hex colors. An alpha on the background sets `chip_tooltip_opacity`. | `#27292C`, `#EBEBEB` |

@@ -1,0 +1,99 @@
+blueprint:
+  name: "Herald Pro: Camera monitor follows motion"
+  description: >-
+    Switches a Herald camera monitor to the camera that sees motion, then back to a home
+    camera once every sensor has been quiet for a while. List the monitor's cameras in the
+    same order as the motion sensors here: the first sensor goes with the first camera.
+    Show the monitor first with the Show camera monitor action (herald.show_monitor), using
+    the same monitor ID. Needs Herald Pro and Herald 0.7.5 or
+    newer on the TV.
+  domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/monitor_follow_motion.yaml
+  input:
+    target_tvs:
+      name: Target Herald TVs
+      description: Leave empty to use every Herald TV.
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    monitor_id:
+      name: Monitor ID
+      description: The ID the monitor was shown with.
+      default: follow
+      selector:
+        text: {}
+    motion_sensors:
+      name: Motion sensors
+      description: One sensor per camera, in the monitor's camera order.
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    home_index:
+      name: Home camera
+      description: Position of the camera to go back to, starting at 0 for the first.
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 15
+          mode: box
+    return_seconds:
+      name: Go back after
+      description: How long every sensor must stay clear before the monitor returns to the home camera.
+      default: 60
+      selector:
+        number:
+          min: 10
+          max: 3600
+          unit_of_measurement: s
+
+mode: restart
+
+trigger_variables:
+  sensors: !input motion_sensors
+
+trigger:
+  - platform: state
+    entity_id: !input motion_sensors
+    to: "on"
+    id: motion
+  - platform: template
+    value_template: "{{ sensors | select('is_state', 'on') | list | count == 0 }}"
+    for:
+      seconds: !input return_seconds
+    id: quiet
+
+variables:
+  target_devices: !input target_tvs
+  monitor: !input monitor_id
+  home: !input home_index
+
+action:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: motion
+        sequence:
+          - action: herald.select_monitor_feed
+            continue_on_error: true
+            data: >-
+              {% set d = {'id': monitor, 'index': sensors.index(trigger.entity_id)} %}
+              {% if target_devices | length > 0 %}
+                {% set d = dict(d, device_id=target_devices) %}
+              {% endif %}
+              {{ d }}
+      - conditions:
+          - condition: trigger
+            id: quiet
+        sequence:
+          - action: herald.select_monitor_feed
+            continue_on_error: true
+            data: >-
+              {% set d = {'id': monitor, 'index': home | int} %}
+              {% if target_devices | length > 0 %}
+                {% set d = dict(d, device_id=target_devices) %}
+              {% endif %}
+              {{ d }}

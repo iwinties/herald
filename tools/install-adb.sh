@@ -76,6 +76,7 @@ echo "Installed Herald $version"
 if [[ $start == false ]]; then exit 0; fi
 
 device shell appops set "$pkg" SYSTEM_ALERT_WINDOW allow
+device shell cmd appops write-settings >/dev/null 2>&1 || true
 device shell dumpsys deviceidle whitelist "+$pkg"
 device shell am start -W -n "$pkg/.SettingsActivity"
 result=$(device shell am broadcast -a "$pkg.action.ENABLE_RECEIVING" -n "$pkg/.ShellReceiver")

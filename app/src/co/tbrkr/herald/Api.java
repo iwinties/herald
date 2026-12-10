@@ -72,6 +72,13 @@ final class Api {
                 putSettings(body(req, in), out);
                 return;
             }
+            if (path.equals("/v1/tv/artwork")) {
+                method(req, "GET");
+                TvControl.Artwork art = backend.tvArtwork();
+                if (art == null) throw new Failure(404, "no artwork");
+                Http.writeBytes(out, 200, art.contentType, art.bytes);
+                return;
+            }
             result = dispatch(req, in, path, queryAt, client);
         } catch (Http.BadRequest e) {
             status = 400;
@@ -79,6 +86,9 @@ final class Api {
         } catch (Settings.Invalid e) {
             status = 400;
             result = Json.fields("ok", false, "error", "bad settings", "field", e.field);
+        } catch (RemoteKeys.Invalid e) {
+            status = 400;
+            result = Json.fields("ok", false, "error", "bad remote key", "field", e.field);
         } catch (Failure e) {
             status = e.status;
             result = Json.fields("ok", false, "error", e.getMessage());
@@ -147,6 +157,15 @@ final class Api {
                 status.put("style_v3", true);
                 status.put("style_v4", true);
                 status.put("style_v5", true);
+                status.put("focus_hold_v1", true);
+                status.put("monitor_select_v1", true);
+                status.put("shortcut_status_v1", true);
+                status.put("media_headers_v1", true);
+                status.put("animated_gif_v1", backend.animatedGifSupported());
+                status.put("focus_ring_v1", true);
+                if ("remote_shortcut".equals(backend.edition())) status.put("remote_keys_v1", true);
+                status.put("tv_state_v1", backend.tvStateSupported());
+                status.put("tv_control_v1", true);
                 status.put("pro", entitlements.isPro());
                 status.put("pro_source", entitlements.status().get("source"));
                 status.put("pro_deactivated", entitlements.isDeactivated());
@@ -196,6 +215,16 @@ final class Api {
                 method(req, "POST");
                 backend.stop();
                 return Json.fields("ok", true);
+            case "/v1/remote_keys":
+                remoteKeysAvailable();
+                if ("GET".equals(req.method)) return withOk(backend.remoteKeys());
+                method(req, "PUT");
+                return withOk(backend.putRemoteKeys(body(req, in)));
+            case "/v1/remote_keys/learn":
+                remoteKeysAvailable();
+                method(req, "POST");
+                return backend.learnRemoteKey(learnTimeout(req.contentLength == 0
+                        ? new java.util.LinkedHashMap<>() : body(req, in)));
             case "/v1/hud":
                 if ("GET".equals(req.method)) return cards.hudStatus();
                 method(req, "PUT");
@@ -256,10 +285,36 @@ final class Api {
             case "/v1/events":
                 method(req, "GET");
                 return poll(queryAt < 0 ? "" : req.target.substring(queryAt + 1), client);
+            case "/v1/tv/apps":
+                method(req, "GET");
+                return Json.fields("ok", true, "apps", backend.tvApps());
+            case "/v1/tv/launch": {
+                method(req, "POST");
+                TvControl.LaunchRequest parsed = TvControl.parseLaunch(body(req, in));
+                entitlements.requirePro("TV app launch");
+                return withOk(backend.tvLaunch(parsed));
+            }
+            case "/v1/tv/media": {
+                method(req, "POST");
+                TvControl.MediaRequest parsed = TvControl.parseMedia(body(req, in));
+                entitlements.requirePro("TV media control");
+                return withOk(backend.tvMedia(parsed));
+            }
             default:
                 if (path.matches("/v1/monitors/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/focus")) {
                     method(req, "POST");
                     return cards.focusMonitor(path.split("/")[3]);
+                }
+                if (path.matches("/v1/monitors/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/select")) {
+                    method(req, "POST");
+                    entitlements.requirePro("switching monitor feeds");
+                    Map<String, Object> b = body(req, in);
+                    Object i = b.get("index");
+                    if (b.size() != 1 || !(i instanceof Number)
+                            || ((Number) i).doubleValue() != Math.floor(((Number) i).doubleValue())
+                            || Math.abs(((Number) i).doubleValue()) > 1000)
+                        throw new Failure(400, "bad index");
+                    return cards.selectMonitorFeed(path.split("/")[3], ((Number) i).intValue());
                 }
                 if (path.matches("/v1/cards/[^/]+")) return cardItem(req, path.substring("/v1/cards/".length()));
                 if (path.startsWith("/v1/clips/") && path.indexOf('/', 10) < 0) {
@@ -322,6 +377,28 @@ final class Api {
                 }
                 throw new Failure(404, "unknown path");
         }
+    }
+
+    /** Remote keys live in MonitorShortcut, which only the remote-shortcut edition declares. */
+    private void remoteKeysAvailable() {
+        if (!"remote_shortcut".equals(backend.edition())) throw new Failure(404, "not available");
+    }
+
+    private static Map<String, Object> withOk(Map<String, Object> document) {
+        Map<String, Object> out = Json.fields("ok", true);
+        out.putAll(document);
+        return out;
+    }
+
+    /** POST /v1/remote_keys/learn body: {} or {"timeout": 1..30} seconds, default 20. */
+    static int learnTimeout(Map<String, Object> body) {
+        for (String key : body.keySet()) if (!key.equals("timeout")) throw new RemoteKeys.Invalid(key);
+        Object raw = body.get("timeout");
+        if (raw == null) return 20;
+        if (!(raw instanceof Number)) throw new RemoteKeys.Invalid("timeout");
+        double t = ((Number) raw).doubleValue();
+        if (t != Math.floor(t) || t < 1 || t > 30) throw new RemoteKeys.Invalid("timeout");
+        return (int) t;
     }
 
     private Map<String, Object> cardItem(Http.Request req, String id) {

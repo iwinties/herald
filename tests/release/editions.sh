@@ -14,17 +14,42 @@ cat > "$DOCKER" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 while [[ $1 != -v ]]; do shift; done
-file=${2%:/candidate.apk:ro}
-read -r signer < "$file"
-echo "Signer #1 certificate SHA-256 digest: $signer"
+mount=$2
+shift 3
+cmd=$1
+case "$cmd" in
+    apksigner)
+        file=${mount%:/candidate.apk:ro}
+        read -r signer < "$file"
+        echo "Signer #1 certificate SHA-256 digest: $signer"
+        ;;
+    aapt2)
+        file=${mount%:/candidate.apk:ro}
+        { read -r _; read -r code; read -r name; } < "$file"
+        echo "package: name='co.tbrkr.herald' versionCode='$code' versionName='$name'"
+        ;;
+    sh)
+        file=${mount%:/candidate.aab:ro}
+        { read -r code; read -r name; } < "$file"
+        printf '%s\n%s\n' "$code" "$name"
+        ;;
+    *)
+        echo "unexpected docker command: $cmd" >&2
+        exit 2
+        ;;
+esac
 STUB
 cat > tools/build.sh <<'STUB'
 #!/usr/bin/env bash
 set -eu
+image=herald-build:fixture
 signer=3e59763a834ee2ede1b97c8b641ddc10c35cee1fe6bcfcedd0234aa4f126e5ed
-printf '%s\nstandard\n' "$signer" > out/herald.apk
-printf '%s\nshortcut\n' "${FIXTURE_SHORTCUT_SIGNER:-$signer}" > out/herald-remote-shortcut.apk
-echo 'bundle' > out/herald.aab
+version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/AndroidManifest.xml)
+apk_code=${FIXTURE_APK_CODE:-23}
+aab_code=${FIXTURE_AAB_CODE:-$apk_code}
+printf '%s\n%s\n%s\nstandard\n' "$signer" "$apk_code" "$version" > out/herald.apk
+printf '%s\n%s\n%s\nshortcut\n' "${FIXTURE_SHORTCUT_SIGNER:-$signer}" "${FIXTURE_SHORTCUT_CODE:-$apk_code}" "$version" > out/herald-remote-shortcut.apk
+printf '%s\n%s\nbundle\n' "$aab_code" "${FIXTURE_AAB_NAME:-$version}" > out/herald.aab
 STUB
 cat > "$tmp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -100,7 +125,11 @@ fi
 set_version 0.5.9
 reject env FIXTURE_SHORTCUT_SIGNER=wrong "$run" build
 [[ ! -e $manifest ]]
+reject env FIXTURE_AAB_CODE=24 "$run" build
+grep -q 'version mismatch' "$tmp/refusal"
+[[ ! -e $manifest ]]
 "$run" build
+jq -e '.version_code == 23 and (.version_code | type == "number")' "$manifest" >/dev/null
 "$run" check-candidate
 cp "$manifest" "$tmp/record"
 cp "out/$shortcut" "$tmp/original"
@@ -156,7 +185,7 @@ reject "$run" publish
 
 set_version 0.5.8
 "$run" build
-jq 'del(.remote_shortcut_apk_sha256)' "$manifest" > "$tmp/legacy"
+jq 'del(.remote_shortcut_apk_sha256, .version_code)' "$manifest" > "$tmp/legacy"
 cp "$tmp/legacy" "$manifest"
 git push -q origin "HEAD:refs/tags/$tag"
 mkdir -p "$FIXTURE_GH/$tag/assets"

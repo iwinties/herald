@@ -133,38 +133,23 @@ print(code)" "${5:-}"
     *) usage ;;
 esac
 
+# Each checks run gets its own container, capped at 4 CPUs and 6 GB, so runs can overlap with
+# builds, tests and each other. Wait only while the host is short of memory, at most 10 minutes.
 quiet() {
-    local loads available containers processes
-    for ((attempt=0; attempt<=12; attempt++)); do
-        uptime >&2
-        free -g >&2
-        loads=$(cut -d' ' -f1-3 /proc/loadavg)
+    local attempt available
+    for ((attempt=0; attempt<=20; attempt++)); do
         available=$(free -g | awk '/^Mem:/ {print $7}')
-        containers=$(d ps --no-trunc --format '{{.Names}} {{.Image}} {{.Command}}')
-        # The shared ADB daemon may have quiet logcat readers, including on a physical TV.
-        # Keep busy readers, installs, shells and other commands in the workload scan.
-        if [[ $containers == *herald-adb* ]] && d top herald-adb -eo pid,pcpu,comm,args 2>/dev/null | awk '
-            NR == 1 { next }
-            $3 == "adb" && $0 ~ / adb -P [0-9]+ nodaemon server$/ { servers++; next }
-            $3 == "adb" && $2+0 < 1 && $0 ~ / adb (-P [0-9]+ )?-s [^ ]+ logcat( |$)/ { next }
-            { busy++ }
-            END { exit !(servers == 1 && !busy) }
-        '; then
-            containers=$(sed '/^herald-adb herald-build:[^ ]* .*adb -P 5038 nodaemon server"$/d' <<<"$containers")
-        fi
-        processes=$(ps -eo comm,args)
-        if awk -v ram="$available" '{exit !(NF==3 && $1<8 && $2<8 && $3<8 && ram>=8)}' <<<"$loads" &&
-           ! grep -Eiq '(^|[ /:_-])(build|test|tests|pytest|bats|herald-emu)([ /:_-]|$)' <<<"$containers" &&
-           ! grep -Eq '^(docker|docker-buildx).* (build|bake)( |$)|^(sh|bash|python3?|bats|pytest) .*(tools/build\.sh|tests/ha/run\.sh| -m pytest|/bats |/pytest )' <<<"$processes"; then
-            return
-        fi
-        ((attempt < 12)) || return 1
-        sleep 300
+        ((available >= 8)) && return
+        echo "Waiting for memory: ${available} GB available, 8 GB needed" >&2
+        ((attempt < 20)) || return 1
+        sleep 30
     done
 }
 
 umask 077
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/herald-emu.XXXXXX")
+# start keeps the fixed name for stop and adb; each checks run gets its own.
+if [[ $cmd == checks ]]; then name=herald-emu-${tmp##*.}; fi
 network=
 cid=
 cleanup() {
@@ -232,6 +217,8 @@ printf 'Emulator revision %s, android-36 android-tv x86_64 revision %s, renderer
     "$emu_revision" "$tv_revision" "$renderer" >> "$evidence"
 # E19 streams this H.264 clip over RTSPS (tools/emulator/testsrc.h264).
 d cp "$root/tools/emulator/testsrc.h264" "$cid:/tmp/herald-testsrc.h264"
+# E26 registers this uinput Bluetooth remote (tools/emulator/uinput-remote.json).
+d cp "$root/tools/emulator/uinput-remote.json" "$cid:/tmp/herald-uinput-remote.json"
 readings_rc=0
 { printf '%s\n' "$reader_py"; cat <<'PY'; } | d exec -i "$cid" python3 - "/apk/${apk#"$root/out/"}" >>"$evidence" || readings_rc=$?
 import base64
@@ -301,8 +288,15 @@ def bootstrap():
     return info
 
 def request(path, method="GET", body=None):
+    status, result = call(path, method, body)
+    require(status == 200, f"{path} HTTP {status}")
+    require(result.get("ok") is True, f"{path} response missing ok")
+    return result
+
+def call(path, method="GET", body=None, timeout=8):
+    # Like request, but answers (HTTP status, JSON body) so scenes can check error replies.
     require(cert_sha256 is not None, "certificate mismatch")
-    conn = http.client.HTTPSConnection("127.0.0.1", 7979, timeout=8,
+    conn = http.client.HTTPSConnection("127.0.0.1", 7979, timeout=timeout,
                                        context=ssl._create_unverified_context())
     try:
         conn.connect()
@@ -315,10 +309,7 @@ def request(path, method="GET", body=None):
             headers["Content-Type"] = "application/json"
         conn.request(method, "/v1/" + path, json.dumps(body) if body is not None else None, headers)
         reply = conn.getresponse()
-        require(reply.status == 200, f"{path} HTTP {reply.status}")
-        result = json.loads(reply.read())
-        require(result.get("ok") is True, f"{path} response missing ok")
-        return result
+        return reply.status, json.loads(reply.read())
     finally:
         conn.close()
 
@@ -1647,6 +1638,525 @@ def camera_fallback():
             conn.close()
         server.shutdown()
 
+def shortcut_health():
+    # PLAN-20261209-reliability-pack T07: /v1/status reports the remote shortcut's Accessibility state on the
+    # remote-shortcut edition and omits it on the standard edition, and a force-stopped Herald starts again from
+    # the ADB broadcast Home Assistant sends (T03) without its activity being opened.
+    status = request("status")
+    require(status.get("shortcut_status_v1") is True, "shortcut_status_v1 missing")
+    notes = []
+    if status.get("edition") == "remote_shortcut":
+        service = pkg + "/" + pkg + ".MonitorShortcut"
+        saved = shell("settings", "get", "secure", "enabled_accessibility_services")
+        saved_on = shell("settings", "get", "secure", "accessibility_enabled")
+        others = [entry for entry in saved.split(":") if entry and entry != "null" and "MonitorShortcut" not in entry]
+
+        def put_services(entries):
+            if entries:
+                shell("settings", "put", "secure", "enabled_accessibility_services", ":".join(entries))
+            else:
+                shell("settings", "delete", "secure", "enabled_accessibility_services")
+
+        def shortcut_until(test, seconds, label):
+            deadline = time.monotonic() + seconds
+            while True:
+                found = request("status").get("remote_shortcut")
+                if isinstance(found, dict) and test(found):
+                    return found
+                require(time.monotonic() < deadline, f"remote_shortcut did not become {label}")
+                time.sleep(0.5)
+
+        try:
+            put_services(others + [service])
+            shell("settings", "put", "secure", "accessibility_enabled", "1")
+            on = shortcut_until(lambda r: r.get("enabled") is True and r.get("bound") is True, 10, "bound")
+            require(on.get("mode") in ("off", "mute", "hold_back", "hold_ok"), "unexpected remote_shortcut mode")
+            require(on.get("target") in ("hud", "monitor"), "unexpected remote_shortcut target")
+            put_services(others)
+            shortcut_until(lambda r: r.get("enabled") is False and r.get("bound") is False, 10, "unbound")
+            notes.append(f"remote_shortcut bound then unbound (mode {on.get('mode')}, target {on.get('target')})")
+        finally:
+            if saved == "null":
+                shell("settings", "delete", "secure", "enabled_accessibility_services")
+            else:
+                shell("settings", "put", "secure", "enabled_accessibility_services", saved)
+            if saved_on == "null":
+                shell("settings", "delete", "secure", "accessibility_enabled")
+            else:
+                shell("settings", "put", "secure", "accessibility_enabled", saved_on)
+    else:
+        require("remote_shortcut" not in status, "standard edition reports remote_shortcut")
+        notes.append(f"{status.get('edition')} edition omits remote_shortcut")
+    key("HOME")
+    shell("am", "force-stop", pkg)
+    time.sleep(1.0)
+    started = time.monotonic()
+    # The exact RESTART_COMMAND custom_components/herald/adb_updater.py sends (T03).
+    result = command(adb + ["shell", f"cmd deviceidle tempwhitelist -d 10000 {pkg}; am broadcast -a "
+                            f"{pkg}.action.ENABLE_RECEIVING -n {pkg}/.ShellReceiver -f 32"]).decode()
+    require("result=0" not in result, "restart broadcast refused (result=0) after force-stop")
+    require("result=-1" in result, "restart broadcast gave no result")
+    wait_info()
+    notes.append(f"force-stop then temp allowlist + broadcast -f 32 result=-1, /v1/info in "
+                 f"{time.monotonic() - started:.1f} s")
+    return "; ".join(notes)
+
+def herald_focus_entries():
+    """Herald's lines in dumpsys audio's current focus stack (not the focus history further down)."""
+    lines = shell("dumpsys", "audio").splitlines()
+    start = next((i for i, line in enumerate(lines) if "Audio Focus stack entries" in line), None)
+    require(start is not None, "dumpsys audio has no focus stack")
+    stack = []
+    for line in lines[start + 1:]:
+        if " -- pack: " not in line:
+            break
+        stack.append(line)
+    return [line for line in stack if f" -- pack: {pkg} " in line]
+
+def answer_mode():
+    # PLAN-20261209-doorbell-answer-mode T06: focus_while_shown holds audio focus while the card is on screen and
+    # releases it on Dismiss; POST /v1/monitors/{id}/select switches a monitor's feed.
+    request("cards/clear", "POST", {"all": True})
+    deadline = time.monotonic() + 3
+    while herald_focus_entries():
+        require(time.monotonic() < deadline, "Herald still holds audio focus before the scene")
+        time.sleep(0.25)
+    request("cards", "POST", {"id": "answer", "title": "Answer", "message": "Someone is at the door",
+                              "style": {"duration": 0, "sound": "none", "audio_focus": "pause",
+                                        "focus_while_shown": True}})
+    shown = time.monotonic()
+    while not herald_focus_entries():
+        require(time.monotonic() - shown < 5, "no Herald focus entry within 5 s of the card")
+        time.sleep(0.25)
+    held_after = time.monotonic() - shown
+    gain = next((part.split(":", 1)[1].strip() for part in herald_focus_entries()[0].split(" -- ")
+                 if part.strip().startswith("gain:")), "?")
+    request("cards/answer", "DELETE")
+    dismissed = time.monotonic()
+    while herald_focus_entries():
+        require(time.monotonic() - dismissed < 2, "Herald focus entry still there 2 s after Dismiss")
+        time.sleep(0.2)
+    released_after = time.monotonic() - dismissed
+    # Each feed streams its own solid colour, so the screen shows which feed is up.
+    garden_rgb = (200, 40, 40)
+    server, url = solid_mjpeg()
+    garden_server, garden_url = solid_mjpeg(garden_rgb)
+
+    def feed_boxes():
+        frame = screenshot()[1]
+        return frame_box(frame), frame_box(frame, garden_rgb)
+
+    try:
+        request("cards/clear", "POST", {"all": True})
+        time.sleep(1.0)
+        cursor = request("status")["event_seq"]
+        request("monitors", "POST", {"id": "answer-cams", "start": "expanded",
+                                     "streams": [{"mjpeg": url, "name": "Porch"},
+                                                 {"mjpeg": garden_url, "name": "Garden"}]})
+        first = wait_event(cursor, lambda e: e["type"] == "card.media" and e.get("id") == "answer-cams"
+                           and e.get("state") in ("playing", "failed"), 15)
+        require(first and first["state"] == "playing", f"first feed {first and first.get('state')!r}, want playing")
+        time.sleep(1.0)
+        porch, garden = feed_boxes()
+        require(porch and porch[2] - porch[0] >= 400 and not garden, f"first feed not on screen: {porch} {garden}")
+        if not request("status").get("pro"):
+            # The emulator runs Herald Free: switching feeds needs Pro (PureTest and tests/ha cover the Pro path).
+            status, body = call("monitors/answer-cams/select", "POST", {"index": 1})
+            require(status == 402 and "Herald Pro required for switching monitor feeds" in str(body.get("error")),
+                    f"select without Pro gave {status} {body}")
+            require(request("cards/answer-cams").get("stream_index") == 0, "a refused select moved the feed")
+            return (f"focus held ({gain}) {held_after:.1f} s after the card, released {released_after:.1f} s after "
+                    f"Dismiss; select without Pro -> 402, feed unchanged")
+        cursor = request("status")["event_seq"]
+        picked = request("monitors/answer-cams/select", "POST", {"index": 1})
+        require(picked.get("stream_index") == 1 and picked.get("id") == "answer-cams", f"select answered {picked}")
+        require(request("cards/answer-cams").get("stream_index") == 1, "card detail stream_index is not 1")
+        second = wait_event(cursor, lambda e: e["type"] == "card.media" and e.get("id") == "answer-cams"
+                            and e.get("state") in ("playing", "failed"), 15)
+        require(second and second["state"] == "playing", f"second feed {second and second.get('state')!r}")
+        time.sleep(1.0)
+        porch, garden = feed_boxes()
+        require(garden and garden[2] - garden[0] >= 400 and not porch, f"second feed not on screen: {porch} {garden}")
+        status, body = call("monitors/answer-cams/select", "POST", {"index": 5})
+        require(status == 400 and body.get("error") == "bad index", f"index 5 gave {status} {body}")
+    finally:
+        request("cards/clear", "POST", {"all": True})
+        server.shutdown()
+        garden_server.shutdown()
+    return (f"focus held ({gain}) {held_after:.1f} s after the card, released {released_after:.1f} s after "
+            f"Dismiss; select index 1 -> stream_index 1 and the second feed's frame "
+            f"{garden[2] - garden[0]}x{garden[3] - garden[1]} on screen; index 5 -> 400 bad index")
+
+# PLAN-20261209-remote-key-triggers T08: a uinput Bluetooth remote (tools/emulator/uinput-remote.json registers
+# it; each session adds key events and ends, which removes the device).
+REMOTE_KEYS = {"KEY_RED": 398, "KEY_GREEN": 399, "KEY_VOLUMEUP": 115}
+
+def remote_session(events):
+    register = json.loads(Path("/tmp/herald-uinput-remote.json").read_text())
+    lines = [register, {"id": 1, "command": "delay", "duration": 1500}] + events + [
+        {"id": 1, "command": "delay", "duration": 500}]
+    Path("/tmp/herald-uinput-run.json").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    command(adb + ["push", "/tmp/herald-uinput-run.json", "/data/local/tmp/herald-uinput-run.json"])
+    command(adb + ["shell", "uinput /data/local/tmp/herald-uinput-run.json"], timeout=40)
+
+def remote_press(name, held=150):
+    code = REMOTE_KEYS[name]
+    return [{"id": 1, "command": "inject", "events": [1, code, 1, 0, 0, 0]},
+            {"id": 1, "command": "delay", "duration": held},
+            {"id": 1, "command": "inject", "events": [1, code, 0, 0, 0, 0]}]
+
+def learn_while(events, seconds=8):
+    reply = {}
+    def ask():
+        reply["learn"] = call("remote_keys/learn", "POST", {"timeout": seconds}, timeout=seconds + 6)
+    asking = threading.Thread(target=ask)
+    asking.start()
+    time.sleep(0.5)
+    remote_session(events)
+    asking.join(seconds + 8)
+    require("learn" in reply, "learn did not answer")
+    return reply["learn"]
+
+def music_index():
+    match = re.search(r"volume is (\d+)", shell("cmd", "media_session", "volume", "--stream", "3", "--get"))
+    require(match is not None, "no music volume reading")
+    return int(match.group(1))
+
+def remote_keys():
+    # Learned remote keys on the remote-shortcut edition: learn from a uinput remote, the free rule over the
+    # API, a learned key opening the HUD, and what a held Volume Up does while keys are filtered (T09).
+    status = request("status")
+    if status.get("edition") != "remote_shortcut":
+        code, reply = call("remote_keys")
+        require(code == 404 and reply.get("error") == "not available", f"standard edition remote_keys HTTP {code}")
+        require("remote_keys_v1" not in status, "standard edition reports remote_keys_v1")
+        return "standard edition: /v1/remote_keys 404"
+    require(status.get("remote_keys_v1") is True, "remote_keys_v1 missing")
+    service = pkg + "/" + pkg + ".MonitorShortcut"
+    saved = shell("settings", "get", "secure", "enabled_accessibility_services")
+    saved_on = shell("settings", "get", "secure", "accessibility_enabled")
+    others = [entry for entry in saved.split(":") if entry and entry != "null" and "MonitorShortcut" not in entry]
+
+    def shortcut_until(test, seconds, label):
+        deadline = time.monotonic() + seconds
+        while True:
+            found = request("status").get("remote_shortcut")
+            if isinstance(found, dict) and test(found):
+                return found
+            require(time.monotonic() < deadline, f"remote_shortcut did not become {label}")
+            time.sleep(0.5)
+
+    def put_keys(keys):
+        revision = request("remote_keys")["revision"]
+        return call("remote_keys", "PUT", {"revision": revision, "keys": keys})
+
+    def mapping(ident, name, code, press):
+        return {"id": ident, "name": name, "key_code": code, "device": None, "device_name": None,
+                "press": press, "hold": "none", "double": "none", "keep_normal": False}
+
+    notes = []
+    try:
+        shell("settings", "put", "secure", "enabled_accessibility_services", ":".join(others + [service]))
+        shell("settings", "put", "secure", "accessibility_enabled", "1")
+        shortcut_until(lambda r: r.get("bound") is True, 10, "bound")
+        request("chips/e26-ready", "PUT", {"text": "Ready", "position": "top_right", "visibility": "on_demand"})
+        doc = request("remote_keys")
+        require(doc.get("keys") == [] and isinstance(doc.get("revision"), int), "remote_keys not empty at start")
+        code, learned = learn_while(remote_press("KEY_RED"))
+        require(code == 200 and learned.get("key_code") == 183, f"learn KEY_RED: HTTP {code} {learned.get('key_code')}")
+        notes.append(f"learned KEY_RED as {learned.get('key_code')} {learned.get('key_name')}")
+        code, reply = put_keys([mapping("red", "Red", 183, "event")])
+        require(code == 402, f"event action without Pro answered HTTP {code}")
+        notes.append("event actions: 402 without Pro (emission covered by PureTest and tests/ha)")
+        code, reply = put_keys([mapping("red", "Red", 183, "hud")])
+        require(code == 200, f"free hud key answered HTTP {code}")
+        shortcut_until(lambda r: r.get("active") == 1 and r.get("keys") == 1, 5, "active 1")
+        require(request("status").get("hud_open") is False, "HUD open before the key")
+        remote_session(remote_press("KEY_RED"))
+        deadline = time.monotonic() + 3
+        while request("status").get("hud_open") is not True:
+            require(time.monotonic() < deadline, "KEY_RED did not open the HUD within 3 s")
+            time.sleep(0.25)
+        request("hud", "PUT", {"open": False})
+        notes.append("KEY_RED opened the HUD")
+        code, reply = put_keys([mapping("green", "Green", 184, "hud")])
+        require(code == 200, f"green key answered HTTP {code}")
+        shortcut_until(lambda r: r.get("filtering") is True, 10, "filtering")
+        shell("cmd", "media_session", "volume", "--stream", "3", "--set", "5")
+        before = music_index()
+        remote_session(remote_press("KEY_VOLUMEUP", 2000))
+        time.sleep(1.0)
+        after = music_index()
+        # Android TV's key interceptor hands volume keys to the window manager, which consumes them on TVs, so a
+        # filtering service never sees them and no repeats follow: one step per press (T09 evidence/volume-keys.md).
+        require(after - before >= 1, f"Volume Up hold did not change the volume while filtering ({before} -> {after})")
+        notes.append(f"Volume Up hold rose by {after - before} steps ({before} -> {after}) with filtering on")
+        code, reply = put_keys([])
+        require(code == 200, f"empty list answered HTTP {code}")
+        shortcut_until(lambda r: r.get("active") == 0 and r.get("keys") == 0, 5, "active 0")
+    finally:
+        code, doc = call("remote_keys")
+        if code == 200 and doc.get("keys"):
+            call("remote_keys", "PUT", {"revision": doc["revision"], "keys": []})
+        call("chips/e26-ready", "DELETE")
+        call("hud", "PUT", {"open": False})
+        if saved == "null":
+            shell("settings", "delete", "secure", "enabled_accessibility_services")
+        else:
+            shell("settings", "put", "secure", "enabled_accessibility_services", saved)
+        if saved_on == "null":
+            shell("settings", "delete", "secure", "accessibility_enabled")
+        else:
+            shell("settings", "put", "secure", "accessibility_enabled", saved_on)
+    return "; ".join(notes)
+
+def fire_tv_overlay_pair():
+    # PLAN-20261209-fire-tv-support T04: Fire OS has no overlay setting, so pairing has to work without it.
+    # A code started on the TV comes first (409 pairing in progress). No client finishes here, so nothing is
+    # left behind: the TV code lapses after Auth.LIFETIME (120 s) and only shows inside Settings.
+    def overlay_until(allowed, seconds=5):
+        deadline = time.monotonic() + seconds
+        while request("status").get("overlay_allowed") is not allowed:
+            require(time.monotonic() < deadline, f"overlay_allowed did not become {allowed}")
+            time.sleep(0.5)
+
+    notes = []
+    try:
+        shell("appops", "set", pkg, "SYSTEM_ALERT_WINDOW", "ignore")
+        overlay_until(False)
+        notes.append("appops ignore: overlay_allowed false")
+        code, reply = call("pair/start", "POST", {"client": "FireTest"})
+        require(code == 409 and reply.get("error") == "overlay not allowed",
+                f"client pair/start without overlay: HTTP {code} {reply.get('error')}")
+        notes.append("client pair/start 409 overlay not allowed")
+        start_settings()
+        require(focused() == "Setup", "Setup section did not receive focus")
+        move_down_to("Pairing & clients")
+        key("DPAD_RIGHT")
+        for _ in range(8):
+            if focused() == "Pair an app or script":
+                break
+            key("DPAD_DOWN")
+        require(focused() == "Pair an app or script", "Pair an app or script row not reached")
+        key("DPAD_CENTER")
+        time.sleep(1)
+        code, reply = call("pair/start", "POST", {"client": "FireTest"})
+        require(code == 409 and reply.get("error") == "pairing in progress",
+                f"client pair/start after a TV-started code: HTTP {code} {reply.get('error')}")
+        notes.append("Pair an app or script without overlay, then client pair/start 409 pairing in progress")
+    finally:
+        # Restore the grant before leaving Settings, so a failure while backing out cannot leave it off.
+        shell("appops", "set", pkg, "SYSTEM_ALERT_WINDOW", "allow")
+        shell("cmd", "appops", "write-settings")
+        for _ in range(4):
+            if not resumed():
+                break
+            key("BACK")
+        require("allow" in shell("appops", "get", pkg, "SYSTEM_ALERT_WINDOW"), "overlay grant not restored")
+        overlay_until(True)
+    notes.append("overlay restored with appops set + write-settings, overlay_allowed true")
+    return "; ".join(notes)
+
+def media_gaps():
+    # PLAN-20261210-media-gaps T06: verify custom request headers, live animated GIF, and focus_ring large.
+    def put_bytes(path, raw, content_type):
+        require(cert_sha256 is not None, "certificate mismatch")
+        conn = http.client.HTTPSConnection("127.0.0.1", 7979, timeout=10,
+                                           context=ssl._create_unverified_context())
+        try:
+            conn.connect()
+            require(hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest() == cert_sha256,
+                    "certificate mismatch")
+            headers = {"Content-Type": content_type}
+            if auth.exists():
+                headers["Authorization"] = auth.read_text().strip().split(": ", 1)[1]
+            conn.request("PUT", "/v1/" + path, raw, headers)
+            reply = conn.getresponse()
+            return reply.status, json.loads(reply.read())
+        finally:
+            conn.close()
+
+    png_buf = io.BytesIO()
+    Image.new("RGB", (160, 90), (20, 180, 90)).save(png_buf, "PNG")
+    secret_png = png_buf.getvalue()
+    jpg_buf = io.BytesIO()
+    Image.new("RGB", (320, 180), (40, 120, 200)).save(jpg_buf, "JPEG", quality=90)
+    secret_jpg = jpg_buf.getvalue()
+
+    expected_auth = "Bearer e28-tok-check"
+    expected_key = "e28-key-check"
+
+    class AuthMedia(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            if (self.headers.get("Authorization") != expected_auth
+                    or self.headers.get("X-Custom-Key") != expected_key):
+                self.send_response(401)
+                self.end_headers()
+                return
+            if self.path == "/secret.png":
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(secret_png)))
+                self.end_headers()
+                self.wfile.write(secret_png)
+                return
+            if self.path == "/secret.mjpeg":
+                self.send_response(200)
+                self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+                self.end_headers()
+                try:
+                    while True:
+                        self.wfile.write(
+                            b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(secret_jpg)
+                            + secret_jpg + b"\r\n"
+                        )
+                        self.wfile.flush()
+                        time.sleep(0.2)
+                except OSError:
+                    return
+            self.send_response(404)
+            self.end_headers()
+
+    server = ThreadingHTTPServer((socket.gethostbyname(socket.gethostname()), 0), AuthMedia)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://{server.server_address[0]}:{server.server_address[1]}"
+    try:
+        # (1) Auth headers on image URL and MJPEG stream + 401 without header + redaction.
+        request("cards/clear", "POST", {"all": True})
+        cursor = request("status")["event_seq"]
+        request("cards", "POST", {
+            "id": "e28-unauth", "title": "Unauth",
+            "image": {"url": f"{base}/secret.png"},
+            "style": {"duration": 15},
+        })
+        ev_fail = wait_event(cursor, lambda e: e["type"] == "card.media"
+                             and e.get("id") == "e28-unauth" and e.get("state") == "failed", 10)
+        require(ev_fail is not None, "unauthenticated image URL did not fail")
+        request("cards/clear", "POST", {"all": True})
+
+        hdrs = {"Authorization": expected_auth, "X-Custom-Key": expected_key}
+        cursor = request("status")["event_seq"]
+        request("cards", "POST", {
+            "id": "e28-auth-img", "title": "AuthImg",
+            "image": {"url": f"{base}/secret.png", "headers": hdrs},
+            "style": {"duration": 15},
+        })
+        ev_img = wait_event(cursor, lambda e: e["type"] == "card.media"
+                            and e.get("id") == "e28-auth-img" and e.get("state") == "shown", 10)
+        require(ev_img is not None, "authenticated image URL did not show")
+        request("cards/clear", "POST", {"all": True})
+
+        cursor = request("status")["event_seq"]
+        request("cards", "POST", {
+            "id": "e28-auth-vid", "title": "AuthVid",
+            "video": {"mjpeg": f"{base}/secret.mjpeg", "headers": hdrs},
+            "style": {"duration": 15},
+        })
+        ev_vid = wait_event(cursor, lambda e: e["type"] == "card.media"
+                            and e.get("id") == "e28-auth-vid" and e.get("state") == "playing", 10)
+        require(ev_vid is not None, "authenticated mjpeg stream did not play")
+
+        status_doc = request("status")
+        for flag in ("media_headers_v1", "animated_gif_v1", "focus_ring_v1"):
+            require(status_doc.get(flag) is True, f"/v1/status missing {flag}=True")
+        inspected = [
+            status_doc,
+            request("cards"),
+            request("cards/e28-auth-vid"),
+            request("events?after=0&wait=0"),
+        ]
+        blob = json.dumps(inspected)
+        require("e28-tok-check" not in blob and "e28-key-check" not in blob,
+                "secret header value leaked in API response")
+        request("cards/clear", "POST", {"all": True})
+
+        # (2) Animated GIF: 2-frame looping red/green GIF89a renders both frames live on API 36.
+        # Non-touchable overlay windows are clamped to 0.8 alpha on Android 12+, so pure 255 renders ~204.
+        gif_buf = io.BytesIO()
+        red_frame = Image.new("RGB", (160, 160), (255, 0, 0))
+        green_frame = Image.new("RGB", (160, 160), (0, 255, 0))
+        red_frame.save(gif_buf, format="GIF", save_all=True, append_images=[green_frame],
+                       duration=[250, 250], loop=0, disposal=2)
+        put_code, put_body = put_bytes("images/e28-gif", gif_buf.getvalue(), "image/gif")
+        require(put_code == 200 and put_body.get("ok") is True, f"PUT images/e28-gif failed: {put_code} {put_body}")
+
+        cursor = request("status")["event_seq"]
+        request("cards", "POST", {
+            "id": "e28-gif-card", "title": "GIF",
+            "image": {"key": "e28-gif"},
+            "style": {"duration": 0, "placement": "center"},
+        })
+        ev_gif = wait_event(cursor, lambda e: e["type"] == "card.media"
+                            and e.get("id") == "e28-gif-card" and e.get("state") == "shown", 10)
+        require(ev_gif is not None, "GIF card did not emit shown")
+
+        saw_red = False
+        saw_green = False
+        max_red = 0
+        max_green = 0
+        for _ in range(10):
+            _, shot = screenshot()
+            w, h = shot.size
+            crop = shot.crop((w // 4, h // 4, 3 * w // 4, 3 * h // 4))
+            px = list(crop.getdata())
+            reds = sum(1 for r, g, b in px if r >= 150 and g <= 70 and b <= 70)
+            greens = sum(1 for r, g, b in px if g >= 150 and r <= 70 and b <= 70)
+            max_red = max(max_red, reds)
+            max_green = max(max_green, greens)
+            if reds >= 500:
+                saw_red = True
+            if greens >= 500:
+                saw_green = True
+            if saw_red and saw_green:
+                break
+            # screencap takes ~0.34 s; a 0.05 s sleep (~0.39 s stride) avoids phase-locking with the 0.50 s GIF period.
+            time.sleep(0.05)
+        require(saw_red and saw_green, f"animated GIF did not alternate red/green (max red={max_red}, green={max_green})")
+        request("cards/e28-gif-card", "DELETE")
+        require(request("status").get("ok") is True, "status failed after deleting GIF card")
+
+        # (3) Visible remote focus ring: focus_ring large vs normal white pixel count.
+        request("cards/clear", "POST", {"all": True})
+        time.sleep(0.3)
+        focus_card = {
+            "id": "e28-focus", "title": "Focus",
+            "buttons": [{"id": "ok", "label": "OK", "action": "dismiss"}],
+            "style": {
+                "duration": 0, "placement": "center", "focus": "auto",
+                "focus_ring": "normal",
+                "button_focus_background": "#223344",
+                "button_focus_text_color": "#FFFFFF",
+            },
+        }
+        request("cards", "POST", focus_card)
+        time.sleep(0.8)
+        _, shot_a = screenshot()
+        w, h = shot_a.size
+        region = (w // 4, h // 4, 3 * w // 4, 3 * h // 4)
+        white_a = sum(1 for r, g, b in shot_a.crop(region).getdata() if r >= 240 and g >= 240 and b >= 240)
+
+        focus_card["style"]["focus_ring"] = "large"
+        request("cards", "POST", focus_card)
+        time.sleep(0.8)
+        png_b, shot_b = screenshot()
+        with open("/tmp/herald-e28-focus-large.png", "wb") as out:
+            out.write(png_b)
+        white_b = sum(1 for r, g, b in shot_b.crop(region).getdata() if r >= 240 and g >= 240 and b >= 240)
+        require(white_b > white_a + 200, f"focus_ring large did not grow ring ({white_a} -> {white_b})")
+        request("cards/clear", "POST", {"all": True})
+        return f"headers 401/200+mjpeg+redacted; GIF red={max_red}/green={max_green}; focus_ring white {white_a}->{white_b}"
+    finally:
+        try:
+            request("cards/clear", "POST", {"all": True})
+        except Exception:
+            pass
+        server.shutdown()
+        server.server_close()
+
 def camera_icons():
     # iwinties/herald#8 (PLAN-20261209-camera-icons-and-rtsp-setup T01): icon-only on_focus buttons are
     # small faces in the card's corner, not a bar across the picture; Right moves, OK presses, Back dismisses.
@@ -1863,10 +2373,148 @@ def update():
                 "universal APK update failed")
     replace()
     wait_info()  # No launch or enable after replacement. The post-clear pin remains active.
+    play_dump = shell("dumpsys", "package", pkg)
+    require("PACKAGE_USAGE_STATS" not in play_dump, "Play universal APK unexpectedly declares PACKAGE_USAGE_STATS")
+    require("TvStateNotificationListener" not in play_dump, "Play universal APK unexpectedly declares TvStateNotificationListener")
     stop_receiving()
     replace()
     listener_closed()
-    return "universal APK installed twice, On answered within 20 s with post-clear pin, Off tcp/tcp6 closed for 30 s"
+    return "universal APK installed twice (Play manifest omits TV-state grants), On answered within 20 s with post-clear pin, Off tcp/tcp6 closed for 30 s"
+
+def play_billing():
+    dump = shell("dumpsys", "package", pkg)
+    require("com.android.vending.BILLING" in dump, "Play universal APK missing com.android.vending.BILLING")
+    proxy = shell("cmd", "package", "resolve-activity", "-n", f"{pkg}/com.android.billingclient.api.ProxyBillingActivity")
+    require("com.android.billingclient.api.ProxyBillingActivity" in proxy,
+            "Play universal APK missing ProxyBillingActivity")
+    shell("logcat", "-c")
+    launched = time.monotonic()
+    shell("am", "start", "-n", f"{pkg}/.SettingsActivity")
+    code = None
+    deadline = launched + 20.0
+    while time.monotonic() < deadline:
+        logs = shell("logcat", "-d", "-s", "HeraldPlay:I")
+        m = re.search(r"setup result=(-?\d+)", logs)
+        if m:
+            code = m.group(1)
+            break
+        time.sleep(0.5)
+    require(code is not None, "HeraldPlay setup result line not logged within 20 s")
+    rem = 20.0 - (time.monotonic() - launched)
+    if rem > 0:
+        time.sleep(rem)
+    try:
+        pid = shell("pidof", pkg).strip()
+    except ReadingError:
+        pid = ""
+    require(pid != "", "Herald process died after billing setup")
+    return f"Play universal APK declares billing; setup result={code}; process alive 20 s"
+
+def tv_state_control():
+    st = request("status")
+    require(st.get("tv_state_v1") is True, f"tv_state_v1 not true: {st.get('tv_state_v1')}")
+    require(st.get("tv_control_v1") is True, f"tv_control_v1 not true: {st.get('tv_control_v1')}")
+    tv = st.get("tv")
+    require(isinstance(tv, dict), f"missing tv status object: {tv}")
+    for key_name in ("usage_stats_supported", "notification_listener_supported", "app_launch_supported"):
+        require(tv.get(key_name) is True, f"tv.{key_name} not true: {tv}")
+
+    prev_listeners = shell("settings", "get", "secure", "enabled_notification_listeners")
+    try:
+        shell("appops", "set", pkg, "GET_USAGE_STATS", "allow")
+        try:
+            shell("cmd", "appops", "write-settings")
+        except Exception:
+            pass
+        shell("cmd", "notification", "allow_listener", f"{pkg}/{pkg}.TvStateNotificationListener")
+
+        granted = False
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            st = request("status")
+            tv = st.get("tv") or {}
+            if tv.get("usage_stats_allowed") is True and tv.get("notification_listener_connected") is True:
+                granted = True
+                break
+            time.sleep(0.5)
+        require(granted, f"TV state grants not active within 10 s: {st.get('tv')}")
+
+        cursor = st["event_seq"]
+        shell("am", "start", "-a", "android.settings.SETTINGS")
+        app_seen = False
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            st = request("status")
+            app = (st.get("tv") or {}).get("app") or {}
+            if app.get("package") == "com.android.tv.settings":
+                app_seen = True
+                break
+            time.sleep(0.5)
+        require(app_seen, f"foreground com.android.tv.settings not reported: {(st.get('tv') or {}).get('app')}")
+
+        ev_reply = request(f"events?after={cursor}&wait=0")
+        tv_app_events = [
+            e for e in (ev_reply.get("events") or [])
+            if e.get("type") == "tv.app" and e.get("package") == "com.android.tv.settings"
+        ]
+        require(bool(tv_app_events), f"missing tv.app event for com.android.tv.settings: {ev_reply.get('events')}")
+
+        apps_reply = request("tv/apps")
+        apps = apps_reply.get("apps") or []
+        require(isinstance(apps, list) and len(apps) > 0, f"empty tv/apps: {apps_reply}")
+        pkgs = {row.get("package"): row for row in apps if isinstance(row, dict)}
+        require(pkg not in pkgs, "co.tbrkr.herald unexpectedly present in tv/apps")
+        settings_row = pkgs.get("com.android.tv.settings")
+        require(settings_row is not None and settings_row.get("leanback") is True,
+                f"com.android.tv.settings missing or not leanback in tv/apps: {settings_row}")
+
+        art_status, art_body = call("tv/artwork", "GET")
+        require(art_status == 404 and art_body.get("error") == "no artwork",
+                f"tv/artwork expected 404 no artwork, got {art_status} {art_body}")
+
+        s_empty, b_empty = call("tv/launch", "POST", {})
+        require(s_empty == 400, f"tv/launch empty expected 400, got {s_empty} {b_empty}")
+        s_uri, b_uri = call("tv/launch", "POST", {"uri": "file:///etc/hosts"})
+        require(s_uri == 400 and b_uri.get("error") == "bad uri",
+                f"tv/launch file:// expected 400 bad uri, got {s_uri} {b_uri}")
+        s_pro_l, b_pro_l = call("tv/launch", "POST", {"package": "com.android.tv.settings"})
+        require(s_pro_l == 402 and "Herald Pro required for TV app launch" in str(b_pro_l.get("error")),
+                f"tv/launch without Pro expected 402, got {s_pro_l} {b_pro_l}")
+
+        s_bad_m, b_bad_m = call("tv/media", "POST", {"command": "bogus"})
+        require(s_bad_m == 400 and b_bad_m.get("error") == "bad command",
+                f"tv/media bogus expected 400 bad command, got {s_bad_m} {b_bad_m}")
+        s_pro_m, b_pro_m = call("tv/media", "POST", {"command": "volume_up"})
+        require(s_pro_m == 402 and "Herald Pro required for TV media control" in str(b_pro_m.get("error")),
+                f"tv/media without Pro expected 402, got {s_pro_m} {b_pro_m}")
+
+        st_after = request("status")
+        if st_after.get("edition") == "remote_shortcut":
+            rs = st_after.get("remote_shortcut") or {}
+            require(rs.get("filtering") is False, f"remote_shortcut.filtering flipped true: {rs}")
+
+        return (f"grants active, tv.app tracked com.android.tv.settings, tv/apps listed {len(apps)} apps "
+                f"(self excluded), tv/artwork 404, 400/402 gates enforced")
+    finally:
+        try:
+            key("HOME")
+        except Exception:
+            pass
+        try:
+            shell("appops", "set", pkg, "GET_USAGE_STATS", "default")
+        except Exception:
+            pass
+        try:
+            shell("cmd", "notification", "disallow_listener", f"{pkg}/{pkg}.TvStateNotificationListener")
+        except Exception:
+            pass
+        try:
+            if not prev_listeners or prev_listeners == "null":
+                shell("settings", "delete", "secure", "enabled_notification_listeners")
+            else:
+                shell("settings", "put", "secure", "enabled_notification_listeners", prev_listeners)
+        except Exception:
+            pass
 
 failures = []
 def check(k, fn):
@@ -1899,6 +2547,12 @@ when(paired, "E20", camera_icons)
 when(paired, "E21", camera_title)
 when(paired, "E22", rtsp_setup)
 when(paired, "E23", camera_fallback)
+when(paired, "E24", shortcut_health)
+when(paired, "E25", answer_mode)
+when(paired, "E26", remote_keys)
+when(paired, "E27", fire_tv_overlay_pair)
+when(paired, "E28", media_gaps)
+when(paired, "E29", tv_state_control)
 when(paired, "E02", lambda: card_back(False))
 when(paired, "E03", lambda: card_back(True))
 when(installed, "E04", navigation)
@@ -1911,6 +2565,7 @@ fresh = when(paired, "E09", fresh_state)
 enabled = when(fresh, "E10", boot_checks)
 when(enabled, "E11", ntfy)
 when(enabled, "E12", update)
+when(enabled, "E30", play_billing)
 private.cleanup()
 sys.exit(int(bool(failures)))
 PY
@@ -1927,7 +2582,7 @@ for label in focused idle restored; do
         inside cat "/tmp/herald-e16-$label.png" > "$root/out/e16-close-$label.png"
     fi
 done
-for shot in e20-camera-icons e21-camera-title e23-camera-fallback; do
+for shot in e20-camera-icons e21-camera-title e23-camera-fallback e28-focus-large; do
     if inside test -s "/tmp/herald-$shot.png"; then
         inside cat "/tmp/herald-$shot.png" > "$root/out/$shot.png"
     fi

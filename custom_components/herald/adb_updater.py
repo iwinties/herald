@@ -981,6 +981,22 @@ async def _close_adb(dev) -> None:
         pass
 
 
+async def probe_tcp(host: str, port: int, timeout: float = 5.0) -> str:
+    """Open and close a plain TCP connection: "open", "refused" (host up, nothing listening) or "unreachable"."""
+    try:
+        _reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), timeout)
+    except ConnectionRefusedError:
+        return "refused"
+    except (OSError, asyncio.TimeoutError, TimeoutError, ValueError):
+        return "unreachable"
+    writer.close()
+    try:
+        await writer.wait_closed()
+    except Exception:
+        pass
+    return "open"
+
+
 async def _verify_paired_tv_identity(box, configured_edition: str) -> tuple[str, str]:
     """Perform a fresh pinned /v1/info check confirming paired TV identity and resolving edition."""
     expected_id = getattr(box.entry, "unique_id", None)
@@ -1000,6 +1016,193 @@ async def _verify_paired_tv_identity(box, configured_edition: str) -> tuple[str,
         )
     edition = resolve_edition(configured_edition, info.get("edition"))
     return expected_id, edition
+
+
+# Android 12+ refuses a foreground-service start from a broadcast to a stopped app
+# (ForegroundServiceStartNotAllowedException); a 10 s deviceidle temp allowlist from the shell lifts that.
+# ";" so older Android, where the allowlist is not needed, still gets the broadcast.
+RESTART_COMMAND = (
+    f"cmd deviceidle tempwhitelist -d 10000 {_PACKAGE_ID}; "
+    f"am broadcast -a {_PACKAGE_ID}.action.ENABLE_RECEIVING -n {_PACKAGE_ID}/.ShellReceiver -f 32"
+)
+
+
+async def restart_receiver_over_adb(
+    hass,
+    host: str,
+    port: int,
+    key_path: str,
+    *,
+    device_factory=None,
+) -> str:
+    """Ask Herald to start receiving again; -f 32 (FLAG_INCLUDE_STOPPED_PACKAGES) reaches a force-stopped app."""
+    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    try:
+        out = await dev.shell(RESTART_COMMAND, read_timeout_s=15.0)
+        return "ok" if "result=-1" in (out or "") else "refused"
+    except AdbUpdateError:
+        raise
+    except Exception as exc:
+        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+    finally:
+        await _close_adb(dev)
+
+
+async def enable_shortcut_over_adb(
+    hass,
+    host: str,
+    port: int,
+    key_path: str,
+    *,
+    device_factory=None,
+) -> None:
+    """Add Herald's own MonitorShortcut to Android's enabled accessibility services (shortcut_off repair)."""
+    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    try:
+        out = await dev.shell("settings get secure enabled_accessibility_services", read_timeout_s=10.0)
+        component = f"{_PACKAGE_ID}/{_PACKAGE_ID}.MonitorShortcut"
+        entries = [e for e in (out or "").strip().split(":") if e and e != "null"]
+        others = [e for e in entries if e not in (component, f"{_PACKAGE_ID}/.MonitorShortcut")]
+        command = (
+            f"settings put secure enabled_accessibility_services {shlex.quote(':'.join([*others, component]))}"
+            " && settings put secure accessibility_enabled 1"
+        )
+        if len(others) != len(entries):
+            # Android rebinds only when the value changes, so a listed but unbound shortcut is dropped first.
+            # One shell call, so a dropped ADB connection can't stop between the drop and the re-add, and a
+            # short pause so Android sees the drop before the shortcut comes back.
+            drop = (
+                f"settings put secure enabled_accessibility_services {shlex.quote(':'.join(others))}"
+                if others
+                else "settings delete secure enabled_accessibility_services"
+            )
+            command = f"{drop}; sleep 1; {command}"
+        await dev.shell(command, read_timeout_s=15.0)
+    except AdbUpdateError:
+        raise
+    except Exception as exc:
+        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+    finally:
+        await _close_adb(dev)
+
+
+OVERLAY_GRANT_COMMAND = f"appops set {_PACKAGE_ID} SYSTEM_ALERT_WINDOW allow"
+
+
+async def grant_overlay_over_adb(
+    hass,
+    host: str,
+    port: int,
+    key_path: str,
+    *,
+    device_factory=None,
+) -> None:
+    """Allow Herald's overlay over ADB, where Fire OS has no setting for it (overlay_missing repair)."""
+    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    try:
+        await dev.shell(OVERLAY_GRANT_COMMAND, read_timeout_s=10.0)
+        try:
+            # Write the app-op to disk now, so a power cut soon after doesn't lose it.
+            await dev.shell("cmd appops write-settings", read_timeout_s=10.0)
+        except Exception:
+            pass
+        out = await dev.shell(f"appops get {_PACKAGE_ID} SYSTEM_ALERT_WINDOW", read_timeout_s=10.0)
+        if "allow" not in (out or "").lower():
+            raise AdbUpdateError("adb_grant_failed", "TV did not confirm SYSTEM_ALERT_WINDOW allow")
+    except AdbUpdateError:
+        raise
+    except Exception as exc:
+        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+    finally:
+        await _close_adb(dev)
+
+
+USAGE_STATS_GRANT_COMMAND = f"appops set {_PACKAGE_ID} GET_USAGE_STATS allow"
+MEDIA_LISTENER_COMPONENT = f"{_PACKAGE_ID}/{_PACKAGE_ID}.TvStateNotificationListener"
+
+
+async def grant_usage_stats_over_adb(
+    hass,
+    host: str,
+    port: int,
+    key_path: str,
+    *,
+    device_factory=None,
+) -> None:
+    """Allow Herald's foreground app tracking over ADB (usage_stats_missing repair)."""
+    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    try:
+        await dev.shell(USAGE_STATS_GRANT_COMMAND, read_timeout_s=10.0)
+        try:
+            await dev.shell("cmd appops write-settings", read_timeout_s=10.0)
+        except Exception:
+            pass
+        out = await dev.shell(f"appops get {_PACKAGE_ID} GET_USAGE_STATS", read_timeout_s=10.0)
+        if "allow" not in (out or "").lower():
+            raise AdbUpdateError("adb_grant_failed", "TV did not confirm GET_USAGE_STATS allow")
+    except AdbUpdateError:
+        raise
+    except Exception as exc:
+        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+    finally:
+        await _close_adb(dev)
+
+
+def _has_media_listener(text: str | None) -> bool:
+    raw = (text or "").strip()
+    if not raw or raw == "null":
+        return False
+    return "TvStateNotificationListener" in raw
+
+
+async def grant_media_listener_over_adb(
+    hass,
+    host: str,
+    port: int,
+    key_path: str,
+    *,
+    device_factory=None,
+) -> None:
+    """Allow Herald's media-session listener over ADB (media_listener_missing repair)."""
+    dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
+    try:
+        try:
+            await dev.shell(f"cmd notification allow_listener {MEDIA_LISTENER_COMPONENT}", read_timeout_s=10.0)
+        except Exception:
+            pass
+        listed = await dev.shell("settings get secure enabled_notification_listeners", read_timeout_s=10.0)
+        confirmed = _has_media_listener(listed)
+        if not confirmed:
+            try:
+                dump = await dev.shell("dumpsys notification", read_timeout_s=10.0)
+                confirmed = _has_media_listener(dump)
+            except Exception:
+                confirmed = False
+        if not confirmed:
+            entries = [e for e in (listed or "").strip().split(":") if e and e != "null"]
+            short = f"{_PACKAGE_ID}/.TvStateNotificationListener"
+            if MEDIA_LISTENER_COMPONENT not in entries and short not in entries:
+                entries.append(MEDIA_LISTENER_COMPONENT)
+            await dev.shell(
+                f"settings put secure enabled_notification_listeners {shlex.quote(':'.join(entries))}",
+                read_timeout_s=10.0,
+            )
+            listed = await dev.shell("settings get secure enabled_notification_listeners", read_timeout_s=10.0)
+            confirmed = _has_media_listener(listed)
+            if not confirmed:
+                try:
+                    dump = await dev.shell("dumpsys notification", read_timeout_s=10.0)
+                    confirmed = _has_media_listener(dump)
+                except Exception:
+                    confirmed = False
+        if not confirmed:
+            raise AdbUpdateError("adb_grant_failed", "TV did not confirm TvStateNotificationListener access")
+    except AdbUpdateError:
+        raise
+    except Exception as exc:
+        raise AdbUpdateError("adb_connect_failed", f"ADB shell failed: {exc}") from exc
+    finally:
+        await _close_adb(dev)
 
 
 async def test_adb_connection(
@@ -1174,10 +1377,7 @@ async def async_install_release(
                 if not nudged and (time.monotonic() - start_ts) >= min(5.0, wait_timeout_s / 3.0):
                     nudged = True
                     try:
-                        await dev.shell(
-                            f"am broadcast -a {_PACKAGE_ID}.action.ENABLE_RECEIVING -n {_PACKAGE_ID}/.ShellReceiver",
-                            read_timeout_s=10.0,
-                        )
+                        await dev.shell(RESTART_COMMAND, read_timeout_s=10.0)
                     except Exception:
                         pass
                 await asyncio.sleep(0.5)

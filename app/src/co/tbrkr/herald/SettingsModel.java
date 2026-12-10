@@ -103,6 +103,7 @@ final class SettingsModel {
             case "chip_focus_border_color": return "Selected chip outline";
             case "chip_focus_text_color": return "Selected chip text";
             case "button_focus_background": return "Selected button fill";
+            case "focus_ring": return "Remote focus ring";
             case "camera_header": return "Camera header";
             case "live_badge": return "Live badge";
             case "live_badge_color": return "Live badge color";
@@ -130,6 +131,7 @@ final class SettingsModel {
             case "edge_glow": return "Screen edge glow";
             case "dnd": return "Do Not Disturb (Movie Mode)";
             case "audio_focus": return "Audio focus";
+            case "focus_while_shown": return "Pause while shown";
             case "Allowed senders (comma-separated)": return "Allowed senders";
             case "tls": return "TLS";
             default: return key.substring(0, 1).toUpperCase(Locale.ROOT) + key.substring(1).replace('_', ' ');
@@ -179,6 +181,8 @@ final class SettingsModel {
             case "edge_glow": return "Breathe a soft colored glow along the TV bezel while the card is active.";
             case "dnd": return "Suppress non-urgent cards and routine chips while watching movies.";
             case "audio_focus": return "None mixes with TV audio, Duck lowers volume, Pause pauses playback while sounding.";
+            case "focus_while_shown": return "Keeps the audio focus above for as long as the card is on screen, so most players pause or duck until it ends.";
+            case "focus_ring": return "Strength of the selection ring on card and chip buttons. Choose Strong or Large for easy reading across the room.";
             default: return null;
         }
     }

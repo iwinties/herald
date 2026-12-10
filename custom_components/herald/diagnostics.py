@@ -99,7 +99,7 @@ CARD_REASONS = [
 def receiver_status(source):
     result = fields(
         source,
-        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro",
+        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1",
         numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision",
         pro_source=("free", "license", "play"),
         edition=("standard", "remote_shortcut", "play"),
@@ -170,6 +170,16 @@ def receiver_status(source):
             result["last_audio_kind"] = (
                 detail if detail in ("voice", "chime") else "clip"
             )
+    tv = source.get("tv")
+    if isinstance(tv, Mapping):
+        result["tv"] = fields(
+            tv,
+            flags=(
+                "usage_stats_supported usage_stats_allowed "
+                "notification_listener_supported notification_listener_connected "
+                "app_launch_supported volume_fixed navigation_supported"
+            ),
+        )
     return result
 
 
@@ -347,6 +357,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
             auth_failed=box.auth_failed, last_update_success=box.last_update_success
         )
         result["connection"] = box.health.snapshot()
+        result["adb_restart"] = getattr(box, "adb_restart", None)
+        result["remote_keys"] = getattr(box, "remote_keys", None)
         if box.camera_prepare is not None:
             result["last_camera_preparation"] = dict(box.camera_prepare)
         wstats = mapping(getattr(box, "webrtc_stats", None))

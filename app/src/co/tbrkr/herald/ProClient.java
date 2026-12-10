@@ -160,6 +160,24 @@ final class ProClient {
         request("POST", Entitlements.PRO_BASE_URL + "/v1/device/ack", body, pollToken);
     }
 
+    static PlayVerify.Result playVerify(String packageName, String productId, String purchaseToken) {
+        try {
+            String body = PlayVerify.requestBody(packageName, productId, purchaseToken);
+            Map<String, Object> res = request(
+                    "POST",
+                    Entitlements.PRO_BASE_URL + "/v1/play/verify",
+                    body,
+                    null,
+                    16384,
+                    false);
+            return PlayVerify.fromResponse(res);
+        } catch (HttpStatusException e) {
+            return PlayVerify.fromStatus(e.statusCode);
+        } catch (IOException | RuntimeException e) {
+            return PlayVerify.fromStatus(0);
+        }
+    }
+
     private static Map<String, Object> request(
             String method, String urlString, String jsonBody, String bearerToken) throws IOException {
         return request(method, urlString, jsonBody, bearerToken, 32768, false);

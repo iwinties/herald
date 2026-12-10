@@ -725,7 +725,9 @@ final class Overlay implements CardBoard.Display {
             // onCreateDrawableState drops the focused state while a chip holds the visual focus.
             android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable();
             ring.setColor(fill);
-            ring.setStroke(Math.max(3, Math.round(.0036f * h)), textColor);
+            int closeRing = SurfaceStyle.focusStrokePx((String) style.getOrDefault("focus_ring", "normal"),
+                    h, Math.max(3, Math.round(.0036f * h)));
+            ring.setStroke(closeRing, textColor);
             ring.setCornerRadius(radius);
             android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
             states.addState(new int[]{android.R.attr.state_focused}, ring);
@@ -1452,6 +1454,45 @@ final class Overlay implements CardBoard.Display {
 
     static Bitmap decodeStill(byte[] bytes) { return decode(bytes, WALL_STILL_EDGE); }
 
+    static final class DecodedPicture {
+        final Bitmap bitmap;
+        final android.graphics.drawable.Drawable drawable;
+        final int width, height;
+
+        DecodedPicture(Bitmap bitmap, android.graphics.drawable.Drawable drawable, int width, int height) {
+            this.bitmap = bitmap;
+            this.drawable = drawable;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    static DecodedPicture decodePicture(byte[] bytes, boolean allowAnimation) {
+        if (allowAnimation && Build.VERSION.SDK_INT >= 28) {
+            GifInspector.Result gif = GifInspector.inspect(bytes);
+            if (gif.animatable()) {
+                int[] target = GifInspector.targetSize(gif.width, gif.height);
+                try {
+                    android.graphics.drawable.Drawable drawable = android.graphics.ImageDecoder.decodeDrawable(
+                            android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes)),
+                            (decoder, info, src) -> {
+                                android.util.Size sz = info.getSize();
+                                if (sz.getWidth() > target[0] || sz.getHeight() > target[1]) {
+                                    decoder.setTargetSize(target[0], target[1]);
+                                }
+                            });
+                    if (drawable instanceof android.graphics.drawable.AnimatedImageDrawable) {
+                        return new DecodedPicture(null, drawable, target[0], target[1]);
+                    }
+                } catch (IOException | RuntimeException | OutOfMemoryError ignored) {
+                    // Fall back to static Bitmap decode below.
+                }
+            }
+        }
+        Bitmap b = decode(bytes);
+        return b == null ? null : new DecodedPicture(b, null, b.getWidth(), b.getHeight());
+    }
+
     static Bitmap decode(byte[] bytes, int edge) {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
@@ -1479,14 +1520,18 @@ final class Overlay implements CardBoard.Display {
         return true;
     }
 
-    private byte[] fetch(String url, long end) throws IOException {
+    private byte[] fetch(String url, Map<String, String> headers, long end) throws IOException {
         long available = end - SystemClock.elapsedRealtime();
         if (available <= 0) throw new IOException();
-        HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+        String[] split = WebRtcSessions.splitUrlCredentials(url);
+        String cleanUrl = split[0] == null ? url : split[0];
+        HttpURLConnection connection = (HttpURLConnection) new URL(cleanUrl).openConnection();
         try {
             connection.setConnectTimeout((int) available);
             connection.setReadTimeout((int) available);
             connection.setInstanceFollowRedirects(false);
+            RequestHeaders.applyForOrigin(cleanUrl, cleanUrl, WebRtcSessions.basicAuth(split[1]),
+                    headers, connection::setRequestProperty);
             int code = connection.getResponseCode();
             if (code < 200 || code >= 300 || connection.getContentLengthLong() > ImageStore.LIMIT)
                 throw new IOException();
@@ -1525,13 +1570,13 @@ final class Overlay implements CardBoard.Display {
                 }
                 File file = null;
                 try {
-                    ImageStore.Picture<Bitmap> still = images.load(spec, url -> {
-                        byte[] body = fetch(url, deadline);
+                    ImageStore.Picture<DecodedPicture> still = images.load(spec, url -> {
+                        byte[] body = fetch(url, RequestHeaders.of(spec.image), deadline);
                         main.removeCallbacks(timeout);
                         return body;
-                    }, Overlay::decode);
+                    }, bytes -> decodePicture(bytes, spec.video == null));
                     if (timedOut.get()) return;
-                    Bitmap bitmap = still.bitmap;
+                    DecodedPicture pic = still.bitmap;
                     file = File.createTempFile("still-", ".img", spool);
                     Files.write(file.toPath(), still.bytes);
                     File saved = file;
@@ -1539,7 +1584,7 @@ final class Overlay implements CardBoard.Display {
                         if (closed || timedOut.get() || !cards.owns(spec)) { saved.delete(); return; }
                         stills.put(spec, saved);
                         Window w = windows.get(spec.id);
-                        if (w != null && w.view.spec == spec && service.screenOn()) picture(w, bitmap);
+                        if (w != null && w.view.spec == spec && service.screenOn()) picture(w, pic);
                         changed();
                     });
                 } catch (IOException | RuntimeException failure) {
@@ -1554,8 +1599,9 @@ final class Overlay implements CardBoard.Display {
         }
     }
 
-    private void picture(Window w, Bitmap bitmap) {
-        w.view.picture(bitmap);
+    private void picture(Window w, DecodedPicture pic) {
+        if (pic.bitmap != null) w.view.picture(pic.bitmap);
+        else w.view.picture(pic.drawable, pic.width, pic.height);
         w.pictured = true;
     }
 
@@ -1566,14 +1612,14 @@ final class Overlay implements CardBoard.Display {
         w.loading = true;
         try {
             workers.execute(() -> {
-                Bitmap result = null;
-                try { result = decode(Files.readAllBytes(file.toPath())); }
+                DecodedPicture result = null;
+                try { result = decodePicture(Files.readAllBytes(file.toPath()), spec.video == null); }
                 catch (IOException | RuntimeException ignored) { }
-                Bitmap bitmap = result;
+                DecodedPicture pic = result;
                 main.post(() -> {
                     if (closed || !service.screenOn() || !cards.owns(spec) || windows.get(spec.id) != w || w.view.spec != spec) return;
-                    if (bitmap == null) cards.media(spec, "failed");
-                    else { picture(w, bitmap); changed(); }
+                    if (pic == null) cards.media(spec, "failed");
+                    else { picture(w, pic); changed(); }
                 });
             });
         } catch (RejectedExecutionException busy) { w.loading = false; }
@@ -1745,6 +1791,7 @@ final class Overlay implements CardBoard.Display {
                 boolean full = "fullscreen".equals(w.view.placement);
                 boolean wrap = !full && "pill".equals(w.view.layout)
                         && !"full".equals(e.appearance.fields.get("size"));
+                w.view.prepareMeasure();
                 w.view.measure(View.MeasureSpec.makeMeasureSpec(w.view.width,
                                 wrap ? View.MeasureSpec.AT_MOST : View.MeasureSpec.EXACTLY),
                         View.MeasureSpec.makeMeasureSpec(size.y, full ? View.MeasureSpec.EXACTLY : View.MeasureSpec.AT_MOST));
@@ -1867,7 +1914,7 @@ final class Overlay implements CardBoard.Display {
                 try {
                     workers.execute(() -> {
                         Bitmap bitmap;
-                        try { bitmap = images.load(cell, url -> fetch(url, deadline), Overlay::decodeStill).bitmap; }
+                        try { bitmap = images.load(cell, url -> fetch(url, RequestHeaders.of(cell.image), deadline), Overlay::decodeStill).bitmap; }
                         catch (IOException | RuntimeException failed) { return; }
                         WallGrid.Still still = new WallGrid.Still(bitmap, cell.previewTimestamp, true);
                         main.post(() -> {
@@ -1958,6 +2005,7 @@ final class Overlay implements CardBoard.Display {
 
     private void retire(Window w) {
         w.cancelMotion();
+        if (w.view != null) w.view.pauseAnimation();
         String kind = (String)w.appearance.get("transition_out");
         if (closed || !service.screenOn() || !service.overlayAllowed() || w.presented == null
                 || "none".equals(kind) || !ValueAnimator.areAnimatorsEnabled()) {

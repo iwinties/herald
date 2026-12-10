@@ -5,6 +5,8 @@ die() { echo "$*" >&2; exit 1; }
 case ${1:-} in build|check-candidate|publish|verify) ;; *) die "usage: $0 build|check-candidate|publish|verify" ;; esac
 [[ $# == 1 ]] || die "expected one release operation"
 cd "$(dirname "$0")/.."
+image=$(sed -n 's/^image=//p' tools/build.sh)
+[[ -n $image ]] || die "no build image in tools/build.sh"
 version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' app/AndroidManifest.xml)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid versionName"
 tag=v$version
@@ -27,8 +29,24 @@ trap 'exit 1' HUP INT TERM
 
 certificate() {
     ${DOCKER:-sudo docker} run --rm --network none -v "$PWD/$1:/candidate.apk:ro" \
-        herald-build:36-m3-1.11.1-bt1.18.3 apksigner verify --print-certs /candidate.apk |
+        "$image" apksigner verify --print-certs /candidate.apk |
         sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p'
+}
+version_code() {
+    local file=$1 out code name
+    if [[ $file == *.aab ]]; then
+        out=$(${DOCKER:-sudo docker} run --rm --network none -v "$PWD/$file:/candidate.aab:ro" \
+            "$image" sh -c 'java -jar /opt/deps/bundletool-all-1.18.3.jar dump manifest --bundle /candidate.aab --xpath /manifest/@android:versionCode; java -jar /opt/deps/bundletool-all-1.18.3.jar dump manifest --bundle /candidate.aab --xpath /manifest/@android:versionName')
+        code=$(printf '%s\n' "$out" | sed -n '1p' | tr -d '\r')
+        name=$(printf '%s\n' "$out" | sed -n '2p' | tr -d '\r')
+    else
+        out=$(${DOCKER:-sudo docker} run --rm --network none -v "$PWD/$file:/candidate.apk:ro" \
+            "$image" aapt2 dump badging /candidate.apk | grep '^package: ' | head -n 1)
+        code=$(printf '%s\n' "$out" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+        name=$(printf '%s\n' "$out" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+    fi
+    [[ $name == "$version" && $code =~ ^[1-9][0-9]*$ ]] || die "version mismatch: $(basename "$file")"
+    printf '%s\n' "$code"
 }
 digest() { sha256sum "$1" | cut -d ' ' -f 1; }
 write_sidecar() { printf '%s  %s\n' "$1" "$2"; }
@@ -47,10 +65,15 @@ if [[ $1 == build ]]; then
         [[ $(certificate "$stage/$file") == "$release_cert" ]] || die "unexpected signer: $file"
         write_sidecar "$(digest "$stage/$file")" "$file" > "$stage/$file.sha256"
     done
+    code=$(version_code "$stage/$apk")
+    for file in "$shortcut" "$aab"; do
+        [[ $(version_code "$stage/$file") == "$code" ]] || die "version mismatch: $file"
+    done
     apk_hash=$(digest "$stage/$apk")
     shortcut_hash=$(digest "$stage/$shortcut")
     [[ $apk_hash != "$shortcut_hash" ]] || die "identical APK editions"
     jq -n --arg commit "$(git rev-parse HEAD)" --arg version "$version" \
+        --argjson version_code "$code" \
         --arg apk_sha256 "$apk_hash" --arg remote_shortcut_apk_sha256 "$shortcut_hash" \
         --arg cert_sha256 "$release_cert" --arg aab_sha256 "$(digest "$stage/$aab")" \
         '$ARGS.named' > "$stage/release.json"
@@ -69,6 +92,7 @@ fi
 jq -e --arg version "$version" --arg signer "$release_cert" --argjson legacy "$legacy" '
     def hex($n): type == "string" and test("^[0-9a-f]{"+($n|tostring)+"}$");
     .version == $version and (.commit|hex(40)) and .cert_sha256 == $signer
+    and ((has("version_code") | not) or ((.version_code|type) == "number" and .version_code > 0 and (.version_code|floor) == .version_code))
     and (.apk_sha256|hex(64)) and ($legacy or
       ((.aab_sha256|hex(64)) and (.remote_shortcut_apk_sha256|hex(64))
        and .apk_sha256 != .remote_shortcut_apk_sha256))' "$manifest" >/dev/null || die "invalid release record"

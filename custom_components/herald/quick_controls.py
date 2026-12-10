@@ -155,7 +155,7 @@ _CHIP_STYLE_KEYS = frozenset({
     "chip_tooltip_font", "chip_tooltip_font_weight", "chip_tooltip_size",
     "chip_tooltip_text_color", "chip_tooltip_background", "chip_tooltip_border_color",
     "chip_tooltip_opacity", "chip_tooltip_corner", "chip_tooltip_border",
-    "chip_tooltip_padding", "chip_tooltip_shadow",
+    "chip_tooltip_padding", "chip_tooltip_shadow", "focus_ring",
 })
 _STEP_COALESCE_SEC = 0.25
 _STEP_PENDING_TTL_SEC = 1.8
@@ -352,6 +352,9 @@ def normalize_style(raw) -> dict:
         if k in _CHIP_STYLE_KEYS:
             if k in ("opacity", "chip_tooltip_opacity"):
                 if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100 and v % 5 == 0:
+                    clean[k] = v
+            elif k == "focus_ring":
+                if v in ("normal", "strong", "large"):
                     clean[k] = v
             elif isinstance(v, str):
                 text = _clean_text(v)
@@ -1583,6 +1586,11 @@ class QuickControls:
         look = normalize_look_id(opts.get("quick_controls_look"), custom_looks)
         style = normalize_style(opts.get("quick_controls_style"))
         overrides = normalize_overrides(opts.get("quick_controls_overrides"), custom_looks)
+        if (self.box.data or {}).get("focus_ring_v1") is not True:
+            style.pop("focus_ring", None)
+            for ov in overrides.values():
+                if isinstance(ov, dict) and isinstance(ov.get("style"), dict):
+                    ov["style"].pop("focus_ring", None)
         raw_title = opts.get("quick_controls_title")
         title = _clean_text(raw_title)[:40] if isinstance(raw_title, str) and _clean_text(raw_title) else None
         show_clock = bool(opts.get("quick_controls_show_clock", False))

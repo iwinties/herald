@@ -702,7 +702,7 @@ async def exercise(hass, a, b, root):
                         return "package:/data/app/co.tbrkr.herald/base.apk\n"
                     if cmd.startswith("sha256sum"):
                         return f"{good_sha}  /data/app/co.tbrkr.herald/base.apk\n"
-                    if cmd.startswith("am broadcast"):
+                    if "am broadcast" in cmd:
                         return "Broadcast completed: result=-1\n"
                     return ""
 
@@ -826,7 +826,7 @@ async def exercise(hass, a, b, root):
             assert ("push", adb_updater.REMOTE_TMP_APK) in commands
             assert ("shell", f"pm install -r {adb_updater.REMOTE_TMP_APK}") in commands
             assert ("shell", f"rm -f {adb_updater.REMOTE_TMP_APK}") in commands
-            assert any(c[0] == "shell" and "ENABLE_RECEIVING" in c[1] for c in commands), commands
+            assert ("shell", adb_updater.RESTART_COMMAND) in commands, commands
             print("PASS adb_updater binds TV identity pre-push, supports legacy 0.6.3 explicit edition upgrade, and confirms ID/version/edition")
 
             # 7. Failed push AND failed pm install BOTH clean up REMOTE_TMP_APK; TcpTimeoutException maps to adb_auth_required
@@ -867,6 +867,307 @@ async def exercise(hass, a, b, root):
                 except adb_updater.AdbUpdateError as exc:
                     assert exc.code == "adb_auth_required", exc.code
             print("PASS adb_updater cleans up temp APK on push/install failure and maps auth + TcpTimeoutException cleanly")
+
+            # PLAN-20261209-reliability-pack T02/T03: shortcut re-enable and receiver restart over ADB.
+            from custom_components.herald import const as herald_const
+
+            class RefusingAdb(FakeAdbDevice):
+                async def shell(self, cmd, **kwargs):
+                    commands.append(("shell", cmd))
+                    return "Broadcast completed: result=0\n"
+
+            class ListedAdb(FakeAdbDevice):
+                async def shell(self, cmd, **kwargs):
+                    commands.append(("shell", cmd))
+                    return "com.other/.Svc\n" if cmd.startswith("settings get") else ""
+
+            commands.clear()
+            assert await adb_updater.restart_receiver_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: FakeAdbDevice(h, p)) == "ok"
+            assert commands == [("shell", "cmd deviceidle tempwhitelist -d 10000 co.tbrkr.herald; "
+                                          "am broadcast -a co.tbrkr.herald.action.ENABLE_RECEIVING "
+                                          "-n co.tbrkr.herald/.ShellReceiver -f 32")], commands
+            assert await adb_updater.restart_receiver_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: RefusingAdb(h, p)) == "refused"
+            commands.clear()
+            await adb_updater.enable_shortcut_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: ListedAdb(h, p))
+            assert commands[1:] == [("shell", "settings put secure enabled_accessibility_services "
+                                              "com.other/.Svc:co.tbrkr.herald/co.tbrkr.herald.MonitorShortcut"
+                                              " && settings put secure accessibility_enabled 1")], commands
+
+            # Listed but unbound: Herald is dropped and added back so Android sees a change and rebinds.
+            class StaleAdb(FakeAdbDevice):
+                listed = "com.other/.Svc:co.tbrkr.herald/.MonitorShortcut"
+
+                async def shell(self, cmd, **kwargs):
+                    commands.append(("shell", cmd))
+                    return StaleAdb.listed + "\n" if cmd.startswith("settings get") else ""
+
+            for listed, first in (
+                ("com.other/.Svc:co.tbrkr.herald/.MonitorShortcut",
+                 "settings put secure enabled_accessibility_services com.other/.Svc"),
+                ("co.tbrkr.herald/co.tbrkr.herald.MonitorShortcut",
+                 "settings delete secure enabled_accessibility_services"),
+            ):
+                StaleAdb.listed = listed
+                commands.clear()
+                await adb_updater.enable_shortcut_over_adb(
+                    hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: StaleAdb(h, p))
+                full = "co.tbrkr.herald/co.tbrkr.herald.MonitorShortcut"
+                if listed.startswith("com.other"):
+                    full = "com.other/.Svc:" + full
+                # Drop, pause and re-add go in one shell call so an ADB drop can't leave the shortcut removed.
+                assert commands[1:] == [("shell", f"{first}; sleep 1; settings put secure enabled_accessibility_services "
+                                                  f"{full} && settings put secure accessibility_enabled 1")], commands
+            print("PASS ADB helpers re-enable only Herald's shortcut and restart the receiver (temp allowlist, -f 32)")
+
+            # PLAN-20261209-fire-tv-support T03: overlay grant over ADB (Fire OS has no setting for it).
+            class OverlayAdb(FakeAdbDevice):
+                verdict = "SYSTEM_ALERT_WINDOW: allow"
+                flush_fails = False
+
+                async def shell(self, cmd, **kwargs):
+                    commands.append(("shell", cmd))
+                    if cmd == "cmd appops write-settings" and OverlayAdb.flush_fails:
+                        raise RuntimeError("write-settings unsupported")
+                    if cmd.startswith("appops get"):
+                        return OverlayAdb.verdict + "\n"
+                    return ""
+
+            commands.clear()
+            await adb_updater.grant_overlay_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: OverlayAdb(h, p))
+            assert commands == [
+                ("shell", "appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow"),
+                ("shell", "cmd appops write-settings"),
+                ("shell", "appops get co.tbrkr.herald SYSTEM_ALERT_WINDOW"),
+            ], commands
+            OverlayAdb.flush_fails = True
+            await adb_updater.grant_overlay_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: OverlayAdb(h, p))
+            OverlayAdb.flush_fails = False
+            OverlayAdb.verdict = "SYSTEM_ALERT_WINDOW: ignore"
+            try:
+                await adb_updater.grant_overlay_over_adb(
+                    hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: OverlayAdb(h, p))
+            except adb_updater.AdbUpdateError as exc:
+                assert exc.code == "adb_grant_failed", exc.code
+            else:
+                raise AssertionError("an unconfirmed grant must fail")
+            print("PASS ADB helper grants and verifies SYSTEM_ALERT_WINDOW with write-settings flush")
+
+            calls = []
+            orig_restart = adb_updater.restart_receiver_over_adb
+            orig_probe = adb_updater.probe_tcp
+
+            async def fake_restart(hass_, host, port, key, **kwargs):
+                calls.append((host, port))
+                return "ok"
+
+            adb_updater.restart_receiver_over_adb = fake_restart
+            saved_options = dict(box.entry.options)
+            import time as _time
+            from unittest.mock import AsyncMock, patch
+            from homeassistant.helpers import issue_registry as ir
+            from custom_components.herald.repairs import async_create_fix_flow
+
+            async def fail_poll(ago):
+                box.unreachable_since = _time.monotonic() - ago
+                a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+                await box.async_refresh()
+                await hass.async_block_till_done()
+                if box._adb_restart_task is not None:
+                    await box._adb_restart_task
+
+            try:
+                box.data["screen_on"] = True
+                box._adb_restart_at = None
+                hass.config_entries.async_update_entry(box.entry, options={**saved_options, "adb_update_enabled": False})
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                assert calls == [], "no ADB without adb_update_enabled"
+                hass.config_entries.async_update_entry(
+                    box.entry, options={**saved_options, "adb_update_enabled": True, "adb_restart_enabled": True})
+                await fail_poll(herald_const.ADB_RESTART_AFTER - 30)
+                assert calls == [], "not before ADB_RESTART_AFTER"
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                assert len(calls) == 1, calls
+                assert calls[0][1] == int(saved_options.get("adb_port") or 5555), calls
+                assert box.adb_restart["result"] == "ok", box.adb_restart
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 61)
+                assert len(calls) == 1, "at most every ADB_RESTART_EVERY seconds"
+                box._adb_restart_at = None
+                hass.config_entries.async_update_entry(
+                    box.entry, options={**saved_options, "adb_update_enabled": True, "adb_restart_enabled": False})
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                assert len(calls) == 1, "adb_restart_enabled false sends nothing"
+                box._adb_restart_at = None
+                box.data["screen_on"] = False
+                hass.config_entries.async_update_entry(
+                    box.entry, options={**saved_options, "adb_update_enabled": True, "adb_restart_enabled": True})
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                assert len(calls) == 1, "a TV that was off is left alone"
+
+                # PLAN-20261210-ha-repairs T01: adb_unavailable repair and AdbRepair flow.
+                async def fail_restart(hass_, host, port, key, **kwargs):
+                    raise adb_updater.AdbUpdateError("adb_auth_required", "x")
+
+                box.data["screen_on"] = True
+                box._adb_restart_at = None
+                adb_updater.restart_receiver_over_adb = fail_restart
+                adb_updater.probe_tcp = AsyncMock(return_value="open")
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                adb_issue = ir.async_get(hass).async_get_issue("herald", box.adb_issue_id())
+                assert adb_issue is not None and adb_issue.is_fixable is True and adb_issue.translation_key == "adb_unavailable", adb_issue
+
+                ir.async_delete_issue(hass, "herald", box.adb_issue_id())
+                adb_updater.probe_tcp = AsyncMock(return_value="unreachable")
+                box._adb_restart_at = None
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is None
+
+                adb_updater.probe_tcp = AsyncMock(return_value="open")
+                box._adb_restart_at = None
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is not None
+                adb_updater.restart_receiver_over_adb = fake_restart
+                box._adb_restart_at = None
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is None
+
+                adb_updater.restart_receiver_over_adb = fail_restart
+                box._adb_restart_at = None
+                await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
+                assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is not None
+                with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))):
+                    repair = await async_create_fix_flow(hass, box.adb_issue_id(), {"entry_id": box.entry.entry_id})
+                    repair.hass = hass
+                    with patch.object(
+                        adb_updater,
+                        "test_adb_connection",
+                        AsyncMock(side_effect=adb_updater.AdbUpdateError("adb_auth_required", "x")),
+                    ):
+                        res = await repair.async_step_init({})
+                        assert res["type"] == "form" and res["errors"] == {"base": "auth_required"}, res
+                    with patch.object(adb_updater, "test_adb_connection", AsyncMock(return_value="/data/app/base.apk")):
+                        res = await repair.async_step_init({})
+                        assert res["type"] == "create_entry", res
+                assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is None
+
+                await box.async_note_adb(adb_updater.AdbUpdateError("adb_auth_required", "x"))
+                assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is not None
+                hass.config_entries.async_update_entry(
+                    box.entry, options={**saved_options, "adb_update_enabled": False}
+                )
+                await box.async_refresh()
+                assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is None
+            finally:
+                adb_updater.probe_tcp = orig_probe
+                adb_updater.restart_receiver_over_adb = orig_restart
+                hass.config_entries.async_update_entry(box.entry, options=saved_options)
+                await box.async_refresh()
+                box._adb_restart_at = None
+            print("PASS HA restarts Herald over ADB when it stops answering")
+            print("PASS a failed ADB attempt on a TV still on the network raises adb_unavailable, and its fix reconnects")
+
+            # PLAN-20261210-tv-control-v1 T07: ADB helpers for GET_USAGE_STATS and TvStateNotificationListener.
+            class UsageStatsAdb(FakeAdbDevice):
+                verdict = "GET_USAGE_STATS: allow"
+                flush_fails = False
+
+                async def shell(self, cmd, **kwargs):
+                    commands.append(("shell", cmd))
+                    if cmd == "cmd appops write-settings" and UsageStatsAdb.flush_fails:
+                        raise RuntimeError("write-settings unsupported")
+                    if cmd.startswith("appops get"):
+                        return UsageStatsAdb.verdict + "\n"
+                    return ""
+
+            commands.clear()
+            await adb_updater.grant_usage_stats_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: UsageStatsAdb(h, p)
+            )
+            assert commands == [
+                ("shell", "appops set co.tbrkr.herald GET_USAGE_STATS allow"),
+                ("shell", "cmd appops write-settings"),
+                ("shell", "appops get co.tbrkr.herald GET_USAGE_STATS"),
+            ], commands
+            UsageStatsAdb.flush_fails = True
+            await adb_updater.grant_usage_stats_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: UsageStatsAdb(h, p)
+            )
+            UsageStatsAdb.flush_fails = False
+            UsageStatsAdb.verdict = "GET_USAGE_STATS: default"
+            try:
+                await adb_updater.grant_usage_stats_over_adb(
+                    hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: UsageStatsAdb(h, p)
+                )
+            except adb_updater.AdbUpdateError as exc:
+                assert exc.code == "adb_grant_failed", exc.code
+            else:
+                raise AssertionError("unconfirmed GET_USAGE_STATS grant must fail")
+
+            class MediaListenerAdb(FakeAdbDevice):
+                mode = "primary"
+                existing = "com.other/.Listener"
+                stored = ""
+
+                async def shell(self, cmd, **kwargs):
+                    commands.append(("shell", cmd))
+                    if cmd.startswith("cmd notification allow_listener "):
+                        if MediaListenerAdb.mode == "primary":
+                            MediaListenerAdb.stored = (
+                                f"{MediaListenerAdb.existing}:{adb_updater.MEDIA_LISTENER_COMPONENT}"
+                            )
+                        return ""
+                    if cmd.startswith("settings put secure enabled_notification_listeners "):
+                        if MediaListenerAdb.mode == "fallback":
+                            MediaListenerAdb.stored = cmd.split(
+                                "settings put secure enabled_notification_listeners ", 1
+                            )[1].strip("'\"")
+                        return ""
+                    if cmd == "settings get secure enabled_notification_listeners":
+                        return (MediaListenerAdb.stored or MediaListenerAdb.existing) + "\n"
+                    if cmd == "dumpsys notification":
+                        return ""
+                    return ""
+
+            # Primary cmd notification allow_listener succeeds.
+            MediaListenerAdb.mode = "primary"
+            MediaListenerAdb.stored = ""
+            commands.clear()
+            await adb_updater.grant_media_listener_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: MediaListenerAdb(h, p)
+            )
+            assert commands[0] == (
+                "shell",
+                f"cmd notification allow_listener {adb_updater.MEDIA_LISTENER_COMPONENT}",
+            ), commands
+            assert not any("settings put" in c for _, c in commands), commands
+
+            # Fallback settings put secure preserves existing listeners when primary does not register.
+            MediaListenerAdb.mode = "fallback"
+            MediaListenerAdb.stored = ""
+            commands.clear()
+            await adb_updater.grant_media_listener_over_adb(
+                hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: MediaListenerAdb(h, p)
+            )
+            puts = [c for _, c in commands if c.startswith("settings put secure enabled_notification_listeners ")]
+            assert len(puts) == 1, commands
+            assert "com.other/.Listener:" in puts[0] and adb_updater.MEDIA_LISTENER_COMPONENT in puts[0], puts[0]
+
+            # Both primary and fallback fail -> adb_grant_failed.
+            MediaListenerAdb.mode = "fail"
+            MediaListenerAdb.stored = ""
+            try:
+                await adb_updater.grant_media_listener_over_adb(
+                    hass, "127.0.0.1", 5555, key_path, device_factory=lambda h, p: MediaListenerAdb(h, p)
+                )
+            except adb_updater.AdbUpdateError as exc:
+                assert exc.code == "adb_grant_failed", exc.code
+            else:
+                raise AssertionError("unconfirmed media listener grant must fail")
+            print("PASS ADB helpers grant and verify GET_USAGE_STATS and TvStateNotificationListener (primary + fallback)")
         finally:
             await runner.cleanup()
 

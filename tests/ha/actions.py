@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 import time
 import os
@@ -384,6 +385,7 @@ async def exercise(hass, a, b, root):
     camera_server.close()
     print("PASS an rtsps camera plays on TVs that list rtsps, with the pin of the certificate Home Assistant sees")
     assert (await east("show_card", id="ring", title="Ring", video={"camera": entity}))["ok"]
+    assert x.camera_cards.get("ring") == entity, x.camera_cards
     webrtc = last(a, "cards")["video"]["webrtc"]
     token = webrtc["token"]
     assert len(token) >= 22 and isinstance(webrtc["ice_servers"], list) and "url" not in last(a, "cards")["video"]
@@ -1917,6 +1919,465 @@ async def exercise(hass, a, b, root):
     assert (await action(hass, "restore_settings", device_id=y.device_id, snapshot=alpha_snap["id"]))[y.device_id]["ok"]
     assert b.settings["display"]["tint_color"] == "#4D000000", b.settings["display"]
     print("PASS restore_settings refuses a snapshot with alpha colors on TVs without style_v5 and restores it on updated TVs")
+    # Doorbell answer mode T03: focus_while_shown needs focus_hold_v1; select_monitor_feed needs monitor_select_v1.
+    assert (await action(hass, "show_card", device_id=y.device_id, title="Door",
+                         style={"audio_focus": "pause", "focus_while_shown": True}))[y.device_id]["ok"]
+    assert b.seen("POST", "cards")[-1]["style"]["focus_while_shown"] is True, b.seen("POST", "cards")[-1]
+    b.flags["focus_hold_v1"] = False
+    await y.async_refresh()
+    posts = len(b.seen("POST", "cards"))
+    res = (await action(hass, "show_card", device_id=y.device_id, title="Door",
+                        style={"audio_focus": "pause", "focus_while_shown": True}))[y.device_id]
+    assert not res["ok"] and res["error"] == "update the TV app to pause playback while a card is shown", res
+    assert len(b.seen("POST", "cards")) == posts
+    monitors = len(b.seen("POST", "monitors"))
+    res = (await action(hass, "show_monitor", device_id=y.device_id, id="front", urls=["rtsp://fixture.invalid/a"],
+                        style={"focus_while_shown": True}))[y.device_id]
+    assert not res["ok"] and res["error"] == "update the TV app to pause playback while a card is shown", res
+    assert len(b.seen("POST", "monitors")) == monitors
+    # An explicit false is refused the same way, so old TVs never answer 400 bad style.
+    res = (await action(hass, "show_card", device_id=y.device_id, title="Door",
+                        style={"focus_while_shown": False}))[y.device_id]
+    assert not res["ok"] and res["error"] == "update the TV app to pause playback while a card is shown", res
+    assert len(b.seen("POST", "cards")) == posts
+    res = (await action(hass, "save_look", device_id=y.device_id, id="answer",
+                        style={"focus_while_shown": True}))[y.device_id]
+    assert not res["ok"] and res["error"] == "update the TV app to pause playback while a card is shown", res
+    assert not b.seen("PUT", "looks/answer"), b.seen("PUT", "looks/answer")
+    b.flags["focus_hold_v1"] = True
+    await y.async_refresh()
+    res = (await action(hass, "select_monitor_feed", device_id=y.device_id, id="front", index=1))[y.device_id]
+    assert res["ok"] and res["stream_index"] == 1, res
+    assert b.seen("POST", "monitors/front/select")[-1] == {"index": 1}, b.seen("POST", "monitors/front/select")
+    assert (await action(hass, "select_monitor_feed", device_id=y.device_id, index=0))[y.device_id]["ok"]
+    assert b.seen("POST", "monitors/monitor/select")[-1] == {"index": 0}
+    try:
+        await action(hass, "select_monitor_feed", device_id=y.device_id, id="front", index=16)
+        assert False, "expected index 16 to be rejected"
+    except vol.Invalid:
+        pass
+    b.flags["pro"] = False
+    await y.async_refresh()
+    selects = len(b.seen("POST", "monitors/front/select"))
+    res = (await action(hass, "select_monitor_feed", device_id=y.device_id, id="front", index=1))[y.device_id]
+    assert not res["ok"] and res["error"] == "Herald Pro required for switching monitor feeds", res
+    assert len(b.seen("POST", "monitors/front/select")) == selects
+    b.flags["pro"] = True
+    await y.async_refresh()
+    b.flags["monitor_select_v1"] = False
+    await y.async_refresh()
+    selects = len(b.seen("POST", "monitors/front/select"))
+    res = (await action(hass, "select_monitor_feed", device_id=y.device_id, id="front", index=1))[y.device_id]
+    assert not res["ok"] and res["error"] == "update the TV app to switch monitor feeds from Home Assistant", res
+    assert len(b.seen("POST", "monitors/front/select")) == selects
+    b.flags["monitor_select_v1"] = True
+    await y.async_refresh()
+    print("PASS focus_while_shown and select_monitor_feed (Pro)")
+    # PLAN-20261209-reliability-pack T02: remote shortcut sensor and shortcut_off repair.
+    from custom_components.herald import const as herald_const
+    from custom_components.herald.binary_sensor import ShortcutFlag, async_setup_entry as setup_flags
+    from homeassistant.helpers import issue_registry as ir
+
+    async def flags_for():
+        added = []
+        await setup_flags(hass, x.entry, added.extend)
+        return [e for e in added if isinstance(e, ShortcutFlag)]
+
+    await x.async_refresh()
+    assert await flags_for() == [], "no sensor without remote_shortcut"
+    issue_id = x.shortcut_issue_id()
+    shortcut = {"enabled": True, "bound": True, "mode": "hold_back", "target": "hud", "filtering": True}
+    a.flags["remote_shortcut"] = dict(shortcut)
+    herald_const.SHORTCUT_OFF_AFTER = 0
+    try:
+        await x.async_refresh()
+        (flag,) = await flags_for()
+        assert flag.available and flag.is_on is True
+        assert flag.extra_state_attributes == {"mode": "hold_back", "target": "hud", "enabled": True,
+                                               "bound": True, "filtering": True}
+        assert ir.async_get(hass).async_get_issue("herald", issue_id) is None
+        a.flags["remote_shortcut"] = {**shortcut, "bound": False, "filtering": False}
+        await x.async_refresh()
+        assert flag.is_on is False
+        issue = ir.async_get(hass).async_get_issue("herald", issue_id)
+        assert issue is not None and issue.translation_key == "shortcut_off" and issue.is_fixable is False
+        assert issue.data == {"entry_id": x.entry.entry_id}
+        a.flags["screen_on"] = False
+        x.shortcut_off_since = None
+        ir.async_delete_issue(hass, "herald", issue_id)
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", issue_id) is None, "screen off raises nothing"
+        a.flags["screen_on"] = True
+        a.flags["remote_shortcut"] = {**shortcut, "mode": "off", "bound": False}
+        await x.async_refresh()
+        assert not flag.available
+        assert ir.async_get(hass).async_get_issue("herald", issue_id) is None
+        # A learned key needs the service too, with the classic mode off (Free turns it off for the key).
+        a.flags["remote_shortcut"] = {**shortcut, "mode": "off", "bound": False, "keys": 1, "active": 1}
+        await x.async_refresh()
+        assert flag.available and flag.is_on is False
+        assert ir.async_get(hass).async_get_issue("herald", issue_id) is not None, "learned key raises the repair"
+        a.flags["remote_shortcut"] = {**shortcut, "mode": "off", "bound": False, "keys": 1, "active": 0}
+        await x.async_refresh()
+        assert not flag.available, "a stored key that cannot run (Free event) does not need the service"
+        assert ir.async_get(hass).async_get_issue("herald", issue_id) is None
+        a.flags["remote_shortcut"] = {**shortcut, "enabled": False}
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", issue_id) is not None
+        del a.flags["remote_shortcut"]
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", issue_id) is None, "field gone clears the repair"
+    finally:
+        herald_const.SHORTCUT_OFF_AFTER = 120
+        a.flags.pop("remote_shortcut", None)
+        a.flags["screen_on"] = True
+    print("PASS remote shortcut sensor and shortcut_off repair")
+    print("PASS shortcut_off repair and sensor also cover learned remote keys with the classic mode off")
+    # PLAN-20261209-fire-tv-support T03: overlay_missing repair, fixed over ADB.
+    from custom_components.herald import adb_updater
+    from custom_components.herald.repairs import async_create_fix_flow
+
+    overlay_id = x.overlay_issue_id()
+    original_options = dict(x.entry.options or {})
+    try:
+        a.flags["overlay_allowed"] = False
+        await x.async_refresh()
+        issue = ir.async_get(hass).async_get_issue("herald", overlay_id)
+        assert issue is not None and issue.translation_key == "overlay_missing" and issue.is_fixable is False
+        assert issue.data == {"entry_id": x.entry.entry_id}
+        hass.config_entries.async_update_entry(
+            x.entry, options={**original_options, "adb_update_enabled": True}
+        )
+        await hass.async_block_till_done()
+        fixable_issue = ir.async_get(hass).async_get_issue("herald", overlay_id)
+        assert fixable_issue.is_fixable is True
+        # hassfest: a fix flow and a description cannot share a translation key.
+        assert fixable_issue.translation_key == "overlay_missing_fix"
+
+        async def grant(*_args, **_kwargs):
+            a.flags["overlay_allowed"] = True
+
+        with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))), \
+                patch.object(adb_updater, "grant_overlay_over_adb", AsyncMock(side_effect=grant)) as granted:
+            repair = await async_create_fix_flow(hass, overlay_id, issue.data)
+            repair.hass = hass
+            assert (await repair.async_step_init({}))["type"] == "create_entry"
+            assert granted.await_count == 1
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", overlay_id) is None
+    finally:
+        a.flags["overlay_allowed"] = True
+        hass.config_entries.async_update_entry(x.entry, options=original_options)
+        await hass.async_block_till_done()
+        await x.async_refresh()
+    print("PASS overlay_missing repair raises immediately, becomes fixable with ADB enabled, and clears after grant")
+
+    # PLAN-20261210-tv-control-v1 T07: media_player, sensors, actions, Free vs Pro 402, artwork, and ADB grant repairs.
+    from copy import deepcopy as _tv_deepcopy
+
+    await x.async_refresh_tv_apps(force=True)
+    await hass.async_block_till_done()
+    mp_id = "media_player.east"
+    mp_state = hass.states.get(mp_id)
+    assert mp_state is not None, hass.states.async_entity_ids("media_player")
+    assert mp_state.attributes.get("source_list") == ["Stream", "Music"], mp_state.attributes
+
+    # (1) media_player select_source, play_media, playback/volume commands, and artwork proxy.
+    await hass.services.async_call(
+        "media_player", "select_source", {"entity_id": mp_id, "source": "Stream"}, blocking=True
+    )
+    assert a.seen("POST", "tv/launch")[-1] == {"package": "com.example.stream"}
+
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {"entity_id": mp_id, "media_content_type": "app", "media_content_id": "com.example.music"},
+        blocking=True,
+    )
+    assert a.seen("POST", "tv/launch")[-1] == {"package": "com.example.music"}
+
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": mp_id,
+            "media_content_type": "url",
+            "media_content_id": "https://example.com/watch?v=1",
+            "extra": {"package": "com.example.stream"},
+        },
+        blocking=True,
+    )
+    assert a.seen("POST", "tv/launch")[-1] == {
+        "uri": "https://example.com/watch?v=1",
+        "package": "com.example.stream",
+    }
+
+    from homeassistant.components.media_player import MediaPlayerEntityFeature
+
+    # Default media_player features exclude VOLUME_STEP and VOLUME_MUTE until tv_volume_enabled is turned on.
+    vol_mask = MediaPlayerEntityFeature.VOLUME_STEP | MediaPlayerEntityFeature.VOLUME_MUTE
+    assert (hass.states.get(mp_id).attributes.get("supported_features", 0) & vol_mask) == 0
+
+    for svc, extra_data, expected_cmd in (
+        ("media_play", {}, "play"),
+        ("media_pause", {}, "pause"),
+        ("media_play_pause", {}, "play_pause"),
+        ("media_stop", {}, "stop"),
+        ("media_next_track", {}, "next"),
+        ("media_previous_track", {}, "previous"),
+    ):
+        await hass.services.async_call(
+            "media_player", svc, {"entity_id": mp_id, **extra_data}, blocking=True
+        )
+        assert a.seen("POST", "tv/media")[-1] == {"command": expected_cmd}, (svc, a.seen("POST", "tv/media")[-1])
+
+    # Enabling tv_volume_enabled adds VOLUME_STEP | VOLUME_MUTE immediately via the options listener when volume_fixed is False,
+    # and volume_fixed=True suppresses them even with tv_volume_enabled=True.
+    vol_saved_opts = dict(x.entry.options or {})
+    try:
+        hass.config_entries.async_update_entry(
+            x.entry, options={**vol_saved_opts, "tv_volume_enabled": True}
+        )
+        await hass.async_block_till_done()
+        assert (hass.states.get(mp_id).attributes.get("supported_features", 0) & vol_mask) == vol_mask
+
+        for svc, extra_data, expected_cmd in (
+            ("volume_up", {}, "volume_up"),
+            ("volume_down", {}, "volume_down"),
+            ("volume_mute", {"is_volume_muted": True}, "mute"),
+        ):
+            await hass.services.async_call(
+                "media_player", svc, {"entity_id": mp_id, **extra_data}, blocking=True
+            )
+            assert a.seen("POST", "tv/media")[-1] == {"command": expected_cmd}, (svc, a.seen("POST", "tv/media")[-1])
+
+        a.flags["tv"] = {**a.flags["tv"], "volume_fixed": True}
+        await x.async_refresh()
+        await hass.async_block_till_done()
+        assert (hass.states.get(mp_id).attributes.get("supported_features", 0) & vol_mask) == 0
+    finally:
+        a.flags["tv"] = {**a.flags["tv"], "volume_fixed": False}
+        hass.config_entries.async_update_entry(x.entry, options=vol_saved_opts)
+        await hass.async_block_till_done()
+        await x.async_refresh()
+
+    mp_entity = hass.data["entity_components"]["media_player"].get_entity(mp_id)
+    assert mp_entity is not None
+    jpeg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\xff\xd9"
+    saved_tv_flag = _tv_deepcopy(a.flags["tv"])
+    a.flags["tv"] = {
+        **saved_tv_flag,
+        "app": {"package": "com.example.stream", "label": "Stream"},
+        "media": {
+            "package": "com.example.stream",
+            "label": "Stream",
+            "state": "playing",
+            "title": "Episode 1",
+            "artist": "Show Name",
+            "album": "Season 1",
+            "duration_ms": 1800000,
+            "position_ms": 60000,
+            "updated_at_ms": 1733820000000,
+            "playback_speed": 1.0,
+            "artwork_hash": "a1b2c3d4e5f60718",
+            "artwork_url": None,
+        },
+    }
+    a.tv_artwork = jpeg_bytes
+    await x.async_refresh()
+    assert await mp_entity.async_get_media_image() == (jpeg_bytes, "image/jpeg")
+    a.tv_artwork = None
+    assert await mp_entity.async_get_media_image() == (None, None)
+
+    # (1b) No TV artwork but an https artwork_url: Home Assistant hashes, proxies and fetches the URL itself.
+    art_url = "https://cdn.example.com/art.jpg"
+    a.flags["tv"]["media"] = {**a.flags["tv"]["media"], "artwork_hash": None, "artwork_url": art_url}
+    await x.async_refresh()
+    await hass.async_block_till_done()
+    fetched = []
+    artwork_gets = len(a.seen("GET", "tv/artwork"))
+
+    async def fake_fetch(url):
+        fetched.append(url)
+        return b"remote-art", "image/jpeg"
+
+    mp_entity._async_fetch_image_from_cache = fake_fetch
+    assert mp_entity.media_image_url == art_url
+    assert mp_entity.media_image_hash == hashlib.sha256(art_url.encode()).hexdigest()[:16], mp_entity.media_image_hash
+    assert (hass.states.get(mp_id).attributes.get("entity_picture") or "").startswith(
+        "/api/media_player_proxy/" + mp_id), hass.states.get(mp_id).attributes
+    assert await mp_entity.async_get_media_image() == (b"remote-art", "image/jpeg")
+    assert fetched == [art_url] and not a.seen("GET", "tv/artwork")[artwork_gets:], fetched
+    del mp_entity._async_fetch_image_from_cache
+    a.flags["tv"]["media"] = {**a.flags["tv"]["media"], "artwork_hash": "a1b2c3d4e5f60718", "artwork_url": None}
+    await x.async_refresh()
+
+    # (2) Free vs Pro enforcement: state & artwork stay Free; controls refuse locally without HTTP request.
+    a.tv_artwork = jpeg_bytes
+    a.flags["pro"] = False
+    a.flags["edition"] = "remote_shortcut"
+    await x.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(mp_id).state == "playing"
+    assert hass.states.get("sensor.east_current_app").state == "Stream"
+    assert hass.states.get("sensor.east_now_playing").state == "playing"
+    assert await mp_entity.async_get_media_image() == (jpeg_bytes, "image/jpeg")
+
+    launches_before = len(a.seen("POST", "tv/launch"))
+    media_before = len(a.seen("POST", "tv/media"))
+
+    res_launch_free = await east("launch_app", package="com.example.stream")
+    assert not res_launch_free["ok"] and res_launch_free["status"] == 402
+    assert res_launch_free["error"] == "Herald Pro required for TV app launch (https://herald.tbrkr.co)", res_launch_free
+
+    res_media_free = await east("media_command", command="play")
+    assert not res_media_free["ok"] and res_media_free["status"] == 402
+    assert res_media_free["error"] == "Herald Pro required for TV media control (https://herald.tbrkr.co)", res_media_free
+
+    for svc, payload, want_feat in (
+        ("media_play", {}, "TV media control"),
+        ("select_source", {"source": "Stream"}, "TV app launch"),
+    ):
+        try:
+            await hass.services.async_call(
+                "media_player", svc, {"entity_id": mp_id, **payload}, blocking=True
+            )
+        except HomeAssistantError as exc:
+            assert str(exc) == f"Herald Pro required for {want_feat} (https://herald.tbrkr.co)", str(exc)
+        else:
+            raise AssertionError(f"{svc} succeeded on Free tier")
+
+    assert len(a.seen("POST", "tv/launch")) == launches_before
+    assert len(a.seen("POST", "tv/media")) == media_before
+
+    # Play edition omits https://herald.tbrkr.co in local Pro refusal message.
+    a.flags["edition"] = "play"
+    await x.async_refresh()
+    res_play_free = await east("launch_app", package="com.example.stream")
+    assert res_play_free["error"] == "Herald Pro required for TV app launch", res_play_free
+    assert "herald.tbrkr.co" not in res_play_free["error"]
+    assert len(a.seen("POST", "tv/launch")) == launches_before
+
+    # TV-side 402 propagation when HA thought Pro was True but TV answers 402.
+    a.flags["pro"] = True
+    a.flags["edition"] = "remote_shortcut"
+    await x.async_refresh()
+    a.flags["pro"] = False
+    res_tv_402 = await east("launch_app", package="com.example.stream")
+    assert not res_tv_402["ok"] and res_tv_402["status"] == 402
+    assert "Herald Pro required for TV app launch" in res_tv_402["error"], res_tv_402
+    a.flags["pro"] = True
+    await x.async_refresh()
+
+    # (3) herald.launch_app and herald.media_command actions, validation, and tv_control_v1 gating.
+    assert (await east("launch_app", package="com.example.stream"))["ok"]
+    assert a.seen("POST", "tv/launch")[-1] == {"package": "com.example.stream"}
+    assert (await east("launch_app", uri="https://example.com/show/2"))["ok"]
+    assert a.seen("POST", "tv/launch")[-1] == {"uri": "https://example.com/show/2"}
+    assert (await east("launch_app", package="com.example.stream", uri="https://example.com/show/3"))["ok"]
+    assert a.seen("POST", "tv/launch")[-1] == {
+        "package": "com.example.stream",
+        "uri": "https://example.com/show/3",
+    }
+    try:
+        await east("launch_app")
+    except ServiceValidationError as exc:
+        assert "Specify package, uri, or both" in str(exc), str(exc)
+    else:
+        raise AssertionError("launch_app without package or uri accepted")
+
+    for nav in ("home", "back"):
+        assert (await east("media_command", command=nav))["ok"]
+        assert a.seen("POST", "tv/media")[-1] == {"command": nav}
+
+    a.flags["tv_control_v1"] = False
+    await x.async_refresh()
+    res_old_tv = await east("media_command", command="play")
+    assert not res_old_tv["ok"] and "update the tv app" in res_old_tv["error"].lower(), res_old_tv
+    a.flags["tv_control_v1"] = True
+    await x.async_refresh()
+
+    # (4) Opt-in ADB grant repairs: usage_stats_missing and media_listener_missing.
+    usage_id = x.usage_stats_issue_id()
+    listener_id = x.media_listener_issue_id()
+    saved_tv_opts = dict(x.entry.options or {})
+    try:
+        a.flags["tv"] = {
+            **saved_tv_flag,
+            "usage_stats_supported": True,
+            "usage_stats_allowed": False,
+            "notification_listener_supported": True,
+            "notification_listener_connected": False,
+        }
+        hass.config_entries.async_update_entry(
+            x.entry, options={**saved_tv_opts, "adb_update_enabled": False}
+        )
+        await hass.async_block_till_done()
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", usage_id) is None
+        assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
+
+        hass.config_entries.async_update_entry(
+            x.entry, options={**saved_tv_opts, "adb_update_enabled": True}
+        )
+        await hass.async_block_till_done()
+        u_issue = ir.async_get(hass).async_get_issue("herald", usage_id)
+        l_issue = ir.async_get(hass).async_get_issue("herald", listener_id)
+        assert u_issue is not None and u_issue.is_fixable is True
+        assert l_issue is not None and l_issue.is_fixable is True
+
+        # Suppressed on Play edition and when *_supported is False.
+        a.flags["edition"] = "play"
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", usage_id) is None
+        assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
+        a.flags["edition"] = "remote_shortcut"
+        a.flags["tv"]["usage_stats_supported"] = False
+        a.flags["tv"]["notification_listener_supported"] = False
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", usage_id) is None
+        assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
+
+        # Fix flows call grant_usage_stats_over_adb / grant_media_listener_over_adb and clear repairs.
+        a.flags["tv"]["usage_stats_supported"] = True
+        a.flags["tv"]["notification_listener_supported"] = True
+        await x.async_refresh()
+        u_issue = ir.async_get(hass).async_get_issue("herald", usage_id)
+        l_issue = ir.async_get(hass).async_get_issue("herald", listener_id)
+        assert u_issue is not None and l_issue is not None
+
+        async def grant_usage(*_args, **_kwargs):
+            a.flags["tv"]["usage_stats_allowed"] = True
+
+        async def grant_listener(*_args, **_kwargs):
+            a.flags["tv"]["notification_listener_connected"] = True
+
+        with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))), \
+                patch.object(adb_updater, "grant_usage_stats_over_adb", AsyncMock(side_effect=grant_usage)) as g_usage, \
+                patch.object(adb_updater, "grant_media_listener_over_adb", AsyncMock(side_effect=grant_listener)) as g_list:
+            u_flow = await async_create_fix_flow(hass, usage_id, u_issue.data)
+            u_flow.hass = hass
+            assert (await u_flow.async_step_init({}))["type"] == "create_entry"
+            assert g_usage.await_count == 1
+
+            l_flow = await async_create_fix_flow(hass, listener_id, l_issue.data)
+            l_flow.hass = hass
+            assert (await l_flow.async_step_init({}))["type"] == "create_entry"
+            assert g_list.await_count == 1
+
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", usage_id) is None
+        assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
+    finally:
+        a.tv_artwork = None
+        a.flags["tv"] = saved_tv_flag
+        a.flags["edition"] = "remote_shortcut"
+        a.flags["pro"] = True
+        a.flags["tv_control_v1"] = True
+        hass.config_entries.async_update_entry(x.entry, options=saved_tv_opts)
+        await hass.async_block_till_done()
+        await x.async_refresh()
+    print("PASS tv control media_player, sensors, actions, Free vs Pro 402, artwork, and opt-in ADB grant repairs")
     # Phase 2: timer_entity active/paused/idle + explicit countdown_until/countdown_format.
     from datetime import datetime, timedelta, timezone
     future_iso = (datetime.now(timezone.utc) + timedelta(minutes=12)).isoformat()
@@ -2178,6 +2639,133 @@ async def exercise(hass, a, b, root):
     assert dash_card["web"]["zoom"] == 100 and dash_card["style"]["duration"] == 0 and "title" not in dash_card, dash_card
     assert dash_card["buttons"] == [{"id": "close", "label": "Close", "action": "dismiss"}], dash_card
     print("PASS all automation and script blueprints load and fire cleanly in real Home Assistant across empty target_tvs and null-attribute edge cases")
+    # Doorbell answer mode T04: default inputs send the base payload; answer inputs and follow-motion.
+    assert doorbell_card["buttons"] == [
+        {"id": "expand", "label": "Expand", "action": "expand"},
+        {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
+    ], doorbell_card
+    assert doorbell_card["style"] == {"duration": 120, "sound": "chime", "audio_focus": "duck"}, doorbell_card
+    assert "muted" not in doorbell_card["video"], doorbell_card
+    assert set(doorbell_card) == {"id", "category", "look", "title", "video", "buttons", "style"}, doorbell_card
+    hass.states.async_set("binary_sensor.bp_answer", "off")
+    hass.states.async_set("camera.bp_side", "idle")
+    hass.states.async_set("binary_sensor.bp_porch_ring", "off")
+    hass.states.async_set("camera.bp_porch", "idle")
+    hass.states.async_set("binary_sensor.bp_yard_a", "off")
+    hass.states.async_set("binary_sensor.bp_yard_b", "off")
+    spoken = []
+
+    async def fake_speak(call):
+        spoken.append(dict(call.data))
+
+    # The suite loads tts for announcements; stand in for tts.speak and restore it after.
+    real_speak = hass.services._services.get("tts", {}).get("speak")
+    hass.services.async_register("tts", "speak", fake_speak)
+    existing_cfg["automation"] += [
+        {
+            "id": "bp_answer_test",
+            "alias": "BP Answer",
+            "use_blueprint": {
+                "path": "herald/doorbell_camera_pip.yaml",
+                "input": {
+                    "trigger_entity": "binary_sensor.bp_answer",
+                    "camera_entity": "camera.bp_side",
+                    "pause_playback": True,
+                    "doorbell_audio": True,
+                    "reply_speaker": "media_player.bp_stereo",
+                    "reply_tts": "tts.bp_voice",
+                    "reply_1": "Be right there",
+                    "reply_2": "Please leave it at the door",
+                },
+            },
+        },
+        {
+            # One reply, with the other left null by hand: no "None" button and a stale reply_2 press is ignored.
+            "id": "bp_one_reply_test",
+            "alias": "BP One Reply",
+            "use_blueprint": {
+                "path": "herald/doorbell_camera_pip.yaml",
+                "input": {
+                    "trigger_entity": "binary_sensor.bp_porch_ring",
+                    "camera_entity": "camera.bp_porch",
+                    "reply_speaker": "media_player.bp_stereo",
+                    "reply_tts": "tts.bp_voice",
+                    "reply_1": "On my way",
+                    "reply_2": None,
+                },
+            },
+        },
+        {
+            "id": "bp_follow_test",
+            "alias": "BP Follow",
+            "use_blueprint": {
+                "path": "herald/monitor_follow_motion.yaml",
+                "input": {
+                    "monitor_id": "yard",
+                    "motion_sensors": ["binary_sensor.bp_yard_a", "binary_sensor.bp_yard_b"],
+                    "return_seconds": 10,
+                },
+            },
+        },
+    ]
+    cfg_yaml.write_text(yaml.safe_dump(existing_cfg))
+    await hass.services.async_call("automation", "reload", blocking=True)
+    await hass.async_block_till_done()
+    assert len(hass.states.async_all("automation")) == 9
+    for auto in ("automation.bp_answer", "automation.bp_one_reply", "automation.bp_follow"):
+        assert hass.states.get(auto).state == "on", hass.states.get(auto)
+    side_id = f"bp_cam_camera_bp_side_{hashlib.sha256(b'camera.bp_side').hexdigest()[:8]}"
+    cards_before = len(a.seen("POST", "cards"))
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
+        hass.states.async_set("binary_sensor.bp_answer", "on")
+        await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    answer_card = a.seen("POST", "cards")[-1]
+    assert answer_card["id"] == side_id, answer_card
+    assert answer_card["buttons"] == [
+        {"id": "reply_1", "label": "Be right there", "action": "event", "keep": True},
+        {"id": "reply_2", "label": "Please leave it at the d", "action": "event", "keep": True},
+        {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
+    ], answer_card
+    assert answer_card["style"]["audio_focus"] == "pause" and answer_card["style"]["focus_while_shown"] is True, answer_card
+    assert answer_card["video"]["muted"] is False and answer_card["video"]["url"] == stream, answer_card
+    # A press on another card is ignored; the reply speaks its full text on the chosen speaker.
+    hass.bus.async_fire("herald_event", {"type": "card.button", "id": "other_card", "button": "reply_1"})
+    hass.bus.async_fire("herald_event", {"type": "card.button", "id": side_id, "button": "reply_2"})
+    await until(lambda: len(spoken) >= 1)
+    await hass.async_block_till_done()
+    assert len(spoken) == 1, spoken
+    assert spoken[0]["message"] == "Please leave it at the door", spoken
+    assert spoken[0]["media_player_entity_id"] == "media_player.bp_stereo", spoken
+    assert "tts.bp_voice" in str(spoken[0]["entity_id"]), spoken
+    porch_id = f"bp_cam_camera_bp_porch_{hashlib.sha256(b'camera.bp_porch').hexdigest()[:8]}"
+    cards_before = len(a.seen("POST", "cards"))
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
+        hass.states.async_set("binary_sensor.bp_porch_ring", "on")
+        await until(lambda: len(a.seen("POST", "cards")) > cards_before)
+    porch_card = a.seen("POST", "cards")[-1]
+    assert porch_card["id"] == porch_id, porch_card
+    assert porch_card["buttons"] == [
+        {"id": "reply_1", "label": "On my way", "action": "event", "keep": True},
+        {"id": "expand", "label": "Expand", "action": "expand"},
+        {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
+    ], porch_card
+    hass.bus.async_fire("herald_event", {"type": "card.button", "id": porch_id, "button": "reply_2"})
+    hass.bus.async_fire("herald_event", {"type": "card.button", "id": porch_id, "button": "reply_1"})
+    await until(lambda: len(spoken) >= 2)
+    await hass.async_block_till_done()
+    assert [s["message"] for s in spoken] == ["Please leave it at the door", "On my way"], spoken
+    # Follow motion: motion on the second sensor shows the second feed; all quiet returns home.
+    hass.states.async_set("binary_sensor.bp_yard_b", "on")
+    await until(lambda: len(a.seen("POST", "monitors/yard/select")) >= 1)
+    assert a.seen("POST", "monitors/yard/select")[-1] == {"index": 1}, a.seen("POST", "monitors/yard/select")
+    hass.states.async_set("binary_sensor.bp_yard_b", "off")
+    await until(lambda: len(a.seen("POST", "monitors/yard/select")) >= 2, timeout=20)
+    assert a.seen("POST", "monitors/yard/select")[-1] == {"index": 0}, a.seen("POST", "monitors/yard/select")
+    if real_speak is not None:
+        hass.services._services["tts"]["speak"] = real_speak
+    else:
+        hass.services.async_remove("tts", "speak")
+    print("PASS doorbell answer and follow-motion blueprints")
     assert (await east("delete_look", id="custom"))["ok"] and not a.settings["looks"]
     for service, fields in (("save_look", {"style": {}}), ("delete_look", {})):
         reply = await east(service, id="glass", **fields)
@@ -2597,6 +3185,114 @@ async def exercise(hass, a, b, root):
     diag_dec = await diagnostic()
     assert diag_dec["snapshots"][-1]["display"]["video_decoder"] == "auto"
     print("PASS v0.7.1 HLS/MJPEG/snapshot transports, monitor ephemeral guard, decoder/buffer_ms gating, video_decoder select and diagnostics")
+
+    # PLAN-20261210-media-gaps T04: custom headers, focus_ring gating, HA camera_proxy independence, diagnostics
+    # (a) show_card image+headers, video.mjpeg+headers, and show_monitor snapshot+headers forward headers when media_headers_v1 is true.
+    assert (await east(
+        "show_card",
+        id="hdr-img",
+        title="HdrImg",
+        image={"url": "http://cam.invalid/pic.jpg", "headers": {"Authorization": "Bearer tok-secret-1"}},
+    ))["ok"]
+    assert last(a, "cards")["image"]["headers"] == {"Authorization": "Bearer tok-secret-1"}
+    assert (await east(
+        "show_card",
+        id="hdr-vid",
+        title="HdrVid",
+        video={"mjpeg": "http://cam.invalid/stream", "headers": {"X-API-Key": "k-secret-2"}},
+    ))["ok"]
+    assert last(a, "cards")["video"]["headers"] == {"X-API-Key": "k-secret-2"}
+    assert (await east(
+        "show_monitor",
+        id="hdr-mon",
+        streams=[{"snapshot": "http://cam.invalid/snap.jpg", "headers": {"X-API-Key": "k-secret-2"}}],
+    ))["ok"]
+    assert last(a, "monitors")["streams"][0]["headers"] == {"X-API-Key": "k-secret-2"}
+
+    # (b) With media_headers_v1 off, all three fail with MEDIA_HEADERS_MESSAGE and send nothing.
+    a.flags["media_headers_v1"] = False
+    await x.async_refresh()
+    cards_before = len(a.seen("POST", "cards"))
+    mons_before = len(a.seen("POST", "monitors"))
+    r_img = await east(
+        "show_card",
+        id="hdr-img-off",
+        title="Off",
+        image={"url": "http://cam.invalid/pic.jpg", "headers": {"Authorization": "Bearer tok-secret-1"}},
+    )
+    assert not r_img["ok"] and "custom headers" in str(r_img) and "tok-secret-1" not in str(r_img), r_img
+    r_vid = await east(
+        "show_card",
+        id="hdr-vid-off",
+        title="Off",
+        video={"mjpeg": "http://cam.invalid/stream", "headers": {"X-API-Key": "k-secret-2"}},
+    )
+    assert not r_vid["ok"] and "custom headers" in str(r_vid) and "k-secret-2" not in str(r_vid), r_vid
+    r_mon = await east(
+        "show_monitor",
+        id="hdr-mon-off",
+        streams=[{"snapshot": "http://cam.invalid/snap.jpg", "headers": {"X-API-Key": "k-secret-2"}}],
+    )
+    assert not r_mon["ok"] and "custom headers" in str(r_mon) and "k-secret-2" not in str(r_mon), r_mon
+    assert len(a.seen("POST", "cards")) == cards_before
+    assert len(a.seen("POST", "monitors")) == mons_before
+
+    # (d) HA camera_proxy_stream stays untouched and works even when media_headers_v1 is off.
+    assert (await east("show_card", id="cam-proxy-indep", title="Cam", video={"camera": cam_entity, "transport": "mjpeg"}))["ok"]
+    proxy_vid = last(a, "cards")["video"]
+    assert "/api/camera_proxy_stream/" in proxy_vid["mjpeg"] and "authSig=" in proxy_vid["mjpeg"], proxy_vid
+    assert "headers" not in proxy_vid, proxy_vid
+    await east("clear_card", id="cam-proxy-indep")
+
+    a.flags["media_headers_v1"] = True
+    await x.async_refresh()
+
+    # (c) Forbidden header Host, CR/LF value, >8 headers, headers on image.camera and video.camera fail without echoing secrets.
+    bad_cases = [
+        ("show_card", {"id": "b1", "title": "B", "image": {"url": "http://cam.invalid/a.jpg", "headers": {"Host": "tok-secret-1"}}}),
+        ("show_card", {"id": "b2", "title": "B", "image": {"url": "http://cam.invalid/a.jpg", "headers": {"X-Bad": "tok-secret-1\r\nX-Inj: 1"}}}),
+        ("show_card", {"id": "b3", "title": "B", "image": {"url": "http://cam.invalid/a.jpg", "headers": {f"X-H{i}": "tok-secret-1" for i in range(9)}}}),
+        ("show_card", {"id": "b4", "title": "B", "image": {"camera": cam_entity, "headers": {"Authorization": "Bearer tok-secret-1"}}}),
+        ("show_card", {"id": "b5", "title": "B", "video": {"camera": cam_entity, "headers": {"X-API-Key": "k-secret-2"}}}),
+    ]
+    for svc_name, payload in bad_cases:
+        try:
+            reply = await east(svc_name, **payload)
+        except Exception as exc:
+            assert "tok-secret-1" not in str(exc) and "k-secret-2" not in str(exc), exc
+        else:
+            assert not reply["ok"], (svc_name, payload, reply)
+            assert "tok-secret-1" not in str(reply) and "k-secret-2" not in str(reply), reply
+
+    # (e) focus_ring works on show_card, show_monitor, save_look, set_chip when focus_ring_v1 is true and fails when off (even for normal).
+    assert (await east("show_card", id="fr-card", title="FR", style={"focus_ring": "large"}))["ok"]
+    assert last(a, "cards")["style"]["focus_ring"] == "large"
+    assert (await east("show_monitor", id="fr-mon", streams=["rtsp://fixture.invalid/live"], style={"focus_ring": "large"}))["ok"]
+    assert last(a, "monitors")["style"]["focus_ring"] == "large"
+    assert (await east("save_look", id="fr_look", name="FR Look", style={"focus_ring": "large"}))["ok"]
+    assert a.seen("PUT", "looks/fr_look")[-1]["style"]["focus_ring"] == "large"
+    assert (await east("set_chip", id="fr_chip", text="FR", style={"focus_ring": "large"}))["ok"]
+    assert a.seen("PUT", "chips/fr_chip")[-1]["style"]["focus_ring"] == "large"
+
+    a.flags["focus_ring_v1"] = False
+    await x.async_refresh()
+    for svc_name, payload in (
+        ("show_card", {"id": "fr-c-off", "title": "FR", "style": {"focus_ring": "normal"}}),
+        ("show_monitor", {"id": "fr-m-off", "streams": ["rtsp://fixture.invalid/live"], "style": {"focus_ring": "normal"}}),
+        ("save_look", {"id": "fr_l_off", "name": "FR", "style": {"focus_ring": "normal"}}),
+        ("set_chip", {"id": "fr_ch_off", "text": "FR", "style": {"focus_ring": "normal"}}),
+    ):
+        res = await east(svc_name, **payload)
+        assert not res["ok"] and "focus_ring" in str(res), (svc_name, res)
+    a.flags["focus_ring_v1"] = True
+    await x.async_refresh()
+
+    # (f) diagnostics output includes animated_gif_v1 and leaks neither secret token.
+    diag_mg = await diagnostic()
+    assert diag_mg["status"].get("animated_gif_v1") is True, diag_mg["status"]
+    diag_text = json.dumps(diag_mg)
+    assert "tok-secret-1" not in diag_text and "k-secret-2" not in diag_text
+    print("PASS media headers, focus_ring gating, and HA proxy independence")
 
     bootstrap = HeraldClient(hass, "127.0.0.1", b.port, token=b.token)
     await bootstrap.request("GET", "info")

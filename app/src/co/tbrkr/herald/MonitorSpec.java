@@ -104,7 +104,7 @@ final class MonitorSpec {
                     : new LinkedHashMap<>(CardSpec.object(source, "streams"));
             Object name = video.remove("name");
             for (String field : video.keySet())
-                if (!Arrays.asList("url","whep","webrtc","mjpeg","snapshot","tcp","muted","timeout","preview","cert_sha256","decoder","buffer_ms").contains(field))
+                if (!Arrays.asList("url","whep","webrtc","mjpeg","snapshot","tcp","muted","timeout","preview","cert_sha256","decoder","buffer_ms","headers").contains(field))
                     throw CardSpec.bad("streams");
             if (name != null && (!(name instanceof String) || ((String)name).trim().isEmpty()))
                 throw CardSpec.bad("streams");

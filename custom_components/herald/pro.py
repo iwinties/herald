@@ -28,6 +28,20 @@ _LOGGER = logging.getLogger(__name__)
 
 PRO_BASE_URL = "https://herald.tbrkr.co"
 FREE_QUICK_CONTROLS = 3
+
+
+def box_has_pro(box) -> bool:
+    """Return True when the box's latest status reports an active Herald Pro license."""
+    data = getattr(box, "data", None)
+    return isinstance(data, dict) and data.get("pro") is True
+
+
+def pro_required_message(box, feature: str) -> str:
+    """Canonical Herald Pro refusal message, omitting the web URL on Google Play builds."""
+    data = getattr(box, "data", None)
+    if isinstance(data, dict) and data.get("edition") == "play":
+        return f"Herald Pro required for {feature}"
+    return f"Herald Pro required for {feature} ({PRO_BASE_URL})"
 PUBLIC_KEY_B64 = (
     "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDAgu/EAef/gm11YMyorYBAPWqeLzyWVpQp+"
     "Na7n813mppKSiOgVOlgsOgriOieqKdTgvSIZe5DK1sYwVzsxzWA=="

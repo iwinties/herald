@@ -139,7 +139,8 @@ final class WallCell implements MediaState.Output {
             String targetUrl = cell.video.containsKey("mjpeg") ? (String) cell.video.get("mjpeg")
                     : cell.video.containsKey("snapshot") ? (String) cell.video.get("snapshot")
                     : (String) cell.video.get("url");
-            mjpeg = new MjpegPlayer(view.getContext(), cell.id, targetUrl, snapshotOnly, 640, 100, state,
+            mjpeg = new MjpegPlayer(view.getContext(), cell.id, targetUrl, RequestHeaders.of(cell.video),
+                    snapshotOnly, 640, 100, state,
                     new MjpegPlayer.Surface() {
                         @Override public void attach(android.widget.ImageView img) { view.wallAttachImage(index, img); }
                         @Override public void size(int width, int height) { view.wallVideoSize(index, width, height, 1f); }

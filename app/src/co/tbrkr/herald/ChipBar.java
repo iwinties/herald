@@ -1360,6 +1360,8 @@ final class ChipBar extends LinearLayout {
         final android.graphics.RectF meterRect = new android.graphics.RectF();
         final GradientDrawable shape = new GradientDrawable();
         private final String surfaceMode;
+        private String activeFocusRing = "normal";
+        private int focusBorderArgb = 0xFFC7EAFF;
         private int fittedWidth, fittedHeight, maxPillWidth;
 
         Slot(Context context, Map<String, Object> row, Map<String, Object> style, ImageStore images,
@@ -1375,6 +1377,10 @@ final class ChipBar extends LinearLayout {
             Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
             explicitOpacity = overrides.containsKey("opacity");
             style.putAll(overrides);
+            activeFocusRing = (String) style.getOrDefault("focus_ring", "normal");
+            if (style.get("chip_focus_border_color") instanceof String) {
+                focusBorderArgb = Color.parseColor((String) style.get("chip_focus_border_color"));
+            }
             id = String.valueOf(row.get("id"));
             in = (String) style.get("transition_in");
             out = (String) style.get("transition_out");
@@ -2060,6 +2066,11 @@ final class ChipBar extends LinearLayout {
             Map<String, Object> resolved = new java.util.HashMap<>(visual);
             Map<String, Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
             resolved.putAll(overrides);
+            String focusRing = (String) resolved.getOrDefault("focus_ring", "normal");
+            activeFocusRing = focusRing;
+            if (resolved.get("chip_focus_border_color") instanceof String) {
+                focusBorderArgb = Color.parseColor((String) resolved.get("chip_focus_border_color"));
+            }
             if (isQuickControl) {
                 boolean lit = "on".equals(displayedState);
                 boolean overflowTile = "~more".equals(id);
@@ -2069,7 +2080,7 @@ final class ChipBar extends LinearLayout {
                 qbFocusRingColor = SurfaceStyle.quickControlFocusRing(qbColors[0], dockBgRgb, themedLook, resolved);
                 animateQuickControlColors(qbColors[0], qbColors[1], animate);
                 if (focused) {
-                    shape.setStroke(Math.max(3, Math.round(.0036f * screenHeight)), qbFocusRingColor);
+                    shape.setStroke(SurfaceStyle.focusStrokePx(focusRing, screenHeight, Math.max(3, Math.round(.0036f * screenHeight))), qbFocusRingColor);
                 }
                 return;
             }
@@ -2389,10 +2400,18 @@ final class ChipBar extends LinearLayout {
         private void focus(boolean value) {
             if (focused == value) return;
             focused = value;
+            Map<String,Object> resolved = new java.util.HashMap<>(visual);
+            Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
+            resolved.putAll(overrides);
+            String focusRing = (String) resolved.getOrDefault("focus_ring", "normal");
+            activeFocusRing = focusRing;
+            if (resolved.get("chip_focus_border_color") instanceof String) {
+                focusBorderArgb = Color.parseColor((String) resolved.get("chip_focus_border_color"));
+            }
             if (isQuickControl) {
                 if (fillAnim == null || !fillAnim.isRunning()) shape.setColor(qbFillColor);
                 if (value) {
-                    shape.setStroke(Math.max(3, Math.round(.0036f * screenHeight)), qbFocusRingColor);
+                    shape.setStroke(SurfaceStyle.focusStrokePx(focusRing, screenHeight, Math.max(3, Math.round(.0036f * screenHeight))), qbFocusRingColor);
                 } else {
                     shape.setStroke(0, Color.TRANSPARENT);
                 }
@@ -2400,11 +2419,9 @@ final class ChipBar extends LinearLayout {
                 setSelected(value);
                 setContentDescription(value && row.get("button") instanceof Map
                         ? row.get("text") + ", " + ((Map<?,?>)row.get("button")).get("label") + ", OK" : null);
+                invalidate();
                 return;
             }
-            Map<String,Object> resolved = new java.util.HashMap<>(visual);
-            Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
-            resolved.putAll(overrides);
             int focusTextColor = Color.parseColor((String) resolved.get("chip_focus_text_color"));
             int chipBaseRgb = Color.parseColor((String) resolved.get("background")) & 0xffffff;
             int chipOpacity = effectiveRestingOpacity(resolved);
@@ -2416,8 +2433,8 @@ final class ChipBar extends LinearLayout {
                 String border = (String)resolved.get("border");
                 int stroke = "none".equals(border) ? 0 : Math.max(1,Math.round(screenHeight * ("thin".equals(border)
                         ? .001f : "medium".equals(border) ? .002f : .0035f)));
-                shape.setStroke(Math.max(stroke,Math.max(2,Math.round(.0022f*screenHeight))),
-                        Color.parseColor((String)resolved.get("chip_focus_border_color")));
+                int base = Math.max(stroke, Math.max(2, Math.round(.0022f * screenHeight)));
+                shape.setStroke(SurfaceStyle.focusStrokePx(focusRing, screenHeight, base), focusBorderArgb);
                 content.setAlpha(1f);
             } else {
                 applyRestingSurface(resolved, screenHeight);
@@ -2447,6 +2464,7 @@ final class ChipBar extends LinearLayout {
             }
             setSelected(value);
             setContentDescription(value ? row.get("text") + ", " + ((Map<?,?>)row.get("button")).get("label") + ", OK" : null);
+            invalidate();
         }
 
         boolean shows(Map<String, Object> row, Map<String, Object> style, long started, int h,
@@ -2500,7 +2518,8 @@ final class ChipBar extends LinearLayout {
             boolean pulse = started >= 0 && elapsed < 1500;
             double s = pulse ? Math.sin(Math.PI * (elapsed % 500L) / 500.0) : 0.0;
             float wave = (float) (s * s);
-            float scale = 1f + .055f * wave;
+            float focusZoom = focused ? SurfaceStyle.focusScale(activeFocusRing, true) : 1f;
+            float scale = (1f + .055f * wave) * focusZoom;
             float cx = content.getLeft() + content.getWidth() / 2f;
             float cy = content.getTop() + content.getHeight() / 2f;
             float dx = content.getWidth() * (scale - 1f) / 2f, dy = content.getHeight() * (scale - 1f) / 2f;
@@ -2519,6 +2538,16 @@ final class ChipBar extends LinearLayout {
                     canvas.drawRoundRect(left - glow, top - glow, right + glow, bottom + glow,
                             radius + glow, radius + glow, paint);
                 }
+            }
+            if (focused && !"normal".equals(activeFocusRing)) {
+                paint.setStyle(Paint.Style.STROKE);
+                int backing = SurfaceStyle.focusBackingColor(isQuickControl ? qbFocusRingColor : focusBorderArgb);
+                float rimW = Math.max(2f, screenHeight * ("large".equals(activeFocusRing) ? .0030f : .0020f));
+                paint.setStrokeWidth(rimW);
+                paint.setColor(backing);
+                canvas.drawRoundRect(left - rimW / 2f, top - rimW / 2f, right + rimW / 2f, bottom + rimW / 2f,
+                        radius + rimW / 2f, radius + rimW / 2f, paint);
+                paint.setStyle(Paint.Style.FILL);
             }
             int save = canvas.save();
             canvas.scale(scale, scale, cx, cy);

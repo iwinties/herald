@@ -1,0 +1,227 @@
+package co.tbrkr.herald;
+
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+/**
+ * Pure-Java protocol constants, request validation, bounds, and state diffing
+ * for TV state and control v1. Zero Android SDK imports.
+ */
+final class TvControl {
+    static final int ARTWORK_MAX_DIM = 512;
+    static final int ARTWORK_MAX_BYTES = 131072;
+    static final int ARTWORK_CONTENT_MAX_READ = 4 * 1024 * 1024;
+    static final int POLL_INTERVAL_MS = 2000;
+    static final long USAGE_COLD_LOOKBACK_MS = 600_000L;
+    static final long USAGE_OVERLAP_MS = 1_000L;
+    static final long MEDIA_EVENT_DEBOUNCE_MS = 500L;
+    static final int MAX_APPS = 200;
+    static final int MAX_PACKAGE_LEN = 160;
+    static final int MAX_URI_LEN = 2048;
+    static final int MAX_LABEL_LEN = 120;
+    static final int MAX_META_LEN = 240;
+
+    static final Set<String> COMMANDS = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "play", "pause", "play_pause", "stop", "next", "previous",
+            "volume_up", "volume_down", "mute", "home", "back")));
+
+    private static final Set<String> BLOCKED_URI_SCHEMES = Collections.unmodifiableSet(new HashSet<>(Arrays.asList(
+            "file", "content", "javascript", "data", "intent")));
+
+    private static final Pattern PACKAGE_PATTERN = Pattern.compile("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$");
+    private static final Pattern URI_SCHEME_PREFIX = Pattern.compile("^[A-Za-z][A-Za-z0-9+.-]{0,31}:");
+
+    private static final String[] SIGNIFICANT_MEDIA_KEYS = {
+            "package", "state", "title", "artist", "album",
+            "duration_ms", "artwork_hash", "artwork_url", "playback_speed"
+    };
+
+    private TvControl() {}
+
+    static final class LaunchRequest {
+        final String pkg;
+        final String uri;
+
+        LaunchRequest(String pkg, String uri) {
+            this.pkg = pkg;
+            this.uri = uri;
+        }
+    }
+
+    static final class MediaRequest {
+        final String command;
+        final String pkg;
+
+        MediaRequest(String command, String pkg) {
+            this.command = command;
+            this.pkg = pkg;
+        }
+    }
+
+    static final class Artwork {
+        final byte[] bytes;
+        final String contentType;
+        final String hash;
+
+        Artwork(byte[] bytes, String contentType, String hash) {
+            if (bytes == null || bytes.length == 0 || bytes.length > ARTWORK_MAX_BYTES) {
+                throw new IllegalArgumentException("invalid artwork byte length");
+            }
+            if (contentType == null || contentType.isEmpty()) {
+                throw new IllegalArgumentException("missing contentType");
+            }
+            if (hash == null || hash.isEmpty()) {
+                throw new IllegalArgumentException("missing hash");
+            }
+            this.bytes = bytes;
+            this.contentType = contentType;
+            this.hash = hash;
+        }
+    }
+
+    static boolean validPackage(String pkg) {
+        return pkg != null && pkg.length() <= MAX_PACKAGE_LEN && PACKAGE_PATTERN.matcher(pkg).matches();
+    }
+
+    static boolean validUri(String uri) {
+        if (uri == null || uri.isEmpty() || uri.length() > MAX_URI_LEN) return false;
+        for (int i = 0; i < uri.length(); i++) {
+            char c = uri.charAt(i);
+            if (c <= 0x1F || c == 0x7F || Character.isWhitespace(c)) return false;
+        }
+        if (!URI_SCHEME_PREFIX.matcher(uri).find()) return false;
+        int colon = uri.indexOf(':');
+        if (colon <= 0) return false;
+        String scheme = uri.substring(0, colon).toLowerCase(java.util.Locale.ROOT);
+        return !BLOCKED_URI_SCHEMES.contains(scheme);
+    }
+
+    static LaunchRequest parseLaunch(Map<String, Object> body) {
+        if (body == null) throw new Api.Failure(400, "bad request");
+        for (String key : body.keySet()) {
+            if (!"package".equals(key) && !"uri".equals(key)) {
+                throw new Api.Failure(400, "bad request");
+            }
+        }
+        Object rawPkg = body.get("package");
+        Object rawUri = body.get("uri");
+        if (rawPkg == null && rawUri == null) {
+            throw new Api.Failure(400, "bad request");
+        }
+        String pkg = null;
+        if (rawPkg != null) {
+            if (!(rawPkg instanceof String) || !validPackage((String) rawPkg)) {
+                throw new Api.Failure(400, "bad package");
+            }
+            pkg = (String) rawPkg;
+        }
+        String uri = null;
+        if (rawUri != null) {
+            if (!(rawUri instanceof String) || !validUri((String) rawUri)) {
+                throw new Api.Failure(400, "bad uri");
+            }
+            uri = (String) rawUri;
+        }
+        return new LaunchRequest(pkg, uri);
+    }
+
+    static MediaRequest parseMedia(Map<String, Object> body) {
+        if (body == null) throw new Api.Failure(400, "bad request");
+        for (String key : body.keySet()) {
+            if (!"command".equals(key) && !"package".equals(key)) {
+                throw new Api.Failure(400, "bad request");
+            }
+        }
+        Object rawCmd = body.get("command");
+        if (!(rawCmd instanceof String) || !COMMANDS.contains(rawCmd)) {
+            throw new Api.Failure(400, "bad command");
+        }
+        Object rawPkg = body.get("package");
+        String pkg = null;
+        if (rawPkg != null) {
+            if (!(rawPkg instanceof String) || !validPackage((String) rawPkg)) {
+                throw new Api.Failure(400, "bad package");
+            }
+            pkg = (String) rawPkg;
+        }
+        return new MediaRequest((String) rawCmd, pkg);
+    }
+
+    static String sanitizeSingleLine(String raw, int maxLen) {
+        if (raw == null || maxLen <= 0) return null;
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                if (c == '\r' || c == '\n' || c == '\t') sb.append(' ');
+                continue;
+            }
+            sb.append(c);
+        }
+        String trimmed = sb.toString().trim();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.length() > maxLen) {
+            trimmed = trimmed.substring(0, maxLen).trim();
+            if (trimmed.isEmpty()) return null;
+        }
+        return trimmed;
+    }
+
+    static String playbackStateName(int state) {
+        switch (state) {
+            case 0: return "none";
+            case 1: return "stopped";
+            case 2: return "paused";
+            case 3: return "playing";
+            case 4: return "fast_forwarding";
+            case 5: return "rewinding";
+            case 6: return "buffering";
+            case 7: return "error";
+            case 8: return "connecting";
+            case 9: return "skipping_to_previous";
+            case 10: return "skipping_to_next";
+            case 11: return "skipping_to_queue_item";
+            default: return "none";
+        }
+    }
+
+    static boolean mediaSignificantlyChanged(Map<String, Object> prev, Map<String, Object> next) {
+        if (prev == next) return false;
+        if (prev == null || next == null) return true;
+        for (String key : SIGNIFICANT_MEDIA_KEYS) {
+            if (!Objects.equals(prev.get(key), next.get(key))) return true;
+        }
+        return false;
+    }
+
+    static boolean appChanged(Map<String, Object> prev, Map<String, Object> next) {
+        if (prev == next) return false;
+        if (prev == null || next == null) return true;
+        return !Objects.equals(prev.get("package"), next.get("package"))
+                || !Objects.equals(prev.get("label"), next.get("label"));
+    }
+
+    static String sha256Hex16(byte[] data) {
+        if (data == null) throw new IllegalArgumentException("data must not be null");
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256").digest(data);
+            char[] hex = new char[16];
+            final char[] digits = "0123456789abcdef".toCharArray();
+            for (int i = 0; i < 8; i++) {
+                int v = digest[i] & 0xFF;
+                hex[i * 2] = digits[v >>> 4];
+                hex[i * 2 + 1] = digits[v & 0x0F];
+            }
+            return new String(hex);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+}

@@ -14,7 +14,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -46,6 +48,7 @@ final class MjpegPlayer {
     private final Context context;
     private final String id;
     private final String rawUrl;
+    private final Map<String, String> headers;
     private final boolean snapshotOnly;
     private final int maxDecodeDim;
     private final long minFrameMs;
@@ -67,9 +70,15 @@ final class MjpegPlayer {
 
     MjpegPlayer(Context context, String id, String url, boolean snapshotOnly,
             int maxDecodeDim, long minFrameMs, MediaState state, Surface surface) {
+        this(context, id, url, Collections.emptyMap(), snapshotOnly, maxDecodeDim, minFrameMs, state, surface);
+    }
+
+    MjpegPlayer(Context context, String id, String url, Map<String, String> headers, boolean snapshotOnly,
+            int maxDecodeDim, long minFrameMs, MediaState state, Surface surface) {
         this.context = context;
         this.id = id;
         this.rawUrl = url;
+        this.headers = headers == null ? Collections.emptyMap() : headers;
         this.snapshotOnly = snapshotOnly;
         this.maxDecodeDim = Math.max(240, maxDecodeDim);
         this.minFrameMs = Math.max(0, minFrameMs);
@@ -85,7 +94,7 @@ final class MjpegPlayer {
         Thread t = new Thread(() -> {
             HttpURLConnection conn = null;
             try {
-                conn = openFollowingSafeRedirects(url, 5000, 5000, c -> holder[0] = c);
+                conn = openFollowingSafeRedirects(url, Collections.emptyMap(), 5000, 5000, c -> holder[0] = c);
                 int code = conn.getResponseCode();
                 if (code >= 200 && code < 300) {
                     String ct = conn.getContentType();
@@ -176,7 +185,7 @@ final class MjpegPlayer {
         for (int attempt = 0; attempt < 2 && !stopped; attempt++) {
             try {
                 if (conn == null) {
-                    conn = openFollowingSafeRedirects(rawUrl, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, c -> {
+                    conn = openFollowingSafeRedirects(rawUrl, headers, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, c -> {
                         active = c;
                         if (stopped) {
                             try { c.disconnect(); } catch (RuntimeException ignored) {}
@@ -234,7 +243,7 @@ final class MjpegPlayer {
             long started = SystemClock.elapsedRealtime();
             try {
                 if (conn == null) {
-                    conn = openFollowingSafeRedirects(rawUrl, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, c -> {
+                    conn = openFollowingSafeRedirects(rawUrl, headers, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS, c -> {
                         active = c;
                         if (stopped) {
                             try { c.disconnect(); } catch (RuntimeException ignored) {}
@@ -339,8 +348,8 @@ final class MjpegPlayer {
      * Opens an HTTP(S) connection following at most MAX_REDIRECTS redirects explicitly and stripping
      * Authorization whenever a redirect crosses scheme/host/port.
      */
-    private static HttpURLConnection openFollowingSafeRedirects(String rawUrl, int connectMs, int readMs,
-            java.util.function.Consumer<HttpURLConnection> onOpen) throws IOException {
+    private static HttpURLConnection openFollowingSafeRedirects(String rawUrl, Map<String, String> headers,
+            int connectMs, int readMs, java.util.function.Consumer<HttpURLConnection> onOpen) throws IOException {
         String[] split = WebRtcSessions.splitUrlCredentials(rawUrl);
         String currentUrl = split[0] == null ? rawUrl : split[0];
         String originUrl = currentUrl;
@@ -353,9 +362,7 @@ final class MjpegPlayer {
             conn.setUseCaches(false);
             conn.setRequestProperty("Cache-Control", "no-cache");
             conn.setRequestProperty("Accept", "multipart/x-mixed-replace, image/jpeg, image/*;q=0.9, */*;q=0.5");
-            if (!auth.isEmpty() && WebRtcSessions.sameOrigin(currentUrl, originUrl)) {
-                conn.setRequestProperty("Authorization", auth);
-            }
+            RequestHeaders.applyForOrigin(currentUrl, originUrl, auth, headers, conn::setRequestProperty);
             if (onOpen != null) onOpen.accept(conn);
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {

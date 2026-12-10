@@ -147,6 +147,13 @@ class FakeHerald:
         self.webrtc_list_stream = None
         self.webrtc_posts = []
         self.license_token = None
+        self.remote_keys = []
+        self.remote_keys_revision = 0
+        self.tv_apps = [
+            {"package": "com.example.stream", "label": "Stream", "leanback": True},
+            {"package": "com.example.music", "label": "Music", "leanback": True},
+        ]
+        self.tv_artwork = None
         self.version = "0.2.0" if plain else "0.3.0"
         self.password = "SENTINEL-MQTT"
         self.settings = {
@@ -196,6 +203,24 @@ class FakeHerald:
             "style_v3": True,
             "style_v4": True,
             "style_v5": True,
+            "focus_hold_v1": True,
+            "monitor_select_v1": True,
+            "media_headers_v1": True,
+            "animated_gif_v1": True,
+            "focus_ring_v1": True,
+            "tv_state_v1": True,
+            "tv_control_v1": True,
+            "tv": {
+                "usage_stats_supported": True,
+                "usage_stats_allowed": True,
+                "notification_listener_supported": True,
+                "notification_listener_connected": True,
+                "app_launch_supported": True,
+                "volume_fixed": False,
+                "navigation_supported": True,
+                "app": None,
+                "media": None,
+            },
             "pro": True,
             "pro_source": "license",
             "edition": "remote_shortcut",
@@ -310,6 +335,12 @@ class FakeHerald:
             "webrtc": {"GET"},
             "license": {"GET", "POST", "DELETE"},
             "license/export": {"GET"},
+            "remote_keys": {"GET", "PUT"},
+            "remote_keys/learn": {"POST"},
+            "tv/apps": {"GET"},
+            "tv/artwork": {"GET"},
+            "tv/launch": {"POST"},
+            "tv/media": {"POST"},
         }.get(path)
         if allowed is None and sep and key and "/" not in key:
             allowed = {
@@ -321,6 +352,8 @@ class FakeHerald:
                 "chips": {"DELETE", "PUT"},
                 "webrtc": {"GET", "POST"},
             }.get(group)
+        if allowed is None and group == "monitors" and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/select", key):
+            allowed = {"POST"} if self.flags.get("monitor_select_v1") else None
         if not allowed:
             return fail(404, "unknown path")
         if method not in allowed:
@@ -444,6 +477,47 @@ class FakeHerald:
                 return ok(pro=True, source="license")
         if path == "license/export" and method == "GET":
             return ok(token=self.license_token)
+        if path == "remote_keys":
+            if not self.flags.get("remote_keys_v1"):
+                return fail(404, "not available")
+            if method == "PUT":
+                if not isinstance(body, dict) or body.get("revision") != self.remote_keys_revision:
+                    return fail(409, "revision changed")
+                self.remote_keys = deepcopy(body.get("keys") or [])
+                self.remote_keys_revision += 1
+                self.emit("remote_keys.changed", revision=self.remote_keys_revision)
+            pro_required = len(self.remote_keys) > 1 or any(
+                "event" in (k.get("press"), k.get("hold"), k.get("double"))
+                or sum(a not in (None, "none") for a in (k.get("press"), k.get("hold"), k.get("double"))) > 1
+                for k in self.remote_keys
+            )
+            return ok(
+                revision=self.remote_keys_revision,
+                keys=deepcopy(self.remote_keys),
+                learning=False,
+                pro_required=pro_required,
+            )
+        if path == "remote_keys/learn" and method == "POST":
+            if not self.flags.get("remote_keys_v1"):
+                return fail(404, "not available")
+            return fail(408, "no key")
+        if path == "tv/apps" and method == "GET":
+            return ok(apps=deepcopy(self.tv_apps))
+        if path == "tv/artwork" and method == "GET":
+            if not self.tv_artwork:
+                return fail(404, "no artwork")
+            return web.Response(body=self.tv_artwork, content_type="image/jpeg")
+        if path == "tv/launch" and method == "POST":
+            if self.flags.get("pro") is False:
+                suffix = "" if self.flags.get("edition") == "play" else " (https://herald.tbrkr.co)"
+                return fail(402, f"Herald Pro required for TV app launch{suffix}")
+            pkg = body.get("package") or "com.example.stream"
+            return ok(package=pkg, component=f"{pkg}/.MainActivity", uri=body.get("uri"))
+        if path == "tv/media" and method == "POST":
+            if self.flags.get("pro") is False:
+                suffix = "" if self.flags.get("edition") == "play" else " (https://herald.tbrkr.co)"
+                return fail(402, f"Herald Pro required for TV media control{suffix}")
+            return ok(command=body.get("command"), method="transport", package=body.get("package"))
         if path == "hud" and method == "PUT":
             self.flags["hud_open"] = bool(body["open"])
             self.emit("hud", open=self.flags["hud_open"])
@@ -463,6 +537,11 @@ class FakeHerald:
                 return fail(409, "stale attempt")
             self.webrtc_posts.append((key, {k: v for k, v in body.items() if k != "attempt"}))
             return ok()
+        if group == "monitors" and key.endswith("/select") and method == "POST":
+            if not self.flags.get("pro", True):
+                return fail(402, "Herald Pro required for switching monitor feeds (https://herald.tbrkr.co)")
+            mid = key.rpartition("/")[0]
+            return ok(id=mid, category="camera", state="showing", reason=None, stream_index=body.get("index"))
         if path == "monitors" and method == "POST":
             state = "hidden" if body.get("visibility") == "hud" else "showing"
             mid = body.get("id")

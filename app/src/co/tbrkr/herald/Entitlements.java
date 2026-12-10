@@ -27,6 +27,7 @@ final class Entitlements {
     private static volatile boolean playBuild = false;
     static final String PRO_BASE_URL = "https://herald.tbrkr.co";
     static final String PRO_PRICE_LABEL = "$5.99 one-time · whole household";
+    static final String PLAY_PRICE_SUFFIX = " one-time · whole household";
     static final int FREE_QUICK_CONTROLS_LIMIT = 3;
 
     static boolean isPlayBuild() { return playBuild; }

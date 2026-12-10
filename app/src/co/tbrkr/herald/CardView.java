@@ -64,6 +64,8 @@ final class CardView extends FrameLayout {
     private final Runnable imageShown;
     private boolean imagePending;
     private final ImageView picture;
+    private android.graphics.drawable.Animatable animatedPicture;
+    private boolean animationPaused;
     private final FrameLayout media;
     private boolean full;
     private final String compactPlacement;
@@ -74,6 +76,7 @@ final class CardView extends FrameLayout {
     private final boolean headerHidden, overlayHeader, briefHeader, overlayButtons, compactIcons, floatingHint, cropMedia, sideImage, sideImageRight;
     /** Where compact icon buttons sit: bottom_end, bottom_start or top_end (camera_icon_buttons). */
     private final String iconCorner;
+    private final String focusRing;
     private final int basePad, sideThumb;
     private final LinearLayout sideRow;
     private final View progressBar;
@@ -85,6 +88,7 @@ final class CardView extends FrameLayout {
     private final View live;
     Runnable onGeometryChanged;
     private int compactMediaHeight;
+    private boolean mediaResized;
     private final int screenHeight;
     private final View placeholder;
     private final View bar;
@@ -197,8 +201,19 @@ final class CardView extends FrameLayout {
         compactMediaHeight = size[1];
         if (!full) width = compactWidth;
         media.getLayoutParams().height = compactMediaHeight;
+        mediaResized = true;
         requestLayout();
         if (onGeometryChanged != null) onGeometryChanged.run();
+    }
+
+    /** Clears View.mMeasureCache on the media container chain when async media resized the card before render(). */
+    void prepareMeasure() {
+        if (!mediaResized) return;
+        mediaResized = false;
+        forceLayout();
+        column.forceLayout();
+        if (sideRow != null) sideRow.forceLayout();
+        media.forceLayout();
     }
 
     void presentation(float fullscreen) {
@@ -656,6 +671,7 @@ final class CardView extends FrameLayout {
         // Icon-only buttons over the picture float as small faces in a corner, not a strip across it,
         // unless the style keeps the bar (camera_icon_buttons: bar).
         iconCorner = (String) s.get("camera_icon_buttons");
+        focusRing = (String) s.get("focus_ring");
         compactIcons = overlayButtons && !"bar".equals(iconCorner) && spec.buttons.stream()
                 .allMatch(button -> button.containsKey("icon") && !button.containsKey("label"));
         cameraControls = controls ? new CameraControls(context, pad, compactIcons ? Color.TRANSPARENT : bg | 0xff000000,
@@ -667,6 +683,15 @@ final class CardView extends FrameLayout {
                     "roomy".equals(spacing) ? .8f : .55f)));
             String finish = (String) s.get("button_style");
             int line = Math.max(2, Math.round(sh * .0025f));
+            int focusLine = SurfaceStyle.focusStrokePx(focusRing, sh, line);
+            boolean strongFocus = !"normal".equals(focusRing);
+            int extraPad = strongFocus && !compactIcons ? Math.max(2, focusLine - line) : 0;
+            if (strongFocus && !compactIcons) {
+                buttons.setClipChildren(false);
+                buttons.setClipToPadding(false);
+                copy.setClipChildren(false);
+                copy.setClipToPadding(false);
+            }
             String buttonShape = (String) s.get("button_shape");
             float radius = "pill".equals(buttonShape) ? sh : "square".equals(buttonShape) ? 0 : pad / 2f;
             for (Map<String, Object> button : spec.buttons) {
@@ -682,8 +707,8 @@ final class CardView extends FrameLayout {
                 int focusText = buttonColor(s, colors, "focus_text_color");
                 if (!compactIcons) {
                     StateListDrawable states = new StateListDrawable();
-                    states.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, radius, line, true));
-                    states.addState(BUTTON_STATES[1], buttonSurface(finish, normalFill, normalText, radius, line, false));
+                    states.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, radius, line, focusLine, focusRing, true));
+                    states.addState(BUTTON_STATES[1], buttonSurface(finish, normalFill, normalText, radius, line, focusLine, focusRing, false));
                     label.setBackground(states);
                 }
                 label.setTextColor(new ColorStateList(BUTTON_STATES, new int[]{
@@ -698,21 +723,21 @@ final class CardView extends FrameLayout {
                     int rest = (normalFill & 0xffffff)
                             | Math.round(Color.alpha(normalFill) * (int) s.get("camera_icon_opacity") / 100f) << 24;
                     StateListDrawable faces = new StateListDrawable();
-                    faces.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, iconRadius, line, true));
-                    faces.addState(BUTTON_STATES[1], buttonSurface(finish, rest, normalText, iconRadius, line, false));
+                    faces.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, iconRadius, line, focusLine, focusRing, true));
+                    faces.addState(BUTTON_STATES[1], buttonSurface(finish, rest, normalText, iconRadius, line, focusLine, focusRing, false));
                     label.setBackground(faces);
                     cell = new LinearLayout.LayoutParams(side, side);
                 } else if (cameraControls != null) {
-                    label.setPadding(pad, gap, pad, gap);
+                    label.setPadding(pad + extraPad, gap + extraPad, pad + extraPad, gap + extraPad);
                     label.setMinHeight(Math.round(sh * .043f));
                     label.setMaxLines(2);
                     label.setEllipsize(TextUtils.TruncateAt.END);
                     cell = new LinearLayout.LayoutParams(-2, -1);
                 } else if (!button.containsKey("label")) {
-                    label.setPadding(pad, gap, pad, gap); // icon-only: its own width
+                    label.setPadding(pad + extraPad, gap + extraPad, pad + extraPad, gap + extraPad); // icon-only: its own width
                     cell = new LinearLayout.LayoutParams(-2, -1);
                 } else {
-                    label.setPadding(gap, gap, gap, gap);
+                    label.setPadding(gap + extraPad, gap + extraPad, gap + extraPad, gap + extraPad);
                     cell = new LinearLayout.LayoutParams(0, -1, 1f);
                 }
                 if (buttons.getChildCount() > 0) cell.setMarginStart(gap);
@@ -979,27 +1004,42 @@ final class CardView extends FrameLayout {
         return surface;
     }
 
-    private static Drawable buttonSurface(String finish, int fill, int text, float radius, int line, boolean selected) {
+    private static Drawable buttonSurface(String finish, int fill, int text, float radius,
+            int line, int focusLine, String focusRing, boolean selected) {
         GradientDrawable face = buttonFace(fill, radius);
+        Drawable base = face;
         int contrast = Color.luminance(fill) > .179f ? Color.BLACK : Color.WHITE;
-        if (selected) face.setStroke(line, (contrast & 0xffffff) | 0xd9000000);
-        else if ("outline".equals(finish)) face.setStroke(line, Style.scaleAlpha((text & 0xffffff) | 0x99000000, text >>> 24));
+        if (selected && ("strong".equals(focusRing) || "large".equals(focusRing))) {
+            face.setStroke(focusLine, contrast);
+            GradientDrawable inner = new GradientDrawable();
+            inner.setColor(Color.TRANSPARENT);
+            int rim = Math.max(2, focusLine / 3);
+            inner.setStroke(rim, SurfaceStyle.focusBackingColor(contrast));
+            inner.setCornerRadius(Math.max(0f, radius - focusLine));
+            LayerDrawable composed = new LayerDrawable(new Drawable[]{face, inner});
+            composed.setLayerInset(1, focusLine, focusLine, focusLine, focusLine);
+            base = composed;
+        } else if (selected) {
+            face.setStroke(line, (contrast & 0xffffff) | 0xd9000000);
+        } else if ("outline".equals(finish)) {
+            face.setStroke(line, Style.scaleAlpha((text & 0xffffff) | 0x99000000, text >>> 24));
+        }
         if ("raised".equals(finish)) {
             LayerDrawable raised = new LayerDrawable(new Drawable[]{buttonFace(Color.argb(Color.alpha(fill),
-                    Color.red(fill) / 2, Color.green(fill) / 2, Color.blue(fill) / 2), radius), face});
+                    Color.red(fill) / 2, Color.green(fill) / 2, Color.blue(fill) / 2), radius), base});
             raised.setLayerInset(1, 0, 0, 0, 2 * line);
             return raised;
         }
         if ("underline".equals(finish)) {
             GradientDrawable rule = buttonFace(Style.scaleAlpha((text & 0xffffff) | (selected ? 0xe6000000 : 0x99000000),
                     text >>> 24), line);
-            LayerDrawable underlined = new LayerDrawable(new Drawable[]{face, rule});
+            LayerDrawable underlined = new LayerDrawable(new Drawable[]{base, rule});
             underlined.setLayerGravity(1, Gravity.BOTTOM | Gravity.FILL_HORIZONTAL);
             underlined.setLayerHeight(1, line);
             underlined.setLayerInset(1, 4 * line, 0, 4 * line, line);
             return underlined;
         }
-        return face;
+        return base;
     }
 
     private static GradientDrawable circle(int color) {
@@ -1478,6 +1518,8 @@ final class CardView extends FrameLayout {
                 float scale = (float) bw / w;
                 canvas.scale(scale, scale);
                 webCard.draw(canvas);
+                stopAnimation();
+                animatedPicture = null;
                 picture.setImageBitmap(snap);
                 still.setVisibility(VISIBLE);
             }
@@ -1514,6 +1556,8 @@ final class CardView extends FrameLayout {
         if (last != null) {
             removeCallbacks(expirePreview);
             if (snapshotTime != null) snapshotTime.setVisibility(GONE);
+            stopAnimation();
+            animatedPicture = null;
             picture.setImageBitmap(last);
         }
         if (placeholder != null) placeholder.setVisibility(GONE);
@@ -1544,6 +1588,8 @@ final class CardView extends FrameLayout {
         if (lastSeen != null && seenTime != null) {
             removeCallbacks(expirePreview);
             if (snapshotTime != null) snapshotTime.setVisibility(GONE);
+            stopAnimation();
+            animatedPicture = null;
             picture.setImageBitmap(lastSeen);
             if (placeholder != null) placeholder.setVisibility(GONE);
             seenTime.setText("Last seen · " + java.time.format.DateTimeFormatter.ofLocalizedTime(
@@ -1575,6 +1621,7 @@ final class CardView extends FrameLayout {
         reportVisibleImage();
         caption.setText(message);
         caption.setVisibility(message.isEmpty() ? GONE : VISIBLE);
+        syncAnimation();
     }
 
     /** A started feed with no new frame: hide Live, cover the frozen frame with the last healthy one, say so. */
@@ -1593,6 +1640,7 @@ final class CardView extends FrameLayout {
             showingLastSeen = false;
             if (seenTime != null) seenTime.setVisibility(GONE);
         }
+        syncAnimation();
     }
 
     void buttonFocus(boolean owner, boolean paused) { buttonFocus(owner, paused, false); }
@@ -1792,6 +1840,11 @@ final class CardView extends FrameLayout {
             boolean lit = canSelect && selected == i;
             if (button.isSelected() == lit) continue;
             button.setSelected(lit);
+            if (!compactIcons && !"normal".equals(focusRing)) {
+                float sc = lit ? SurfaceStyle.focusScale(focusRing, false) : 1f;
+                button.setScaleX(sc);
+                button.setScaleY(sc);
+            }
         }
     }
 
@@ -1806,6 +1859,7 @@ final class CardView extends FrameLayout {
             progressMotion.cancel();
             progressMotion = null;
         }
+        stopAnimation();
         super.onDetachedFromWindow();
     }
 
@@ -1817,6 +1871,17 @@ final class CardView extends FrameLayout {
             postDelayed(hideBrief, 3000);
         }
         if (progressBar != null && progressTotalMs > 0) startProgress();
+        syncAnimation();
+    }
+
+    @Override protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        syncAnimation();
+    }
+
+    @Override protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        syncAnimation();
     }
 
     private void hideBriefHeader() {
@@ -1852,23 +1917,50 @@ final class CardView extends FrameLayout {
     private void expirePreview() {
         if (showingLastSeen) return; // the still shows the feed's own last frame, not the preview
         imagePending = false;
+        stopAnimation();
+        animatedPicture = null;
         picture.setImageDrawable(null);
         snapshotTime.setVisibility(GONE);
         if (placeholder != null) placeholder.setVisibility(VISIBLE);
     }
 
-    void picture(Bitmap bitmap) {
+    private void stopAnimation() {
+        if (animatedPicture != null && animatedPicture.isRunning()) animatedPicture.stop();
+    }
+
+    private void syncAnimation() {
+        if (animatedPicture == null) return;
+        boolean active = !animationPaused && isAttachedToWindow()
+                && getWindowVisibility() == VISIBLE && getVisibility() == VISIBLE
+                && still.getVisibility() == VISIBLE;
+        if (active) {
+            if (!animatedPicture.isRunning()) animatedPicture.start();
+        } else if (animatedPicture.isRunning()) {
+            animatedPicture.stop();
+        }
+    }
+
+    void pauseAnimation() {
+        animationPaused = true;
+        stopAnimation();
+    }
+
+    private boolean preparePicture() {
         if (outgoing != null) postOnAnimation(beginSwitch);
         if (snapshotTime != null) {
             long now = System.currentTimeMillis();
-            if (!CardSpec.freshPreview(spec.previewTimestamp, now/1000)) return;
+            if (!CardSpec.freshPreview(spec.previewTimestamp, now / 1000)) return false;
             snapshotTime.setVisibility(VISIBLE);
             schedulePreviewExpiry();
         }
         imagePending = true;
-        picture.setImageBitmap(bitmap);
+        return true;
+    }
+
+    private void finishPicture(int width, int height) {
         if (placeholder != null) placeholder.setVisibility(GONE);
-        if (cameraCard && videoAspect == 0) fitCamera((float)bitmap.getWidth() / bitmap.getHeight());
+        int w = Math.max(1, width), h = Math.max(1, height);
+        if (cameraCard && videoAspect == 0) fitCamera((float) w / h);
         if (cameraCard) {
             media.setVisibility(VISIBLE);
             reportVisibleImage();
@@ -1876,16 +1968,37 @@ final class CardView extends FrameLayout {
         }
         if (sideImage && !full) {
             media.setVisibility(VISIBLE);
+            mediaResized = true;
             media.requestLayout();
             reportVisibleImage();
             return;
         }
         compactMediaHeight = Math.min(screenHeight / 2, Math.max(1,
-                Math.round(compactWidth * (float) bitmap.getHeight() / bitmap.getWidth())));
+                Math.round(compactWidth * (float) h / w)));
         if (!full) media.getLayoutParams().height = compactMediaHeight;
         media.setVisibility(VISIBLE);
+        mediaResized = true;
         media.requestLayout();
         reportVisibleImage();
+    }
+
+    void picture(Bitmap bitmap) {
+        if (!preparePicture()) return;
+        stopAnimation();
+        animatedPicture = null;
+        picture.setImageBitmap(bitmap);
+        finishPicture(bitmap.getWidth(), bitmap.getHeight());
+    }
+
+    void picture(Drawable drawable, int intrinsicW, int intrinsicH) {
+        if (!preparePicture()) return;
+        stopAnimation();
+        animatedPicture = drawable instanceof android.graphics.drawable.Animatable
+                ? (android.graphics.drawable.Animatable) drawable : null;
+        animationPaused = false;
+        picture.setImageDrawable(drawable);
+        finishPicture(intrinsicW, intrinsicH);
+        syncAnimation();
     }
 
     private void reportVisibleImage() {

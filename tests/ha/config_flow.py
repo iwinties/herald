@@ -178,6 +178,23 @@ async def exercise(hass, a, b, root):
         )
         assert "fingerprint" in existing["description_placeholders"]
         hass.config_entries.flow.async_abort(existing["flow_id"])
+        # Fire TV: no overlay permission yet, but the code was started on the TV (PLAN-20261209-fire-tv-support T02).
+        fire = await extra_box()
+        fire.flags["overlay_allowed"] = False
+        fire.pairing = True  # the code was started on the TV, so the box already has a pairing open
+        fire.next["POST", "pair/start"] = (
+            409,
+            {"ok": False, "error": "pairing in progress"},
+        )
+        pending = await begin(hass, "127.0.0.1", fire.port)
+        assert (
+            pending["step_id"] == "code"
+            and pending["errors"]["base"] == "existing_code"
+        )
+        result = await step(hass, pending, {"code": fire.code})
+        assert result["type"] == "create_entry"
+        await hass.config_entries.async_remove(result["result"].entry_id)
+        print("PASS TV-initiated pairing completes in Home Assistant when overlay permission is missing")
         flow = await begin(hass, "127.0.0.1", a.port)
         assert (await step(hass, flow, {"code": "invalid"}))["errors"][
             "base"
@@ -512,7 +529,7 @@ async def exercise(hass, a, b, root):
 
         # TV entry options: menu includes Herald Pro + Quick Controls, collapsible sections, 10-entity validation + sticky selections, inline label step, and menu-driven label editing.
         qc_init_menu = await manager.async_init(entry.entry_id)
-        assert qc_init_menu["type"] == "menu" and set(qc_init_menu["menu_options"]) == {"quick_controls", "adb_updates", "pro"}, qc_init_menu
+        assert qc_init_menu["type"] == "menu" and set(qc_init_menu["menu_options"]) == {"quick_controls", "tv_control", "adb_updates", "pro"}, qc_init_menu
         qc_init = await manager.async_configure(qc_init_menu["flow_id"], {"next_step_id": "quick_controls"})
         assert qc_init["step_id"] == "quick_controls", qc_init
         eleven = [f"light.qc_{i}" for i in range(11)]
@@ -572,7 +589,7 @@ async def exercise(hass, a, b, root):
             "light.qc_1": {"name": "Foyer"},
         }, qc_opts["quick_controls_overrides"]
         qc_menu = await manager.async_init(entry.entry_id)
-        assert set(qc_menu["menu_options"]) == {"quick_controls", "quick_controls_labels", "adb_updates", "pro"}, qc_menu
+        assert set(qc_menu["menu_options"]) == {"quick_controls", "quick_controls_labels", "tv_control", "adb_updates", "pro"}, qc_menu
         qc_labels2 = await manager.async_configure(
             qc_menu["flow_id"], {"next_step_id": "quick_controls_labels"}
         )
@@ -807,6 +824,194 @@ async def exercise(hass, a, b, root):
         assert entry.options.get("adb_port") == 5556
         assert entry.options.get("adb_edition") == "auto"
         print("PASS TV ADB update options validate auth/edition and persist alongside Quick Controls")
+        # T06: Remote keys options flow (learn, add, edit, remove, errors, id helper)
+        from custom_components.herald.config_flow import remote_key_id
+
+        assert remote_key_id("Netflix", set()) == "netflix"
+        assert remote_key_id("Netflix", {"netflix"}) == "netflix_2"
+        assert remote_key_id("!!", set()) == "key"
+
+        opts_before_rk = dict(entry.options)
+        b.flags["remote_keys_v1"] = True
+        await box_rt.async_refresh()
+        await until(lambda: box_rt.remote_keys is not None)
+
+        rk_init = await manager.async_init(entry.entry_id)
+        assert "remote_keys" in rk_init["menu_options"], rk_init
+        assert rk_init["menu_options"].index("remote_keys") < rk_init["menu_options"].index("adb_updates")
+        rk_menu = await manager.async_configure(rk_init["flow_id"], {"next_step_id": "remote_keys"})
+        assert rk_menu["menu_options"] == ["remote_keys_add"], rk_menu
+
+        rk_add = await manager.async_configure(rk_menu["flow_id"], {"next_step_id": "remote_keys_add"})
+        assert rk_add["step_id"] == "remote_keys_add"
+        b.next["POST", "remote_keys/learn"] = (408, {"ok": False, "error": "no key"})
+        rk_timeout = await manager.async_configure(rk_add["flow_id"], {})
+        assert rk_timeout["type"] == "form" and rk_timeout["errors"]["base"] == "no_key", rk_timeout
+
+        b.next["POST", "remote_keys/learn"] = (409, {"ok": False, "error": "shortcut off"})
+        rk_off = await manager.async_configure(rk_timeout["flow_id"], {})
+        assert rk_off["type"] == "form" and rk_off["errors"]["base"] == "shortcut_off", rk_off
+
+        b.next["POST", "remote_keys/learn"] = (409, {"ok": False, "error": "learning"})
+        rk_busy = await manager.async_configure(rk_off["flow_id"], {})
+        assert rk_busy["type"] == "form" and rk_busy["errors"]["base"] == "learning", rk_busy
+
+        b.next["POST", "remote_keys/learn"] = (500, {"ok": False, "error": "store failed"})
+        rk_down = await manager.async_configure(rk_busy["flow_id"], {})
+        assert rk_down["type"] == "form" and rk_down["errors"]["base"] == "tv_unreachable", rk_down
+
+        b.next["POST", "remote_keys/learn"] = (
+            200,
+            {
+                "ok": True,
+                "key_code": 191,
+                "key_name": "Button 4",
+                "device": "dev-abc",
+                "device_name": "G20 remote",
+            },
+        )
+        rk_name = await manager.async_configure(rk_off["flow_id"], {})
+        assert rk_name["step_id"] == "remote_keys_name", rk_name
+        assert b.seen("POST", "remote_keys/learn")[-1] == {"timeout": 20}
+
+        b.next["PUT", "remote_keys"] = (402, {"ok": False, "error": "Herald Pro required for remote key triggers"})
+        rk_pro_err = await manager.async_configure(
+            rk_name["flow_id"],
+            {
+                "name": "Netflix",
+                "press": "event",
+                "hold": "hud",
+                "double": "none",
+                "keep_normal": False,
+                "only_this_remote": True,
+            },
+        )
+        assert rk_pro_err["type"] == "form" and rk_pro_err["errors"]["base"] == "pro_required", rk_pro_err
+
+        b.next["PUT", "remote_keys"] = (409, {"ok": False, "error": "revision changed"})
+        rk_rev_err = await manager.async_configure(
+            rk_pro_err["flow_id"],
+            {
+                "name": "Netflix",
+                "press": "event",
+                "hold": "hud",
+                "double": "none",
+                "keep_normal": False,
+                "only_this_remote": True,
+            },
+        )
+        assert rk_rev_err["type"] == "form" and rk_rev_err["errors"]["base"] == "revision_changed", rk_rev_err
+
+        b.next["PUT", "remote_keys"] = (400, {"ok": False, "error": "bad remote key", "field": "keys[0].name"})
+        rk_bad_err = await manager.async_configure(
+            rk_rev_err["flow_id"],
+            {
+                "name": "Netflix",
+                "press": "event",
+                "hold": "hud",
+                "double": "none",
+                "keep_normal": False,
+                "only_this_remote": True,
+            },
+        )
+        assert rk_bad_err["type"] == "form" and rk_bad_err["errors"]["base"] == "invalid_key", rk_bad_err
+
+        rk_saved = await manager.async_configure(
+            rk_bad_err["flow_id"],
+            {
+                "name": "Netflix",
+                "press": "event",
+                "hold": "hud",
+                "double": "none",
+                "keep_normal": False,
+                "only_this_remote": True,
+            },
+        )
+        assert rk_saved["type"] == "create_entry", rk_saved
+        assert b.seen("PUT", "remote_keys")[-1] == {
+            "revision": 0,
+            "keys": [
+                {
+                    "id": "netflix",
+                    "name": "Netflix",
+                    "key_code": 191,
+                    "device": "dev-abc",
+                    "device_name": "G20 remote",
+                    "press": "event",
+                    "hold": "hud",
+                    "double": "none",
+                    "keep_normal": False,
+                }
+            ],
+        }
+        assert dict(entry.options) == opts_before_rk
+
+        rk_init2 = await manager.async_init(entry.entry_id)
+        rk_menu2 = await manager.async_configure(rk_init2["flow_id"], {"next_step_id": "remote_keys"})
+        assert rk_menu2["menu_options"] == ["remote_keys_add", "remote_keys_edit", "remote_keys_remove"], rk_menu2
+        rk_pick = await manager.async_configure(rk_menu2["flow_id"], {"next_step_id": "remote_keys_edit"})
+        rk_edit = await manager.async_configure(rk_pick["flow_id"], {"key": "netflix"})
+        assert rk_edit["step_id"] == "remote_keys_edit", rk_edit
+        rk_edited = await manager.async_configure(
+            rk_edit["flow_id"],
+            {
+                "name": "Movies",
+                "press": "event",
+                "hold": "none",
+                "double": "event",
+                "keep_normal": True,
+                "only_this_remote": False,
+            },
+        )
+        assert rk_edited["type"] == "create_entry", rk_edited
+        assert b.seen("PUT", "remote_keys")[-1] == {
+            "revision": 1,
+            "keys": [
+                {
+                    "id": "netflix",
+                    "name": "Movies",
+                    "key_code": 191,
+                    "device": None,
+                    "device_name": "G20 remote",
+                    "press": "event",
+                    "hold": "none",
+                    "double": "event",
+                    "keep_normal": True,
+                }
+            ],
+        }
+
+        rk_init3 = await manager.async_init(entry.entry_id)
+        rk_menu3 = await manager.async_configure(rk_init3["flow_id"], {"next_step_id": "remote_keys"})
+        rk_rem = await manager.async_configure(rk_menu3["flow_id"], {"next_step_id": "remote_keys_remove"})
+        rk_removed = await manager.async_configure(rk_rem["flow_id"], {"key": "netflix"})
+        assert rk_removed["type"] == "create_entry", rk_removed
+        assert b.seen("PUT", "remote_keys")[-1] == {"revision": 2, "keys": []}
+        assert box_rt.remote_keys["keys"] == []
+        assert dict(entry.options) == opts_before_rk
+        print("PASS remote keys options flow learns, edits and removes keys")
+
+        # TV control options: menu entry appears only when tv_control_v1 is True and stores tv_volume_enabled.
+        b.flags["tv_control_v1"] = False
+        await box_rt.async_refresh()
+        no_tv_menu = await manager.async_init(entry.entry_id)
+        assert "tv_control" not in no_tv_menu["menu_options"], no_tv_menu
+        b.flags["tv_control_v1"] = True
+        await box_rt.async_refresh()
+        tv_menu = await manager.async_init(entry.entry_id)
+        assert "tv_control" in tv_menu["menu_options"], tv_menu
+        assert tv_menu["menu_options"].index("tv_control") < tv_menu["menu_options"].index("adb_updates"), tv_menu
+        tv_form = await manager.async_configure(tv_menu["flow_id"], {"next_step_id": "tv_control"})
+        assert tv_form["step_id"] == "tv_control", tv_form
+        tv_saved = await manager.async_configure(tv_form["flow_id"], {"tv_volume_enabled": True})
+        assert tv_saved["type"] == "create_entry", tv_saved
+        assert entry.options.get("tv_volume_enabled") is True, entry.options
+        tv_menu2 = await manager.async_init(entry.entry_id)
+        tv_form2 = await manager.async_configure(tv_menu2["flow_id"], {"next_step_id": "tv_control"})
+        tv_saved2 = await manager.async_configure(tv_form2["flow_id"], {"tv_volume_enabled": False})
+        assert tv_saved2["type"] == "create_entry", tv_saved2
+        assert entry.options.get("tv_volume_enabled") is False, entry.options
+        print("PASS TV control options flow shows tv_control only with tv_control_v1 and saves tv_volume_enabled")
     finally:
         logging.getLogger().removeHandler(handler)
         await stack.aclose()

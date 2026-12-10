@@ -278,8 +278,9 @@ final class VideoCard implements MediaState.Output {
                     : spec.video.containsKey("mjpeg") ? (String) spec.video.get("mjpeg")
                     : spec.video.containsKey("snapshot") ? (String) spec.video.get("snapshot")
                     : (String) spec.video.get("url");
-            MjpegPlayer page = new MjpegPlayer(view.getContext(), spec.id, targetUrl, snapshotOnly,
-                    1280, 40, state,
+            MjpegPlayer page = new MjpegPlayer(view.getContext(), spec.id, targetUrl,
+                    targetOverride == null ? RequestHeaders.of(spec.video) : Collections.emptyMap(),
+                    snapshotOnly, 1280, 40, state,
                     new MjpegPlayer.Surface() {
                         @Override public void attach(android.widget.ImageView img) { view.addImageVideoView(img); }
                         @Override public void size(int width, int height) { view.videoSize(width, height, 1f); }

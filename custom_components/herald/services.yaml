@@ -62,11 +62,12 @@ show_card:
             interactive: {label: Allow pointer / touch interaction, selector: {boolean: {}}}
     image:
       name: Image
+      description: Use url (with optional headers map for bearer or custom auth), camera, media, path, key, data, or icon. Animated GIFs animate on Android 9+ TVs.
       selector:
         object: {}
     video:
       name: Video
-      description: Use url, camera, whep, mjpeg, or snapshot for live video. Optional transport (auto, stream, webrtc, hls, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100-10000), preview_camera, or verify_ssl false for rtsps.
+      description: Use url, camera, whep, mjpeg, or snapshot for live video. Optional transport (auto, stream, webrtc, hls, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100-10000), preview_camera, or verify_ssl false for rtsps. Optional headers map for direct mjpeg or snapshot URLs.
       selector:
         object: {}
     style: &herald_card_style
@@ -183,6 +184,7 @@ show_card:
             frame_accent: &herald_frame_accent {"label": "Frame accent (Pro)", "selector": {"select": {"options": ["none", "brackets"]}}}
             edge_glow: &herald_edge_glow {"label": "Screen edge glow (Pro)", "selector": {"select": {"options": ["none", "top", "edges", "frame"]}}}
             audio_focus: &herald_audio_focus {"label": "Audio focus", "selector": {"select": {"options": ["none", "duck", "pause"]}}}
+            focus_while_shown: {"label": "Keep audio focus while shown", "selector": {"boolean": {}}}
             accent_style: &herald_accent_style {"label": "Accent style", "selector": {"select": {"options": ["bar", "badge", "dot", "underline", "none"]}}}
             title_color: &herald_title_color {"label": "Title color", "selector": {"text": {}}}
             text_color: &herald_text_color {"label": "Text color", "selector": {"text": {}}}
@@ -270,6 +272,7 @@ show_card:
             button_text_color: &herald_button_text_color {"label": "Button text color", "selector": {"text": {}}}
             button_focus_background: &herald_button_focus_background {"label": "Button focus background", "selector": {"text": {}}}
             button_focus_text_color: &herald_button_focus_text_color {"label": "Button focus text color", "selector": {"text": {}}}
+            focus_ring: &herald_focus_ring {"label": "Remote focus ring", "selector": {"select": {"options": ["normal", "strong", "large"]}}}
             animation: &herald_animation {"label": "Legacy entrance", "selector": {"select": {"options": ["slide", "fade", "none"]}}}
             accent: {"label": "Accent", "selector": {"text": {}}}
             icon: {"label": "Icon", "selector": {"text": {}}}
@@ -631,6 +634,7 @@ set_chip:
             chip_focus_background: &herald_chip_focus_background {label: Focus background, selector: {text: {}}}
             chip_focus_text_color: &herald_chip_focus_text_color {label: Focus text color, selector: {text: {}}}
             chip_focus_border_color: &herald_chip_focus_border_color {label: Focus border color, selector: {text: {}}}
+            focus_ring: *herald_focus_ring
             chip_tooltip_font: &herald_chip_tooltip_font {label: Tooltip font, selector: {text: {}}}
             chip_tooltip_font_weight: &herald_chip_tooltip_font_weight {label: Tooltip font weight, selector: {select: {options: [thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
             chip_tooltip_size: &herald_chip_tooltip_size {label: Tooltip size, selector: {select: {options: [small, medium, large]}}}
@@ -1047,6 +1051,7 @@ save_look:
             button_text_color: *herald_button_text_color
             button_focus_background: *herald_button_focus_background
             button_focus_text_color: *herald_button_focus_text_color
+            focus_ring: *herald_focus_ring
             animation: *herald_animation
     name:
       name: Name
@@ -1411,9 +1416,10 @@ show_monitor:
       name: Streams
       description: Choose cameras in viewing order. In YAML you can also supply URLs
         or named source objects (with transport auto/stream/webrtc for camera entities,
-        or direct mjpeg, snapshot, whep, decoder, buffer_ms, preview_camera, or
-        verify_ssl false for rtsps). To enter plain URLs in the visual editor without
-        an unknown-entity warning, use Stream URLs below.
+        or direct mjpeg, snapshot, whep, optional headers map for mjpeg/snapshot,
+        decoder, buffer_ms, preview_camera, or verify_ssl false for rtsps). To enter
+        plain URLs in the visual editor without an unknown-entity warning, use Stream
+        URLs below.
       selector:
         entity:
           domain: camera
@@ -1450,3 +1456,111 @@ focus_monitor:
       selector:
         text: {}
       description: Leave empty to focus the last used visible monitor on each selected TV.
+select_monitor_feed:
+  name: Switch monitor feed
+  description: Shows a chosen feed on a camera monitor that is on screen or waiting in the HUD. Needs Herald Pro.
+  fields:
+    device_id:
+      name: TVs
+      selector:
+        device:
+          integration: herald
+          multiple: true
+      description: Leave targets empty to use all connected TVs.
+    entity_id:
+      name: TV notification entities
+      description: Select by entity name instead of TV device.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
+    id:
+      name: ID
+      example: front_door
+      selector:
+        text: {}
+      description: The monitor's ID. Leave empty for the monitor posted without an ID.
+    index:
+      name: Feed
+      required: true
+      description: Position of the feed in the monitor's stream list, starting at 0.
+      selector:
+        number:
+          min: 0
+          max: 15
+          mode: box
+launch_app:
+  name: Launch TV app or deep link
+  description: Launch an installed TV app by package name or open a deep-link URI on the selected TVs. Requires Herald Pro.
+  fields:
+    device_id:
+      name: TVs
+      selector:
+        device:
+          integration: herald
+          multiple: true
+      description: Leave targets empty to use all connected TVs.
+    entity_id:
+      name: TV notification entities
+      description: Select by entity name instead of TV device.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
+    package:
+      name: Package name
+      example: com.google.android.youtube.tv
+      description: Optional Android package name to launch or scope the deep-link URI to. Specify package, uri, or both.
+      selector:
+        text: {}
+    uri:
+      name: Deep-link URI
+      example: https://www.youtube.com/watch?v=dQw4w9WgXcQ
+      description: Optional deep-link URI to open on the TV (http, https, or app scheme). Specify package, uri, or both.
+      selector:
+        text: {}
+media_command:
+  name: Send TV media command
+  description: Send a media playback, volume, or navigation command to the selected TVs. Requires Herald Pro. Home and Back require the Remote shortcut edition.
+  fields:
+    device_id:
+      name: TVs
+      selector:
+        device:
+          integration: herald
+          multiple: true
+      description: Leave targets empty to use all connected TVs.
+    entity_id:
+      name: TV notification entities
+      description: Select by entity name instead of TV device.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
+    command:
+      name: Command
+      required: true
+      description: Playback, volume, or navigation command to send to the TV.
+      selector:
+        select:
+          options:
+          - {label: Play, value: play}
+          - {label: Pause, value: pause}
+          - {label: Play / Pause, value: play_pause}
+          - {label: Stop, value: stop}
+          - {label: Next, value: next}
+          - {label: Previous, value: previous}
+          - {label: Volume up, value: volume_up}
+          - {label: Volume down, value: volume_down}
+          - {label: Mute, value: mute}
+          - {label: Home, value: home}
+          - {label: Back, value: back}
+    package:
+      name: Target package
+      example: com.google.android.youtube.tv
+      description: Optional Android package name to target a specific active MediaSession when sending playback commands.
+      selector:
+        text: {}

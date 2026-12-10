@@ -21,6 +21,34 @@ final class KeyPolicy {
         }
     }
 
+    /** Status name for a MonitorShortcut.MODES index; unknown indexes read as off (PLAN-20261209-reliability-pack T01). */
+    static String shortcutModeKey(int mode) {
+        switch (mode) {
+            case 1: return "mute";
+            case 2: return "hold_back";
+            case 3: return "hold_ok";
+            default: return "off";
+        }
+    }
+
+    /** True when Settings.Secure ENABLED_ACCESSIBILITY_SERVICES lists this package's MonitorShortcut. */
+    static boolean shortcutListed(String enabledServices, String packageName) {
+        if (enabledServices == null || packageName == null) return false;
+        String full = packageName + "/" + packageName + ".MonitorShortcut", brief = packageName + "/.MonitorShortcut";
+        for (String entry : enabledServices.split(":"))
+            if (entry.equals(full) || entry.equals(brief)) return true;
+        return false;
+    }
+
+    /**
+     * Volume steps a held key owes by now while key filtering swallows Android's repeats
+     * (PLAN-20261209-remote-key-triggers T09): none before the repeat timeout or once a real repeat arrived.
+     */
+    static long volumeRepeat(long downAt, long now, long timeoutMs, long delayMs, boolean sawRepeat) {
+        if (sawRepeat || now < downAt + timeoutMs) return 0;
+        return 1 + (now - downAt - timeoutMs) / delayMs;
+    }
+
     static boolean isCardKey(int keyCode) {
         switch (keyCode) {
             case 4:   // BACK

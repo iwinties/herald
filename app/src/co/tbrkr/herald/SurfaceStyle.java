@@ -323,6 +323,25 @@ final class SurfaceStyle {
         return withAlpha(ringRgb, ringAlpha);
     }
 
+    /** Focus ring stroke width in px for a card button, chip, or Close HUD button. */
+    static int focusStrokePx(String focusRing, int screenHeight, int basePx) {
+        if ("strong".equals(focusRing)) return Math.max(basePx + 2, Math.round(screenHeight * .0050f));
+        if ("large".equals(focusRing)) return Math.max(basePx + 4, Math.round(screenHeight * .0075f));
+        return basePx;
+    }
+
+    /** Subtle focus scale lift when focus_ring is strong or large; 1.0 for normal. */
+    static float focusScale(String focusRing, boolean chip) {
+        if ("strong".equals(focusRing)) return chip ? 1.04f : 1.03f;
+        if ("large".equals(focusRing)) return chip ? 1.07f : 1.05f;
+        return 1f;
+    }
+
+    /** Opposite-contrast backing color for a double-contrast focus ring. */
+    static int focusBackingColor(int ringArgb) {
+        return isLight(ringArgb & 0xFFFFFF) ? 0xCC000000 : 0xCCFFFFFF;
+    }
+
     /**
      * Pick a readable foreground RGB for non-Quick Controls card tiles (square/tile), preserving the
      * selected Look's text_color whenever it has sufficient contrast against the tile background.

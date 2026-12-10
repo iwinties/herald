@@ -118,8 +118,43 @@ final class CardBoard {
 
     /** Redraws, and tells each paired client which of its camera tokens no card can use any more. */
     private void changed() {
-        if (holding == 0) retire();
+        if (holding == 0) settled();
         display.changed();
+    }
+
+    /** Card ids holding audio focus for focus_while_shown, with their mode (PLAN-20261209-doorbell-answer-mode T01). */
+    private final Map<String, String> focusHeld = new LinkedHashMap<>();
+
+    /** Runs once a change has fully applied: retires camera keys and brings focus holds up to date. */
+    private void settled() {
+        retire();
+        syncFocus();
+    }
+
+    /**
+     * Holds audio focus for each attached card that asks for it (focus_while_shown with an audio_focus other than
+     * none) and releases it as soon as the card is no longer on screen: ended for any reason, hidden in the HUD,
+     * waiting for the screen, or changed to a style without it. A holding card keeps its hold while a same-id
+     * replacement waits to attach, so playback does not resume for a moment in between.
+     */
+    private void syncFocus() {
+        Map<String, String> want = new LinkedHashMap<>();
+        for (Entry e : active.values()) {
+            if (!"showing".equals(e.state) || !(e.attached || focusHeld.containsKey(e.spec.id))) continue;
+            Object mode = e.spec.style.fields.get("audio_focus");
+            if (Boolean.TRUE.equals(e.spec.style.fields.get("focus_while_shown")) && !"none".equals(mode))
+                want.put(e.spec.id, (String) mode);
+        }
+        for (Map.Entry<String, String> held : new ArrayList<>(focusHeld.entrySet())) {
+            if (held.getValue().equals(want.get(held.getKey()))) continue;
+            focusHeld.remove(held.getKey());
+            backend.releaseCardFocus(held.getKey());
+        }
+        for (Map.Entry<String, String> next : want.entrySet()) {
+            if (focusHeld.containsKey(next.getKey())) continue;
+            focusHeld.put(next.getKey(), next.getValue());
+            backend.holdCardFocus(next.getKey(), next.getValue());
+        }
     }
 
     /**
@@ -140,7 +175,7 @@ final class CardBoard {
     /** Ends a request's or announcement's hold on its camera keys; keys no card took are retired now. */
     synchronized void settle(WebRtcSessions.Claim claim) {
         claim.release();
-        if (holding == 0) retire();
+        if (holding == 0) settled();
     }
 
     static void tokens(CardSpec spec, java.util.Set<String> into) {
@@ -402,7 +437,7 @@ final class CardBoard {
     private void run(List<Runnable> changes) {
         holding++;
         try { changes.forEach(Runnable::run); }
-        finally { if (--holding == 0) retire(); }
+        finally { if (--holding == 0) settled(); }
     }
 
     synchronized long reserve(CardSpec spec) {
@@ -416,12 +451,12 @@ final class CardBoard {
         try {
             pending.remove(id);
             try { post(r.spec, minimumMs); } catch (Api.Failure refused) { /* speech continues */ }
-        } finally { if (--holding == 0) retire(); }
+        } finally { if (--holding == 0) settled(); }
     }
     synchronized void release(String id, long gen) {
         Reservation r = pending.get(id);
         if (r != null && r.generation == gen) pending.remove(id);
-        if (holding == 0) retire();
+        if (holding == 0) settled();
     }
     synchronized void removeOwned(CardSpec owned, long gen) {
         release(owned.id, gen);
@@ -715,7 +750,7 @@ final class CardBoard {
         // Replacing a monitor with the same ID keeps the tokens both versions share.
         holding++;
         try { return placeMonitor(monitor); }
-        finally { if (--holding == 0) retire(); }
+        finally { if (--holding == 0) settled(); }
     }
 
     private Map<String,Object> placeMonitor(MonitorSpec monitor) {
@@ -818,16 +853,38 @@ final class CardBoard {
         if (old.controls || key != KeyPolicy.LEFT && key != KeyPolicy.RIGHT) return false;
         int count = old.monitor.streams.size();
         if (count == 1) return true;
+        int direction = key == KeyPolicy.RIGHT ? 1 : -1;
+        switchFeed(old, Math.floorMod(old.streamIndex + direction, count), direction);
+        return true;
+    }
+
+    /** Shows feed {@code index} on a monitor; a manual switch resets a rotating monitor's timer. */
+    private void switchFeed(Entry old, int index, int direction) {
         Entry next = new Entry(old);
         if (old.monitor.interval > 0) next.rotateAt = clock.getAsLong() + old.monitor.interval * 1000L;
-        next.streamDirection = key == KeyPolicy.RIGHT ? 1 : -1;
-        next.streamIndex = Math.floorMod(old.streamIndex + next.streamDirection, count);
+        next.streamDirection = direction;
+        next.streamIndex = index;
         // Give each visit its own identity so late player and still callbacks cannot win a round trip.
-        next.spec = old.monitor.streams.get(next.streamIndex).withId(spec.id);
-        active.put(spec.id, next);
+        next.spec = old.monitor.streams.get(index).withId(old.spec.id);
+        active.put(old.spec.id, next);
         if (next.spec.image != null) display.loadImage(next.spec);
         changed();
-        return true;
+    }
+
+    /**
+     * POST /v1/monitors/{id}/select (doorbell answer mode T02): switches a monitor to a feed without the remote,
+     * whether it is on screen, waiting or hidden in the HUD (a hidden one opens at that feed).
+     */
+    synchronized Map<String, Object> selectMonitorFeed(String id, int index) {
+        tick();
+        Entry old = active.get(id);
+        if (old == null || old.monitor == null) throw new Api.Failure(404, "unknown monitor");
+        if (old.monitor.wall()) throw new Api.Failure(409, "wall monitor");
+        if (index < 0 || index >= old.monitor.streams.size()) throw new Api.Failure(400, "bad index");
+        if (index != old.streamIndex) switchFeed(old, index, index > old.streamIndex ? 1 : -1);
+        Map<String, Object> answer = active.get(id).answer();
+        answer.put("stream_index", index);
+        return answer;
     }
 
     synchronized boolean transferFocus(CardSpec from, CardSpec to) {
@@ -918,7 +975,7 @@ final class CardBoard {
                     run(decision.changes);
                 }
                 promote();
-            } finally { if (--holding == 0) retire(); }
+            } finally { if (--holding == 0) settled(); }
         } else {
             closeHud();
             for (Entry e : new ArrayList<>(active.values())) {
@@ -993,7 +1050,7 @@ final class CardBoard {
         Entry e = active.get(id);
         boolean reserved = pending.remove(id) != null;
         if (e == null) {
-            if (reserved && holding == 0) retire();
+            if (reserved && holding == 0) settled();
             return reserved;
         }
         finish(e, "ended", "cleared");
@@ -1022,7 +1079,7 @@ final class CardBoard {
         }
         promote();
         reconcileHud();
-        if (holding == 0) retire(); // Cleared reservations change nothing on screen.
+        if (holding == 0) settled(); // Cleared reservations change nothing on screen.
         return cleared.size();
     }
 

@@ -7,10 +7,12 @@ import java.util.Map;
 /** An effective style. Every instance has all fields, in API document order. */
 final class Style {
     static final String BUTTON_STYLES = "solid outline underline raised";
+    static final String FOCUS_RINGS = "normal strong large";
     static final Map<String, Object> BUTTON_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "button_shape", "rounded", "button_spacing", "normal", "button_style", "solid",
             "button_background", "#303A46", "button_text_color", "#DCE3EA",
-            "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8"));
+            "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8",
+            "focus_ring", "normal"));
     static final Map<String, Object> CHIP_FOCUS_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "chip_focus_background", "#283B4A", "chip_focus_text_color", "#F3F8FF", "chip_focus_border_color", "#C7EAFF",
             "chip_tooltip_font", "sans", "chip_tooltip_font_weight", "normal", "chip_tooltip_size", "small",
@@ -38,6 +40,7 @@ final class Style {
         Map<String, Object> values = Json.fields("placement", "top_right", "size", size, "text_size", "medium",
                 "accent", accent, "background", "#000000", "opacity", 90, "icon", icon, "duration", duration,
                 "stacking", stacking, "sound", "none", "sound_volume", 60, "video_sound", "off", "audio_focus", "none",
+                "focus_while_shown", false,
                 "show_here", true, "over_playback", "show", "night", night, "focus", "auto", "animation", "slide",
                 "layout", "card", "corner", "small", "border", "none", "border_color", "#FFFFFF",
                 "shadow", "none", "glow", "none", "accent_style", "bar", "title_color", "#FFFFFF",
@@ -163,6 +166,7 @@ final class Style {
                 case "video_sound": v = Settings.choice(v, field, "on off"); break;
                 case "audio_focus": v = Settings.choice(v, field, "none duck pause"); break;
                 case "show_here": if (!(v instanceof Boolean)) throw new Settings.Invalid(field); break;
+                case "focus_while_shown": if (!(v instanceof Boolean)) throw new Settings.Invalid(field); break;
                 case "over_playback": v = Settings.choice(v, field, "show skip"); break;
                 case "night": v = Settings.choice(v, field, "normal dim hide"); break;
                 case "focus": v = Settings.choice(v, field, "auto never"); break;
@@ -178,6 +182,7 @@ final class Style {
                 case "glow": v = Settings.choice(v, field, "none accent border"); break;
                 case "accent_style": v = Settings.choice(v, field, "bar badge dot underline none"); break;
                 case "button_style": v = Settings.choice(v, field, BUTTON_STYLES); break;
+                case "focus_ring": v = Settings.choice(v, field, FOCUS_RINGS); break;
                 case "chip_shape": v = Settings.choice(v, field, "auto pill rounded rectangle circle"); break;
                 case "button_shape": v = Settings.choice(v, field, "square rounded pill"); break;
                 case "chip_tooltip_padding": case "button_spacing": case "padding":

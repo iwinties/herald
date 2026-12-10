@@ -14,6 +14,10 @@ interface Backend {
     default void ownVideoAudio(long generation, boolean playing, String audioFocus) { ownVideoAudio(generation, playing); }
     void playCardSound(String sound, int volume);
     default void playCardSound(String sound, int volume, String audioFocus) { playCardSound(sound, volume); }
+    /** Holds audio focus (duck or pause) while a focus_while_shown card is on screen; a second hold is a no-op. */
+    default void holdCardFocus(String id, String mode) {}
+    /** Ends a card's focus hold, if any. */
+    default void releaseCardFocus(String id) {}
     void testChime(int volume);
     boolean screenOn();
     boolean overlayAllowed();
@@ -22,10 +26,28 @@ interface Backend {
     default boolean hasHudChips() { return false; }
     /** Installed build edition: "standard", "remote_shortcut", or "play". */
     default String edition() { return "standard"; }
+    /** True on Android 9+ (API 28+) where ImageDecoder + AnimatedImageDrawable animate GIF image cards. */
+    default boolean animatedGifSupported() { return true; }
     /** Preferred video decoder policy from TV display settings: "auto", "hardware", or "software". */
     default String videoDecoder() { return "auto"; }
     /** Google Fonts this TV has downloaded, by file name. */
     default java.util.List<String> downloadedFonts() { return java.util.Collections.emptyList(); }
+    /** {revision, keys, learning, pro_required} (PLAN-20261209-remote-key-triggers T02). */
+    Map<String, Object> remoteKeys();
+    /** Replaces the learned key list; body is exactly {revision, keys}. Returns the new document. */
+    Map<String, Object> putRemoteKeys(Map<String, Object> body);
+    /** Waits up to timeoutSeconds for one remote key: {ok, key_code, key_name, device, device_name}. */
+    Map<String, Object> learnRemoteKey(int timeoutSeconds);
+    /** True on sideload editions where UsageStats and NotificationListener TV state are declared. */
+    default boolean tvStateSupported() { return false; }
+    /** Installed launchable TV apps discovered via manifest queries. */
+    default java.util.List<Map<String, Object>> tvApps() { return java.util.Collections.emptyList(); }
+    /** Single-slot compressed JPEG artwork for the active media session, or null. */
+    default TvControl.Artwork tvArtwork() { return null; }
+    /** Launch an installed app or deep link on the TV (Pro-gated by Api). */
+    default Map<String, Object> tvLaunch(TvControl.LaunchRequest req) { throw new Api.Failure(404, "not available"); }
+    /** Send a media, volume, or navigation command on the TV (Pro-gated by Api). */
+    default Map<String, Object> tvMedia(TvControl.MediaRequest req) { throw new Api.Failure(404, "not available"); }
     boolean showPairingCode(String client, String code, int seconds);
     void hidePairingCode();
     void showPaired(String client);

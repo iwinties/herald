@@ -91,6 +91,12 @@ public final class SettingsActivity extends Activity {
     private int proSessionGen, proConsecutiveErrors;
     private long proDeadlineElapsedMs, proMaxDeadlineElapsedMs;
     private Entitlements fallbackEntitlements;
+    private PlayStore playStore;
+    private String playPrice;
+    private String playStatus;
+    private boolean playUnavailable;
+    private boolean playActivating;
+    private boolean playRestoreRequested;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -304,7 +310,109 @@ public final class SettingsActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         fallbackEntitlements = null;
+        if (Entitlements.isPlayBuild()) {
+            if (playStore == null) {
+                startPlayStore();
+            } else if (!playUnavailable && !playActivating && !activeEntitlements().isPro() && !activeEntitlements().isDeactivated()) {
+                playStore.queryOwned();
+            }
+        }
         render(rows.indexOfChild(rows.getFocusedChild()));
+    }
+
+    @Override protected void onDestroy() {
+        if (playStore != null) {
+            playStore.stop();
+            playStore = null;
+        }
+        super.onDestroy();
+    }
+
+    private boolean isHeraldProSection() {
+        return "Herald Pro".equals(SettingsModel.SECTIONS.get(section));
+    }
+
+    private void startPlayStore() {
+        PlayStore loaded = PlayStore.load();
+        if (loaded == null) return;
+        playStore = loaded;
+        playUnavailable = false;
+        loaded.start(this, new PlayStore.Listener() {
+            @Override public void onReady(String formattedPrice) {
+                if (playStore != loaded) return;
+                playUnavailable = false;
+                playPrice = formattedPrice;
+                if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
+            }
+
+            @Override public void onUnavailable(int responseCode) {
+                if (playStore != loaded) return;
+                playUnavailable = true;
+                playPrice = null;
+                playRestoreRequested = false;
+                if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
+            }
+
+            @Override public void onOwned(List<PlayStore.Owned> owned, boolean fromPurchaseFlow) {
+                if (playStore != loaded) return;
+                boolean restore = playRestoreRequested;
+                playRestoreRequested = false;
+                // onResume after the purchase sheet can report the same purchase again.
+                if (playActivating && !restore) return;
+                if (owned == null || owned.isEmpty()) {
+                    if (restore) {
+                        playStatus = fromPurchaseFlow ? null : "No Herald Pro purchase found for this Google account.";
+                        if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
+                    }
+                    return;
+                }
+                Entitlements ent = activeEntitlements();
+                if (!fromPurchaseFlow && !restore && (ent.isPro() || ent.isDeactivated())) {
+                    return;
+                }
+                PlayStore.Owned target = null;
+                boolean hasPending = false;
+                for (PlayStore.Owned o : owned) {
+                    if (o == null) continue;
+                    if (!o.pending) {
+                        target = o;
+                        break;
+                    }
+                    hasPending = true;
+                }
+                if (target != null) {
+                    playStatus = "Activating Herald Pro…";
+                    if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
+                    playActivating = true;
+                    PlayActivation.handle(SettingsActivity.this, ent, loaded, target, outcome -> {
+                        playActivating = false;
+                        if (playStore != loaded) return;
+                        playStatus = outcome == PlayVerify.Outcome.ACTIVATED ? null : PlayVerify.message(outcome);
+                        if (outcome == PlayVerify.Outcome.ACTIVATED) {
+                            feedback("Herald Pro unlocked!");
+                        }
+                        if (isHeraldProSection()) render(0);
+                    });
+                } else if (hasPending) {
+                    playStatus = PlayVerify.message(PlayVerify.Outcome.PENDING);
+                    if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
+                }
+            }
+
+            @Override public void onCanceled() {
+                if (playStore != loaded) return;
+                playRestoreRequested = false;
+                playStatus = null;
+                if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
+            }
+
+            @Override public void onError(int responseCode) {
+                if (playStore != loaded) return;
+                playRestoreRequested = false;
+                playStatus = "Google Play error " + responseCode + ". Try again.";
+                if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
+            }
+        });
     }
 
     @Override public void onStop() {
@@ -797,7 +905,7 @@ public final class SettingsActivity extends Activity {
 
         TextView price = new TextView(this);
         price.setText(Entitlements.isPlayBuild()
-                ? "Unlock Herald Pro via Home Assistant household sync or a supported Play release."
+                ? "Buy Herald Pro once on Google Play and every TV in your home gets it through Home Assistant."
                 : Entitlements.PRO_PRICE_LABEL + " · No subscription · Scan once on your phone to unlock every paired TV.");
         price.setTextColor(MUTED);
         price.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
@@ -1368,7 +1476,7 @@ public final class SettingsActivity extends Activity {
         if (look == null) { editingLook = null; render(0); return; }
         heading(rows, look.name, .028f, TEXT, true);
         action("Preview buttons", () -> previewButtons(lookCard(look)));
-        lookFields(settings, look, "background", "opacity", "corner", "button_style", "button_shape", "button_spacing");
+        lookFields(settings, look, "background", "opacity", "corner", "button_style", "button_shape", "button_spacing", "focus_ring");
         if (!moreOptions()) return;
         motionControls(settings,look,null);
         lookFields(settings, look, "icon", "icon_color", "chip_shape", "chip_size", "chip_padding", "chip_gap",
@@ -1540,12 +1648,12 @@ public final class SettingsActivity extends Activity {
                         "category", id, "style", Json.fields("duration", 8))));
                 action("Send test", () -> test("card", Json.fields("category", id, "title", item.get("name") + " test",
                         "message", "This is a test card.")));
-                categoryFields(settings, id, effective, "placement", "size", "duration", "button_style", "button_shape", "button_spacing");
+                categoryFields(settings, id, effective, "placement", "size", "duration", "button_style", "button_shape", "button_spacing", "focus_ring");
                 if (!moreOptions()) return;
                 motionControls(settings,null,id);
                 categoryFields(settings, id, effective, "icon", "icon_color", "backdrop_color", "backdrop_opacity");
                 categoryFields(settings, id, effective, "accent", "corner", "border", "opacity", "padding",
-                        "blur", "surface", "frame_accent", "edge_glow", "audio_focus",
+                        "blur", "surface", "frame_accent", "edge_glow", "audio_focus", "focus_while_shown",
                         "font", "font_weight", "text_size", "title_color", "text_color", "label",
                         "text_align", "max_lines", "image_position", "progress_bar",
                         "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
@@ -1782,7 +1890,8 @@ public final class SettingsActivity extends Activity {
         Intent specific = new Intent(plain).setData(pkg);
         Intent details = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg);
         Intent battery = new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-        Setup.Target target = Setup.overlayTarget(resolves(specific), resolves(plain), resolves(details));
+        boolean fireTv = isFireTv();
+        Setup.Target target = Setup.overlayTarget(fireTv, resolves(specific), resolves(plain), resolves(details));
         Intent overlayIntent = target == Setup.Target.PACKAGE_OVERLAY ? specific
                 : target == Setup.Target.OVERLAY ? plain : target == Setup.Target.APP_DETAILS ? details : null;
 
@@ -1815,6 +1924,8 @@ public final class SettingsActivity extends Activity {
                 statusCard.addView(topRow);
                 heading(statusCard, overlay
                         ? "Next: add this TV in Home Assistant → Settings → Devices & services."
+                        : fireTv
+                        ? "Next: open Pairing & clients → Pair an app or script, pair in Home Assistant, then grant overlay permission over ADB."
                         : "Allow cards over other apps below so Home Assistant can display pairing codes.",
                         .019f, MUTED, false).setPadding(0, sh(.006f), 0, 0);
             }
@@ -1823,7 +1934,7 @@ public final class SettingsActivity extends Activity {
             rows.addView(statusCard, clp);
         }
 
-        permissionRow("1. Show cards over other apps", overlay, overlayIntent, Setup.OVERLAY_ADB);
+        permissionRow("1. Show cards over other apps", overlay, overlayIntent, fireTv ? Setup.OVERLAY_FIRE_TV : Setup.OVERLAY_ADB);
 
         String testStatus = Setup.testCardStatus(overlay);
         LinearLayout testRow = valueRow("2. Test card", testStatus, null);
@@ -1877,7 +1988,8 @@ public final class SettingsActivity extends Activity {
         }
         privacyRow();
         if (moreOptions()) permissionRow("Battery (optional)", exempt,
-                Setup.batteryTarget(resolves(battery)) == Setup.Target.BATTERY ? battery : null, Setup.BATTERY_ADB);
+                Setup.batteryTarget(fireTv, resolves(battery)) == Setup.Target.BATTERY ? battery : null,
+                fireTv ? Setup.BATTERY_FIRE_TV : Setup.BATTERY_ADB);
     }
 
     private void refreshSetup() {
@@ -1887,8 +1999,13 @@ public final class SettingsActivity extends Activity {
 
     private boolean resolves(Intent intent) { return intent.resolveActivity(getPackageManager()) != null; }
 
+    private boolean isFireTv() {
+        return Setup.isFireTv(getPackageManager().hasSystemFeature("amazon.hardware.fire_tv"), Build.MANUFACTURER, Build.MODEL);
+    }
+
     private void permissionRow(String label, boolean granted, Intent intent, String fallback) {
-        String status = Setup.BATTERY_ADB.equals(fallback) ? (granted ? "Exempt" : "Not exempt") : Setup.grantStatus(granted);
+        boolean batteryRow = Setup.BATTERY_ADB.equals(fallback) || Setup.BATTERY_FIRE_TV.equals(fallback);
+        String status = batteryRow ? (granted ? "Exempt" : "Not exempt") : Setup.grantStatus(granted);
         LinearLayout row = valueRow(label, status, null);
         View oldVal = row.getChildAt(row.getChildCount() - 1);
         row.removeView(oldVal);
@@ -1898,7 +2015,8 @@ public final class SettingsActivity extends Activity {
         row.setOnClickListener(v -> {
             if (intent != null) {
                 try { startActivity(intent); return; }
-                catch (android.content.ActivityNotFoundException unavailable) { /* Show the ADB instructions. */ }
+                // Fire OS guards some Settings screens with a signature permission: SecurityException even when they resolve.
+                catch (android.content.ActivityNotFoundException | SecurityException unavailable) { /* Show the ADB instructions. */ }
             }
             LinearLayout labels = (LinearLayout) row.getChildAt(0);
             if (labels.getChildCount() == 1) {
@@ -1931,15 +2049,7 @@ public final class SettingsActivity extends Activity {
         bindLeftToRail(keyRow);
         keyRow.setOnClickListener(v -> act(() -> {
             if (!MonitorShortcut.available()) {
-                confirm("Allow the monitor shortcut?",
-                        getString(R.string.monitor_shortcut_description)
-                                + " Enable Herald monitor shortcut in Android Accessibility to use Hold Back. You can change the button here.",
-                        "Open Accessibility", () -> {
-                            try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-                            catch (android.content.ActivityNotFoundException unavailable) {
-                                feedback("Open Android Settings → Accessibility on this TV.");
-                            }
-                        });
+                askForAccessibility();
                 return;
             }
             java.util.List<Integer> modes = new java.util.ArrayList<>();
@@ -1950,10 +2060,295 @@ public final class SettingsActivity extends Activity {
             }
             showStyledListDialog(hud ? "Open HUD" : "Focus a parked monitor",
                     labels.toArray(new String[0]), null, modes.indexOf(selected), item -> {
-                        MonitorShortcut.select(this, modes.get(item));
-                        render(rows.indexOfChild(rows.getFocusedChild()));
+                        int mode = modes.get(item);
+                        List<RemoteKeys.Mapping> learned = service == null ? new ArrayList<>() : service.storedRemoteKeys();
+                        // Herald Free has one remote shortcut: a classic mode or a learned key (remote key triggers T03).
+                        if (mode != 0 && !learned.isEmpty() && !activeEntitlements().isPro()) {
+                            confirm("Use " + MonitorShortcut.MODES[mode] + " instead of " + learned.get(0).name + "?",
+                                    "Herald Free has one remote shortcut, so this removes your learned remote keys. Herald Pro keeps both.",
+                                    "Yes", () -> act(() -> {
+                                        putRemoteKeyList(new ArrayList<>());
+                                        MonitorShortcut.select(this, mode);
+                                        rerender();
+                                    }));
+                            return;
+                        }
+                        MonitorShortcut.select(this, mode);
+                        rerender();
                     });
         }));
+        remoteKeysRow();
+    }
+
+    private void rerender() { render(rows.indexOfChild(rows.getFocusedChild())); }
+
+    private void askForAccessibility() {
+        confirm("Allow the monitor shortcut?",
+                getString(R.string.monitor_shortcut_description)
+                        + " Enable Herald monitor shortcut in Android Accessibility to use Hold Back. You can change the button here.",
+                "Open Accessibility", () -> {
+                    try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                    catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+                        feedback(isFireTv() ? "Fire TV blocks this screen. Enable Herald's shortcut over ADB or via Home Assistant."
+                                : "Open Android Settings → Accessibility on this TV.");
+                    }
+                });
+    }
+
+    // ---- Remote keys (PLAN-20261209-remote-key-triggers T03) ----
+
+    private void remoteKeysRow() {
+        int count = service == null ? 0 : service.storedRemoteKeys().size();
+        LinearLayout row = valueRow("Remote keys", count == 0 ? "None" : count == 1 ? "1 key" : count + " keys", null);
+        bindLeftToRail(row);
+        row.setOnClickListener(v -> act(this::remoteKeysList));
+    }
+
+    private void remoteKeysList() {
+        HeraldService herald = service;
+        if (herald == null) {
+            feedback("Start receiving to set up remote keys.");
+            return;
+        }
+        List<RemoteKeys.Mapping> keys = herald.storedRemoteKeys();
+        String[] labels = new String[keys.size() + 1];
+        boolean[] proFlags = new boolean[labels.length];
+        labels[0] = "Add key";
+        proFlags[0] = !keys.isEmpty() && !activeEntitlements().isPro();
+        for (int i = 0; i < keys.size(); i++) labels[i + 1] = keys.get(i).name + " · " + remoteKeySummary(keys.get(i));
+        showStyledListDialog("Remote keys", labels, proFlags, 0, item -> {
+            if (item == 0) addRemoteKey();
+            else remoteKeyEditor(keys.get(item - 1).id, null);
+        });
+    }
+
+    private static String remoteActionLabel(String action) {
+        switch (action) {
+            case "hud": return "Open HUD";
+            case "monitor": return "Focus monitor";
+            case "event": return "Home Assistant";
+            default: return "None";
+        }
+    }
+
+    private static String remoteKeySummary(RemoteKeys.Mapping m) {
+        List<String> parts = new ArrayList<>();
+        if (!m.press.equals("none")) parts.add("Press: " + remoteActionLabel(m.press));
+        if (!m.hold.equals("none")) parts.add("Hold: " + remoteActionLabel(m.hold));
+        if (!m.dbl.equals("none")) parts.add("Double: " + remoteActionLabel(m.dbl));
+        return String.join(", ", parts);
+    }
+
+    private void addRemoteKey() {
+        HeraldService herald = service;
+        if (herald == null) {
+            feedback("Start receiving to set up remote keys.");
+            return;
+        }
+        List<RemoteKeys.Mapping> keys = herald.storedRemoteKeys();
+        // A second key is Pro: say so before waiting for a button (402 opens the upgrade prompt in act).
+        if (!keys.isEmpty()) activeEntitlements().requirePro("remote key triggers");
+        if (keys.size() >= RemoteKeys.MAX_KEYS) {
+            feedback("Herald keeps up to " + RemoteKeys.MAX_KEYS + " remote keys.");
+            return;
+        }
+        if (!MonitorShortcut.available()) {
+            askForAccessibility();
+            return;
+        }
+        confirm("Add a remote key", "Press the button you want to use within 20 seconds.", "Start", () -> {
+            Thread learn = new Thread(() -> {
+                Map<String, Object> learned = null;
+                Api.Failure failed = null;
+                try { learned = herald.learnRemoteKey(20); }
+                catch (Api.Failure e) { failed = e; }
+                Map<String, Object> result = learned;
+                Api.Failure failure = failed;
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) act(() -> learnedRemoteKey(herald, result, failure));
+                });
+            }, "herald-learn-key");
+            learn.setDaemon(true);
+            learn.start();
+        });
+    }
+
+    private void learnedRemoteKey(HeraldService herald, Map<String, Object> learned, Api.Failure failure) {
+        if (failure != null) {
+            if (failure.status == 408) {
+                feedback("No button arrived. Some buttons go straight to the TV or soundbar.");
+                return;
+            }
+            if (failure.status == 409 && "shortcut off".equals(failure.getMessage())) {
+                askForAccessibility();
+                return;
+            }
+            if (failure.status == 409 && "learning".equals(failure.getMessage())) {
+                feedback("Herald is already waiting for a button. Try again in a moment.");
+                return;
+            }
+            throw failure;
+        }
+        int code = ((Number) learned.get("key_code")).intValue();
+        String device = (String) learned.get("device");
+        List<RemoteKeys.Mapping> keys = herald.storedRemoteKeys();
+        // The mapping this button already runs, if any; one bound to another remote leaves it free here.
+        RemoteKeys.Mapping same = RemoteKeys.match(keys, code, device);
+        if (same != null) {
+            feedback(same.name + " already uses this button.");
+            remoteKeyEditor(same.id, device);
+            return;
+        }
+        Set<String> taken = new HashSet<>();
+        for (RemoteKeys.Mapping m : keys) taken.add(m.id);
+        String name = (String) learned.get("key_name");
+        String id = RemoteKeys.newId(name, taken);
+        boolean pro = activeEntitlements().isPro();
+        Map<String, Object> key = new LinkedHashMap<>();
+        key.put("id", id);
+        key.put("name", name);
+        key.put("key_code", code);
+        key.put("device", null);
+        key.put("device_name", learned.get("device_name"));
+        key.put("press", pro ? "event" : "hud");
+        key.put("hold", "none");
+        key.put("double", "none");
+        key.put("keep_normal", false);
+        List<Object> next = RemoteKeys.toJson(keys);
+        next.add(key);
+        int classic = MonitorShortcut.mode(this);
+        putRemoteKeyList(next);
+        // Saving a Free key turns the classic mode off (HeraldService.putRemoteKeys); say so.
+        if (!pro && classic != 0 && MonitorShortcut.mode(this) == 0)
+            feedback(MonitorShortcut.MODES[classic] + " is off now. Herald Free has one remote shortcut.");
+        rerender();
+        remoteKeyEditor(id, device);
+    }
+
+    private static RemoteKeys.Mapping remoteKey(HeraldService herald, String id) {
+        for (RemoteKeys.Mapping m : herald.storedRemoteKeys()) if (m.id.equals(id)) return m;
+        return null;
+    }
+
+    /** One learned key: Press, Hold and Double actions, the normal action, Only this remote, Remove. */
+    private void remoteKeyEditor(String id, String learnedDevice) {
+        HeraldService herald = service;
+        RemoteKeys.Mapping m = herald == null ? null : remoteKey(herald, id);
+        if (m == null) return;
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        list.setClipChildren(false);
+        list.setPadding(sh(.004f), sh(.004f), sh(.004f), sh(.004f));
+        scroll.addView(list);
+        AlertDialog[] holder = new AlertDialog[1];
+        String[][] gestures = {{"press", "Press", m.press}, {"hold", "Hold", m.hold}, {"double", "Double press", m.dbl}};
+        View first = null;
+        for (String[] g : gestures) {
+            View row = editorRow(list, holder, g[1], remoteActionLabel(g[2]),
+                    () -> pickRemoteKeyAction(id, learnedDevice, g[0], g[1], g[2]));
+            if (first == null) first = row;
+        }
+        editorRow(list, holder, "Also do the normal action", m.keepNormal ? "On" : "Off", () -> {
+            changeRemoteKey(id, key -> key.put("keep_normal", !m.keepNormal));
+            remoteKeyEditor(id, learnedDevice);
+        });
+        String device = m.device != null ? m.device : learnedDevice;
+        if (device != null) {
+            editorRow(list, holder, "Only this remote", m.device != null ? "On" : "Off", () -> {
+                changeRemoteKey(id, key -> key.put("device", m.device != null ? null : device));
+                remoteKeyEditor(id, device);
+            });
+        }
+        editorRow(list, holder, "Remove", null, () -> {
+            List<Object> next = RemoteKeys.toJson(herald.storedRemoteKeys());
+            next.removeIf(item -> id.equals(((Map<?, ?>) item).get("id")));
+            putRemoteKeyList(next);
+            rerender();
+            feedback(m.name + " removed.");
+        });
+        boolean replays = m.keyCode == KeyEvent.KEYCODE_BACK || m.keyCode == KeyEvent.KEYCODE_DPAD_CENTER;
+        if (m.press.equals("none") && !m.keepNormal && !replays) {
+            TextView help = new TextView(this);
+            help.setText("A short press of this button will do nothing.");
+            help.setTextColor(MUTED);
+            help.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
+            help.setPadding(sh(.004f), sh(.012f), sh(.004f), 0);
+            list.addView(help);
+        }
+        holder[0] = showStyledDialog(m.deviceName == null ? m.name : m.name + " · " + m.deviceName, false, scroll,
+                "Done", null, false, false, null);
+        if (first != null) {
+            View target = first;
+            target.post(target::requestFocus);
+        }
+    }
+
+    private View editorRow(LinearLayout list, AlertDialog[] holder, String title, String value, Runnable pick) {
+        LinearLayout row = new LinearLayout(this) {
+            @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
+        };
+        styleRow(row);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = new TextView(this);
+        styleText(name);
+        name.setText(title);
+        row.addView(name, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (value != null) {
+            TextView current = new TextView(this);
+            styleText(current);
+            current.setText(value);
+            current.setTextColor(0xffb5d8eb);
+            row.addView(current, new LinearLayout.LayoutParams(-2, -2));
+        }
+        row.setContentDescription(value == null ? title : title + ", " + value);
+        row.setOnClickListener(v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            act(pick);
+        });
+        list.addView(row);
+        return row;
+    }
+
+    private void pickRemoteKeyAction(String id, String learnedDevice, String gesture, String title, String current) {
+        String[] values = RemoteKeys.ACTIONS.toArray(new String[0]);
+        String[] labels = new String[values.length];
+        boolean[] proFlags = new boolean[values.length];
+        boolean pro = activeEntitlements().isPro();
+        for (int i = 0; i < values.length; i++) {
+            labels[i] = remoteActionLabel(values[i]);
+            proFlags[i] = !pro && values[i].equals("event");
+        }
+        showStyledListDialog(title, labels, proFlags, RemoteKeys.ACTIONS.indexOf(current), item -> {
+            HeraldService herald = service;
+            List<RemoteKeys.Mapping> stored = herald == null ? new ArrayList<>() : herald.storedRemoteKeys();
+            changeRemoteKey(id, key -> RemoteKeys.pick(key, gesture, values[item], pro, stored));
+            remoteKeyEditor(id, learnedDevice);
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private void changeRemoteKey(String id, Consumer<Map<String, Object>> change) {
+        HeraldService herald = service;
+        if (herald == null) throw new Api.Failure(503, "Start receiving to set up remote keys.");
+        List<Object> next = RemoteKeys.toJson(herald.storedRemoteKeys());
+        for (Object item : next) if (id.equals(((Map<String, Object>) item).get("id"))) change.accept((Map<String, Object>) item);
+        putRemoteKeyList(next);
+        rerender();
+    }
+
+    /** Saves the whole list through the same path as PUT /v1/remote_keys; failures reach act(). */
+    private void putRemoteKeyList(List<Object> keys) {
+        HeraldService herald = service;
+        if (herald == null) throw new Api.Failure(503, "Start receiving to set up remote keys.");
+        try {
+            herald.putRemoteKeys(Json.fields("revision", herald.remoteKeysDocument().get("revision"), "keys", keys));
+        } catch (RemoteKeys.Invalid e) {
+            throw new Api.Failure(400, e.field.endsWith(".press") ? "Pick an action for Press, Hold or Double press."
+                    : "keys".equals(e.field) ? "That button is already set up." : "Check this remote key.");
+        }
     }
 
     private void privacyRow() {
@@ -2055,7 +2450,10 @@ public final class SettingsActivity extends Activity {
         Map<String, Object> st = ent.status();
         boolean pro = Boolean.TRUE.equals(st.get("pro"));
         if (pro) {
-            String src = "play".equals(st.get("source")) ? "Google Play" : "Household license";
+            Object licId = st.get("id");
+            String src = ("play".equals(st.get("source"))
+                    || (licId instanceof String && ((String) licId).startsWith("gp_")))
+                    ? "Google Play" : "Household license";
             LinearLayout hero = new LinearLayout(this);
             hero.setOrientation(LinearLayout.VERTICAL);
             hero.setBackground(cardBox(0xff142822, 0xff111c1e, 0x7766bb6a, .018f));
@@ -2114,10 +2512,62 @@ public final class SettingsActivity extends Activity {
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
             plp.leftMargin = sh(.012f);
             top.addView(pb, plp);
+            if (!playUnavailable) {
+                View sp = new View(this);
+                top.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
+                String priceText = playPrice != null
+                        ? playPrice + Entitlements.PLAY_PRICE_SUFFIX
+                        : "Checking Google Play…";
+                top.addView(statusPill(priceText, GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
+            }
             hero.addView(top);
-            heading(hero, "Google Play Billing is not enabled in this build.", .021f, MUTED, false)
-                    .setPadding(0, sh(.010f), 0, 0);
+            if (playUnavailable) {
+                heading(hero, "Google Play billing isn't available on this TV.", .021f, MUTED, false)
+                        .setPadding(0, sh(.010f), 0, 0);
+                rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+                addProFeatureGrid(false);
+                return;
+            }
+            heading(hero, "Buy once on Google Play. Home Assistant shares Herald Pro with every TV in your home.",
+                    .021f, MUTED, false).setPadding(0, sh(.012f), 0, 0);
+            if (playStatus != null) {
+                heading(hero, playStatus, .0195f, MUTED, false).setPadding(0, sh(.010f), 0, 0);
+            }
             rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+
+            LinearLayout btnRow = new LinearLayout(this);
+            btnRow.setOrientation(LinearLayout.HORIZONTAL);
+            btnRow.setClipChildren(false);
+            LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(-1, -2);
+            brp.topMargin = sh(.020f);
+            rows.addView(btnRow, brp);
+
+            Button buyBtn = button(btnRow, "Buy Herald Pro");
+            buyBtn.setGravity(Gravity.CENTER);
+            buyBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, sh(.056f));
+            blp.rightMargin = sh(.014f);
+            buyBtn.setLayoutParams(blp);
+            bindLeftToRail(buyBtn);
+            buyBtn.setOnClickListener(v -> {
+                if (playStore == null || !playStore.buy(this)) {
+                    playStatus = "Herald Pro isn't available from Google Play right now.";
+                    render(0);
+                }
+            });
+
+            Button restoreBtn = button(btnRow, "Restore purchase");
+            restoreBtn.setGravity(Gravity.CENTER);
+            restoreBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
+            restoreBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.056f)));
+            restoreBtn.setOnClickListener(v -> {
+                playRestoreRequested = true;
+                playStatus = "Checking Google Play…";
+                render(0);
+                if (playStore == null) startPlayStore();
+                else playStore.queryOwned();
+            });
+
             addProFeatureGrid(false);
             return;
         }
@@ -2862,6 +3312,7 @@ public final class SettingsActivity extends Activity {
             case "glow": words = "none accent border"; break;
             case "accent_style": words = "bar badge dot underline none"; break;
             case "button_style": words = Style.BUTTON_STYLES; break;
+            case "focus_ring": words = Style.FOCUS_RINGS; break;
             case "clock_stroke": words = "none thin thick"; break;
             case "clock_shadow": words = "none soft strong"; break;
             case "clock_size": words = "small medium large xlarge huge"; break;

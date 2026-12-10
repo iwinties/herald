@@ -1,0 +1,1 @@
+{"id": 1, "command": "register", "name": "Herald test remote", "vid": 6353, "pid": 1, "bus": "bluetooth", "configuration": [{"type": "UI_SET_EVBIT", "data": [1, 0]}, {"type": "UI_SET_KEYBIT", "data": [398, 399, 115]}]}

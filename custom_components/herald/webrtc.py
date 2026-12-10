@@ -106,6 +106,15 @@ _OFFER_WARNED = set()
 STORE_VERSION = 1
 _SAFE_SLUG = re.compile(r"^[a-z0-9_]{1,32}$")
 _SAFE_CODE = re.compile(r"^[A-Za-z0-9_.-]{1,48}$")
+MAX_HEADERS = 8
+MAX_HEADER_NAME = 64
+MAX_HEADER_VALUE = 2048
+MAX_HEADERS_TOTAL = 4096
+_HEADER_NAME = re.compile(r"^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}\Z")
+FORBIDDEN_HEADERS = frozenset({
+    "host", "content-length", "transfer-encoding", "connection", "keep-alive",
+    "upgrade", "te", "trailer", "proxy-connection", "expect",
+})
 
 
 def stats():
@@ -440,10 +449,41 @@ def _has_native_mjpeg(entity):
     )
 
 
+def validate_headers(headers) -> dict[str, str]:
+    """Validate bounded custom HTTP headers without echoing header names or values in errors."""
+    if not isinstance(headers, dict) or len(headers) > MAX_HEADERS:
+        raise ServiceValidationError("headers must be a map of at most 8 name/value pairs")
+    seen: set[str] = set()
+    cleaned: dict[str, str] = {}
+    total = 0
+    for k, v in headers.items():
+        if not isinstance(k, str) or not isinstance(v, str):
+            raise ServiceValidationError("headers must be a map of at most 8 name/value pairs")
+        if len(k) > MAX_HEADER_NAME or _HEADER_NAME.fullmatch(k) is None:
+            raise ServiceValidationError("header name is not allowed")
+        lower = k.lower()
+        if lower in FORBIDDEN_HEADERS:
+            raise ServiceValidationError("header name is not allowed")
+        if lower in seen:
+            raise ServiceValidationError("duplicate header name")
+        seen.add(lower)
+        if len(v) > MAX_HEADER_VALUE or any(not (c == "\t" or 0x20 <= ord(c) <= 0x7E) for c in v):
+            raise ServiceValidationError("header value must be single-line ASCII")
+        total += len(k) + len(v)
+        if total > MAX_HEADERS_TOTAL:
+            raise ServiceValidationError("headers exceed 4096 characters total")
+        cleaned[k] = v
+    return cleaned
+
+
 def validate_options(video, transports=BASE_TRANSPORTS):
-    """Validate optional per-stream decoder/buffer_ms fields and gate them on 0.7.1+ TVs."""
+    """Validate optional per-stream decoder/buffer_ms/headers fields and gate them on 0.7.1+ TVs."""
     if not isinstance(video, dict):
         return
+    if "headers" in video:
+        if "camera" in video or ("mjpeg" not in video and "snapshot" not in video):
+            raise ServiceValidationError("headers apply only to a direct mjpeg or snapshot URL")
+        validate_headers(video["headers"])
     if "decoder" in video:
         decoder = video["decoder"]
         if not isinstance(decoder, str) or decoder not in DECODERS:
@@ -459,6 +499,8 @@ def validate_options(video, transports=BASE_TRANSPORTS):
 async def typed(video, schemes, transports=BASE_TRANSPORTS):
     """A typed stream URL: verify_ssl (default true) false pins the rtsps certificate Home Assistant reads."""
     validate_options(video, transports)
+    if "headers" in video and not video["headers"]:
+        video.pop("headers", None)
     verify = video.pop(CONF_VERIFY_SSL, True)
     if not isinstance(verify, bool):
         raise ServiceValidationError("verify_ssl must be true or false")

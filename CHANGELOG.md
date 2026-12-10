@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.7.5
+
+TV state and control, learnable remote keys, doorbell answer mode, media upgrades, and smarter Home Assistant repairs.
+
+### New
+- **TV state and control.** Every paired TV now exposes a `media_player.<tv>` entity plus `sensor.<tv>_current_app` and `sensor.<tv>_now_playing`. Foreground app tracking, now-playing metadata, compressed artwork, and the installed TV app list are Free on sideloaded editions. App launch, deep links, media/volume controls (with an opt-in per-TV volume toggle under **Configure -> TV control**, off by default), `herald.launch_app`, and `herald.media_command` (with `home`/`back` on the remote-shortcut edition) require Herald Pro. Sideloaded TVs with ADB updates enabled get opt-in fixable repairs for Usage Access and Notification Access; the Google Play edition omits Usage Access and Notification Access while keeping app launch and `AudioManager` media controls.
+- **Remote keys.** On the remote-shortcut edition, Herald can learn buttons on your remote, such as color or app buttons, and run an action on a press, a hold or a double press: open the HUD, focus a camera monitor, or trigger Home Assistant. Herald Free gets one key for the HUD or a monitor. Home Assistant triggers, more keys and more actions per key need Herald Pro. Set them up under **Display → More options → Remote keys** on the TV or **Configure → Remote keys** in Home Assistant. While Herald listens for buttons, Android TV doesn't repeat a held volume button, so each press moves the volume one step.
+- **Pause while shown.** Cards and monitors can keep their audio focus for as long as they are on screen (`focus_while_shown`, **Pause while shown** in category settings), so most players stay paused or ducked until the card ends.
+- **Doorbell answer mode.** The doorbell blueprint can pause what's playing for the whole visit, play the doorbell's own audio, and offer up to two quick replies that a speaker at the door says when you pick one on the TV.
+- **Switch a monitor's camera from Home Assistant (Pro).** `herald.select_monitor_feed` (and `POST /v1/monitors/{id}/select`) shows a chosen feed. The new Follow motion blueprint uses it to show the camera that sees motion and go back to a home camera when it is quiet. Both need Herald Pro.
+- **Custom request headers for image and camera URLs.** Pass an optional `headers` map (such as a bearer token or API key) on `image.url`, `video.mjpeg`, `video.snapshot`, `video.preview.url`, and monitor `mjpeg`/`snapshot` streams. Headers are bounded, stripped on cross-origin redirects, and never logged or shown in status, events, or diagnostics.
+- **Animated GIFs in image cards.** Multi-frame GIFs sent by URL, key, inline data, or Home Assistant `path`/`media` animate on Android 9+ TVs with frame and canvas bounds and automatic pause when hidden, falling back to the first frame on Android 8.
+- **High-visibility remote focus ring.** Set `focus_ring` to `strong` or `large` (or **Remote focus ring** in a Look or category on the TV) for a thicker double-contrast focus outline and subtle lift on card buttons, chips, Quick Controls tiles, and the Close HUD button.
+- **Migration guide.** Added a [migration guide](docs/MIGRATION.md) with setup steps and Home Assistant action mappings for TvOverlay, PiPup (including forks and ha-pipup) and Notifications for Android TV (`nfandroidtv`).
+
+### Reliability & Home Assistant repairs
+- **Remote shortcut sensor and repair.** On the remote-shortcut edition, Home Assistant shows whether the shortcut is on and raises a repair when Android turns it off. With ADB updates on, the repair can turn it back on.
+- **Home Assistant can restart Herald over ADB.** With ADB updates on, a TV that stops answering for 2 minutes gets asked to start Herald again, at most every 15 minutes. If an ADB attempt fails while the TV is still on the network, Home Assistant shows a **Home Assistant cannot use ADB** repair whose fix reconnects so the TV can show the Allow prompt.
+- **Smarter offline and camera repairs.** The **TV stopped answering** repair now has a fix button that checks whether the TV is offline or Herald stopped and restarts Herald over ADB when enabled. If the same camera fails to play 3 times in a row, Home Assistant raises a repair for that camera with the failure reason and clears it on the next clean play.
+- **Platform groundwork.** Early internal groundwork for an eventual Google Play edition (including in-app Google Play Billing that shares Herald Pro across the home through Home Assistant) and Fire TV setup/overlay handling.
+
+**Upgrade.** Install the same APK edition over 0.7.4, update Herald in HACS, and restart Home Assistant.
+
+
 ## 0.7.4
 
 Colors with alpha, more room for status chips and steadier RTSP cameras.

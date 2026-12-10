@@ -4,6 +4,8 @@ blueprint:
     Show a frameless live camera feed using Herald's Cinema PiP (viewport) Look
     when a doorbell rings or motion is detected, and clear it automatically after motion stops.
     Set "Longest time on screen" to 0 to keep the camera up for as long as the motion lasts.
+    Optional answer mode: pause what's playing while the camera is up, hear the doorbell,
+    and pick a quick reply on the TV that a speaker at the door says out loud.
   domain: automation
   input:
     trigger_entity:
@@ -62,6 +64,52 @@ blueprint:
             - none
             - duck
             - pause
+    pause_playback:
+      name: Pause what's playing while the camera is up
+      description: >-
+        Pauses most players for as long as the camera is on screen, not only while the chime sounds.
+        Needs Herald 0.7.5 or newer on the TV.
+      default: false
+      selector:
+        boolean: {}
+    doorbell_audio:
+      name: Play the doorbell's audio
+      description: Plays the camera's own sound on the TV.
+      default: false
+      selector:
+        boolean: {}
+    reply_speaker:
+      name: Reply speaker
+      description: >-
+        The speaker at the door that says your quick replies.
+        Replies need both Reply speaker and Text-to-speech.
+      default: ""
+      selector:
+        entity:
+          domain: media_player
+    reply_tts:
+      name: Text-to-speech for replies
+      description: Replies need both Reply speaker and Text-to-speech.
+      default: ""
+      selector:
+        entity:
+          domain: tts
+    reply_1:
+      name: Quick reply 1
+      description: >-
+        A short message the speaker says when you pick it on the TV, such as "Be right there".
+        Replies need both Reply speaker and Text-to-speech.
+      default: ""
+      selector:
+        text: {}
+    reply_2:
+      name: Quick reply 2
+      description: >-
+        A second reply. With two replies the card shows both and Dismiss, without Expand.
+        Replies need both Reply speaker and Text-to-speech.
+      default: ""
+      selector:
+        text: {}
 
 mode: restart
 
@@ -76,6 +124,11 @@ trigger:
     for:
       seconds: !input cooldown_seconds
     id: clear
+  - platform: event
+    event_type: herald_event
+    event_data:
+      type: card.button
+    id: reply
 
 variables:
   target_devices: !input target_tvs
@@ -84,7 +137,25 @@ variables:
   use_chime: !input play_chime
   focus_mode: !input audio_focus
   max_on_screen: !input max_seconds
+  pause_all: !input pause_playback
+  door_audio: !input doorbell_audio
+  speaker: !input reply_speaker
+  tts_entity: !input reply_tts
+  reply_one: !input reply_1
+  reply_two: !input reply_2
   card_key: "{{ 'bp_cam_' ~ (cam | slugify)[:44] ~ '_' ~ (cam | sha256)[:8] }}"
+  # Replies need both a speaker and a text-to-speech entity; empty texts are skipped.
+  replies: >-
+    {{ ([(reply_one or '') | string | trim, (reply_two or '') | string | trim] | reject('eq', '') | list)
+       if (speaker and tts_entity) else [] }}
+
+# Button presses on other cards must not restart a run, so unrelated replies stop here.
+condition:
+  - condition: template
+    value_template: >-
+      {{ trigger.id != 'reply'
+         or (trigger.event.data.id == card_key
+             and trigger.event.data.button in ['reply_1', 'reply_2'][:replies | length]) }}
 
 action:
   - choose:
@@ -94,21 +165,39 @@ action:
         sequence:
           - action: herald.show_card
             data: >-
+              {% set expand = {'id': 'expand', 'label': 'Expand', 'action': 'expand'} %}
+              {% set dismiss = {'id': 'dismiss', 'label': 'Dismiss', 'action': 'dismiss'} %}
+              {% if replies | length == 0 %}
+                {% set buttons = [expand, dismiss] %}
+              {% elif replies | length == 1 %}
+                {% set buttons = [{'id': 'reply_1', 'label': replies[0][:24], 'action': 'event', 'keep': true}, expand, dismiss] %}
+              {% else %}
+                {% set buttons = [
+                  {'id': 'reply_1', 'label': replies[0][:24], 'action': 'event', 'keep': true},
+                  {'id': 'reply_2', 'label': replies[1][:24], 'action': 'event', 'keep': true},
+                  dismiss
+                ] %}
+              {% endif %}
+              {% set style = {
+                'duration': (0 if max_on_screen | int == 0 else ([max_on_screen | int, 3] | max)),
+                'sound': 'chime' if use_chime else 'none',
+                'audio_focus': 'pause' if pause_all else focus_mode
+              } %}
+              {% if pause_all %}
+                {% set style = dict(style, focus_while_shown=true) %}
+              {% endif %}
+              {% set video = {'camera': cam} %}
+              {% if door_audio %}
+                {% set video = dict(video, muted=false) %}
+              {% endif %}
               {% set d = {
                 'id': card_key,
                 'category': 'doorbell',
                 'look': 'viewport',
                 'title': title_text | string,
-                'video': {'camera': cam},
-                'buttons': [
-                  {'id': 'expand', 'label': 'Expand', 'action': 'expand'},
-                  {'id': 'dismiss', 'label': 'Dismiss', 'action': 'dismiss'}
-                ],
-                'style': {
-                  'duration': (0 if max_on_screen | int == 0 else ([max_on_screen | int, 3] | max)),
-                  'sound': 'chime' if use_chime else 'none',
-                  'audio_focus': focus_mode
-                }
+                'video': video,
+                'buttons': buttons,
+                'style': style
               } %}
               {% if target_devices | length > 0 %}
                 {% set d = dict(d, device_id=target_devices) %}
@@ -125,3 +214,15 @@ action:
                 {% set d = dict(d, device_id=target_devices) %}
               {% endif %}
               {{ d }}
+      - conditions:
+          - condition: trigger
+            id: reply
+          - condition: template
+            value_template: "{{ trigger.event.data.id == card_key and trigger.event.data.button in ['reply_1', 'reply_2'][:replies | length] }}"
+        sequence:
+          - action: tts.speak
+            target:
+              entity_id: "{{ tts_entity }}"
+            data:
+              media_player_entity_id: "{{ speaker }}"
+              message: "{{ replies[0] if trigger.event.data.button == 'reply_1' else replies[1] }}"

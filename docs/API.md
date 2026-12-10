@@ -68,7 +68,7 @@ Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults 
 }
 ```
 
-`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `whep`, `webrtc`, `mjpeg` or `snapshot` (exactly one source), `tcp`, `timeout`, `muted`, `decoder`, `buffer_ms`, `cert_sha256` and timestamped `preview`, plus an optional display `name`. WebRTC, MJPEG and snapshot sources are never preloaded. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
+`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `whep`, `webrtc`, `mjpeg` or `snapshot` (exactly one source), `tcp`, `timeout`, `muted`, `decoder`, `buffer_ms`, `cert_sha256`, optional `headers` (on `mjpeg` and `snapshot` sources) and timestamped `preview`, plus an optional display `name`. WebRTC, MJPEG and snapshot sources are never preloaded. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
 
 A monitor shows its feeds in one of three modes.
 
@@ -98,6 +98,10 @@ Standbys are silent. Preloading costs bandwidth and may keep battery cameras awa
 
 Left and Right cycle through the feeds. Down selects the action row and Up returns to browsing. Back minimizes an expanded monitor. From an independent corner monitor, Back releases the remote to the TV program while the video remains visible. While parked the overlay receives no D-pad keys. Left, Right and OK belong to the underlying app. Send `POST /v1/monitors/focus` with `{}` to focus the last-used visible monitor, or `POST /v1/monitors/{id}/focus` for a particular monitor. This preserves the selected feed and its player. Focus returns 404 for an unknown monitor or 409 when the monitor cannot take focus. Use `GET /v1/cards/{id}` for the zero-based `stream_index`, `stream_count` and `focused` flag on active monitors. Use `DELETE /v1/cards/{id}` to dismiss.
 
+#### `POST /v1/monitors/{id}/select`
+
+Switches a monitor to one of its feeds without the remote. The body is `{"index": n}` with the zero-based position of the feed in `streams` and nothing else. It works on a monitor that is on screen, waiting, or hidden in the HUD (a hidden monitor opens at that feed later). Selecting the feed already shown leaves its player running. A rotating monitor restarts its timer, the same as Left and Right. The answer is the card's `ok`, `id`, `category`, `state` and `reason` plus `stream_index`. Errors: 400 `bad index` for a missing, extra, fractional or out-of-range index, 404 `unknown monitor` when no monitor has that ID, and 409 `wall monitor` for a wall. Needs `monitor_select_v1` and Herald Pro; without Pro the TV answers 402 `Herald Pro required for switching monitor feeds`.
+
 Both editions support the focus and HUD endpoints without Android Accessibility. In the remote-shortcut edition, users can also enable Hold Back to focus the last parked monitor on supported TVs. [Remote shortcut defaults](SETUP.md#focus-a-camera-monitor-with-the-remote)
 
 ### Status overlay (HUD)
@@ -120,7 +124,7 @@ Send `"visibility":"hud"` in a monitor request to arm one camera monitor per TV.
 
 ### MJPEG, snapshot and decoder options
 
-`video.mjpeg` and `video.snapshot` take an `http` or `https` URL (optional `user:pass@` sent as `Authorization: Basic`) and render frames into a zero-video-decoder `ImageView` (MJPEG `multipart/x-mixed-replace` streams apply UI backpressure and wall fps/dimension caps to drop stale frames on slow TVs; `snapshot` polls once per second). Plain `http(s)` URLs in `video.url` without a video/playlist file extension are probed off the main thread and handed straight to the MJPEG/snapshot player when the server responds with `multipart/x-mixed-replace` or `image/*`. Optional `video.decoder` (`auto`, `hardware`, `software`) overrides the TV's `display.video_decoder` setting: `auto` (default) and `hardware` try hardware decoding first and automatically fall back to software decoding with a fresh `TextureView` on decode errors or stalls, while `software` skips hardware decoding up front (ExoPlayer also retries muted on audio sink/codec errors). Optional `video.buffer_ms` (`100`–`10000`) tunes ExoPlayer's start buffer (default `250` ms start / `500` ms rebuffer). Both `video.decoder` and `video.buffer_ms` require TV app 0.7.1+.
+`video.mjpeg` and `video.snapshot` take an `http` or `https` URL (optional `user:pass@` sent as `Authorization: Basic`) and render frames into a zero-video-decoder `ImageView` (MJPEG `multipart/x-mixed-replace` streams apply UI backpressure and wall fps/dimension caps to drop stale frames on slow TVs; `snapshot` polls once per second). Optional `video.headers` (only next to `mjpeg` or `snapshot`; needs `media_headers_v1`) sends up to 8 custom HTTP headers (names 1 to 64 RFC token characters, no case-insensitive duplicates; values up to 2048 printable ASCII or tab characters with no CR/LF; total name plus value length up to 4096 characters). Forbidden hop-by-hop and framing names (`Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Upgrade`, `TE`, `Trailer`, `Proxy-Connection`, `Expect`) are rejected with 400 `bad video`. A custom `Authorization` header overrides URL `user:pass@` Basic auth. Cross-origin redirects strip both URL Basic auth and all caller headers, and header values are never logged or returned by `/v1/status`, `/v1/cards`, `/v1/cards/{id}`, or `/v1/events`. Plain `http(s)` URLs in `video.url` without a video/playlist file extension are probed off the main thread and handed straight to the MJPEG/snapshot player when the server responds with `multipart/x-mixed-replace` or `image/*`. Optional `video.decoder` (`auto`, `hardware`, `software`) overrides the TV's `display.video_decoder` setting: `auto` (default) and `hardware` try hardware decoding first and automatically fall back to software decoding with a fresh `TextureView` on decode errors or stalls, while `software` skips hardware decoding up front (ExoPlayer also retries muted on audio sink/codec errors). Optional `video.buffer_ms` (`100`–`10000`) tunes ExoPlayer's start buffer (default `250` ms start / `500` ms rebuffer). Both `video.decoder` and `video.buffer_ms` require TV app 0.7.1+.
 
 A token belongs to the paired client whose card, monitor or announcement request carried it. Each client's tokens are separate: the same value from another client is that client's own token, and the signaling routes answer 404 for a token the asking client did not send. The `video.offer`, `video.closed` and `video.retired` events go only to that client, never to MQTT. Cards and announcements sent over MQTT or ntfy cannot carry a `webrtc` source. Each time a player opens for the token it gets a new `attempt`, so an answer meant for an earlier attempt gets 409 `stale attempt`. When no card or monitor can play the token any more, the TV emits `video.retired`; close its camera session and forget the token. That includes a request the TV refuses or a card it skips, so their tokens retire at once. A monitor keeps its sources' tokens until the monitor ends, also when it is replaced under the same ID; an announcement keeps its card's tokens until its job ends. A TV holds up to 256 tokens across all clients and answers 429 `too many cameras` beyond that.
 
@@ -152,7 +156,7 @@ herald -sS "$box/v1/info"
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Public. `client` is a trimmed string of 1–64 Unicode code points. | `{"ok":true,"expires_in":120}` | 400 `bad json`, 503 `service stopped`, 400 `bad client`, 403 `pairing disabled`, 409 `too many clients`, `screen off`, `overlay not allowed`, `pairing in progress`, 429 `try later`. Window creation can also return 409 `overlay not allowed`. |
+| Public. `client` is a trimmed string of 1–64 Unicode code points. | `{"ok":true,"expires_in":120}` | 400 `bad json`, 400 `bad client`, 503 `service stopped`, 403 `pairing disabled`, 409 `too many clients`, `pairing in progress`, `screen off`, `overlay not allowed`, 429 `try later`. Window creation can also return 409 `overlay not allowed`. A code started on the TV (**Pairing & clients → Pair an app or script**) answers `pairing in progress` first, so a client can finish pairing with that code while overlay permission is missing, for example on Fire TV. |
 
 ```bash
 herald -sS -X POST "$box/v1/pair/start" --json '{"client":"Console"}'
@@ -209,6 +213,15 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `style_v3` | True when the receiver supports visual primitives (`blur`, `surface`, `frame_accent`, `edge_glow`, `layout: edge_glow`), `audio_focus`, `display.dnd`, `hud_open`, `hud_idle_timeout`, per-position chip bar maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`), countdown chips, stateful control chips (`variant`: `tile`/`square`/`quick_control`/`icon`/`compact`, `indicator`, `sublabel`, `order`, `meter`, `icon_animation`, `badge`, `tile_size`, `on_color`, `button.step`, `button.confirm`), `metrics` cards, and `web` widget cards. |
 | `style_v4` | True when the receiver supports the camera icon button options `camera_icon_buttons` and `camera_icon_opacity`. |
 | `style_v5` | True when the receiver accepts `#AARRGGBB` colors (alpha first) on every color field. |
+| `focus_hold_v1` | True when the receiver accepts the `focus_while_shown` style key. |
+| `monitor_select_v1` | True when the receiver accepts `POST /v1/monitors/{id}/select`. |
+| `media_headers_v1` | True when the receiver accepts `headers` on `image.url`, `video.mjpeg`, `video.snapshot`, and `video.preview.url`. |
+| `animated_gif_v1` | True on Android 9+ (API 28+) receivers that animate GIF image cards; false on Android 8 where the first frame displays as a still. |
+| `focus_ring_v1` | True when the receiver accepts the `focus_ring` style key. |
+| `shortcut_status_v1` | True when the receiver reports `remote_shortcut` on the remote-shortcut edition. |
+| `remote_keys_v1` | Remote-shortcut edition only. True when the receiver has the [remote keys](#remote-keys) routes. |
+| `tv_state_v1` | True on sideloaded editions (`standard`, `remote_shortcut`) where foreground app and now-playing tracking are available; false on the Google Play edition. |
+| `tv_control_v1` | True when the receiver supports TV app listing, app launch, deep links, and media/volume/navigation routes. |
 | `pro`, `pro_source`, `pro_deactivated` | Whether Herald Pro is active on this TV, its source (`free`, `license`, or `play`), and whether Pro was explicitly deactivated locally on the TV (tells Home Assistant not to auto-repush a household license). |
 | `edition` | Installed Herald build edition: `standard`, `remote_shortcut`, or `play`. Used by Home Assistant's opt-in LAN ADB updater to download the exact matching APK edition and skip Play builds. |
 | `hud_open` | True while the TV's status overlay (HUD) is currently open. |
@@ -217,6 +230,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `api`, `tls_failures` | API version 2 and number of failed or timed-out native TLS handshakes since service start. |
 | `stream`, `event_seq` | Random 16-hex service-start ID and latest event sequence. Use together as a cursor. |
 | `screen_on`, `overlay_allowed`, `battery_exempt`, `tts_ready` | Screen interactive, permission to draw, exemption from battery optimization and speech engine readiness. |
+| `remote_shortcut` | Remote-shortcut edition only. `mode` (`off`, `mute`, `hold_back` or `hold_ok`), `target` (`hud` or `monitor`), `enabled` (Android lists Herald's Accessibility service as on), `bound` (Android has connected it), `filtering` (it is asking Android for remote keys right now), `keys` (learned remote keys stored) and `active` (learned keys that run now: all of them with Herald Pro, otherwise the one free HUD or monitor action). |
 | `outputs`, `audio_busy`, `last_audio` | Available `speaker` and/or `tv`, audio worker busy flag, and latest audio status string (initially `none`, e.g. `said`, `played <key>`, `played voice`, `error voice`). |
 | `temp_files`, `clips`, `images`, `chips` | Temporary speech/voice files and counts of cached clips, cached pictures and unexpired chips. |
 | `sound_playing`, `quiet_seconds` | Advisory external sound and whole seconds since the latest eligible true sample (initially since startup). |
@@ -225,6 +239,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `last_stop` | null, or the latest unexpected end of the service: `reason` (Android exit reason such as `low memory`, `crash`, `force stopped`, or `stopped unexpectedly` before Android 11), `at` (epoch seconds) and `restart` (`boot`, `update`, `setup`, `shell`, `open`, `watchdog`, `system`). |
 | `ntfy` | Worst subscription status: `unauthorized`, `error`, `connecting`, `connected`, or `off` when there are no active subscriptions. |
 | `settings_revision`, `mqtt`, `compat` | Current revision, broker status (`off`, `connecting`, `connected`, `error`), compatibility listener (`off`, `listening`, `port in use`). |
+| `tv` | TV state and capability summary: `usage_stats_supported`, `usage_stats_allowed`, `notification_listener_supported`, `notification_listener_connected`, `app_launch_supported`, `volume_fixed`, `navigation_supported`, `app` (`{"package", "label"}` or `null`), and `media` (`{"package", "label", "state", "title", "artist", "album", "duration_ms", "position_ms", "updated_at_ms", "playback_speed", "artwork_hash", "artwork_url"}` or `null`). |
 
 Lifecycle and media events for the latest video card can also carry its `camera` summary. Times start at card acceptance. A reused window has `reused_window: true`. The first frame time survives expiry or a later playback failure.
 
@@ -251,6 +266,8 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `hud` | `open` (boolean), emitted when the TV HUD opens or closes |
 | `chip.button` | `id` (chip), `button` (action ID, or `step_up` / `step_down` for remote step presses on chips with `button.step: true`), optional `occurrence` from the publisher |
 | `card.button` | `id`, `button` (selected button ID); a monitor's also `mode` and `stream_index` |
+| `remote.key` | `key` (learned key ID), `name`, `gesture` = single_press, multi_press, long_press_start or long_press_end, and `count` (2) on multi_press. Sent only for gestures set to `event`, which needs Herald Pro. |
+| `remote_keys.changed` | `revision` of the saved remote key list |
 | `card.media` | `id`, `kind` image or video, `state` shown (image), playing (first video frame) or failed, `ms` since acceptance. Video failure after rendering includes `after_first_frame:true`. A video failure with a known cause includes `failure`: host, connect, timeout, login, not_found, status, format, decode, audio, no_picture, webrtc, relay, certificate (an `rtsps` certificate was refused) or tls (the TLS connection failed). After a switch to `video.fallback`, events include `fallback` with the first source's failure reason (or `unknown`). |
 | `video.offer` | `id`, `token`, `attempt`: a `webrtc` source has a WebRTC offer ready at `GET /v1/webrtc/<token>`. Sent only to the client that owns the token. |
 | `video.closed` | `id`, `token`, `attempt`: the player for that attempt was released. Close the camera session. A monitor may open the token again. Owner only. |
@@ -260,6 +277,8 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `screen`, `sound` | `on` (screen) or `playing` (sound), boolean |
 | `settings.changed` | `revision` |
 | `client.paired`, `client.removed` | `client` name |
+| `tv.app` | `package`, `label`; emitted when the foreground app changes (polled every 2000 ms while the screen is on). |
+| `tv.media` | `active` (boolean), `state`, plus now-playing metadata (`package`, `label`, `title`, `artist`, `album`, `duration_ms`, `position_ms`, `updated_at_ms`, `playback_speed`, `artwork_hash`, `artwork_url`) when `active` is `true`, or `active: false, state: "idle"` when all sessions end. Debounced by 500 ms; position-only updates do not emit events. |
 
 ## Cards and cached pictures
 
@@ -337,9 +356,9 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 |---|---|
 | `id`, `category` | ID defaults to random 16 hex. Category defaults to `general`; unknown valid category IDs also resolve to `general`. |
 | `title`, `message`, `from` | Strings truncated without splitting a surrogate pair at 120, 1000 and 40 UTF-16 code units. Sender displays as “From …”. |
-| `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s) or `data` (base64, 1048576 decoded bytes). Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
+| `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s; optional `headers` map with the same bounds, forbidden names, and redaction rules as `video.headers`, redirects disabled, needs `media_headers_v1`) or `data` (base64, 1048576 decoded bytes). Multi-frame GIFs via `url`, `key`, or `data` animate on Android 9+ (API 28+) up to 120 frames and 1920x1080 canvas, downscaled to at most 720 px edge and 518,400 pixels per frame, and pause while hidden or retiring; Android 8 and out-of-bounds GIFs show the first frame as a still, under the same 2 MiB upload/fetch and 1 MiB inline base64 limits. Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
 | `video` | Exactly one source: `url` (RTSP, RTSPS, HTTP/S progressive, HLS or DASH), `whep`, `webrtc` (see [WebRTC sources](#webrtc-sources)), `mjpeg` or `snapshot` (see [MJPEG, snapshot and decoder options](#mjpeg-snapshot-and-decoder-options)). Optional booleans `tcp` (force RTP over TCP, default true. Set false to try UDP first; RTSPS always carries RTP inside its TLS connection), `muted` (defaults according to style.video_sound), `timeout` (integer 3–60 seconds, default 12), `decoder` (`auto`, `hardware`, `software`), and `buffer_ms` (`100`–`10000`). An `rtsps` URL uses port 322 when it names none. Its certificate must chain to the TV's trusted authorities and name the URL's host, unless `cert_sha256` (64 lowercase hex digits, SHA-256 of the camera's DER certificate) names the one certificate to accept. Optional `fallback` (only next to `url`, on TVs that list `fallback` in `video_transports`) is an object with one `mjpeg` URL (`http` or `https`): when the `url` source fails before its first frame, the card switches once to it and shows **Backup view** in a corner of the picture. No SmoothStreaming. |
-| `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url`. Omit the top-level `image` when using a preview. The TV labels the still with its local snapshot time and hides it on the first live frame. A missing or expired still leaves video running. Stills expire after 120 seconds. |
+| `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url` (with optional `headers` alongside `url`, needs `media_headers_v1`). Omit the top-level `image` when using a preview. The TV labels the still with its local snapshot time and hides it on the first live frame. A missing or expired still leaves video running. Stills expire after 120 seconds. |
 | `metrics` | Optional array of 1–6 structured native metric rows rendered without a WebView. Each object requires `label` (1–32 chars) and accepts optional `value` (up to 32 chars), optional `progress` (integer 0–100, draws a bar), and optional `color` (`#RRGGBB`, or `#AARRGGBB` on TV app 0.7.4 or newer, defaults to card accent). |
 | `web` | Optional sandboxed WebView widget object (mutually exclusive with `video` and `wall`): required `url` (`http://` or `https://`), optional `height` (`0` default to auto-fit rendered content height, or explicit 120–900 px at 1080p), `zoom` (50–200 %, default 100), and `interactive` (boolean, default false, enables touch/pointer input on the WebView while remote D-pad keys stay with Herald overlay buttons). At most one live WebView card is held in memory at a time; an older web card freezes to a snapshot when another arrives or as it animates out. Navigation is restricted to the initial `http`/`https` origin. The TV WebView is unauthenticated, so Home Assistant dashboards need trusted-network login bypass or an unauthenticated URL. |
 | `buttons` | Up to three objects with unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `icon` (`mdi:<name>` or `emoji:<1–8 code points>`) draws before the label; with an icon the label may be omitted, which makes a compact icon-only button. `keep: true` on an event button reports `card.button` without ending the card. Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`, or `#AARRGGBB` on TV app 0.7.4 or newer. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
@@ -370,6 +389,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | sound_volume | Integer 0–100 | 60 |
 | video_sound | on, off. An explicit video.muted boolean overrides it. | off |
 | audio_focus | none, duck (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`), pause (`AUDIOFOCUS_GAIN_TRANSIENT`). Applies to card chimes, spoken cards (unless overridden by `announce.audio_focus` / `announce.duck`), and unmuted camera video. | none |
+| focus_while_shown | true, false. Keeps the `audio_focus` request for as long as the card is on screen and releases it when the card ends. Most players pause (`pause`) or duck (`duck`) until then. Needs `focus_hold_v1`. | false |
 | show_here | true, false | true |
 | over_playback | show, skip | show |
 | night | normal, dim, hide | normal |
@@ -403,6 +423,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | button_spacing | compact, normal, roomy | normal |
 | button_background, button_text_color | #RRGGBB fill and label for an unselected action | #303A46, #DCE3EA |
 | button_focus_background, button_focus_text_color | #RRGGBB fill and label for the action selected with the remote | #526579, #F3F6F8 |
+| focus_ring | `normal`, `strong`, `large`. Thicker double-contrast focus outline and subtle scale lift on card buttons, chip buttons, Quick Controls tiles, and the Close HUD button. Needs `focus_ring_v1`. | normal |
 | label | none, category (uppercase category name) | none |
 | padding | compact, normal, roomy. Inner spacing around card text and headers. | normal |
 | image_position | bottom, left, right. Still image placement on non-camera image cards. | bottom |
@@ -528,7 +549,7 @@ Chip `style.transition_in` and `style.transition_out` take the card transition n
 
 Chip `visibility` (`always`, `with_cards` or `on_demand`) overrides `display.chip_visibility` for that chip; omit it or send null to follow the TV. An open-door alert can show always while a summary waits for the HUD.
 
-Chip `style` accepts `chip_shape`, `chip_size`, `chip_padding`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color` (`chip_gap` is read from `display.chip_look`, not per chip). Colors use #RRGGBB, or #AARRGGBB on TV app 0.7.4 or newer. Set `icon_color` to `auto` to use the chip color. An icon-only circle stays square. A circle with a label uses a pill. Omit `style` for the existing chip appearance.
+Chip `style` accepts `chip_shape`, `chip_size`, `chip_padding`, `focus_ring`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color` (`chip_gap` is read from `display.chip_look`, not per chip). Colors use #RRGGBB, or #AARRGGBB on TV app 0.7.4 or newer. Set `icon_color` to `auto` to use the chip color. An icon-only circle stays square. A circle with a label uses a pill. Omit `style` for the existing chip appearance.
 
 A missing or null `look` inherits `display.chip_look`. A missing or null `position` inherits `display.chip_placement`. Valid positions are top_left, top, top_right, bottom_left, bottom and bottom_right. An unknown look string gives 400 `bad look`. A non-string look or invalid position gives 400 `bad chip`. Deleting a chip's named look preserves the stored name, ID and expiry. The chip draws with the display look until its named look exists again.
 
@@ -637,6 +658,95 @@ herald -sS -H @<(auth) -X PUT "$box/v1/looks/notice" --json '{"name":"Notice","s
 
 ```bash
 herald -sS -H @<(auth) -X DELETE "$box/v1/looks/notice"
+```
+
+## Remote keys
+
+The remote-shortcut edition can learn buttons on a remote and run an action on a press, a hold or a double press. Other editions answer 404 `not available` on these routes. Setup on the TV is in [Remote keys](SETUP.md#remote-keys).
+
+A learned key is an object:
+
+| Field | Meaning |
+|---|---|
+| `id` | 1–32 lowercase letters, digits or underscores, unique in the list. It stays the same when the key is renamed. |
+| `name` | 1–40 printable characters. |
+| `key_code` | Android key code, 1–400. Home (3), Power (26), Sleep (223), Wakeup (224), Assist (219), Voice assist (231) and 0 are refused. |
+| `device` | Android input device descriptor of one remote (up to 64 characters), or null for any remote. |
+| `device_name` | Remote name for display only (up to 64 characters), or null. |
+| `press`, `hold`, `double` | `none`, `hud` (open the HUD), `monitor` (focus the parked monitor) or `event` (send `remote.key`). At least one is not `none`. Missing means `none`. |
+| `keep_normal` | True to let the button do its normal job as well. Default false. |
+
+No two keys share a `key_code` and `device`. A list holds up to 16 keys. Herald Free runs one key with one `hud` or `monitor` action. Herald Pro is needed for `event` actions, a second key, or a second action on one key. A TV that loses Pro keeps its list but runs only the first `hud` or `monitor` action.
+
+### `GET /v1/remote_keys`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| No fields. | `ok`, `revision`, `keys`, `learning` (a learn is waiting), `pro_required` (the list needs Herald Pro). | Shared checks; 404 `not available`. |
+
+### `PUT /v1/remote_keys`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| Exactly `{"revision": n, "keys": [...]}`, with the revision from GET. Replaces the whole list. | Same as GET after saving. Emits `remote_keys.changed`. Saving a `hud` or `monitor` key on Herald Free turns the classic shortcut mode off, so there is one free shortcut. | Shared checks; 404 `not available`; 400 `bad json`; 400 `bad remote key` with a `field` such as `keys[0].key_code` or `revision`; 409 `revision changed`; 402 Herald Pro required, except when a TV that lost Pro saves a list no longer than the one it has; 500 `store failed`. |
+
+```bash
+herald -sS -H @<(auth) -X PUT "$box/v1/remote_keys" \
+  --json '{"revision":0,"keys":[{"id":"red","name":"Red","key_code":183,"press":"hud"}]}'
+```
+
+### `POST /v1/remote_keys/learn`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| Optional `{"timeout": 1–30}` in seconds, default 20. | `ok`, `key_code`, `key_name`, `device`, `device_name` of the next button pressed. The TV shows "Press a button on the remote to add it" while it waits, and the press itself does nothing else. | Shared checks; 404 `not available`; 400 `bad json`; 400 `bad remote key` with `field` `timeout`; 409 `shortcut off` when the Accessibility service is not connected; 409 `learning` when another learn is waiting; 408 `no key`. |
+
+```bash
+herald -sS -H @<(auth) -X POST "$box/v1/remote_keys/learn" --json '{"timeout":20}'
+```
+
+## TV state and control
+
+TV state routes (`GET /v1/tv/apps`, `GET /v1/tv/artwork`, and the `tv` status object / `tv.app` / `tv.media` events) are Free. TV control routes (`POST /v1/tv/launch` and `POST /v1/tv/media`) require Herald Pro and answer HTTP `402` without it. Google Play builds (`edition: play`) omit `PACKAGE_USAGE_STATS` and `BIND_NOTIFICATION_LISTENER_SERVICE`, report `tv_state_v1: false`, always answer `404 no artwork` on `GET /v1/tv/artwork`, and keep `<queries>` app listing/launch and `AudioManager` media/volume commands.
+
+### `GET /v1/tv/apps`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| No fields. Free. | `ok`, `apps`: list of up to 200 launchable apps (`package`, `label`, `leanback`) discovered via manifest `<queries>` (never `QUERY_ALL_PACKAGES`), sorted by lowercase label then package, excluding `co.tbrkr.herald`. | Shared checks; 405 `method not allowed`. |
+
+```bash
+herald -sS -H @<(auth) "$box/v1/tv/apps"
+```
+
+### `GET /v1/tv/artwork`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| No fields. Free. | HTTP 200 binary `image/jpeg` (`Cache-Control: no-store`, at most 512x512 px and 128 KiB) for the active media session's current `artwork_hash`. | Shared checks; 405 `method not allowed`; 404 `no artwork` when no artwork is cached or on the Google Play edition. |
+
+```bash
+herald -sS -H @<(auth) "$box/v1/tv/artwork" -o artwork.jpg
+```
+
+### `POST /v1/tv/launch`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| `{"package"?: "...", "uri"?: "..."}` (at least one required; both allowed to scope a deep link to a package). Package max 160 chars (`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$`); URI max 2048 chars (rejects `file`, `content`, `javascript`, `data`, `intent` schemes and whitespace or control chars). Requires Herald Pro. | `ok`, `package`, `component`, `uri`. Android suppresses background activity launches for 5 s after pressing Home (`STOP_APP_SWITCHES` cooldown) even with overlay permission granted. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request` (unknown keys or neither field), 400 `bad package`, 400 `bad uri`; 402 `Herald Pro required for TV app launch`; 409 `not available`; 409 `overlay not allowed` (API 29+ when overlay permission is missing); 404 `app not found`. |
+
+```bash
+herald -sS -H @<(auth) -X POST "$box/v1/tv/launch" --json '{"package":"com.google.android.youtube.tv"}'
+```
+
+### `POST /v1/tv/media`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| `{"command": "...", "package"?: "..."}` where `command` is one of `play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`. Requires Herald Pro. | `ok`, `command`, `method` (`transport`, `audio_manager`, or `accessibility`), plus `package` for playback commands or `volume_fixed` for volume/mute commands. Playback commands prefer `MediaController.TransportControls` when the notification listener is connected and fall back to `AudioManager.dispatchMediaKeyEvent` (Google Play uses `AudioManager` directly). `home` and `back` require the `remote_shortcut` edition with the Accessibility service bound. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request`, 400 `bad command`, 400 `bad package`; 402 `Herald Pro required for TV media control`; 404 `not available` (`home`/`back` on non-`remote_shortcut` editions); 409 `shortcut off` (`home`/`back` while unbound). |
+
+```bash
+herald -sS -H @<(auth) -X POST "$box/v1/tv/media" --json '{"command":"play_pause"}'
 ```
 
 ## Settings and categories

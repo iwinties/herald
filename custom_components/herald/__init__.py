@@ -85,6 +85,11 @@ async def _options_updated(hass, entry):
         return
     box = entry.runtime_data
     box.async_update_listeners()
+    if isinstance(box.data, dict):
+        # Turning ADB on makes an open overlay_missing or shortcut_off repair fixable right away.
+        box._check_overlay(box.data)
+        box._check_shortcut(box.data)
+        box._check_tv_grants(box.data)
     if getattr(box, "quick_controls", None):
         await box.quick_controls.async_reload()
 
@@ -95,6 +100,11 @@ async def async_unload_entry(hass, entry):
     if await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         box = entry.runtime_data
         ir.async_delete_issue(hass, DOMAIN, box.issue_id())
+        ir.async_delete_issue(hass, DOMAIN, box.overlay_issue_id())
+        ir.async_delete_issue(hass, DOMAIN, box.shortcut_issue_id())
+        ir.async_delete_issue(hass, DOMAIN, box.usage_stats_issue_id())
+        ir.async_delete_issue(hass, DOMAIN, box.media_listener_issue_id())
+        ir.async_delete_issue(hass, DOMAIN, box.adb_issue_id())
         if box.event_task:
             box.event_task.cancel()
         if getattr(box, "quick_controls", None):

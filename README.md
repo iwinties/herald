@@ -21,9 +21,9 @@ Herald shows notifications, live cameras, Quick Controls, and Home Assistant Lov
 
 ### Free core & optional Herald Pro
 
-Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimited local notifications, live cameras and multi-cam walls, Cast & TV voice announcements, 10 built-in Looks plus custom Looks & Google Fonts, and HUD Quick Controls for up to **3 entities**.
+Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimited local notifications, live cameras and multi-cam walls, Cast & TV voice announcements, TV state in Home Assistant (current app, now playing, artwork), 10 built-in Looks plus custom Looks & Google Fonts, one remote shortcut key, and HUD Quick Controls for up to **3 entities**.
 
-**[Herald Pro](https://herald.tbrkr.co/#pro)** ($5.99 one-time — covers every TV in your home, verified offline with no subscription) unlocks **embedded Home Assistant Lovelace / Web dashboard cards**, **configurable native Metrics cards**, **Quick Controls for up to 10 entities** with a 2-column grid, custom panel dock styling & live dimmer/thermostat stepping, **14 extra Pro Looks**, and extra visual effects (backdrop blur, gradients, corner brackets, and edge glow). Activate in seconds by scanning a QR code on one TV — Home Assistant syncs Pro to all other paired TVs automatically.
+**[Herald Pro](https://herald.tbrkr.co/#pro)** ($5.99 one-time — covers every TV in your home, verified offline with no subscription) unlocks **embedded Home Assistant Lovelace / Web dashboard cards**, **configurable native Metrics cards**, **Quick Controls for up to 10 entities** with a 2-column grid, custom panel dock styling & live dimmer/thermostat stepping, **TV app launch & media/volume controls**, **up to 16 learnable remote keys with Home Assistant triggers**, **monitor feed switching & Follow motion**, **14 extra Pro Looks**, and extra visual effects (backdrop blur, gradients, corner brackets, and edge glow). Activate in seconds by scanning a QR code on one TV — Home Assistant syncs Pro to all other paired TVs automatically.
 
 ### Get started
 
@@ -33,7 +33,7 @@ Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimite
 
    [![Open Herald in your Home Assistant Marketplace](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add the Herald integration to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-   Then start from a ready-made [blueprint](docs/HOME_ASSISTANT.md#blueprints): a doorbell or motion camera, phone notifications, Now Playing or timers, and with Herald Pro a live sensor card or a dashboard you can open from the remote.
+   Then start from a ready-made [blueprint](docs/HOME_ASSISTANT.md#blueprints): a doorbell or motion camera with quick replies, phone notifications, Now Playing or timers, and with Herald Pro a motion-following camera monitor, a live sensor card, or a dashboard you can open from the remote.
 
 | Connect with | Guide |
 |---|---|
@@ -42,8 +42,8 @@ Everything in Herald’s core is **free and open source (Apache 2.0)**: unlimite
 | MQTT clients or HA MQTT discovery | [Topics and broker setup](docs/MQTT.md) |
 | Home Assistant, including Cast speakers | [Install and pair](docs/HOME_ASSISTANT.md#install) · [Integration features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [HUD Quick Controls](docs/QUICK_CONTROLS.md) · [Dashboard and automation examples](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) |
 | Box voice, Piper and other Home Assistant voices | [Voice setup and caching](docs/VOICE.md) |
-| TvOverlay senders and migrating Android TV notifications | [Compatibility](docs/COMPAT.md) |
+| Moving from TvOverlay, PiPup or Notifications for Android TV | [Migration guide](docs/MIGRATION.md) · [TvOverlay compatibility listener](docs/COMPAT.md) |
 
 Questions, setups and ideas go in [Discussions](https://github.com/iwinties/herald/discussions). Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
 
-[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.4 changes and upgrade notes](CHANGELOG.md#074) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+[herald.tbrkr.co](https://herald.tbrkr.co) · [0.7.5 changes and upgrade notes](CHANGELOG.md#075) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)

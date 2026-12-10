@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.7.4";
+    static final String VERSION = "0.7.5";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -202,6 +202,7 @@ public class HeraldService extends Service implements Backend {
     private final SoundDecision sound = new SoundDecision(SystemClock.elapsedRealtime());
     private HandlerThread soundThread;
     private Handler soundHandler;
+    private TvState tvState;
     private Handler main;
     private Thread worker;
 
@@ -294,6 +295,10 @@ public class HeraldService extends Service implements Backend {
 
     @Override public String edition() {
         return detectEdition(this);
+    }
+
+    @Override public boolean animatedGifSupported() {
+        return android.os.Build.VERSION.SDK_INT >= 28;
     }
 
     @Override public String videoDecoder() {
@@ -394,6 +399,7 @@ public class HeraldService extends Service implements Backend {
             boolean on = Intent.ACTION_SCREEN_ON.equals(intent.getAction());
             events.add("screen", Json.fields("on", on));
             overlay.cards.screen(on);
+            if (tvState != null) tvState.onScreenChanged(on);
         }
     };
 
@@ -500,7 +506,12 @@ public class HeraldService extends Service implements Backend {
         advertisedName = settings.name();
         Entitlements.setPlayBuild(readPlayBuildFlag(this));
         entitlements = new Entitlements(new File(getFilesDir(), "license.token"));
-        entitlements.setOnChange(() -> events.add("license.changed", entitlements.status()));
+        entitlements.setOnChange(() -> {
+            events.add("license.changed", entitlements.status());
+            MonitorShortcut.keysChanged(); // Pro decides which learned keys run.
+        });
+        PlayActivation.reconcile(this, entitlements, o -> {});
+        loadRemoteKeys();
         settings.setEntitlements(entitlements);
         chips = new ChipBoard(new File(getFilesDir(), "chips.json"), System::currentTimeMillis,
                 settings::hasLook, settings::migratedLook, settings::resolveExternalLookId);
@@ -532,6 +543,7 @@ public class HeraldService extends Service implements Backend {
         configureCompat(settings.document());
         new Thread(this::listenCompat, "herald-compat").start();
         instance = this;
+        MonitorShortcut.keysChanged();
         newEngine();
         worker = new Thread(this::work, "herald-worker");
         worker.start();
@@ -539,6 +551,7 @@ public class HeraldService extends Service implements Backend {
         soundThread.start();
         soundHandler = new Handler(soundThread.getLooper());
         soundHandler.post(sampleSound);
+        tvState = new TvState(this, events, detectEdition(this), this::overlayAllowed, this::screenOn);
         ntfy.configure(settings.ntfyPrivate());
         new Thread(this::listen, "herald-http").start();
     }
@@ -575,6 +588,7 @@ public class HeraldService extends Service implements Backend {
         if (discovery != null) discovery.close();
         if (soundHandler != null) soundHandler.removeCallbacks(sampleSound);
         if (soundThread != null) soundThread.quitSafely();
+        if (tvState != null) tvState.close();
         if (screenRegistered) unregisterReceiver(screenReceiver);
         if (auth != null) auth.close();
         if (pairingWindow != null) pairingWindow.close();
@@ -599,6 +613,12 @@ public class HeraldService extends Service implements Backend {
                 try { if (audio != null) audio.abandonAudioFocusRequest(req); } catch (RuntimeException ignored) {}
             }
             videoFocus.clear();
+        }
+        synchronized (cardFocus) {
+            for (AudioFocusRequest req : cardFocus.values()) {
+                try { if (audio != null) audio.abandonAudioFocusRequest(req); } catch (RuntimeException ignored) {}
+            }
+            cardFocus.clear();
         }
         if (wake != null && wake.isHeld()) wake.release();
         super.onDestroy();
@@ -639,8 +659,110 @@ public class HeraldService extends Service implements Backend {
             try { lastStop = Json.parse(stop); } catch (RuntimeException malformed) { lastStop = null; }
         }
         fields.put("last_stop", lastStop);
+        if ("remote_shortcut".equals(detectEdition(this))) {
+            try { fields.put("remote_shortcut", MonitorShortcut.status(this)); }
+            catch (RuntimeException e) { Log.w(TAG, "remote shortcut status unavailable", e); }
+        }
         fields.put("compat", compatStatus);
+        if (tvState != null) fields.put("tv", tvState.status());
         return fields;
+    }
+
+    @Override public boolean tvStateSupported() {
+        return tvState != null && tvState.tvStateSupported();
+    }
+
+    @Override public List<Map<String, Object>> tvApps() {
+        return tvState == null ? java.util.Collections.emptyList() : tvState.apps();
+    }
+
+    @Override public TvControl.Artwork tvArtwork() {
+        return tvState == null ? null : tvState.artwork();
+    }
+
+    @Override public Map<String, Object> tvLaunch(TvControl.LaunchRequest req) {
+        if (tvState == null) throw new Api.Failure(503, "tv state unavailable");
+        return tvState.launch(req);
+    }
+
+    @Override public Map<String, Object> tvMedia(TvControl.MediaRequest req) {
+        if (tvState == null) throw new Api.Failure(503, "tv state unavailable");
+        return tvState.media(req);
+    }
+
+    // ---- Learned remote keys (PLAN-20261209-remote-key-triggers T02) ----
+
+    private final Object remoteKeyLock = new Object();
+    private SharedPreferences remoteKeyPrefs;
+    private volatile List<RemoteKeys.Mapping> remoteKeyList = new ArrayList<>();
+
+    private void loadRemoteKeys() {
+        remoteKeyPrefs = getSharedPreferences("remote_keys", MODE_PRIVATE);
+        String stored = remoteKeyPrefs.getString("keys", null);
+        if (stored == null) return;
+        try { remoteKeyList = RemoteKeys.parse(Json.parseValue(stored)); }
+        catch (RuntimeException unreadable) { Log.w(TAG, "remote keys: ignoring an unreadable stored list"); }
+    }
+
+    List<RemoteKeys.Mapping> storedRemoteKeys() { return remoteKeyList; }
+
+    /** The learned keys that run now: all of them with Pro, otherwise the one free hud or monitor action. */
+    List<RemoteKeys.Mapping> activeRemoteKeys() {
+        Entitlements e = entitlements;
+        return RemoteKeys.active(remoteKeyList, e != null && e.isPro());
+    }
+
+    Map<String, Object> remoteKeysDocument() {
+        synchronized (remoteKeyLock) {
+            List<RemoteKeys.Mapping> keys = remoteKeyList;
+            return Json.fields("revision", remoteKeyPrefs.getInt("revision", 0), "keys", RemoteKeys.toJson(keys),
+                    "learning", MonitorShortcut.learning(), "pro_required", RemoteKeys.needsPro(keys));
+        }
+    }
+
+    @Override public Map<String, Object> remoteKeys() { return remoteKeysDocument(); }
+
+    @Override public Map<String, Object> putRemoteKeys(Map<String, Object> body) {
+        for (String key : body.keySet())
+            if (!key.equals("revision") && !key.equals("keys")) throw new RemoteKeys.Invalid(key);
+        Object rawRevision = body.get("revision");
+        if (!(rawRevision instanceof Number)) throw new RemoteKeys.Invalid("revision");
+        double asked = ((Number) rawRevision).doubleValue();
+        if (asked != Math.floor(asked)) throw new RemoteKeys.Invalid("revision");
+        if (!body.containsKey("keys")) throw new RemoteKeys.Invalid("keys");
+        List<RemoteKeys.Mapping> next = RemoteKeys.parse(body.get("keys"));
+        boolean pro;
+        synchronized (remoteKeyLock) {
+            int revision = remoteKeyPrefs.getInt("revision", 0);
+            if (asked != revision) throw new Api.Failure(409, "revision changed");
+            List<RemoteKeys.Mapping> old = remoteKeyList;
+            pro = entitlements.isPro();
+            // A list stored under Pro stays editable after a downgrade as long as it does not grow.
+            if (RemoteKeys.needsPro(next) && !pro && !(RemoteKeys.needsPro(old) && next.size() <= old.size()))
+                entitlements.requirePro("remote key triggers");
+            saveRemoteKeys(next, revision + 1);
+            events.add("remote_keys.changed", Json.fields("revision", revision + 1));
+        }
+        // One free shortcut: a learned hud or monitor key replaces the classic Hold mode.
+        if (!pro && hasShortcutAction(next)) MonitorShortcut.select(this, 0);
+        MonitorShortcut.keysChanged();
+        return remoteKeysDocument();
+    }
+
+    private void saveRemoteKeys(List<RemoteKeys.Mapping> keys, int revision) {
+        boolean saved = remoteKeyPrefs.edit().putString("keys", Json.stringify(RemoteKeys.toJson(keys)))
+                .putInt("revision", revision).commit();
+        if (!saved) throw new Api.Failure(500, "store failed");
+        remoteKeyList = keys;
+    }
+
+    private static boolean hasShortcutAction(List<RemoteKeys.Mapping> keys) {
+        for (RemoteKeys.Mapping m : keys) if (m.has("hud") || m.has("monitor")) return true;
+        return false;
+    }
+
+    @Override public Map<String, Object> learnRemoteKey(int timeoutSeconds) {
+        return MonitorShortcut.learn(this, timeoutSeconds * 1000L);
     }
 
     private final Runnable sampleSound = new Runnable() {
@@ -665,6 +787,27 @@ public class HeraldService extends Service implements Backend {
     }
 
     private final Map<Long, AudioFocusRequest> videoFocus = new java.util.HashMap<>();
+    /** Focus held for a focus_while_shown card's time on screen, by card id (doorbell answer mode T01). */
+    private final Map<String, AudioFocusRequest> cardFocus = new java.util.HashMap<>();
+
+    @Override public void holdCardFocus(String id, String mode) {
+        synchronized (cardFocus) {
+            if (cardFocus.containsKey(id)) return;
+            AudioFocusRequest req = requestAudioFocus(mode);
+            if (req != null) cardFocus.put(id, req);
+            else Log.i(TAG, "card focus refused");
+        }
+    }
+
+    @Override public void releaseCardFocus(String id) {
+        synchronized (cardFocus) {
+            AudioFocusRequest req = cardFocus.remove(id);
+            if (req != null && audio != null) {
+                try { audio.abandonAudioFocusRequest(req); }
+                catch (RuntimeException e) { Log.w(TAG, "card audio focus release failed"); }
+            }
+        }
+    }
 
     @Override public void ownVideoAudio(long generation, boolean playing) {
         ownVideoAudio(generation, playing, "none");

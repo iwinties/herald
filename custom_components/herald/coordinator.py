@@ -1,4 +1,5 @@
 import asyncio
+from collections import OrderedDict
 import logging
 import time
 from datetime import timedelta
@@ -6,6 +7,7 @@ from datetime import timedelta
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -15,10 +17,20 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import ApiError, HeraldClient
-from . import const, pro, webrtc
+from . import camera_health, const, pro, webrtc
 from .const import DOMAIN
 from .services import update_snapshots
 from .support import AudioReceipts, CameraEvents, ConnectionHealth
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def shortcut_in_use(shortcut):
+    """True while a classic shortcut mode is set or a learned remote key runs: both need the TV's service."""
+    if not isinstance(shortcut, dict):
+        return False
+    active = shortcut.get("active")
+    return shortcut.get("mode") not in (None, "off") or (isinstance(active, int) and active > 0)
 
 
 def writable(value, parent=None):
@@ -58,10 +70,15 @@ class Box(DataUpdateCoordinator):
         self.event_task = None
         self.health = ConnectionHealth()
         self.camera_events = CameraEvents()
+        self.camera_cards = OrderedDict()
         self.camera_prepare = None
         self.audio_receipts = AudioReceipts()
         self.snapshot_lock = asyncio.Lock()
         self.unreachable_since = None
+        self.shortcut_off_since = None
+        self.adb_restart = None
+        self._adb_restart_at = None
+        self._adb_restart_task = None
         self.webrtc = webrtc.tokens()
         self.webrtc_stats = webrtc.stats()
         self.webrtc_store = webrtc.store_for(hass, entry.unique_id)
@@ -69,6 +86,11 @@ class Box(DataUpdateCoordinator):
         self.event_stream = None
         self.webrtc_closed = False
         self.quick_controls = None
+        self.remote_keys = None
+        self._remote_keys_task = None
+        self.tv_apps = []
+        self._tv_apps_at = 0.0
+        self._tv_apps_task = None
         self._last_pro = None
 
     @property
@@ -92,6 +114,191 @@ class Box(DataUpdateCoordinator):
 
     def issue_id(self):
         return f"not_receiving_{self.entry.entry_id}"
+
+    def adb_issue_id(self):
+        return f"adb_unavailable_{self.entry.entry_id}"
+
+    async def async_note_adb(self, exc=None):
+        """Record an ADB outcome: success clears adb_unavailable; ADB refused or unauthorized on a TV still on the network raises it."""
+        from . import adb_updater
+
+        if exc is None:
+            ir.async_delete_issue(self.hass, DOMAIN, self.adb_issue_id())
+            return
+        options = self.entry.options or {}
+        if (
+            not isinstance(exc, adb_updater.AdbUpdateError)
+            or exc.code not in ("adb_auth_required", "adb_connect_failed")
+            or not options.get("adb_update_enabled")
+        ):
+            return
+        try:
+            reach = await adb_updater.probe_tcp(
+                self.entry.data["host"], int(options.get("adb_port") or 5555)
+            )
+            if reach == "unreachable":
+                return
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                self.adb_issue_id(),
+                is_fixable=True,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="adb_unavailable",
+                translation_placeholders={"name": self.entry.title},
+                data={"entry_id": self.entry.entry_id},
+            )
+        except Exception:
+            _LOGGER.debug(
+                "Herald on %s: could not record ADB status",
+                self.entry.title,
+                exc_info=True,
+            )
+
+    def _maybe_restart_over_adb(self, now):
+        """Ask an unreachable TV to start Herald again over ADB (PLAN-20261209-reliability-pack T03)."""
+        options = self.entry.options or {}
+        if not (options.get("adb_update_enabled") and options.get("adb_restart_enabled", True)):
+            return
+        if (self.data or {}).get("screen_on") is not True or self.unreachable_since is None:
+            return
+        if now - self.unreachable_since < const.ADB_RESTART_AFTER:
+            return
+        if self._adb_restart_task is not None and not self._adb_restart_task.done():
+            return
+        if self._adb_restart_at is not None and now - self._adb_restart_at < const.ADB_RESTART_EVERY:
+            return
+        self._adb_restart_at = now
+        self._adb_restart_task = self.hass.async_create_background_task(
+            self._restart_over_adb(options), "herald adb restart"
+        )
+
+    async def _restart_over_adb(self, options):
+        from . import adb_updater
+
+        try:
+            key_path, _ = await adb_updater.ensure_adb_key(self.hass, options.get("adb_key_path") or None)
+            result = await adb_updater.restart_receiver_over_adb(
+                self.hass, self.entry.data["host"], int(options.get("adb_port") or 5555), key_path
+            )
+        except adb_updater.AdbUpdateError as exc:
+            result = "failed"
+            _LOGGER.warning("Herald on %s: ADB restart failed (%s)", self.entry.title, exc.code)
+            await self.async_note_adb(exc)
+        except Exception:  # never let a background restart raise
+            result = "failed"
+            _LOGGER.warning("Herald on %s: ADB restart failed", self.entry.title)
+        else:
+            await self.async_note_adb()
+            _LOGGER.info("Herald on %s: asked Herald to start again over ADB (%s)", self.entry.title, result)
+        self.adb_restart = {"at": dt.utcnow().isoformat(), "result": result}
+
+    def shortcut_issue_id(self):
+        return f"shortcut_off_{self.entry.entry_id}"
+
+    def _check_shortcut(self, data):
+        """Raise shortcut_off after SHORTCUT_OFF_AFTER s of a set-up shortcut or learned key being off while the TV is on."""
+        shortcut = data.get("remote_shortcut")
+        healthy = not shortcut_in_use(shortcut) or (
+            shortcut.get("enabled") is True and shortcut.get("bound") is True
+        )
+        if healthy:
+            self.shortcut_off_since = None
+            ir.async_delete_issue(self.hass, DOMAIN, self.shortcut_issue_id())
+            return
+        if data.get("screen_on") is not True:
+            return
+        now = time.monotonic()
+        if self.shortcut_off_since is None:
+            self.shortcut_off_since = now
+        if now - self.shortcut_off_since < const.SHORTCUT_OFF_AFTER:
+            return
+        options = self.entry.options or {}
+        fixable = bool(options.get("adb_update_enabled") and options.get("adb_restart_enabled", True))
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self.shortcut_issue_id(),
+            is_fixable=fixable,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            # hassfest allows a description or a fix flow per translation key, not both.
+            translation_key="shortcut_off_fix" if fixable else "shortcut_off",
+            translation_placeholders={"name": self.entry.title},
+            data={"entry_id": self.entry.entry_id},
+        )
+
+    def overlay_issue_id(self):
+        return f"overlay_missing_{self.entry.entry_id}"
+
+    def _check_overlay(self, data):
+        """Raise overlay_missing while the TV reports no overlay permission (Fire TV has no setting for it)."""
+        if not isinstance(data, dict) or data.get("overlay_allowed") is not False:
+            ir.async_delete_issue(self.hass, DOMAIN, self.overlay_issue_id())
+            return
+        fixable = bool((self.entry.options or {}).get("adb_update_enabled"))
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self.overlay_issue_id(),
+            is_fixable=fixable,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="overlay_missing_fix" if fixable else "overlay_missing",
+            translation_placeholders={"name": self.entry.title},
+            data={"entry_id": self.entry.entry_id},
+        )
+
+    def usage_stats_issue_id(self):
+        return f"usage_stats_missing_{self.entry.entry_id}"
+
+    def media_listener_issue_id(self):
+        return f"media_listener_missing_{self.entry.entry_id}"
+
+    def _check_tv_grants(self, data):
+        """Raise opt-in ADB-fixable repairs for TV state grants on sideload editions."""
+        options = self.entry.options or {}
+        eligible = (
+            isinstance(data, dict)
+            and data.get("tv_state_v1") is True
+            and data.get("edition") != "play"
+            and bool(options.get("adb_update_enabled"))
+            and isinstance(data.get("tv"), dict)
+        )
+        tv = data.get("tv") if eligible else {}
+        if eligible and tv.get("usage_stats_supported") is True and tv.get("usage_stats_allowed") is False:
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                self.usage_stats_issue_id(),
+                is_fixable=True,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="usage_stats_missing",
+                translation_placeholders={"name": self.entry.title},
+                data={"entry_id": self.entry.entry_id},
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, self.usage_stats_issue_id())
+        if (
+            eligible
+            and tv.get("notification_listener_supported") is True
+            and tv.get("notification_listener_connected") is False
+        ):
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                self.media_listener_issue_id(),
+                is_fixable=True,
+                is_persistent=False,
+                severity=ir.IssueSeverity.WARNING,
+                translation_key="media_listener_missing",
+                translation_placeholders={"name": self.entry.title},
+                data={"entry_id": self.entry.entry_id},
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, self.media_listener_issue_id())
 
     async def request(self, *args, **kwargs):
         if self.auth_failed:
@@ -118,6 +325,11 @@ class Box(DataUpdateCoordinator):
             self.health.status_at = time.monotonic()
             self.unreachable_since = None
             ir.async_delete_issue(self.hass, DOMAIN, self.issue_id())
+            self._check_shortcut(data)
+            self._check_overlay(data)
+            self._check_tv_grants(data)
+            if not (self.entry.options or {}).get("adb_update_enabled"):
+                ir.async_delete_issue(self.hass, DOMAIN, self.adb_issue_id())
             if "pro" in data:
                 observed_pro = bool(data.get("pro"))
                 if self._last_pro is not None and observed_pro != self._last_pro:
@@ -125,6 +337,22 @@ class Box(DataUpdateCoordinator):
                     self.hass.async_create_task(self._reconcile_observed_tier())
                 else:
                     self._last_pro = observed_pro
+            if (
+                data.get("remote_keys_v1") is True
+                and self.remote_keys is None
+                and (self._remote_keys_task is None or self._remote_keys_task.done())
+            ):
+                self._remote_keys_task = self.hass.async_create_task(
+                    self.async_refresh_remote_keys(force=True)
+                )
+            if (
+                data.get("tv_control_v1") is True
+                and (not self.tv_apps or (time.monotonic() - self._tv_apps_at) >= 300.0)
+                and (self._tv_apps_task is None or self._tv_apps_task.done())
+            ):
+                self._tv_apps_task = self.hass.async_create_task(
+                    self.async_refresh_tv_apps(force=True)
+                )
             return data
         except ApiError as exc:
             if exc.requires_reauth and self.event_task is None:
@@ -132,6 +360,7 @@ class Box(DataUpdateCoordinator):
             now = time.monotonic()
             if self.unreachable_since is None:
                 self.unreachable_since = now
+            self._maybe_restart_over_adb(now)
             if (
                 now - self.unreachable_since >= const.NOT_RECEIVING_AFTER
                 and (self.data or {}).get("screen_on") is True
@@ -140,13 +369,55 @@ class Box(DataUpdateCoordinator):
                     self.hass,
                     DOMAIN,
                     self.issue_id(),
-                    is_fixable=False,
+                    is_fixable=True,
                     is_persistent=False,
                     severity=ir.IssueSeverity.WARNING,
                     translation_key="not_receiving",
                     translation_placeholders={"name": self.entry.title},
+                    data={"entry_id": self.entry.entry_id},
                 )
             raise UpdateFailed(exc.error) from None
+
+    async def async_refresh_remote_keys(self, *, force: bool = False):
+        if force or (self.data or {}).get("remote_keys_v1") is True:
+            try:
+                self.remote_keys = await self.request("GET", "remote_keys")
+            except ApiError as exc:
+                _LOGGER.debug(
+                    "Herald on %s: remote keys fetch failed (%s)",
+                    self.entry.title,
+                    exc.error,
+                )
+        async_dispatcher_send(
+            self.hass, f"herald_remote_keys_{self.entry.entry_id}"
+        )
+
+    async def async_refresh_tv_apps(self, *, force: bool = False):
+        if not force:
+            if (self.data or {}).get("tv_control_v1") is not True:
+                return
+            if self.tv_apps and (time.monotonic() - self._tv_apps_at) < 300.0:
+                return
+        try:
+            reply = await self.request("GET", "tv/apps")
+        except ApiError as exc:
+            _LOGGER.debug(
+                "Herald on %s: TV apps fetch failed (%s)",
+                self.entry.title,
+                exc.error,
+            )
+            return
+        raw = reply.get("apps") if isinstance(reply, dict) else None
+        if isinstance(raw, list):
+            self.tv_apps = [
+                row
+                for row in raw
+                if isinstance(row, dict)
+                and isinstance(row.get("package"), str)
+                and isinstance(row.get("label"), str)
+            ]
+            self._tv_apps_at = time.monotonic()
+            self.async_update_listeners()
 
     async def snapshot(self):
         async with self.snapshot_lock:
@@ -205,6 +476,8 @@ class Box(DataUpdateCoordinator):
                             "herald_event",
                             {"type": "receiver.started", "device_id": self.device_id, "entry_id": self.entry.entry_id},
                         )
+                        if fresh.get("tv_control_v1") is True:
+                            await self.async_refresh_tv_apps(force=True)
                         if self.quick_controls:
                             self.quick_controls.on_card_ended(None)
                             await self.quick_controls.async_sync_all(force=True)
@@ -279,8 +552,12 @@ class Box(DataUpdateCoordinator):
             await self.snapshot()
             if self.quick_controls:
                 self.quick_controls.async_on_display_changed()
+        if kind == "remote_keys.changed":
+            await self.async_refresh_remote_keys()
         data = dict(self.data)
         if kind.startswith("card."):
+            if kind == "card.media":
+                camera_health.on_card_media(self.hass, self, event)
             if "camera" in event:
                 if event["seq"] > data.get("event_seq", 0):
                     data["last_camera"] = event["camera"]
@@ -300,10 +577,28 @@ class Box(DataUpdateCoordinator):
         elif kind == "announce.ended":
             data["last_audio"] = event["result"]
             self.audio_receipts.ended(event.get("job"), event["result"])
+        elif kind == "tv.app":
+            tv = dict(data.get("tv")) if isinstance(data.get("tv"), dict) else {}
+            tv["app"] = {
+                "package": event.get("package"),
+                "label": event.get("label"),
+            }
+            data["tv"] = tv
+        elif kind == "tv.media":
+            tv = dict(data.get("tv")) if isinstance(data.get("tv"), dict) else {}
+            if event.get("active") is False:
+                tv["media"] = None
+            else:
+                tv["media"] = {
+                    k: v
+                    for k, v in event.items()
+                    if k not in {"seq", "time", "type", "active"}
+                }
+            data["tv"] = tv
         # Pushes update entities without postponing the independent 30-second poll.
         self.data = data
         self.async_update_listeners()
-        button = kind in ("card.button", "chip.button") or (
+        button = kind in ("card.button", "chip.button", "remote.key") or (
             kind == "card.ended" and event.get("reason") == "dismissed"
         )
         if button and time.time() * 1000 - event["time"] > 30000:

@@ -1,3 +1,5 @@
+import re
+
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
@@ -235,17 +237,360 @@ def _flatten_qc_input(user_input: dict) -> dict:
     return flat
 
 
+def remote_key_id(name: str | None, taken) -> str:
+    base = re.sub(r"[^a-z0-9_]", "", (name or "").lower().replace(" ", "_"))[:28]
+    if not base:
+        base = "key"
+    candidate = base
+    n = 2
+    while candidate in taken:
+        candidate = f"{base}_{n}"
+        n += 1
+    return candidate
+
+
+_REMOTE_KEY_ACTIONS = [
+    selector.SelectOptionDict(value="none", label="None"),
+    selector.SelectOptionDict(value="hud", label="Open HUD"),
+    selector.SelectOptionDict(value="monitor", label="Focus monitor"),
+    selector.SelectOptionDict(value="event", label="Home Assistant"),
+]
+
+
+def _remote_keys_put_error(exc: ApiError) -> str:
+    if exc.status == 402:
+        return "pro_required"
+    if exc.status == 409:
+        return "revision_changed"
+    if exc.status == 400:
+        return "invalid_key"
+    return "tv_unreachable"
+
+
+def _remote_key_form_schema(defaults: dict, *, has_device: bool) -> vol.Schema:
+    action_selector = selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=_REMOTE_KEY_ACTIONS,
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+    fields: dict = {
+        vol.Required("name", default=defaults.get("name", "")): selector.TextSelector(
+            {"type": "text"}
+        ),
+        vol.Required(
+            "press", default=defaults.get("press", "event")
+        ): action_selector,
+        vol.Required("hold", default=defaults.get("hold", "none")): action_selector,
+        vol.Required(
+            "double", default=defaults.get("double", "none")
+        ): action_selector,
+        vol.Optional(
+            "keep_normal", default=bool(defaults.get("keep_normal", False))
+        ): selector.BooleanSelector(),
+    }
+    if has_device:
+        fields[
+            vol.Optional(
+                "only_this_remote",
+                default=bool(defaults.get("only_this_remote", False)),
+            )
+        ] = selector.BooleanSelector()
+    return vol.Schema(fields)
+
+
 class SpeakerOptions(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if self.config_entry.unique_id != SPEAKERS:
+            box = getattr(self.config_entry, "runtime_data", None)
             menu = ["quick_controls"]
             if self.config_entry.options.get("quick_controls"):
                 menu.append("quick_controls_labels")
+            if (
+                box is not None
+                and isinstance(box.data, dict)
+                and box.data.get("remote_keys_v1") is True
+            ):
+                menu.append("remote_keys")
+            if (
+                box is not None
+                and isinstance(box.data, dict)
+                and box.data.get("tv_control_v1") is True
+            ):
+                menu.append("tv_control")
             menu.append("adb_updates")
             menu.append("pro")
             return self.async_show_menu(step_id="init", menu_options=menu)
 
         return self.async_show_menu(step_id="init", menu_options=["speakers", "voice", "pro"])
+
+    async def async_step_remote_keys(self, user_input=None):
+        self._rk_edit_id = None
+        box = getattr(self.config_entry, "runtime_data", None)
+        if box is not None and box.remote_keys is None:
+            await box.async_refresh_remote_keys()
+        keys = (
+            (box.remote_keys or {}).get("keys")
+            if box is not None and isinstance(box.remote_keys, dict)
+            else []
+        )
+        menu = ["remote_keys_add"]
+        if keys:
+            menu.extend(["remote_keys_edit", "remote_keys_remove"])
+        return self.async_show_menu(step_id="remote_keys", menu_options=menu)
+
+    async def async_step_remote_keys_add(self, user_input=None):
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            box = getattr(self.config_entry, "runtime_data", None)
+            if box is None:
+                errors["base"] = "tv_unreachable"
+            else:
+                try:
+                    self._rk_learned = await box.request(
+                        "POST", "remote_keys/learn", {"timeout": 20}
+                    )
+                except ApiError as exc:
+                    if exc.status == 408:
+                        errors["base"] = "no_key"
+                    elif exc.status == 409 and exc.error == "shortcut off":
+                        errors["base"] = "shortcut_off"
+                    elif exc.status == 409 and exc.error == "learning":
+                        errors["base"] = "learning"
+                    else:
+                        errors["base"] = "tv_unreachable"
+                else:
+                    return await self.async_step_remote_keys_name()
+        return self.async_show_form(
+            step_id="remote_keys_add",
+            data_schema=vol.Schema({}),
+            errors=errors,
+        )
+
+    async def async_step_remote_keys_name(self, user_input=None):
+        box = getattr(self.config_entry, "runtime_data", None)
+        learned = getattr(self, "_rk_learned", None) or {}
+        has_device = bool(learned.get("device"))
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if box is None:
+                errors["base"] = "tv_unreachable"
+            else:
+                if box.remote_keys is None:
+                    await box.async_refresh_remote_keys()
+                doc = (
+                    box.remote_keys
+                    if isinstance(box.remote_keys, dict)
+                    else {"revision": 0, "keys": []}
+                )
+                current_keys = list(doc.get("keys") or [])
+                taken = {
+                    item["id"]
+                    for item in current_keys
+                    if isinstance(item, dict) and isinstance(item.get("id"), str)
+                }
+                name = str(user_input.get("name") or "").strip()
+                mapping = {
+                    "id": remote_key_id(name, taken),
+                    "name": name,
+                    "key_code": learned.get("key_code"),
+                    "device": (
+                        learned.get("device")
+                        if has_device and user_input.get("only_this_remote")
+                        else None
+                    ),
+                    "device_name": learned.get("device_name"),
+                    "press": user_input.get("press", "event"),
+                    "hold": user_input.get("hold", "none"),
+                    "double": user_input.get("double", "none"),
+                    "keep_normal": bool(user_input.get("keep_normal", False)),
+                }
+                try:
+                    await box.request(
+                        "PUT",
+                        "remote_keys",
+                        {"revision": doc.get("revision", 0), "keys": [*current_keys, mapping]},
+                    )
+                except ApiError as exc:
+                    errors["base"] = _remote_keys_put_error(exc)
+                else:
+                    await box.async_refresh_remote_keys()
+                    return self.async_create_entry(data=dict(self.config_entry.options))
+        defaults = (
+            dict(user_input)
+            if user_input is not None
+            else {
+                "name": learned.get("key_name") or f"Key {learned.get('key_code', '')}".strip(),
+                "press": "event",
+                "hold": "none",
+                "double": "none",
+                "keep_normal": False,
+                "only_this_remote": False,
+            }
+        )
+        return self.async_show_form(
+            step_id="remote_keys_name",
+            data_schema=_remote_key_form_schema(defaults, has_device=has_device),
+            errors=errors,
+        )
+
+    async def async_step_remote_keys_edit(self, user_input=None):
+        box = getattr(self.config_entry, "runtime_data", None)
+        if box is not None and box.remote_keys is None:
+            await box.async_refresh_remote_keys()
+        doc = (
+            box.remote_keys
+            if box is not None and isinstance(box.remote_keys, dict)
+            else {"revision": 0, "keys": []}
+        )
+        current_keys = list(doc.get("keys") or [])
+        edit_id = getattr(self, "_rk_edit_id", None)
+        errors: dict[str, str] = {}
+        if edit_id is None:
+            if user_input is not None:
+                chosen = user_input.get("key")
+                if any(
+                    isinstance(item, dict) and item.get("id") == chosen
+                    for item in current_keys
+                ):
+                    self._rk_edit_id = chosen
+                    edit_id = chosen
+                    user_input = None
+                else:
+                    errors["base"] = "revision_changed"
+            if edit_id is None:
+                options = [
+                    selector.SelectOptionDict(
+                        value=item["id"], label=item.get("name") or item["id"]
+                    )
+                    for item in current_keys
+                    if isinstance(item, dict) and isinstance(item.get("id"), str)
+                ]
+                return self.async_show_form(
+                    step_id="remote_keys_edit",
+                    data_schema=vol.Schema(
+                        {
+                            vol.Required("key"): selector.SelectSelector(
+                                selector.SelectSelectorConfig(
+                                    options=options,
+                                    mode=selector.SelectSelectorMode.DROPDOWN,
+                                )
+                            )
+                        }
+                    ),
+                    errors=errors,
+                )
+        existing = next(
+            (
+                item
+                for item in current_keys
+                if isinstance(item, dict) and item.get("id") == edit_id
+            ),
+            None,
+        )
+        if existing is None:
+            self._rk_edit_id = None
+            return await self.async_step_remote_keys()
+        has_device = bool(existing.get("device"))
+        if user_input is not None:
+            if box is None:
+                errors["base"] = "tv_unreachable"
+            else:
+                updated = {
+                    "id": existing["id"],
+                    "name": str(user_input.get("name") or "").strip(),
+                    "key_code": existing.get("key_code"),
+                    "device": (
+                        existing.get("device")
+                        if has_device and user_input.get("only_this_remote")
+                        else None
+                    ),
+                    "device_name": existing.get("device_name"),
+                    "press": user_input.get("press", "none"),
+                    "hold": user_input.get("hold", "none"),
+                    "double": user_input.get("double", "none"),
+                    "keep_normal": bool(user_input.get("keep_normal", False)),
+                }
+                new_keys = [
+                    updated if isinstance(item, dict) and item.get("id") == edit_id else item
+                    for item in current_keys
+                ]
+                try:
+                    await box.request(
+                        "PUT",
+                        "remote_keys",
+                        {"revision": doc.get("revision", 0), "keys": new_keys},
+                    )
+                except ApiError as exc:
+                    errors["base"] = _remote_keys_put_error(exc)
+                else:
+                    self._rk_edit_id = None
+                    await box.async_refresh_remote_keys()
+                    return self.async_create_entry(data=dict(self.config_entry.options))
+        defaults = (
+            dict(user_input)
+            if user_input is not None
+            else {**existing, "only_this_remote": has_device}
+        )
+        return self.async_show_form(
+            step_id="remote_keys_edit",
+            data_schema=_remote_key_form_schema(defaults, has_device=has_device),
+            errors=errors,
+        )
+
+    async def async_step_remote_keys_remove(self, user_input=None):
+        box = getattr(self.config_entry, "runtime_data", None)
+        if box is not None and box.remote_keys is None:
+            await box.async_refresh_remote_keys()
+        doc = (
+            box.remote_keys
+            if box is not None and isinstance(box.remote_keys, dict)
+            else {"revision": 0, "keys": []}
+        )
+        current_keys = list(doc.get("keys") or [])
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if box is None:
+                errors["base"] = "tv_unreachable"
+            else:
+                chosen = user_input.get("key")
+                new_keys = [
+                    item
+                    for item in current_keys
+                    if not (isinstance(item, dict) and item.get("id") == chosen)
+                ]
+                try:
+                    await box.request(
+                        "PUT",
+                        "remote_keys",
+                        {"revision": doc.get("revision", 0), "keys": new_keys},
+                    )
+                except ApiError as exc:
+                    errors["base"] = _remote_keys_put_error(exc)
+                else:
+                    await box.async_refresh_remote_keys()
+                    return self.async_create_entry(data=dict(self.config_entry.options))
+        options = [
+            selector.SelectOptionDict(
+                value=item["id"], label=item.get("name") or item["id"]
+            )
+            for item in current_keys
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ]
+        return self.async_show_form(
+            step_id="remote_keys_remove",
+            data_schema=vol.Schema(
+                {
+                    vol.Required("key"): selector.SelectSelector(
+                        selector.SelectSelectorConfig(
+                            options=options,
+                            mode=selector.SelectSelectorMode.DROPDOWN,
+                        )
+                    )
+                }
+            ),
+            errors=errors,
+        )
 
     def _sync_settings_entry_pro_option(self, token: str | None) -> None:
         settings_entry = self.hass.config_entries.async_entry_for_domain_unique_id(DOMAIN, SPEAKERS)
@@ -257,6 +602,28 @@ class SpeakerOptions(config_entries.OptionsFlow):
         else:
             opts.pop("pro_license_token", None)
         self.hass.config_entries.async_update_entry(settings_entry, options=opts)
+
+    async def async_step_tv_control(self, user_input=None):
+        old = self.config_entry.options or {}
+        if user_input is not None:
+            return self.async_create_entry(
+                title="",
+                data={
+                    **old,
+                    "tv_volume_enabled": bool(
+                        user_input.get("tv_volume_enabled", False)
+                    ),
+                },
+            )
+        cur_volume = bool(old.get("tv_volume_enabled", False))
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    "tv_volume_enabled", default=cur_volume
+                ): selector.BooleanSelector(),
+            }
+        )
+        return self.async_show_form(step_id="tv_control", data_schema=schema)
 
     async def async_step_adb_updates(self, user_input=None):
         old = self.config_entry.options or {}
@@ -275,6 +642,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
 
         if user_input is not None:
             enabled = bool(user_input.get("adb_update_enabled", False))
+            restart = bool(user_input.get("adb_restart_enabled", old.get("adb_restart_enabled", True)))
             port = int(user_input.get("adb_port", old.get("adb_port", 5555)))
             edition_choice = str(user_input.get("adb_edition", old.get("adb_edition", "auto"))).strip() or "auto"
             key_path_input = str(user_input.get("adb_key_path", "")).strip()
@@ -292,6 +660,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 merged = {
                     **old,
                     "adb_update_enabled": enabled,
+                    "adb_restart_enabled": restart,
                     "adb_port": port,
                     "adb_edition": edition_choice,
                     "adb_key_path": key_path_input,
@@ -299,12 +668,14 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 return self.async_create_entry(title="", data=merged)
 
         cur_enabled = bool((user_input or old).get("adb_update_enabled", False))
+        cur_restart = bool((user_input or old).get("adb_restart_enabled", True))
         cur_port = int((user_input or old).get("adb_port", 5555))
         cur_edition = str((user_input or old).get("adb_edition", "auto"))
         cur_key = str((user_input or old).get("adb_key_path", ""))
         schema = vol.Schema(
             {
                 vol.Optional("adb_update_enabled", default=cur_enabled): selector.BooleanSelector(),
+                vol.Optional("adb_restart_enabled", default=cur_restart): selector.BooleanSelector(),
                 vol.Optional("adb_port", default=cur_port): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=65535)
                 ),

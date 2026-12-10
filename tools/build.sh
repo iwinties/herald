@@ -10,7 +10,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 DOCKER=${DOCKER:-sudo docker}
-image=herald-build:36-m3-1.11.1-bt1.18.3
+image=herald-build:36-m3-1.11.1-bt1.18.3-pbl9.1.0
 keys=${HERALD_KEYS:-$HOME/.config/herald}
 out=$repo/out
 version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$repo/app/AndroidManifest.xml")
@@ -39,10 +39,10 @@ rm -rf "$w"
 mkdir -p "$w/test" "$w/classes" "$w/dex"
 
 javac -d "$w/test" "$p/TlsIdentity.java" "$p/Http.java" "$p/Json.java" "$p/Api.java" "$p/Auth.java" "$p/EventLog.java" "$p/Backend.java" \
-  "$p/LicenseToken.java" "$p/Entitlements.java" "$p/QrCode.java" "$p/ProClient.java" \
-  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/SurfaceStyle.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
+  "$p/LicenseToken.java" "$p/Entitlements.java" "$p/QrCode.java" "$p/PlayVerify.java" "$p/ProClient.java" \
+  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/SurfaceStyle.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
   "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/RtspSetup.java" "$p/CameraPerf.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
-  "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" /src/app/test/co/tbrkr/herald/PureTest.java >&2
+  "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" "$p/TvControl.java" "$p/RequestHeaders.java" "$p/GifInspector.java" /src/app/test/co/tbrkr/herald/PureTest.java >&2
 keytool -genkeypair -keystore "$w/tls-test.p12" -storetype PKCS12 -storepass herald-test \
   -keypass herald-test -alias test -keyalg EC -groupname secp256r1 -dname CN=herald-test -validity 2
 # A camera certificate for 127.0.0.1 (CameraTls host checks).
@@ -73,11 +73,12 @@ ensure_key release herald CN=herald
 ensure_key upload upload CN=herald-upload
 
 module=$w/module
-mkdir -p "$w/libs" "$w/gen" "$w/paho" "$module/root" "$module/manifest"
+mkdir -p "$w/libs" "$w/gen" "$w/paho" "$module/root" "$module/manifest" \
+  "$w/play-libs" "$w/play-res" "$w/play-gen" "$w/play-classes" "$w/play-dex"
 classpath=$AJ
 set --
 while read -r file digest role url; do
-  [ "$role" != tool ] || continue
+  [ "$role" != tool ] && [ "$role" != play ] || continue
   case "$file" in
     *.aar)
       jar="$w/libs/${file%.aar}.jar"
@@ -102,13 +103,76 @@ while read -r file digest role url; do
   esac
 done < /opt/deps/deps.lock
 
+play_classpath=""
+play_packages=""
+: > "$w/play-jars"
+: > "$w/play-aars"
+: > "$w/play-res-zips"
+while read -r file digest role url; do
+  [ "$role" = play ] || continue
+  case "$file" in
+    *.aar)
+      name=${file%.aar}
+      aar="/opt/deps/$file"
+      printf '%s\n' "$aar" >> "$w/play-aars"
+      unzip -Z1 "$aar" > "$w/aar-entries"
+      if grep -Eq '^(libs|jni)/' "$w/aar-entries"; then
+        echo "play AAR $file contains unexpected libs/ or jni/ entries" >&2
+        exit 1
+      fi
+      jar="$w/play-libs/$name.jar"
+      unzip -p "$aar" classes.jar > "$jar"
+      if grep -Eq '^res/.*[^/]$' "$w/aar-entries"; then
+        mkdir -p "$w/play-res/$name"
+        unzip -q "$aar" 'res/*' -d "$w/play-res/$name"
+        if [ -d "$w/play-res/$name/res" ]; then
+          aapt2 compile --dir "$w/play-res/$name/res" -o "$w/play-res-$name.zip"
+          printf '%s\n' "$w/play-res-$name.zip" >> "$w/play-res-zips"
+        fi
+      fi
+      pkg=$(unzip -p "$aar" AndroidManifest.xml | sed -n 's/.*package="\([^"]*\)".*/\1/p' | head -n 1)
+      if [ -n "$pkg" ]; then
+        case ":$play_packages:" in
+          *":$pkg:"*) ;;
+          *) play_packages="${play_packages:+$play_packages:}$pkg" ;;
+        esac
+      fi
+      ;;
+    *.jar)
+      jar="/opt/deps/$file"
+      ;;
+    *) echo "unsupported play library $file" >&2; exit 1 ;;
+  esac
+  play_classpath="${play_classpath:+$play_classpath:}$jar"
+  printf '%s\n' "$jar" >> "$w/play-jars"
+  unzip -Z1 "$jar" > "$w/jar-entries"
+  awk '!/\/$|\.class$/ && !/^META-INF\/(MANIFEST\.MF|[^/]*\.(SF|RSA|EC|DSA))$/' \
+    "$w/jar-entries" > "$w/resources"
+  while IFS= read -r resource; do
+    unzip -qo "$jar" "$resource" -d "$module/root"
+  done < "$w/resources"
+done < /opt/deps/deps.lock
+
 unzip -q /opt/deps/media3-exoplayer-1.11.1.aar 'res/*' -d "$w"
 mv "$w/res" "$w/exo-res"
 aapt2 compile --dir "$w/exo-res" -o "$w/exo-res.zip"
 aapt2 compile --dir /src/app/res -o "$w/app-res.zip"
 base_manifest=/src/app/AndroidManifest.xml
+standard_manifest=$w/standard-manifest.xml
 shortcut_manifest=$w/shortcut-manifest.xml
 play_manifest=$w/play-manifest.xml
+awk '
+  /^[[:space:]]*<application([[:space:]]|>|$)/ {
+    perm_insertions++
+    print "  <uses-permission android:name=\"android.permission.PACKAGE_USAGE_STATS\"/>"
+  }
+  /^[[:space:]]*<\/application>[[:space:]]*$/ {
+    service_insertions++
+    while ((getline line < "/src/tools/tv-state-service.xml") > 0) print line
+  }
+  { print }
+  END { if (perm_insertions != 1 || service_insertions != 1) exit 1 }
+' "$base_manifest" > "$standard_manifest"
 awk '
   /^[[:space:]]*<\/application>[[:space:]]*$/ {
     insertions++
@@ -116,7 +180,8 @@ awk '
   }
   { print }
   END { if (insertions != 1) exit 1 }
-' "$base_manifest" > "$shortcut_manifest"
+' "$standard_manifest" > "$shortcut_manifest"
+play_manifest_raw=$w/play-manifest-raw.xml
 awk '
   /^[[:space:]]*<\/application>[[:space:]]*$/ {
     insertions++
@@ -124,7 +189,26 @@ awk '
   }
   { print }
   END { if (insertions != 1) exit 1 }
-' "$base_manifest" > "$play_manifest"
+' "$base_manifest" > "$play_manifest_raw"
+awk '
+  /^[[:space:]]*<application([[:space:]]|>|$)/ {
+    perm_insertions++
+    while ((getline line < "/src/tools/play-billing-permissions.xml") > 0) print line
+    close("/src/tools/play-billing-permissions.xml")
+    if (sub(/<application/, "<application android:appComponentFactory=\"androidx.core.app.CoreComponentFactory\"")) {
+      factory_insertions++
+    }
+  }
+  /^[[:space:]]*<\/application>[[:space:]]*$/ {
+    app_insertions++
+    while ((getline line < "/src/tools/play-billing-application.xml") > 0) print line
+    close("/src/tools/play-billing-application.xml")
+  }
+  { print }
+  END { if (perm_insertions != 1 || factory_insertions != 1 || app_insertions != 1) exit 1 }
+' "$play_manifest_raw" > "$play_manifest"
+# shellcheck disable=SC2046
+java /src/tools/PlayManifestCheck.java "$play_manifest" $(cat "$w/play-aars")
 link_resources() {
   manifest=$1
   shift
@@ -132,13 +216,44 @@ link_resources() {
     -R "$w/exo-res.zip" -R "$w/app-res.zip" --auto-add-overlay \
     --extra-packages androidx.media3.exoplayer --min-sdk-version 26 --target-sdk-version 36 "$@"
 }
-link_resources "$base_manifest" -o "$w/base.apk" --java "$w/gen"
+link_play_resources() {
+  manifest=$1
+  shift
+  extra_pkgs="androidx.media3.exoplayer"
+  [ -z "$play_packages" ] || extra_pkgs="$extra_pkgs:$play_packages"
+  set -- --manifest "$manifest" -I "$AJ" -R "$w/exo-res.zip" -R "$w/app-res.zip" "$@"
+  while IFS= read -r res_zip; do
+    [ -n "$res_zip" ] || continue
+    set -- "$@" -R "$res_zip"
+  done < "$w/play-res-zips"
+  aapt2 link "$@" --auto-add-overlay \
+    --extra-packages "$extra_pkgs" --stable-ids "$w/ids.txt" \
+    --min-sdk-version 26 --target-sdk-version 36
+}
+link_resources "$standard_manifest" -o "$w/base.apk" --java "$w/gen" --emit-ids "$w/ids.txt"
 link_resources "$shortcut_manifest" -o "$w/shortcut.apk"
-link_resources "$play_manifest" -o "$w/base-proto.apk" --proto-format
+link_play_resources "$play_manifest" -o "$w/base-proto.apk" --proto-format --java "$w/play-gen" --emit-ids "$w/play-ids.txt"
+if grep -Fxv -f "$w/play-ids.txt" "$w/ids.txt" >&2; then
+  echo "Play resource IDs diverged from standard resource IDs" >&2
+  exit 1
+fi
+if grep 'public static final int ' "$w/gen/co/tbrkr/herald/R.java" | grep -Fxv -f "$w/play-gen/co/tbrkr/herald/R.java" >&2; then
+  echo "Play R.java constants diverged from standard R.java" >&2
+  exit 1
+fi
+echo "CHECK play R ids match standard R"
 find /src/app/src "$w/gen" -name '*.java' > "$w/sources"
 javac -source 11 -target 11 -Xlint:-options -cp "$classpath" -d "$w/classes" @"$w/sources"
 jar cf "$w/app.jar" -C "$w/classes" .
+find /src/app/play/src -name '*.java' > "$w/play-sources"
+find "$w/play-gen" -name 'R.java' \
+  ! -path "$w/play-gen/co/tbrkr/herald/R.java" \
+  ! -path "$w/play-gen/androidx/media3/exoplayer/R.java" >> "$w/play-sources"
+javac -source 11 -target 11 -Xlint:-options -cp "$classpath:$w/app.jar:$play_classpath" -d "$w/play-classes" @"$w/play-sources"
+jar cf "$w/play.jar" -C "$w/play-classes" .
 d8 --lib "$AJ" --min-api 26 --output "$w/dex" "$w/app.jar" "$@"
+# shellcheck disable=SC2046
+d8 --lib "$AJ" --min-api 26 --output "$w/play-dex" "$w/app.jar" "$w/play.jar" "$@" $(cat "$w/play-jars")
 
 descriptor=META-INF/services/org.eclipse.paho.client.mqttv3.spi.NetworkModuleFactory
 unzip -q /opt/deps/org.eclipse.paho.client.mqttv3-1.2.5.jar "$descriptor" '*.properties' -d "$w/paho"
@@ -169,7 +284,8 @@ sign_apk "$w/base.apk" "$w/herald.apk"
 sign_apk "$w/shortcut.apk" "$w/herald-remote-shortcut.apk"
 unzip -q "$w/base-proto.apk" -d "$module"
 mv "$module/AndroidManifest.xml" "$module/manifest/"
-cp -r "$w/dex" "$module/"
+mkdir -p "$module/dex"
+cp "$w"/play-dex/classes*.dex "$module/dex/"
 (cd "$module" && zip -qr "$w/base.zip" .)
 bundletool() {
   java -jar /opt/deps/bundletool-all-1.18.3.jar "$@"
@@ -200,7 +316,7 @@ universal=$w/universal.apk
 "$BT/apksigner" verify --print-certs "$universal" > "$w/universal-signer"
 grep -Fxq "Signer #1 certificate SHA-256 digest: $release_digest" "$w/universal-signer"
 unzip -q "$universal" 'classes*.dex' -d "$w/universal-dex"
-diff -qr "$w/dex" "$w/universal-dex"
+diff -qr "$w/play-dex" "$w/universal-dex"
 unzip -Z1 "$universal" > "$w/universal-entries"
 grep -Fxq "$descriptor" "$w/universal-entries"
 grep -Fxq 'org/eclipse/paho/client/mqttv3/internal/nls/messages.properties' "$w/universal-entries"
@@ -220,8 +336,26 @@ check_shortcut_declaration() {
     fi
   done
 }
+check_tv_state_declaration() {
+  manifest_dump=$1
+  expected=$2
+  for value in 'android.permission.PACKAGE_USAGE_STATS' '.TvStateNotificationListener' \
+      'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE' \
+      'android.service.notification.NotificationListenerService'; do
+    count=$(awk -v token="$value" 'index($0, "\"" token "\"") { n++ } END { print n+0 }' "$manifest_dump")
+    if [ "$count" != "$expected" ]; then
+      echo "Expected $expected occurrences of $value in $manifest_dump, got $count" >&2
+      exit 1
+    fi
+  done
+}
+query_all_perm_count() {
+  awk 'index($0, "\"android.permission.QUERY_ALL_PACKAGES\"") { n++ } END { print n+0 }' "$1"
+}
 bundletool dump manifest --bundle="$w/herald.aab" > "$w/bundle-manifest"
 check_shortcut_declaration "$w/bundle-manifest" 0
+check_tv_state_declaration "$w/bundle-manifest" 0
+[ "$(query_all_perm_count "$w/bundle-manifest")" = "0" ] || { echo "Unexpected QUERY_ALL_PACKAGES in bundle manifest" >&2; exit 1; }
 play_meta_count() {
   awk 'index($0, "\"co.tbrkr.herald.PLAY_BUILD\"") { n++ } END { print n+0 }' "$1"
 }
@@ -233,10 +367,14 @@ install_perm_count() {
 for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal"; do
   expected=0
   [ "$apk" != "$w/herald-remote-shortcut.apk" ] || expected=1
+  expected_tv_state=1
+  [ "$apk" != "$universal" ] || expected_tv_state=0
   expected_play=0
   [ "$apk" != "$universal" ] || expected_play=1
   aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$w/manifest"
   check_shortcut_declaration "$w/manifest" "$expected"
+  check_tv_state_declaration "$w/manifest" "$expected_tv_state"
+  [ "$(query_all_perm_count "$w/manifest")" = "0" ] || { echo "Unexpected QUERY_ALL_PACKAGES in $apk" >&2; exit 1; }
   [ "$(play_meta_count "$w/manifest")" = "$expected_play" ] || { echo "Expected PLAY_BUILD=$expected_play in $apk" >&2; exit 1; }
   [ "$(install_perm_count "$w/manifest")" = "0" ] || { echo "Unexpected REQUEST_INSTALL_PACKAGES in $apk" >&2; exit 1; }
   "$BT/apksigner" verify --print-certs "$apk" > "$w/apk-signer"
@@ -248,6 +386,26 @@ for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal"; do
 done
 echo "CHECK standard and remote-shortcut APK manifests, version identity and signing certificate"
 echo "CHECK standard AAB and universal APK omit the shortcut declaration"
+echo "CHECK play AAB and universal APK omit tv-state permissions and QUERY_ALL_PACKAGES"
+token_count() {
+  awk -v token="$2" 'index($0, "\"" token "\"") { n++ } END { print n+0 }' "$1"
+}
+[ "$(token_count "$w/bundle-manifest" "com.android.vending.BILLING")" = "1" ] || { echo "Expected 1 BILLING permission in bundle manifest" >&2; exit 1; }
+[ "$(token_count "$w/bundle-manifest" "com.android.billingclient.api.ProxyBillingActivity")" -ge 1 ] || { echo "Expected ProxyBillingActivity in bundle manifest" >&2; exit 1; }
+aapt2 dump xmltree --file AndroidManifest.xml "$universal" > "$w/universal-manifest"
+[ "$(token_count "$w/universal-manifest" "com.android.vending.BILLING")" = "1" ] || { echo "Expected 1 BILLING permission in universal APK manifest" >&2; exit 1; }
+[ "$(token_count "$w/universal-manifest" "com.android.billingclient.api.ProxyBillingActivity")" -ge 1 ] || { echo "Expected ProxyBillingActivity in universal APK manifest" >&2; exit 1; }
+for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk"; do
+  aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$w/gh-manifest"
+  [ "$(token_count "$w/gh-manifest" "com.android.vending.BILLING")" = "0" ] || { echo "Unexpected BILLING permission in $apk" >&2; exit 1; }
+done
+if grep -Fq "Lcom/android/billingclient/" "$w/dexdump"; then
+  echo "Unexpected billingclient class in GitHub APK dex" >&2
+  exit 1
+fi
+dexdump "$w"/play-dex/classes*.dex > "$w/play-dexdump"
+grep -Fq "Class descriptor  : 'Lco/tbrkr/herald/play/PlayBilling;'" "$w/play-dexdump"
+echo "CHECK billing only in play artifacts"
 for resource in res/font/mdi.ttf res/raw/mdi_license.txt; do
   for artifact in "$universal" "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$w/herald.aab"; do
     entry="$resource"

@@ -8,6 +8,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from yarl import URL
 
 SAFE_ERRORS = {
+    "app not found",
     "audio too large",
     "bad announce",
     "bad audio",
@@ -17,13 +18,16 @@ SAFE_ERRORS = {
     "bad chip",
     "bad clear",
     "bad client",
+    "bad command",
     "bad id",
     "bad image",
     "bad json",
     "bad key",
     "bad look",
     "bad output",
+    "bad package",
     "bad priority",
+    "bad remote key",
     "bad request id",
     "bad request",
     "bad settings",
@@ -31,6 +35,7 @@ SAFE_ERRORS = {
     "bad streams",
     "bad monitor",
     "bad style",
+    "bad uri",
     "bad url",
     "bad video",
     "body too large",
@@ -40,8 +45,12 @@ SAFE_ERRORS = {
     "certificate changed",
     "empty card",
     "herald pro required",
+    "learning",
     "method not allowed",
+    "no artwork",
+    "no key",
     "no pairing",
+    "not available",
     "not cached",
     "output not available",
     "overlay not allowed",
@@ -51,8 +60,10 @@ SAFE_ERRORS = {
     "queue full",
     "quiet hours",
     "request id conflict",
+    "revision changed",
     "screen off",
     "settings store failed",
+    "shortcut off",
     "speech engine not ready",
     "store failed",
     "text is empty",
@@ -136,7 +147,13 @@ class HeraldClient:
         ):
             announcement = AnnouncementPayload(body)
             kwargs = {"data": announcement}
-        deadline = 35 if path == "events" else 10
+        deadline = (
+            35
+            if path == "events"
+            else 30
+            if path == "remote_keys/learn"
+            else 10
+        )
         try:
             async with self.session.request(
                 method,
@@ -190,5 +207,71 @@ class HeraldClient:
             raise ApiError(
                 lost=announcement is not None and announcement.sent
             ) from None
+        except (ValueError, aiohttp.ClientError, OSError):
+            raise ApiError() from None
+
+    async def request_bytes(self, method, path, *, max_bytes=262144):
+        if self.fingerprint is None:
+            raise ApiError()
+        headers = (
+            {"Authorization": f"Bearer {self.token}"}
+            if self.fingerprint and self.token
+            else {}
+        )
+        try:
+            async with self.session.request(
+                method,
+                self.base / "v1" / path,
+                headers=headers,
+                ssl=self.fingerprint or False,
+                allow_redirects=False,
+                timeout=aiohttp.ClientTimeout(total=10),
+            ) as response:
+                if response.status != 200:
+                    try:
+                        data = await response.json(content_type=None)
+                    except ValueError:
+                        data = {}
+                    error = data.get("error") if isinstance(data, dict) else None
+                    if response.status == 402:
+                        pro_msg = (
+                            error
+                            if isinstance(error, str)
+                            and re.fullmatch(
+                                r"Herald Pro required for [A-Za-z0-9 _.-]{1,64}(?: \(https://herald\.tbrkr\.co\))?",
+                                error,
+                            )
+                            else "Herald Pro required -- unlock on your TV under Settings -> Herald Pro (herald.tbrkr.co)"
+                        )
+                        raise ApiError(402, pro_msg)
+                    raise ApiError(
+                        response.status,
+                        error
+                        if isinstance(error, str) and error in SAFE_ERRORS
+                        else "request failed",
+                    )
+                if response.content_length is not None and response.content_length > max_bytes:
+                    raise ApiError(413, "body too large")
+                buf = bytearray()
+                async for chunk in response.content.iter_chunked(16384):
+                    if len(buf) + len(chunk) > max_bytes:
+                        raise ApiError(413, "body too large")
+                    buf.extend(chunk)
+                return bytes(buf), (response.content_type or "application/octet-stream")
+        except ApiError:
+            raise
+        except aiohttp.ServerFingerprintMismatch:
+            raise ApiError(0, "certificate changed") from None
+        except aiohttp.ClientSSLError:
+            raise ApiError(0, "not https") from None
+        except aiohttp.ConnectionTimeoutError:
+            raise ApiError() from None
+        except (
+            aiohttp.ServerDisconnectedError,
+            aiohttp.ClientConnectionResetError,
+            aiohttp.ClientPayloadError,
+            asyncio.TimeoutError,
+        ):
+            raise ApiError() from None
         except (ValueError, aiohttp.ClientError, OSError):
             raise ApiError() from None

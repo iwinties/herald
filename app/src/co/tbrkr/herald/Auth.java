@@ -103,9 +103,10 @@ final class Auth {
         expire();
         if (!backend.pairingAllowed()) throw new Api.Failure(403, "pairing disabled");
         checkCapacity();
+        // A code started on the TV comes first, so a client can finish pairing without the overlay (Fire TV).
+        if (code != null) throw new Api.Failure(409, "pairing in progress");
         if (name != null && !backend.screenOn()) throw new Api.Failure(409, "screen off");
         if (name != null && !backend.overlayAllowed()) throw new Api.Failure(409, "overlay not allowed");
-        if (code != null) throw new Api.Failure(409, "pairing in progress");
         if (clock.getAsLong() < lockedUntil) throw new Api.Failure(429, "try later");
         String next = String.format(Locale.ROOT, "%06d", random.nextInt(1000000));
         if (name != null && !backend.showPairingCode(name, next, LIFETIME))

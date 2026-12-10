@@ -25,7 +25,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import pro, webrtc
+from . import camera_health, pro, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
@@ -108,6 +108,10 @@ STYLE_V4 = {
     "camera_icon_buttons": vol.In(["bottom_end", "bottom_start", "top_end", "bar"]),
     "camera_icon_opacity": vol.All(integer, vol.Range(min=0, max=100)),
 }
+# Keep audio focus while the card is on screen (PLAN-20261209-doorbell-answer-mode T03); TVs report focus_hold_v1.
+STYLE_V6 = {"focus_while_shown": bool}
+# Visible remote focus ring (PLAN-20261210-media-gaps T03/T04); TVs report focus_ring_v1.
+STYLE_FOCUS_RING = {"focus_ring": vol.In(["normal", "strong", "large"])}
 CHIP_STYLE_V2 = {k: STYLE_V2[k] for k in ("chip_size", "chip_padding")}
 CHIP_STYLE_V3 = {k: STYLE_V3[k] for k in ("blur", "surface")}
 DISPLAY_V2_KEYS = {"clock_pill", "clock_date", "clock_seconds", "chip_max_visible", "chip_layout", "hud_on_card"}
@@ -184,7 +188,7 @@ FIELDS = {
         "web": dict,
         "image": dict,
         "video": dict,
-        "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4}, extra=vol.ALLOW_EXTRA),
+        "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING}, extra=vol.ALLOW_EXTRA),
         "priority": str,
         "icon": str,
     },
@@ -199,12 +203,33 @@ FIELDS = {
         "urls": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [str]),
         "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=3), [dict]),
         "id": KEY, "title": str, "category": str, "look": str, "icon": str,
-        "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4}, extra=vol.ALLOW_EXTRA),
+        "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING}, extra=vol.ALLOW_EXTRA),
     },
     "set_hud": {"state": vol.In(["open", "closed"])},
     "focus_monitor": {"id": KEY},
+    "select_monitor_feed": {"id": KEY, "index": vol.All(int, vol.Range(min=0, max=15))},
+    "launch_app": {
+        "package": vol.All(str, vol.Length(min=1, max=160)),
+        "uri": vol.All(str, vol.Length(min=1, max=2048)),
+    },
+    "media_command": {
+        "command": vol.In([
+            "play",
+            "pause",
+            "play_pause",
+            "stop",
+            "next",
+            "previous",
+            "volume_up",
+            "volume_down",
+            "mute",
+            "home",
+            "back",
+        ]),
+        "package": vol.All(str, vol.Length(min=1, max=160)),
+    },
     "clear_card": {"id": KEY, "category": str, "all": vol.In([True])},
-    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **STYLE_V2, **STYLE_V3, **STYLE_V4}, extra=vol.ALLOW_EXTRA)},
+    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING}, extra=vol.ALLOW_EXTRA)},
     "delete_look": {"id": LOOK_ID},
     "set_display": {
         "clock_enabled": bool,
@@ -281,6 +306,7 @@ FIELDS = {
             **CHIP_FOCUS_STYLE,
             **CHIP_STYLE_V2,
             **CHIP_STYLE_V3,
+            **STYLE_FOCUS_RING,
             "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
             "icon_color": vol.Any("auto", COLOR),
             "text_color": COLOR,
@@ -411,6 +437,19 @@ async def prepare_card(hass, box, data):
     if "image" in card:
         image = card["image"]
         source = one(image, ("camera", "media", "path", "url", "key", "data", "icon"))
+        if isinstance(image, dict) and "headers" in image:
+            if source != "url":
+                raise Failure("prepare", "headers apply only to an image url")
+            try:
+                cleaned = webrtc.validate_headers(image["headers"])
+            except ServiceValidationError as exc:
+                raise Failure("prepare", str(exc)) from None
+            image = dict(image)
+            if cleaned:
+                image["headers"] = cleaned
+            else:
+                image.pop("headers", None)
+            card["image"] = image
         if source in ("camera", "media", "path"):
             content = await media_bytes(hass, image, MAX_IMAGE)
             key = "img-" + sha256(content).hexdigest()[:20]
@@ -426,6 +465,19 @@ async def prepare_card(hass, box, data):
             card["image"] = {**image, "url": base + image["url"]}
     if "video" in card:
         video = dict(card["video"])
+        if isinstance(video.get("preview"), dict) and "headers" in video["preview"]:
+            preview_obj = dict(video["preview"])
+            if "url" not in preview_obj:
+                raise Failure("prepare", "headers apply only to a preview url")
+            try:
+                cleaned = webrtc.validate_headers(preview_obj["headers"])
+            except ServiceValidationError as exc:
+                raise Failure("prepare", str(exc)) from None
+            if cleaned:
+                preview_obj["headers"] = cleaned
+            else:
+                preview_obj.pop("headers", None)
+            video["preview"] = preview_obj
         transport = video.pop("transport", "auto")
         schemes = webrtc.schemes_of([box])
         transports = webrtc.transports_of([box])
@@ -516,7 +568,18 @@ async def prepare_monitor(
                     raise ServiceValidationError("Camera stream unavailable") from None
                 webrtc.prepare_span("resolve", resolving, index)
             item, _ = await prepare_preview(hass, {"video": video}, user_id)
-            prepared.append(item["video"])
+            vid = item["video"]
+            if isinstance(vid.get("preview"), dict) and "headers" in vid["preview"]:
+                preview_obj = dict(vid["preview"])
+                if "url" not in preview_obj:
+                    raise ServiceValidationError("headers apply only to a preview url")
+                cleaned = webrtc.validate_headers(preview_obj["headers"])
+                if cleaned:
+                    preview_obj["headers"] = cleaned
+                else:
+                    preview_obj.pop("headers", None)
+                vid = {**vid, "preview": preview_obj}
+            prepared.append(vid)
         except Exception:
             webrtc.prepare_span("prepare_failed", started, index)
             raise
@@ -634,6 +697,42 @@ async def require_style_v5(box):
         raise Failure("prepare", "Update the TV app to use colors with alpha")
 
 
+async def require_flag(box, flag, message):
+    if (box.data or {}).get(flag) is True:
+        return
+    status = await request(box, "prepare", "GET", "status")
+    if status.get(flag) is not True:
+        raise Failure("prepare", message)
+
+
+FOCUS_HOLD_MESSAGE = "update the TV app to pause playback while a card is shown"
+MEDIA_HEADERS_MESSAGE = "update the TV app to send custom headers with image or camera URLs"
+FOCUS_RING_MESSAGE = "update the TV app to use the focus_ring style option"
+
+
+def _uses_media_headers(data):
+    image = data.get("image")
+    if isinstance(image, dict) and bool(image.get("headers")):
+        return True
+    video = data.get("video")
+    if isinstance(video, dict) and (
+        bool(video.get("headers"))
+        or (isinstance(video.get("preview"), dict) and bool(video["preview"].get("headers")))
+    ):
+        return True
+    streams = data.get("streams")
+    if isinstance(streams, list) and any(
+        isinstance(s, dict)
+        and (
+            bool(s.get("headers"))
+            or (isinstance(s.get("preview"), dict) and bool(s["preview"].get("headers")))
+        )
+        for s in streams
+    ):
+        return True
+    return False
+
+
 NEW_BUILTIN_LOOKS_070 = pro.PRO_BUILTIN_LOOKS | frozenset({"viewport"})
 
 
@@ -647,6 +746,12 @@ async def _prepare_card_payload(hass, box, data, preview):
         await require_style_v4(box)
     if uses_alpha_color(data):
         await require_style_v5(box)
+    if "focus_while_shown" in style:
+        await require_flag(box, "focus_hold_v1", FOCUS_HOLD_MESSAGE)
+    if "focus_ring" in style:
+        await require_flag(box, "focus_ring_v1", FOCUS_RING_MESSAGE)
+    if _uses_media_headers(data):
+        await require_flag(box, "media_headers_v1", MEDIA_HEADERS_MESSAGE)
     if "metrics" in data:
         await require_style_v3(box, "Metrics cards")
     if "web" in data:
@@ -676,8 +781,17 @@ async def _prepare_card_payload(hass, box, data, preview):
 
 
 async def card_action(hass, box, data, preview):
+    video = data.get("video")
+    camera_entity = (
+        video.get("camera")
+        if isinstance(video, dict) and isinstance(video.get("camera"), str)
+        else None
+    )
     card = await _prepare_card_payload(hass, box, data, preview)
-    return await send_bound(box, "cards", card, retry="announce" in card)
+    reply = await send_bound(box, "cards", card, retry="announce" in card)
+    if camera_entity and isinstance(reply, dict) and isinstance(reply.get("id"), str):
+        camera_health.remember_card(box, reply["id"], camera_entity)
+    return reply
 
 
 async def simple(hass, box, name, data, preview):
@@ -701,6 +815,12 @@ async def simple(hass, box, name, data, preview):
         await require_style_v4(box)
     if name in ("show_monitor", "save_look", "set_chip", "set_display") and uses_alpha_color(data):
         await require_style_v5(box)
+    if name in ("show_monitor", "save_look") and "focus_while_shown" in (data.get("style") or {}):
+        await require_flag(box, "focus_hold_v1", FOCUS_HOLD_MESSAGE)
+    if name in ("show_monitor", "save_look", "set_chip") and "focus_ring" in (data.get("style") or {}):
+        await require_flag(box, "focus_ring_v1", FOCUS_RING_MESSAGE)
+    if name == "show_monitor" and _uses_media_headers(data):
+        await require_flag(box, "media_headers_v1", MEDIA_HEADERS_MESSAGE)
     if name == "set_display" and (bool(DISPLAY_V3_KEYS & data.keys()) or data.get("chip_layout") == "grid"):
         await require_style_v3(box, "the new display, HUD dock, and Quick Controls options")
     if name == "set_display" and "hud_close_visibility" in data:
@@ -732,6 +852,32 @@ async def simple(hass, box, name, data, preview):
     if name == "focus_monitor":
         path = "monitors/" + data["id"] + "/focus" if "id" in data else "monitors/focus"
         return await request(box, "request", "POST", path, {})
+    if name == "select_monitor_feed":
+        if (box.data or {}).get("pro") is False:
+            raise Failure("prepare", "Herald Pro required for switching monitor feeds")
+        await require_flag(box, "monitor_select_v1", "update the TV app to switch monitor feeds from Home Assistant")
+        path = "monitors/" + data.get("id", "monitor") + "/select"
+        return await request(box, "request", "POST", path, {"index": data["index"]})
+    if name == "launch_app":
+        await require_flag(
+            box,
+            "tv_control_v1",
+            "update the TV app to launch TV apps from Home Assistant",
+        )
+        if (box.data or {}).get("pro") is False:
+            raise Failure("prepare", pro.pro_required_message(box, "TV app launch"), 402)
+        return await request(box, "request", "POST", "tv/launch", data)
+    if name == "media_command":
+        await require_flag(
+            box,
+            "tv_control_v1",
+            "update the TV app to send TV media commands from Home Assistant",
+        )
+        if (box.data or {}).get("pro") is False:
+            raise Failure(
+                "prepare", pro.pro_required_message(box, "TV media control"), 402
+            )
+        return await request(box, "request", "POST", "tv/media", data)
     if name == "set_display":
         if not data:
             raise Failure("prepare", "select a display option")
@@ -1097,6 +1243,8 @@ def register(hass):
         data = dict(call.data)
         if call.service == "set_chip" and "occurrence" in data and "button" not in data:
             raise ServiceValidationError("A chip occurrence requires a button")
+        if call.service == "launch_app" and "package" not in data and "uri" not in data:
+            raise ServiceValidationError("Specify package, uri, or both")
         available = hass.data[DOMAIN]["boxes"]
         options = hass.data[DOMAIN]["speakers"].options
         preview = "not_requested"
@@ -1243,7 +1391,13 @@ def register(hass):
         for key, validator in fields.items():
             field = (
                 vol.Required(key)
-                if (name, key) == ("set_hud", "state") or (
+                if (name, key)
+                in (
+                    ("set_hud", "state"),
+                    ("select_monitor_feed", "index"),
+                    ("media_command", "command"),
+                )
+                or (
                     key == "id"
                     and name in ("set_chip", "clear_chip", "save_look", "delete_look")
                 )

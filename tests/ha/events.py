@@ -106,17 +106,60 @@ async def exercise(hass, a, b, root):
                                            "rtsp_setup_ms": -1}})["last_camera"]
     assert odd == {"rtsp_setup": "other", "rtsp_setup_failure": "other"}, odd
     print("PASS diagnostics keep the RTSP setup outcome as typed fields")
+    from custom_components.herald import repairs as _ev_repairs
+
     await box.async_refresh()
     herald_const.NOT_RECEIVING_AFTER = 0
+    saved_nr_options = dict(box.entry.options or {})
+    orig_settle = _ev_repairs.RESTART_SETTLE_S
     try:
         a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
         await box.async_refresh()
         issue = ir.async_get(hass).async_get_issue("herald", box.issue_id())
         assert issue is not None and issue.translation_key == "not_receiving"
+        assert issue.is_fixable is True and issue.data == {"entry_id": box.entry.entry_id}, issue
+
+        _ev_repairs.RESTART_SETTLE_S = 0
+        flow = await _ev_repairs.async_create_fix_flow(hass, box.issue_id(), issue.data)
+        flow.hass = hass
+        with patch.object(_ev_adb, "probe_tcp", AsyncMock(return_value="unreachable")):
+            a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+            res = await flow.async_step_init({})
+            assert res["type"] == "form" and res["errors"] == {"base": "offline"}, res
+
+        hass.config_entries.async_update_entry(
+            box.entry, options={**saved_nr_options, "adb_update_enabled": False}
+        )
+        with patch.object(_ev_adb, "probe_tcp", AsyncMock(return_value="refused")), \
+                patch.object(_ev_adb, "restart_receiver_over_adb", AsyncMock(return_value="ok")) as nr_restart:
+            a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+            res = await flow.async_step_init({})
+            assert res["type"] == "form" and res["errors"] == {"base": "not_running"}, res
+            assert nr_restart.await_count == 0
+
+        hass.config_entries.async_update_entry(
+            box.entry, options={**saved_nr_options, "adb_update_enabled": True, "adb_restart_enabled": True}
+        )
+
+        async def _restart_and_recover(*_args, **_kwargs):
+            a.next.pop(("GET", "status"), None)
+            return "ok"
+
+        with patch.object(_ev_adb, "probe_tcp", AsyncMock(return_value="refused")), \
+                patch.object(_ev_adb, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))), \
+                patch.object(_ev_adb, "restart_receiver_over_adb", AsyncMock(side_effect=_restart_and_recover)) as nr_restart:
+            a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+            res = await flow.async_step_init({})
+            assert res["type"] == "create_entry", res
+            assert nr_restart.await_count == 1
+        print("PASS the not_receiving repair checks again, tells offline from stopped, and restarts Herald over ADB")
+
         await box.async_refresh()
         assert ir.async_get(hass).async_get_issue("herald", box.issue_id()) is None
     finally:
+        _ev_repairs.RESTART_SETTLE_S = orig_settle
         herald_const.NOT_RECEIVING_AFTER = 900
+        hass.config_entries.async_update_entry(box.entry, options=saved_nr_options)
     print("PASS a TV that stops answering while on raises a repair that clears when it answers")
     a.emit("card.button", id="new", button="ok")
     await until(
@@ -1427,6 +1470,46 @@ async def exercise(hass, a, b, root):
     assert "private-" not in str(await report()) and "private detail" not in str(await report())
     print("PASS a camera failure reason reaches diagnostics, and an unknown one reads other")
 
+    from custom_components.herald import camera_health
+
+    camera_health.remember_card(box, "cam-repair", "camera.repair_test")
+    for _ in range(2):
+        a.emit("card.media", id="cam-repair", kind="video", state="failed", failure="host")
+    await until(lambda: hass.data["herald"].get("camera_health", {}).get("camera.repair_test") == 2)
+    assert ir.async_get(hass).async_get_issue("herald", "camera_stream_camera.repair_test") is None
+    a.emit("card.media", id="cam-repair", kind="video", state="failed", failure="host")
+    await until(lambda: ir.async_get(hass).async_get_issue("herald", "camera_stream_camera.repair_test") is not None)
+    cam_issue = ir.async_get(hass).async_get_issue("herald", "camera_stream_camera.repair_test")
+    assert cam_issue.translation_key == "camera_unreachable", cam_issue
+    assert cam_issue.is_fixable is False, cam_issue
+    assert cam_issue.translation_placeholders == {
+        "camera": "camera.repair_test",
+        "failure": "host",
+        "count": "3",
+    }, cam_issue
+    assert cam_issue.learn_more_url == camera_health.LEARN_MORE_URL, cam_issue
+    a.emit("card.media", id="cam-repair", kind="video", state="playing", fallback="host")
+    await until(lambda: box.data["last_card"].get("fallback") == "host")
+    assert ir.async_get(hass).async_get_issue("herald", "camera_stream_camera.repair_test") is not None
+    a.emit("card.media", id="cam-repair", kind="video", state="playing")
+    await until(
+        lambda: ir.async_get(hass).async_get_issue("herald", "camera_stream_camera.repair_test") is None
+        and "camera.repair_test" not in hass.data["herald"].get("camera_health", {})
+    )
+    for reason, expected_key in (
+        ("login", "camera_login"),
+        ("decode", "camera_format"),
+        ("relay", "camera_relay"),
+        ("tls", "camera_certificate"),
+        ("private detail", "camera_failed"),
+    ):
+        assert camera_health.translation_key_for(reason) == expected_key, (reason, expected_key)
+    for i in range(65):
+        camera_health.remember_card(box, f"cap-{i}", f"camera.cap_{i}")
+    assert len(box.camera_cards) == 64
+    assert "cap-0" not in box.camera_cards and "cap-1" in box.camera_cards and "cap-64" in box.camera_cards
+    print("PASS three straight failed plays of one camera raise its repair, and a clean play clears it")
+
     for flag in ("gap", "reset"):
         before = len(a.seen("GET", "status"))
         a.next["GET", "events"] = (
@@ -1466,6 +1549,91 @@ async def exercise(hass, a, b, root):
     assert state("event", "button").attributes["card"] == "after-restart"
     assert all(not e.get("id", "").startswith("stale") for e in observed)
     print("PASS stale button events are dropped in every batch")
+    from homeassistant.helpers import entity_registry as er
+
+    rk_netflix = {
+        "id": "netflix",
+        "name": "Netflix",
+        "key_code": 191,
+        "device": None,
+        "device_name": "G20 remote",
+        "press": "event",
+        "hold": "event",
+        "double": "none",
+        "keep_normal": False,
+    }
+    rk_hud = {
+        "id": "menu",
+        "name": "Menu",
+        "key_code": 82,
+        "device": None,
+        "device_name": "G20 remote",
+        "press": "hud",
+        "hold": "none",
+        "double": "none",
+        "keep_normal": False,
+    }
+    a.flags["remote_keys_v1"] = True
+    a.next["GET", "remote_keys"] = (
+        200,
+        {"ok": True, "revision": 1, "keys": [rk_netflix, rk_hud], "learning": False, "pro_required": True},
+    )
+    await box.async_refresh()
+    await until(lambda: state("event", "netflix") is not None)
+    assert state("event", "menu") is None
+    rk_state = state("event", "netflix")
+    assert rk_state.attributes["device_class"] == "button", rk_state.attributes
+    assert rk_state.attributes["event_types"] == [
+        "single_press",
+        "long_press_start",
+        "long_press_end",
+    ], rk_state.attributes
+    rk_reg = er.async_get(hass).async_get("event.east_netflix")
+    assert rk_reg is not None and rk_reg.unique_id == f"{box.entry.entry_id}_remote_key_netflix"
+    assert (await report())["remote_keys"]["revision"] == 1
+    a.emit("remote.key", key="netflix", name="Netflix", gesture="single_press")
+    await until(lambda: state("event", "netflix").attributes.get("event_type") == "single_press")
+    a.emit(
+        "remote.key",
+        key="netflix",
+        name="Netflix",
+        gesture="long_press_start",
+        time=int(time.time() * 1000) - 31000,
+    )
+    a.emit("screen", on=False)
+    await until(lambda: state("binary_sensor", "screen_on").state == "off")
+    a.emit("screen", on=True)
+    await until(lambda: state("binary_sensor", "screen_on").state == "on")
+    assert state("event", "netflix").attributes.get("event_type") == "single_press"
+    assert not any(
+        e.get("type") == "remote.key" and e.get("gesture") == "long_press_start"
+        for e in observed
+    )
+    a.next["GET", "remote_keys"] = (
+        200,
+        {
+            "ok": True,
+            "revision": 2,
+            "keys": [{**rk_netflix, "double": "event"}, rk_hud],
+            "learning": False,
+            "pro_required": True,
+        },
+    )
+    a.emit("remote_keys.changed", revision=2)
+    await until(
+        lambda: "multi_press" in (state("event", "netflix").attributes.get("event_types") or ())
+    )
+    a.emit("remote.key", key="netflix", name="Netflix", gesture="multi_press", count=2)
+    await until(lambda: state("event", "netflix").attributes.get("event_type") == "multi_press")
+    assert state("event", "netflix").attributes.get("multi_press_count") == 2
+    a.next["GET", "remote_keys"] = (
+        200,
+        {"ok": True, "revision": 3, "keys": [rk_hud], "learning": False, "pro_required": False},
+    )
+    a.emit("remote_keys.changed", revision=3)
+    await until(lambda: state("event", "netflix") is None)
+    assert er.async_get(hass).async_get("event.east_netflix") is None
+    print("PASS remote keys appear as button event entities and follow remote_keys.changed")
     a.next["GET", "events"] = (500, {"ok": False})
     a.emit("screen", on=True)
     await until(lambda: ("GET", "events") not in a.next)
@@ -1507,6 +1675,72 @@ async def exercise(hass, a, b, root):
         "category": "general",
     }
     print("PASS the notify entity shows a general card with its title")
+
+    # PLAN-20261210-tv-control-v1 T07: live tv.app and tv.media events update entities; diagnostics stay sanitized.
+    a.emit("tv.app", package="com.example.stream", label="Stream")
+    await until(lambda: state("sensor", "current_app").state == "Stream")
+    cur_app = state("sensor", "current_app")
+    assert cur_app.attributes["package"] == "com.example.stream", cur_app.attributes
+    assert cur_app.attributes["label"] == "Stream", cur_app.attributes
+
+    a.emit(
+        "tv.media",
+        active=True,
+        package="com.example.stream",
+        label="Stream",
+        state="playing",
+        title="SENTINEL-TV-TITLE",
+        artist="SENTINEL-TV-ARTIST",
+        album="Season 1",
+        duration_ms=1800000,
+        position_ms=120000,
+        updated_at_ms=1733820000000,
+        playback_speed=1.0,
+        artwork_hash="a1b2c3d4e5f60718",
+        artwork_url=None,
+    )
+    await until(
+        lambda: hass.states.get("media_player.east") is not None
+        and hass.states.get("media_player.east").state == "playing"
+        and state("sensor", "now_playing").state == "playing"
+    )
+    mp = hass.states.get("media_player.east")
+    assert mp.attributes["app_id"] == "com.example.stream", mp.attributes
+    assert mp.attributes["app_name"] == "Stream", mp.attributes
+    assert mp.attributes["media_title"] == "SENTINEL-TV-TITLE", mp.attributes
+    assert mp.attributes["media_artist"] == "SENTINEL-TV-ARTIST", mp.attributes
+    assert mp.attributes["media_album_name"] == "Season 1", mp.attributes
+    assert mp.attributes["media_duration"] == 1800, mp.attributes
+    assert mp.attributes["media_position"] == 120, mp.attributes
+    assert hass.data["entity_components"]["media_player"].get_entity("media_player.east").media_image_hash == "a1b2c3d4e5f60718"
+    np_sensor = state("sensor", "now_playing")
+    assert np_sensor.attributes["title"] == "SENTINEL-TV-TITLE", np_sensor.attributes
+    assert np_sensor.attributes["artwork_hash"] == "a1b2c3d4e5f60718", np_sensor.attributes
+
+    diag_tv = await report()
+    assert diag_tv["status"]["tv_state_v1"] is True
+    assert diag_tv["status"]["tv_control_v1"] is True
+    assert set(diag_tv["status"]["tv"].keys()) == {
+        "usage_stats_supported",
+        "usage_stats_allowed",
+        "notification_listener_supported",
+        "notification_listener_connected",
+        "app_launch_supported",
+        "volume_fixed",
+        "navigation_supported",
+    }, diag_tv["status"]["tv"]
+    diag_blob = str(diag_tv)
+    assert "SENTINEL-TV-TITLE" not in diag_blob
+    assert "SENTINEL-TV-ARTIST" not in diag_blob
+    assert "com.example.stream" not in diag_blob
+
+    a.emit("tv.media", active=False, state="idle")
+    await until(
+        lambda: hass.states.get("media_player.east").state == "idle"
+        and state("sensor", "now_playing").state == "idle"
+    )
+    assert hass.states.get("media_player.east").attributes.get("media_title") is None
+    print("PASS tv.app and tv.media live events update sensors and media_player while diagnostics redact TV media")
 
 
 if __name__ == "__main__":

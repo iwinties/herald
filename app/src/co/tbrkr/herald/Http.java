@@ -117,15 +117,34 @@ final class Http {
         out.flush();
     }
 
+    /** Writes a binary response with Cache-Control: no-store in one flushed write. */
+    static void writeBytes(OutputStream out, int code, String contentType, byte[] body) throws IOException {
+        byte[] bytes = body == null ? new byte[0] : body;
+        String head = "HTTP/1.1 " + code + " " + reason(code) + "\r\n"
+                + "Content-Type: " + contentType + "\r\n"
+                + "Content-Length: " + bytes.length + "\r\n"
+                + "Cache-Control: no-store\r\n"
+                + "Connection: close\r\n"
+                + "\r\n";
+        byte[] h = head.getBytes(StandardCharsets.ISO_8859_1);
+        byte[] all = new byte[h.length + bytes.length];
+        System.arraycopy(h, 0, all, 0, h.length);
+        System.arraycopy(bytes, 0, all, h.length, bytes.length);
+        out.write(all);
+        out.flush();
+    }
+
     static String reason(int code) {
         switch (code) {
             case 200: return "OK";
             case 400: return "Bad Request";
             case 401: return "Unauthorized";
+            case 402: return "Payment Required";
             case 410: return "Gone";
             case 403: return "Forbidden";
             case 404: return "Not Found";
             case 405: return "Method Not Allowed";
+            case 408: return "Request Timeout";
             case 409: return "Conflict";
             case 413: return "Content Too Large";
             case 429: return "Too Many Requests";

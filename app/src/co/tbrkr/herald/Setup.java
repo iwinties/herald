@@ -19,15 +19,35 @@ final class Setup {
     static final String BATTERY_ADB = "This TV has no setting for it. From a computer: adb shell dumpsys "
             + "deviceidle whitelist +co.tbrkr.herald";
 
+    // Fire OS has no setting for either permission and its App Info screen has no overlay toggle
+    // (PLAN-20261209-fire-tv-support T01).
+    static final String OVERLAY_FIRE_TV = "Fire TV has no setting for this permission. Start receiving below, pair in "
+            + "Home Assistant via Pairing & clients → Pair an app or script to grant it over ADB, or from a computer run: "
+            + "adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow";
+    static final String BATTERY_FIRE_TV = "Fire TV has no setting for this. From a computer: adb shell dumpsys "
+            + "deviceidle whitelist +co.tbrkr.herald";
+
     enum Target { PACKAGE_OVERLAY, OVERLAY, APP_DETAILS, BATTERY, ADB }
 
+    /** Fire TV: the amazon.hardware.fire_tv feature, or an Amazon device whose model starts with AFT. */
+    static boolean isFireTv(boolean hasFireTvFeature, String manufacturer, String model) {
+        return hasFireTvFeature || ("Amazon".equalsIgnoreCase(manufacturer) && model != null && model.startsWith("AFT"));
+    }
+
     static Target overlayTarget(boolean withPackage, boolean plain, boolean details) {
+        return overlayTarget(false, withPackage, plain, details);
+    }
+
+    static Target overlayTarget(boolean fireTv, boolean withPackage, boolean plain, boolean details) {
         if (withPackage) return Target.PACKAGE_OVERLAY;
         if (plain) return Target.OVERLAY;
+        if (fireTv) return Target.ADB;
         return details ? Target.APP_DETAILS : Target.ADB;
     }
 
-    static Target batteryTarget(boolean resolves) { return resolves ? Target.BATTERY : Target.ADB; }
+    static Target batteryTarget(boolean resolves) { return batteryTarget(false, resolves); }
+
+    static Target batteryTarget(boolean fireTv, boolean resolves) { return !fireTv && resolves ? Target.BATTERY : Target.ADB; }
     static String grantStatus(boolean granted) { return granted ? "Allowed" : "Missing"; }
     static String testCardStatus(boolean overlay) { return overlay ? "Ready" : "Allow overlay access first"; }
 

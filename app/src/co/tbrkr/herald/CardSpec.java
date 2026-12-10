@@ -59,6 +59,11 @@ final class CardSpec {
                     if (decoded.length <= 1048576) return Json.fields("data", decoded);
                 } catch (IllegalArgumentException invalid) { /* malformed base64 */ }
             }
+        } else if (m.size() == 2 && m.containsKey("url") && m.containsKey("headers") && url(m.get("url"), false)) {
+            Map<String, String> headers = RequestHeaders.parse(m.get("headers"), "image");
+            Map<String, Object> out = Json.fields("url", m.get("url"));
+            if (!headers.isEmpty()) out.put("headers", headers);
+            return java.util.Collections.unmodifiableMap(out);
         }
         throw bad("image");
     }
@@ -87,6 +92,11 @@ final class CardSpec {
         if (m.containsKey("whep") && !url(m.get("whep"), false)) throw bad("video");
         if (m.containsKey("mjpeg") && !url(m.get("mjpeg"), false)) throw bad("video");
         if (m.containsKey("snapshot") && !url(m.get("snapshot"), false)) throw bad("video");
+        Map<String, String> headers = null;
+        if (m.containsKey("headers")) {
+            if (!m.containsKey("mjpeg") && !m.containsKey("snapshot")) throw bad("video");
+            headers = RequestHeaders.parse(m.get("headers"), "video");
+        }
         // A backup MJPEG view for a url source (PLAN-20261209-camera-icons-and-rtsp-setup T05).
         Map<String, Object> fallback = null;
         if (m.containsKey("fallback")) {
@@ -108,6 +118,7 @@ final class CardSpec {
             if (webrtc != null) result.put("webrtc", webrtc);
             if (m.containsKey("mjpeg")) result.put("mjpeg", m.get("mjpeg"));
             if (m.containsKey("snapshot")) result.put("snapshot", m.get("snapshot"));
+            if (headers != null && !headers.isEmpty()) result.put("headers", headers);
             if (m.containsKey("muted")) result.put("muted", m.get("muted"));
             if (pin != null) result.put("cert_sha256", pin);
             if (decoder != null) result.put("decoder", decoder);
@@ -271,12 +282,18 @@ final class CardSpec {
         if (videoFields != null && videoFields.containsKey("preview")) {
             Map<String, Object> preview = object(videoFields.get("preview"), "video");
             Object stamp = preview.get("timestamp");
-            if (stillImage != null || preview.size() != 2 || !(stamp instanceof Number)
+            boolean hasHeaders = preview.size() == 3 && preview.containsKey("url") && preview.containsKey("headers")
+                    && url(preview.get("url"), false);
+            if (stillImage != null || (preview.size() != 2 && !hasHeaders) || !(stamp instanceof Number)
                     || ((Number)stamp).doubleValue() != ((Number)stamp).longValue()
                     || ((Number)stamp).longValue() <= 0 || ((Number)stamp).longValue() > 253402300799L)
                 throw bad("video");
             timestamp = ((Number)stamp).longValue();
-            if (key(preview.get("key"))) stillImage = Json.fields("key", preview.get("key"));
+            if (hasHeaders) {
+                Map<String, String> headers = RequestHeaders.parse(preview.get("headers"), "video");
+                stillImage = Json.fields("url", preview.get("url"));
+                if (!headers.isEmpty()) stillImage.put("headers", headers);
+            } else if (key(preview.get("key"))) stillImage = Json.fields("key", preview.get("key"));
             else if (url(preview.get("url"), false)) stillImage = Json.fields("url", preview.get("url"));
             else throw bad("video");
         }

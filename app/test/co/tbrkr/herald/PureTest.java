@@ -45,6 +45,153 @@ public final class PureTest {
         try { runTests(); } finally { deleteTree(testRoot); }
     }
 
+    /** PLAN-20261209-reliability-pack T01: the remote_shortcut status helpers. */
+    static void shortcutStatus() {
+        eq("off", KeyPolicy.shortcutModeKey(0), "mode 0");
+        eq("mute", KeyPolicy.shortcutModeKey(1), "mode 1");
+        eq("hold_back", KeyPolicy.shortcutModeKey(2), "mode 2");
+        eq("hold_ok", KeyPolicy.shortcutModeKey(3), "mode 3");
+        eq("off", KeyPolicy.shortcutModeKey(7), "unknown mode");
+        String pkg = "co.tbrkr.herald";
+        eq(false, KeyPolicy.shortcutListed(null, pkg), "no setting");
+        eq(false, KeyPolicy.shortcutListed("", pkg), "empty setting");
+        eq(true, KeyPolicy.shortcutListed("co.tbrkr.herald/.MonitorShortcut", pkg), "short form");
+        eq(true, KeyPolicy.shortcutListed("co.tbrkr.herald/co.tbrkr.herald.MonitorShortcut", pkg), "full form");
+        eq(true, KeyPolicy.shortcutListed("com.other/.Svc:co.tbrkr.herald/.MonitorShortcut", pkg), "after another service");
+        eq(false, KeyPolicy.shortcutListed("com.other/.MonitorShortcut", pkg), "another package");
+        eq(false, KeyPolicy.shortcutListed("co.tbrkr.herald/.MonitorShortcutX", pkg), "longer name");
+        pass("remote shortcut status: mode names and the enabled-services match");
+    }
+
+    /** PLAN-20261209-remote-key-triggers T09: synthesized volume steps for a held key. */
+    static void volumeRepeat() {
+        eq(0L, KeyPolicy.volumeRepeat(1000, 1399, 400, 50, false), "before the repeat timeout");
+        eq(1L, KeyPolicy.volumeRepeat(1000, 1400, 400, 50, false), "at the repeat timeout");
+        eq(3L, KeyPolicy.volumeRepeat(1000, 1500, 400, 50, false), "two delays later");
+        eq(0L, KeyPolicy.volumeRepeat(1000, 3000, 400, 50, true), "real repeats arrived");
+        pass("volume repeat: steps only after the repeat timeout and only without real repeats");
+    }
+
+    /** PLAN-20261209-remote-key-triggers T01: the remote key model, free rule, ids and gestures. */
+    static void remoteKeys() {
+        java.util.function.Function<String, Object> js = Json::parseValue;
+        String twoText = "[{\"id\":\"netflix\",\"name\":\"Netflix\",\"key_code\":191,\"device\":null,"
+                + "\"device_name\":\"G20 remote\",\"press\":\"event\",\"hold\":\"hud\",\"double\":\"none\",\"keep_normal\":false},"
+                + "{\"id\":\"red\",\"name\":\"Red\",\"key_code\":183,\"device\":\"abc123\",\"device_name\":null,"
+                + "\"press\":\"monitor\",\"hold\":\"none\",\"double\":\"event\",\"keep_normal\":true}]";
+        List<RemoteKeys.Mapping> keys = RemoteKeys.parse(js.apply(twoText));
+        eq(2, keys.size(), "two keys parsed");
+        eq(twoText, Json.stringify(RemoteKeys.toJson(keys)), "round trip");
+        eq(twoText, Json.stringify(RemoteKeys.toJson(RemoteKeys.parse(js.apply(Json.stringify(RemoteKeys.toJson(keys)))))),
+                "round trip twice");
+        for (int code : new int[]{0, 3, 26, 219, 223, 224, 231}) {
+            String bad = "[{\"id\":\"k\",\"name\":\"K\",\"key_code\":" + code + ",\"press\":\"hud\"}]";
+            eq("keys[0].key_code", invalidField(() -> RemoteKeys.parse(js.apply(bad))), "reserved " + code);
+        }
+        eq("keys[0].key_code", invalidField(() -> RemoteKeys.parse(js.apply("[{\"id\":\"k\",\"name\":\"K\",\"key_code\":401,\"press\":\"hud\"}]"))), "above 400");
+        eq("keys[0].press", invalidField(() -> RemoteKeys.parse(js.apply("[{\"id\":\"k\",\"name\":\"K\",\"key_code\":183}]"))), "all none");
+        eq("keys[0].hold", invalidField(() -> RemoteKeys.parse(js.apply("[{\"id\":\"k\",\"name\":\"K\",\"key_code\":183,\"press\":\"hud\",\"hold\":\"launch\"}]"))), "unknown action");
+        eq("keys[0].id", invalidField(() -> RemoteKeys.parse(js.apply("[{\"id\":\"Bad Id\",\"name\":\"K\",\"key_code\":183,\"press\":\"hud\"}]"))), "bad id");
+        eq("keys[0].name", invalidField(() -> RemoteKeys.parse(js.apply("[{\"id\":\"k\",\"name\":\" \",\"key_code\":183,\"press\":\"hud\"}]"))), "blank name");
+        eq("keys[0].colour", invalidField(() -> RemoteKeys.parse(js.apply("[{\"id\":\"k\",\"name\":\"K\",\"key_code\":183,\"press\":\"hud\",\"colour\":1}]"))), "unknown field");
+        eq("keys", invalidField(() -> RemoteKeys.parse(js.apply("[{\"id\":\"a\",\"name\":\"A\",\"key_code\":183,\"press\":\"hud\"},"
+                + "{\"id\":\"b\",\"name\":\"B\",\"key_code\":183,\"press\":\"event\"}]"))), "same key and device");
+        check(RemoteKeys.parse(js.apply("[{\"id\":\"a\",\"name\":\"A\",\"key_code\":183,\"press\":\"hud\"},"
+                + "{\"id\":\"b\",\"name\":\"B\",\"key_code\":183,\"device\":\"d1\",\"press\":\"event\"}]")).size() == 2, "same key, other device");
+        StringBuilder many = new StringBuilder("[");
+        for (int i = 0; i < 17; i++) many.append(i == 0 ? "" : ",").append("{\"id\":\"k").append(i).append("\",\"name\":\"K\",\"key_code\":").append(100 + i).append(",\"press\":\"hud\"}");
+        eq("keys", invalidField(() -> RemoteKeys.parse(js.apply(many + "]"))), "17 keys");
+        List<RemoteKeys.Mapping> hud = RemoteKeys.parse(js.apply("[{\"id\":\"red\",\"name\":\"Red\",\"key_code\":183,\"press\":\"hud\"}]"));
+        eq(false, RemoteKeys.needsPro(hud), "one hud press is free");
+        eq(false, RemoteKeys.needsPro(new ArrayList<>()), "no keys is free");
+        eq(true, RemoteKeys.needsPro(RemoteKeys.parse(js.apply("[{\"id\":\"red\",\"name\":\"Red\",\"key_code\":183,\"press\":\"event\"}]"))), "event needs Pro");
+        eq(true, RemoteKeys.needsPro(keys), "two keys need Pro");
+        eq(true, RemoteKeys.needsPro(RemoteKeys.parse(js.apply("[{\"id\":\"red\",\"name\":\"Red\",\"key_code\":183,\"press\":\"hud\",\"hold\":\"monitor\"}]"))), "press and hold need Pro");
+        List<RemoteKeys.Mapping> free = RemoteKeys.active(keys, false);
+        eq(1, free.size(), "free keeps one mapping");
+        eq("netflix|none|hud|none", free.get(0).id + "|" + free.get(0).press + "|" + free.get(0).hold + "|" + free.get(0).dbl, "free keeps the first hud or monitor action");
+        eq(2, RemoteKeys.active(keys, true).size(), "Pro keeps all");
+        eq(0, RemoteKeys.active(RemoteKeys.parse(js.apply("[{\"id\":\"red\",\"name\":\"Red\",\"key_code\":183,\"press\":\"event\"}]")), false).size(), "free runs no event");
+        eq("red", RemoteKeys.match(keys, 183, "abc123").id, "device match");
+        eq(null, RemoteKeys.match(keys, 183, "other"), "other device does not match");
+        eq("netflix", RemoteKeys.match(keys, 191, "anything").id, "any-remote match");
+        eq("netflix", RemoteKeys.newId("Netflix", new java.util.HashSet<>()), "id from name");
+        eq("netflix_2", RemoteKeys.newId("Netflix", new java.util.HashSet<>(Arrays.asList("netflix"))), "id clash");
+        eq("key", RemoteKeys.newId("!!", new java.util.HashSet<>()), "empty id");
+        eq("big_red_button", RemoteKeys.newId("Big Red Button!", new java.util.HashSet<>()), "spaces and punctuation");
+        eq("Button 4", RemoteKeys.keyName(191, "KEYCODE_BUTTON_4"), "key name");
+        eq("Prog Red", RemoteKeys.keyName(183, "KEYCODE_PROG_RED"), "colour key name");
+        eq("Key 999", RemoteKeys.keyName(999, "999"), "numeric name");
+        eq("Key 5", RemoteKeys.keyName(5, null), "no name");
+
+        RemoteKeys.KeyGesture g = new RemoteKeys.KeyGesture(false, false, 500, 300);
+        eq(null, g.down(1000), "plain down");
+        eq("single_press", g.up(1100), "plain press");
+        g = new RemoteKeys.KeyGesture(false, true, 500, 300);
+        eq(null, g.down(1000), "double-capable down");
+        eq(null, g.up(1100), "single waits for a second press");
+        eq(1400L, g.nextTimer(), "double window timer");
+        eq(null, g.timer(1399), "early tick");
+        eq("single_press", g.timer(1400), "single after the window");
+        eq(null, g.down(2000), "first of two");
+        eq(null, g.up(2080), "first up");
+        eq("multi_press", g.down(2200), "second press inside the window");
+        eq(null, g.up(2280), "second up");
+        eq(-1L, g.nextTimer(), "no timer after a double");
+        g = new RemoteKeys.KeyGesture(true, false, 500, 300);
+        eq(null, g.down(1000), "hold down");
+        eq(1500L, g.nextTimer(), "hold timer");
+        eq("long_press_start", g.timer(1500), "hold starts");
+        eq("long_press_end", g.up(2600), "hold ends");
+        eq(null, g.down(3000), "short press with hold configured");
+        eq("single_press", g.up(3100), "short press still a press");
+        g = new RemoteKeys.KeyGesture(false, false, 500, 300);
+        eq(null, g.down(1000), "long press without hold");
+        eq(-1L, g.nextTimer(), "no hold timer");
+        eq("single_press", g.up(2500), "long press counts as a press");
+        pass("remote keys: model, free rule, ids and gestures");
+
+        // Review fixes (T02, T03): Free moves its one action between gestures; learn takes only codes a mapping may use.
+        java.util.function.Function<String, java.util.Map<String, Object>> edit = id -> {
+            java.util.Map<String, Object> key = new java.util.LinkedHashMap<>();
+            key.put("id", id); key.put("name", "Red"); key.put("key_code", 183);
+            key.put("press", "hud"); key.put("hold", "none"); key.put("double", "none");
+            return key;
+        };
+        java.util.Map<String, Object> moved = edit.apply("red");
+        RemoteKeys.pick(moved, "hold", "hud", false, hud);
+        eq("none|hud|none", moved.get("press") + "|" + moved.get("hold") + "|" + moved.get("double"), "free hold pick moves the action");
+        List<RemoteKeys.Mapping> movedList = RemoteKeys.parse(Arrays.asList(moved));
+        eq(false, RemoteKeys.needsPro(movedList), "moved action stays free");
+        RemoteKeys.pick(moved, "double", "monitor", false, movedList);
+        eq("none|none|monitor", moved.get("press") + "|" + moved.get("hold") + "|" + moved.get("double"), "free double pick moves it again");
+        java.util.Map<String, Object> cleared = edit.apply("red");
+        RemoteKeys.pick(cleared, "press", "none", false, hud);
+        eq("keys[0].press", invalidField(() -> RemoteKeys.parse(Arrays.asList(cleared))), "free none on the only action is still all none");
+        java.util.Map<String, Object> both = edit.apply("red");
+        RemoteKeys.pick(both, "hold", "monitor", true, hud);
+        eq("hud|monitor|none", both.get("press") + "|" + both.get("hold") + "|" + both.get("double"), "Pro adds a second action");
+        java.util.Map<String, Object> downgraded = edit.apply("netflix");
+        RemoteKeys.pick(downgraded, "double", "hud", false, keys);
+        eq("hud|none|hud", downgraded.get("press") + "|" + downgraded.get("hold") + "|" + downgraded.get("double"),
+                "a list saved under Pro keeps its actions after a downgrade");
+        for (int code : new int[]{0, 3, 26, 219, 223, 224, 231, 401, -1}) eq(false, RemoteKeys.learnable(code), "not learnable " + code);
+        for (int code : new int[]{1, 183, 400}) eq(true, RemoteKeys.learnable(code), "learnable " + code);
+        List<RemoteKeys.Mapping> boundOnly = RemoteKeys.parse(js.apply("[{\"id\":\"red\",\"name\":\"Red\",\"key_code\":183,\"device\":\"remote_a\",\"press\":\"hud\"}]"));
+        eq(null, RemoteKeys.match(boundOnly, 183, "remote_b"), "a key bound to remote A leaves the button free on remote B");
+        eq("red", RemoteKeys.match(boundOnly, 183, "remote_a").id, "remote A's button is taken");
+        pass("remote keys: Free moves its one action between Press, Hold and Double press, and learn takes only codes 1..400 that are not reserved");
+    }
+
+    private static String invalidField(Runnable action) {
+        try {
+            action.run();
+        } catch (RemoteKeys.Invalid e) {
+            return e.field;
+        }
+        throw new AssertionError("expected RemoteKeys.Invalid");
+    }
+
     private static void setupTests() {
         for (int mask = 0; mask < 8; mask++) {
             boolean id = (mask & 1) != 0, auth = (mask & 2) != 0, settings = (mask & 4) != 0;
@@ -61,6 +208,18 @@ public final class PureTest {
         eq(Setup.Target.BATTERY, Setup.batteryTarget(true), "battery settings");
         eq(Setup.Target.ADB, Setup.batteryTarget(false), "battery fallback");
         pass("setup: battery row falls back to the ADB text when the settings screen does not resolve");
+        check(Setup.isFireTv(true, "Other", "X"), "fire_tv feature");
+        check(Setup.isFireTv(false, "Amazon", "AFTMM"), "Amazon AFT model");
+        check(Setup.isFireTv(false, "amazon", "AFTKA"), "manufacturer case");
+        check(!Setup.isFireTv(false, "Amazon", "KFTRWI"), "Fire tablet is not a TV");
+        check(!Setup.isFireTv(false, "Google", "onn"), "Google TV");
+        eq(Setup.Target.ADB, Setup.overlayTarget(true, false, false, true), "Fire TV skips App Details");
+        eq(Setup.Target.PACKAGE_OVERLAY, Setup.overlayTarget(true, true, false, true), "Fire TV with a package overlay screen");
+        eq(Setup.Target.ADB, Setup.batteryTarget(true, true), "Fire TV battery");
+        check(Setup.OVERLAY_FIRE_TV.contains("SYSTEM_ALERT_WINDOW allow"), "Fire TV overlay ADB command");
+        check(Setup.OVERLAY_FIRE_TV.contains("Pair an app or script"), "Fire TV overlay pairing step");
+        check(Setup.OVERLAY_FIRE_TV.indexOf('—') < 0 && Setup.BATTERY_FIRE_TV.indexOf('—') < 0, "no em dashes");
+        pass("setup: Fire TV detection skips dead-end App Details and battery settings, showing ADB and HA pairing guidance");
         eq("Allow overlay access first", Setup.testCardStatus(false), "missing overlay");
         eq("Ready", Setup.testCardStatus(true), "overlay granted");
         pass("setup: test card row needs the overlay permission");
@@ -120,6 +279,26 @@ public final class PureTest {
         }
         check(rejectedBadHost, "non-GitHub release URLs rejected");
         pass("setup: semver comparator and latest-release parser validate GitHub release URLs");
+        Map<String, Object> playReq = Json.parse(PlayVerify.requestBody("co.tbrkr.herald", "herald_pro", "tok-1234567890abcdef"));
+        eq("co.tbrkr.herald", playReq.get("package_name"), "playVerify package_name");
+        eq("herald_pro", playReq.get("product_id"), "playVerify product_id");
+        eq("tok-1234567890abcdef", playReq.get("purchase_token"), "playVerify purchase_token");
+        PlayVerify.Result okPlay = PlayVerify.fromResponse(Json.fields("ok", true, "token", "HRLD1.a.b", "id", "gp_0123"));
+        eq(PlayVerify.Outcome.ACTIVATED, okPlay.outcome, "playVerify activated");
+        eq("HRLD1.a.b", okPlay.token, "playVerify token");
+        eq("gp_0123", okPlay.id, "playVerify id");
+        eq(PlayVerify.Outcome.RETRY, PlayVerify.fromResponse(Json.fields("ok", false, "token", "HRLD1.a.b", "id", "gp_0123")).outcome, "playVerify ok false");
+        eq(PlayVerify.Outcome.RETRY, PlayVerify.fromResponse(Json.fields("ok", true, "id", "gp_0123")).outcome, "playVerify missing token");
+        eq(PlayVerify.Outcome.RETRY, PlayVerify.fromResponse(Json.fields("ok", true, "token", "BAD.a.b", "id", "gp_0123")).outcome, "playVerify bad token prefix");
+        eq(PlayVerify.Outcome.RETRY, PlayVerify.fromResponse(Json.fields("ok", true, "token", "HRLD1.a.b", "id", "po_0123")).outcome, "playVerify bad id prefix");
+        eq(PlayVerify.Outcome.PENDING, PlayVerify.fromStatus(409).outcome, "playVerify 409");
+        eq(PlayVerify.Outcome.REFUNDED, PlayVerify.fromStatus(410).outcome, "playVerify 410");
+        eq(PlayVerify.Outcome.UNKNOWN, PlayVerify.fromStatus(400).outcome, "playVerify 400");
+        eq(PlayVerify.Outcome.RETRY, PlayVerify.fromStatus(502).outcome, "playVerify 502");
+        eq(PlayVerify.Outcome.RETRY, PlayVerify.fromStatus(0).outcome, "playVerify 0");
+        eq("Couldn't reach herald.tbrkr.co to activate. Herald will retry; select Restore purchase to try now.",
+                PlayVerify.message(PlayVerify.Outcome.RETRY), "playVerify retry message");
+        pass("play verify: requestBody, response validation, HTTP status mapping and messages");
     }
 
     static void cameraPerfTests() {
@@ -153,10 +332,17 @@ public final class PureTest {
     }
 
     static void runTests() throws Exception {
+        tvControl();
+        mediaHeaders();
+        animatedGifInspection();
+        focusRingStyle();
         cameraPerfTests();
         tlsTests();
         cameraTls();
         setupTests();
+        shortcutStatus();
+        volumeRepeat();
+        remoteKeys();
         httpNoBody();
         pass("http reads a request with no body");
         httpBodyInPieces();
@@ -213,6 +399,7 @@ public final class PureTest {
         pass("auth pairing start shows a code and refuses a second pairing");
         authStartErrors();
         pass("auth pairing start answers 403 when disabled, 409 when the screen is off and 409 at 16 clients");
+        authTvPairWithoutOverlay();
         authIssue();
         pass("auth pairing finish issues a token that authorizes and stores only its hash");
         authLockout();
@@ -242,6 +429,7 @@ public final class PureTest {
         eventsTime();
         pass("events stamp time in epoch milliseconds");
         statusFields();
+        remoteKeysApi();
         pass("status lists every documented field");
         settingsDefaults();
         check(Mdi.known("mdi:garage-open") && Mdi.known("mdi:doorbell-video"), "bundled names");
@@ -323,6 +511,7 @@ public final class PureTest {
         buttonFields();
         pass("buttons accept at most 3 with ids, labels at most 24 and the three actions");
         buttonDefault();
+        focusWhileShown();
         pass("buttons default to the event action");
         buttonIcons();
         pass("buttons accept an icon and may then omit the label");
@@ -829,6 +1018,12 @@ public final class PureTest {
 
         // Free features work: glass/viewport cards, neutral style resets, 3 quick controls, copying all 0.6.3 presets.
         eq(200, freeTv.route("POST", "cards", Json.fields("title", "Doorbell", "look", "viewport")).code, "free viewport card");
+        eq(200, freeTv.route("POST", "monitors", Json.fields("id", "cams",
+                "streams", List.of("rtsp://fixture.invalid/a", "rtsp://fixture.invalid/b"))).code, "free monitor");
+        Reply freeSelect = freeTv.route("POST", "monitors/cams/select", Json.fields("index", 1));
+        eq(402, freeSelect.code, "switching monitor feeds needs Pro");
+        check(freeSelect.body.contains("Herald Pro required for switching monitor feeds"), "Pro message");
+        eq(0, freeTv.cards.detail("cams").get("stream_index"), "a refused select leaves the feed alone");
         eq(200, freeTv.route("POST", "cards",
                 Json.fields("title", "Flat", "style", Json.fields("surface", "flat", "blur", "none", "frame_accent", "none", "edge_glow", "none"))).code, "neutral style defaults stay Free");
         for (String preset : new String[]{"classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air", "viewport"}) {
@@ -3212,6 +3407,25 @@ public final class PureTest {
         public EventLog events() { return events; }
         String fakeEdition = "standard";
         @Override public String edition() { return fakeEdition; }
+        boolean fakeAnimatedGif = true;
+        @Override public boolean animatedGifSupported() { return fakeAnimatedGif; }
+        boolean fakeTvState = false;
+        List<Map<String, Object>> fakeTvApps = new ArrayList<>();
+        TvControl.Artwork fakeTvArtwork = null;
+        TvControl.LaunchRequest lastTvLaunch = null;
+        TvControl.MediaRequest lastTvMedia = null;
+        @Override public boolean tvStateSupported() { return fakeTvState; }
+        @Override public List<Map<String, Object>> tvApps() { return fakeTvApps; }
+        @Override public TvControl.Artwork tvArtwork() { return fakeTvArtwork; }
+        @Override public Map<String, Object> tvLaunch(TvControl.LaunchRequest req) {
+            lastTvLaunch = req;
+            return Json.fields("package", req.pkg != null ? req.pkg : "com.example.stream",
+                    "component", "com.example.stream/.MainActivity", "uri", req.uri);
+        }
+        @Override public Map<String, Object> tvMedia(TvControl.MediaRequest req) {
+            lastTvMedia = req;
+            return Json.fields("command", req.command, "method", "transport", "package", req.pkg);
+        }
         boolean enabled = true, screen = true, overlay = true, show = true;
         long now = 1800000000123L;
         String saved, displayed, shownName, paired;
@@ -3242,6 +3456,21 @@ public final class PureTest {
         }
 
         public Object admissionLock() { return admission; }
+
+        // Remote keys (PLAN-20261209-remote-key-triggers T02): a fixed document; PUT validates like the TV.
+        Map<String,Object> remoteKeysDoc = Json.fields("revision", 0, "keys", List.of(), "learning", false, "pro_required", false);
+        final List<Map<String,Object>> remoteKeyPuts = new ArrayList<>();
+        int learnSeconds;
+        public Map<String,Object> remoteKeys() { return remoteKeysDoc; }
+        public Map<String,Object> putRemoteKeys(Map<String,Object> body) {
+            RemoteKeys.parse(body.get("keys"));
+            remoteKeyPuts.add(body);
+            return remoteKeysDoc;
+        }
+        public Map<String,Object> learnRemoteKey(int timeoutSeconds) {
+            learnSeconds = timeoutSeconds;
+            throw new Api.Failure(408, "no key");
+        }
         public Object checkSpeech(AnnounceSpec spec, boolean full) {
             check(Thread.holdsLock(cards) && Thread.holdsLock(admission), "board then admission held");
             checking.run();
@@ -3355,6 +3584,9 @@ public final class PureTest {
         public boolean soundPlaying() { return playing; }
         final List<String> videoAudio = new ArrayList<>();
         public void ownVideoAudio(long generation, boolean playing) { videoAudio.add(generation + ":" + playing); }
+        final List<String> cardFocus = new ArrayList<>();
+        @Override public void holdCardFocus(String id, String mode) { cardFocus.add("hold:" + id + ":" + mode); }
+        @Override public void releaseCardFocus(String id) { cardFocus.add("release:" + id); }
         public void testChime(int volume) { announce(AnnounceSpec.cardSound("chime", volume)); }
         public void playCardSound(String sound, int volume) {
             attaching.run();
@@ -3513,6 +3745,18 @@ public final class PureTest {
         for (int i = 0; i < 16; i++) f.issue("client" + i);
         f.screen = false;
         error(f.start("test"), 409, "too many clients");
+    }
+
+    static void authTvPairWithoutOverlay() throws IOException {
+        Fake f = new Fake();
+        f.overlay = false;
+        String code = f.auth.startTv();
+        check(code != null && code.matches("[0-9]{6}"), "TV code");
+        error(f.start("Home Assistant"), 409, "pairing in progress");
+        Map<String, Object> paired = ok(f.finish("Home Assistant", code));
+        check(paired.get("token") instanceof String && !((String) paired.get("token")).isEmpty(), "token");
+        eq(null, f.displayed, "no overlay window");
+        pass("auth: TV-initiated pairing completes over the API even when overlay permission is missing");
     }
 
     static void authIssue() throws Exception {
@@ -3724,7 +3968,7 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 style_v4 style_v5 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 style_v4 style_v5 focus_hold_v1 monitor_select_v1 shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(List.of("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback"), status.get("video_transports"), "video_transports");
         eq("standard", status.get("edition"), "default status edition");
@@ -3732,7 +3976,13 @@ public final class PureTest {
         for (String ed : List.of("remote_shortcut", "play")) {
             f.fakeEdition = ed;
             eq(ed, ok(f.request("GET", "/v1/info", "", "")).get("edition"), "info reports " + ed);
-            eq(ed, ok(f.request("GET", "/v1/status", bearer(f.issue("c-" + ed)), "")).get("edition"), "status reports " + ed);
+            Map<String, Object> edStatus = ok(f.request("GET", "/v1/status", bearer(f.issue("c-" + ed)), ""));
+            eq(ed, edStatus.get("edition"), "status reports " + ed);
+            // Learned remote keys need MonitorShortcut: only the remote-shortcut edition offers them.
+            java.util.Set<String> expected = new java.util.HashSet<>(java.util.Set.of(keys.split(" ")));
+            if (ed.equals("remote_shortcut")) expected.add("remote_keys_v1");
+            eq(expected, edStatus.keySet(), "all documented keys (" + ed + ")");
+            if (ed.equals("remote_shortcut")) eq(true, edStatus.get("remote_keys_v1"), "remote keys capability");
         }
         f.fakeEdition = "standard";
         eq(true, status.get("chip_actions_v1"), "actionable chip capability");
@@ -3741,6 +3991,39 @@ public final class PureTest {
         eq(List.of("http", "https", "rtsp", "rtsps"), status.get("video_schemes"), "playable video schemes");
         eq(1.0, status.get("event_seq"), "current cursor");
         eq(f.events.stream, status.get("stream"), "same stream as events");
+    }
+
+    static void remoteKeysApi() throws IOException {
+        Fake f = new Fake();
+        String auth = bearer(f.issue("client"));
+        for (String[] route : new String[][]{{"GET", "/v1/remote_keys", ""}, {"PUT", "/v1/remote_keys", "{}"},
+                {"POST", "/v1/remote_keys/learn", "{}"}}) {
+            error(f.request(route[0], route[1], auth, route[2]), 404, "not available");
+        }
+        f.fakeEdition = "remote_shortcut";
+        eq(Json.fields("ok", true, "revision", 0.0, "keys", List.of(), "learning", false, "pro_required", false),
+                ok(f.request("GET", "/v1/remote_keys", auth, "")), "GET remote keys document");
+        String key = "{\"id\":\"netflix\",\"name\":\"Netflix\",\"key_code\":191,\"press\":\"event\"}";
+        ok(f.request("PUT", "/v1/remote_keys", auth, "{\"revision\":0,\"keys\":[" + key + "]}"));
+        eq(1, f.remoteKeyPuts.size(), "PUT reaches the backend");
+        Reply bad = f.request("PUT", "/v1/remote_keys", auth, "{\"revision\":0,\"keys\":[{\"id\":\"x\",\"name\":\"X\",\"key_code\":3,\"press\":\"hud\"}]}");
+        error(bad, 400, "bad remote key");
+        eq("keys[0].key_code", Json.parse(bad.body).get("field"), "bad remote key names its field");
+        error(f.request("POST", "/v1/remote_keys", auth, "{}"), 405, "method not allowed");
+        error(f.request("GET", "/v1/remote_keys/learn", auth, ""), 405, "method not allowed");
+        error(f.request("POST", "/v1/remote_keys/learn", auth, ""), 408, "no key");
+        eq(20, f.learnSeconds, "learn waits 20 seconds by default");
+        error(f.request("POST", "/v1/remote_keys/learn", auth, "{\"timeout\":5}"), 408, "no key");
+        eq(5, f.learnSeconds, "learn timeout from the body");
+        for (String body : new String[]{"{\"timeout\":0}", "{\"timeout\":31}", "{\"timeout\":2.5}", "{\"timeout\":\"5\"}"}) {
+            Reply r = f.request("POST", "/v1/remote_keys/learn", auth, body);
+            error(r, 400, "bad remote key");
+            eq("timeout", Json.parse(r.body).get("field"), "learn timeout field " + body);
+        }
+        Reply extra = f.request("POST", "/v1/remote_keys/learn", auth, "{\"wait\":5}");
+        error(extra, 400, "bad remote key");
+        eq("wait", Json.parse(extra.body).get("field"), "unknown learn field");
+        pass("remote keys API: edition gate, document, PUT validation and learn timeout");
     }
 
     static void settingsDefaults() {
@@ -3831,13 +4114,15 @@ public final class PureTest {
             eq(true, row.get("builtin"), "built-in flag");
             expected.get(i).put("sticky_cap","inherit");
             expected.get(i).put("audio_focus", "none");
+            expected.get(i).put("focus_while_shown", false);
             expected.get(i).putAll(Json.fields("font", "sans", "font_weight", "normal"));
             expected.get(i).putAll(Json.fields("icon_color","auto","chip_shape","auto",
                     "backdrop_color","#000000","backdrop_opacity",0,"edge_margin",3));
             expected.get(i).putAll(MotionPresets.DEFAULTS);
             expected.get(i).putAll(Json.fields("button_style", "solid", "button_shape", "rounded", "button_spacing", "normal",
                     "button_background", "#303A46", "button_text_color", "#DCE3EA",
-                    "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8"));
+                    "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8",
+                    "focus_ring", "normal"));
             expected.get(i).putAll(Style.CHIP_FOCUS_DEFAULTS);
             expected.get(i).putAll(Style.CAMERA_DEFAULTS);
             expected.get(i).putAll(Style.CARD_STYLE_DEFAULTS);
@@ -5180,6 +5465,85 @@ public final class PureTest {
         return spec;
     }
 
+    /** Doorbell answer mode T01: focus_while_shown holds audio focus exactly while the card is on screen. */
+    static void focusWhileShown() {
+        Fake f = new Fake();
+        java.util.function.BiFunction<String, Object[], CardSpec> card = (id, style) -> new CardSpec(Json.fields("id", id,
+                "title", "Door", "style", Json.fields(style),
+                "buttons", List.of(Json.fields("id", "x", "label", "Dismiss", "action", "dismiss"))), f.settings);
+        CardSpec door = card.apply("door", new Object[]{"focus_while_shown", true, "audio_focus", "pause", "duration", 0});
+        f.cards.post(door);
+        eq(List.of(), f.cardFocus, "no hold before the card is on screen");
+        f.cards.attached(door, f.now);
+        f.cards.attached(door, f.now);
+        eq(List.of("hold:door:pause"), f.cardFocus, "one hold on attach");
+        f.cards.press(door, 0);
+        eq(List.of("hold:door:pause", "release:door"), f.cardFocus, "dismiss releases");
+
+        f.cardFocus.clear();
+        CardSpec timed = card.apply("timed", new Object[]{"focus_while_shown", true, "audio_focus", "duck", "duration", 5});
+        f.cards.post(timed);
+        f.cards.attached(timed, f.now);
+        f.now += 6000;
+        f.cards.tick();
+        eq(List.of("hold:timed:duck", "release:timed"), f.cardFocus, "expiry releases");
+
+        f.cardFocus.clear();
+        CardSpec cleared = card.apply("cleared", new Object[]{"focus_while_shown", true, "audio_focus", "pause", "duration", 0});
+        f.cards.post(cleared);
+        f.cards.attached(cleared, f.now);
+        f.cards.clear(Json.fields("all", true));
+        eq(List.of("hold:cleared:pause", "release:cleared"), f.cardFocus, "clear releases");
+
+        f.cardFocus.clear();
+        f.cards.post(door);
+        f.cards.attached(door, f.now);
+        CardSpec again = card.apply("door", new Object[]{"focus_while_shown", true, "audio_focus", "pause", "duration", 0});
+        f.cards.post(again);
+        f.cards.attached(again, f.now);
+        eq(List.of("hold:door:pause"), f.cardFocus, "same-id replacement with the flag keeps one hold, no release");
+        CardSpec plain = card.apply("door", new Object[]{"audio_focus", "pause", "duration", 0});
+        f.cards.post(plain);
+        f.cards.attached(plain, f.now);
+        eq(List.of("hold:door:pause", "release:door"), f.cardFocus, "replacement without the flag releases");
+        f.cards.clear(Json.fields("all", true));
+
+        f.cardFocus.clear();
+        CardSpec none = card.apply("none", new Object[]{"focus_while_shown", true, "audio_focus", "none", "duration", 0});
+        f.cards.post(none);
+        f.cards.attached(none, f.now);
+        eq(List.of(), f.cardFocus, "audio_focus none holds nothing");
+        f.cards.clear(Json.fields("all", true));
+
+        // A card pushed off the screen by another (stacking replace, reason "replaced") releases too.
+        f.cardFocus.clear();
+        CardSpec first = card.apply("first", new Object[]{"focus_while_shown", true, "audio_focus", "pause", "duration", 0,
+                "stacking", "replace"});
+        f.cards.post(first);
+        f.cards.attached(first, f.now);
+        f.cards.post(card.apply("second", new Object[]{"stacking", "replace", "duration", 0}));
+        eq(List.of("hold:first:pause", "release:first"), f.cardFocus, "a card replaced by another releases");
+        f.cards.clear(Json.fields("all", true));
+
+        // Screen off parks a sticky card as waiting: release; screen on and attach again: hold again.
+        f.cardFocus.clear();
+        f.cards.post(door);
+        f.cards.attached(door, f.now);
+        f.cards.screen(false);
+        eq(List.of("hold:door:pause", "release:door"), f.cardFocus, "screen off releases");
+        f.cards.screen(true);
+        f.cards.attached(f.cards.showing().get(0).spec, f.now);
+        eq(List.of("hold:door:pause", "release:door", "hold:door:pause"), f.cardFocus, "screen on holds again");
+        f.cards.clear(Json.fields("all", true));
+
+        failure(() -> new CardSpec(Json.fields("title", "Hi", "style", Json.fields("focus_while_shown", "yes")), f.settings),
+                400, "bad style");
+        eq(false, Style.defaults("info", "#2196F3", 8, "replace", "medium", "normal").fields.get("focus_while_shown"),
+                "off by default");
+        pass("focus_while_shown: holds audio focus while the card is on screen and releases it on dismiss, expiry, clear, "
+                + "replacement without the flag, a card replacing it and screen off; same-id replacement keeps one hold");
+    }
+
     static void buttonDefault() {
         eq("event",buttonCard(new Fake(),"a",null).buttons.get(0).get("action"),"default");
     }
@@ -5297,8 +5661,69 @@ public final class PureTest {
         failure(()->f.cards.focusMonitor("monitor"),404,"unknown monitor");
     }
 
+    static void monitorSelect() {
+        String url = "rtsp://fixture.invalid/synthetic";
+        Fake f = new Fake();
+        f.cards.postMonitor(new MonitorSpec(Json.fields("id", "door", "streams",
+                List.of(url, Json.fields("url", url, "name", "Second"), Json.fields("url", url, "name", "Third"))), f.settings));
+        CardSpec first = f.cards.focusOwner();
+        Map<String, Object> answer = f.cards.selectMonitorFeed("door", 2);
+        eq(2, answer.get("stream_index"), "select answers with the new feed");
+        eq("door", answer.get("id"), "select keeps the monitor id");
+        eq("Third", f.cards.focusOwner().title, "third feed shown");
+        check(!f.cards.owns(first), "select gives the feed a fresh playback generation");
+        CardSpec third = f.cards.focusOwner();
+        eq(2, f.cards.selectMonitorFeed("door", 2).get("stream_index"), "same feed answers");
+        eq(third, f.cards.focusOwner(), "selecting the current feed does not restart it");
+        failure(() -> f.cards.selectMonitorFeed("door", 3), 400, "bad index");
+        failure(() -> f.cards.selectMonitorFeed("door", -1), 400, "bad index");
+        failure(() -> f.cards.selectMonitorFeed("nope", 0), 404, "unknown monitor");
+        f.cards.monitorDirection(f.cards.focusOwner(), KeyPolicy.RIGHT);
+        eq(0, f.cards.detail("door").get("stream_index"), "Right still wraps after a select");
+        f.cards.monitorDirection(f.cards.focusOwner(), KeyPolicy.LEFT);
+        eq(2, f.cards.detail("door").get("stream_index"), "Left still wraps after a select");
+        buttonCard(f, "plain", "event");
+        failure(() -> f.cards.selectMonitorFeed("plain", 0), 404, "unknown monitor");
+        Fake w = new Fake();
+        w.cards.postMonitor(new MonitorSpec(Json.fields("id", "wall", "mode", "wall", "max", 2,
+                "streams", List.of(url, url, url)), w.settings));
+        failure(() -> w.cards.selectMonitorFeed("wall", 1), 409, "wall monitor");
+        Fake r = new Fake();
+        r.cards.postMonitor(new MonitorSpec(Json.fields("id", "rot", "mode", "rotate", "interval", 5,
+                "streams", List.of(url, url, url)), r.settings));
+        r.cards.tick();
+        r.now += 3000; r.cards.tick();
+        r.cards.selectMonitorFeed("rot", 2);
+        r.now += 3000; r.cards.tick();
+        eq(2, r.cards.detail("rot").get("stream_index"), "select restarts the rotation timer");
+        r.now += 2000; r.cards.tick();
+        eq(0, r.cards.detail("rot").get("stream_index"), "rotation resumes from the selected feed");
+        Fake h = new Fake();
+        h.cards.postMonitor(new MonitorSpec(Json.fields("id", "hud", "visibility", "hud",
+                "streams", List.of(url, Json.fields("url", url, "name", "Second"))), h.settings));
+        eq("hidden", h.cards.hudStatus().get("monitor_state"), "HUD monitor starts hidden");
+        eq(1, h.cards.selectMonitorFeed("hud", 1).get("stream_index"), "hidden monitor accepts select");
+        eq("hidden", h.cards.hudStatus().get("monitor_state"), "select does not reveal a hidden monitor");
+        eq(1, h.cards.detail("hud").get("stream_index"), "hidden monitor remembers the feed");
+        Fake api = new Fake();
+        api.cards.postMonitor(new MonitorSpec(Json.fields("id", "cams", "streams", List.of(url, url)), api.settings));
+        try {
+            eq(200, api.route("POST", "monitors/cams/select", Json.fields("index", 1)).code, "route selects with Pro");
+            eq(1, api.cards.detail("cams").get("stream_index"), "route switched the feed");
+            for (Map<String, Object> bad : List.of(Json.fields(), Json.fields("index", 1.5), Json.fields("index", "1"),
+                    Json.fields("index", 1, "extra", true), Json.fields("index", 2)))
+                eq(400, api.route("POST", "monitors/cams/select", bad).code, "bad select body " + bad);
+            eq(404, api.route("POST", "monitors/none/select", Json.fields("index", 0)).code, "unknown monitor route");
+        } catch (java.io.IOException e) {
+            throw new AssertionError(e);
+        }
+        pass("monitor select: switches to an index, answers stream_index, no-op on the current feed, 400 out of range, "
+                + "404 unknown, 409 wall, restarts rotation, works on a hidden HUD monitor, Left/Right still wrap");
+    }
+
     static void buttonFocus() {
         testMonitor();
+        monitorSelect();
         Fake hudFake = new Fake();
         String url = "rtsp://fixture.invalid/synthetic";
         eq("always", hudFake.settings.display().get("chip_visibility"), "existing chip policy");
@@ -7233,6 +7658,502 @@ public final class PureTest {
                 }
             }
         }
+    }
+
+    static void mediaHeaders() throws Exception {
+        Settings settings = new Fake().settings;
+        Map<String, Object> validHeaders = Json.fields("Authorization", "Bearer tok-123", "X-API-Key", "k-456");
+
+        // (a) Valid bearer and custom headers accepted on image.url, video.mjpeg, video.snapshot, video.preview.url, and MonitorSpec single/wall.
+        CardSpec imgCard = new CardSpec(Json.fields("title", "Img",
+                "image", Json.fields("url", "http://cam.invalid/pic.jpg", "headers", validHeaders)), settings);
+        eq("Bearer tok-123", RequestHeaders.of(imgCard.image).get("Authorization"), "image.url Authorization");
+        eq("k-456", RequestHeaders.of(imgCard.image).get("X-API-Key"), "image.url X-API-Key");
+
+        CardSpec mjpegCard = new CardSpec(Json.fields("title", "Mjpeg",
+                "video", Json.fields("mjpeg", "http://cam.invalid/stream", "headers", validHeaders)), settings);
+        eq("Bearer tok-123", RequestHeaders.of(mjpegCard.video).get("Authorization"), "video.mjpeg Authorization");
+
+        CardSpec snapCard = new CardSpec(Json.fields("title", "Snap",
+                "video", Json.fields("snapshot", "http://cam.invalid/snap.jpg", "headers", validHeaders)), settings);
+        eq("k-456", RequestHeaders.of(snapCard.video).get("X-API-Key"), "video.snapshot X-API-Key");
+
+        long now = System.currentTimeMillis() / 1000;
+        CardSpec previewCard = new CardSpec(Json.fields("title", "Preview",
+                "video", Json.fields("mjpeg", "http://cam.invalid/stream",
+                        "preview", Json.fields("timestamp", now, "url", "http://cam.invalid/prev.jpg", "headers", validHeaders))),
+                settings);
+        eq("Bearer tok-123", RequestHeaders.of(previewCard.image).get("Authorization"), "video.preview.url Authorization");
+
+        MonitorSpec singleMon = new MonitorSpec(Json.fields("id", "m1",
+                "streams", List.of(Json.fields("mjpeg", "http://cam.invalid/m1", "headers", validHeaders))), settings);
+        eq("Bearer tok-123", RequestHeaders.of(singleMon.streams.get(0).video).get("Authorization"), "monitor single mjpeg headers");
+
+        MonitorSpec wallMon = new MonitorSpec(Json.fields("id", "w1", "mode", "wall",
+                "streams", List.of(
+                        Json.fields("mjpeg", "http://cam.invalid/a", "headers", validHeaders),
+                        Json.fields("snapshot", "http://cam.invalid/b", "headers", Json.fields("X-API-Key", "wall-k")))),
+                settings);
+        eq("Bearer tok-123", RequestHeaders.of(wallMon.streams.get(0).wall.get(0).video).get("Authorization"), "monitor wall cell 0 headers");
+        eq("wall-k", RequestHeaders.of(wallMon.streams.get(0).wall.get(1).video).get("X-API-Key"), "monitor wall cell 1 headers");
+
+        // (b) Headers rejected on non-URL image sources and non-mjpeg/snapshot video sources.
+        for (Map<String, Object> badImg : List.of(
+                Json.fields("key", "snap1", "headers", validHeaders),
+                Json.fields("data", Base64.getEncoder().encodeToString(new byte[]{1, 2, 3}), "headers", validHeaders),
+                Json.fields("icon", "mdi:bell", "headers", validHeaders))) {
+            try {
+                new CardSpec(Json.fields("title", "Bad", "image", badImg), settings);
+                check(false, "expected bad image for " + badImg.keySet());
+            } catch (Api.Failure f) {
+                eq(400, f.status, "bad image code");
+                eq("bad image", f.getMessage(), "bad image reason");
+            }
+        }
+        for (Map<String, Object> badVid : List.of(
+                Json.fields("url", "rtsp://cam.invalid/stream", "headers", validHeaders),
+                Json.fields("whep", "http://cam.invalid/whep", "headers", validHeaders),
+                Json.fields("webrtc", Json.fields("token", "1~abcdefghijklmnopqrstuvwxyz"), "headers", validHeaders),
+                Json.fields("mjpeg", "http://cam.invalid/m", "preview", Json.fields("timestamp", now, "key", "k1", "headers", validHeaders)))) {
+            try {
+                new CardSpec(Json.fields("title", "BadVid", "video", badVid), settings);
+                check(false, "expected bad video for " + badVid.keySet());
+            } catch (Api.Failure f) {
+                eq(400, f.status, "bad video code");
+                eq("bad video", f.getMessage(), "bad video reason");
+            }
+        }
+
+        // (c) Bounds, case-insensitive duplicates, forbidden names, and control/non-ASCII values.
+        Map<String, Object> nine = new LinkedHashMap<>();
+        for (int i = 0; i < 9; i++) nine.put("X-H-" + i, "v");
+        for (Object badHeaders : List.of(
+                "not-a-map",
+                nine,
+                Json.fields("A".repeat(65), "v"),
+                Json.fields("Bad Name", "v"),
+                Json.fields("X-Long", "v".repeat(2049)),
+                Json.fields("X-A", "a".repeat(2048), "X-B", "b".repeat(2048)), // total > 4096
+                Json.fields("Authorization", "Bearer a", "authorization", "Bearer b"),
+                Json.fields("X-CR", "abc\rdef"),
+                Json.fields("X-LF", "abc\ndef"),
+                Json.fields("X-NUL", "abc\0def"),
+                Json.fields("X-DEL", "abc\u007fdef"),
+                Json.fields("X-UTF", "caf\u00e9"))) {
+            try {
+                RequestHeaders.parse(badHeaders, "image");
+                check(false, "expected bad image for invalid headers");
+            } catch (Api.Failure f) {
+                eq(400, f.status, "invalid headers code");
+                eq("bad image", f.getMessage(), "invalid headers reason");
+            }
+        }
+        for (String forbidden : List.of("Host", "Content-Length", "Transfer-Encoding", "Connection",
+                "Keep-Alive", "Upgrade", "TE", "Trailer", "Proxy-Connection", "Expect")) {
+            try {
+                RequestHeaders.parse(Json.fields(forbidden, "val"), "video");
+                check(false, "expected forbidden header rejected: " + forbidden);
+            } catch (Api.Failure f) {
+                eq(400, f.status, "forbidden header code");
+                eq("bad video", f.getMessage(), "forbidden header reason");
+            }
+        }
+
+        // (d) applyForOrigin: Basic auth fallback, explicit Authorization precedence, and cross-origin stripping.
+        Map<String, String> applied = new LinkedHashMap<>();
+        RequestHeaders.applyForOrigin("http://cam.invalid:8080/a", "http://cam.invalid:8080/b",
+                "Basic dXNlcjpwYXNz", Map.of("X-API-Key", "k1"), applied::put);
+        eq("Basic dXNlcjpwYXNz", applied.get("Authorization"), "same-origin basic auth applied");
+        eq("k1", applied.get("X-API-Key"), "same-origin custom header applied");
+
+        applied.clear();
+        RequestHeaders.applyForOrigin("http://cam.invalid/a", "http://cam.invalid/b",
+                "Basic dXNlcjpwYXNz", Map.of("authorization", "Bearer custom"), applied::put);
+        eq(1, applied.size(), "explicit lowercase authorization suppresses basic auth");
+        eq("Bearer custom", applied.get("authorization"), "explicit authorization preserved");
+
+        for (String otherOrigin : List.of("http://other.invalid/a", "http://cam.invalid:8081/a", "https://cam.invalid/a")) {
+            applied.clear();
+            RequestHeaders.applyForOrigin(otherOrigin, "http://cam.invalid/b",
+                    "Basic dXNlcjpwYXNz", Map.of("Authorization", "Bearer tok", "X-API-Key", "k1"), applied::put);
+            eq(0, applied.size(), "cross-origin redirect sends zero headers for " + otherOrigin);
+        }
+
+        // (e) Api status flag and secret redaction across status, cards, card detail, and events.
+        Fake api = new Fake();
+        String auth = bearer(api.issue("client"));
+        Map<String, Object> status = ok(api.request("GET", "/v1/status", auth, ""));
+        eq(true, status.get("media_headers_v1"), "status reports media_headers_v1");
+        String secret = "s3cr3t-tok-999";
+        Reply posted = api.request("POST", "/v1/cards", auth, Json.stringify(Json.fields(
+                "id", "hdr-card", "title", "Secret Test",
+                "image", Json.fields("url", "http://cam.invalid/pic.jpg",
+                        "headers", Json.fields("Authorization", "Bearer " + secret)))));
+        eq(200, posted.code, "card with headers accepted");
+        for (String path : List.of("/v1/status", "/v1/cards", "/v1/cards/hdr-card", "/v1/events?after=0&wait=0")) {
+            Reply r = api.request("GET", path, auth, "");
+            eq(200, r.code, "GET " + path);
+            check(!r.body.contains(secret), "secret must not appear in " + path);
+        }
+        pass("media_headers: bounds, forbidden names, redirect stripping, and redaction");
+    }
+
+    private static byte[] syntheticGif(int width, int height, int frames, boolean withExtensions) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        // GIF89a header + Logical Screen Descriptor (with 2-color Global Color Table)
+        out.write('G'); out.write('I'); out.write('F'); out.write('8'); out.write('9'); out.write('a');
+        out.write(width & 0xFF); out.write((width >> 8) & 0xFF);
+        out.write(height & 0xFF); out.write((height >> 8) & 0xFF);
+        out.write(0x80); // GCT flag set, size = 2^(0+1) = 2 entries (6 bytes)
+        out.write(0); out.write(0);
+        for (int i = 0; i < 6; i++) out.write(0);
+        if (withExtensions) {
+            // NETSCAPE2.0 application extension
+            byte[] netscape = new byte[]{
+                    0x21, (byte) 0xFF, 0x0B,
+                    'N', 'E', 'T', 'S', 'C', 'A', 'P', 'E', '2', '.', '0',
+                    0x03, 0x01, 0x00, 0x00, 0x00
+            };
+            out.write(netscape, 0, netscape.length);
+        }
+        for (int f = 0; f < frames; f++) {
+            if (withExtensions) {
+                // Graphic Control Extension (4-byte sub-block + terminator)
+                byte[] gce = new byte[]{0x21, (byte) 0xF9, 0x04, 0x00, 0x19, 0x00, 0x00, 0x00};
+                out.write(gce, 0, gce.length);
+            }
+            // Image Descriptor (9 bytes, no local color table)
+            out.write(0x2C);
+            out.write(0); out.write(0); out.write(0); out.write(0);
+            out.write(1); out.write(0); out.write(1); out.write(0);
+            out.write(0x00);
+            // LZW min code size + 1 sub-block of 2 bytes + terminator
+            out.write(0x02);
+            out.write(0x02); out.write(0x4C); out.write(0x01);
+            out.write(0x00);
+        }
+        out.write(0x3B);
+        return out.toByteArray();
+    }
+
+    static void animatedGifInspection() throws Exception {
+        // (a) non-GIF PNG header
+        GifInspector.Result png = GifInspector.inspect(new byte[]{(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0, 0, 0, 0, 0});
+        check(!png.isGif && !png.animatable(), "non-GIF PNG not animatable");
+
+        // (b) 1-frame 64x64 GIF
+        GifInspector.Result single = GifInspector.inspect(syntheticGif(64, 64, 1, false));
+        check(single.isGif, "1-frame isGif");
+        eq(1, single.frames, "1-frame count");
+        check(!single.animatable(), "1-frame not animatable");
+
+        // (c) 2-frame 320x240 GIF with GCE + NETSCAPE2.0
+        GifInspector.Result two = GifInspector.inspect(syntheticGif(320, 240, 2, true));
+        check(two.isGif && two.animatable(), "2-frame 320x240 animatable");
+        eq(2, two.frames, "2-frame count");
+        int[] sz320 = GifInspector.targetSize(two.width, two.height);
+        eq(320, sz320[0], "320x240 width unchanged");
+        eq(240, sz320[1], "320x240 height unchanged");
+
+        // (d) 121-frame GIF
+        GifInspector.Result many = GifInspector.inspect(syntheticGif(64, 64, 121, false));
+        check(many.isGif && many.frames > GifInspector.MAX_ANIMATED_FRAMES && !many.animatable(), "121-frame rejected");
+
+        // (e) 2-frame 2000x1000 GIF exceeds MAX_CANVAS_EDGE
+        GifInspector.Result wide = GifInspector.inspect(syntheticGif(2000, 1000, 2, false));
+        check(wide.isGif && !wide.animatable(), "2000x1000 exceeds MAX_CANVAS_EDGE");
+
+        // (f) 2-frame 1920x1080 GIF downscales to 720x405
+        GifInspector.Result hd = GifInspector.inspect(syntheticGif(1920, 1080, 2, true));
+        check(hd.isGif && hd.animatable(), "1920x1080 2-frame animatable");
+        int[] szHd = GifInspector.targetSize(hd.width, hd.height);
+        eq(720, szHd[0], "1920x1080 target width");
+        eq(405, szHd[1], "1920x1080 target height");
+        check((long) szHd[0] * szHd[1] <= GifInspector.MAX_ANIMATED_PIXELS, "target pixels within cap");
+
+        // (g) truncated GIF does not throw
+        byte[] full = syntheticGif(120, 90, 2, true);
+        for (int len : new int[]{0, 6, 13, 14, 20, full.length - 5}) {
+            GifInspector.Result trunc = GifInspector.inspect(Arrays.copyOf(full, len));
+            check(trunc != null, "truncated gif returns result len=" + len);
+        }
+
+        // (h) /v1/status animated_gif_v1 matches Backend.animatedGifSupported()
+        Fake api = new Fake();
+        String auth = bearer(api.issue("client"));
+        api.fakeAnimatedGif = true;
+        eq(true, ok(api.request("GET", "/v1/status", auth, "")).get("animated_gif_v1"), "status animated_gif_v1 true");
+        api.fakeAnimatedGif = false;
+        eq(false, ok(api.request("GET", "/v1/status", auth, "")).get("animated_gif_v1"), "status animated_gif_v1 false");
+
+        pass("animated_gif: inspector bounds, target size, and status flag");
+    }
+
+    static void focusRingStyle() throws Exception {
+        // (a) Style default, valid choices, and invalid rejection.
+        Style def = Style.defaults("none", "#FFFFFF", 10, "queue", "medium", "normal");
+        eq("normal", def.fields.get("focus_ring"), "default focus_ring is normal");
+        for (String v : List.of("normal", "strong", "large")) {
+            eq(v, def.merge(Json.fields("focus_ring", v), "style").fields.get("focus_ring"), "accepts focus_ring " + v);
+        }
+        try {
+            def.merge(Json.fields("focus_ring", "huge"), "style");
+            check(false, "expected Settings.Invalid for focus_ring=huge");
+        } catch (Settings.Invalid expected) {
+            // ok
+        }
+
+        // (b) Free feature: not in PRO_STYLE_KEYS and Free-tier cards/looks accept focus_ring: large without 402.
+        check(!Entitlements.PRO_STYLE_KEYS.contains("focus_ring"), "focus_ring is not Pro-gated");
+        Entitlements freeEnt = Entitlements.memory(false);
+        Fake freeTv = new Fake();
+        freeTv.settings.setEntitlements(freeEnt);
+        freeTv.chips.setEntitlements(freeEnt);
+        freeTv.api = new Api(freeTv, freeTv.auth, freeTv.events, freeTv.settings, (r, p) -> {},
+                "box-free-focus", "Fixture", "0.7.5", freeTv.cards, freeTv.chips, freeTv.images, freeTv.requestIds, freeEnt);
+        eq(200, freeTv.route("POST", "cards", Json.fields("title", "Focus", "style", Json.fields("focus_ring", "large"))).code,
+                "Free TV accepts card focus_ring=large");
+        eq(200, freeTv.route("PUT", "looks/high_focus",
+                Json.fields("name", "High Focus", "style", Json.fields("focus_ring", "large"))).code,
+                "Free TV accepts look focus_ring=large");
+
+        // (c) ChipSpec accepts style.focus_ring="large" and rejects invalid value with 400 bad chip.
+        ChipSpec goodChip = ChipSpec.parse("c1", Json.fields("text", "Lamp", "style", Json.fields("focus_ring", "large")),
+                1000L, false, l -> true);
+        eq("large", goodChip.style.get("focus_ring"), "chip accepts focus_ring=large");
+        try {
+            ChipSpec.parse("c2", Json.fields("text", "Lamp", "style", Json.fields("focus_ring", "huge")),
+                    1000L, false, l -> true);
+            check(false, "expected 400 bad chip for invalid focus_ring");
+        } catch (Api.Failure f) {
+            eq(400, f.status, "bad chip status");
+            eq("bad chip", f.getMessage(), "bad chip message");
+        }
+
+        // (d) Look.VISUAL_KEYS includes focus_ring and built-in looks do not override focus_ring away from normal.
+        check(Look.VISUAL_KEYS.contains("focus_ring"), "Look.VISUAL_KEYS contains focus_ring");
+        for (String bid : Look.BUILTIN_IDS) {
+            Look builtin = Look.builtin(bid);
+            Object fr = builtin.style.get("focus_ring");
+            check(fr == null || "normal".equals(fr), "built-in look " + builtin.id + " keeps normal focus_ring");
+        }
+
+        // (e) SurfaceStyle helpers.
+        eq(3, SurfaceStyle.focusStrokePx("normal", 1080, 3), "focusStrokePx normal");
+        eq(5, SurfaceStyle.focusStrokePx("strong", 1080, 3), "focusStrokePx strong");
+        eq(8, SurfaceStyle.focusStrokePx("large", 1080, 3), "focusStrokePx large");
+        eq(1f, SurfaceStyle.focusScale("normal", false), "focusScale normal card");
+        eq(1f, SurfaceStyle.focusScale("normal", true), "focusScale normal chip");
+        check(SurfaceStyle.focusScale("strong", false) > 1f && SurfaceStyle.focusScale("large", false) > SurfaceStyle.focusScale("strong", false),
+                "focusScale strong/large card > 1");
+        check(SurfaceStyle.focusScale("strong", true) > 1f && SurfaceStyle.focusScale("large", true) > SurfaceStyle.focusScale("strong", true),
+                "focusScale strong/large chip > 1");
+        eq(0xCC000000, SurfaceStyle.focusBackingColor(0xFFFFFFFF), "focusBackingColor light ring -> dark backing");
+        eq(0xCCFFFFFF, SurfaceStyle.focusBackingColor(0xFF000000), "focusBackingColor dark ring -> light backing");
+
+        // (f) /v1/status reports focus_ring_v1=true.
+        Fake api = new Fake();
+        String auth = bearer(api.issue("client"));
+        eq(true, ok(api.request("GET", "/v1/status", auth, "")).get("focus_ring_v1"), "status focus_ring_v1");
+
+        pass("focus_ring: free style key, chip support, metrics, and status flag");
+    }
+
+    static void tvControl() throws Exception {
+        // (a) parseLaunch valid inputs and 400 rejections.
+        TvControl.LaunchRequest byPkg = TvControl.parseLaunch(Json.fields("package", "com.example.stream"));
+        eq("com.example.stream", byPkg.pkg, "launch pkg");
+        eq(null, byPkg.uri, "launch pkg uri null");
+
+        TvControl.LaunchRequest byHttps = TvControl.parseLaunch(Json.fields("uri", "https://example.com/watch?v=1"));
+        eq(null, byHttps.pkg, "launch https pkg null");
+        eq("https://example.com/watch?v=1", byHttps.uri, "launch https uri");
+
+        TvControl.LaunchRequest byCustom = TvControl.parseLaunch(Json.fields("uri", "netflix://title/1"));
+        eq("netflix://title/1", byCustom.uri, "launch custom scheme");
+
+        TvControl.LaunchRequest byBoth = TvControl.parseLaunch(Json.fields(
+                "package", "com.example.stream", "uri", "https://example.com/show/2"));
+        eq("com.example.stream", byBoth.pkg, "launch both pkg");
+        eq("https://example.com/show/2", byBoth.uri, "launch both uri");
+
+        for (Object[] tc : new Object[][]{
+                {Json.fields(), "bad request"},
+                {Json.fields("package", "com.example.app", "extra", 1), "bad request"},
+                {Json.fields("package", "singleword"), "bad package"},
+                {Json.fields("package", "1bad.pkg"), "bad package"},
+                {Json.fields("package", "com." + "a".repeat(160)), "bad package"},
+                {Json.fields("uri", "file:///etc/hosts"), "bad uri"},
+                {Json.fields("uri", "content://media/external/1"), "bad uri"},
+                {Json.fields("uri", "javascript:alert(1)"), "bad uri"},
+                {Json.fields("uri", "data:text/plain,hi"), "bad uri"},
+                {Json.fields("uri", "intent:#Intent;end"), "bad uri"},
+                {Json.fields("uri", "https://example.com/" + "a".repeat(2040)), "bad uri"},
+                {Json.fields("uri", "https://example.com/has space"), "bad uri"},
+                {Json.fields("uri", "noscheme"), "bad uri"}
+        }) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> body = (Map<String, Object>) tc[0];
+            String expectedErr = (String) tc[1];
+            try {
+                TvControl.parseLaunch(body);
+                check(false, "expected parseLaunch 400 " + expectedErr + " for " + body);
+            } catch (Api.Failure f) {
+                eq(400, f.status, "parseLaunch status");
+                eq(expectedErr, f.getMessage(), "parseLaunch error for " + body);
+            }
+        }
+
+        // (b) parseMedia all 11 valid commands and 400 rejections.
+        String[] allCommands = {
+                "play", "pause", "play_pause", "stop", "next", "previous",
+                "volume_up", "volume_down", "mute", "home", "back"
+        };
+        eq(11, TvControl.COMMANDS.size(), "11 media commands");
+        for (String cmd : allCommands) {
+            TvControl.MediaRequest r1 = TvControl.parseMedia(Json.fields("command", cmd));
+            eq(cmd, r1.command, "media cmd " + cmd);
+            eq(null, r1.pkg, "media cmd no pkg");
+            TvControl.MediaRequest r2 = TvControl.parseMedia(Json.fields("command", cmd, "package", "com.example.player"));
+            eq("com.example.player", r2.pkg, "media cmd with pkg");
+        }
+        for (Object[] tc : new Object[][]{
+                {Json.fields("command", "bogus"), "bad command"},
+                {Json.fields(), "bad command"},
+                {Json.fields("command", "play", "package", "badpkg"), "bad package"},
+                {Json.fields("command", "play", "extra", true), "bad request"}
+        }) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> body = (Map<String, Object>) tc[0];
+            String expectedErr = (String) tc[1];
+            try {
+                TvControl.parseMedia(body);
+                check(false, "expected parseMedia 400 " + expectedErr);
+            } catch (Api.Failure f) {
+                eq(400, f.status, "parseMedia status");
+                eq(expectedErr, f.getMessage(), "parseMedia error");
+            }
+        }
+
+        // (c) mediaSignificantlyChanged, appChanged, playbackStateName, sanitizeSingleLine, Artwork bounds.
+        Map<String, Object> m1 = Json.fields("package", "com.ex.app", "state", "playing",
+                "title", "Ep 1", "artist", "Show", "album", null, "duration_ms", 60000L,
+                "position_ms", 1000L, "updated_at_ms", 100L, "playback_speed", 1.0,
+                "artwork_hash", "0123456789abcdef", "artwork_url", null);
+        Map<String, Object> m2 = new LinkedHashMap<>(m1);
+        m2.put("position_ms", 5000L);
+        m2.put("updated_at_ms", 500L);
+        eq(false, TvControl.mediaSignificantlyChanged(m1, m2), "position/updated_at ignored");
+        Map<String, Object> m3 = new LinkedHashMap<>(m1);
+        m3.put("title", "Ep 2");
+        eq(true, TvControl.mediaSignificantlyChanged(m1, m3), "title change detected");
+        Map<String, Object> m4 = new LinkedHashMap<>(m1);
+        m4.put("state", "paused");
+        eq(true, TvControl.mediaSignificantlyChanged(m1, m4), "state change detected");
+        Map<String, Object> m5 = new LinkedHashMap<>(m1);
+        m5.put("artwork_hash", "fedcba9876543210");
+        eq(true, TvControl.mediaSignificantlyChanged(m1, m5), "artwork_hash change detected");
+
+        eq(false, TvControl.appChanged(Json.fields("package", "com.a.b", "label", "App"),
+                Json.fields("package", "com.a.b", "label", "App")), "same app");
+        eq(true, TvControl.appChanged(Json.fields("package", "com.a.b", "label", "App"),
+                Json.fields("package", "com.a.c", "label", "App")), "package changed");
+        eq("playing", TvControl.playbackStateName(3), "state 3 playing");
+        eq("none", TvControl.playbackStateName(99), "unknown state none");
+        eq("Hello World", TvControl.sanitizeSingleLine("  Hello\nWorld\u0000  ", 20), "sanitize control chars");
+        eq(16, TvControl.sha256Hex16(new byte[]{1, 2, 3}).length(), "sha256Hex16 length");
+
+        boolean rejectedOver = false;
+        try {
+            new TvControl.Artwork(new byte[TvControl.ARTWORK_MAX_BYTES + 1], "image/jpeg", "0123456789abcdef");
+        } catch (IllegalArgumentException expected) {
+            rejectedOver = true;
+        }
+        check(rejectedOver, "Artwork rejects bytes > ARTWORK_MAX_BYTES");
+
+        // (d) & (e) & (f): Free vs Pro 402 gating, binary artwork, apps, and /v1/status flags.
+        Entitlements freeEnt = Entitlements.memory(false);
+        Fake freeTv = new Fake();
+        freeTv.fakeTvState = true;
+        freeTv.fakeTvApps = List.of(Json.fields("package", "com.example.stream", "label", "Stream", "leanback", true));
+        freeTv.api = new Api(freeTv, freeTv.auth, freeTv.events, freeTv.settings, (r, p) -> {},
+                "box-tv-free", "Fixture", "0.7.5", freeTv.cards, freeTv.chips, freeTv.images, freeTv.requestIds, freeEnt);
+        String freeAuth = bearer(freeTv.issue("ha"));
+
+        Map<String, Object> st = ok(freeTv.request("GET", "/v1/status", freeAuth, ""));
+        eq(true, st.get("tv_state_v1"), "status tv_state_v1 true");
+        eq(true, st.get("tv_control_v1"), "status tv_control_v1 true");
+        freeTv.fakeTvState = false;
+        eq(false, ok(freeTv.request("GET", "/v1/status", freeAuth, "")).get("tv_state_v1"), "status tv_state_v1 false");
+
+        Map<String, Object> appsResp = ok(freeTv.request("GET", "/v1/tv/apps", freeAuth, ""));
+        @SuppressWarnings("unchecked")
+        List<Object> appsList = (List<Object>) appsResp.get("apps");
+        eq(1, appsList.size(), "GET /v1/tv/apps works on Free");
+
+        // Artwork 404 when empty.
+        Reply noArt = freeTv.request("GET", "/v1/tv/artwork", freeAuth, "");
+        eq(404, noArt.code, "GET /v1/tv/artwork 404");
+        eq("no artwork", Json.parse(noArt.body).get("error"), "GET /v1/tv/artwork error");
+
+        // Artwork 200 binary image/jpeg on Free.
+        byte[] jpeg = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 1, 2, 3, (byte) 0xFF, (byte) 0xD9};
+        freeTv.fakeTvArtwork = new TvControl.Artwork(jpeg, "image/jpeg", TvControl.sha256Hex16(jpeg));
+        ByteArrayOutputStream artOut = new ByteArrayOutputStream();
+        freeTv.api.handle(stream("GET /v1/tv/artwork HTTP/1.1\r\n" + freeAuth + "Content-Length: 0\r\n\r\n"), artOut);
+        byte[] rawArtResp = artOut.toByteArray();
+        String artText = new String(rawArtResp, StandardCharsets.ISO_8859_1);
+        int artSplit = artText.indexOf("\r\n\r\n");
+        check(artSplit > 0, "binary artwork response head");
+        String artHead = artText.substring(0, artSplit);
+        check(artHead.startsWith("HTTP/1.1 200 OK\r\n"), "artwork 200 status");
+        check(artHead.contains("Content-Type: image/jpeg\r\n"), "artwork content-type");
+        check(artHead.contains("Cache-Control: no-store\r\n"), "artwork no-store");
+        byte[] artBody = Arrays.copyOfRange(rawArtResp, artSplit + 4, rawArtResp.length);
+        check(Arrays.equals(jpeg, artBody), "artwork binary bytes match");
+
+        // Validation runs before requirePro (malformed returns 400 on Free).
+        eq(400, freeTv.request("POST", "/v1/tv/launch", freeAuth, "{}").code, "launch {} -> 400 before Pro check");
+        eq(400, freeTv.request("POST", "/v1/tv/media", freeAuth, "{\"command\":\"bogus\"}").code, "media bogus -> 400 before Pro check");
+
+        // Free sideload -> 402 with URL.
+        Reply launch402 = freeTv.request("POST", "/v1/tv/launch", freeAuth, "{\"package\":\"com.example.stream\"}");
+        eq(402, launch402.code, "launch 402 on sideload Free");
+        eq("Herald Pro required for TV app launch (https://herald.tbrkr.co)",
+                Json.parse(launch402.body).get("error"), "launch 402 sideload msg");
+        Reply media402 = freeTv.request("POST", "/v1/tv/media", freeAuth, "{\"command\":\"play\"}");
+        eq(402, media402.code, "media 402 on sideload Free");
+        eq("Herald Pro required for TV media control (https://herald.tbrkr.co)",
+                Json.parse(media402.body).get("error"), "media 402 sideload msg");
+
+        // Free Play build -> 402 omits URL.
+        Entitlements.setPlayBuild(true);
+        try {
+            Reply playLaunch402 = freeTv.request("POST", "/v1/tv/launch", freeAuth, "{\"package\":\"com.example.stream\"}");
+            eq(402, playLaunch402.code, "launch 402 on Play Free");
+            eq("Herald Pro required for TV app launch",
+                    Json.parse(playLaunch402.body).get("error"), "launch 402 play msg");
+            Reply playMedia402 = freeTv.request("POST", "/v1/tv/media", freeAuth, "{\"command\":\"pause\"}");
+            eq(402, playMedia402.code, "media 402 on Play Free");
+            eq("Herald Pro required for TV media control",
+                    Json.parse(playMedia402.body).get("error"), "media 402 play msg");
+        } finally {
+            Entitlements.setPlayBuild(false);
+        }
+
+        // Pro -> 200 on launch and media.
+        Fake proTv = new Fake();
+        String proAuth = bearer(proTv.issue("ha"));
+        Map<String, Object> launchOk = ok(proTv.request("POST", "/v1/tv/launch", proAuth,
+                "{\"package\":\"com.example.stream\",\"uri\":\"https://example.com/1\"}"));
+        eq("com.example.stream", launchOk.get("package"), "pro launch response");
+        eq("https://example.com/1", proTv.lastTvLaunch.uri, "pro launch reached backend");
+        Map<String, Object> mediaOk = ok(proTv.request("POST", "/v1/tv/media", proAuth,
+                "{\"command\":\"play_pause\",\"package\":\"com.example.stream\"}"));
+        eq("play_pause", mediaOk.get("command"), "pro media response");
+        eq("com.example.stream", proTv.lastTvMedia.pkg, "pro media reached backend");
+
+        pass("tvControl");
     }
 
     static void deleteTree(File f) {

@@ -37,7 +37,7 @@
       "cannot_connect": "Cannot connect to Herald",
       "other_app": "Something other than Herald answered on this port without HTTPS. PiPup also uses port 7979. On the TV, open Herald → Setup, choose Use port, then enter that port here.",
       "existing_code": "A code is already on the TV. Use it if you started pairing on the TV or from Home Assistant. If another app requested it, wait two minutes and restart pairing.",
-      "overlay_required": "On the TV, open Herald → Setup and allow Show cards over other apps.",
+      "overlay_required": "On Android TV, open Herald → Setup and allow Show cards over other apps. On Fire TV, open Herald → Pairing & clients → Pair an app or script first, then try again to enter the code shown on screen.",
       "pairing_locked": "Pairing is temporarily locked. Try again in one minute."
     },
     "abort": {
@@ -58,6 +58,8 @@
           "pro": "Herald Pro",
           "quick_controls": "HUD Quick Controls",
           "quick_controls_labels": "Quick Control labels",
+          "remote_keys": "Remote keys",
+          "tv_control": "TV control",
           "adb_updates": "TV app updates (ADB)"
         }
       },
@@ -86,14 +88,68 @@
           "options": "Voice options"
         }
       },
+      "remote_keys": {
+        "title": "Remote keys",
+        "menu_options": {
+          "remote_keys_add": "Add a key",
+          "remote_keys_edit": "Edit a key",
+          "remote_keys_remove": "Remove a key"
+        }
+      },
+      "remote_keys_add": {
+        "title": "Add a remote key",
+        "description": "Select Submit, then press the button on the TV remote within 20 seconds."
+      },
+      "remote_keys_name": {
+        "title": "Configure remote key",
+        "data": {
+          "name": "Name",
+          "press": "Press",
+          "hold": "Hold",
+          "double": "Double press",
+          "keep_normal": "Also do the normal action",
+          "only_this_remote": "Only this remote"
+        }
+      },
+      "remote_keys_edit": {
+        "title": "Edit a remote key",
+        "data": {
+          "key": "Key",
+          "name": "Name",
+          "press": "Press",
+          "hold": "Hold",
+          "double": "Double press",
+          "keep_normal": "Also do the normal action",
+          "only_this_remote": "Only this remote"
+        }
+      },
+      "remote_keys_remove": {
+        "title": "Remove a remote key",
+        "data": {
+          "key": "Key"
+        }
+      },
+      "tv_control": {
+        "title": "TV control",
+        "data": {
+          "tv_volume_enabled": "Volume and mute from Home Assistant"
+        },
+        "data_description": {
+          "tv_volume_enabled": "Turn this on only if the TV volume changes when Home Assistant sends volume commands. When the remote controls TV volume directly (HDMI-CEC volume control off), the box ignores them."
+        }
+      },
       "adb_updates": {
         "title": "TV app updates (LAN ADB)",
         "description": "Optionally let Home Assistant's Herald app update entity install signed GitHub Releases over LAN ADB (verifies SHA-256 and release certificate before pushing; preserves Accessibility permissions).\n\nDetected TV edition: {detected_edition}\nADB key fingerprint (MD5): {fingerprint}",
         "data": {
           "adb_update_enabled": "Enable one-click LAN ADB updates on this TV",
+          "adb_restart_enabled": "Restart Herald over ADB if it stops answering",
           "adb_port": "ADB TCP port",
           "adb_edition": "APK edition to install",
           "adb_key_path": "Optional existing ADB private key path (blank creates /config/.storage/herald_adbkey)"
+        },
+        "data_description": {
+          "adb_restart_enabled": "Only when TV app updates over ADB are on. Home Assistant asks Herald to start again after 2 minutes without an answer, at most every 15 minutes."
         }
       },
       "pro": {
@@ -185,11 +241,132 @@
       "adb_connect_failed": "Could not connect to ADB on this TV. Ensure Network Debugging is enabled and the TCP port matches.",
       "invalid_adb_key": "The ADB key path could not be read or is not a valid RSA key.",
       "edition_unknown": "This TV did not report its Herald edition (older TV app). Choose Standard or Remote shortcut explicitly for this update.",
-      "unsupported_edition": "Google Play builds update through Google Play rather than LAN ADB."
+      "unsupported_edition": "Google Play builds update through Google Play rather than LAN ADB.",
+      "no_key": "No button arrived in 20 seconds. Some buttons go straight to the TV or soundbar.",
+      "shortcut_off": "Turn on Herald's remote shortcut on the TV first.",
+      "pro_required": "Home Assistant triggers and more than one key need Herald Pro.",
+      "revision_changed": "The keys changed on the TV. Open this step again.",
+      "invalid_key": "The TV did not accept this key.",
+      "learning": "The TV is already waiting for a button. Try again in a moment.",
+      "tv_unreachable": "Could not reach Herald on the TV. Check that the TV is on and Herald is receiving, then try again."
     }
   },
   "issues": {
-    "not_receiving": {"title": "Herald on {name} stopped answering", "description": "Home Assistant has not reached Herald on {name} for 15 minutes while the TV was on. On the TV, open Herald; it starts receiving again by itself. If Setup still shows Start receiving, select it. Status → Last stop shows why it stopped."},
+    "not_receiving": {
+      "title": "Herald on {name} stopped answering",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Check Herald on {name} again?",
+            "description": "Home Assistant has not reached Herald on {name} for 15 minutes while the TV was on. Select Submit to check again. With ADB updates and ADB restart on, Home Assistant also asks Herald to start again. If it still does not answer, open Herald on the TV; it starts receiving again by itself. If Setup still shows Start receiving, select it. Status → Last stop shows why it stopped."
+          }
+        },
+        "error": {
+          "offline": "Home Assistant cannot reach the TV on the network. Check that it is on and connected. If it has a new address, Home Assistant shows a new-address repair when it finds it.",
+          "not_running": "The TV is on the network, but Herald is not answering. Open Herald on the TV."
+        },
+        "abort": {
+          "unknown_entry": "This TV is no longer set up in Home Assistant."
+        }
+      }
+    },
+    "shortcut_off": {
+      "title": "Remote shortcut is off on {name}",
+      "description": "Herald is set to open with the remote, but Android has turned its remote shortcut off. On the TV open Settings, then Accessibility (sometimes under System or Device Preferences), choose Herald and turn it on. Or, in Herald, set Display, More options, Remote shortcut to Off and remove any Remote keys."
+    },
+    "shortcut_off_fix": {
+      "title": "Remote shortcut is off on {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Turn the remote shortcut back on?",
+            "description": "Android has turned Herald's remote shortcut off. Home Assistant will turn it back on over ADB."
+          }
+        },
+        "error": {
+          "cannot_connect": "Cannot reach the TV over ADB"
+        },
+        "abort": {
+          "unknown_entry": "This TV is no longer set up in Home Assistant."
+        }
+      }
+    },
+    "overlay_missing": {
+      "title": "Overlay permission is missing on {name}",
+      "description": "Herald cannot show cards or cameras on {name} until overlay permission is allowed. On Android TV, open Herald → Setup and allow Show cards over other apps. On Fire TV, enable ADB Debugging, turn on Configure → TV app updates (ADB) for this TV, and use the fix button here, or run adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow from a computer."
+    },
+    "overlay_missing_fix": {
+      "title": "Overlay permission is missing on {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Grant overlay permission over ADB?",
+            "description": "Herald cannot show cards or cameras on this TV until overlay permission is allowed. Home Assistant will grant Herald permission to show cards over other apps over ADB."
+          }
+        },
+        "error": {
+          "cannot_connect": "Cannot reach the TV over ADB",
+          "grant_failed": "The TV did not confirm overlay permission. Check ADB authorization on the TV and try again."
+        },
+        "abort": {
+          "unknown_entry": "This TV is no longer set up in Home Assistant."
+        }
+      }
+    },
+    "usage_stats_missing": {
+      "title": "Usage access is missing on {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Grant usage access over ADB?",
+            "description": "Herald cannot report the active foreground app on this TV until Usage Access is granted. Home Assistant will grant it over ADB. To do it yourself instead, run adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+          }
+        },
+        "error": {
+          "cannot_connect": "Cannot reach the TV over ADB",
+          "grant_failed": "The TV did not confirm usage access. Check ADB authorization on the TV and try again."
+        },
+        "abort": {
+          "unknown_entry": "This TV is no longer set up in Home Assistant."
+        }
+      }
+    },
+    "media_listener_missing": {
+      "title": "Now-playing access is missing on {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Grant now-playing access over ADB?",
+            "description": "Herald cannot report what is playing on this TV until Notification Access is granted. Herald only reads media sessions, never notification text. Home Assistant will allow Herald's media-session listener over ADB. To do it yourself instead, run adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener."
+          }
+        },
+        "error": {
+          "cannot_connect": "Cannot reach the TV over ADB",
+          "grant_failed": "The TV did not confirm now-playing listener access. Check ADB authorization on the TV and try again."
+        },
+        "abort": {
+          "unknown_entry": "This TV is no longer set up in Home Assistant."
+        }
+      }
+    },
+    "adb_unavailable": {
+      "title": "Home Assistant cannot use ADB on {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Connect to ADB on {name} again?",
+            "description": "Home Assistant could not use ADB on {name}, so it cannot restart Herald or fix permissions there. On the TV, check that network debugging (or ADB debugging) is on in Developer options, then select Submit. If the TV asks 'Allow USB debugging?', select 'Always allow from this computer' and Allow, then select Submit again."
+          }
+        },
+        "error": {
+          "cannot_connect": "Cannot reach ADB on the TV. Check that network debugging is on.",
+          "auth_required": "The TV has not allowed Home Assistant's ADB key yet. Accept 'Allow USB debugging?' on the TV with 'Always allow', then select Submit again."
+        },
+        "abort": {
+          "unknown_entry": "This TV is no longer set up in Home Assistant."
+        }
+      }
+    },
     "new_address": {
       "title": "Herald {name} appeared at {host}:{port}",
       "fix_flow": {
@@ -204,6 +381,30 @@
           "cannot_connect": "Cannot connect to Herald"
         }
       }
+    },
+    "camera_unreachable": {
+      "title": "{camera} isn't playing on Herald TVs",
+      "description": "Herald TVs could not reach the stream of {camera} {count} times in a row (last reason: {failure}). TVs often cannot look up names that only Home Assistant knows, or reach a camera on another network. Give the camera an address the TVs can reach, or turn on go2rtc in Home Assistant so it relays the stream. This clears the next time the camera plays."
+    },
+    "camera_login": {
+      "title": "{camera} isn't playing on Herald TVs",
+      "description": "The camera refused the login Herald used for {camera} {count} times in a row. Check the user name and password in the stream address or the camera's integration. This clears the next time the camera plays."
+    },
+    "camera_format": {
+      "title": "{camera} isn't playing on Herald TVs",
+      "description": "Herald TVs could not play the video of {camera} {count} times in a row (last reason: {failure}). Use an H.264 substream, or add a go2rtc stream that copies the video, such as front_fixed: ffmpeg:front#video=copy, and show that stream instead. This clears the next time the camera plays."
+    },
+    "camera_relay": {
+      "title": "{camera} isn't playing on Herald TVs",
+      "description": "Home Assistant's WebRTC relay failed for {camera} {count} times in a row. Check that {camera} plays live in Home Assistant through go2rtc or its own WebRTC. This clears the next time the camera plays."
+    },
+    "camera_certificate": {
+      "title": "{camera} isn't playing on Herald TVs",
+      "description": "Herald TVs refused the secure connection to {camera} {count} times in a row (last reason: {failure}). Check the camera's certificate; the rtsps section of the docs explains pinning. This clears the next time the camera plays."
+    },
+    "camera_failed": {
+      "title": "{camera} isn't playing on Herald TVs",
+      "description": "{camera} failed to play on Herald TVs {count} times in a row. Device diagnostics for the TV show the last camera attempt. This clears the next time the camera plays."
     }
   }
 }
