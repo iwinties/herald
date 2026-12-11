@@ -2412,11 +2412,61 @@ def play_billing():
 
 def tv_state_control():
     st = request("status")
-    require(st.get("tv_state_v1") is True, f"tv_state_v1 not true: {st.get('tv_state_v1')}")
     require(st.get("tv_control_v1") is True, f"tv_control_v1 not true: {st.get('tv_control_v1')}")
     tv = st.get("tv")
     require(isinstance(tv, dict), f"missing tv status object: {tv}")
-    for key_name in ("usage_stats_supported", "notification_listener_supported", "app_launch_supported"):
+    require(tv.get("app_launch_supported") is True, f"tv.app_launch_supported not true: {tv}")
+
+    def check_shared_tv_routes():
+        apps_reply = request("tv/apps")
+        apps = apps_reply.get("apps") or []
+        require(isinstance(apps, list) and len(apps) > 0, f"empty tv/apps: {apps_reply}")
+        pkgs = {row.get("package"): row for row in apps if isinstance(row, dict)}
+        require(pkg not in pkgs, "co.tbrkr.herald unexpectedly present in tv/apps")
+        settings_row = pkgs.get("com.android.tv.settings")
+        require(settings_row is not None and settings_row.get("leanback") is True,
+                f"com.android.tv.settings missing or not leanback in tv/apps: {settings_row}")
+
+        art_status, art_body = call("tv/artwork", "GET")
+        require(art_status == 404 and art_body.get("error") == "no artwork",
+                f"tv/artwork expected 404 no artwork, got {art_status} {art_body}")
+
+        s_empty, b_empty = call("tv/launch", "POST", {})
+        require(s_empty == 400, f"tv/launch empty expected 400, got {s_empty} {b_empty}")
+        s_uri, b_uri = call("tv/launch", "POST", {"uri": "file:///etc/hosts"})
+        require(s_uri == 400 and b_uri.get("error") == "bad uri",
+                f"tv/launch file:// expected 400 bad uri, got {s_uri} {b_uri}")
+        s_pro_l, b_pro_l = call("tv/launch", "POST", {"package": "com.android.tv.settings"})
+        require(s_pro_l == 402 and "Herald Pro required for TV app launch" in str(b_pro_l.get("error")),
+                f"tv/launch without Pro expected 402, got {s_pro_l} {b_pro_l}")
+
+        s_bad_m, b_bad_m = call("tv/media", "POST", {"command": "bogus"})
+        require(s_bad_m == 400 and b_bad_m.get("error") == "bad command",
+                f"tv/media bogus expected 400 bad command, got {s_bad_m} {b_bad_m}")
+        s_pro_m, b_pro_m = call("tv/media", "POST", {"command": "volume_up"})
+        require(s_pro_m == 402 and "Herald Pro required for TV media control" in str(b_pro_m.get("error")),
+                f"tv/media without Pro expected 402, got {s_pro_m} {b_pro_m}")
+        return apps
+
+    if st.get("edition") != "remote_shortcut":
+        require(st.get("tv_state_v1") is False, f"tv_state_v1 not false: {st.get('tv_state_v1')}")
+        for key_name in ("usage_stats_supported", "notification_listener_supported", "navigation_supported"):
+            require(tv.get(key_name) is False, f"tv.{key_name} not false: {tv}")
+        pkg_dump = shell("dumpsys", "package", pkg)
+        for token in (
+            "PACKAGE_USAGE_STATS",
+            "TvStateNotificationListener",
+            "BIND_NOTIFICATION_LISTENER_SERVICE",
+            "MonitorShortcut",
+            "BIND_ACCESSIBILITY_SERVICE",
+        ):
+            require(token not in pkg_dump, f"{st.get('edition')} edition unexpectedly declares {token}")
+        apps = check_shared_tv_routes()
+        return (f"{st.get('edition')} edition: tv_state_v1 false, manifest omits TV-state and shortcut grants, "
+                f"tv/apps listed {len(apps)} apps (self excluded), tv/artwork 404, 400/402 gates enforced")
+
+    require(st.get("tv_state_v1") is True, f"tv_state_v1 not true: {st.get('tv_state_v1')}")
+    for key_name in ("usage_stats_supported", "notification_listener_supported"):
         require(tv.get(key_name) is True, f"tv.{key_name} not true: {tv}")
 
     prev_listeners = shell("settings", "get", "secure", "enabled_notification_listeners")
@@ -2459,39 +2509,11 @@ def tv_state_control():
         ]
         require(bool(tv_app_events), f"missing tv.app event for com.android.tv.settings: {ev_reply.get('events')}")
 
-        apps_reply = request("tv/apps")
-        apps = apps_reply.get("apps") or []
-        require(isinstance(apps, list) and len(apps) > 0, f"empty tv/apps: {apps_reply}")
-        pkgs = {row.get("package"): row for row in apps if isinstance(row, dict)}
-        require(pkg not in pkgs, "co.tbrkr.herald unexpectedly present in tv/apps")
-        settings_row = pkgs.get("com.android.tv.settings")
-        require(settings_row is not None and settings_row.get("leanback") is True,
-                f"com.android.tv.settings missing or not leanback in tv/apps: {settings_row}")
-
-        art_status, art_body = call("tv/artwork", "GET")
-        require(art_status == 404 and art_body.get("error") == "no artwork",
-                f"tv/artwork expected 404 no artwork, got {art_status} {art_body}")
-
-        s_empty, b_empty = call("tv/launch", "POST", {})
-        require(s_empty == 400, f"tv/launch empty expected 400, got {s_empty} {b_empty}")
-        s_uri, b_uri = call("tv/launch", "POST", {"uri": "file:///etc/hosts"})
-        require(s_uri == 400 and b_uri.get("error") == "bad uri",
-                f"tv/launch file:// expected 400 bad uri, got {s_uri} {b_uri}")
-        s_pro_l, b_pro_l = call("tv/launch", "POST", {"package": "com.android.tv.settings"})
-        require(s_pro_l == 402 and "Herald Pro required for TV app launch" in str(b_pro_l.get("error")),
-                f"tv/launch without Pro expected 402, got {s_pro_l} {b_pro_l}")
-
-        s_bad_m, b_bad_m = call("tv/media", "POST", {"command": "bogus"})
-        require(s_bad_m == 400 and b_bad_m.get("error") == "bad command",
-                f"tv/media bogus expected 400 bad command, got {s_bad_m} {b_bad_m}")
-        s_pro_m, b_pro_m = call("tv/media", "POST", {"command": "volume_up"})
-        require(s_pro_m == 402 and "Herald Pro required for TV media control" in str(b_pro_m.get("error")),
-                f"tv/media without Pro expected 402, got {s_pro_m} {b_pro_m}")
+        apps = check_shared_tv_routes()
 
         st_after = request("status")
-        if st_after.get("edition") == "remote_shortcut":
-            rs = st_after.get("remote_shortcut") or {}
-            require(rs.get("filtering") is False, f"remote_shortcut.filtering flipped true: {rs}")
+        rs = st_after.get("remote_shortcut") or {}
+        require(rs.get("filtering") is False, f"remote_shortcut.filtering flipped true: {rs}")
 
         return (f"grants active, tv.app tracked com.android.tv.settings, tv/apps listed {len(apps)} apps "
                 f"(self excluded), tv/artwork 404, 400/402 gates enforced")

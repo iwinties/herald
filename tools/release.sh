@@ -128,7 +128,7 @@ if [[ $1 == publish ]]; then
         cat > "$stage/notes.md" <<EOF
 [Herald (recommended)]($downloads/$apk) · [Herald with remote shortcut]($downloads/$shortcut)
 
-Choose the remote-shortcut APK to keep Hold Back, Hold OK or Mute while watching another app. Install your chosen APK over Herald. Both editions use the same Home Assistant integration.
+Choose the standard APK for the cleanest sideload (omits Accessibility, Usage Access, and Notification Access). Choose the remote-shortcut APK if you want physical remote shortcuts, learned remote keys, or local TV current-app and now-playing tracking. Install your chosen APK over Herald. Both editions use the same Home Assistant integration.
 
 [Install and permissions](https://github.com/iwinties/herald/blob/$tag/docs/SETUP.md#sideload-the-tv-app) · [Changes in $version](https://github.com/iwinties/herald/blob/$tag/CHANGELOG.md)
 EOF

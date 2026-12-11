@@ -318,7 +318,12 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 and box.data.get("tv_control_v1") is True
             ):
                 menu.append("tv_control")
-            menu.append("adb_updates")
+            if not (
+                box is not None
+                and isinstance(box.data, dict)
+                and box.data.get("edition") == "play"
+            ):
+                menu.append("adb_updates")
             menu.append("pro")
             return self.async_show_menu(step_id="init", menu_options=menu)
 
@@ -615,6 +620,28 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     ),
                 },
             )
+        box = getattr(self.config_entry, "runtime_data", None)
+        data = box.data if box is not None and isinstance(box.data, dict) else {}
+        tv_edition = data.get("edition")
+        if tv_edition == "play":
+            edition_note = (
+                "This TV runs the Google Play edition, which includes media_player "
+                "controls, app launch, and deep links."
+            )
+        elif tv_edition == "remote_shortcut" or data.get("tv_state_v1") is True:
+            edition_note = (
+                "This TV runs the Remote shortcut edition, which includes foreground app, "
+                "now playing, artwork, Home/Back navigation, and programmable remote keys."
+            )
+        elif tv_edition == "standard":
+            edition_note = (
+                "This TV runs the Standard edition (media_player controls, app launch, and "
+                "deep links). Install the Remote shortcut APK over Herald (or select it "
+                "under TV app updates (ADB)) to add current app, now playing, artwork, "
+                "Home/Back navigation, and programmable remote keys."
+            )
+        else:
+            edition_note = ""
         cur_volume = bool(old.get("tv_volume_enabled", False))
         schema = vol.Schema(
             {
@@ -623,7 +650,11 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 ): selector.BooleanSelector(),
             }
         )
-        return self.async_show_form(step_id="tv_control", data_schema=schema)
+        return self.async_show_form(
+            step_id="tv_control",
+            data_schema=schema,
+            description_placeholders={"edition_note": edition_note},
+        )
 
     async def async_step_adb_updates(self, user_input=None):
         old = self.config_entry.options or {}
@@ -683,8 +714,14 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     selector.SelectSelectorConfig(
                         options=[
                             selector.SelectOptionDict(value="auto", label="Auto-detect from TV"),
-                            selector.SelectOptionDict(value="standard", label="Herald (standard)"),
-                            selector.SelectOptionDict(value="remote_shortcut", label="Herald with remote shortcut"),
+                            selector.SelectOptionDict(
+                                value="standard",
+                                label="Herald (standard - no Accessibility, Usage Access, or Notification Access)",
+                            ),
+                            selector.SelectOptionDict(
+                                value="remote_shortcut",
+                                label="Herald with remote shortcut (adds remote keys, Home/Back, current app, now playing)",
+                            ),
                         ],
                         mode=selector.SelectSelectorMode.DROPDOWN,
                     )

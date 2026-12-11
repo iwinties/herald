@@ -257,7 +257,7 @@ class Box(DataUpdateCoordinator):
         return f"media_listener_missing_{self.entry.entry_id}"
 
     def _check_tv_grants(self, data):
-        """Raise opt-in ADB-fixable repairs for TV state grants on sideload editions."""
+        """Raise opt-in ADB-fixable repairs for TV state grants on editions that declare TV state."""
         options = self.entry.options or {}
         eligible = (
             isinstance(data, dict)

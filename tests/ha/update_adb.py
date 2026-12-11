@@ -64,12 +64,15 @@ def build_axml_manifest(
     *,
     has_shortcut: bool = True,
     request_install: bool = False,
+    has_tv_state_listener: bool = False,
+    usage_stats: bool = False,
+    service_permission: str | None = None,
 ) -> bytes:
     """Build a minimal valid Android binary XML (AXML) AndroidManifest.xml."""
     android_ns = "http://schemas.android.com/apk/res/android"
-    # First 2 strings map to Android resource IDs (name, versionName).
-    strings = ["name", "versionName", android_ns, "manifest", "package", package, version_name, "application", "service", ".HeraldService"]
-    res_ids = [0x01010003, 0x0101021C]
+    # First 3 strings map to Android resource IDs (name, versionName, permission).
+    strings = ["name", "versionName", "permission", android_ns, "manifest", "package", package, version_name, "application", "service", ".HeraldService"]
+    res_ids = [0x01010003, 0x0101021C, 0x01010006]
 
     def idx(s: str) -> int:
         if s not in strings:
@@ -78,9 +81,18 @@ def build_axml_manifest(
 
     if has_shortcut:
         idx(".MonitorShortcut")
+    if has_tv_state_listener:
+        idx(".TvStateNotificationListener")
+    if service_permission:
+        idx(service_permission)
+        if not has_tv_state_listener:
+            idx(".ExtraService")
     if request_install:
         idx("uses-permission")
         idx("android.permission.REQUEST_INSTALL_PACKAGES")
+    if usage_stats:
+        idx("uses-permission")
+        idx("android.permission.PACKAGE_USAGE_STATS")
 
     # Build UTF-16LE string pool
     encoded = []
@@ -128,11 +140,23 @@ def build_axml_manifest(
     if request_install:
         body += start_el("uses-permission", [(ns_i, idx("name"), idx("android.permission.REQUEST_INSTALL_PACKAGES"))])
         body += end_el("uses-permission")
+    if usage_stats:
+        body += start_el("uses-permission", [(ns_i, idx("name"), idx("android.permission.PACKAGE_USAGE_STATS"))])
+        body += end_el("uses-permission")
     body += start_el("application", [])
     body += start_el("service", [(ns_i, idx("name"), idx(".HeraldService"))])
     body += end_el("service")
     if has_shortcut:
         body += start_el("service", [(ns_i, idx("name"), idx(".MonitorShortcut"))])
+        body += end_el("service")
+    if has_tv_state_listener:
+        svc_attrs = [(ns_i, idx("name"), idx(".TvStateNotificationListener"))]
+        if service_permission:
+            svc_attrs.append((ns_i, idx("permission"), idx(service_permission)))
+        body += start_el("service", svc_attrs)
+        body += end_el("service")
+    elif service_permission:
+        body += start_el("service", [(ns_i, idx("name"), idx(".ExtraService")), (ns_i, idx("permission"), idx(service_permission))])
         body += end_el("service")
     body += end_el("application")
     body += end_el("manifest")
@@ -188,6 +212,9 @@ def build_signed_apk(
     version_name: str = "0.8.0",
     has_shortcut: bool = True,
     request_install: bool = False,
+    has_tv_state_listener: bool = False,
+    usage_stats: bool = False,
+    service_permission: str | None = None,
     schemes: tuple[str, ...] = ("v2", "v3"),
     alg_ids: tuple[int, ...] | None = None,
     digest_alg_ids: tuple[int, ...] | None = None,
@@ -206,6 +233,9 @@ def build_signed_apk(
         version_name=version_name,
         has_shortcut=has_shortcut,
         request_install=request_install,
+        has_tv_state_listener=has_tv_state_listener,
+        usage_stats=usage_stats,
+        service_permission=service_permission,
     )
     with zipfile.ZipFile(raw_zip, "w", compression=zipfile.ZIP_STORED) as zf:
         zf.writestr("AndroidManifest.xml", manifest_bytes)
@@ -460,6 +490,24 @@ async def exercise(hass, a, b, root):
             except adb_updater.AdbUpdateError as exc:
                 assert exc.code == "signature_mismatch", (label, exc.code, exc.message)
 
+        # Positive remote-shortcut APK carrying TV-state permission and notification listener service
+        sc_tv_apk = td_path / "shortcut_tv_state.apk"
+        sc_tv_sha = build_signed_apk(
+            sc_tv_apk,
+            key_a,
+            cert_a,
+            has_shortcut=True,
+            usage_stats=True,
+            has_tv_state_listener=True,
+            service_permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+        )
+        assert (
+            adb_updater.verify_apk_file(
+                sc_tv_apk, sc_tv_sha, cert_a_sha, expected_version="0.8.0", expected_edition="remote_shortcut"
+            )
+            == sc_tv_sha
+        )
+
         # Negative manifest tests
         for label, kw, exp_ver, exp_ed in [
             ("wrong_pkg", dict(package="com.evil.herald"), "0.8.0", "remote_shortcut"),
@@ -467,6 +515,14 @@ async def exercise(hass, a, b, root):
             ("swapped_std", dict(has_shortcut=False), "0.8.0", "remote_shortcut"),
             ("swapped_sc", dict(has_shortcut=True), "0.8.0", "standard"),
             ("forbidden_perm", dict(request_install=True), "0.8.0", "remote_shortcut"),
+            ("std_usage_stats", dict(has_shortcut=False, usage_stats=True), "0.8.0", "standard"),
+            ("std_tv_listener", dict(has_shortcut=False, has_tv_state_listener=True), "0.8.0", "standard"),
+            (
+                "std_notif_listener_perm",
+                dict(has_shortcut=False, service_permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"),
+                "0.8.0",
+                "standard",
+            ),
         ]:
             p = td_path / f"{label}.apk"
             s = build_signed_apk(p, key_a, cert_a, **kw)

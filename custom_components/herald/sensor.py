@@ -102,10 +102,7 @@ class NowPlayingSensor(BoxEntity, SensorEntity):
 
 async def async_setup_entry(hass, entry, async_add_entities):
     box = entry.runtime_data
-    async_add_entities(
-        [
-            *(Reading(box, k) for k in ("quiet_seconds", "last_card", "last_audio")),
-            CurrentAppSensor(box),
-            NowPlayingSensor(box),
-        ]
-    )
+    entities = [Reading(box, k) for k in ("quiet_seconds", "last_card", "last_audio")]
+    if isinstance(box.data, dict) and box.data.get("tv_state_v1") is True:
+        entities.extend([CurrentAppSensor(box), NowPlayingSensor(box)])
+    async_add_entities(entities)

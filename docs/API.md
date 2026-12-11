@@ -220,7 +220,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `focus_ring_v1` | True when the receiver accepts the `focus_ring` style key. |
 | `shortcut_status_v1` | True when the receiver reports `remote_shortcut` on the remote-shortcut edition. |
 | `remote_keys_v1` | Remote-shortcut edition only. True when the receiver has the [remote keys](#remote-keys) routes. |
-| `tv_state_v1` | True on sideloaded editions (`standard`, `remote_shortcut`) where foreground app and now-playing tracking are available; false on the Google Play edition. |
+| `tv_state_v1` | True on the remote-shortcut edition (`remote_shortcut`) where foreground app and now-playing tracking are available; false on the standard and Google Play editions. |
 | `tv_control_v1` | True when the receiver supports TV app listing, app launch, deep links, and media/volume/navigation routes. |
 | `pro`, `pro_source`, `pro_deactivated` | Whether Herald Pro is active on this TV, its source (`free`, `license`, or `play`), and whether Pro was explicitly deactivated locally on the TV (tells Home Assistant not to auto-repush a household license). |
 | `edition` | Installed Herald build edition: `standard`, `remote_shortcut`, or `play`. Used by Home Assistant's opt-in LAN ADB updater to download the exact matching APK edition and skip Play builds. |
@@ -707,7 +707,7 @@ herald -sS -H @<(auth) -X POST "$box/v1/remote_keys/learn" --json '{"timeout":20
 
 ## TV state and control
 
-TV state routes (`GET /v1/tv/apps`, `GET /v1/tv/artwork`, and the `tv` status object / `tv.app` / `tv.media` events) are Free. TV control routes (`POST /v1/tv/launch` and `POST /v1/tv/media`) require Herald Pro and answer HTTP `402` without it. Google Play builds (`edition: play`) omit `PACKAGE_USAGE_STATS` and `BIND_NOTIFICATION_LISTENER_SERVICE`, report `tv_state_v1: false`, always answer `404 no artwork` on `GET /v1/tv/artwork`, and keep `<queries>` app listing/launch and `AudioManager` media/volume commands.
+TV state routes (`GET /v1/tv/apps`, `GET /v1/tv/artwork`, and the `tv` status object / `tv.app` / `tv.media` events) are Free. TV control routes (`POST /v1/tv/launch` and `POST /v1/tv/media`) require Herald Pro and answer HTTP `402` without it. Standard (`edition: standard`) and Google Play (`edition: play`) builds omit `PACKAGE_USAGE_STATS` and `BIND_NOTIFICATION_LISTENER_SERVICE`, report `tv_state_v1: false`, always answer `404 no artwork` on `GET /v1/tv/artwork`, and keep `<queries>` app listing/launch and `AudioManager` media/volume commands.
 
 ### `GET /v1/tv/apps`
 
@@ -723,7 +723,7 @@ herald -sS -H @<(auth) "$box/v1/tv/apps"
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| No fields. Free. | HTTP 200 binary `image/jpeg` (`Cache-Control: no-store`, at most 512x512 px and 128 KiB) for the active media session's current `artwork_hash`. | Shared checks; 405 `method not allowed`; 404 `no artwork` when no artwork is cached or on the Google Play edition. |
+| No fields. Free. | HTTP 200 binary `image/jpeg` (`Cache-Control: no-store`, at most 512x512 px and 128 KiB) for the active media session's current `artwork_hash`. | Shared checks; 405 `method not allowed`; 404 `no artwork` when no artwork is cached or on the standard and Google Play editions. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/tv/artwork" -o artwork.jpg
@@ -743,7 +743,7 @@ herald -sS -H @<(auth) -X POST "$box/v1/tv/launch" --json '{"package":"com.googl
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| `{"command": "...", "package"?: "..."}` where `command` is one of `play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`. Requires Herald Pro. | `ok`, `command`, `method` (`transport`, `audio_manager`, or `accessibility`), plus `package` for playback commands or `volume_fixed` for volume/mute commands. Playback commands prefer `MediaController.TransportControls` when the notification listener is connected and fall back to `AudioManager.dispatchMediaKeyEvent` (Google Play uses `AudioManager` directly). `home` and `back` require the `remote_shortcut` edition with the Accessibility service bound. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request`, 400 `bad command`, 400 `bad package`; 402 `Herald Pro required for TV media control`; 404 `not available` (`home`/`back` on non-`remote_shortcut` editions); 409 `shortcut off` (`home`/`back` while unbound). |
+| `{"command": "...", "package"?: "..."}` where `command` is one of `play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`. Requires Herald Pro. | `ok`, `command`, `method` (`transport`, `audio_manager`, or `accessibility`), plus `package` for playback commands or `volume_fixed` for volume/mute commands. Playback commands prefer `MediaController.TransportControls` when the notification listener is connected and fall back to `AudioManager.dispatchMediaKeyEvent` (the standard and Google Play editions use `AudioManager` directly). `home` and `back` require the `remote_shortcut` edition with the Accessibility service bound. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request`, 400 `bad command`, 400 `bad package`; 402 `Herald Pro required for TV media control`; 404 `not available` (`home`/`back` on non-`remote_shortcut` editions); 409 `shortcut off` (`home`/`back` while unbound). |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/tv/media" --json '{"command":"play_pause"}'

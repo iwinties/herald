@@ -300,7 +300,7 @@ For full styling options, see [Card styles and display policy](STYLES.md) and [H
 
 ## Free vs Herald Pro
 
-Everything below matches Herald 0.7.5.
+Everything below matches Herald 0.7.6.
 
 ### Included free (Apache 2.0)
 
@@ -313,7 +313,7 @@ Everything below matches Herald 0.7.5.
 - Pause while shown (`style.focus_while_shown`) and the Doorbell / motion camera blueprint (including pause playback, doorbell audio, and quick replies).
 - 1 free remote shortcut on the remote-shortcut edition (classic Hold Back, Hold OK, or Mute, or 1 learned remote key that opens the HUD or focuses a monitor).
 - Request headers for protected image and camera URLs (`headers`, for example a bearer token), animated GIFs, and a larger remote focus ring (`style.focus_ring`).
-- TV state in Home Assistant: a `media_player.<tv>` entity with the current app, what is playing and artwork, plus `sensor.<tv>_current_app` and `sensor.<tv>_now_playing` (app and playback tracking need the sideloaded editions).
+- TV state in Home Assistant: a `media_player.<tv>` entity on every edition, plus current app, now-playing metadata, artwork, `sensor.<tv>_current_app`, and `sensor.<tv>_now_playing` (foreground app, now-playing, and artwork tracking need the remote-shortcut edition).
 - Optional TvOverlay compatibility listener (port 5001), MQTT, and ntfy subscribers.
 
 ### Optional Herald Pro

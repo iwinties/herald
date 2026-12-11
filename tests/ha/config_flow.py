@@ -1003,6 +1003,7 @@ async def exercise(hass, a, b, root):
         assert tv_menu["menu_options"].index("tv_control") < tv_menu["menu_options"].index("adb_updates"), tv_menu
         tv_form = await manager.async_configure(tv_menu["flow_id"], {"next_step_id": "tv_control"})
         assert tv_form["step_id"] == "tv_control", tv_form
+        assert "Remote shortcut edition" in (tv_form.get("description_placeholders") or {}).get("edition_note", ""), tv_form
         tv_saved = await manager.async_configure(tv_form["flow_id"], {"tv_volume_enabled": True})
         assert tv_saved["type"] == "create_entry", tv_saved
         assert entry.options.get("tv_volume_enabled") is True, entry.options
@@ -1011,6 +1012,40 @@ async def exercise(hass, a, b, root):
         tv_saved2 = await manager.async_configure(tv_form2["flow_id"], {"tv_volume_enabled": False})
         assert tv_saved2["type"] == "create_entry", tv_saved2
         assert entry.options.get("tv_volume_enabled") is False, entry.options
+
+        # Edition-aware menu and TV control descriptions for standard vs play editions.
+        orig_ed_tv = b.flags.get("edition")
+        orig_state_tv = b.flags.get("tv_state_v1")
+        try:
+            b.flags["edition"] = "standard"
+            b.flags["tv_state_v1"] = False
+            await box_rt.async_refresh()
+            std_menu = await manager.async_init(entry.entry_id)
+            assert "adb_updates" in std_menu["menu_options"], std_menu
+            assert "tv_control" in std_menu["menu_options"], std_menu
+            std_tv_form = await manager.async_configure(std_menu["flow_id"], {"next_step_id": "tv_control"})
+            std_note = (std_tv_form.get("description_placeholders") or {}).get("edition_note", "")
+            assert "Standard edition" in std_note and "Remote shortcut APK" in std_note, std_note
+
+            b.flags["edition"] = "play"
+            b.flags["tv_state_v1"] = False
+            await box_rt.async_refresh()
+            play_menu = await manager.async_init(entry.entry_id)
+            assert "adb_updates" not in play_menu["menu_options"], play_menu
+            assert "tv_control" in play_menu["menu_options"], play_menu
+            play_tv_form = await manager.async_configure(play_menu["flow_id"], {"next_step_id": "tv_control"})
+            play_note = (play_tv_form.get("description_placeholders") or {}).get("edition_note", "")
+            assert "Google Play edition" in play_note and "APK" not in play_note and "sideload" not in play_note.lower(), play_note
+        finally:
+            if orig_ed_tv is None:
+                b.flags.pop("edition", None)
+            else:
+                b.flags["edition"] = orig_ed_tv
+            if orig_state_tv is None:
+                b.flags.pop("tv_state_v1", None)
+            else:
+                b.flags["tv_state_v1"] = orig_state_tv
+            await box_rt.async_refresh()
         print("PASS TV control options flow shows tv_control only with tv_control_v1 and saves tv_volume_enabled")
     finally:
         logging.getLogger().removeHandler(handler)

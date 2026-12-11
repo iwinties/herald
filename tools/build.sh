@@ -161,26 +161,23 @@ base_manifest=/src/app/AndroidManifest.xml
 standard_manifest=$w/standard-manifest.xml
 shortcut_manifest=$w/shortcut-manifest.xml
 play_manifest=$w/play-manifest.xml
+cp "$base_manifest" "$standard_manifest"
 awk '
   /^[[:space:]]*<application([[:space:]]|>|$)/ {
     perm_insertions++
     print "  <uses-permission android:name=\"android.permission.PACKAGE_USAGE_STATS\"/>"
   }
   /^[[:space:]]*<\/application>[[:space:]]*$/ {
-    service_insertions++
+    tv_service_insertions++
     while ((getline line < "/src/tools/tv-state-service.xml") > 0) print line
-  }
-  { print }
-  END { if (perm_insertions != 1 || service_insertions != 1) exit 1 }
-' "$base_manifest" > "$standard_manifest"
-awk '
-  /^[[:space:]]*<\/application>[[:space:]]*$/ {
-    insertions++
+    close("/src/tools/tv-state-service.xml")
+    shortcut_service_insertions++
     while ((getline line < "/src/tools/shortcut-service.xml") > 0) print line
+    close("/src/tools/shortcut-service.xml")
   }
   { print }
-  END { if (insertions != 1) exit 1 }
-' "$standard_manifest" > "$shortcut_manifest"
+  END { if (perm_insertions != 1 || tv_service_insertions != 1 || shortcut_service_insertions != 1) exit 1 }
+' "$base_manifest" > "$shortcut_manifest"
 play_manifest_raw=$w/play-manifest-raw.xml
 awk '
   /^[[:space:]]*<\/application>[[:space:]]*$/ {
@@ -367,8 +364,8 @@ install_perm_count() {
 for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal"; do
   expected=0
   [ "$apk" != "$w/herald-remote-shortcut.apk" ] || expected=1
-  expected_tv_state=1
-  [ "$apk" != "$universal" ] || expected_tv_state=0
+  expected_tv_state=0
+  [ "$apk" != "$w/herald-remote-shortcut.apk" ] || expected_tv_state=1
   expected_play=0
   [ "$apk" != "$universal" ] || expected_play=1
   aapt2 dump xmltree --file AndroidManifest.xml "$apk" > "$w/manifest"
@@ -386,7 +383,7 @@ for apk in "$w/herald.apk" "$w/herald-remote-shortcut.apk" "$universal"; do
 done
 echo "CHECK standard and remote-shortcut APK manifests, version identity and signing certificate"
 echo "CHECK standard AAB and universal APK omit the shortcut declaration"
-echo "CHECK play AAB and universal APK omit tv-state permissions and QUERY_ALL_PACKAGES"
+echo "CHECK standard APK, play AAB and universal APK omit tv-state permissions and QUERY_ALL_PACKAGES"
 token_count() {
   awk -v token="$2" 'index($0, "\"" token "\"") { n++ } END { print n+0 }' "$1"
 }

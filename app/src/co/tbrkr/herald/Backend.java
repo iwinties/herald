@@ -38,7 +38,7 @@ interface Backend {
     Map<String, Object> putRemoteKeys(Map<String, Object> body);
     /** Waits up to timeoutSeconds for one remote key: {ok, key_code, key_name, device, device_name}. */
     Map<String, Object> learnRemoteKey(int timeoutSeconds);
-    /** True on sideload editions where UsageStats and NotificationListener TV state are declared. */
+    /** True on editions where UsageStats and NotificationListener TV state are declared (remote_shortcut). */
     default boolean tvStateSupported() { return false; }
     /** Installed launchable TV apps discovered via manifest queries. */
     default java.util.List<Map<String, Object>> tvApps() { return java.util.Collections.emptyList(); }

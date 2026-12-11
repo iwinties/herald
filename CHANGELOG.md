@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.6
+
+Play-Protect-clean standard APK without Usage Access or Notification Access permissions.
+
+### Changed
+- **Standard APK permission cleanup.** `herald-<version>.apk` (the standard edition) now omits `PACKAGE_USAGE_STATS` and `BIND_NOTIFICATION_LISTENER_SERVICE` (`.TvStateNotificationListener`) in addition to Android Accessibility for cleaner sideloading and Play Protect compatibility. `herald-<version>-remote-shortcut.apk` keeps foreground-app and now-playing tracking (`sensor.<tv>_current_app`, `sensor.<tv>_now_playing`, artwork) alongside physical remote shortcuts and learned remote keys. Every edition keeps `media_player.<tv>`, the installed app list, and Herald Pro app launch, deep links, and `AudioManager` media/volume controls.
+- **Home Assistant LAN ADB manifest check.** Home Assistant's opt-in LAN ADB updater now verifies that standard-edition APKs do not declare `PACKAGE_USAGE_STATS`, `.TvStateNotificationListener`, `BIND_NOTIFICATION_LISTENER_SERVICE`, or `BIND_ACCESSIBILITY_SERVICE`.
+- **Cleaner edition UI in Home Assistant and the TV app.** Home Assistant now omits `sensor.<tv>_current_app` and `sensor.<tv>_now_playing` on standard and Google Play TVs instead of showing permanently unavailable entities, hides the LAN ADB updates menu item on Google Play builds, and explains edition capabilities in **Configure -> TV control** and **Configure -> TV app updates (ADB)**. The standard TV APK also notes under **Display -> More options**, **About**, and **Update Herald** that remote keys and TV state sensors live in the remote-shortcut edition (omitted on Google Play builds).
+- **AccessibilityService API prominent disclosure.** Updated the in-app Accessibility consent dialog, Android Accessibility service description, and privacy policy with explicit AccessibilityService API disclosure, equal-prominence **No, thanks** and **Agree & open settings** buttons, and accurate local Home Assistant button-trigger wording.
+
+**Upgrade.** Install the same APK edition over 0.7.5, update Herald in HACS, and restart Home Assistant. If you used `sensor.<tv>_current_app` or `sensor.<tv>_now_playing` on the standard 0.7.5 APK, install `herald-0.7.6-remote-shortcut.apk` over Herald to keep them.
+
 ## 0.7.5
 
 TV state and control, learnable remote keys, doorbell answer mode, media upgrades, and smarter Home Assistant repairs.

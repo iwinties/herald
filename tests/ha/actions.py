@@ -2331,9 +2331,52 @@ async def exercise(hass, a, b, root):
         await x.async_refresh()
         assert ir.async_get(hass).async_get_issue("herald", usage_id) is None
         assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
+
+        # Standard edition omits UsageStats/NotificationListener (tv_state_v1=False) while keeping media_player & Pro controls.
+        a.flags["edition"] = "standard"
+        a.flags["tv_state_v1"] = False
+        a.flags["tv_control_v1"] = True
+        a.flags["tv"] = {
+            **saved_tv_flag,
+            "usage_stats_supported": False,
+            "usage_stats_allowed": False,
+            "notification_listener_supported": False,
+            "notification_listener_connected": False,
+            "navigation_supported": False,
+            "app": None,
+            "media": None,
+        }
+        a.flags["screen_on"] = True
+        a.flags["pro"] = True
+        await x.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(mp_id).state == "on", hass.states.get(mp_id)
+        assert "Stream" in (hass.states.get(mp_id).attributes.get("source_list") or [])
+        assert hass.states.get("sensor.east_current_app").state == "unavailable"
+        assert hass.states.get("sensor.east_now_playing").state == "unavailable"
+        # Fresh sensor setup on standard or play editions (tv_state_v1=False) omits current_app and now_playing.
+        from custom_components.herald.sensor import CurrentAppSensor, NowPlayingSensor, async_setup_entry as setup_sensors
+        std_sensors = []
+        await setup_sensors(hass, x.entry, std_sensors.extend)
+        assert not any(isinstance(e, (CurrentAppSensor, NowPlayingSensor)) for e in std_sensors), std_sensors
+        assert ir.async_get(hass).async_get_issue("herald", usage_id) is None
+        assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
+        assert (await east("launch_app", package="com.example.stream"))["ok"]
+        assert (await east("media_command", command="play_pause"))["ok"]
+        a.flags["screen_on"] = False
+        await x.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(mp_id).state == "off", hass.states.get(mp_id)
+        a.flags["screen_on"] = True
+        a.flags["tv_state_v1"] = True
         a.flags["edition"] = "remote_shortcut"
-        a.flags["tv"]["usage_stats_supported"] = False
-        a.flags["tv"]["notification_listener_supported"] = False
+        a.flags["tv"] = {
+            **saved_tv_flag,
+            "usage_stats_supported": False,
+            "usage_stats_allowed": False,
+            "notification_listener_supported": False,
+            "notification_listener_connected": False,
+        }
         await x.async_refresh()
         assert ir.async_get(hass).async_get_issue("herald", usage_id) is None
         assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
@@ -2373,7 +2416,9 @@ async def exercise(hass, a, b, root):
         a.flags["tv"] = saved_tv_flag
         a.flags["edition"] = "remote_shortcut"
         a.flags["pro"] = True
+        a.flags["tv_state_v1"] = True
         a.flags["tv_control_v1"] = True
+        a.flags["screen_on"] = True
         hass.config_entries.async_update_entry(x.entry, options=saved_tv_opts)
         await hass.async_block_till_done()
         await x.async_refresh()

@@ -131,6 +131,7 @@
       },
       "tv_control": {
         "title": "TV control",
+        "description": "{edition_note}",
         "data": {
           "tv_volume_enabled": "Volume and mute from Home Assistant"
         },
@@ -140,7 +141,7 @@
       },
       "adb_updates": {
         "title": "TV app updates (LAN ADB)",
-        "description": "Optionally let Home Assistant's Herald app update entity install signed GitHub Releases over LAN ADB (verifies SHA-256 and release certificate before pushing; preserves Accessibility permissions).\n\nDetected TV edition: {detected_edition}\nADB key fingerprint (MD5): {fingerprint}",
+        "description": "Optionally let Home Assistant's Herald app update entity install signed GitHub Releases over LAN ADB (verifies SHA-256 and release certificate before pushing; preserves Accessibility permissions). You can also switch between Standard and Remote shortcut editions here.\n\nDetected TV edition: {detected_edition}\nADB key fingerprint (MD5): {fingerprint}",
         "data": {
           "adb_update_enabled": "Enable one-click LAN ADB updates on this TV",
           "adb_restart_enabled": "Restart Herald over ADB if it stops answering",

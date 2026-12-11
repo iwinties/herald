@@ -61,6 +61,16 @@ _REMOTE_APK_PATH_RE = re.compile(r"^/[A-Za-z0-9._/+=~-]+$")
 _PACKAGE_ID = "co.tbrkr.herald"
 _SHORTCUT_SERVICE_NAMES = frozenset({".MonitorShortcut", "MonitorShortcut", f"{_PACKAGE_ID}.MonitorShortcut"})
 _FORBIDDEN_INSTALL_PERMISSION = "android.permission.REQUEST_INSTALL_PACKAGES"
+_TV_STATE_SERVICE_NAMES = frozenset({
+    ".TvStateNotificationListener",
+    "TvStateNotificationListener",
+    f"{_PACKAGE_ID}.TvStateNotificationListener",
+})
+_FORBIDDEN_STANDARD_PERMISSIONS = frozenset({
+    "android.permission.PACKAGE_USAGE_STATS",
+    "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+    "android.permission.BIND_ACCESSIBILITY_SERVICE",
+})
 
 _APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
 _APK_SIG_V2_ID = 0x7109871A
@@ -82,6 +92,7 @@ _SUPPORTED_SIG_ALGS = {
 _ANDROID_NS = "http://schemas.android.com/apk/res/android"
 _ATTR_ID_NAME = 0x01010003
 _ATTR_ID_VERSION_NAME = 0x0101021C
+_ATTR_ID_PERMISSION = 0x01010006
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _FALLBACK_KEY_LOCK = asyncio.Lock()
 
@@ -684,6 +695,8 @@ def _parse_apk_manifest(raw: bytes) -> tuple[str, str, set[str], set[str]]:
                 for ns_str, name_str, rid, val in _read_attrs():
                     if (rid == _ATTR_ID_NAME or (ns_str == _ANDROID_NS and name_str == "name")) and isinstance(val, str):
                         services.add(val)
+                    elif (rid == _ATTR_ID_PERMISSION or (ns_str == _ANDROID_NS and name_str == "permission")) and isinstance(val, str):
+                        permissions.add(val)
             stack.append(tag)
         elif t == 0x0103:  # RES_XML_END_ELEMENT_TYPE
             if stack:
@@ -759,6 +772,18 @@ def verify_apk_file(
                 "manifest_mismatch",
                 "Expected Standard edition APK, but MonitorShortcut service is present",
             )
+        if expected_edition == "standard":
+            if bool(services & _TV_STATE_SERVICE_NAMES):
+                raise AdbUpdateError(
+                    "manifest_mismatch",
+                    "Expected Standard edition APK, but TvStateNotificationListener service is present",
+                )
+            forbidden_std = sorted(permissions & _FORBIDDEN_STANDARD_PERMISSIONS)
+            if forbidden_std:
+                raise AdbUpdateError(
+                    "manifest_mismatch",
+                    f"Expected Standard edition APK, but restricted permission is present: {forbidden_std[0]}",
+                )
 
     return actual
 

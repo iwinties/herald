@@ -779,10 +779,10 @@ public final class SettingsActivity extends Activity {
                 neg.setAllCaps(false);
                 neg.setGravity(Gravity.CENTER);
                 neg.setText(negLabel);
-                neg.setTextColor(MUTED);
+                neg.setTextColor(TEXT);
                 StateListDrawable ns = new StateListDrawable();
                 ns.addState(new int[]{android.R.attr.state_focused}, shape(0xff274560, true));
-                ns.addState(new int[0], shapeStroke(0xff1c2532, 0x26ffffff));
+                ns.addState(new int[0], shapeStroke(0xff1c2532, 0x44ffffff));
                 neg.setBackground(ns);
                 neg.setStateListAnimator(null);
                 neg.setPadding(sh(.024f), 0, sh(.024f), 0);
@@ -2032,6 +2032,9 @@ public final class SettingsActivity extends Activity {
             getPackageManager().getServiceInfo(new ComponentName(this, MonitorShortcut.class),
                     PackageManager.MATCH_DISABLED_COMPONENTS);
         } catch (PackageManager.NameNotFoundException standardEdition) {
+            if ("standard".equals(HeraldService.detectEdition(this))) {
+                line("Remote shortcut & remote keys  Available in the Remote shortcut edition (About -> Update Herald)");
+            }
             return;
         }
         boolean authorized = MonitorShortcut.available();
@@ -2083,10 +2086,39 @@ public final class SettingsActivity extends Activity {
     private void rerender() { render(rows.indexOfChild(rows.getFocusedChild())); }
 
     private void askForAccessibility() {
-        confirm("Allow the monitor shortcut?",
-                getString(R.string.monitor_shortcut_description)
-                        + " Enable Herald monitor shortcut in Android Accessibility to use Hold Back. You can change the button here.",
-                "Open Accessibility", () -> {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        TextView intro = heading(body,
+                "Herald uses Android's AccessibilityService API only if you enable Remote shortcut or Remote keys.",
+                .0205f, TEXT, true);
+        intro.setLineSpacing(0f, 1.25f);
+
+        TextView doesHead = heading(body, "What it does", .0195f, BLUE, true);
+        doesHead.setPadding(0, sh(.014f), 0, sh(.003f));
+        TextView doesBody = heading(body,
+                "Listens for the specific TV remote buttons you choose while another app is open so you can open the Herald HUD, focus a parked camera monitor, trigger a Home Assistant automation you configured, or run Home and Back commands from Home Assistant.",
+                .0185f, MUTED, false);
+        doesBody.setLineSpacing(0f, 1.25f);
+
+        TextView notHead = heading(body, "What it does not do", .0195f, BLUE, true);
+        notHead.setPadding(0, sh(.014f), 0, sh(.003f));
+        TextView notBody = heading(body,
+                "Herald does not read screen content, inspect apps or passwords, keep a keystroke log, or send data to any cloud or third party. Configured button events go only to your paired local Home Assistant server on your home network.",
+                .0185f, MUTED, false);
+        notBody.setLineSpacing(0f, 1.25f);
+
+        TextView opt = heading(body,
+                "This permission is optional. Notifications, cameras, announcements, and Home Assistant controls work without it. You can turn it off anytime in Android Accessibility settings.",
+                .0185f, MUTED, false);
+        opt.setLineSpacing(0f, 1.25f);
+        opt.setPadding(0, sh(.014f), 0, 0);
+
+        scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
+        showStyledDialog("AccessibilityService API Disclosure", false, scroll,
+                "No, thanks", "Agree & open settings", false, false, () -> {
                     try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
                     catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
                         feedback(isFireTv() ? "Fire TV blocks this screen. Enable Herald's shortcut over ADB or via Home Assistant."
@@ -2965,6 +2997,16 @@ public final class SettingsActivity extends Activity {
         note.setPadding(0, sh(.010f), 0, 0);
         info.addView(note);
 
+        if ("standard".equals(edition)) {
+            TextView switchNote = new TextView(this);
+            switchNote.setText("Want remote keys, Home/Back, or TV current-app and now-playing tracking? Install the Remote shortcut APK from herald.tbrkr.co/dl/remote-shortcut over Herald.");
+            switchNote.setTextColor(MUTED);
+            switchNote.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
+            switchNote.setLineSpacing(0f, 1.25f);
+            switchNote.setPadding(0, sh(.008f), 0, 0);
+            info.addView(switchNote);
+        }
+
         TextView status = new TextView(this);
         status.setText("Select Check for update to look up the latest GitHub release.");
         status.setTextColor(MUTED);
@@ -3027,6 +3069,9 @@ public final class SettingsActivity extends Activity {
                 : "remote_shortcut".equals(edition) ? "Remote shortcut" : "Standard";
         line("Herald " + HeraldService.VERSION);
         line("Edition  " + editionLabel);
+        if ("standard".equals(edition)) {
+            line("Remote keys and TV current-app / now-playing tracking are in the Remote shortcut edition (see Update Herald).");
+        }
         privacyRow();
         if (!Entitlements.isPlayBuild()) {
             action("Update Herald", () -> showUpdateDialog(edition, editionLabel));

@@ -8,8 +8,8 @@ Herald runs on Android TV and Google TV with Android 8 or later.
 
 | Download on the [official release page](https://github.com/iwinties/herald/releases/latest) | Choose it for |
 |---|---|
-| **Herald** · `herald-<version>.apk` | Most TVs. Includes alerts, announcements, cameras, clock, status chips and Home Assistant controls. |
-| **Herald with remote shortcut** · `herald-<version>-remote-shortcut.apk` | All of the above, plus a remote button to open the HUD or focus a parked camera while another app is active. The shortcut requires an optional Android Accessibility service. |
+| **Herald** · `herald-<version>.apk` | Most TVs. Includes alerts, announcements, cameras, clock, status chips, HUD, Home Assistant controls, app listing, and Pro app launch / `AudioManager` media controls. Declares no Accessibility, Usage Access, or Notification Access permissions (cleanest for sideloading and Play Protect). |
+| **Herald with remote shortcut** · `herald-<version>-remote-shortcut.apk` | All of the above, plus physical remote shortcuts and learned remote keys (optional Android Accessibility service) and local TV foreground-app / now-playing and artwork tracking (optional Usage Access and Notification Access). |
 
 1. Download your chosen APK in a TV browser, or transfer it to the TV and open it from a file manager.
 2. Open the APK. If prompted, allow the browser or file manager under **Install unknown apps** or **Unknown sources**, then open the APK again.
@@ -17,7 +17,7 @@ Herald runs on Android TV and Google TV with Android 8 or later.
 
 To switch editions, open the other APK and choose **Update**. On Android TV 16, switching at the same version kept the pairing and settings. If you switch back to the remote-shortcut edition, open **Display → More options → Remote shortcut** and enable its Accessibility service again if prompted.
 
-Google Play Protect checks the APK separately from the **Install unknown apps** permission. Some devices may warn or block an installation. Keep Play Protect enabled. Herald never declares `REQUEST_INSTALL_PACKAGES` in any APK or bundle.
+Google Play Protect checks the APK separately from the **Install unknown apps** permission. Some devices may warn or block an installation, especially when an APK declares Accessibility or Notification Listener permissions (Play Protect Enhanced Fraud Protection). `herald-<version>.apk` omits Accessibility, Usage Access, and Notification Access to keep sideloading as clean as possible, though no APK can guarantee a Play Protect verdict on every device. Keep Play Protect enabled. Herald never declares `REQUEST_INSTALL_PACKAGES` in any APK or bundle.
 
 ### Updating Herald
 
@@ -83,7 +83,7 @@ Some buttons never reach Herald: Home, Power, the voice or Assistant button, Vol
 
 Press **Back** to minimize a fullscreen monitor. From an independent corner monitor, press **Back** to leave the feed on screen and return the remote to the program.
 
-In **Herald with remote shortcut**, the shortcut starts **off**. To enable it, open **Display → More options → Remote shortcut** in Herald and enable **Herald monitor shortcut** in Android Accessibility. The default is **Hold Back**, which works on Android 8 and newer. Hold Back for the TV’s normal long-press interval to return to the last parked monitor at the same camera. While the shortcut is listening, a short Back runs Android’s standard Back action when you release the button.
+In **Herald with remote shortcut**, the shortcut starts **off**. To enable it, open **Display → More options → Remote shortcut** in Herald, review the AccessibilityService API disclosure, and enable **Herald remote shortcut** in Android Accessibility. The default is **Hold Back**, which works on Android 8 and newer. Hold Back for the TV’s normal long-press interval to return to the last parked monitor at the same camera. While the shortcut is listening, a short Back runs Android’s standard Back action when you release the button.
 
 Other choices are **Off**, **Hold OK** on Android 13 and newer, and **Mute**. With Mute selected, one press focuses the monitor and the next controls sound. A remote that sends Mute straight to a TV or soundbar bypasses Herald. Android reserves Home. The [Home Assistant Focus button](../examples/home-assistant.md#browse-cameras-on-the-tv) works with either APK.
 
