@@ -1,15 +1,17 @@
+import json
 import re
 
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector
 
-from . import adb_updater, pro
+from . import adb_updater, layout_import, pro, studio
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .quick_controls import (
@@ -299,11 +301,14 @@ def _remote_key_form_schema(defaults: dict, *, has_device: bool) -> vol.Schema:
     return vol.Schema(fields)
 
 
+_EDITOR_URL = "https://herald.tbrkr.co/editor.html"
+
+
 class SpeakerOptions(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if self.config_entry.unique_id != SPEAKERS:
             box = getattr(self.config_entry, "runtime_data", None)
-            menu = ["quick_controls"]
+            menu = ["quick_controls", "import_design", "themes"]
             if self.config_entry.options.get("quick_controls"):
                 menu.append("quick_controls_labels")
             if (
@@ -819,6 +824,212 @@ class SpeakerOptions(config_entries.OptionsFlow):
             errors=errors,
         )
 
+    async def async_step_themes(self, user_input=None):
+        if not pro.box_has_pro(getattr(self.config_entry, "runtime_data", None)):
+            return self.async_abort(reason="theme_pro")
+        return self.async_show_menu(step_id="themes", menu_options=["share_design", "remove_theme"])
+
+    async def async_step_share_design(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                raw = user_input["design"]
+                self._read_design(raw, sharing=True)
+                if len(raw.encode()) > 8192:
+                    raise ValueError
+                self._share_design = json.loads(raw)
+            except PermissionError:
+                errors["design"] = "design_pro"
+            except (ValueError, RecursionError):
+                errors["design"] = "invalid_design"
+            else:
+                return await self.async_step_publish_theme()
+        return self.async_show_form(
+            step_id="share_design", errors=errors, description_placeholders={"editor_url": _EDITOR_URL},
+            data_schema=vol.Schema({vol.Required("design"): selector.TextSelector({"multiline": True})}),
+        )
+
+    async def async_step_publish_theme(self, user_input=None):
+        errors = {}
+        design = self._share_design
+        if user_input is not None:
+            if not user_input.get("confirm"):
+                errors["confirm"] = "theme_confirm"
+            else:
+                listed = user_input.get("listed", False)
+                try:
+                    code = await studio.share(self.hass, self.config_entry, design=design, listed=listed)
+                except studio.ShareFailed as err:
+                    errors["base"] = err.key
+                else:
+                    self._result = {"code": code, "url": f"{pro.PRO_BASE_URL}/themes.html#{code}",
+                                    "visibility": "Public gallery" if listed else "Unlisted"}
+                    return await self.async_step_theme_created()
+        return self.async_show_form(
+            step_id="publish_theme", errors=errors,
+            description_placeholders={"summary": " · ".join([design["name"], *design.get("labels", [])])},
+            data_schema=vol.Schema({
+                vol.Required("listed", default=False): selector.BooleanSelector(),
+                vol.Required("confirm", default=False): selector.BooleanSelector(),
+            }),
+        )
+
+    async def async_step_theme_created(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id="theme_created", description_placeholders=self._result, data_schema=vol.Schema({}),
+        )
+
+    async def async_step_remove_theme(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            if not user_input.get("confirm"):
+                errors["confirm"] = "theme_confirm"
+            else:
+                try:
+                    await studio.share(self.hass, self.config_entry, remove=user_input["code"])
+                except studio.ShareFailed as err:
+                    errors["base"] = err.key
+                else:
+                    return self.async_create_entry(data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id="remove_theme", errors=errors,
+            data_schema=vol.Schema({
+                vol.Required("code"): selector.TextSelector(),
+                vol.Required("confirm", default=False): selector.BooleanSelector(),
+            }),
+        )
+
+    def _read_design(self, raw, *, sharing=False):
+        box = getattr(self.config_entry, "runtime_data", None)
+        status = getattr(box, "data", None) or {}
+        design = layout_import.parse_design(raw, status.get("pro") is True)
+        if not sharing and status.get("gradient_stops_v1") is not True:
+            if "gradient_stops" in design["style"] or any(
+                t.get("gradient_stops", "inherit") != "inherit" for t in design.get("tiles", [])
+            ):
+                raise layout_import.UnsupportedStops
+        return design
+
+    async def async_step_import_design(self, user_input=None):
+        errors = {}
+        if user_input is not None:
+            try:
+                raw = await studio.resolve(self.hass, user_input["design"])
+                self._read_design(raw)
+            except layout_import.UnsupportedStops:
+                errors["design"] = "design_update_stops"
+            except studio.LookupFailed:
+                errors["design"] = "design_lookup"
+            except PermissionError:
+                errors["design"] = "design_pro"
+            except ValueError:
+                errors["design"] = "invalid_design"
+            else:
+                self._design = raw
+                return await self.async_step_review_design()
+        return self.async_show_form(
+            step_id="import_design", errors=errors,
+            description_placeholders={"editor_url": _EDITOR_URL},
+            data_schema=vol.Schema({vol.Required("design"): selector.TextSelector({"multiline": True})}),
+        )
+
+    async def async_step_review_design(self, user_input=None):
+        # Check the current tier again on submit. Never accept a TV address from a preset.
+        try:
+            design = self._read_design(self._design)
+        except (PermissionError, layout_import.UnsupportedStops):
+            return await self.async_step_import_design({"design": self._design})
+        errors = {}
+        entry = self.config_entry
+        box = getattr(entry, "runtime_data", None)
+        fields = {}
+        labels = design.get("labels", [])
+        if labels:
+            for i in range(len(labels)):
+                fields[vol.Required(f"slot_{i+1}")] = selector.EntitySelector(
+                    {"domain": list(QUICK_CONTROL_DOMAINS)}
+                )
+            panel = design["panel"]
+            summary = (
+                f"{panel['layout']} / {panel['position']} / {panel['appearance']}. "
+                "Replace this TV’s Quick Controls and update the selected labels. "
+                "Existing individual actions and other overrides stay in place. "
+                + " · ".join(f"{i+1}. {label}" for i, label in enumerate(labels))
+            )
+        else:
+            key = layout_import.look_id(design["name"])
+            summary = (
+                f"Save custom Look {key} on this TV, replacing the same design name. "
+                "Select it under Looks on the TV or use its ID in an automation."
+            )
+        fields[vol.Required("confirm", default=False)] = selector.BooleanSelector()
+        counter = studio.allowance(self.hass)
+        target = studio.digest([entry.unique_id or entry.entry_id, design["kind"], design["name"]])
+        entities = [user_input[f"slot_{i+1}"] for i in range(len(labels))] if user_input else []
+        fingerprint = studio.digest([design, entities])
+
+        async def current_pro():
+            # Query the TV inside the shared lock, even when the review showed Pro.
+            live = await studio.live_pro(box)
+            layout_import.parse_design(self._design, live)
+            return live
+
+        async def save():
+            # Recheck the selected box and the design after waiting behind another import.
+            if getattr(entry, "runtime_data", None) is not box or not getattr(box, "device_id", None):
+                raise HomeAssistantError("Unavailable TV")
+            self._read_design(self._design)
+            if labels:
+                options = layout_import.bind_controls(design, entities, entry.options)
+                # Commit before accounting. The options flow will see identical data.
+                self.hass.config_entries.async_update_entry(entry, options=options)
+            else:
+                await self.hass.services.async_call(
+                    DOMAIN, "save_look",
+                    {"device_id": [box.device_id], "id": key, "name": design["name"],
+                     "style": design["style"]}, blocking=True,
+                )
+
+        if user_input is not None:
+            if not user_input.get("confirm"):
+                errors["confirm"] = "confirm_design"
+            elif not getattr(box, "device_id", None) or entry.unique_id == SPEAKERS:
+                errors["base"] = "design_unavailable"
+            else:
+                try:
+                    error = await counter.apply(target, fingerprint, self._reviewed, current_pro, save)
+                except PermissionError:
+                    errors["base"] = "design_pro"
+                except layout_import.UnsupportedStops:
+                    errors["base"] = "design_update_stops"
+                except vol.Invalid:
+                    errors["base"] = "design_unavailable"
+                except ValueError:
+                    errors["base"] = "design_entities"
+                except (HomeAssistantError, OSError):
+                    errors["base"] = "design_unavailable"
+                else:
+                    if not error:
+                        return self.async_create_entry(data=dict(entry.options))
+                    errors["base"] = error
+        if pro.box_has_pro(box):
+            self._reviewed, offer = "pro", "Herald Pro · Unlimited Studio imports."
+        else:
+            try:
+                self._reviewed, offer = await counter.review(target, fingerprint)
+                if labels and self._reviewed in ("new", "limit"):
+                    offer += " Reapplying the identical design and device selections uses no import."
+            except (HomeAssistantError, OSError):
+                self._reviewed, offer = "unavailable", "Could not check free imports. Try again later."
+                errors["base"] = "design_unavailable"
+        summary += "\n\n" + offer
+        return self.async_show_form(
+            step_id="review_design", errors=errors, data_schema=vol.Schema(fields),
+            description_placeholders={"tv": entry.title, "name": design["name"], "summary": summary},
+        )
+
     async def async_step_quick_controls(self, user_input=None):
         old = self.config_entry.options
         box = getattr(self.config_entry, "runtime_data", None)
@@ -1178,7 +1389,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="quick_controls",
             data_schema=self.add_suggested_values_to_schema(vol.Schema(schema_fields), suggested_qc),
-            description_placeholders={"tv_summary": tv_summary},
+            description_placeholders={"tv_summary": tv_summary, "editor_url": _EDITOR_URL},
             errors=errors,
         )
 

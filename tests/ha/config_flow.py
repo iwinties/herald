@@ -6,6 +6,7 @@ import os
 import sys
 
 from copy import deepcopy
+from pathlib import Path
 from types import SimpleNamespace
 from contextlib import AsyncExitStack
 from unittest.mock import patch
@@ -30,6 +31,7 @@ def discovery(box, identity=None, api="2"):
 
 
 async def exercise(hass, a, b, root):
+    from custom_components.herald import pro as herald_pro
     from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
     from custom_components.herald.repairs import async_create_fix_flow
 
@@ -529,9 +531,16 @@ async def exercise(hass, a, b, root):
 
         # TV entry options: menu includes Herald Pro + Quick Controls, collapsible sections, 10-entity validation + sticky selections, inline label step, and menu-driven label editing.
         qc_init_menu = await manager.async_init(entry.entry_id)
-        assert qc_init_menu["type"] == "menu" and set(qc_init_menu["menu_options"]) == {"quick_controls", "tv_control", "adb_updates", "pro"}, qc_init_menu
+        assert qc_init_menu["type"] == "menu" and set(qc_init_menu["menu_options"]) == {"import_design", "themes", "quick_controls", "tv_control", "adb_updates", "pro"}, qc_init_menu
         qc_init = await manager.async_configure(qc_init_menu["flow_id"], {"next_step_id": "quick_controls"})
         assert qc_init["step_id"] == "quick_controls", qc_init
+        editor_url = f"{herald_pro.PRO_BASE_URL}/editor.html"
+        assert qc_init["description_placeholders"]["editor_url"] == editor_url
+        for filename in ("strings.json", "translations/en.json"):
+            messages = json.loads((Path(__file__).parents[2] / "custom_components/herald" / filename).read_text())
+            for editor_step in ("import_design", "quick_controls"):
+                desc = messages["options"]["step"][editor_step]["description"]
+                assert "https://" not in desc and "({editor_url})" in desc
         eleven = [f"light.qc_{i}" for i in range(11)]
         too_many = await manager.async_configure(
             qc_init["flow_id"],
@@ -589,7 +598,7 @@ async def exercise(hass, a, b, root):
             "light.qc_1": {"name": "Foyer"},
         }, qc_opts["quick_controls_overrides"]
         qc_menu = await manager.async_init(entry.entry_id)
-        assert set(qc_menu["menu_options"]) == {"quick_controls", "quick_controls_labels", "tv_control", "adb_updates", "pro"}, qc_menu
+        assert set(qc_menu["menu_options"]) == {"import_design", "themes", "quick_controls", "quick_controls_labels", "tv_control", "adb_updates", "pro"}, qc_menu
         qc_labels2 = await manager.async_configure(
             qc_menu["flow_id"], {"next_step_id": "quick_controls_labels"}
         )
@@ -696,7 +705,6 @@ async def exercise(hass, a, b, root):
             and cleared_opts["quick_controls_style"] == {}
         ), cleared_opts
         # Opening Herald Pro directly from a TV entry preserves its quick_controls options while syncing household Pro.
-        from custom_components.herald import pro as herald_pro
         from fake_herald import make_test_pro_keypair, sign_test_pro_token
 
         box_rt = entry.runtime_data
@@ -737,6 +745,245 @@ async def exercise(hass, a, b, root):
         hass.config_entries.async_update_entry(entry, options={})
         # Free-tier TV enforces 3-entity cap in Quick Controls form; Herald settings -> pro verifies ECDSA locally, stores token & redacts it.
         box_rt.data = {**(box_rt.data or {}), "pro": False, "pro_source": "free"}
+        b.flags["pro"] = False
+        async def import_design(data):
+            menu = await manager.async_init(entry.entry_id)
+            page = await manager.async_configure(menu["flow_id"], {"next_step_id": "import_design"})
+            assert page["description_placeholders"]["editor_url"] == editor_url
+            raw = data if isinstance(data, str) else json.dumps(data)
+            return await manager.async_configure(page["flow_id"], {"design": raw})
+
+        design = {"v": 1, "kind": "controls", "name": "Den", "labels": ["Lamp", "Door"],
+                  "panel": {}, "tiles": [{"chip_padding": "compact", "icon_on": "bell"}, {}],
+                  "style": {"chip_padding": "roomy", "text_color": "#11ABFF"}}
+        stops = {"surface": "sweep", "gradient_stops": "auto@4,#90001122@64,auto@100"}
+        for patch_data in ({"style": {"gradient_stops": "auto@9,auto@8,auto@100"}}, {"service": "x"}, {"tiles": [{"tap_service": "x"}, {}]}, {"style": {"tap_service": "x"}},
+                           {"labels": ["x"*25]}, {"panel": {"dock_opacity": True}},
+                           {"style": {"chip_padding": "huge"}}, {"name": "x\ny"}, {"v": True}):
+            bad = await import_design({**design, **patch_data})
+            assert bad["errors"]["design"] == "invalid_design", bad
+            manager.async_abort(bad["flow_id"])
+        for patch_data in ({"panel": {"layout": "grid"}}, {"labels": ["a"] * 4, "tiles": [{}] * 4},
+                           {"tiles": [stops, {}]}, {"style": {"gradient_stops": stops["gradient_stops"]}},
+                           {"style": {"surface": "gradient"}}):
+            paid = await import_design({**design, **patch_data})
+            assert paid["errors"]["design"] == "design_pro", paid
+            manager.async_abort(paid["flow_id"])
+        for style in ({"blur": "soft"}, {"surface": "tinted"}, {"frame_accent": "brackets"},
+                      {"edge_glow": "frame"}, {"layout": "edge_glow"}):
+            look = {"v": 1, "kind": "look", "name": "Sample", "style": style}
+            paid = await import_design(look)
+            assert paid["errors"]["design"] == "design_pro", paid
+            manager.async_abort(paid["flow_id"])
+        box_rt.data["pro"] = True
+        box_rt.data["gradient_stops_v1"] = False
+        for patch_data in ({"style": stops}, {"tiles": [{}, stops]}):
+            blocked = await import_design({**design, **patch_data})
+            assert blocked["errors"]["design"] == "design_update_stops" and not entry.options, blocked
+            manager.async_abort(blocked["flow_id"])
+        box_rt.data["gradient_stops_v1"] = True
+        grad = await import_design({**design, "tiles": [{}, stops]})
+        assert grad["step_id"] == "review_design", grad
+        manager.async_abort(grad["flow_id"])
+        review = await import_design(look)
+        assert review["step_id"] == "review_design", review
+        box_rt.data["pro"] = False
+        lost = await manager.async_configure(review["flow_id"], {"confirm": True})
+        assert lost["errors"]["design"] == "design_pro", lost
+        manager.async_abort(lost["flow_id"])
+        review = await import_design(design)
+        assert review["step_id"] == "review_design", review
+        binding = {"slot_1": "light.desk", "slot_2": "camera.front", "confirm": False}
+        no = await manager.async_configure(review["flow_id"], binding)
+        assert no["errors"]["confirm"] == "confirm_design" and not entry.options
+        binding["confirm"] = True
+        dup = await manager.async_configure(review["flow_id"], {**binding, "slot_2": "light.desk"})
+        assert dup["errors"]["base"] == "design_entities" and not entry.options
+        await manager.async_configure(review["flow_id"], binding)
+        assert entry.options["quick_controls"] == ["light.desk", "camera.front"]
+        assert entry.options["quick_controls_overrides"]["light.desk"]["name"] == "Lamp"
+        assert entry.options["quick_controls_style"]["chip_padding"] == "roomy"
+        assert entry.options["quick_controls_overrides"]["light.desk"]["style"]["chip_padding"] == "compact"
+        assert entry.options["quick_controls_overrides"]["light.desk"]["icon_on"] == "bell"
+        from custom_components.herald.layout_import import bind_controls, parse_design
+        from custom_components.herald.quick_controls import normalize_style
+        gradient = parse_design(json.dumps({**design, "tiles": [stops, {"gradient_stops": "auto"}]}), True)
+        applied = bind_controls(gradient, ["light.desk", "light.lamp"], {})["quick_controls_overrides"]
+        assert normalize_style(applied["light.desk"]["style"]) == stops
+        assert applied["light.lamp"]["style"]["gradient_stops"] == "auto"
+        local = {"quick_controls_overrides": {"light.desk": {"confirm": True, "tap_service": "light.toggle"}},
+                 "other": "keep"}
+        mapped = bind_controls(parse_design(json.dumps(design), False), ["light.desk", "camera.front"], local)
+        assert mapped["other"] == "keep"
+        assert mapped["quick_controls_overrides"]["light.desk"]["confirm"]
+        assert mapped["quick_controls_overrides"]["light.desk"]["tap_service"] == "light.toggle"
+        assert not local["quick_controls_overrides"]["light.desk"].get("name")
+        old_options = dict(entry.options)
+        review = await import_design({"v": 1, "kind": "look", "name": "Ink",
+                                      "style": {"padding": "compact", "background": "#112233"}})
+        assert review["step_id"] == "review_design", review
+        response = await manager.async_configure(review["flow_id"], {"confirm": True})
+        assert response["type"] == "create_entry" and entry.options == old_options, response
+        print("PASS website import validates, checks tier, confirms bindings and saves one TV Look")
+        from custom_components.herald import studio
+        from unittest.mock import AsyncMock, patch
+        import asyncio
+
+        # A controls save and a Look share the two successful imports. Changed
+        # bindings and a new Look style within the original windows remain free.
+        counter = studio.allowance(hass)
+        assert len(counter.rows) == 2
+        original = [r["until"] for r in counter.rows]
+        for change, values in [
+            ({**design, "labels": ["Light", "Door"]}, binding),
+            ({"v": 1, "kind": "look", "name": "Ink", "style": {"background": "#333333"}}, {"confirm": True}),
+        ]:
+            review = await import_design(change)
+            assert "Free adjustments" in review["description_placeholders"]["summary"], review
+            result = await manager.async_configure(review["flow_id"], values)
+            assert result["type"] == "create_entry", result
+        assert [r["until"] for r in counter.rows] == original
+        third = {**design, "name": "Other"}
+        counter.rows = None
+        review = await import_design(third)
+        response = await manager.async_configure(review["flow_id"], binding)
+        assert response["errors"]["base"] == "design_limit", response
+        manager.async_abort(review["flow_id"])
+        assert [r["until"] for r in counter.rows] == original
+        box_rt.data["pro"] = True
+        review = await import_design(third)
+        # The coordinator still says Pro, but the TV has already been deactivated.
+        denied = await manager.async_configure(review["flow_id"], binding)
+        assert denied["errors"]["base"] == "design_limit", denied
+        b.flags["pro"] = True
+        result = await manager.async_configure(review["flow_id"], binding)
+        assert result["type"] == "create_entry" and len(counter.rows) == 2
+        box_rt.data["pro"] = False
+        print("PASS Studio shared allowance survives reload, adjustment and Pro bypass")
+
+        b.flags["pro"] = False
+        ledger = studio.Allowance(hass)
+        free_tier = AsyncMock(return_value=False)
+        ledger.rows, ledger.store = [], AsyncMock()
+        async def failed_save():
+            raise ValueError
+        try:
+            await ledger.apply("A", "1", "new", free_tier, failed_save)
+        except ValueError:
+            pass
+        assert ledger.rows == []
+        save = AsyncMock()
+        async def put(target, edit, mode="new"):
+            return await ledger.apply(target, edit, mode, free_tier, save)
+        assert await put("A", "1") is None
+        deadline = ledger.rows[0]["until"]
+        with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline - 1)):
+            assert await put("A", "2", "adjust") is None and ledger.rows[0]["until"] == deadline
+        with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline)):
+            assert await put("A", "2") is None and len(ledger.rows) == 1
+            assert await put("A", "3", "adjust") == "design_recheck"
+            assert await asyncio.gather(put("B", "3"), put("C", "4")) == [None, "design_limit"]
+            assert len(ledger.rows) == 2 and save.await_count == 4
+        print("PASS Studio failed save, duplicate retry, fixed expiry and concurrent last import")
+
+        class ThemeResponse:
+            status = 200
+            async def __aenter__(self):
+                return self
+            async def __aexit__(self, *args):
+                pass
+        reply = ThemeResponse()
+        def mock_theme(data, code="HT-7KAM-R8QW"):
+            reply.content = asyncio.StreamReader()
+            reply.content.feed_data(json.dumps({"theme": {"code": code, "design": data}}).encode())
+            reply.content.feed_eof()
+        mock_theme(third)
+        with patch.object(studio, "async_get_clientsession") as session:
+            session.return_value.get.return_value = reply
+            assert await studio.resolve(hass, "https://invalid.example") == "https://invalid.example"
+            session.assert_not_called()
+            assert json.loads(await studio.resolve(hass, "ht 7kam r8qw")) == third
+            session.return_value.get.assert_called_once_with(
+                f"{herald_pro.PRO_BASE_URL}/v1/themes/HT-7KAM-R8QW", allow_redirects=False)
+            mock_theme(look)
+            paid = await import_design("HT-7KAM-R8QW")
+            assert paid["errors"]["design"] == "design_pro", paid
+            manager.async_abort(paid["flow_id"])
+            mock_theme(third)
+            review = await import_design("HT-7KAM-R8QW")
+            result = await manager.async_configure(review["flow_id"], binding)
+            assert result["errors"]["base"] == "design_limit"
+            manager.async_abort(result["flow_id"])
+            for payload, code in [(third, "HT-BASE-CLAS"), ("x" * 17000, "HT-7KAM-R8QW")]:
+                mock_theme(payload, code)
+                failed = await import_design("HT-7KAM-R8QW")
+                assert failed["errors"]["design"] == "design_lookup", failed
+                manager.async_abort(failed["flow_id"])
+            reply.status = 302
+            try:
+                await studio.resolve(hass, "HT-7KAM-R8QW")
+                assert False
+            except studio.LookupFailed:
+                pass
+        print("PASS short code lookup is explicit, bounded to Herald and refuses redirects")
+
+        async def theme_menu():
+            page = await manager.async_init(entry.entry_id)
+            return await manager.async_configure(page["flow_id"], {"next_step_id": "themes"})
+
+        free = await theme_menu()
+        assert free["type"] == "abort" and free["reason"] == "theme_pro"
+        box_rt.data["pro"] = True
+        previous = deepcopy(dict(entry.options))
+        with (patch.object(herald_pro, "_PUBLIC_KEY_DER", test_pub_der),
+              patch.object(herald_pro, "async_stored_token", AsyncMock(return_value=good_tv_token)),
+              patch.object(studio, "async_get_clientsession") as session):
+            service = session.return_value
+            reply.status = 200
+            service.post.return_value = reply
+
+            async def theme_step(name):
+                menu = await theme_menu()
+                return await manager.async_configure(menu["flow_id"], {"next_step_id": name})
+
+            first = await theme_step("share_design")
+            flow = first["flow_id"]
+            bad = await manager.async_configure(flow, {"design": json.dumps({**design, "service": "bad"})})
+            assert bad["errors"]["design"] == "invalid_design"
+            review = await manager.async_configure(flow, {"design": json.dumps(design)})
+            assert review["step_id"] == "publish_theme" and "Lamp" in review["description_placeholders"]["summary"]
+            refused = await manager.async_configure(flow, {"listed": False, "confirm": False})
+            assert refused["errors"]["confirm"] == "theme_confirm"
+            box_rt.data["pro"] = False
+            lost = await manager.async_configure(flow, {"listed": False, "confirm": True})
+            assert lost["errors"]["base"] == "theme_pro"
+            service.post.assert_not_called()
+            box_rt.data["pro"] = True
+            b.flags["pro"] = True
+            reply.content = asyncio.StreamReader()
+            reply.content.feed_data(b'{"theme":{"code":"HT-7KAM-R8QW","listed":false}}')
+            reply.content.feed_eof()
+            result = await manager.async_configure(flow, {"listed": False, "confirm": True})
+            assert result["step_id"] == "theme_created", result
+            assert result["description_placeholders"]["code"] == "HT-7KAM-R8QW"
+            assert good_tv_token not in str(result)
+            service.post.assert_called_once_with(
+                f"{herald_pro.PRO_BASE_URL}/v1/themes", headers={"Authorization": f"Bearer {good_tv_token}"},
+                json={"consent": True, "listed": False, "design": design}, allow_redirects=False,
+            )
+            assert (await manager.async_configure(flow, {}))["type"] == "create_entry"
+            remove = await theme_step("remove_theme")
+            reply.content = asyncio.StreamReader()
+            reply.content.feed_data(b'{"removed":true}')
+            reply.content.feed_eof()
+            result = await manager.async_configure(remove["flow_id"], {"code": "ht 7kam r8qw", "confirm": True})
+            assert result["type"] == "create_entry"
+            assert service.post.call_args.args == (f"{herald_pro.PRO_BASE_URL}/v1/themes/HT-7KAM-R8QW/remove",)
+            assert service.post.call_args.kwargs["allow_redirects"] is False
+            assert entry.options == previous and [r["until"] for r in counter.rows] == original
+        box_rt.data["pro"] = False
+        print("PASS household-authorized theme creation, removal, confirmation and Pro loss without TV writes")
+        hass.config_entries.async_update_entry(entry, options={})
         free_menu = await manager.async_init(entry.entry_id)
         free_init = await manager.async_configure(free_menu["flow_id"], {"next_step_id": "quick_controls"})
         free_err = await manager.async_configure(
@@ -786,8 +1033,6 @@ async def exercise(hass, a, b, root):
             herald_pro._PUBLIC_KEY_DER = orig_pub_der
         print("PASS TV quick-control options default to bottom_right grid/square/panel, validate & clear Quick Controls fields, and show entity names in labels")
         # T03: Per-TV ADB update options flow (auth error refusal, legacy edition_unknown refusal, enable & preserve QC)
-        from pathlib import Path
-        from unittest.mock import AsyncMock, patch
         from custom_components.herald import adb_updater as _adb_upd
 
         adb_menu = await manager.async_init(entry.entry_id)

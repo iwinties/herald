@@ -2,6 +2,8 @@
 
 Use **Developer tools → Actions** to see the fields for each action. Start with the [everyday recipes](../examples/home-assistant.md) for complete automations.
 
+For a custom gradient, set `style.surface` to `gradient`, `sweep` or `radial` and pass a quoted string such as `gradient_stops: "#103050@0,auto@35,#80501B34@100"` inside `style`. This applies to cards, monitors, Looks and resting chips. See [Gradient stops](STYLES.md#gradient-stops) for the format and TV requirements.
+
 | When you need to… | Set |
 |---|---|
 | Target one TV | Put its Herald notify entity in `entity_id`, or select its device in the editor. Untargeted visual actions reach every paired TV. |

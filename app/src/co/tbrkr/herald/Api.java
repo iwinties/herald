@@ -155,6 +155,7 @@ final class Api {
                 status.put("chip_actions_v1", true);
                 status.put("style_v2", true);
                 status.put("style_v3", true);
+                status.put("gradient_stops_v1", true);
                 status.put("style_v4", true);
                 status.put("style_v5", true);
                 status.put("focus_hold_v1", true);

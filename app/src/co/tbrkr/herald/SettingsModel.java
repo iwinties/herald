@@ -32,8 +32,36 @@ final class SettingsModel {
         }
     }
 
+    /** Ephemeral sample room. No service, settings, billing or action references. */
+    static final class DemoRoom {
+        private final boolean keys;
+        private int brightness = 75;
+        private int camera;
+        private boolean fan, movie;
+
+        DemoRoom(String edition) { keys = "remote_shortcut".equals(edition); }
+
+        String label(int tile) {
+            switch (tile) {
+                case 0: return "Lamp · " + brightness + "%";
+                case 1: return "Motion · " + (camera == 0 ? "Porch" : "Driveway");
+                case 2: return "Fan · " + (fan ? "On" : "Off");
+                default: return (keys ? "Red key" : "Scene") + (movie ? " · Lights up" : " · Movie night");
+            }
+        }
+
+        void press(int tile) {
+            switch (tile) {
+                case 0: brightness = (brightness + 25) % 125; break;
+                case 1: camera = 1 - camera; break;
+                case 2: fan = !fan; break;
+                case 3: movie = !movie; brightness = movie ? 10 : 75; break;
+            }
+        }
+    }
+
     static boolean isProStyleField(String key) {
-        return key != null && Entitlements.PRO_STYLE_KEYS.contains(key);
+        return key != null && (Entitlements.PRO_STYLE_KEYS.contains(key) || key.startsWith("gradient_"));
     }
 
     static String proFeatureHeadline(String rawReason) {
@@ -127,6 +155,12 @@ final class SettingsModel {
             case "clock_seconds": return "Clock seconds";
             case "blur": return "Frosted glass blur";
             case "surface": return "Surface fill";
+            case "gradient_start_color": return "Gradient start color";
+            case "gradient_middle_color": return "Gradient middle color";
+            case "gradient_end_color": return "Gradient end color";
+            case "gradient_start_position": return "Start position";
+            case "gradient_middle_position": return "Middle position";
+            case "gradient_end_position": return "End position";
             case "frame_accent": return "Frame accent";
             case "edge_glow": return "Screen edge glow";
             case "dnd": return "Do Not Disturb (Movie Mode)";
@@ -176,6 +210,8 @@ final class SettingsModel {
             case "clock_date": return "Show a short or full date under the clock.";
             case "clock_seconds": return "Include seconds in the clock display.";
             case "blur": return "Adds frosted sheen on cards and hardware backdrop blur on Android 12+ TVs.";
+            case "gradient_start_color": case "gradient_middle_color": case "gradient_end_color":
+                return "Auto follows the surface preset. Press OK to enter #RRGGBB or #AARRGGBB.";
             case "surface": return "Flat fill, accent tint, overhead gradient, studio sweep, or radial vignette.";
             case "frame_accent": return "Draw viewfinder corner brackets around the card or camera viewport.";
             case "edge_glow": return "Breathe a soft colored glow along the TV bezel while the card is active.";
@@ -192,6 +228,7 @@ final class SettingsModel {
         if (key.equals("speaker_at_night") && "urgent".equals(value)) return "Urgent only";
         if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")
                 || key.equals("camera_icon_opacity")) return value + "%";
+        if (key.startsWith("gradient_") && key.endsWith("_position")) return value + "%";
         if (key.equals("status_edge_inset")) return value + " px at 1080p";
         if (key.equals("duration") || key.equals("sticky_cap")) return value.equals(0) ? "Until cleared" : value + " s";
         if (key.equals("hud_idle_timeout")) return value.equals(0) ? "Never" : value + " s";

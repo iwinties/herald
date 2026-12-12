@@ -20,7 +20,7 @@ final class ChipSpec {
     private static final Style BASE_STYLE = Style.defaults("none", "#FFFFFF", 10, "queue", "medium", "normal");
     private static final java.util.Set<String> STYLE_KEYS = new java.util.HashSet<>(java.util.Arrays.asList(
             "icon_color", "text_color", "background", "opacity", "border", "border_color", "chip_shape",
-            "transition_in", "transition_out", "font", "font_weight", "blur", "surface"));
+            "transition_in", "transition_out", "font", "font_weight", "blur", "surface", "gradient_stops"));
 
 
     static {

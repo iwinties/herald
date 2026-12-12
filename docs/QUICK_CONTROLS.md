@@ -10,6 +10,112 @@ Quick Controls mirror Home Assistant entities into Herald’s on-demand HUD: up 
 
 ---
 
+## Design a layout in your browser
+
+Open the [Herald design studio](https://herald.tbrkr.co/editor.html) on a computer or phone.
+Choose **Notification Look** or **Quick Controls**. Pick an example, give it a name, then
+drag the preview to snap it into position. Use **Next** or the section menu to change
+spacing, colors, type, focus, buttons and other details. Try the camera, picture and tooltip
+samples. For controls, use the handles or arrows to reorder tiles and **Individual tiles**
+to edit one at a time. The preview uses sample data. Motion, font, video, clipping, actual
+entity states and inherited TV styles can differ on a device.
+
+Use **Colors & frame → Surface** to try a [gradient, sweep or radial fill](STYLES.md#gradient-stops).
+Edit the three stops for the bar or choose **Individual tiles** to override one control.
+**Use bar stops** follows later bar edits. **Reset stops** sets the selected tile to the
+automatic preset. Select **Resting** to see the fill and compare it with **All on**, **All off**
+and **Mixed + focus**. These sample states stay in Studio. The preview assumes the factory Glass
+chip Look. A custom TV chip Look can change inherited settings.
+
+On and focused chips use state colors. The filled **Quick control** variant always uses a solid
+state color. Choose **Chip**, **Compact**, **Icon**, **Square** or **Tile** for a resting gradient.
+The panel backdrop has a separate solid color and opacity. For a circle use **Icon**. A labeled
+chip uses a pill so the text still fits.
+
+Choose **Browse Google Fonts** or open **Type & icon** to compare 24 Google Fonts.
+Filter by category or search by name, then pick a sample to update the preview.
+Use **Tooltip** to choose a separate tooltip face. Choose **TV defaults** for built-in
+families. You can also enter `system:family` or `google:Family` directly in **Font**.
+A suffix such as `google:Inter:700` fixes the weight, overriding the weight control.
+Choose the sample again to remove the override.
+
+The editor hosts its own Latin samples. Unlisted families, unsupported weights and
+missing characters may use substitutes. The TV may fetch Google Fonts separately.
+Choosing a font is free.
+
+### Choose a starting point
+
+Browse the [theme gallery](https://herald.tbrkr.co/themes.html) or enter an **HT-XXXX-XXXX**
+code there. Select a thumbnail to see placement on the screen. **Use as a starting point**
+opens an independent draft. In Studio, **Free TV Looks** offers all ten included Looks.
+Some originals use effects such as blur. Their editable bases follow the TV’s Free copy
+rules and leave those effects out. Choosing the original on your TV uses no import.
+
+Try premium visual settings without entering a key. Studio labels what needs Pro on a TV
+and never reads your license. **Use free settings** removes paid effects and keeps the first
+three controls. Undo restores the draft. The fourteen paid TV Looks stay locked on Free TVs
+and are not distributed as editable presets. To try a simulated panel on the TV itself,
+open **Herald Pro → Try a sample room**.
+Use OK to change the pretend lamp, fan, motion camera and scene. Back discards the sample.
+
+### Apply to one TV
+
+Free includes two successful imports across all paired TVs per Home Assistant installation.
+Studio designs and gallery codes share this allowance. Keep the same TV, design name and type
+to adjust each import for 24 hours after its first save. Edits do not extend the deadline.
+After that, another change uses the next import. A repeat of the last identical save with
+the same device selections is free. Canceled and failed saves cost nothing. Existing designs
+keep working and manual Free settings remain available. Pro allows unlimited imports.
+Home Assistant checks the selected TV over its paired connection at confirmation.
+Keep the TV reachable. The TV enforces paid Looks, effects and control limits.
+
+1. Choose **Apply or share** and copy the full design code, or copy a short code from the gallery.
+   To switch devices first, scan the QR with your phone, then copy the code there.
+   The TV does not need a camera. Scanning never changes anything by itself.
+2. In Home Assistant, go to **Settings → Devices & services → Herald**, select the paired
+   TV entry and choose **Configure → Import website design**. If this option is missing,
+   update the integration and TV to matching versions that include website design import.
+3. Paste the code. Review the TV, design and control order. Choose a different local entity
+   for each numbered slot. Check **Apply** and submit only when ready.
+4. A **Look** is saved under the ID displayed at review. Reusing the same design name
+   replaces that website Look. Select it under Looks on the TV or use its ID in an automation.
+   A **Quick Controls** design replaces the selected TV's panel and labels. Open the HUD to
+   see it. Existing per-entity actions, confirmations and overrides you did not edit stay
+   in place. They can take precedence over panel defaults. Review these before using the controls.
+
+Save the code or link before leaving if you want to reuse the design or restore it later.
+To reopen a saved code, choose **Apply or share → Enter a theme code or paste a saved design → Load in editor**.
+To revert an imported panel, reapply a previous design or edit **HUD Quick Controls** in HA.
+For a saved Look, switch back to the prior Look before deleting the new one.
+
+The editor builds the preview and QR locally. The sharing link carries the design, including
+labels, in its URL fragment. Anyone with the link can read it. Use generic labels and keep
+credentials, addresses and personal information out. Home Assistant binds actual entities
+and sends changes to the paired TV. A design cannot supply actions, credentials or a TV address.
+Google Fonts chosen for a Look may be downloaded by the TV. See [font settings](STYLES.md).
+
+### Share a theme with Pro
+
+1. In **Apply or share**, copy your full design code. Choose generic names and labels.
+2. In Home Assistant, choose a paired Pro TV under **Herald → Configure → Shared themes →
+   Share a design**. Paste the full code and review what will be visible. This leaves the
+   TV and your import allowance unchanged.
+3. Confirm to get a short code. Keep the gallery checkbox clear for an unlisted code.
+   Anyone with the code or its link can open that copy. Check the box only if you want it
+   listed publicly. Save the code. Later edits stay in your draft.
+4. To withdraw it, choose **Shared themes → Remove a theme** under the same household
+   license, enter your code and confirm. Copies others already saved keep working.
+
+Sharing and removal check the selected TV and use the signed household authorization
+already synced to Home Assistant. They require an online connection to Herald. If a TV
+shows Pro but no signed household license is available, check **Configure → Herald Pro**.
+No license, TV address, entity ID or action is part of the shared design.
+
+The gallery counts preview openings, successful code or link copies and clicks through to
+Studio. Counts include repeat actions. They tell you nothing about individual users or
+successful installs. Short codes require an online lookup. The full design code works locally.
+See the [privacy policy](PRIVACY.md) for details.
+
 ## Requirements
 
 - **Herald TV app** and **Herald Home Assistant integration** both on the same current release (Quick Controls require a receiver advertising `style_v3`).

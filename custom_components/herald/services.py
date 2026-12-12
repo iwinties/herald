@@ -29,6 +29,7 @@ from . import camera_health, pro, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
+from .editor_fields import valid_stops
 from .preview import prepare_preview
 from .support import Announcement
 
@@ -96,7 +97,15 @@ STYLE_V2 = {
     "chip_padding": vol.In(["compact", "normal", "roomy"]),
     "chip_gap": vol.In(["compact", "normal", "roomy"]),
 }
+
+def gradient_stops(value):
+    if not valid_stops(value):
+        raise vol.Invalid("Use auto or three ordered gradient stops, e.g. #142032@0,auto@45,#345678@100")
+    return value
+
+
 STYLE_V3 = {
+    "gradient_stops": gradient_stops,
     "blur": vol.In(["none", "soft", "strong"]),
     "surface": vol.In(["flat", "tinted", "gradient", "sweep", "radial"]),
     "frame_accent": vol.In(["none", "brackets"]),
@@ -113,7 +122,7 @@ STYLE_V6 = {"focus_while_shown": bool}
 # Visible remote focus ring (PLAN-20261210-media-gaps T03/T04); TVs report focus_ring_v1.
 STYLE_FOCUS_RING = {"focus_ring": vol.In(["normal", "strong", "large"])}
 CHIP_STYLE_V2 = {k: STYLE_V2[k] for k in ("chip_size", "chip_padding")}
-CHIP_STYLE_V3 = {k: STYLE_V3[k] for k in ("blur", "surface")}
+CHIP_STYLE_V3 = {k: STYLE_V3[k] for k in ("blur", "surface", "gradient_stops")}
 DISPLAY_V2_KEYS = {"clock_pill", "clock_date", "clock_seconds", "chip_max_visible", "chip_layout", "hud_on_card"}
 DISPLAY_V3_KEYS = {
     "dnd", "chip_layouts", "chip_docks", "chip_dock_titles", "chip_dock_clocks",
@@ -707,6 +716,7 @@ async def require_flag(box, flag, message):
 
 FOCUS_HOLD_MESSAGE = "update the TV app to pause playback while a card is shown"
 MEDIA_HEADERS_MESSAGE = "update the TV app to send custom headers with image or camera URLs"
+STOPS_MESSAGE = "Update the TV app to use custom gradient stops"
 FOCUS_RING_MESSAGE = "update the TV app to use the focus_ring style option"
 
 
@@ -748,6 +758,8 @@ async def _prepare_card_payload(hass, box, data, preview):
         await require_style_v5(box)
     if "focus_while_shown" in style:
         await require_flag(box, "focus_hold_v1", FOCUS_HOLD_MESSAGE)
+    if "gradient_stops" in style:
+        await require_flag(box, "gradient_stops_v1", STOPS_MESSAGE)
     if "focus_ring" in style:
         await require_flag(box, "focus_ring_v1", FOCUS_RING_MESSAGE)
     if _uses_media_headers(data):
@@ -817,6 +829,8 @@ async def simple(hass, box, name, data, preview):
         await require_style_v5(box)
     if name in ("show_monitor", "save_look") and "focus_while_shown" in (data.get("style") or {}):
         await require_flag(box, "focus_hold_v1", FOCUS_HOLD_MESSAGE)
+    if name in ("show_monitor", "save_look", "set_chip") and "gradient_stops" in (data.get("style") or {}):
+        await require_flag(box, "gradient_stops_v1", STOPS_MESSAGE)
     if name in ("show_monitor", "save_look", "set_chip") and "focus_ring" in (data.get("style") or {}):
         await require_flag(box, "focus_ring_v1", FOCUS_RING_MESSAGE)
     if name == "show_monitor" and _uses_media_headers(data):

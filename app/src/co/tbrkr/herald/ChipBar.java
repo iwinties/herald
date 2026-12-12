@@ -481,7 +481,7 @@ final class ChipBar extends LinearLayout {
                     int pillOp = (int) chipBase.get("opacity");
                     int[] pillFills = SurfaceStyle.fillColors(pillBase, pillOp, SurfaceStyle.over(pillBase, clockColor, clockColor >>> 24),
                             (String) chipBase.get("surface"), (String) chipBase.get("blur"), false);
-                    CardView.applyFill(bgShape, pillFills, (String) chipBase.get("surface"), clockPx * 4f, clockPx * 2f);
+                    CardView.applyFill(bgShape, SurfaceStyle.withStops(pillFills, chipBase.get("gradient_stops")), (String) chipBase.get("surface"), clockPx * 4f, clockPx * 2f);
                     String pillBorder = (String) chipBase.get("border");
                     if (!"none".equals(pillBorder)) {
                         float bf = "thin".equals(pillBorder) ? .001f : "medium".equals(pillBorder) ? .002f : .0035f;
@@ -2379,7 +2379,7 @@ final class ChipBar extends LinearLayout {
             }
             int[] chipFills = SurfaceStyle.fillColors(chipBaseRgb, chipOpacity, SurfaceStyle.over(chipBaseRgb, tintRgb, tintAlpha),
                     (String) resolved.get("surface"), (String) resolved.get("blur"), false);
-            CardView.applyFill(shape, chipFills, (String) resolved.get("surface"),
+            CardView.applyFill(shape, SurfaceStyle.withStops(chipFills, resolved.get("gradient_stops")), (String) resolved.get("surface"),
                     fittedWidth > 0 ? fittedWidth : h * .18f, fittedHeight > 0 ? fittedHeight : h * .04f);
             String border = (String) resolved.get("border");
             if (!"none".equals(border)) {

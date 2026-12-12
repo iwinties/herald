@@ -217,6 +217,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `monitor_select_v1` | True when the receiver accepts `POST /v1/monitors/{id}/select`. |
 | `media_headers_v1` | True when the receiver accepts `headers` on `image.url`, `video.mjpeg`, `video.snapshot`, and `video.preview.url`. |
 | `animated_gif_v1` | True on Android 9+ (API 28+) receivers that animate GIF image cards; false on Android 8 where the first frame displays as a still. |
+| `gradient_stops_v1` | True when the receiver accepts `gradient_stops` in a Look, category, card, monitor or chip style. |
 | `focus_ring_v1` | True when the receiver accepts the `focus_ring` style key. |
 | `shortcut_status_v1` | True when the receiver reports `remote_shortcut` on the remote-shortcut edition. |
 | `remote_keys_v1` | Remote-shortcut edition only. True when the receiver has the [remote keys](#remote-keys) routes. |
@@ -405,6 +406,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | layout | card, text, strip, pill, edge_glow | card |
 | blur | none, soft, strong | none |
 | surface | flat, tinted, gradient (top-to-bottom 3-stop), sweep (left-to-right 3-stop), radial (off-center vignette) | flat |
+| gradient_stops | `auto` or three comma-separated color@percent pairs, e.g. `#103050@0,auto@35,#80501B34@100`. Use `auto`, #RRGGBB or #AARRGGBB with strictly increasing whole percentages 0–100. Requires `gradient_stops_v1`. See [Gradient stops](STYLES.md#gradient-stops). | auto |
 | frame_accent | none, brackets | none |
 | edge_glow | none, top, edges, frame | none |
 | corner | none, small, medium, large, pill | small |
@@ -549,7 +551,7 @@ Chip `style.transition_in` and `style.transition_out` take the card transition n
 
 Chip `visibility` (`always`, `with_cards` or `on_demand`) overrides `display.chip_visibility` for that chip; omit it or send null to follow the TV. An open-door alert can show always while a summary waits for the HUD.
 
-Chip `style` accepts `chip_shape`, `chip_size`, `chip_padding`, `focus_ring`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color` (`chip_gap` is read from `display.chip_look`, not per chip). Colors use #RRGGBB, or #AARRGGBB on TV app 0.7.4 or newer. Set `icon_color` to `auto` to use the chip color. An icon-only circle stays square. A circle with a label uses a pill. Omit `style` for the existing chip appearance.
+Chip `style` accepts `blur`, `surface`, `gradient_stops`, `chip_shape`, `chip_size`, `chip_padding`, `focus_ring`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color` (`chip_gap` is read from `display.chip_look`, not per chip). Colors use #RRGGBB, or #AARRGGBB on TV app 0.7.4 or newer. Set `icon_color` to `auto` to use the chip color. A circular icon uses equal width and height. Labeled chips fall back to a pill. Card-style tiles have their own corner defaults. Omit `style` for the existing chip appearance.
 
 A missing or null `look` inherits `display.chip_look`. A missing or null `position` inherits `display.chip_placement`. Valid positions are top_left, top, top_right, bottom_left, bottom and bottom_right. An unknown look string gives 400 `bad look`. A non-string look or invalid position gives 400 `bad chip`. Deleting a chip's named look preserves the stored name, ID and expiry. The chip draws with the display look until its named look exists again.
 

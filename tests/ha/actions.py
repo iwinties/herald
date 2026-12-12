@@ -1843,6 +1843,24 @@ async def exercise(hass, a, b, root):
                        style={"blur": "soft", "surface": "gradient", "frame_accent": "brackets", "edge_glow": "top"}))["ok"]
     assert (await east("set_chip", id="c_v3_ok", text="Hi", style={"blur": "soft", "surface": "tinted"}))["ok"]
     print("PASS style_v3 pre-check protects older TVs and forwards all 4 visual primitives on updated TVs")
+    stops = {"surface": "radial", "gradient_stops": "#02456A@0,auto@42,#80211818@95"}
+    for supported in (False, True):
+        b.flags["gradient_stops_v1"] = supported
+        await y.async_refresh()
+        for svc, args in (("show_card", {"title": "Sky"}), ("show_monitor", {"streams": [stream]}),
+                          ("set_chip", {"id": "grad", "text": "Sky"}), ("save_look", {"id": "sky", "name": "Sky"})):
+            res = (await action(hass, svc, device_id=y.device_id, style=stops, **args))[y.device_id]
+            assert res["ok"] is supported, (svc, res)
+            if not supported:
+                assert "Update the TV app to use custom gradient stops" in res["error"], res
+    assert b.seen("POST", "cards")[-1]["style"] == stops
+    for bad in ("auto@0,auto@0,auto@90", "red@0,auto@2,auto@100", "auto@0,auto@05,auto@99"):
+        try:
+            await action(hass, "set_chip", id="bad", text="Bad", style={"gradient_stops": bad})
+            assert False, bad
+        except vol.Invalid:
+            pass
+    print("PASS custom gradient stops reach updated TVs and fail safely on old TVs")
     # Camera icon button options (PLAN-20261209-camera-icons-and-rtsp-setup T09) need style_v4.
     b.flags["style_v4"] = False
     await y.async_refresh()
@@ -2481,6 +2499,8 @@ async def exercise(hass, a, b, root):
         bp_dst.mkdir(parents=True, exist_ok=True)
         for bp_file in bp_src.glob("*.yaml"):
             shutil.copy2(bp_file, bp_dst / bp_file.name)
+    hass.states.async_set("binary_sensor.bp_wall", "off")
+    hass.states.async_set("camera.bp_drive", "idle")
     hass.states.async_set("binary_sensor.bp_doorbell", "off")
     hass.states.async_set("camera.bp_front", "idle")
     hass.states.async_set("timer.bp_kitchen", "idle", {"friendly_name": "Kitchen"})
@@ -2495,6 +2515,16 @@ async def exercise(hass, a, b, root):
     existing_cfg = yaml.safe_load(cfg_yaml.read_text()) if cfg_yaml.exists() else {}
     existing_cfg = existing_cfg if isinstance(existing_cfg, dict) else {}
     existing_cfg["automation"] = [
+        {
+            "id": "bp_wall_test", "alias": "BP Wall",
+            "use_blueprint": {
+                "path": "herald/doorbell_camera_wall.yaml",
+                "input": {"trigger_entity": "binary_sensor.bp_wall",
+                          "cameras": ["camera.bp_front", "camera.bp_drive"],
+                          "target_tvs": [x.device_id],
+                          "play_chime": True, "pause_playback": True},
+            },
+        },
         {
             "id": "bp_doorbell_test",
             "alias": "BP Doorbell",
@@ -2557,6 +2587,13 @@ async def exercise(hass, a, b, root):
         },
     ]
     existing_cfg["script"] = {
+        "bp_frigate": {
+            "use_blueprint": {
+                "path": "herald/frigate_camera.yaml",
+                "input": {"camera_entity": "camera.bp_drive", "seconds": 27,
+                          "target_tvs": [x.device_id]},
+            },
+        },
         "bp_dash_test": {
             "use_blueprint": {
                 "path": "herald/show_dashboard.yaml",
@@ -2571,12 +2608,34 @@ async def exercise(hass, a, b, root):
     else:
         assert await async_setup_component(hass, "script", {"script": existing_cfg["script"]})
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("automation")) == 6
+    assert len(hass.states.async_all("automation")) == 7
     assert hass.states.get("script.bp_dash_test") is not None
     import hashlib
     cam_bp_id = f"bp_cam_camera_bp_front_{hashlib.sha256(b'camera.bp_front').hexdigest()[:8]}"
     timer_bp_id = f"bp_timer_timer_bp_kitchen_{hashlib.sha256(b'timer.bp_kitchen').hexdigest()[:8]}"
     np_bp_id = f"bp_np_media_player_bp_stereo_{hashlib.sha256(b'media_player.bp_stereo').hexdigest()[:8]}"
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
+        wall_id = None
+        for _ in range(2):
+            before_wall = len(a.seen("POST", "monitors"))
+            hass.states.async_set("binary_sensor.bp_wall", "on")
+            await until(lambda: len(a.seen("POST", "monitors")) > before_wall)
+            wall = a.seen("POST", "monitors")[-1]
+            assert wall["mode"] == "wall" and wall["max"] == len(wall["streams"]) == 2, wall
+            assert wall["style"] == {"duration": 20, "sound": "chime", "audio_focus": "pause",
+                                     "focus_while_shown": True}, wall
+            assert wall["id"].startswith("wall_") and wall_id in (None, wall["id"])
+            wall_id = wall["id"]
+            hass.states.async_set("binary_sensor.bp_wall", "off")
+            await hass.async_block_till_done()
+        before_b = len(b.seen("POST", "cards"))
+        await hass.services.async_call("script", "turn_on", {"entity_id": "script.bp_frigate"}, blocking=True)
+        await hass.async_block_till_done()
+        cam = a.seen("POST", "cards")[-1]
+        assert cam["id"].startswith("frigate_") and cam["video"]["url"] == stream, cam
+        assert cam["style"] == {"duration": 27, "sound": "none"} and cam["look"] == "viewport"
+        assert len(b.seen("POST", "cards")) == before_b
+    print("PASS timed camera wall refresh, optional audio and targeted Frigate companion")
     # 1. Doorbell blueprint with empty target_tvs sends video.camera to all TVs.
     cards_before = len(a.seen("POST", "cards"))
     with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
@@ -2756,7 +2815,7 @@ async def exercise(hass, a, b, root):
     cfg_yaml.write_text(yaml.safe_dump(existing_cfg))
     await hass.services.async_call("automation", "reload", blocking=True)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("automation")) == 9
+    assert len(hass.states.async_all("automation")) == 10
     for auto in ("automation.bp_answer", "automation.bp_one_reply", "automation.bp_follow"):
         assert hass.states.get(auto).state == "on", hass.states.get(auto)
     side_id = f"bp_cam_camera_bp_side_{hashlib.sha256(b'camera.bp_side').hexdigest()[:8]}"
@@ -2911,6 +2970,7 @@ async def exercise(hass, a, b, root):
     for visibility in ("hud", "independent"):
         assert (await east("show_monitor", streams=stream, visibility=visibility))["ok"]
         assert last(a, "monitors")["visibility"] == visibility
+    prior_monitors = b.seen("POST", "monitors")
     del b.settings["display"]["clock_visibility"]
     for state in ("open", "closed", "closed"):
         reply = await action(hass, "set_hud", state=state)
@@ -2921,7 +2981,7 @@ async def exercise(hass, a, b, root):
                             ("set_display", {"chip_visibility": "on_demand"})):
         replies = await action(hass, service, **fields)
         assert replies[x.device_id]["ok"] and "update the TV app" in str(replies[y.device_id])
-    assert not b.seen("POST", "monitors")
+    assert b.seen("POST", "monitors") == prior_monitors
     with patch.object(type(x), "request", new_callable=AsyncMock) as send:
         send.side_effect = [a.settings, ApiError(409, "another card has focus")]
         denied = await east("set_hud", state="open")

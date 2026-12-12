@@ -21,6 +21,8 @@ Google Play Protect checks the APK separately from the **Install unknown apps** 
 
 ### Updating Herald
 
+For 0.7.7, update the integration in HACS and restart Home Assistant. Install the matching APK over the existing app on each TV. Keep the remote-shortcut edition if you use remote keys, foreground app detection or now-playing sensors. No fresh pairing is required for a normal 0.7.6 upgrade. After updating both sides, try [Design Studio and the gallery](QUICK_CONTROLS.md#design-a-layout-in-your-browser). The QR opens the draft on a phone. Applying it requires confirmation in Home Assistant.
+
 Choose whichever update flow fits your TV — none require giving Herald the **Install unknown apps** permission:
 
 1. **Home Assistant one-click LAN ADB (recommended for ADB-enabled TVs):** Open **Configure → TV app updates (ADB)** on your paired TV in Home Assistant to enable verified one-click updates right from `update.<tv>_herald_app` (verifies SHA-256 and release signature, and keeps Accessibility enabled). When upgrading from `0.6.3` or earlier, select your installed edition (**Standard** or **Remote shortcut**) once because older TV builds do not report their edition yet; after upgrading to `0.7.0+`, switch to **Auto**. See [Home Assistant integration](HOME_ASSISTANT.md#what-the-integration-provides).

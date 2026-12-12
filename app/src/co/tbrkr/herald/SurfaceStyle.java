@@ -104,6 +104,52 @@ final class SurfaceStyle {
         return new int[]{withAlpha(baseRgb, alpha)};
     }
 
+    static final String DEFAULT_STOPS = "auto@0,auto@50,auto@100";
+    private static final java.util.regex.Pattern STOP = java.util.regex.Pattern.compile(
+            "(?:auto|#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?)@(0|[1-9][0-9]?|100)");
+
+    static boolean validStops(Object raw) {
+        if ("auto".equals(raw)) return true;
+        if (!(raw instanceof String) || ((String) raw).length() > 64) return false;
+        String[] parts = ((String) raw).split(",", -1);
+        if (parts.length != 3) return false;
+        int prev = -1;
+        for (String part : parts) {
+            java.util.regex.Matcher stop = STOP.matcher(part);
+            if (!stop.matches()) return false;
+            int pos = Integer.parseInt(stop.group(1));
+            if (pos <= prev) return false;
+            prev = pos;
+        }
+        return true;
+    }
+
+    /** Preserve preset colors until a stop is overridden. Sample at each percent because
+     * GradientDrawable has no explicit offset support before Android 10. */
+    static int[] withStops(int[] preset, Object raw) {
+        if (preset.length != 3 || "auto".equals(raw) || DEFAULT_STOPS.equals(raw) || !validStops(raw)) return preset;
+        String[] parts = ((String) raw).split(",");
+        int[] positions = new int[3], colors = preset.clone();
+        for (int i = 0; i < 3; i++) {
+            int at = parts[i].indexOf('@');
+            positions[i] = Integer.parseInt(parts[i].substring(at + 1));
+            String color = parts[i].substring(0, at);
+            if (!"auto".equals(color)) {
+                int alpha = color.length() == 9 ? Integer.parseInt(color.substring(1, 3), 16) : 255;
+                colors[i] = withAlpha(rgb(color), (alpha * (preset[i] >>> 24) + 127) / 255);
+            }
+        }
+        int[] ramp = new int[101];
+        for (int p = 0; p <= 100; p++) {
+            int i = p <= positions[1] ? 0 : 1;
+            float ratio = (p - positions[i]) / (float) (positions[i+1] - positions[i]);
+            int a = colors[i], b = colors[i+1];
+            ramp[p] = ratio <= 0 ? a : ratio >= 1 ? b : withAlpha(mixRgb(a, b, ratio),
+                    Math.round((a >>> 24) + ((b >>> 24) - (a >>> 24)) * ratio));
+        }
+        return ramp;
+    }
+
     /** Geometry kind for a surface mode: "solid", "top_bottom", "left_right", or "radial". */
     static String fillKind(String surface) {
         if ("gradient".equals(surface)) return "top_bottom";

@@ -8,6 +8,8 @@ Herald puts Home Assistant on Android TV and Google TV, right over whatever you 
 
 ### Highlights
 
+- **[Design Studio](https://herald.tbrkr.co/editor.html?ref=github) and [theme gallery](https://herald.tbrkr.co/themes.html).** Customize a notification or Quick Controls panel in your browser. Try the included Looks, compare fonts, and drag gradient stops. [Apply through Home Assistant](docs/QUICK_CONTROLS.md#design-a-layout-in-your-browser). Editing is free. Two imports of Free designs are included per HA installation, each with a 24-hour adjustment window. Pro on the TV unlocks custom gradients, unlimited imports and sharing by theme code.
+
 - **Programmable remote trigger keys & Quick Controls.** Teach Herald spare color or app buttons on your TV remote with separate press, hold, and double-press actions. Tap Red for a Movie Night scene, double-press to toggle the porch light, or hold Back to open Quick Controls and slide dimmers or thermostats from the couch.
 - **Doorbell cameras, camera walls & Follow motion.** Show live UniFi, Frigate, Ring, RTSP, or MJPEG feeds over any app. Turn on doorbell answer mode to pause playback and send quick spoken replies to a door speaker, or let a Pro camera monitor switch automatically to whichever camera sees motion.
 - **Local TV state & control in Home Assistant.** Every paired TV exposes `media_player.<tv>` for free, while foreground app tracking and now-playing artwork come from the remote-shortcut edition (`herald-<version>-remote-shortcut.apk`). Herald Pro adds app launch, deep links, and media or volume commands, backed by built-in Home Assistant repairs for camera failures and ADB restarts.
@@ -53,4 +55,4 @@ Herald puts Home Assistant on Android TV and Google TV, right over whatever you 
 
 Questions, setups and ideas go in [Discussions](https://github.com/iwinties/herald/discussions). Tried Herald? [Tell us which TV you used and how far you got](https://github.com/iwinties/herald/issues/1). You can also [report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose).
 
-[herald.tbrkr.co](https://herald.tbrkr.co/?ref=github) · [0.7.6 changes and upgrade notes](CHANGELOG.md#076) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+[herald.tbrkr.co](https://herald.tbrkr.co/?ref=github) · [0.7.7 changes and upgrade notes](CHANGELOG.md#077) · [Build from source](CONTRIBUTING.md) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)

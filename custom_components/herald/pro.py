@@ -85,6 +85,7 @@ PRO_BUILTIN_LOOKS = frozenset(
 PRO_STYLE_DEFAULTS = {
     "blur": "none",
     "surface": "flat",
+    "gradient_stops": "auto",
     "frame_accent": "none",
     "edge_glow": "none",
 }

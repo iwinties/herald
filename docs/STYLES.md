@@ -112,6 +112,7 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | layout | card, text, strip, pill, edge_glow (`edge_glow` renders only a breathing edge glow in the accent color with no visible card box) | card |
 | blur | none, soft, strong. Adds a frosted specular sheen and inner rim on cards; on Android 12+ devices with cross-window blur enabled, `backdrop_opacity > 0` also blurs behind the backdrop. | none |
 | surface | flat, tinted (subtle accent wash), gradient (3-stop overhead light), sweep (3-stop left-to-right studio sweep), radial (subtle off-center vignette) | flat |
+| gradient_stops | Preset or [three custom gradient stops](#gradient-stops) (Pro) | auto |
 | frame_accent | none, brackets (HUD corner L-brackets drawn on the card frame) | none |
 | edge_glow | none, top, edges (left + right), frame (all four TV edges). Renders a hardware-accelerated breathing bezel glow in the accent color. | none |
 | corner | none, small, medium, large, pill | small |
@@ -147,6 +148,22 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | wall_labels | show (bottom-left of each cell), top (top-left, moving stamps to bottom-left), hide. Controls per-cell camera name labels in wall monitors. | show |
 | media_fit | fit (letterbox/pillarbox, full frame), crop (center-crop to fill without black bars). | fit |
 | chip_size, chip_padding, chip_gap | Chip text/icon size (`small`, `medium`, `large`), inner padding (`compact`, `normal`, `roomy`), and bar-level gap between chips (`compact`, `normal`, `roomy`, read from `display.chip_look`). | medium, normal, normal |
+
+### Gradient stops
+
+In Design Studio, open **Colors & frame → Surface** and choose **Gradient**, **Sweep** or **Radial**. Drag the numbered handles or type percentages. Arrow keys move a focused handle by one point and Shift with an arrow moves it by ten. Choose colors with the swatches or type hex. Each **Auto** button restores just that color. **Reset stops** returns the whole ramp to the preset. On the TV, use **More options** in a custom Look or category. Change the surface, then use left and right for stop colors and positions. Press OK on a color to enter hex.
+
+For instance, this card has a blue top, the automatic middle color at 35%, and a translucent purple bottom.
+
+```yaml
+style:
+  surface: gradient
+  gradient_stops: "#103050@0,auto@35,#80501B34@100"
+```
+
+The receiver accepts one string with three stops. Each color can be `auto`, `#RRGGBB` or `#AARRGGBB` (alpha first). Alpha multiplies the surface opacity. Use whole percentages from 0 through 100 in increasing order, without spaces or leading zeros. The first and last colors extend to the edges. A sweep runs left to right. Radial starts near the upper left, 28% across and 22% down. Flat and tinted fills ignore stops.
+
+Omit the field to inherit the entire ramp, or set `gradient_stops: auto` to restore the original 0%, 50%, 100% preset. A custom ramp requires Pro on the TV. Check `gradient_stops_v1` in TV status before sending the field. It applies to cards, monitors, resting chips and the optional clock pill through the TV’s chip Look. The clock inside a panel uses the panel header instead. Focused chips, active controls and filled Quick Control tiles keep their state colors.
 
 ### Layout, decorations and placement
 

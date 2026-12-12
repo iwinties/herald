@@ -1,0 +1,66 @@
+blueprint:
+  name: "Herald: Frigate alert on TV"
+  description: >-
+    Run this script with script.turn_on from a Frigate notification automation's
+    Custom Action (Auto Trigger). Create one script per camera. Uses a fixed
+    Home Assistant camera, so no event URLs or credentials are needed.
+  domain: script
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/script/herald/frigate_camera.yaml
+  input:
+    camera_entity:
+      name: Live camera for this alert
+      selector:
+        entity:
+          domain: camera
+    title:
+      name: Alert title
+      default: Motion detected
+      selector:
+        text: {}
+    target_tvs:
+      name: Herald TVs
+      description: Leave empty to show on all paired TVs.
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    seconds:
+      name: Display time
+      default: 20
+      selector:
+        number:
+          min: 3
+          max: 300
+          step: 1
+          unit_of_measurement: s
+    play_chime:
+      name: Play a chime
+      default: false
+      selector:
+        boolean: {}
+    pause_playback:
+      name: Request a playback pause while visible
+      default: false
+      selector:
+        boolean: {}
+
+mode: restart
+variables:
+  camera: !input camera_entity
+  headline: !input title
+  devices: !input target_tvs
+  seconds_visible: !input seconds
+  chime: !input play_chime
+  pause: !input pause_playback
+sequence:
+  - action: herald.show_card
+    data: >-
+      {% set style = {'duration': seconds_visible | int, 'sound': 'chime' if chime else 'none'} %}
+      {% if pause %}
+        {% set style = dict(style, audio_focus='pause', focus_while_shown=true) %}
+      {% endif %}
+      {% set card = {'id': 'frigate_' ~ (this.entity_id | sha256)[:16],
+        'title': headline | string, 'look': 'viewport', 'category': 'camera',
+        'video': {'camera': camera}, 'style': style} %}
+      {{ dict(card, device_id=devices) if devices else card }}

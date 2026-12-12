@@ -263,6 +263,7 @@ final class CardView extends FrameLayout {
         String blur = (String) s.get("blur");
         int[] fillColors = SurfaceStyle.fillColors(baseRgb, opacityPct, SurfaceStyle.over(baseRgb, accent, accent >>> 24),
                 surface, blur, false);
+        fillColors = SurfaceStyle.withStops(fillColors, s.get("gradient_stops"));
         int bg = fillColors[fillColors.length / 2];
         corner = (String) s.get("corner");
         textColor = color(s, "text_color");

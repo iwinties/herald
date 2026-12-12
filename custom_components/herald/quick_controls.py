@@ -16,6 +16,7 @@ from homeassistant.util import dt as dt_util
 from .client import ApiError
 from .colors import without_alpha
 from .const import DOMAIN
+from .editor_fields import valid_stops
 from .pro import FREE_QUICK_CONTROLS, PRO_BUILTIN_LOOKS, is_pro_style_override
 
 _LOGGER = logging.getLogger(__name__)
@@ -150,7 +151,7 @@ _FALLBACK_BUILTIN_ICON = {
 }
 _CHIP_STYLE_KEYS = frozenset({
     "icon_color", "text_color", "background", "opacity", "border", "border_color", "chip_shape",
-    "chip_size", "chip_padding", "transition_in", "transition_out", "font", "font_weight", "blur", "surface",
+    "chip_size", "chip_padding", "transition_in", "transition_out", "font", "font_weight", "blur", "surface", "gradient_stops",
     "chip_focus_background", "chip_focus_text_color", "chip_focus_border_color",
     "chip_tooltip_font", "chip_tooltip_font_weight", "chip_tooltip_size",
     "chip_tooltip_text_color", "chip_tooltip_background", "chip_tooltip_border_color",
@@ -352,6 +353,9 @@ def normalize_style(raw) -> dict:
         if k in _CHIP_STYLE_KEYS:
             if k in ("opacity", "chip_tooltip_opacity"):
                 if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100 and v % 5 == 0:
+                    clean[k] = v
+            elif k == "gradient_stops":
+                if valid_stops(v):
                     clean[k] = v
             elif k == "focus_ring":
                 if v in ("normal", "strong", "large"):
@@ -1586,11 +1590,12 @@ class QuickControls:
         look = normalize_look_id(opts.get("quick_controls_look"), custom_looks)
         style = normalize_style(opts.get("quick_controls_style"))
         overrides = normalize_overrides(opts.get("quick_controls_overrides"), custom_looks)
-        if (self.box.data or {}).get("focus_ring_v1") is not True:
-            style.pop("focus_ring", None)
-            for ov in overrides.values():
-                if isinstance(ov, dict) and isinstance(ov.get("style"), dict):
-                    ov["style"].pop("focus_ring", None)
+        for key in ("focus_ring", "gradient_stops"):
+            if (self.box.data or {}).get(f"{key}_v1") is not True:
+                style.pop(key, None)
+                for ov in overrides.values():
+                    if isinstance(ov, dict) and isinstance(ov.get("style"), dict):
+                        ov["style"].pop(key, None)
         raw_title = opts.get("quick_controls_title")
         title = _clean_text(raw_title)[:40] if isinstance(raw_title, str) and _clean_text(raw_title) else None
         show_clock = bool(opts.get("quick_controls_show_clock", False))

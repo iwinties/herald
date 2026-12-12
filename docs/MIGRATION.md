@@ -300,7 +300,7 @@ For full styling options, see [Card styles and display policy](STYLES.md) and [H
 
 ## Free vs Herald Pro
 
-Everything below matches Herald 0.7.6.
+Everything below matches Herald 0.7.7.
 
 ### Included free (Apache 2.0)
 

@@ -903,6 +903,8 @@ public final class SettingsActivity extends Activity {
             body.addView(item, ilp);
         }
 
+        Button demo = button(body, "Try a sample room");
+        demo.setOnClickListener(v -> demoRoom());
         TextView price = new TextView(this);
         price.setText(Entitlements.isPlayBuild()
                 ? "Buy Herald Pro once on Google Play and every TV in your home gets it through Home Assistant."
@@ -1484,7 +1486,7 @@ public final class SettingsActivity extends Activity {
         lookFields(settings, look, "font", "font_weight", "text_size", "title_color", "text_color", "title_weight",
                 "label", "text_align", "max_lines", "padding", "image_position", "progress_bar");
         lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style",
-                "blur", "surface", "frame_accent", "edge_glow",
+                "blur", "surface", "gradient_stops", "frame_accent", "edge_glow",
                 "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
                 "wall_labels", "media_fit",
                 "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
@@ -1582,6 +1584,7 @@ public final class SettingsActivity extends Activity {
 
     private void lookFields(Settings settings, Look look, String... fields) {
         for (String key : fields) {
+            if ("gradient_stops".equals(key) && !showStops(look.style)) continue;
             Object value = look.style.getOrDefault(key, Look.BASE.get(key));
             field(key, value, next -> {
                 synchronized (settings) {
@@ -1653,7 +1656,7 @@ public final class SettingsActivity extends Activity {
                 motionControls(settings,null,id);
                 categoryFields(settings, id, effective, "icon", "icon_color", "backdrop_color", "backdrop_opacity");
                 categoryFields(settings, id, effective, "accent", "corner", "border", "opacity", "padding",
-                        "blur", "surface", "frame_accent", "edge_glow", "audio_focus", "focus_while_shown",
+                        "blur", "surface", "gradient_stops", "frame_accent", "edge_glow", "audio_focus", "focus_while_shown",
                         "font", "font_weight", "text_size", "title_color", "text_color", "label",
                         "text_align", "max_lines", "image_position", "progress_bar",
                         "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
@@ -1691,6 +1694,7 @@ public final class SettingsActivity extends Activity {
     }
     private void categoryFields(Settings settings, String id, Map<String,Object> effective, String... keys) {
         for (String key : keys) {
+            if ("gradient_stops".equals(key) && !showStops(effective)) continue;
             Object value = effective.get(key);
             List<Object> options = key.equals("border") ? Arrays.asList("none", "thin") : choices(key, value);
             field(key, value, next -> settings.putCategory(id, Json.fields("style", Json.fields(key, next))), options);
@@ -2420,12 +2424,44 @@ public final class SettingsActivity extends Activity {
         proDeadlineElapsedMs = 0L;
     }
 
+    private void demoRoom() {
+        SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(HeraldService.detectEdition(this));
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        heading(body, "Try the tiles with OK. This sample room never controls real devices.",
+                .020f, MUTED, false).setPadding(0, 0, 0, sh(.015f));
+        Button[] tiles = new Button[4];
+        for (int row = 0; row < 2; row++) {
+            LinearLayout pair = new LinearLayout(this);
+            body.addView(pair, new LinearLayout.LayoutParams(-1, -2));
+            for (int column = 0; column < 2; column++) {
+                final int tile = row * 2 + column;
+                Button b = tiles[tile] = button(pair, room.label(tile));
+                b.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.021f));
+                b.setGravity(Gravity.CENTER);
+                b.setPadding(0, 0, 0, 0);
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, sh(.079f), 1);
+                lp.setMargins(sh(.004f), sh(.004f), sh(.004f), sh(.004f));
+                b.setLayoutParams(lp);
+                b.setOnClickListener(v -> {
+                    room.press(tile);
+                    for (int i = 0; i < tiles.length; i++) tiles[i].setText(room.label(i));
+                });
+            }
+        }
+        showStyledDialog("Living room preview", true, body, "Close preview", null, false, false, null);
+        tiles[0].requestFocus();
+    }
+
     private void addProFeatureGrid(boolean unlocked) {
+        boolean remote = "remote_shortcut".equals(HeraldService.detectEdition(this));
+        if (!unlocked) action("Try a sample room · no device changes", this::demoRoom);
         String[][] features = new String[][]{
-                {"mdi:monitor-dashboard", "Lovelace & Web Cards", "Float HA dashboards, weather, solar & calendars over TV."},
-                {"mdi:chart-bar", "Custom Metrics Cards", "Up to 6 live rows with values, progress bars & custom colors for any data."},
+                {"mdi:monitor-dashboard", "Dashboards & Metrics", "Float Lovelace, web cards and live metrics over TV."},
+                {"mdi:camera", "Follow motion", "Switch cameras with motion, then return to the home feed."},
                 {"mdi:view-grid", "Up to 10 Quick Controls", "2-column grid, custom room panel dock, live clock & slide animation."},
-                {"mdi:tune-vertical", "Live Remote Stepping", "Hold OK to dim lights, adjust thermostats & fan speeds in place."},
+                remote ? new String[]{"mdi:remote", "Remote keys & scenes", "Up to 16 keys. Trigger Home Assistant on press, hold or double press."}
+                       : new String[]{"mdi:tune-vertical", "Live Remote Stepping", "Hold OK to dim lights, adjust thermostats and change fan speeds."},
                 {"mdi:auto-fix", "All 24 Looks + Effects", "14 Pro Looks plus frosted blur, gradients, brackets & edge glow."},
                 {"mdi:home-automation", "Whole-Household Sync", "Verified offline; Home Assistant unlocks every paired TV."}
         };
@@ -2762,6 +2798,9 @@ public final class SettingsActivity extends Activity {
         heading(hero, "Pay once, zero subscriptions — scan a QR code on your phone to unlock every paired TV in your home.",
                 .0195f, MUTED, false);
 
+        if ("standard".equals(HeraldService.detectEdition(this))) {
+            heading(hero, "Learned keys require the remote shortcut APK, even with Pro.", .019f, MUTED, false);
+        }
         if (proError != null) {
             TextView err = heading(hero, proError, .0195f, RED, false);
             err.setPadding(0, sh(.010f), 0, 0);
@@ -3145,7 +3184,49 @@ public final class SettingsActivity extends Activity {
         field(key, value, put, choices(key, value));
     }
 
+    private static boolean showStops(Map<String,Object> style) {
+        return !"solid".equals(SurfaceStyle.fillKind((String) style.get("surface")))
+                || !"auto".equals(style.getOrDefault("gradient_stops", "auto"));
+    }
+
+    private void gradientFields(Object value, Consumer<Object> put) {
+        String[] parts = (value == null || "auto".equals(value) ? SurfaceStyle.DEFAULT_STOPS : value.toString()).split(",");
+        String[] names = {"gradient_start", "gradient_middle", "gradient_end"};
+        int[] positions = new int[3];
+        for (int i = 0; i < 3; i++) positions[i] = Integer.parseInt(parts[i].split("@")[1]);
+        for (int i = 0; i < 3; i++) {
+            final int index = i;
+            String color = parts[i].split("@")[0];
+            Consumer<String> replace = token -> {
+                String[] next = parts.clone();
+                next[index] = token;
+                String raw = String.join(",", next);
+                put.accept(SurfaceStyle.DEFAULT_STOPS.equals(raw) ? "auto" : raw);
+            };
+            List<Object> colors = new ArrayList<>(Arrays.asList(("auto " + COLORS).split(" ")));
+            if (!colors.contains(color)) colors.add(color);
+            field(names[i] + "_color", color, next -> {
+                if (!"auto".equals(next) && !Style.validColor(next)) {
+                    feedback("Enter auto, #RRGGBB or #AARRGGBB");
+                    return;
+                }
+                replace.accept(next + "@" + positions[index]);
+            }, colors);
+            List<Object> offsets = new ArrayList<>();
+            int min = i == 0 ? 0 : positions[i - 1] + 1;
+            int max = i == 2 ? 100 : positions[i + 1] - 1;
+            for (int p = min; p <= max; p++) offsets.add(p);
+            field(names[i] + "_position", positions[i], next -> replace.accept(color + "@" + next), offsets);
+        }
+        int row = rows.getChildCount();
+        action("Reset gradient stops", () -> { put.accept("auto"); render(row); });
+    }
+
     private void field(String key, Object value, Consumer<Object> put, List<Object> choices) {
+        if ("gradient_stops".equals(key)) {
+            gradientFields(value, put);
+            return;
+        }
         boolean isPro = activeEntitlements().isPro();
         String title = SettingsModel.fieldLabel(key);
         String display = SettingsModel.fieldValue(key, value);

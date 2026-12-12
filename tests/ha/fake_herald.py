@@ -202,6 +202,7 @@ class FakeHerald:
             "style_v2": True,
             "style_v3": True,
             "style_v4": True,
+            "gradient_stops_v1": True,
             "style_v5": True,
             "focus_hold_v1": True,
             "monitor_select_v1": True,

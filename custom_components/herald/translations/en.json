@@ -57,6 +57,8 @@
           "voice": "Default voice",
           "pro": "Herald Pro",
           "quick_controls": "HUD Quick Controls",
+          "import_design": "Import website design",
+          "themes": "Shared themes",
           "quick_controls_labels": "Quick Control labels",
           "remote_keys": "Remote keys",
           "tv_control": "TV control",
@@ -161,9 +163,63 @@
           "clear_license": "Remove stored household license from Home Assistant"
         }
       },
+      "themes": {
+        "title": "Shared themes",
+        "menu_options": {
+          "share_design": "Share a design",
+          "remove_theme": "Remove a theme"
+        }
+      },
+      "share_design": {
+        "title": "Share a design",
+        "description": "Paste the full design code from [Design Studio]({editor_url}). Review it before sharing. This creates a separate copy online without changing a TV or using an import.",
+        "data": { "design": "Full design code" }
+      },
+      "publish_theme": {
+        "title": "Review your theme",
+        "description": "**{summary}**\n\nAnyone with the code can see this name, visual settings and any labels. Keep personal details out. Your local device selections and actions stay in Home Assistant. Confirming sends the theme and signed household authorization to Herald over HTTPS.",
+        "data": {
+          "listed": "Also list in the public gallery",
+          "confirm": "Create this shareable code online"
+        }
+      },
+      "theme_created": {
+        "title": "Theme shared",
+        "description": "**{visibility} · {code}**\n\n[Open the shared preview]({url}). Save this code before closing. Anyone with it can open the theme. Use Shared themes to remove it later."
+      },
+      "remove_theme": {
+        "title": "Remove a shared theme",
+        "description": "Enter a code you created. Confirming sends the code and signed household authorization to Herald. This permanently removes the code and gallery listing. Saved copies keep working.",
+        "data": {
+          "code": "Theme code",
+          "confirm": "Permanently remove this code"
+        }
+      },
+      "import_design": {
+        "title": "Import website design",
+        "description": "Paste a design from the [Herald editor]({editor_url}) for local import, or enter a short theme code (HT-XXXX-XXXX) to fetch it from Herald online. Review before applying. Two free imports per Home Assistant installation. Adjust each named design on that TV for 24 hours. Pro unlocks unlimited imports.",
+        "data": { "design": "Design or theme code" }
+      },
+      "review_design": {
+        "title": "Review {name} on {tv}",
+        "description": "{summary}",
+        "data": {
+          "slot_1": "Control 1",
+          "slot_2": "Control 2",
+          "slot_3": "Control 3",
+          "slot_4": "Control 4",
+          "slot_5": "Control 5",
+          "slot_6": "Control 6",
+          "slot_7": "Control 7",
+          "slot_8": "Control 8",
+          "slot_9": "Control 9",
+          "slot_10": "Control 10",
+          "confirm": "Apply this design to the selected TV"
+        }
+      },
       "quick_controls": {
         "title": "HUD Quick Controls",
-        "description": "{tv_summary}",
+        "description": "{tv_summary}\n\n[Preview a layout]({editor_url}) or try a sample room under Herald Pro on the TV.",
         "data": {
           "quick_controls": "Entities to show in HUD",
           "quick_controls_position": "HUD position",
@@ -226,14 +282,30 @@
       }
     },
     "abort": {
+      "theme_pro": "Sharing requires Herald Pro on the selected TV. You can still browse themes and import Free designs.",
       "no_options": "This entry has no options"
     },
     "error": {
       "unsupported_speaker": "Select players that support playback and volume control.",
+      "invalid_design": "Use an unmodified design code from the website editor.",
+      "theme_pro": "Sharing requires Pro on the selected TV and a synced household license. Check Herald Pro in Home Assistant.",
+      "theme_confirm": "Check the confirmation box to proceed.",
+      "theme_unavailable": "Could not confirm the gallery update. Check your connection and try again.",
+      "theme_labels": "Use generic names and labels without addresses, links or keys.",
+      "theme_missing": "That code is unavailable or belongs to a different license.",
+      "theme_full": "This license has 20 shared themes or the public gallery is full. Remove an old theme or try unlisted sharing.",
+      "design_lookup": "Could not open that theme. Check the code and connection or paste the full design from Studio.",
+      "design_limit": "Both free imports are used. Your saved layouts keep working. Activate Herald Pro for unlimited imports.",
+      "design_recheck": "The adjustment window or your Pro status changed. Review the allowance before confirming again.",
+      "design_update_stops": "Update the Herald TV app to import custom gradient stops, or reset them to the preset in Studio.",
+      "design_pro": "This design uses Pro features. Choose the free version in the editor or activate Pro on this TV.",
+      "confirm_design": "Review the target and check Apply to continue.",
+      "design_entities": "Choose a different supported entity for each control.",
+      "design_unavailable": "Could not apply the design. Check the paired TV, Herald version and available Look slots.",
       "invalid_color": "Enter a hex color such as #87D1EB, or #800F1416 with the alpha first.",
       "invalid_title": "Title must be a single line of at most 40 characters.",
       "too_many_entities": "Select at most 10 entities for HUD Quick Controls.",
-      "too_many_entities_free": "Free tier supports up to 3 Quick Controls. Unlock Herald Pro on your TV (herald.tbrkr.co) for up to 10 controls, 2-column grid, Quick Controls dock styling, and live stepping.",
+      "too_many_entities_free": "Free supports 3 controls. Your saved layout is unchanged. Try a sample room under Herald Pro on the TV to preview up to 10 controls and a two-column grid.",
       "invalid_license": "License key could not be verified. Check the key or activate via QR code on your TV.",
       "cannot_connect": "Could not reach herald.tbrkr.co to verify the key. Check internet access or paste an offline HRLD1 token.",
       "storage_failed": "Could not save Herald Pro household license to Home Assistant storage. Try again.",

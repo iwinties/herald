@@ -332,6 +332,15 @@ public final class PureTest {
     }
 
     static void runTests() throws Exception {
+        for (String edition : Arrays.asList("standard", "remote_shortcut", "play")) {
+            SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(edition);
+            eq("remote_shortcut".equals(edition), room.label(3).contains("Red key"), "edition demo");
+            room.press(3);
+            eq("Lamp · 10%", room.label(0), "sample scene");
+            room.press(1);
+            eq("Motion · Driveway", room.label(1), "sample motion");
+            eq("Lamp · 75%", new SettingsModel.DemoRoom(edition).label(0), "fresh demo");
+        }
         tvControl();
         mediaHeaders();
         animatedGifInspection();
@@ -1026,6 +1035,12 @@ public final class PureTest {
         eq(0, freeTv.cards.detail("cams").get("stream_index"), "a refused select leaves the feed alone");
         eq(200, freeTv.route("POST", "cards",
                 Json.fields("title", "Flat", "style", Json.fields("surface", "flat", "blur", "none", "frame_accent", "none", "edge_glow", "none"))).code, "neutral style defaults stay Free");
+        eq(402, freeTv.route("POST", "cards", Json.fields("title", "Paid",
+                "style", Json.fields("gradient_stops", "auto@0,auto@45,auto@100"))).code, "custom gradient stops require Pro");
+        eq(200, freeTv.route("POST", "cards", Json.fields("title", "Reset",
+                "style", Json.fields("gradient_stops", "auto"))).code, "reset is Free");
+        eq(402, freeTv.route("PUT", "chips/grad", Json.fields("text", "Test",
+                "style", Json.fields("gradient_stops", "auto@0,auto@45,auto@100"))).code, "chip gradient stops require Pro");
         for (String preset : new String[]{"classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air", "viewport"}) {
             String copyId = "copy_" + preset.replace('-', '_');
             Map<String, Object> copied = freeTv.settings.copyBuiltinLook(copyId, "Copy " + preset, preset);
@@ -1801,7 +1816,8 @@ public final class PureTest {
         String[][] values = {{"layout","card text strip pill edge_glow"}, {"corner","none small medium large pill"},
                 {"border","none thin medium thick"}, {"border_color","#aBcDeF"}, {"shadow","none soft strong"},
                 {"glow","none accent border"}, {"accent_style","bar badge dot underline none"},
-                {"blur","none soft strong"}, {"surface","flat tinted gradient"},
+                {"blur","none soft strong"}, {"surface","flat tinted gradient sweep radial"},
+                {"gradient_stops","auto #010203@0,auto@35,#aabbccdd@100"},
                 {"frame_accent","none brackets"}, {"edge_glow","none top edges frame"},
                 {"title_color","#123456"}, {"text_color","#0123AB"}, {"title_weight","bold normal"},
                 {"button_style","solid outline underline raised"}, {"button_shape","square rounded pill"}, {"button_spacing","compact normal roomy"},
@@ -1863,6 +1879,24 @@ public final class PureTest {
         eq("top", fromCat.get("wall_labels"), "look propagates wall_labels to card");
         eq("crop", fromCat.get("media_fit"), "look propagates media_fit to card");
         eq("left", fromCat.get("image_position"), "look propagates image_position to card");
+        String customStops = "#102134@0,auto@45,#80112233@95";
+        s.putLook("ramp", Json.fields("name", "Sky", "style", Json.fields("surface", "radial", "gradient_stops", customStops)));
+        eq(customStops, s.chipVisual("ramp").get("gradient_stops"), "chip and clock Look inherits custom ramp");
+        s.putCategory("sky", Json.fields("look", "ramp"));
+        eq(customStops, s.resolve("sky", Json.fields()).fields.get("gradient_stops"), "category inherits ramp");
+        eq("auto", s.resolve("sky", Json.fields("gradient_stops", "auto")).fields.get("gradient_stops"), "card can reset inherited ramp");
+        int[] preset = SurfaceStyle.fillColors(0x1C202A, 60, 0x4FC3F7, "gradient", "soft", false);
+        check(preset == SurfaceStyle.withStops(preset, "auto"), "unchanged gradient");
+        int[] ramp = SurfaceStyle.withStops(preset, "#000000@5,auto@35,#80AABBCC@95");
+        eq(101, ramp.length, "one sample per percent");
+        eq(0xA6000000, ramp[0], "pad before start");
+        eq(0xA60E1015, ramp[20], "halfway to automatic middle");
+        eq(preset[1], ramp[35], "move automatic stop");
+        eq(0x53AABBCC, ramp[100], "stop alpha scales with surface and pads end");
+        for (Object bad : new Object[]{null, 42, "auto@0,auto@5", "#abc@0,auto@1,auto@2",
+                "auto@-1,auto@10,auto@90", "auto@00,auto@10,auto@90", "auto@0,auto@10,auto@101",
+                "auto@0,auto@15,auto@12", "auto@0,auto@0,auto@1", "auto@0,auto@50,auto@100,"})
+            check(!SurfaceStyle.validStops(bad), "invalid stops " + bad);
         // Phase 1B: visual primitives pure surface math & edge-glow resolution.
         eq(0x1C202A, SurfaceStyle.rgb("#1C202A"), "rgb parse");
         check(SurfaceStyle.isLight(0xF4F7FB), "daylight is light");
@@ -3968,7 +4002,7 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 style_v4 style_v5 focus_hold_v1 monitor_select_v1 shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 style_v4 style_v5 focus_hold_v1 monitor_select_v1 shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(List.of("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback"), status.get("video_transports"), "video_transports");
         eq("standard", status.get("edition"), "default status edition");
@@ -5552,6 +5586,22 @@ public final class PureTest {
         Fake f = new Fake();
         buttonCard(f,"other","event");
         String url = "rtsp://fixture.invalid/secret";
+        Fake timed = new Fake();
+        MonitorSpec event = new MonitorSpec(Json.fields("id", "wall_test", "mode", "wall", "max", 2,
+                "streams", List.of(url, url), "title", "Doorbell", "category", "doorbell",
+                "style", Json.fields("duration", 20, "sound", "chime", "audio_focus", "pause",
+                        "focus_while_shown", true)), timed.settings);
+        timed.cards.postMonitor(event);
+        timed.now += 15000;
+        timed.cards.tick();
+        timed.cards.postMonitor(event);
+        timed.now += 5001;
+        timed.cards.tick();
+        eq(1, timed.cards.showing().size(), "wall was renewed");
+        timed.now += 15000;
+        timed.cards.tick();
+        eq(0, timed.cards.showing().size(), "renewed wall expired without a clear request");
+        pass("timed wall renews and expires locally");
         MonitorSpec playlist = new MonitorSpec(Json.fields("streams", List.of(url, Json.fields("url",url,"name","Second"))), f.settings);
         eq("on_demand",playlist.preload,"existing monitors open only selected source");
         check(!playlist.wantsWarm(0,1,1),"on demand does not warm");

@@ -181,6 +181,7 @@ show_card:
             glow: &herald_glow {"label": "Glow", "selector": {"select": {"options": ["none", "accent", "border"]}}}
             blur: &herald_blur {"label": "Frosted blur (Pro)", "selector": {"select": {"options": ["none", "soft", "strong"]}}}
             surface: &herald_surface {"label": "Surface fill (Pro)", "selector": {"select": {"options": ["flat", "tinted", "gradient", "sweep", "radial"]}}}
+            gradient_stops: &herald_gradient_stops {"label": "Gradient stops (Pro)", "selector": {"text": {}}}
             frame_accent: &herald_frame_accent {"label": "Frame accent (Pro)", "selector": {"select": {"options": ["none", "brackets"]}}}
             edge_glow: &herald_edge_glow {"label": "Screen edge glow (Pro)", "selector": {"select": {"options": ["none", "top", "edges", "frame"]}}}
             audio_focus: &herald_audio_focus {"label": "Audio focus", "selector": {"select": {"options": ["none", "duck", "pause"]}}}
@@ -661,6 +662,7 @@ set_chip:
             border_color: *herald_border_color
             blur: *herald_blur
             surface: *herald_surface
+            gradient_stops: *herald_gradient_stops
             transition_in: *herald_transition_in
             transition_out: *herald_transition_out
             font: *herald_style_font
@@ -1017,6 +1019,7 @@ save_look:
             glow: *herald_glow
             blur: *herald_blur
             surface: *herald_surface
+            gradient_stops: *herald_gradient_stops
             frame_accent: *herald_frame_accent
             edge_glow: *herald_edge_glow
             accent_style: *herald_accent_style

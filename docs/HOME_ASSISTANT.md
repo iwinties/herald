@@ -36,6 +36,12 @@ data:
   message: Dinner is ready
 ```
 
+### Import or share a Studio design
+
+Open [Design Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs) or start from the [theme gallery](https://herald.tbrkr.co/themes.html). Copy the full design or an HT code, then go to **Settings → Devices & services → Herald** and choose **Configure → Import website design** for the paired TV. Review the Look or select each control’s entity locally. Confirm only after checking the target TV. A new panel replaces its previous panel.
+
+Editing and previewing are free. Each Home Assistant installation includes two successful imports using Free settings and 24 hours to adjust each on the same TV. Pro on the TV adds custom gradients and unlimited imports. Use **Configure → Shared themes** with Pro for an unlisted code or opt into a public listing. See the [import and sharing guide](QUICK_CONTROLS.md#design-a-layout-in-your-browser).
+
 ### What the integration provides
 
 When a TV's Herald app starts (an update, a reboot) or Home Assistant first reaches it, the integration fires a `herald_event` of type `receiver.started`; the app has forgotten its cards, monitors and HUD monitor, so an automation can set them up again.
@@ -243,6 +249,16 @@ Ready-to-import blueprints live under `blueprints/automation/herald/` and `bluep
 
 - **[`doorbell_camera_pip.yaml`](../blueprints/automation/herald/doorbell_camera_pip.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fdoorbell_camera_pip.yaml)  
   Opens a live Cinema PiP (`viewport`) camera when a doorbell rings or motion starts, with an optional TV chime and audio focus (`none`, `duck` or `pause`), and closes it after the sensor clears. Set **Longest time on screen** to 0 to keep the camera up for as long as the motion lasts. Optional answer mode: pause what's playing for as long as the camera is up, play the doorbell's own audio, and add up to two quick replies that a speaker at the door says when you pick one on the TV. Replies need both a reply speaker and a text-to-speech entity. Pausing for the whole visit needs TV app 0.7.5 or newer.
+- **[`doorbell_camera_wall.yaml`](../blueprints/automation/herald/doorbell_camera_wall.yaml)** [Import in Home Assistant](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fdoorbell_camera_wall.yaml)
+  Show two to four different live cameras together when a binary sensor turns on. Each
+  trigger refreshes the same wall. The TV closes it after 20 seconds by default (3–300).
+  Expand can extend the viewing time. Optional chime and playback pause are off by default.
+  This uses one wall with a common timer. Start with two low-resolution streams on slower TVs.
+- **[`frigate_camera.yaml`](../blueprints/script/herald/frigate_camera.yaml)** [Import in Home Assistant](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Ffrigate_camera.yaml)
+  Add a live TV feed to an existing Frigate alert. Pick a fixed HA camera, title, duration
+  and target TV. See [Frigate setup](#frigate-alerts-on-tv). For either recipe, leaving the
+  target empty sends to all paired TVs.
+
 - **[`monitor_follow_motion.yaml`](../blueprints/automation/herald/monitor_follow_motion.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fmonitor_follow_motion.yaml)  
   **Herald Pro.** Switches a camera monitor to the camera that sees motion, then back to a home camera once every sensor has been clear for a while. List the motion sensors in the same order as the monitor's cameras, and show the monitor first with `herald.show_monitor` and the same ID. Needs TV app 0.7.5 or newer.
 - **[`phone_notification_mirror.yaml`](../blueprints/automation/herald/phone_notification_mirror.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fphone_notification_mirror.yaml)  
@@ -255,6 +271,29 @@ Ready-to-import blueprints live under `blueprints/automation/herald/` and `bluep
   **Herald Pro.** Shows up to six sensors as a native Metrics card while a helper, switch or binary sensor is on, such as a running washer, solar and battery, or a 3D print. Values refresh in place, sensors measured in % get a progress bar, and the card clears when the entity turns off.
 - **[`show_dashboard.yaml`](../blueprints/script/herald/show_dashboard.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Fshow_dashboard.yaml)  
   **Herald Pro** script. Floats a Home Assistant dashboard view over whatever is playing. Add the script to [Quick Controls](QUICK_CONTROLS.md) to open it from the TV remote, or run it from an automation. The TV loads the dashboard without signing in, so let the TV's address in through Home Assistant's [`trusted_networks`](https://www.home-assistant.io/docs/authentication/providers/#trusted-networks) provider with `allow_bypass_login`.
+
+### Frigate alerts on TV
+
+Create a script from **Herald: Frigate alert on TV** for one camera. Select a specific TV
+for your first test. Run the script manually while watching a video. Confirm the correct
+camera opens and closes before connecting it to an automation.
+
+In [SgtBatten's Frigate notification blueprint](https://github.com/SgtBatten/HA_blueprints/blob/main/Frigate_Camera_Notifications/Stable.yaml),
+add **Script: Turn on** under **Custom Action (Auto Trigger)**. Select the script you created.
+Keep the normal phone notification target, zone and object filters. Leave the loop action
+alone unless repeated updates should renew the card. An equivalent HA action is
+
+```yaml
+- action: script.turn_on
+  target:
+    entity_id: script.herald_front_door
+```
+
+Use the actual script entity ID from your installation. For a multi-camera automation, branch
+on the originating camera or use a separate automation per camera. The script displays its
+configured live feed. It does not infer the camera from a payload or play a recorded clip.
+Using `script.turn_on` lets the existing notification automation continue independently.
+Remove that action to disconnect the TV alert.
 
 ### Sharing diagnostics
 

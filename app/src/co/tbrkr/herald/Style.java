@@ -29,7 +29,7 @@ final class Style {
     static final Map<String, Object> CHIP_STYLE_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "chip_size", "medium", "chip_padding", "normal", "chip_gap", "normal"));
     static final Map<String, Object> VISUAL_PRIMITIVES_DEFAULTS = Collections.unmodifiableMap(Json.fields(
-            "blur", "none", "surface", "flat", "frame_accent", "none", "edge_glow", "none"));
+            "blur", "none", "surface", "flat", "gradient_stops", "auto", "frame_accent", "none", "edge_glow", "none"));
     final Map<String, Object> fields;
 
     private Style(Map<String, Object> fields) {
@@ -173,6 +173,9 @@ final class Style {
                 case "animation": v = Settings.choice(v, field, "slide fade none"); break;
                 case "layout": v = Settings.choice(v, field, "card text strip pill edge_glow"); break;
                 case "blur": v = Settings.choice(v, field, "none soft strong"); break;
+                case "gradient_stops":
+                    if (!SurfaceStyle.validStops(v)) throw new Settings.Invalid(field);
+                    break;
                 case "surface": v = Settings.choice(v, field, "flat tinted gradient sweep radial"); break;
                 case "frame_accent": v = Settings.choice(v, field, "none brackets"); break;
                 case "edge_glow": v = Settings.choice(v, field, "none top edges frame"); break;

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.7
+
+Update Herald in HACS, restart Home Assistant and install the matching APK over your current edition. Use **Remote shortcut** for learned keys and optional foreground-app and now-playing sensors. **Standard** omits those permissions. See [Updating Herald](docs/SETUP.md#updating-herald).
+
+- Start from ten editable TV Looks and six examples in the [theme gallery](https://herald.tbrkr.co/themes.html). Open [Design Studio](https://herald.tbrkr.co/editor.html?ref=release) without signing in. Pro users can share an unlisted code or list a design publicly through Home Assistant.
+- Edit [three gradient stops](docs/STYLES.md#gradient-stops) on a custom Look, category, card, monitor or chip. Choose a color and position for each or keep the preset. Studio previews chip shapes, focus, on/off states and the optional clock pill.
+- Two successful imports of Free designs are included per Home Assistant installation, each with 24 hours to adjust on the same TV. Pro on the TV adds custom gradients and unlimited imports. Update both the TV app and the integration before importing.
+
+- Compare 24 Google Fonts in the design studio and preview your selection on notifications, controls and tooltips.
+- Import a [visual design](docs/QUICK_CONTROLS.md#design-a-layout-in-your-browser) into one paired TV. Review the Look or assign Quick Controls locally in Home Assistant before applying.
+- Try a simulated room under Herald Pro. The preview changes no real devices or licenses. Remote key examples appear on the remote shortcut edition.
+- Add a timed two-to-four-camera doorbell wall and a [Frigate alert companion](docs/HOME_ASSISTANT.md#frigate-alerts-on-tv). Both work on Free.
+
 ## 0.7.6
 
 Play-Protect-clean standard APK without Usage Access or Notification Access permissions.

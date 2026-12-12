@@ -1,6 +1,18 @@
 # Herald privacy policy
 
-Herald shows cards and plays announcements on your TV. You can use it without an account. Herald has no advertising, analytics or developer-operated service that receives your notifications.
+Herald shows cards and plays announcements on your TV. You can use it without an account. The TV app has no advertising or usage analytics. Herald’s website never receives your notifications.
+
+## Design Studio and the theme gallery
+
+The website counts Studio and gallery visits, first edits, gradient edits, transfer previews and successful clipboard copies. A link may include a fixed campaign label such as `github`. These cookieless daily totals expire after 180 days. The counter sends no draft text, colors, theme codes, license keys, device IDs or selected entities. Request limits use network addresses to limit abuse. These counts measure browser actions and cannot confirm TV installations or successful imports.
+
+The editor builds previews, full design codes and QR links in your browser. Anyone with a full link can read its design and labels from the URL fragment. Local editing does not upload your draft. Opening the gallery fetches listed themes. Entering a short theme code in the website or Home Assistant sends that code to `herald.tbrkr.co` for lookup. The service sees the network address like any website. You can paste the full design code in Home Assistant without an online lookup.
+
+The editor and gallery never ask for a license key or read your Pro status. On confirmation, Home Assistant checks the paired TV locally. When you explicitly share or remove a theme, Home Assistant sends its signed household license in an HTTPS authorization header directly to Herald’s service. The service verifies the signature and uses a hash of the signed license ID to check ownership. The gallery does not store the signed license. Normal imports never send it to the gallery.
+
+Sharing uploads a copy of the design name, visual settings and any control labels. Use generic labels without private details. Anyone with a short code can read the copy until it is removed. Public listing is optional. Use **Shared themes → Remove a theme** in Home Assistant with the same household license to withdraw it. Copies already imported or saved elsewhere remain.
+
+The gallery records aggregate preview, copy and Studio open counts per theme. Public totals include listed themes only. The service uses request limits to prevent abuse. It collects no installation IDs or import receipts for gallery statistics. Entity selections and actions stay in Home Assistant. Its two-import allowance stores local hashes of the target, design and selections with adjustment deadlines. Choosing an included Look on a TV requires no gallery access.
 
 ## What others on the network can see
 

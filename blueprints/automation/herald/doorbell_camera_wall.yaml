@@ -1,0 +1,75 @@
+blueprint:
+  name: "Herald: Two to four doorbell cameras"
+  description: >-
+    Show a timed wall on a doorbell or motion event. Choose 2–4 distinct cameras.
+    The TV renews the same wall on each trigger and closes it locally.
+  domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/doorbell_camera_wall.yaml
+  input:
+    trigger_entity:
+      name: Doorbell or motion
+      selector:
+        entity:
+          domain: binary_sensor
+    cameras:
+      name: Cameras in display order (2–4)
+      selector:
+        entity:
+          domain: camera
+          multiple: true
+    target_tvs:
+      name: Herald TVs
+      description: Leave empty to show on all paired TVs.
+      default: []
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    seconds:
+      name: Display time
+      default: 20
+      selector:
+        number:
+          min: 3
+          max: 300
+          step: 1
+          unit_of_measurement: s
+    play_chime:
+      name: Play a chime
+      default: false
+      selector:
+        boolean: {}
+    pause_playback:
+      name: Request a playback pause while visible
+      default: false
+      selector:
+        boolean: {}
+
+mode: restart
+triggers:
+  - trigger: state
+    entity_id: !input trigger_entity
+    to: "on"
+variables:
+  feeds: !input cameras
+  devices: !input target_tvs
+  seconds_visible: !input seconds
+  chime: !input play_chime
+  pause: !input pause_playback
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ not (2 <= feeds | unique | list | length <= 4) or feeds | unique | list | length != feeds | length }}"
+    then:
+      - stop: Choose two to four different camera entities.
+        error: true
+  - action: herald.show_monitor
+    data: >-
+      {% set style = {'duration': seconds_visible | int, 'sound': 'chime' if chime else 'none'} %}
+      {% if pause %}
+        {% set style = dict(style, audio_focus='pause', focus_while_shown=true) %}
+      {% endif %}
+      {% set wall = {'id': 'wall_' ~ (this.entity_id | sha256)[:16],
+        'mode': 'wall', 'max': feeds | length, 'streams': feeds,
+        'title': 'Doorbell', 'category': 'doorbell', 'style': style} %}
+      {{ dict(wall, device_id=devices) if devices else wall }}
