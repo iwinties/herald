@@ -56,6 +56,16 @@ final class WallGrid extends FrameLayout {
     private final List<TextView> names = new ArrayList<>();
     private final int wallWidth, wallHeight, playerWidth, playerHeight;
     private final boolean labelsTop, cropMedia;
+    private final List<CameraCrop> framing = new ArrayList<>();
+    private final ImageView[] imagePlayers;
+    private boolean full;
+
+    void expanded(boolean expanded) {
+        if (full == expanded) return;
+        full = expanded;
+        lastSharedW = lastSharedH = 0;
+        requestLayout();
+    }
 
     WallGrid(Context context, List<CardSpec> specs, float textSize, int screenWidth, int screenHeight) {
         this(context, specs, textSize, screenWidth, screenHeight, "show", false);
@@ -68,6 +78,7 @@ final class WallGrid extends FrameLayout {
         this.cropMedia = crop;
         boolean hideLabels = "hide".equals(wallLabels);
         players = new View[specs.size()];
+        imagePlayers = new ImageView[specs.size()];
         setClipChildren(true);
         setBackgroundColor(Color.BLACK);
         playing = new boolean[specs.size()];
@@ -77,6 +88,7 @@ final class WallGrid extends FrameLayout {
         web = new boolean[specs.size()];
         int labelPad = Math.round(textSize * .4f);
         for (CardSpec spec : specs) {
+            framing.add(CameraCrop.of(spec));
             FrameLayout cell = new FrameLayout(context);
             cell.setClipChildren(true);
             cell.setBackgroundColor(0xff181818);
@@ -137,7 +149,14 @@ final class WallGrid extends FrameLayout {
     List<double[]> tileFractions() {
         int gw = getWidth() > 0 ? getWidth() : wallWidth;
         int gh = getHeight() > 0 ? getHeight() : wallHeight;
-        return CardFrame.wallSharedTileFractions(cells.size(), gw, gh, wallWidth, wallHeight);
+        List<double[]> tiles = CardFrame.wallSharedTileFractions(cells.size(), gw, gh, wallWidth, wallHeight);
+        List<double[]> result = new ArrayList<>();
+        for (int i = 0; i < tiles.size(); i++) {
+            double[] r = tiles.get(i);
+            CameraCrop crop = framing.get(i);
+            result.add(crop == null ? r : new double[]{r[0], r[1], r[2], r[3], crop.x, crop.y, full ? 0 : crop.zoom});
+        }
+        return result;
     }
 
     /** Places one shared WebView behind every cell so all-WebRTC/WHEP walls use a single browser instance. */
@@ -194,6 +213,7 @@ final class WallGrid extends FrameLayout {
     void attachImage(int i, ImageView player) {
         web[i] = true;
         textures.get(i).setVisibility(GONE);
+        imagePlayers[i] = player;
         player.setScaleType(cropMedia ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
         cells.get(i).addView(player, 1, new LayoutParams(-1, -1, Gravity.CENTER));
     }
@@ -232,6 +252,7 @@ final class WallGrid extends FrameLayout {
         shown.set(i, picture);
         ImageView view = stills.get(i);
         view.setImageBitmap(picture.bitmap);
+        CardView.frameImage(view, framing.get(i), full ? 1 : 0);
         view.setVisibility(VISIBLE);
         TextView stamp = stamps.get(i);
         stamp.setText((picture.snapshot ? "Snapshot · " : "Last seen · ") + java.time.format.DateTimeFormatter
@@ -282,6 +303,7 @@ final class WallGrid extends FrameLayout {
     /** Holds a leaving page's cell on its last frame while its player closes and the page slides out. */
     void freeze(int i, Still frame) {
         stills.get(i).setImageBitmap(frame.bitmap);
+        CardView.frameImage(stills.get(i), framing.get(i), full ? 1 : 0);
         stills.get(i).setVisibility(VISIBLE);
     }
 
@@ -328,7 +350,12 @@ final class WallGrid extends FrameLayout {
             LayoutParams fit = (LayoutParams) textures.get(i).getLayoutParams();
             float aspect = aspects.get(i);
             if (aspect > 0) {
-                if (cropMedia) {
+                CameraCrop crop = framing.get(i);
+                if (crop != null) {
+                    float[] rect = crop.rect(box[0], box[1], aspect, full ? 1 : 0);
+                    fit.width = Math.max(1, Math.round(rect[2]));
+                    fit.height = Math.max(1, Math.round(rect[3]));
+                } else if (cropMedia) {
                     int w = Math.max(box[0], Math.round(box[1] * aspect));
                     fit.width = w;
                     fit.height = Math.max(box[1], Math.round(w / aspect));
@@ -358,7 +385,7 @@ final class WallGrid extends FrameLayout {
             if (onSharedLayout != null && (width != lastSharedW || height != lastSharedH)) {
                 lastSharedW = width;
                 lastSharedH = height;
-                onSharedLayout.accept(CardFrame.wallSharedTileFractions(n, width, height, wallWidth, wallHeight));
+                onSharedLayout.accept(tileFractions());
             }
         }
         int gap = Math.round(Math.min(width, height) * .01f);
@@ -368,11 +395,31 @@ final class WallGrid extends FrameLayout {
             int col = i % cols, row = i / cols;
             int x = col * (slotW + gap) + (slotW - box[0]) / 2, y = row * (slotH + gap) + (slotH - box[1]) / 2;
             cells.get(i).layout(x, y, x + box[0], y + box[1]);
+            CameraCrop crop = framing.get(i);
+            float aspect = aspects.get(i);
+            if (crop != null) {
+                CardView.frameImage(stills.get(i), crop, full ? 1 : 0);
+                if (imagePlayers[i] != null && imagePlayers[i].getParent() == cells.get(i))
+                    CardView.frameImage(imagePlayers[i], crop, full ? 1 : 0);
+                if (aspect > 0) {
+                    float[] rect = crop.rect(box[0], box[1], aspect, full ? 1 : 0);
+                    TextureView texture = textures.get(i);
+                    texture.setTranslationX(rect[0] - texture.getLeft());
+                    texture.setTranslationY(rect[1] - texture.getTop());
+                }
+            }
             View player = players[i];
             if (player != null && player.getParent() == cells.get(i)) {
                 float scale = box[0] / (float) Math.max(1, playerWidth);
                 player.setPivotX(0);
                 player.setPivotY(0);
+                if (crop != null && aspect > 0) {
+                    float[] rect = crop.rect(box[0], box[1], aspect, full ? 1 : 0);
+                    float source = Math.min(playerWidth, playerHeight * aspect);
+                    scale = rect[2] / Math.max(1f, source);
+                    player.setTranslationX(rect[0] - (playerWidth - source) * scale / 2);
+                    player.setTranslationY(rect[1] - (playerHeight - source / aspect) * scale / 2);
+                }
                 player.setScaleX(scale);
                 player.setScaleY(scale);
             }

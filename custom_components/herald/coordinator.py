@@ -16,9 +16,10 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt
 
-from .client import ApiError, HeraldClient
-from . import camera_health, const, pro, webrtc
+from .client import RETRYABLE, ApiError, HeraldClient
+from . import camera_actions, camera_health, const, pro, webrtc
 from .const import DOMAIN
+from .diagnostics import receiver_status
 from .services import update_snapshots
 from .support import AudioReceipts, CameraEvents, ConnectionHealth
 
@@ -69,9 +70,13 @@ class Box(DataUpdateCoordinator):
         self.auth_failed = False
         self.event_task = None
         self.health = ConnectionHealth()
+        self._probe_task = None
         self.camera_events = CameraEvents()
+        self.camera_controls = camera_actions.CameraControls()
         self.camera_cards = OrderedDict()
         self.camera_prepare = None
+        self.last_camera_test = None
+        self.probe_report = {}
         self.audio_receipts = AudioReceipts()
         self.snapshot_lock = asyncio.Lock()
         self.unreachable_since = None
@@ -285,6 +290,7 @@ class Box(DataUpdateCoordinator):
             eligible
             and tv.get("notification_listener_supported") is True
             and tv.get("notification_listener_connected") is False
+            and tv.get("notification_listener_allowed") is not True
         ):
             ir.async_create_issue(
                 self.hass,
@@ -300,12 +306,53 @@ class Box(DataUpdateCoordinator):
         else:
             ir.async_delete_issue(self.hass, DOMAIN, self.media_listener_issue_id())
 
-    async def request(self, *args, **kwargs):
+    async def probe_connection(self):
+        """Share concurrent checks. A cancelled automation cannot cancel another check."""
+        if self._probe_task is None or self._probe_task.done():
+            self._probe_task = self.hass.async_create_task(self._probe_status())
+        return await asyncio.shield(self._probe_task)
+
+    async def _probe_status(self):
+        # Only replay this read. Do not run the ADB recovery path on a manual probe.
+        start = time.monotonic()
+        for attempt in range(2):
+            if self.hass.data[DOMAIN]["boxes"].get(self.device_id) is not self:
+                raise ApiError(error="TV unloaded")
+            attempt_start = time.monotonic()
+            try:
+                async with asyncio.timeout(3):
+                    data = await self.request("GET", "status")
+            except TimeoutError:
+                failure = ApiError(error="connection timed out")
+                self.health.observe("status", attempt_start, failure)
+            except ApiError as exc:
+                failure = exc
+            else:
+                if self.hass.data[DOMAIN]["boxes"].get(self.device_id) is not self:
+                    raise ApiError(error="TV unloaded")
+                if self.auth_failed:
+                    raise ApiError(401, "unauthorized")
+                self.health.status_at = time.monotonic()
+                self.probe_report = receiver_status(data)
+                if not self.last_update_success:
+                    self.async_set_updated_data(data)
+                self.unreachable_since = None
+                ir.async_delete_issue(self.hass, DOMAIN, self.issue_id())
+                return round((time.monotonic() - start) * 1000), attempt + 1
+            if attempt or failure.status or failure.error not in RETRYABLE:
+                raise failure
+            await asyncio.sleep(0.25)
+
+    async def request(self, method, path, *args, **kwargs):
         if self.auth_failed:
             raise ApiError(401, "unauthorized")
+        started = time.monotonic()
         try:
-            return await self.client.request(*args, **kwargs)
+            result = await self.client.request(method, path, *args, **kwargs)
+            self.health.observe(path, started)
+            return result
         except ApiError as exc:
+            self.health.observe(path, started, exc)
             if exc.requires_reauth and not self.auth_failed:
                 self.auth_failed = True
                 if self.event_task and self.event_task is not asyncio.current_task():
@@ -466,7 +513,9 @@ class Box(DataUpdateCoordinator):
                     cursor, stream = fresh["event_seq"], fresh["stream"]
                     self.event_stream = stream
                     if restarted:
+                        self.health.restarted()
                         self.camera_events = CameraEvents()
+                        self.camera_controls = camera_actions.CameraControls()
                         # A restarted receiver has no players: no close event will come for them.
                         # Requests it accepted since starting keep their tokens; reconcile finds them.
                         webrtc.receiver_restarted(self)
@@ -601,8 +650,18 @@ class Box(DataUpdateCoordinator):
         button = kind in ("card.button", "chip.button", "remote.key") or (
             kind == "card.ended" and event.get("reason") == "dismissed"
         )
-        if button and time.time() * 1000 - event["time"] > 30000:
+        if button and (type(event.get("time")) is not int or time.time() * 1000 - event["time"] > 30000):
+            _LOGGER.debug("Ignored a stale or undated TV button event")
             return
+        if kind in ("card.button", "card.ended", "card.skipped"):
+            # Never trust a flag supplied by the receiver. Only mark a control
+            # that HA actually offered to this TV and has not already handled.
+            event = dict(event)
+            event.pop("camera_control", None)
+            event.pop("camera_offered_at", None)
+            if offered := self.camera_controls.observe(event):
+                event["camera_control"] = True
+                event["camera_offered_at"] = offered
         if kind == "chip.button" and self.quick_controls:
             self.quick_controls.enqueue_chip_button(event)
         self.hass.bus.async_fire(

@@ -1,13 +1,14 @@
 blueprint:
-  name: Herald — Live Timer Countdown Chip
+  name: "Herald · Live timer chip"
   description: >-
-    Automatically mirror a Home Assistant timer entity as a live 1 Hz local countdown
-    chip on your Herald TVs (shows ticking countdown when active, Paused when paused,
-    and clears automatically when idle or finished).
+    Show a Home Assistant timer on your TV. The chip counts down locally once a
+    second, shows Paused when you pause the timer and clears when the timer is
+    idle or finished.
   domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/live_timer_chip.yaml
   input:
     timer_entity:
-      name: Timer entity
+      name: Timer
       selector:
         entity:
           domain: timer
@@ -38,7 +39,7 @@ blueprint:
             - mmss
             - short
     target_tvs:
-      name: Target Herald TVs
+      name: Herald TVs
       default: []
       selector:
         device:

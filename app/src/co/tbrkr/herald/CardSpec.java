@@ -122,6 +122,7 @@ final class CardSpec {
             if (m.containsKey("muted")) result.put("muted", m.get("muted"));
             if (pin != null) result.put("cert_sha256", pin);
             if (decoder != null) result.put("decoder", decoder);
+            if (m.containsKey("crop")) result.put("crop", CameraCrop.parse(m.get("crop")).fields());
             if (bufferMs != null) result.put("buffer_ms", bufferMs);
             if (fallback != null) result.put("fallback", fallback);
             return result;
@@ -204,12 +205,12 @@ final class CardSpec {
     }
 
     /**
-     * Up to three buttons. Each has an id, an action (event, expand or dismiss), and a label, an icon
+     * Up to six buttons. Each has an id, an action (event, expand or dismiss), and a label, an icon
      * (`mdi:` or `emoji:`) or both; `keep: true` on an event button reports the press without ending the
      * card (PLAN-20261201-monitor-buttons).
      */
     static List<Map<String, Object>> buttons(Object value) {
-        if (!(value instanceof List) || ((List<?>) value).size() > 3) throw bad("buttons");
+        if (!(value instanceof List) || ((List<?>) value).size() > ButtonGrid.MAX) throw bad("buttons");
         List<Map<String, Object>> result = new ArrayList<>();
         Set<Object> ids = new HashSet<>();
         for (Object item : (List<?>) value) {
@@ -349,6 +350,12 @@ final class CardSpec {
     }
 
     CardSpec withId(String id) { return new CardSpec(this, id, style); }
+
+    /** Layout and clipping must agree even for media with no actions. */
+    boolean requiresCardLayout() {
+        return image != null || video != null || wall != null || web != null
+                || !metrics.isEmpty() || !buttons.isEmpty();
+    }
 
     /** A camera wall page: this card's identity, style and buttons with the given cells and no video of its own. */
     CardSpec asWall(List<CardSpec> cells, String title) {

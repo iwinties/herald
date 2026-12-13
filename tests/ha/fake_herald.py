@@ -135,6 +135,7 @@ class FakeHerald:
         self.drops = set()
         self.delays = {}
         self.cards = {}
+        self.motion = {}
         self.chips = {}
         self.images = {}
         self.clips = {}
@@ -206,6 +207,12 @@ class FakeHerald:
             "style_v5": True,
             "focus_hold_v1": True,
             "monitor_select_v1": True,
+            "monitor_motion_v1": True,
+            "max_card_buttons": 6,
+            "free_card_buttons": 4,
+            "monitor_buttons_v1": True,
+            "camera_crop_v1": True,
+            "media_target_v1": True,
             "media_headers_v1": True,
             "animated_gif_v1": True,
             "focus_ring_v1": True,
@@ -355,6 +362,8 @@ class FakeHerald:
             }.get(group)
         if allowed is None and group == "monitors" and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/select", key):
             allowed = {"POST"} if self.flags.get("monitor_select_v1") else None
+        if allowed is None and group == "monitors" and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/motion", key):
+            allowed = {"POST"} if self.flags.get("monitor_motion_v1") else None
         if not allowed:
             return fail(404, "unknown path")
         if method not in allowed:
@@ -538,6 +547,21 @@ class FakeHerald:
                 return fail(409, "stale attempt")
             self.webrtc_posts.append((key, {k: v for k, v in body.items() if k != "attempt"}))
             return ok()
+        if group == "monitors" and key.endswith("/motion") and method == "POST":
+            if not self.flags.get("pro", True):
+                return fail(402, "Herald Pro required for switching monitor feeds")
+            mid = key.rpartition("/")[0]
+            previous = self.motion.get(mid)
+            if previous and (previous["owner"] != body["owner"] or "streams" in body):
+                return fail(409, "monitor conflict")
+            if body.get("close") is True:
+                return ok(closed=self.motion.pop(mid, None) is not None)
+            if "hold_seconds" in body and "index" not in body:
+                return ok(renewed=previous is not None)
+            if not previous and "streams" not in body:
+                return fail(404, "unknown monitor")
+            self.motion[mid] = {**(previous or {}), **body}
+            return ok(id=mid, state="showing", stream_index=body["index"])
         if group == "monitors" and key.endswith("/select") and method == "POST":
             if not self.flags.get("pro", True):
                 return fail(402, "Herald Pro required for switching monitor feeds (https://herald.tbrkr.co)")
@@ -553,6 +577,8 @@ class FakeHerald:
                     "state": state,
                     "reason": None,
                 }
+            if "max_card_buttons" in self.flags:
+                return ok(state=state, event_seq=len(self.events))
             return ok(state=state)
         if path == "settings":
             if method == "PUT":
@@ -694,6 +720,8 @@ class FakeHerald:
             self.cards[key] = row
             self.emit("card.shown", id=key, category=row["category"], ms=1)
             reply = dict(id=key, category=row["category"], state="showing", reason=None)
+            if body.get("buttons") and "max_card_buttons" in self.flags:
+                reply["event_seq"] = len(self.events)
             if spoken:
                 duplicate = rid in self.jobs
                 job = self.jobs.setdefault(rid, str(uuid4()))

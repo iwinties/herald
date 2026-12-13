@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.7.7";
+    static final String VERSION = "0.7.8";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -666,6 +666,10 @@ public class HeraldService extends Service implements Backend {
         fields.put("compat", compatStatus);
         if (tvState != null) fields.put("tv", tvState.status());
         return fields;
+    }
+
+    Map<String, Object> tvAccessStatus() {
+        return tvState == null ? java.util.Collections.emptyMap() : tvState.accessStatus();
     }
 
     @Override public boolean tvStateSupported() {

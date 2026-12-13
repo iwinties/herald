@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.7.8
+
+<!-- release:v0.7.8 -->
+**[Try the front door camera in Design Studio](https://herald.tbrkr.co/editor.html?mode=yaml&ref=release)**
+
+What should happen when you press **Leave it** on the TV remote? Open **Buttons & replies** and pick a Home Assistant script, a spoken reply on a compatible speaker, or both. The sample starts with a notification in Home Assistant so you can test it quietly.
+
+Choose **View YAML** to copy the TV action and its separate button automation. You can preview and copy YAML free before installing Herald. Copying YAML doesn’t use a design import. [Walk through the example](https://github.com/iwinties/herald/blob/v0.7.8/docs/CAMERAS.md#generate-the-yaml).
+
+### What else is new
+
+- [Frame a camera](https://github.com/iwinties/herald/blob/v0.7.8/docs/CAMERAS.md#frame-a-camera) around the doorstep, then expand for the full picture. Free fits four buttons, including Expand and Dismiss. Pro fits six and adds per-camera buttons on single and rotating monitors.
+- [Follow motion](https://github.com/iwinties/herald/blob/v0.7.8/docs/HOME_ASSISTANT.md#follow-motion) (Pro) can open a monitor and close it after a quiet period. This update also fixes a mismatch between the default monitor IDs.
+- [Test a connection or camera](https://github.com/iwinties/herald/blob/v0.7.8/docs/HOME_ASSISTANT.md#test-the-tv-connection) on one TV. The Remote shortcut edition also lets you [test a key](https://github.com/iwinties/herald/blob/v0.7.8/docs/SETUP.md#remote-keys) without changing its assignment.
+- [Use plain automations and scripts](https://github.com/iwinties/herald/blob/v0.7.8/examples/automations.md) for all ten blueprint workflows. There’s also an open-door chip that follows a light’s color.
+- [Check Current app and Now playing](https://github.com/iwinties/herald/blob/v0.7.8/docs/HOME_ASSISTANT.md#check-app-and-playback-access) in **Setup** on Remote shortcut TVs. Home Assistant now shows `on` when the TV is awake and its playback listener is disconnected. If you automate on `idle`, check your trigger.
+
+[Browse the 0.7.8 examples](https://github.com/iwinties/herald/blob/v0.7.8/docs/EXAMPLES.md#try-herald-078) · [Studio privacy and Keep local](https://github.com/iwinties/herald/blob/v0.7.8/docs/PRIVACY.md#private-studio-examples)
+
+### Update both parts
+
+Update the integration in Home Assistant, restart Home Assistant and install the matching APK over your current edition. Pairing and existing spoken replies carry over. [Reimport the blueprints you use](https://github.com/iwinties/herald/blob/v0.7.8/docs/HOME_ASSISTANT.md#blueprints) and check the selected TVs, camera order and actions.
+<!-- /release -->
+
+### More camera and control changes
+
+- A second ring can show the [doorbell camera](docs/CAMERAS.md#add-a-reply) while an earlier reply finishes. Each automation controls its own view. A TV clock a few seconds fast no longer blocks a fresh reply on a 0.7.8 TV.
+- Open a camera from a binary sensor, timestamped event or assigned Herald remote key. Show a recent still while the video loads. [Save a profile](docs/CAMERAS.md#add-dashboard-buttons) for dashboard reminders and cameras.
+- A Free doorbell view fits two replies with both controls or three with Dismiss. Older TVs can show two blueprint replies with Dismiss. A brief check mark confirms a press on a button that keeps the card open.
+- With a blank monitor ID, Follow motion tries `monitor` and then the older `follow` when switching an existing view. Explicit IDs stay exact. Restore after restart is optional and off by default. The trace shows results for each TV. Diagnostics use aliases for custom monitor IDs.
+- Playback state prefers an active session. [Commands targeting an app](docs/API.md#post-v1tvmedia) now fail if that app has no controllable session. Omit the package for ordinary TV playback.
+
+### Studio and the TV preview
+
+- Build notifications, camera cards, monitors, walls and status chips at a simulated 1080p, with 128 Google Fonts. Preview button focus and tooltips, reorder cameras with their actions, undo framing changes or jump to an invalid field. The TV checks paid features.
+- Pill keeps its capsule shape for text. Images, cameras, web pages, metrics and buttons use smaller corners so the content fits.
+- Studio links to Pro when needed. The site counts editing and checkout events in aggregate. [Import reporting](docs/PRIVACY.md#design-studio-and-the-theme-gallery) is off by default. Studio can share [private examples](docs/PRIVACY.md#private-studio-examples) of draft layouts and action structure for up to 30 days. Original YAML, text and entity IDs stay out of examples. Select **Keep local** to opt out.
+
+### Setup and troubleshooting
+
+- [Test connection](docs/HOME_ASSISTANT.md#test-the-tv-connection) shows response time or a troubleshooting tip. Home Assistant keeps a short local history and rechecks an unavailable TV before following motion.
+- [Test a camera](docs/HOME_ASSISTANT.md#test-a-camera-on-one-tv) compares playback routes on one selected TV with a muted 12-second card. See preparation, still and first-frame times and whether the backup view appeared.
+- [Test a button](docs/SETUP.md#remote-keys) checks a supported key and its assignment without saving changes in the Remote shortcut edition. Setup instructions and permission prompts now use consistent terms across the app and guides.
+
 ## 0.7.7
 
 Update Herald in HACS, restart Home Assistant and install the matching APK over your current edition. Use **Remote shortcut** for learned keys and optional foreground-app and now-playing sensors. **Standard** omits those permissions. See [Updating Herald](docs/SETUP.md#updating-herald).
@@ -131,7 +175,7 @@ Showcase, Looks gallery & Herald Pro: **[herald.tbrkr.co](https://herald.tbrkr.c
 
 Scan a QR code once under **Settings → Herald Pro** on one TV (no typing on the TV, no subscription, verified offline right on your TV) and Home Assistant unlocks every other paired TV in your home automatically. [See everything in Pro at herald.tbrkr.co](https://herald.tbrkr.co/#pro)
 
-- **Embedded Lovelace & Web dashboard cards (`web` / `lovelace_path`).** Float any Home Assistant Lovelace view — weather, solar, calendars, energy, or custom HACS cards — directly over live TV with automatic sizing.
+- **Embedded Lovelace & Web dashboard cards (`web` / `lovelace_path`).** Float any Home Assistant Lovelace view over live TV with automatic sizing. Try weather, solar, calendars, energy or custom HACS cards.
 - **Native Metrics cards (`metrics`).** Build custom native TV cards with up to 6 configurable key/value rows, optional 0–100 progress bars, custom colors, and live in-place updates for any Home Assistant sensors, energy & solar, server stats, scores, downloads, batteries, or custom script output.
 - **Full HUD Quick Controls (up to 10 entities).** Unlock up to 10 entities, 2-column staggered `grid` layouts, filled `quick_control` cards with animated icons, and custom `panel` docks (room header title, live clock, background color/opacity, edge-slide transitions, and idle auto-close).
 - **Live remote stepping.** Hold **OK** (or press perpendicular arrows in a row/column) to adjust dimmers, fans, thermostats, volume, covers, and media sources smoothly in place.
@@ -142,7 +186,7 @@ Scan a QR code once under **Settings → Herald Pro** on one TV (no typing on th
 ## 0.6.3
 
 - **Frameless and minimal live cameras.** Hide or float the top bar (`camera_header`), customize or hide the Live badge (`live_badge`), crop video to fill the frame (`media_fit`), move or hide wall labels (`wall_labels`), and reveal camera buttons only when focused (`camera_buttons: on_focus`). (#5) [Live camera view](docs/STYLES.md#live-camera-view) · [Example](examples/home-assistant.md#show-a-frameless-or-minimal-camera-view)
-- **HUD stays intact when alerts arrive.** New `display.hud_on_card` defaults to `pause`—temporarily hiding the HUD while an interactive card is shown and restoring it afterward—or choose `keep` to show both side by side, or `close` for the prior behavior. Same-category `replace` cards no longer evict an open camera monitor. [HUD settings](docs/API.md#status-overlay-hud)
+- **HUD stays intact when alerts arrive.** New `display.hud_on_card` defaults to `pause`. It hides the HUD while an interactive card is shown and restores it afterward. Choose `keep` to show both side by side or `close` for the prior behavior. Same-category `replace` cards no longer evict an open camera monitor. [HUD settings](docs/API.md#status-overlay-hud)
 - **More card, chip, and clock styling.** Cards add padding, left/right thumbnails, line limits, centered text, and a bottom countdown bar. Chips add size, padding, spacing, vertical column layout, and a configurable bar limit. Clocks add a pill background, date, and seconds, and the Close HUD hint now supports `never`. [Styles](docs/STYLES.md)
 - **Clear update prompt on older TVs.** Home Assistant checks for `style_v2` before sending the new style or display options and returns a clear update prompt instead of a raw error.
 

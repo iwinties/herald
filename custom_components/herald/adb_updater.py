@@ -111,7 +111,7 @@ def resolve_edition(configured: str, tv_edition: str | None) -> str:
     if tv_edition == "play":
         raise AdbUpdateError(
             "unsupported_edition",
-            "This TV runs the Google Play edition of Herald; update it through Google Play.",
+            "This TV runs the Google Play edition. Update Herald through Google Play.",
         )
     if configured in ("standard", "remote_shortcut"):
         return configured
@@ -120,7 +120,7 @@ def resolve_edition(configured: str, tv_edition: str | None) -> str:
             return tv_edition
         raise AdbUpdateError(
             "edition_unknown",
-            "TV did not report its Herald edition (pre-0.7.0 app). Select Standard or Remote shortcut explicitly for this update.",
+            "The TV didn’t report its edition (pre-0.7.0 app). Choose Standard or Remote shortcut for this update.",
         )
     raise AdbUpdateError("unsupported_edition", f"Unsupported edition selection: {configured}")
 
@@ -1314,7 +1314,7 @@ async def async_install_release(
             if recheck_id != expected_id or recheck_edition != edition:
                 raise AdbUpdateError(
                     "identity_mismatch",
-                    "Paired TV identity or edition changed before ADB push; update aborted",
+                    "Update stopped before the ADB transfer. The paired TV identity or edition changed.",
                 )
 
             pushed_bytes = 0

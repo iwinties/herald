@@ -30,8 +30,9 @@ public final class MonitorShortcut extends AccessibilityService {
     static final String[] MODES = {"Off", "Mute", "Hold Back", "Hold OK"};
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile MonitorShortcut connected;
-    /** A pending POST /v1/remote_keys/learn; guarded by MonitorShortcut.class. */
+    /** One capture for the learn API or local test, guarded by MonitorShortcut.class. */
     private static CompletableFuture<Map<String, Object>> learning;
+    private static boolean testing;
     private final Handler main = new Handler(Looper.getMainLooper());
     private int heldKey = KeyEvent.KEYCODE_UNKNOWN, heldDevice, shortAction, replayKey;
     private long heldDown, replayUntil;
@@ -183,6 +184,12 @@ public final class MonitorShortcut extends AccessibilityService {
 
     @Override protected boolean onKeyEvent(KeyEvent event) {
         int key = event.getKeyCode();
+        if (testingButton()) {
+            // Leave Cancel reachable even if the user has assigned Back or OK.
+            if (RemoteKeys.testNavigation(key)) return false;
+            // A pressed shortcut (including classic Mute) must not open the HUD.
+            if (learnKey(event, key)) return true;
+        }
         if (key == KeyEvent.KEYCODE_VOLUME_MUTE || key == KeyEvent.KEYCODE_BACK || key == KeyEvent.KEYCODE_DPAD_CENTER) {
             Boolean classic = classicKey(event, key);
             if (classic != null) return classic;
@@ -304,23 +311,18 @@ public final class MonitorShortcut extends AccessibilityService {
     }
 
     static synchronized boolean learning() { return learning != null; }
+    private static synchronized boolean testingButton() { return testing; }
 
     /**
      * POST /v1/remote_keys/learn: waits for the next remote key that is not reserved and answers
      * {ok, key_code, key_name, device, device_name}. Runs on a request thread.
      */
     static Map<String, Object> learn(Context context, long timeoutMs) {
-        CompletableFuture<Map<String, Object>> pending = new CompletableFuture<>();
-        synchronized (MonitorShortcut.class) {
-            if (connected == null) throw new Api.Failure(409, "shortcut off");
-            if (learning != null) throw new Api.Failure(409, "learning");
-            learning = pending;
-        }
+        CompletableFuture<Map<String, Object>> pending = beginCapture(false);
         Context app = context.getApplicationContext();
         try {
             MAIN.post(() -> {
-                refresh();
-                Toast.makeText(app, "Press a button on the remote to add it", Toast.LENGTH_LONG).show();
+                if (!pending.isDone()) Toast.makeText(app, "Press the remote button you want to add.", Toast.LENGTH_LONG).show();
             });
             return pending.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException late) {
@@ -331,11 +333,31 @@ public final class MonitorShortcut extends AccessibilityService {
         } catch (ExecutionException unbound) {
             throw new Api.Failure(409, "shortcut off");
         } finally {
-            synchronized (MonitorShortcut.class) {
-                if (learning == pending) learning = null;
-            }
-            refresh();
+            pending.cancel(false);
         }
+    }
+
+    /** Both Add and Test own exactly one capture until completion or cancellation. */
+    static CompletableFuture<Map<String, Object>> beginCapture(boolean test) {
+        CompletableFuture<Map<String, Object>> pending = new CompletableFuture<>();
+        synchronized (MonitorShortcut.class) {
+            if (connected == null) throw new Api.Failure(409, "shortcut off");
+            if (learning != null) throw new Api.Failure(409, "learning");
+            learning = pending;
+            testing = test;
+        }
+        pending.whenComplete((result, error) -> {
+            synchronized (MonitorShortcut.class) {
+                if (learning == pending) {
+                    learning = null;
+                    testing = false;
+                }
+            }
+            // Let learnKey latch the consumed down before reevaluating the filter.
+            MAIN.post(MonitorShortcut::refresh);
+        });
+        refresh();
+        return pending;
     }
 
     /** Takes the first learnable key down (RemoteKeys.learnable) while a learn waits, then its repeats and up. */

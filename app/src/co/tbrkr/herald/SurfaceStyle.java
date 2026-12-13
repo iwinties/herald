@@ -397,6 +397,11 @@ final class SurfaceStyle {
         return isLight(chipBaseRgb) ? 0x1D1D20 : 0xF8FAFC;
     }
 
+    /** A half-height radius cuts through media, metrics and buttons on tall cards. */
+    static String cardCorner(String corner, boolean requiresCard) {
+        return "pill".equals(corner) && requiresCard ? "large" : corner;
+    }
+
     /**
      * Resolve the fixed corner radius for card-style tiles (square/tile/quick_control) from the
      * resolved Look's chip_shape and corner tokens while keeping text legible inside multi-line tiles.

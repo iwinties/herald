@@ -1,18 +1,41 @@
 blueprint:
-  name: "Herald Pro: Camera monitor follows motion"
+  name: "Herald Pro · Follow motion"
   description: >-
-    Switches a Herald camera monitor to the camera that sees motion, then back to a home
-    camera once every sensor has been quiet for a while. List the monitor's cameras in the
-    same order as the motion sensors here: the first sensor goes with the first camera.
-    Show the monitor first with the Show camera monitor action (herald.show_monitor), using
-    the same monitor ID. Needs Herald Pro and Herald 0.7.5 or
-    newer on the TV.
+    Show the camera that detected motion. After the quiet period, return to the
+    home camera or close the monitor this automation opened. Update the Herald
+    integration to 0.7.8 first. Switching an existing monitor needs TV app 0.7.5
+    or later. Automatic opening and restoration need TV app 0.7.8 or later and
+    selected TVs.
+
+    For a first test, choose one TV. If you use Switch an existing monitor,
+    open a single or rotating monitor on that TV first. Use Show only during
+    motion to open and close a monitor automatically.
+    [Examples and troubleshooting](https://github.com/iwinties/herald/blob/main/docs/HOME_ASSISTANT.md#follow-motion)
   domain: automation
   source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/monitor_follow_motion.yaml
   input:
+    behavior:
+      name: Monitor behavior
+      description: >-
+        Switch an existing monitor works with Show camera monitor and leaves a
+        dismissed monitor closed. Open on motion and keep open returns to the home
+        camera after the quiet period. Show only during motion closes after that
+        period. If the TV stops hearing from Home Assistant, it closes the view
+        after the quiet period plus 90 seconds from its last refresh. Both
+        automatic modes can reopen a dismissed monitor on the next motion.
+      default: existing
+      selector:
+        select:
+          options:
+            - label: Switch an existing monitor
+              value: existing
+            - label: Open on motion and keep open
+              value: persistent
+            - label: Show only during motion
+              value: motion_only
     target_tvs:
-      name: Target Herald TVs
-      description: Leave empty to use every Herald TV.
+      name: Herald TVs
+      description: Select TVs for automatic modes. For an existing monitor, leave blank for all loaded Herald TVs.
       default: []
       selector:
         device:
@@ -20,20 +43,32 @@ blueprint:
           multiple: true
     monitor_id:
       name: Monitor ID
-      description: The ID the monitor was shown with.
-      default: follow
+      description: >-
+        Leave blank for “monitor”. For an existing monitor, Herald also tries the
+        older “follow” ID if “monitor” is missing. An explicit ID must match
+        the monitor exactly. For automatic modes, choose an unused ID such as
+        entry_motion. Dismiss the old view before changing camera order.
+      default: ""
       selector:
         text: {}
     motion_sensors:
       name: Motion sensors
-      description: One sensor per camera, in the monitor's camera order.
+      description: Choose 1–16 different sensors in camera order. The first sensor selects the first camera.
       selector:
         entity:
           domain: binary_sensor
           multiple: true
+    cameras:
+      name: Cameras for automatic modes
+      description: Choose one different camera per sensor in the same order. Leave blank for an existing monitor.
+      default: []
+      selector:
+        entity:
+          domain: camera
+          multiple: true
     home_index:
       name: Home camera
-      description: Position of the camera to go back to, starting at 0 for the first.
+      description: Use 0 for the first camera, 1 for the second and so on. Ignored when the monitor closes after motion.
       default: 0
       selector:
         number:
@@ -41,59 +76,90 @@ blueprint:
           max: 15
           mode: box
     return_seconds:
-      name: Go back after
-      description: How long every sensor must stay clear before the monitor returns to the home camera.
+      name: Quiet period
+      description: How long to wait after the last sensor clears.
       default: 60
       selector:
         number:
           min: 10
           max: 3600
           unit_of_measurement: s
+    restore_on_start:
+      name: Restore when Herald starts
+      description: >-
+        Restore the monitor on this TV when Herald starts or Home Assistant first
+        connects. Only automatic modes can restore. Show only during motion also
+        needs an active sensor.
+      default: false
+      selector:
+        boolean: {}
 
-mode: restart
+# Keep a delayed open from finishing after a close or a newer camera selection.
+mode: queued
+max: 10
 
 trigger_variables:
   sensors: !input motion_sensors
 
-trigger:
-  - platform: state
+triggers:
+  - trigger: state
     entity_id: !input motion_sensors
     to: "on"
     id: motion
-  - platform: template
+  - trigger: template
     value_template: "{{ sensors | select('is_state', 'on') | list | count == 0 }}"
     for:
       seconds: !input return_seconds
     id: quiet
+  - trigger: time_pattern
+    minutes: "/1"
+    id: renew
+  - trigger: event
+    event_type: herald_event
+    event_data:
+      type: receiver.started
+    id: restore
 
 variables:
-  target_devices: !input target_tvs
-  monitor: !input monitor_id
+  targets: !input target_tvs
+  behavior: !input behavior
+  restore: !input restore_on_start
   home: !input home_index
+  delay_seconds: !input return_seconds
 
-action:
-  - choose:
-      - conditions:
-          - condition: trigger
-            id: motion
-        sequence:
-          - action: herald.select_monitor_feed
-            continue_on_error: true
-            data: >-
-              {% set d = {'id': monitor, 'index': sensors.index(trigger.entity_id)} %}
-              {% if target_devices | length > 0 %}
-                {% set d = dict(d, device_id=target_devices) %}
-              {% endif %}
-              {{ d }}
-      - conditions:
-          - condition: trigger
-            id: quiet
-        sequence:
-          - action: herald.select_monitor_feed
-            continue_on_error: true
-            data: >-
-              {% set d = {'id': monitor, 'index': home | int} %}
-              {% if target_devices | length > 0 %}
-                {% set d = dict(d, device_id=target_devices) %}
-              {% endif %}
-              {{ d }}
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.id in ['motion', 'quiet'] or
+         (trigger.id == 'renew' and behavior == 'motion_only' and
+          sensors | select('is_state', 'on') | list | count > 0) or
+         (trigger.id == 'restore' and restore and behavior != 'existing' and
+          trigger.event.data.get('device_id') in targets) }}
+
+actions:
+  - variables:
+      active: "{{ sensors | select('is_state', 'on') | list }}"
+  - condition: template
+    value_template: >-
+      {{ (trigger.id != 'quiet' or not active) and
+         (trigger.id != 'renew' or active | count > 0) and
+         (trigger.id != 'restore' or behavior != 'motion_only' or active | count > 0) }}
+  - action: herald.follow_motion
+    response_variable: monitor_results
+    data:
+      automation: "{{ this.entity_id }}"
+      phase: "{{ trigger.id }}"
+      behavior: !input behavior
+      quiet_seconds: "{{ delay_seconds | int }}"
+      id: !input monitor_id
+      sensors: !input motion_sensors
+      cameras: !input cameras
+      device_id: "{{ [trigger.event.data.device_id] if trigger.id == 'restore' else targets }}"
+      index: >-
+        {% if trigger.id == 'motion' %}
+          {{ sensors.index(trigger.entity_id) }}
+        {% elif trigger.id == 'restore' and active %}
+          {{ sensors.index(active[0]) }}
+        {% else %}
+          {{ 0 if behavior == 'motion_only' else home | int }}
+        {% endif %}

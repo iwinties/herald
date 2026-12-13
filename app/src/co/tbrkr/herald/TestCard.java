@@ -21,7 +21,7 @@ final class TestCard {
         windows = context.getSystemService(WindowManager.class);
         DisplayMetrics metrics = context.getResources().getDisplayMetrics();
         Settings defaults = new Settings("Herald", null, null, null);
-        CardSpec spec = new CardSpec(Json.fields("title", "Herald test", "message", "Cards will appear like this."), defaults);
+        CardSpec spec = new CardSpec(Json.fields("title", "Herald test card", "message", "You’re ready to show cards over other apps."), defaults);
         card = new CardView(context, new CardBoard.Entry(spec, 0, 0, 0), metrics.widthPixels,
                 metrics.heightPixels, "General", null, () -> {});
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(card.width,

@@ -1,6 +1,6 @@
 # Card styles and display policy
 
-Open **Looks** on the TV and press OK on a thumbnail to preview it. Hold OK to assign it to a category. To make your own, choose **More options → New look**. [Watch the highlight reel](../README.md#highlight-reel)
+Open **Looks** on the TV. Press **OK** on a thumbnail to preview it or hold **OK** to assign it to a category. Choose **More options → New Look** to make your own. [Watch the demo](../README.md#highlight-reel)
 
 ## Clock and tint
 
@@ -14,9 +14,20 @@ The clock and status chips each have a visibility setting in **Display**.
 | With cards | While a card or corner monitor is on screen, or when you open the HUD. |
 | On demand | When you open the HUD. |
 
-In **Display**, choose the clock's font, weight (thin to black) and size (small to huge). A font is a built-in (sans, condensed, serif, mono, light or thin), a family the TV already has (`system:<family>`), or a Google Font set from Home Assistant or the API (`google:<Family>`, optionally with a weight such as `google:Rubik:500`). The TV downloads a Google Font once and keeps it. Until it arrives, the clock uses sans. [Font values](API.md#get-v1fonts) · [Privacy](PRIVACY.md)
+Turn on **Show clock** in **Display**. Choose a size from small to huge and a weight from thin to black. For the font, choose one of these sources.
 
-The clock also needs **Show clock** enabled. Optional clock display settings in **Display** include `clock_pill` (wraps the clock in a pill styled with `display.chip_look`), `clock_date` (`none`, `short`, `full`), and `clock_seconds`. For the HUD, `hud_close_visibility` (`always`, `briefly`, `never`) controls the **Close HUD · Back** hint, and `hud_on_card` (`pause` default, `keep`, `close`) chooses whether an incoming interactive card temporarily pauses and restores the HUD, keeps the HUD visible alongside the card, or closes the HUD. Fullscreen video hides both indicators. Closing the HUD restores each indicator’s chosen behavior. Chips expire on their original schedule.
+- A built-in family (sans, condensed, serif, mono, light or thin)
+- A font on the TV (`system:<family>`)
+- A Google Font from Home Assistant or the API (`google:<Family>`, optionally with a weight such as `google:Rubik:500`)
+
+The TV downloads each Google Font once and keeps it. The clock uses sans until it arrives. [Font values](API.md#get-v1fonts) · [Privacy](PRIVACY.md)
+
+For a pill background that follows `display.chip_look`, turn on `clock_pill`. Set `clock_date` to `none`, `short` or `full`. Use `clock_seconds` to show seconds.
+
+- `hud_close_visibility` controls the **Back · Close HUD** hint (`always`, `briefly` or `never`).
+- `hud_on_card` controls what happens when an interactive card arrives. `pause` (default) hides the HUD and restores it afterward. `keep` shows both. `close` dismisses the HUD.
+
+Full-screen video hides the clock and chips. Closing the HUD restores your visibility choices. Chips still expire on schedule.
 
 ## Choose an offline icon
 
@@ -24,9 +35,9 @@ Use a Material Design Icons name such as `mdi:doorbell` for a card or chip. For 
 
 ## How styles combine
 
-A category provides the starting style. Its Look and customizations apply first, followed by the Look and style on the individual card. Each layer overrides only the fields it supplies. A top-level `icon` wins over a style icon. For example, `look: glass` with `style: {placement: bottom_left}` puts a Glass card in the lower left. Background opacity affects the card surface. Camera footage keeps its source brightness.
+Herald applies the category’s Look and customizations, then the individual card’s Look and style. Each layer changes only the fields it supplies. A top-level `icon` takes priority over the style icon. For example, `look: glass` with `style: {placement: bottom_left}` puts a Glass card at the lower left. Background opacity changes the card surface. Camera video keeps its original brightness.
 
-## Named looks
+## Named Looks
 
 Select a screenshot to see the full TV frame. The reel shows each card entering and leaving. [Watch the transitions](../README.md#highlight-reel)
 
@@ -62,11 +73,11 @@ Select a screenshot to see the full TV frame. The reel shows each card entering 
 |---|---|---|
 | [![Subtitle on the TV](images/looks/subtitle.webp)](images/looks/subtitle.webp) | [![Hi-Fi VFD on the TV](images/looks/vfd.webp)](images/looks/vfd.webp) | [![Quick Controls on the TV](images/quick-controls-panel.webp)](images/quick-controls-panel.webp) |
 
-All 24 built-in looks also pair matching chip shapes, focus colors, tooltip styles, and cohesive HUD Quick Controls themes (dock backdrop, OFF/ON tiles, focus ring, corners, and typography). For interactive smart-home HUD panels and Quick Controls cards, see [HUD Quick Controls](QUICK_CONTROLS.md).
+All 24 built-in Looks coordinate chip shapes, focus colors, tooltips and [Quick Controls](QUICK_CONTROLS.md). Each styles the dock, tiles, focus ring, corners and type.
 
-To use a Look in an automation, set `look` to its lowercase ID, such as `paper-note` or `spotlight`. You can override individual fields, including placement. If an upgrade adds a built-in look whose ID matches an existing custom look, Herald automatically renames the custom look to `<id>_custom` (or `<id>_custom_2`, etc.) on startup and repoints categories, `display.chip_look`, ntfy topics, and saved chips to it. [Looks API](API.md#looks)
+Set `look` to a lowercase ID such as `paper-note` or `spotlight`. You can still change placement or other fields. If a new built-in Look uses your custom ID, Herald renames your Look at startup (`<id>_custom`, then `<id>_custom_2` and so on). It updates categories, `display.chip_look`, ntfy topics and saved chips. [Looks API](API.md#looks)
 
-General, announcement, reminder and system start with glass. Doorbell and camera use classic, alarm uses alert and media uses pill. All eight start with Announce off. Unknown valid category IDs resolve to general. New custom categories use general's base with glass and Announce off. The limit is 32 categories including the built-ins.
+General, announcement, reminder and system use Glass. Doorbell and camera use Classic, alarm uses Alert and media uses Pill. **Announce** starts off for all eight. Unknown valid IDs use general. New categories start from general with Glass and **Announce** off. You can have up to 32 categories including the built-ins.
 
 | Built-in id | Name | Icon | Accent | Seconds | Stacking | Special default |
 |---|---|---|---|---:|---|---|
@@ -79,7 +90,7 @@ General, announcement, reminder and system start with glass. Doorbell and camera
 | reminder | Reminder | bell | #90A4AE | 12 | queue | dim at night |
 | system | System | tv | #B0BEC5 | 30 | replace | |
 
-Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` solid) to make that color see-through. Alpha needs TV app 0.7.4 or newer. `background`, `backdrop_color` and `chip_tooltip_background` also have their own opacity field. An alpha on one of them sets that field when the style is saved, rounded to 5% (backdrop at most 60%). The opacity fields still work with `#RRGGBB`.
+Use `#RRGGBB` or, from TV app 0.7.4, `#AARRGGBB`. Alpha comes first (`00` transparent, `FF` solid). For `background`, `backdrop_color` and `chip_tooltip_background`, alpha sets the matching opacity field on save. Herald rounds to 5% steps and caps the backdrop at 60%. With `#RRGGBB`, set opacity separately.
 
 | Field | Values and effect | Default |
 |---|---|---|
@@ -151,7 +162,12 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 
 ### Gradient stops
 
-In Design Studio, open **Colors & frame → Surface** and choose **Gradient**, **Sweep** or **Radial**. Drag the numbered handles or type percentages. Arrow keys move a focused handle by one point and Shift with an arrow moves it by ten. Choose colors with the swatches or type hex. Each **Auto** button restores just that color. **Reset stops** returns the whole ramp to the preset. On the TV, use **More options** in a custom Look or category. Change the surface, then use left and right for stop colors and positions. Press OK on a color to enter hex.
+In Design Studio, choose **Colors & frame → Surface**, then **Gradient**, **Sweep** or **Radial**.
+
+1. Drag a numbered handle or type its percentage. Arrow keys move a focused handle by one percentage point. Hold **Shift** to move by ten.
+2. Pick a swatch or type a hex color. **Auto** restores just that color. **Reset stops** restores the whole preset.
+
+On the TV, open **More options** in a custom Look or category. Choose the surface. Use **Left** and **Right** to change stop colors and positions. Press **OK** on a color to enter hex.
 
 For instance, this card has a blue top, the automatic middle color at 35%, and a translucent purple bottom.
 
@@ -161,24 +177,31 @@ style:
   gradient_stops: "#103050@0,auto@35,#80501B34@100"
 ```
 
-The receiver accepts one string with three stops. Each color can be `auto`, `#RRGGBB` or `#AARRGGBB` (alpha first). Alpha multiplies the surface opacity. Use whole percentages from 0 through 100 in increasing order, without spaces or leading zeros. The first and last colors extend to the edges. A sweep runs left to right. Radial starts near the upper left, 28% across and 22% down. Flat and tinted fills ignore stops.
+Send one string with three stops. Each color can be `auto`, `#RRGGBB` or `#AARRGGBB` (alpha first). Alpha multiplies surface opacity. Use increasing whole percentages from 0 to 100 without spaces or leading zeros. The outer colors extend to the edges. Sweep runs left to right. Radial starts 28% across and 22% down. Flat and tinted fills ignore stops.
 
-Omit the field to inherit the entire ramp, or set `gradient_stops: auto` to restore the original 0%, 50%, 100% preset. A custom ramp requires Pro on the TV. Check `gradient_stops_v1` in TV status before sending the field. It applies to cards, monitors, resting chips and the optional clock pill through the TV’s chip Look. The clock inside a panel uses the panel header instead. Focused chips, active controls and filled Quick Control tiles keep their state colors.
+Omit the field to inherit all stops, or set `gradient_stops: auto` to restore 0%, 50% and 100%. Custom stops need Pro on the TV. Check `gradient_stops_v1` before sending them. They apply to cards, monitors, resting chips and the clock pill through the chip Look. A panel clock uses the panel header. Focused chips, active controls and filled Quick Controls cards keep their state colors.
 
 ### Layout, decorations and placement
 
-Cards with media or buttons always use the card layout. For text-only content, `text` removes the box and adds a shadow to the text. A `strip` uses the full screen width, at the bottom for bottom placements and at the top otherwise. A `pill` uses one ellipsized line with a middle dot between title and message. Strip and pill show the icon and omit the sender line. With any layout, `accent_style:dot` replaces the icon with a dot. A badge centers emoji on a transparent background and places other icons on an accent circle, underline draws a bottom line, and none removes the accent decoration. Emoji keep their color and cached picture icons are circle-cropped.
+Cards with media or buttons always use the card layout. For text alone, choose `text` for shadowed text without a box, `strip` for full width or `pill` for a single line with a dot between title and message. A pill shortens long text with an ellipsis. Bottom placements put a strip at the bottom. All others put it at the top. Strips and pills show the icon and omit the sender.
 
-Small, medium and large corners use 1.2%, 2% and 3% of screen height. A pill radius is half the card height. Thin, medium and thick strokes are 0.1%, 0.2% and 0.35% of screen height, at least one pixel. Soft and strong drop shadows follow the rounded edge and fade into the scene below it. Strong casts a wider, deeper shadow. The shadow stays outside the surface so translucent cards and chips keep their chosen opacity. Glow extends 0.6% in the accent or border color. Placement anchors the **content** with the configured screen edge margin (3% by default) before adding these effects. An axis filled by the content has zero margin. Decorations may clip at the screen edge. Stacking uses a 1.5% screen-height gap between content edges and centers a centered stack as a group.
+With any layout, `accent_style:dot` replaces the icon with a dot. A badge centers emoji on a transparent background and puts other icons on an accent circle. Underline adds a bottom line. None removes the decoration. Emoji keep their color and cached pictures use a circular crop.
 
-Chips resolve their chosen look over the base visual defaults, inheriting its background, opacity, border, shadow, and glow:
+Corner radii are 1.2%, 2% and 3% of screen height for small, medium and large. A pill radius is half the card height. Thin, medium and thick strokes use 0.1%, 0.2% and 0.35% of screen height, with a one-pixel minimum.
 
-- **Shapes & colors:** `chip_shape: auto` draws a pill (or a small radius when `corner: none`). Select `rounded`, `rectangle`, `pill`, or `circle` in a Look or chip style (a circle stays square for icon-only chips and becomes a pill with text). Chip `color` supplies the accent glow and default foreground; override `style.text_color` and `style.icon_color` independently when needed.
-- **Bars & docks:** Each position renders its own `row`, `column`, or 2D `grid` bar (`display.chip_layout`, overridden per position by `display.chip_layouts`) holding up to `display.chip_max_visible` chips (1–10, default `5`, global across bars) plus a `+N` overflow badge. Optional per-position containers add a dock backdrop (`display.chip_docks`), header title and live clock (`display.chip_dock_titles`, `display.chip_dock_clocks`), custom panel color and opacity (`display.chip_dock_colors`, `display.chip_dock_opacities`), and whole-bar `slide` or `fade` animations (`display.chip_dock_transitions`).
-- **Quick Controls:** Setting `variant: quick_control` renders solid-fill Quick Controls cards (vibrant ON-state `on_color` with auto-contrast ink, `#3A4246` default OFF fill, high-contrast focus ring, 200 ms state crossfade, bouncy press pop, animated `spin`/`pulse` icons, corner `badge` pills, and staggered 2-column masonry sizing via `tile_size`). See [HUD Quick Controls](QUICK_CONTROLS.md) for all 6 variants and remote controls.
-- **Timers & alerts:** Chips support local 1 Hz `countdown_until` timers with tabular numerals, stateful `kind: control` + `state: on|off` styling, and three-pulse emphasis on high-priority updates.
+Soft and strong shadows follow the rounded edge and fade outside the surface, preserving its opacity. Strong casts a wider, deeper shadow. Glow extends 0.6% in the accent or border color.
 
-![Three Glass status chips — Garden watered, Garage open, and a ticking Washer countdown — beside the corner clock](images/status-chips.webp)
+Placement anchors the **content** before decorations. The screen margin defaults to 3% and drops to zero along any axis the content fills. Decorations can clip at the edge. Stacks leave 1.5% of screen height between content edges. Centered stacks align as a group.
+
+Chips inherit the Look’s background, opacity, border, shadow and glow.
+
+- **Shapes and colors.** `chip_shape: auto` draws a pill or, with `corner: none`, a small radius. Choose `rounded`, `rectangle`, `pill` or `circle`. Circles use a square area for an icon and become pills with text. Chip `color` sets the accent glow and foreground. Override `style.text_color` and `style.icon_color` separately.
+- **Bars.** Set `display.chip_layout` to `row`, `column` or `grid`. Override each position in `display.chip_layouts`. The TV-wide `display.chip_max_visible` allows 1–10 chips per bar (default 5). A `+N` badge counts extras.
+- **Docks.** Set each position’s background (`display.chip_docks`), title and clock (`display.chip_dock_titles`, `display.chip_dock_clocks`), color and opacity (`display.chip_dock_colors`, `display.chip_dock_opacities`) and `slide` or `fade` animation (`display.chip_dock_transitions`).
+- **Quick Controls cards.** Use `variant: quick_control` with Pro. Cards use `on_color` when on, `#3A4246` by default when off and contrasting text and focus rings. States fade over 200 ms. Presses briefly enlarge the card. Choose `spin` or `pulse` icons, corner `badge` text and `tile_size` for a staggered two-column grid. [All six appearances and remote controls](QUICK_CONTROLS.md)
+- **Timers and alerts.** `countdown_until` counts down locally once a second using tabular numerals. Use `kind: control` with `state: on` or `state: off` for state colors. High-priority updates pulse three times.
+
+![Glass chips for a watered garden, open garage and washer countdown beside the clock](images/status-chips.webp)
 
 ### Card motion and the On Air ticker
 
@@ -188,7 +211,11 @@ On Air uses zero outer margin. A short message stays still. A longer message scr
 
 ### Live camera view
 
-A camera wall shows up to nine feeds in a grid inside one monitor, defaults to the large card size, and fills the screen with Expand. While a feed connects, its cell shows a snapshot or, for a stream URL, the frame it last showed, labelled with its time. [Watch a wall](images/field-wall.mp4) · [Watch it page on a timer](images/field-wall-rotate.mp4)
+To frame just one source, put [`crop`](CAMERAS.md#frame-a-camera) inside `video` or its `streams` entry. It applies while minimized. Expand restores the whole picture. In Studio choose **HA YAML** to preview the header, button layout, sample feed and crop together.
+
+On 0.7.8, one to three buttons share a row. Four use two rows of two. Five and six (Pro) use up to three per row. The TV can shrink a long grid label to 75% and wrap it to two lines. Use a short label and keep any longer spoken response in Home Assistant.
+
+A wall shows up to 9 feeds in one grid. It starts at the large card size. Choose **Expand** to fill the screen. While a stream connects, its tile can show a snapshot or, for a stream URL, its last frame with a timestamp. [Watch a wall](images/field-wall.mp4) · [Watch automatic paging](images/field-wall-rotate.mp4)
 
 
 A single camera follows the source proportions. Select **Expand** to see the whole feed and **Minimize** to return to the corner. Status chips and the clock hide while the camera is expanded. **Dismiss** closes the card. If the feed stops, **Live** gives way to **Reconnecting…**, and the card shows **Live view ended** after 30 seconds without a picture. [Watch it on a TV](images/field-camera.mp4)
@@ -207,6 +234,8 @@ A timed request while the screen is off is skipped. Screen-off expires active ti
 
 ### Buttons and playback
 
+Pill keeps its capsule shape for a text notification. Add an image, camera, camera wall, web page, metrics or buttons and the TV uses large rounded corners so the content fits. Your saved Look stays the same. Studio follows this rule for images, cameras and buttons. It shows buttons while you edit them, even with `camera_buttons: on_focus`.
+
 The default button uses a dark slate fill. Remote focus lightens it to blue-gray and adds an outline. Choose **Button style** in a category or custom Look to switch between Solid, Outline, Underline and Raised. Shape and spacing are independent. Paper Note starts with Outline, Night Shift with Raised and On Air with Underline.
 
 ![Solid, Outline, Underline and Raised with the remote on either action](images/button-finishes.webp)
@@ -221,9 +250,15 @@ On the TV, open **Looks** and edit a custom look, or open **Categories** and cho
 
 A single action can override any of the four palette colors through its own `style` object. Shape and spacing apply to the whole row. See the [Home Assistant example](HOME_ASSISTANT.md#actions).
 
-The most recently accepted eligible card with buttons and focus auto can take focus. With `display.focus_while_playing:false`, buttons draw at half opacity with “Pause to use buttons” during external sound and become available when it stops. Select with Left/Right then OK. Selection starts at the first button. At the edge of a row, press toward another card to move to its nearest usable button. Up and Down work between rows. An expanded card keeps focus until minimized or dismissed. A small **Back** keycap under the actions shows how to close the focused card. A focused card handles only the four D-pad directions, D-pad center, Enter, numeric Enter and Back. Other keys pass to Android, including media and volume keys supported by the active route.
+The newest eligible card with buttons and automatic focus can take the remote. With `display.focus_while_playing:false`, buttons appear at half opacity with “Pause playback to use buttons” during external sound. They become available when it stops.
 
-An event button emits card.button then ends the card as button, unless it has `keep: true`. A button with an `icon` and no label is drawn as a compact icon-only button. Dismiss ends it as dismissed. Expand switches to fullscreen and gives a timed card at least 60 seconds. The action becomes **Minimize**. Selecting it restores the original placement and button label while the video keeps playing. A card that starts fullscreen minimizes to the upper right. Sticky cards keep their original cap. **Back** dismisses the card at either size. See the [API](API.md) for event fields and signal timing.
+Start at the first button. Use **Left** or **Right** to choose and **OK** to act. At the edge, press toward another card to reach its nearest available button. **Up** and **Down** move between rows. An expanded card keeps focus until you shrink or dismiss it.
+
+A small **Back** hint shows how to close the focused card. The card handles only D-pad directions and center, Enter, numeric Enter and Back. Other keys pass to Android, including supported volume and media keys.
+
+An event button emits `card.button` and ends the card as `button` unless `keep: true`. An `icon` without a label makes a compact button. **Dismiss** ends the card as `dismissed`.
+
+**Expand** fills the screen and gives a timed card at least 60 seconds. **Minimize** restores placement and the button label without interrupting video. Cards that start full-screen shrink to the upper right. Sticky cards keep their cap. **Back** dismisses either size. See the [API](API.md) for event fields and timing.
 
 ### Chip focus and tooltip
 

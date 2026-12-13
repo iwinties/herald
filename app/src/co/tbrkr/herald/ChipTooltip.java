@@ -275,7 +275,7 @@ final class ChipTooltip extends FrameLayout {
         if (active && !confirming) {
             int accent = SurfaceStyle.adjustingAccent(currentAccentRgb, lightBg);
             String label = stepHintText != null && !stepHintText.isEmpty()
-                    ? "Adjust " + stepHintText + " · Done" : "Adjusting · Done";
+                    ? stepHintText + " · Finish" : "Finish adjusting";
             actionView.setText(label);
             actionView.setTextColor(accent);
             fill.setStroke(Math.max(borderStrokePx, Math.max(2, Math.round(heightPx * .0020f))), accent);

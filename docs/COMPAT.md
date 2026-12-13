@@ -1,12 +1,16 @@
 # Migrating existing notifications
 
-This page documents Herald's optional TvOverlay HTTP compatibility listener and legacy field notes. To move TvOverlay, PiPup or Notifications for Android TV automations to Herald's Home Assistant actions, see [the migration guide](MIGRATION.md).
+Use the optional TvOverlay HTTP listener to keep existing senders working. For Home Assistant actions that replace TvOverlay, PiPup or Notifications for Android TV, follow the [migration guide](MIGRATION.md).
 
-For TvOverlay senders, open **Integrations → TvOverlay** on the TV. Add the sender's numeric IPv4/IPv6 address or CIDR and enable the separate listener (default port 5001). Limit this list to trusted senders. Choose **More options** to change the default category or port. If the port is occupied, choose a different port and update the sender. The native API stays on its configured port and uses pairing. [TvOverlay REST field reference](https://github.com/gugutab/TvOverlay#rest-api)
+1. Open **Integrations → TvOverlay** on the TV.
+2. Add the sender’s numeric IPv4 or IPv6 address or CIDR. Allow only trusted senders.
+3. Enable the separate listener (default port 5001). Use **More options** to change the category or port. If the port is busy, choose another and update the sender.
+
+Herald’s native API keeps its own port and pairing. [TvOverlay REST field reference](https://github.com/gugutab/TvOverlay#rest-api)
 
 ### POST /notify
 
-The mapped card uses the configured category's look, sparse style overrides and announce default. Mapped corner and duration override that style for this card. A compatibility payload cannot override `announce`. The success reply keeps the compatibility shape even if speech is refused and the card posts silently. A speaking category needs a title or message to derive speech from a media card.
+The card inherits the category’s Look, style overrides and announcement default. Your request can change the corner and duration for this card. It can’t override `announce`. For speech on a media card, include a title or message. Even if speech is refused and the card appears silently, the success reply keeps its usual format.
 
 | Field | Status | Herald behavior |
 |---|---|---|
@@ -23,13 +27,13 @@ The mapped card uses the configured category's look, sparse style overrides and 
 | duration | Applied | Native duration in seconds, 3–3600 or 0 until cleared/capped. |
 | SmoothStreaming video | Unsupported | No SmoothStreaming module. |
 
-Example live-camera payload (replace the video placeholder with your own supported URL):
+Replace the video placeholder with a supported live camera URL.
 
 ```json
 {"id":"preview","source":"Monitor","title":"Activity","message":"Live view","video":"<video-url>","corner":"top_end","duration":30}
 ```
 
-Herald submits card preview in the configured compatibility category, labels it “From Monitor”, and puts it at top right for 30 seconds. The placeholder stays up until the first video frame. Video sound follows the category setting, off by default. A stream failure leaves the card visible until its timer ends.
+The `preview` card uses the compatibility category. It shows “From Monitor” at the top right for 30 seconds. The placeholder stays until the first video frame. Sound follows the category and starts off. If the stream fails, the card stays until the timer ends.
 
 ### POST /notify_fixed
 
@@ -73,7 +77,7 @@ These POSTs acknowledge bounded payloads with `ignored by Herald`. Configure act
 
 ### Notifications for Android TV
 
-Migrate these options to a native Herald card or HA show_card action. Herald does not implement that app's wire protocol. [Home Assistant integration reference](https://www.home-assistant.io/integrations/nfandroidtv/)
+Move these fields to a native card or the Home Assistant `herald.show_card` action. Herald doesn’t accept the original protocol. [Home Assistant integration reference](https://www.home-assistant.io/integrations/nfandroidtv/)
 
 | Option | Herald equivalent |
 |---|---|

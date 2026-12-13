@@ -1451,6 +1451,19 @@ async def exercise(hass, a, b, root):
     }
     assert "private-" not in str(exported)
     assert exported["connection"]["last_status_age_s"] <= 1
+    assert exported["connection"]["last_contact_age_s"] <= 1
+    assert exported["connection"]["last_response_ms"] >= 0
+    from custom_components.herald.support import ConnectionHealth
+    from custom_components.herald.client import ApiError
+    sample = ConnectionHealth()
+    for _ in range(23):
+        sample.observe("monitors/private-id/select", time.monotonic(), ApiError(error="private-token"))
+    sample.observe("status", time.monotonic())
+    sample.restarted()
+    health = sample.snapshot()
+    assert len(health["recent"]) == 20 and "private-" not in str(health)
+    assert [row["outcome"] for row in health["recent"][-2:]] == ["recovered", "receiver restarted"]
+    print("PASS bounded per-TV history only exports fixed connection categories")
     before = box.health.events_at
     a.next["GET", "events"] = (200, {"ok": True, "stream": a.stream, "gap": False, "reset": False,
                                     "seq": a.events[-1]["seq"], "events": []})

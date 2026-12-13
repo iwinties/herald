@@ -2,15 +2,20 @@
 
 ## Use the box voice
 
-Herald can speak with Android's installed text-to-speech engine without any Home Assistant voice setup. Open **Sound & voice → More options** on the TV and select **Voice test (TV)** for HDMI or **Voice test (box speaker)** for the built-in speaker. If the selected route is absent, the test reports `output not available`. Ordinary announcements default to `auto`, which selects TV when available and otherwise the box speaker. Night hours can restrict the box speaker. Choosing a specific TV or box speaker output requires Android 9 or newer; Android 8 uses the system default output.
+Use Android’s installed text-to-speech engine without setting up a voice in Home Assistant. On your TV, open **Sound & voice → More options**.
 
-To hear a card, send `announce: true` with a title or message. A category can also enable announcements for its own cards. To use one voice across multiple boxes and Cast speakers, configure a TTS entity in Home Assistant.
+- **Voice test (TV)** checks HDMI.
+- **Voice test (box speaker)** checks the built-in speaker.
+
+A missing output returns `output not available`. Regular announcements use `auto` by default. They play on the TV when available, then fall back to the box speaker. Night hours can limit that speaker. Choosing an output requires Android 9 or later. Android 8 uses the system default.
+
+To speak a card, send `announce: true` with a title or message. You can also turn on announcements for a category. To share a voice across TVs and Cast speakers, choose a text-to-speech (TTS) entity in Home Assistant.
 
 ## Set up local speech with Piper
 
-**Home Assistant OS.** Install and start the Piper app (add-on) under **Settings → Apps**. Open the app configuration to choose a voice for your language. Under **Settings → Devices & services**, configure the discovered Piper service through **Wyoming Protocol**. Locate the TTS entity that this creates. [Home Assistant local voice setup](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/)
+**Home Assistant OS.** Install and start the Piper app (add-on) in **Settings → Apps**. Choose a voice for your language in the app configuration. In **Settings → Devices & services**, configure the discovered Piper service with **Wyoming Protocol**. Note the new TTS entity. [Local voice setup](https://www.home-assistant.io/voice_control/voice_remote_local_assistant/)
 
-**Docker.** Run the Piper Wyoming server on a host reachable by Home Assistant. This example persists downloaded voices in a Docker volume and selects a US English model.
+**Docker.** Run the Piper Wyoming server on a host Home Assistant can reach. This example selects a US English voice and saves downloads in a Docker volume.
 
 ```sh
 docker run -d --name wyoming-piper --restart unless-stopped \
@@ -18,11 +23,13 @@ docker run -d --name wyoming-piper --restart unless-stopped \
   rhasspy/wyoming-piper --voice en_US-lessac-medium
 ```
 
-In **Settings → Devices & services → Add integration → Wyoming Protocol**, enter the Docker host's LAN address and port `10200`. Use the resulting entity ID, for example `tts.piper`. Choose a different supported voice in the Piper app or via the container's `--voice` argument. Try a short phrase with the TTS entity before saving it as Herald's default voice. [Piper container and voices](https://github.com/OHF-Voice/wyoming-piper#docker-image) · [Wyoming integration](https://www.home-assistant.io/integrations/wyoming/)
+Open **Settings → Devices & services → Add integration → Wyoming Protocol**. Enter the Docker host’s LAN address and port `10200`. Try a short phrase with the new entity, such as `tts.piper`, before saving it as the default. Change voices in the Piper app or with the container’s `--voice` option.
+
+[Piper container and voices](https://github.com/OHF-Voice/wyoming-piper#docker-image) · [Wyoming integration](https://www.home-assistant.io/integrations/wyoming/)
 
 ## Set Herald's default voice
 
-Add **Herald → Herald settings** once in **Devices & services**. On that shared entry choose **Configure → Default voice**. Select the TTS entity and optionally enter its language and engine-specific options. Saving with the entity blank clears the three saved voice fields. Speaker settings have their own menu.
+In **Devices & services**, add **Herald → Herald settings (speakers, voice and Pro)** once. Choose **Configure → Default voice** on that shared entry. Select the TTS entity, then add a language and engine options if needed. Save with the entity blank to clear all three voice fields. Speaker settings have their own menu.
 
 | Call | How Herald selects speech |
 |---|---|
@@ -30,7 +37,7 @@ Add **Herald → Herald settings** once in **Devices & services**. On that share
 | No `tts`, saved default voice | Use the saved entity. The call can replace the saved language and override individual option keys. |
 | Neither engine specified | Boxes speak locally. Targeted Cast speakers use Home Assistant's default TTS provider. |
 
-This selection applies to `herald.announce` with a message and `herald.show_card` with explicit `announce: true`. Media, inline audio and `play_sound` use their supplied audio. To try an explicit voice on a single box:
+The default voice applies to `herald.announce` with a message and `herald.show_card` with explicit `announce: true`. Media, inline audio and `play_sound` use the supplied audio. Try a specific voice on one TV with this action.
 
 ```yaml
 action: herald.announce
@@ -40,7 +47,7 @@ data:
   tts: tts.piper
 ```
 
-Other HA TTS engines work through their own `tts.*` entities. Select the entity and use the languages, voices and options that engine supports. A cloud engine sends speech input to its provider.
+For other Home Assistant engines, select the `tts.*` entity and use its supported languages, voices and options. Cloud engines send speech input to the provider.
 
 ## Caching and fallback
 

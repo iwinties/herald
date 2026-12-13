@@ -2,6 +2,7 @@ package co.tbrkr.herald;
 
 import android.accessibilityservice.AccessibilityService;
 import android.app.AppOpsManager;
+import android.app.NotificationManager;
 import android.app.usage.UsageEvents;
 import android.app.usage.UsageEventsQuery;
 import android.app.usage.UsageStatsManager;
@@ -183,7 +184,10 @@ final class TvState {
 
     private void sampleForegroundApp() {
         if (!usageStatsAllowed() || usageStats == null) {
-            currentApp = null;
+            if (currentApp != null) {
+                currentApp = null;
+                recomputeMedia();
+            }
             lastEventTimeMs = 0L;
             return;
         }
@@ -219,6 +223,7 @@ final class TvState {
         if (TvControl.appChanged(prev, next)) {
             currentApp = next;
             events.add("tv.app", new LinkedHashMap<>(next));
+            recomputeMedia();
         }
     }
 
@@ -332,40 +337,40 @@ final class TvState {
         recomputeMedia();
     }
 
-    private static MediaController pickPrimary(List<MediaController> list) {
-        if (list == null || list.isEmpty()) return null;
-        for (MediaController c : list) {
-            PlaybackState ps = c.getPlaybackState();
-            if (ps != null && (ps.getState() == PlaybackState.STATE_PLAYING
-                    || ps.getState() == PlaybackState.STATE_BUFFERING)) {
-                return c;
-            }
-        }
-        for (MediaController c : list) {
-            PlaybackState ps = c.getPlaybackState();
-            if (ps != null && ps.getState() == PlaybackState.STATE_PAUSED) {
-                return c;
-            }
-        }
-        return list.get(0);
+    private MediaController pickSession(List<MediaController> controllers, String target) {
+        Map<String, Object> app = currentApp;
+        String foreground = app == null ? null : (String) app.get("package");
+        return TvControl.selectSession(controllers, foreground, target,
+                MediaController::getPackageName, controller -> {
+                    PlaybackState state = controller.getPlaybackState();
+                    return state == null ? 0 : state.getState();
+                });
     }
 
     private void recomputeMedia() {
-        MediaController primary = pickPrimary(trackedControllers);
-        if (primary == null) {
-            currentMedia = null;
-            currentArtwork = null;
-            lastContentArtUri = null;
-            if (handler != null) handler.removeCallbacks(emitMedia);
-            if (lastEmittedMedia != null) {
-                lastEmittedMedia = null;
-                events.add("tv.media", Json.fields("active", false, "state", "idle"));
+        MediaController primary = pickSession(trackedControllers, null);
+        if (primary != null) {
+            try {
+                readMedia(primary);
+                return;
+            } catch (RuntimeException ignored) {
+                // The chosen app may have exited since the session query.
             }
-            return;
         }
+        currentMedia = null;
+        currentArtwork = null;
+        lastContentArtUri = null;
+        if (handler != null) handler.removeCallbacks(emitMedia);
+        if (lastEmittedMedia != null) {
+            lastEmittedMedia = null;
+            events.add("tv.media", Json.fields("active", false, "state", "idle"));
+        }
+    }
 
+    private void readMedia(MediaController primary) {
         String pkg = TvControl.sanitizeSingleLine(primary.getPackageName(), TvControl.MAX_PACKAGE_LEN);
         String label = resolveLabel(pkg);
+        if (currentMedia != null && !pkg.equals(currentMedia.get("package"))) lastContentArtUri = null;
         PlaybackState ps = primary.getPlaybackState();
         String state = ps == null ? "none" : TvControl.playbackStateName(ps.getState());
         Long positionMs = (ps != null && ps.getPosition() >= 0L) ? ps.getPosition() : null;
@@ -579,16 +584,31 @@ final class TvState {
 
     // ---- API methods (called on request threads) ----
 
-    Map<String, Object> status() {
-        boolean usageAllowed = usageStatsAllowed();
-        boolean listenerConnected = notificationListenerSupported && TvStateNotificationListener.isConnected();
-        Map<String, Object> appSnap = usageAllowed ? copyMap(currentApp) : null;
-        Map<String, Object> mediaSnap = listenerConnected ? copyMap(currentMedia) : null;
+    // A listener can have access while Android is still binding it. Older TVs may
+    // only expose the connection. Never treat an unavailable permission API as denial.
+    Map<String, Object> accessStatus() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("usage_stats_supported", usageStatsSupported);
-        out.put("usage_stats_allowed", usageAllowed);
+        out.put("usage_stats_allowed", usageStatsAllowed());
         out.put("notification_listener_supported", notificationListenerSupported);
-        out.put("notification_listener_connected", listenerConnected);
+        boolean connected = notificationListenerSupported && TvStateNotificationListener.isConnected();
+        out.put("notification_listener_connected", connected);
+        if (connected) {
+            out.put("notification_listener_allowed", true);
+        } else if (notificationListenerSupported && Build.VERSION.SDK_INT >= 27) {
+            try {
+                NotificationManager manager = ctx.getSystemService(NotificationManager.class);
+                if (manager != null) out.put("notification_listener_allowed",
+                        manager.isNotificationListenerAccessGranted(TvStateNotificationListener.component(ctx)));
+            } catch (RuntimeException unavailable) { /* Report only what we know. */ }
+        }
+        return out;
+    }
+
+    Map<String, Object> status() {
+        Map<String, Object> out = accessStatus();
+        Map<String, Object> appSnap = Boolean.TRUE.equals(out.get("usage_stats_allowed")) ? copyMap(currentApp) : null;
+        Map<String, Object> mediaSnap = Boolean.TRUE.equals(out.get("notification_listener_connected")) ? copyMap(currentMedia) : null;
         out.put("app_launch_supported", appLaunchSupported);
         out.put("volume_fixed", audio != null && audio.isVolumeFixed());
         out.put("navigation_supported", "remote_shortcut".equals(edition));
@@ -715,13 +735,14 @@ final class TvState {
             return Json.fields("command", cmd, "method", "audio_manager", "volume_fixed", audio.isVolumeFixed());
         }
 
-        // Playback commands: T01 verdict transport_then_audio.
+        // Only an untargeted command may fall back to a global media key.
         if (notificationListenerSupported && TvStateNotificationListener.isConnected()) {
-            MediaController target = selectController(req.pkg);
+            MediaController target = pickSession(activeControllers, req.pkg);
             if (target != null && tryTransportControl(target, cmd)) {
                 return Json.fields("command", cmd, "method", "transport", "package", target.getPackageName());
             }
         }
+        if (req.pkg != null) throw new Api.Failure(409, "media session unavailable");
         if (audio == null) throw new Api.Failure(503, "audio unavailable");
         int keyCode = mediaKeyCode(cmd);
         long now = SystemClock.uptimeMillis();
@@ -730,19 +751,6 @@ final class TvState {
         return Json.fields("command", cmd, "method", "audio_manager", "package", req.pkg);
     }
 
-    private MediaController selectController(String targetPkg) {
-        List<MediaController> snapshot = activeControllers;
-        if (snapshot == null || snapshot.isEmpty()) return null;
-        if (targetPkg != null) {
-            for (MediaController c : snapshot) {
-                if (targetPkg.equals(c.getPackageName())) return c;
-            }
-            return null;
-        }
-        return pickPrimary(snapshot);
-    }
-
-    // A controller whose app died throws from binder calls; returning false falls back to media keys.
     private static boolean tryTransportControl(MediaController controller, String cmd) {
         try {
             return transportControl(controller, cmd);

@@ -29,6 +29,7 @@ final class Entitlements {
     static final String PRO_PRICE_LABEL = "$5.99 one-time · whole household";
     static final String PLAY_PRICE_SUFFIX = " one-time · whole household";
     static final int FREE_QUICK_CONTROLS_LIMIT = 3;
+    static final int FREE_CARD_BUTTONS = 4;
 
     static boolean isPlayBuild() { return playBuild; }
 
@@ -186,8 +187,14 @@ final class Entitlements {
         return cleaned;
     }
 
+    void enforceMonitor(MonitorSpec monitor) {
+        if (monitor.hasFeedButtons) requirePro("different buttons for each camera");
+        for (CardSpec stream : monitor.streams) enforceCard(stream);
+    }
+
     void enforceCard(CardSpec spec) {
         if (isPro() || spec == null) return;
+        if (spec.buttons.size() > FREE_CARD_BUTTONS) requirePro("more than four buttons");
         if (!spec.metrics.isEmpty()) requirePro("metrics cards");
         if (spec.web != null) requirePro("web cards");
         if (isProBuiltinLook(spec.requestedLook)) requirePro("the " + spec.requestedLook + " look");

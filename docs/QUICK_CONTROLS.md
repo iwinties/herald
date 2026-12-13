@@ -1,140 +1,105 @@
-# HUD Quick Controls
+<a id="hud-quick-controls"></a>
 
-Control lights, thermostats, fans, locks, garage doors, media players, scripts, and live cameras right from your TV remote—without leaving the show you’re watching.
+# Quick Controls
 
-![Quick Controls Pro vertical staggered 2-column drawer with Living Room AC room temperature badge, spinning Ceiling Fan, Sconces dimmer slider, and active Front Porch live camera PiP](images/quick-controls-panel.webp)
+Dim the lights, check the garage or open a live camera with your TV remote. Quick Controls puts Home Assistant entities in the TV’s on-demand overlay (HUD).
 
-Quick Controls mirror Home Assistant entities into Herald’s on-demand HUD: up to **3 entities Free** (`square`, `tile`, `icon`, `chip`, or `compact` in a `row` or `column` with `scrim` or floating dock), or up to **10 entities with [Herald Pro](https://herald.tbrkr.co/#pro)** ($5.99 one-time for all household TVs), unlocking filled **Quick Controls** cards (`quick_control`), staggered 2-column **grid** layouts, **panel** dock styling (room title, live clock, color/opacity, edge-slide transition, idle auto-close), and live remote stepping.
+![Two columns of Quick Controls with room temperature, fan, dimmer and a live porch camera](images/quick-controls-panel.webp)
 
-![Free-tier Quick Controls row showing three square Control Center glass tiles (Lamps, Front Porch, Front Door) in a subtle scrim dock beside the corner clock](images/quick-controls-free.webp)
+- **Free** supports up to **3 entities per TV**. Use square tiles, control tiles, icons, status chips or compact badges in a row or column. Add a subtle backdrop or let them float.
+- **[Herald Pro](https://herald.tbrkr.co/#pro)** supports up to **10 entities per TV**. It adds filled cards, a staggered grid, custom panels and live adjustments. Pro costs $5.99 once for the household.
+
+[Set up controls in Home Assistant](#quick-start) or design a panel in your browser.
+
+![Free layout with three square tiles for lamps, a porch camera and the front door beside the clock](images/quick-controls-free.webp)
 
 ---
 
 ## Design a layout in your browser
 
-Open the [Herald design studio](https://herald.tbrkr.co/editor.html) on a computer or phone.
-Choose **Notification Look** or **Quick Controls**. Pick an example, give it a name, then
-drag the preview to snap it into position. Use **Next** or the section menu to change
-spacing, colors, type, focus, buttons and other details. Try the camera, picture and tooltip
-samples. For controls, use the handles or arrows to reorder tiles and **Individual tiles**
-to edit one at a time. The preview uses sample data. Motion, font, video, clipping, actual
-entity states and inherited TV styles can differ on a device.
+1. Open [Design Studio](https://herald.tbrkr.co/editor.html) on a phone or computer. Choose **Notification Looks** or **Quick Controls**.
+2. Pick an example, name it and drag the preview into position. Use **Next** or the section menu to change spacing, colors, type, focus and buttons.
+3. Try the camera, image and tooltip samples. For Quick Controls, reorder tiles with the handles or arrows. Choose **Individual tiles** to edit just one.
 
-Use **Colors & frame → Surface** to try a [gradient, sweep or radial fill](STYLES.md#gradient-stops).
-Edit the three stops for the bar or choose **Individual tiles** to override one control.
-**Use bar stops** follows later bar edits. **Reset stops** sets the selected tile to the
-automatic preset. Select **Resting** to see the fill and compare it with **All on**, **All off**
-and **Mixed + focus**. These sample states stay in Studio. The preview assumes the factory Glass
-chip Look. A custom TV chip Look can change inherited settings.
+The preview uses sample data and assumes the Glass Look for chips. Your TV’s Look, fonts, video, motion, clipping and live states may differ.
 
-On and focused chips use state colors. The filled **Quick control** variant always uses a solid
-state color. Choose **Chip**, **Compact**, **Icon**, **Square** or **Tile** for a resting gradient.
-The panel backdrop has a separate solid color and opacity. For a circle use **Icon**. A labeled
-chip uses a pill so the text still fits.
+Choose **Keep local** to stop sharing [private layout examples](PRIVACY.md#private-studio-examples) from this browser. Your control labels stay out of those examples. Public listing is a separate choice in Home Assistant.
 
-Choose **Browse Google Fonts** or open **Type & icon** to compare 24 Google Fonts.
-Filter by category or search by name, then pick a sample to update the preview.
-Use **Tooltip** to choose a separate tooltip face. Choose **TV defaults** for built-in
-families. You can also enter `system:family` or `google:Family` directly in **Font**.
-A suffix such as `google:Inter:700` fixes the weight, overriding the weight control.
-Choose the sample again to remove the override.
+**Gradients.** Open **Colors & frame → Surface** to try a [gradient, sweep or radial fill](STYLES.md#gradient-stops). Set the three stops for the bar or override a control under **Individual tiles**. **Use bar stops** follows later bar edits. **Reset stops** restores the automatic preset for that tile.
 
-The editor hosts its own Latin samples. Unlisted families, unsupported weights and
-missing characters may use substitutes. The TV may fetch Google Fonts separately.
-Choosing a font is free.
+Choose **Resting** to see the fill. Compare **All on**, **All off** and **Mixed with focus**. These states only affect the preview. Chips use state colors when on or focused. Filled Quick Controls cards always use a solid state color. For a resting gradient, choose **Chip**, **Compact**, **Icon**, **Square** or **Tile**.
+
+The panel has its own solid color and opacity. Choose **Icon** for a circle. A chip with text uses a pill so its label fits.
+
+**Fonts.** Choose **Browse Google Fonts** or **Type & icon** to compare [128 popular Google Fonts](https://herald.tbrkr.co/editor.html?mode=fonts) for free. Search by name, filter by style or type a sample phrase. Comfortaa is also available by name and under Display. Pick a sample to preview it. Choose **TV defaults** for built-in families or **Tooltip** for a separate tooltip font.
+
+You can enter `system:family` or `google:Family` in **Font**. A suffix such as `google:Inter:700` overrides the weight control. Select the sample again to clear the override.
+
+Studio hosts Latin samples. It may substitute fonts for unlisted families, missing characters or unsupported weights. Your TV may download the font separately.
+
+**Preview size.** Switch between **TV scale** for placement and **Close-up** for detail. Studio scales a 1080p layout to fit your screen. A TV’s preferred font, category and live state can affect the result.
+
+**HA YAML.** [Build an action](CAMERAS.md#generate-the-yaml) for a card, monitor or status chip. Preview buttons and copy the show action, event automation and clear action. This does not use a saved design import.
 
 ### Choose a starting point
 
-Browse the [theme gallery](https://herald.tbrkr.co/themes.html) or enter an **HT-XXXX-XXXX**
-code there. Select a thumbnail to see placement on the screen. **Use as a starting point**
-opens an independent draft. In Studio, **Free TV Looks** offers all ten included Looks.
-Some originals use effects such as blur. Their editable bases follow the TV’s Free copy
-rules and leave those effects out. Choosing the original on your TV uses no import.
+Browse the [theme gallery](https://herald.tbrkr.co/themes.html) or enter a code such as `HT-XXXX-XXXX`. Select a thumbnail to see the placement. **Edit a copy** opens your own draft.
 
-Try premium visual settings without entering a key. Studio labels what needs Pro on a TV
-and never reads your license. **Use free settings** removes paid effects and keeps the first
-three controls. Undo restores the draft. The fourteen paid TV Looks stay locked on Free TVs
-and are not distributed as editable presets. To try a simulated panel on the TV itself,
-open **Herald Pro → Try a sample room**.
-Use OK to change the pretend lamp, fan, motion camera and scene. Back discards the sample.
+**Free TV Looks** includes all 10 Free Looks. Editable copies leave out Pro effects such as blur, just as copies on the TV do. Selecting the original on your TV uses no import. The 14 Pro Looks require Pro on the TV and aren’t available as editable presets.
+
+Try Pro settings in Studio without a key. Studio shows which features need Pro and never reads your license. **Use Free settings** removes paid effects and keeps the first 3 controls. **Undo** restores the draft.
+
+To practice on a Free TV, open **Herald Pro → Try a sample room**. Press **OK** to try the sample lamp, fan, motion camera or scene. **Back** discards the sample.
 
 ### Apply to one TV
 
-Free includes two successful imports across all paired TVs per Home Assistant installation.
-Studio designs and gallery codes share this allowance. Keep the same TV, design name and type
-to adjust each import for 24 hours after its first save. Edits do not extend the deadline.
-After that, another change uses the next import. A repeat of the last identical save with
-the same device selections is free. Canceled and failed saves cost nothing. Existing designs
-keep working and manual Free settings remain available. Pro allows unlimited imports.
-Home Assistant checks the selected TV over its paired connection at confirmation.
-Keep the TV reachable. The TV enforces paid Looks, effects and control limits.
+Each Home Assistant installation includes **two successful imports of Free designs**. All paired TVs share them. Full design codes and short theme codes count toward the same limit. Pro on the selected TV allows unlimited imports.
 
-1. Choose **Apply or share** and copy the full design code, or copy a short code from the gallery.
-   To switch devices first, scan the QR with your phone, then copy the code there.
-   The TV does not need a camera. Scanning never changes anything by itself.
-2. In Home Assistant, go to **Settings → Devices & services → Herald**, select the paired
-   TV entry and choose **Configure → Import website design**. If this option is missing,
-   update the integration and TV to matching versions that include website design import.
-3. Paste the code. Review the TV, design and control order. Choose a different local entity
-   for each numbered slot. Check **Apply** and submit only when ready.
-4. A **Look** is saved under the ID displayed at review. Reusing the same design name
-   replaces that website Look. Select it under Looks on the TV or use its ID in an automation.
-   A **Quick Controls** design replaces the selected TV's panel and labels. Open the HUD to
-   see it. Existing per-entity actions, confirmations and overrides you did not edit stay
-   in place. They can take precedence over panel defaults. Review these before using the controls.
+- For 24 hours after the first save, edit that design on the same TV under the same name and type. Edits don’t extend the deadline.
+- After that, a change uses another import. Repeating the last identical save with the same entities is free.
+- Canceled and failed saves don’t count. Your saved designs and manual Free settings keep working.
 
-Save the code or link before leaving if you want to reuse the design or restore it later.
-To reopen a saved code, choose **Apply or share → Enter a theme code or paste a saved design → Load in editor**.
-To revert an imported panel, reapply a previous design or edit **HUD Quick Controls** in HA.
-For a saved Look, switch back to the prior Look before deleting the new one.
+Keep the TV online. Home Assistant checks it over the paired connection when you confirm. The TV enforces Look, effect and control limits.
 
-The editor builds the preview and QR locally. The sharing link carries the design, including
-labels, in its URL fragment. Anyone with the link can read it. Use generic labels and keep
-credentials, addresses and personal information out. Home Assistant binds actual entities
-and sends changes to the paired TV. A design cannot supply actions, credentials or a TV address.
-Google Fonts chosen for a Look may be downloaded by the TV. See [font settings](STYLES.md).
+1. In Studio, choose **Apply or share → Copy design code**. In the gallery, choose **Copy theme code**. To move a draft to your phone first, scan the QR code and copy the design code there. Scanning doesn’t change the TV or require a camera on it.
+2. In Home Assistant, open **Settings → Devices & services → Herald**. Choose the TV and **Configure → Import website design**. If the option is missing, update both the integration and TV app to matching versions that support imports.
+3. Paste the code. Reporting the result to Herald is optional and off for every attempt. Review the TV, design and control order. Choose a different local entity for each numbered slot. Select **Apply to this TV**, then **Submit**.
+
+**For a Look**, note the ID shown at review. Reusing the design name replaces that website Look. Choose it under **Looks** on the TV or use its ID in an automation.
+
+**For Quick Controls**, the design replaces that TV’s panel and updates the selected labels. Open the HUD to see it. Existing actions, confirmations and other overrides you didn’t edit remain. Check them before using the controls, since they can take priority over panel defaults.
+
+Save the code or link before leaving. Reopen it under **Apply or share → Open a theme or design code → Open in Studio**. To restore a panel, reapply your previous design or edit **Configure → Quick Controls** in Home Assistant. Switch to your previous Look before deleting a new one.
+
+Studio creates previews and QR links in your browser. Anyone with the link can read the design and labels in the URL fragment. Use generic labels and leave out addresses, credentials and personal details. A design can’t supply actions, credentials or a TV address. Home Assistant connects your entities and sends the changes to the paired TV. The TV may download [Google Fonts](STYLES.md).
 
 ### Share a theme with Pro
 
-1. In **Apply or share**, copy your full design code. Choose generic names and labels.
-2. In Home Assistant, choose a paired Pro TV under **Herald → Configure → Shared themes →
-   Share a design**. Paste the full code and review what will be visible. This leaves the
-   TV and your import allowance unchanged.
-3. Confirm to get a short code. Keep the gallery checkbox clear for an unlisted code.
-   Anyone with the code or its link can open that copy. Check the box only if you want it
-   listed publicly. Save the code. Later edits stay in your draft.
-4. To withdraw it, choose **Shared themes → Remove a theme** under the same household
-   license, enter your code and confirm. Copies others already saved keep working.
+1. Use generic names and labels. In Studio, choose **Apply or share → Copy design code**.
+2. In Home Assistant, select a Pro TV under **Herald**. Choose **Configure → Shared themes → Share a design**. Paste the full code and review what others will see.
+3. Leave **List this theme in the public gallery** off to keep the copy unlisted. Anyone with the code or link can open it. Confirm and save your short code. Later edits stay in your draft.
+4. To withdraw the theme, use **Shared themes → Remove a theme** with the same household license. Enter the code and confirm. Copies others saved still work.
 
-Sharing and removal check the selected TV and use the signed household authorization
-already synced to Home Assistant. They require an online connection to Herald. If a TV
-shows Pro but no signed household license is available, check **Configure → Herald Pro**.
-No license, TV address, entity ID or action is part of the shared design.
+Sharing leaves your TV and import allowance unchanged. Sharing and removal require an online connection to Herald, a check of the selected TV and a signed household license synced to Home Assistant. If the TV has Pro but the license is missing, check **Configure → Herald Pro**. The shared design contains no license, TV address, entity IDs or actions.
 
-The gallery counts preview openings, successful code or link copies and clicks through to
-Studio. Counts include repeat actions. They tell you nothing about individual users or
-successful installs. Short codes require an online lookup. The full design code works locally.
-See the [privacy policy](PRIVACY.md) for details.
+Short codes need an online lookup. Full design codes work locally. Gallery counts include repeat previews, successful code or link copies and visits to Studio. They can’t identify individual users or confirm installations. [Privacy policy](PRIVACY.md)
 
 ## Requirements
 
-- **Herald TV app** and **Herald Home Assistant integration** both on the same current release (Quick Controls require a receiver advertising `style_v3`).
-- On an older TV app without `style_v3`, the Home Assistant integration logs a warning and displays an update note in **Configure → HUD Quick Controls** instead of pushing unsupported chip fields.
-- Colors with alpha (`#AARRGGBB`) need TV app 0.7.4 or newer. An older TV app gets the same color without its alpha.
+- Keep the TV app and Home Assistant integration on the same current release. Quick Controls requires `style_v3`. For older TVs, Home Assistant logs a warning and shows an update note in **Configure → Quick Controls**. It skips unsupported chip fields.
+- Colors with alpha (`#AARRGGBB`) need TV app 0.7.4 or later. Older TVs receive the color without alpha.
 
 ---
 
 ## Quick start
 
-1. In Home Assistant, go to **Settings → Devices & services → Herald**, pick your TV entry, and select **Configure → HUD Quick Controls** (you can also manage or activate **Herald Pro** directly from that same **Configure** menu).
-2. Select up to **3 entities** on Free — or up to **10 entities** with [Herald Pro](https://herald.tbrkr.co/#pro) — in **Entities to show in HUD**. Entities render in the exact order you select them.
-3. Choose **Control appearance** (**Square tiles**, **Control tiles**, **Icon only**, **Status chips**, or **Compact** on Free; **Quick Controls** cards on Pro), **HUD position** (default `Bottom right`), **Bar layout** (`row`/`column` on Free; `grid` on Pro), and optionally expand the collapsible **Panel styling**, **HUD behavior**, or **Advanced per-entity overrides** sections for Pro dock styling, auto-close, or per-entity YAML overrides.
-4. Select **Submit** (check **Customize entity labels next** first if you want shorter tile names like `Sconces` or `Garage`).
-5. Open the HUD on the TV:
-   - Press and hold **Back** in **Herald with remote shortcut** (with **HUD** selected in **Herald → Remote shortcut**), or
-   - Call `herald.set_hud` with `state: open` (or toggle `switch.<tv>_hud`).
+1. In Home Assistant, open **Settings → Devices & services → Herald**. Select your TV and choose **Configure → Quick Controls**. You can also manage **Herald Pro** from **Configure**.
+2. Under **Entities to show**, choose up to 3 entities with Free or 10 with [Herald Pro](https://herald.tbrkr.co/#pro). The TV keeps your order.
+3. Choose **Control appearance**, **HUD position** (default **Bottom right**), **Bar layout** and **Look**. Open **Panel and dock**, **HUD behavior and labels** or **Advanced YAML overrides** for more options.
+4. To shorten names, select **Customize entity labels next**. Choose **Submit**.
+5. Open the HUD. In the Remote shortcut edition, enable **Hold Back** and set **Display → More options → Shortcut opens → HUD**, then hold Back. On either edition, call `herald.set_hud` with `state: open` or toggle `switch.<tv>_hud`.
 
-When the HUD opens with a Quick Controls drawer (or with `hud_close_visibility: never`), Herald automatically focuses your first control so you can navigate and press **OK** immediately.
+With a Quick Controls drawer or `hud_close_visibility: never`, the HUD focuses the first control. Press **OK** to use it.
 
 ---
 
@@ -142,16 +107,16 @@ When the HUD opens with a Quick Controls drawer (or with `hud_close_visibility: 
 
 ### Quick Controls drawer (vertical or horizontal)
 
-Select **Quick Controls** (`quick_control`) for filled Material-style cards with automatic high-contrast text, crisp focus rings, snappy state crossfades, instant optimistic toggle feedback, and animated icons:
+Select **Quick Controls cards** (`quick_control`) for filled cards with high-contrast text, focus rings, animated icons and immediate feedback when you toggle a control.
 
-- In a 2-column side **grid** (`bottom_right`, `bottom_left`, `top_right`, `top_left`), Herald lays cards out in staggered masonry: **tall** climate hero cards (with a top-right ambient room-temperature pill), **medium** dimmers/fans/covers/media/numbers, and **compact** single-row toggles/cameras/locks.
-- In a **horizontal row** (`bottom` or `top`), every card uses uniform rounded proportions below the optional title + live clock header.
+- A side grid (`bottom_right`, `bottom_left`, `top_right` or `top_left`) staggers cards in two columns. Tall climate cards show room temperature. Dimmers, fans, covers, media players and numbers use medium cards. Toggles, cameras and locks use compact cards.
+- A horizontal row (`bottom` or `top`) uses equal-sized cards below the optional title and clock.
 
 ![Quick Controls horizontal bottom drawer with Quick Controls title, live clock, and six uniform rounded cards](images/quick-controls-bottom.webp)
 
 ### Control Center tiles, square grids & icon docks
 
-Prefer translucent HUD glass over solid filled cards? Switch **Control appearance** at any time without losing your entity list or custom labels:
+Change **Control appearance** anytime. Your entities and custom labels stay in place.
 
 ![Control Center 2-up square tile grid in a dark panel dock at bottom right](images/quick-controls-square.webp)
 
@@ -159,29 +124,29 @@ Prefer translucent HUD glass over solid filled cards? Switch **Control appearanc
 
 | Appearance | Best for | Visual summary |
 |---|---|---|
-| `quick_control` | Filled Quick Controls drawer | Solid ON-state fill (`#87D1EB` default or preset/custom hex) + `#3A4246` OFF fill, white focus ring, staggered 2-col heights, animated `spin`/`pulse` icons, corner `badge` pills |
-| `square` | 2-up Control Center grid (default) | Translucent glass cards with icon badge, 2-line title/status, toggle/level/lock cue, and bottom progress bar |
-| `tile` | Vertical sidebar column | Wide horizontal cards with icon badge, 2-line status, and right-side toggle switch, chevron, level, or lock dot |
-| `icon` | Minimal floating dock | Compact square or circular icon-only buttons (circular buttons render dimmers/levels as a concentric ring) |
-| `chip` | Classic Herald status row | Standard pill/rounded chips with inline live values (`Lamps 75%`, `Patio 72°F`) |
-| `compact` | Tight status strip | Smaller padding and typography for dense bars |
+| `quick_control` | Filled cards (Pro) | On uses `#87D1EB` or a preset or custom color. Off uses `#3A4246`. Cards have a white focus ring, staggered heights, `spin` or `pulse` icons and corner badges. |
+| `square` | Square tiles (default) | Translucent tiles with an icon, two text lines, a toggle, level or lock indicator and a progress bar |
+| `tile` | Vertical sidebar | Wide tiles with an icon, two status lines and a toggle, arrow, level or lock indicator |
+| `icon` | Floating dock | Square or circular buttons. Circles show levels as a ring. |
+| `chip` | Status row | Pill or rounded chips with live values such as `Lamps 75%` or `Patio 72°F` |
+| `compact` | Small status bar | Smaller text and less padding |
 
 ### Panel & styling options
 
-Every setting below applies to the Quick Controls bar independently of your regular status chips:
+These settings apply to Quick Controls separately from your other status chips.
 
 | Option | Values | Default |
 |---|---|---|
-| **Theme look** | Inherit TV chip look, **`quick-controls`** (dark slate & ice blue), or any of Herald's 24 built-in / custom Looks (`viewport`, `ember`, `daylight`, `paper-note`, `blueprint`, `vfd`, `terminal`, `terracotta`, `swiss`, etc.) — skins dock backdrop, border, header, OFF/ON tiles, focus ring, corners, font, and tooltips in one setting | Inherit |
+| **Look** | Match TV status chips, pick one of [24 built-in Looks](STYLES.md#named-looks) or use a custom Look. It sets the dock background, border, title, tiles, focus ring, corners, font and tooltips. With Pro, try `quick-controls` for slate and ice blue. | Match TV status chips |
 | **HUD position** | `bottom_right`, `bottom`, `bottom_left`, `top_right`, `top`, `top_left` | `bottom_right` |
-| **Bar layout** | `grid` (Pro — 2 cols on sides, 2 rows on top/bottom), `column`, `row`, `auto` | `row` (Free) / `grid` (Pro) |
-| **Dock backdrop** | `panel` (Pro — rounded container), `scrim` (subtle dark backing), `none` (floating) | `scrim` (Free) / `panel` (Pro) |
-| **Panel header title** | Single-line text, up to 40 characters (leave empty to hide) | *(empty)* |
-| **Embedded panel clock** | Shows a live clock opposite the panel title (`clock_format` from TV settings) | Off |
-| **Active (ON) card color** | `auto` (follows the selected Look while keeping climate Cool/Heat and live RGB light colors), `sky` (`#87D1EB`), `amber` (`#FFB74D`), `lavender` (`#C2C3EB`), `coral` (`#FFB4AB`), `mint` (`#81C784`), or any `#RRGGBB` or `#AARRGGBB` | `auto` |
-| **Panel background color** | Optional `#RRGGBB` or `#AARRGGBB` override (clear to follow the selected Look automatically). An alpha sets the panel's opacity itself. | Automatic |
-| **Panel background opacity** | `Automatic` (95% Quick Controls cards, 89% panel, 65% scrim) or `0%–100%` in steps of 5 | `Automatic` |
-| **Panel transition** | `auto` (`slide` for Quick Controls panels), `slide`, `fade`, `none` | `auto` |
+| **Bar layout** | `row`, `column`, `auto` or `grid` (Pro). A grid has two columns on the sides or two rows at the top and bottom. | `row` (Free) or `grid` (Pro) |
+| **Dock backdrop** | `scrim` (dark backdrop), `none` (floating) or `panel` (rounded panel, Pro) | `scrim` (Free) or `panel` (Pro) |
+| **Panel title** | One line, up to 40 characters. Leave blank to hide it. | Blank |
+| **Show clock in panel header** | Show the clock opposite the title using the TV’s `clock_format`. | Off |
+| **Color when on** | `auto` follows the Look and keeps climate and RGB light colors. Choose `sky` (`#87D1EB`), `amber` (`#FFB74D`), `lavender` (`#C2C3EB`), `coral` (`#FFB4AB`), `mint` (`#81C784`), `#RRGGBB` or `#AARRGGBB`. | `auto` |
+| **Panel background color** | Use `#RRGGBB` or `#AARRGGBB`. Alpha sets panel opacity. Leave blank to use the Look. | Auto |
+| **Panel background opacity** | Auto uses 95% for cards, 89% for panels and 65% for a scrim. Choose 0–100% in steps of 5. | Auto |
+| **Open and close animation** | `auto` (slide for Quick Controls panels), `slide`, `fade` or `none` | `auto` |
 
 ---
 
@@ -189,14 +154,14 @@ Every setting below applies to the Quick Controls bar independently of your regu
 
 | Remote key | In a row or column | In a 2D grid (`grid`) |
 |---|---|---|
-| **Arrows** | Move along the bar; perpendicular arrows step dimmers, fans, thermostats, volume, or sources | Move in all 4 directions across the grid |
-| **OK (short press)** | Toggle, trigger, open camera, or arm/confirm a guarded action | Toggle, trigger, open camera, enter Temp Adjust on active thermostats, or arm/confirm a guarded action |
-| **Hold OK (~380 ms)** | — | Enter **Adjust Mode** on any steppable tile; use **Left/Right** or **Up/Down** to step the live slider, then **OK** or **Back** to finish |
-| **Back** | Exits confirmation, returns to an open camera monitor, or closes the HUD (one press closes a Quick Controls / `never`-hint HUD when no monitor is open) | Exits Adjust Mode or confirmation first, then returns to an open camera monitor or closes the HUD |
+| **Arrows** | Move along the bar. Use the other two arrows to adjust dimmers, fans, temperature, volume or sources. | Move in all four directions. |
+| **OK** | Toggle, run an action, open a camera or confirm. | Same actions. On active thermostats, adjust the temperature. |
+| **Hold OK (about 380 ms)** | No extra action | On an adjustable tile, use the arrows to change the value. Press **OK** or **Back** to finish. |
+| **Back** | Cancel confirmation, return to a camera or close the HUD. With Quick Controls cards or `never` for the hint, one press closes the HUD if there’s no monitor. | Finish adjusting or cancel confirmation first. Then return to a camera or close the HUD. |
 
-Rapid held arrow presses are coalesced in Home Assistant while the TV animates the slider optimistically in place, so stepping brightness or temperature stays smooth without flooding HA with service calls.
+Hold an arrow for smooth adjustments. The TV moves the slider immediately while Home Assistant combines rapid presses into fewer calls.
 
-When both a corner camera monitor (including a parked or frameless `camera_buttons: on_focus` monitor) and status/control chips are open in the HUD, pressing toward the monitor from the edge chip jumps focus directly onto the monitor's Expand/Dismiss controls. Pressing **OK** again on an already-showing camera tile in Quick Controls closes the camera immediately.
+To focus a corner camera, move to the edge chip and press toward the monitor. This selects the Expand or Dismiss controls, even on a parked or frameless `camera_buttons: on_focus` monitor. Press **OK** on a camera tile again to close that camera.
 
 ---
 
@@ -204,39 +169,40 @@ When both a corner camera monitor (including a parked or frameless `camera_butto
 
 | Domain | Tile display | Live animation | Tap (`OK`) | Stepping / slider | Default confirm |
 |---|---|---|---|---|---|
-| `light` | Live RGB or Kelvin color tint + brightness % | — | Toggle | Brightness (`±10%`, bar) | No |
-| `switch`, `input_boolean` | On / Off | — | Toggle | — | No |
+| `light` | Live RGB or Kelvin color tint + brightness % | None | Toggle | Brightness (`±10%`, bar) | No |
+| `switch`, `input_boolean` | On / Off | None | Toggle | None | No |
 | `fan` | Running / Off + speed % | Speed-scaled `spin` while on | Toggle | Speed (`percentage_step` or `25%`, ticks) | No |
-| `climate` | Mode (`Heat`/`Cool`/`Auto`), target temp, ambient temp corner pill on filled Quick Controls cards | Breathing `pulse` while actively heating/cooling | Enters Temp Adjust (`←→`) while active; double-press confirm to turn back on (restoring last HVAC mode) or toggle dual-setpoint / `step: false` thermostats | Single-setpoint temp (`target_temp_step` or `1°`, ticks); dual-setpoint (`heat_cool`) displays range without stepping | **Yes** (on power toggle) |
-| `camera` | `Live` / `Recording` / `Showing` / `View` (`mdi:doorbell-video` or `mdi:cctv`) | Breathing `pulse` while recording or showing | Opens live `viewport` monitor on this TV (`id: qc_camera`, Expand/Dismiss); tap again to close | — | No |
-| `lock` | `Locked` / `Unlocked` / `Jammed` / `Code needed` | — | Lock immediately; unlock requires confirmation (read-only when `code_format` is set) | — | **Yes** (on unlock) |
-| `cover` | `Open` / `Opening…` / `Closing…` / `Closed` + position % | — | Toggle | Position (`±10%`, bar) when not confirm-guarded | **Yes** (`garage` / `gate`) |
-| `alarm_control_panel` | `Disarmed` / `Armed Home` / `Armed Away` / `Pending…` / `Triggered` | Breathing `pulse` while triggered, arming, or pending | Arms Home (or Away if Home unsupported) only when disarmed and `code_arm_required: false`; never disarms without a code | — | **Yes** |
-| `media_player` | Track title or `Playing`/`Paused`/`Muted` + volume % (or active source) | — | Play/Pause or Power on/off | Volume (`±5%`, segmented) or input source (`step: source`) | No |
-| `number`, `input_number` | Value + range | — | Steps up (wrapping at max) | Value (`step` attribute, bar) | No |
-| `select`, `input_select` | Current option | — | Cycles to next option | Previous / Next option | No |
-| `scene`, `script` | `Scene` / `Script` | — | Activates scene / runs script | — | No |
-| `button`, `input_button` | `Press` | — | Presses button | — | No |
-| `sensor` | Formatted value + unit (live relative timestamps for `timestamp` sensors) | — | Read-only (or custom `tap_service` / `tap_target`) | — | No |
-| `binary_sensor` | Device-class icon + friendly state (`Open`/`Closed`, `Motion`/`Clear`, etc.) | — | Read-only (or custom `tap_service` / `tap_target`) | — | No |
+| `climate` | Mode, target and room temperature (corner badge on filled cards) | `pulse` while heating or cooling | Adjust an active single target with ←→. Confirm to turn power back on in the last HVAC mode or toggle dual targets or `step: false`. | `target_temp_step` or `1°` ticks. `heat_cool` shows a range without adjustment. | **Yes** for power |
+| `camera` | `Live` / `Recording` / `Showing` / `View` (`mdi:doorbell-video` or `mdi:cctv`) | Breathing `pulse` while recording or showing | Opens live `viewport` monitor on this TV (`id: qc_camera`, Expand/Dismiss). Tap again to close | None | No |
+| `lock` | `Locked` / `Unlocked` / `Jammed` / `Code needed` | None | Lock immediately and confirm to unlock (read-only when `code_format` is set) | None | **Yes** (on unlock) |
+| `cover` | `Open` / `Opening…` / `Closing…` / `Closed` + position % | None | Toggle | Position (`±10%`, bar) when not confirm-guarded | **Yes** (`garage` / `gate`) |
+| `alarm_control_panel` | `Disarmed` / `Armed Home` / `Armed Away` / `Pending…` / `Triggered` | `pulse` while triggered, arming or pending | Arm Home (Away if unsupported) only when disarmed and `code_arm_required: false`. The TV can’t disarm it. | None | **Yes** |
+| `media_player` | Track title or `Playing`/`Paused`/`Muted` + volume % (or active source) | None | Play/Pause or Power on/off | Volume (`±5%`, segmented) or input source (`step: source`) | No |
+| `number`, `input_number` | Value + range | None | Steps up (wrapping at max) | Value (`step` attribute, bar) | No |
+| `select`, `input_select` | Current option | None | Cycles to next option | Previous / Next option | No |
+| `scene`, `script` | `Scene` / `Script` | None | Activates scene / runs script | None | No |
+| `button`, `input_button` | `Press` | None | Presses button | None | No |
+| `sensor` | Formatted value + unit (live relative timestamps for `timestamp` sensors) | None | Read-only (or custom `tap_service` / `tap_target`) | None | No |
+| `binary_sensor` | Device-class icon + friendly state (`Open`/`Closed`, `Motion`/`Clear`, etc.) | None | Read-only (or custom `tap_service` / `tap_target`) | None | No |
 
-Entities automatically inherit their Home Assistant `icon` attribute when set (falling back cleanly to the domain icon if an unbundled icon name is rejected by the TV).
+Herald uses the entity’s Home Assistant `icon`. If the TV doesn’t have that icon, Herald uses the domain icon.
 
 ---
 
 ## Safety, confirmations & custom tap actions
 
-- **Double-press confirmation:** Unlocking a `lock`, toggling a `garage` or `gate` cover, toggling `climate` power (when off, dual-setpoint, or `step: false`), or arming an `alarm_control_panel` requires pressing **OK** twice within 3.5 seconds (`Press OK again: …`). Active single-setpoint thermostats instead open Temp Adjust (`←→`) on **OK**, and turning a thermostat back on restores its last active HVAC mode via `climate.set_hvac_mode` so thermostats that default `climate.turn_on` to heat stay in `cool`. Press **Back** to cancel. You can opt out or force confirmation on any tile via `confirm: false` / `confirm: true` in overrides.
-- **PIN / code protection:** Locks with `code_format` display **Code needed** and omit the unlock button. Alarm panels never disarm from the TV and only offer arming when `code_arm_required` is explicitly `false`.
-- **Custom tap actions:** Add `tap_service` (with optional `tap_data`), `tap_target`, and `tap_label` to any entity override—even a read-only `sensor` or `binary_sensor`—to run a Home Assistant service or toggle another entity when you press **OK**. Custom taps on `lock` or `alarm_control_panel` entities still enable confirmation by default unless you set `confirm: false`.
-- **Failure safety:** Actions wait for Home Assistant to accept the service call; if a service fails, the error is logged and domain auto-close is skipped so the HUD stays open.
+- **Confirm with OK.** Press **OK** twice within 3.5 seconds to unlock a `lock`, toggle a `garage` or `gate` cover, switch `climate` power or arm an `alarm_control_panel`. Look for “Press OK again”. Press **Back** to cancel. Set `confirm: true` or `confirm: false` to change a tile’s confirmation rule.
+- **Thermostats.** An active single target opens temperature adjustment (←→) on **OK**. Power toggles apply when off, with dual targets or with `step: false`. Herald restores the last HVAC mode with `climate.set_hvac_mode` so a thermostat that defaults to heat with `climate.turn_on` can resume cooling.
+- **PINs.** A lock with `code_format` shows **Code needed** and has no unlock button. The TV can’t disarm alarm panels. It offers arming only with an explicit `code_arm_required: false`.
+- **Custom actions.** For any entity, including read-only `sensor` and `binary_sensor` tiles, set `tap_service`, optional `tap_data`, `tap_target` and `tap_label` to run a service or toggle another entity with **OK**. Custom taps on locks and alarm panels require confirmation by default unless you set `confirm: false`.
+- **Failed actions.** Herald waits for Home Assistant to accept the service call. If it fails, Herald logs the error and leaves the HUD open.
 
 ---
 
 ## Auto-close timers
 
-- **HUD idle auto-close (`quick_controls_auto_close`):** Writes `display.hud_idle_timeout` (`0–600` seconds) on the TV. Any remote key resets the timer, and auto-close pauses automatically while a camera monitor is open in the HUD. Because `hud_idle_timeout` is a TV-wide setting, choose **Keep TV setting** if you manage it separately via `herald.set_display`.
-- **Auto-close after tapping (`quick_controls_auto_close_domains`):** Immediately closes the HUD after a successful tap on entities in the selected domains (for example, `camera`, `scene`, or `script`).
+- **HUD idle timer for this TV** (`quick_controls_auto_close`) sets `display.hud_idle_timeout` for the whole TV (0–600 seconds). Any remote key resets the timer. It pauses while a camera monitor is open in the HUD. Choose **Keep TV setting** if you manage the timer with `herald.set_display`.
+- **Close HUD after a tap** (`quick_controls_auto_close_domains`) closes the HUD after a successful action in a selected domain, such as `camera`, `scene` or `script`.
 
 ---
 
@@ -244,11 +210,11 @@ Entities automatically inherit their Home Assistant `icon` attribute when set (f
 
 ### Quick label editor
 
-Open **Configure → Quick Control labels** (or check **Customize entity labels next** while saving Quick Controls) to give each entity a short TV-friendly name. Leave a field blank to fall back to Home Assistant’s friendly name.
+Open **Configure → Quick Controls labels** or select **Customize entity labels next** when saving controls. Leave a field blank to use the Home Assistant name.
 
 ### Advanced per-entity overrides (`quick_controls_overrides`)
 
-Supply a YAML map keyed by `entity_id`. Unknown keys are rejected with a form validation error so typos are never silently dropped.
+Enter a YAML map keyed by `entity_id`. Home Assistant flags unknown keys so you can fix typos.
 
 | Key | Type | Effect |
 |---|---|---|
@@ -256,7 +222,7 @@ Supply a YAML map keyed by `entity_id`. Unknown keys are rejected with a form va
 | `icon` | `mdi:...`, `emoji:...`, or built-in | Custom icon (both states) |
 | `icon_on`, `icon_off` | `mdi:...`, `emoji:...`, or built-in | Separate icons for ON vs OFF states |
 | `icon_animation` | `none`, `spin`, `pulse` | Override automatic icon animation |
-| `tile_size` | `auto`, `compact`, `medium`, `tall` | Card height hint in Quick Controls 2-col masonry grids |
+| `tile_size` | `auto`, `compact`, `medium`, `tall` | Card height hint in Quick Controls two-column grids |
 | `on_color` | preset (`sky`, `amber`, `lavender`, `coral`, `mint`), `#RRGGBB` or `#AARRGGBB` | Per-tile Quick Controls ON-state fill color |
 | `show_room_temp` | boolean (default `true`) | Show/hide the top-right room temperature pill on Quick Controls climate cards |
 | `color` | `#RRGGBB` or `#AARRGGBB` | Custom accent/icon color |
@@ -270,7 +236,8 @@ Supply a YAML map keyed by `entity_id`. Unknown keys are rejected with a form va
 | `muted` | boolean (default `true`) | Initial audio mute state when tapping a `camera` tile |
 | `expanded` | boolean (default `false`) | Open a tapped `camera` tile fullscreen immediately |
 | `preview_camera` | `camera.<id>` | Snapshot camera shown while a tapped `camera` stream connects |
-| `tap_service` | `domain.service` | Custom HA service to call on tap |
+| `crop` | YAML map | [Frame a camera](CAMERAS.md#frame-a-camera) in the corner. Use whole percentages for `x` and `y` (0–100) and `zoom` (100–300). Expand to see the full picture. |
+| `tap_service` | `domain.service` | Custom Home Assistant service to call on tap |
 | `tap_data` | YAML map | Service data passed to `tap_service` |
 | `tap_target` | `domain.entity` | Target entity for `tap_service` (or `homeassistant.toggle` if `tap_service` omitted) |
 | `tap_label` | string (≤ 40 chars) | Custom focus tooltip label for a `tap_service` / `tap_target` action |
@@ -286,8 +253,12 @@ light.living_room_sconces:
   step: 5
 camera.front_door_live_view:
   name: Front Door
-  expanded: true
+  expanded: false
   preview_camera: camera.front_door_snapshot
+  crop:
+    x: 50
+    y: 30
+    zoom: 140
 media_player.denon_avr:
   name: Receiver
   step: source
@@ -304,16 +275,16 @@ cover.side_gate:
 
 ## Limits & behavior notes
 
-- **10 Quick Controls per TV** (3 without Herald Pro). They have their own room on the TV, so status chips from your automations still get **up to 12** however many Quick Controls you use. This needs the TV app and the integration at 0.7.4 or newer. With an older TV app or integration, Quick Controls and status chips share 12, and Home Assistant logs a warning on HTTP 409 when they are full.
-- **`chip_max_visible` (1–10, default 5)** is a TV-wide per-bar cap. When you configure more than 5 Quick Controls, Herald raises `chip_max_visible` automatically once to match your count without clobbering a later manual change on the TV.
-- **Panel header titles** accept up to **40 characters** on a single line.
-- Removing a TV entry from Home Assistant automatically cleans up its `qc_*` chips on the TV, and full syncs prune any orphaned `qc_*` chips.
+- Each TV supports **3 Quick Controls with Free or 10 with Pro**. With both the app and integration at 0.7.4 or later, automations can use up to **12 additional status chips**. Older versions share 12 slots. Home Assistant logs a warning on HTTP 409 when they fill up.
+- **Visible chips per bar** (`chip_max_visible`) applies across the TV. It accepts 1–10 and defaults to 5. If you choose more than 5 controls, Herald raises the limit once to match. It keeps later changes you make on the TV.
+- Panel titles fit up to **40 characters** on one line.
+- Removing a TV entry clears its `qc_*` chips. A full sync removes any leftover `qc_*` chips.
 
 ---
 
 ## Direct API / automation recipe
 
-You can also drive Quick Controls panels directly from automations or scripts using `herald.set_display` and `herald.set_chip` (or `PUT /v1/settings` and `PUT /v1/chips/<id>`):
+Control a panel from Home Assistant with `herald.set_display` and `herald.set_chip`. For scripts, use `PUT /v1/settings` and `PUT /v1/chips/<id>`.
 
 ```yaml
 sequence:
@@ -354,8 +325,8 @@ sequence:
 
 | Symptom | What to check |
 |---|---|
-| No Quick Controls appear when opening the HUD | Confirm the TV app is updated to the same version as the integration (`style_v3`), and open the HUD with **Hold Back** or `herald.set_hud`. |
-| A tile is dimmed and won’t focus | The Home Assistant entity is `unavailable` or `unknown`, or it is a read-only `sensor` / `binary_sensor` / PIN-protected `lock` or `alarm_control_panel`. |
-| Pressing OK does nothing on a lock or garage | Guarded tiles require a **second OK press** within 3.5 seconds while the confirmation tooltip is showing. |
-| Only the first few controls show up | Check **Settings → Display → Visible chips per bar** (`chip_max_visible`), or check HA logs for a 12-chip total cap warning if you also run many status chips. |
-| A panel title or custom color stayed on the TV | Open **Configure → HUD Quick Controls**, clear the field (or choose **Automatic** for opacity), and press **Submit**; Herald diffs against the TV’s live display settings and clears removed fields cleanly even across HA restarts. |
+| No controls in the HUD | Update the TV app and integration to matching versions with `style_v3`. Try **Hold Back** or `herald.set_hud`. |
+| A dimmed tile won’t take focus | Check for `unavailable` or `unknown`. Sensors, PIN-protected locks and alarm panels can be read-only. |
+| A lock or garage door doesn’t respond | Press **OK** again within 3.5 seconds while the confirmation appears. |
+| Only a few controls appear | Check **Display → Visible chips per bar** (`chip_max_visible`). On older versions, look for a 12-chip limit warning in the Home Assistant logs. |
+| A title or color stayed on the TV | Open **Configure → Quick Controls**, clear the field or choose **Auto** for opacity, then select **Submit**. Herald checks the live settings and clears removed fields even after a restart. |

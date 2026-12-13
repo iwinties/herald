@@ -421,7 +421,11 @@ final class CardBoard {
         if (old != null && "showing".equals(old.state)) decision.promoteQueued();
         Entry result = decision.view.get(spec.id);
         if (result == null) result = decision.finished.get(spec.id);
-        return new Transition(e.order, result.answer(), decision.changes);
+        Map<String,Object> answer = result.answer();
+        // Taken while holding the board lock, before this offer can be pressed.
+        // HA can ignore a late event for an earlier card reusing this ID.
+        if (!spec.buttons.isEmpty()) answer.put("event_seq", events.latest());
+        return new Transition(e.order, answer, decision.changes);
     }
 
     synchronized void apply(Transition transition) {
@@ -754,7 +758,13 @@ final class CardBoard {
     }
 
     private Map<String,Object> placeMonitor(MonitorSpec monitor) {
-        CardSpec first = monitor.streams.get(0);
+        CardSpec first = monitor.streams.get(monitor.initialIndex);
+        if (monitor.motionOwner != null) {
+            tick();
+            // Even a concurrent manual post after an HA lookup wins over automatic creation.
+            if (active.containsKey(first.id) || pending.containsKey(first.id))
+                throw new Api.Failure(409, "monitor conflict");
+        }
         if (monitor.withHud) {
             tick();
             if (!backend.overlayAllowed()) throw new Api.Failure(409, "overlay not allowed");
@@ -782,7 +792,9 @@ final class CardBoard {
             promote();
             reconcileHud();
             changed();
-            return e.answer();
+            Map<String,Object> answer = e.answer();
+            answer.put("event_seq", events.latest());
+            return answer;
         }
         Entry before = active.get(first.id);
         boolean wasExpanded = before != null && before.monitor != null && "showing".equals(before.state) && before.expanded;
@@ -790,6 +802,7 @@ final class CardBoard {
         Entry e = active.get(first.id);
         if (e != null && e.spec == first) {
             e.monitor = monitor;
+            e.streamIndex = monitor.initialIndex;
             // A same-ID re-post (a mode switch) stays expanded if it was.
             if (wasExpanded && "showing".equals(e.state)) e.expanded = true;
             if ("showing".equals(e.state)) lastMonitor = e.order;
@@ -876,15 +889,44 @@ final class CardBoard {
      * whether it is on screen, waiting or hidden in the HUD (a hidden one opens at that feed).
      */
     synchronized Map<String, Object> selectMonitorFeed(String id, int index) {
+        return selectMonitorFeed(id, index, null, 0);
+    }
+
+    synchronized Map<String, Object> selectMonitorFeed(String id, int index, String owner, int hold) {
         tick();
         Entry old = active.get(id);
-        if (old == null || old.monitor == null) throw new Api.Failure(404, "unknown monitor");
+        if (old == null) throw new Api.Failure(404, "unknown monitor");
+        if (owner != null && (old.monitor == null || !owner.equals(old.monitor.motionOwner)))
+            throw new Api.Failure(409, "monitor conflict");
+        if (old.monitor == null) throw new Api.Failure(404, "unknown monitor");
         if (old.monitor.wall()) throw new Api.Failure(409, "wall monitor");
         if (index < 0 || index >= old.monitor.streams.size()) throw new Api.Failure(400, "bad index");
+        if (owner != null)
+            old.deadline = hold > 0 ? clock.getAsLong() + hold * 1000L : Long.MAX_VALUE;
         if (index != old.streamIndex) switchFeed(old, index, index > old.streamIndex ? 1 : -1);
         Map<String, Object> answer = active.get(id).answer();
         answer.put("stream_index", index);
         return answer;
+    }
+
+    /** Renew the local timer without changing the feed or recreating a dismissed view. */
+    synchronized Map<String, Object> renewMotionMonitor(String id, String owner, int hold) {
+        tick();
+        Entry e = active.get(id);
+        if (e == null) return Json.fields("ok", true, "renewed", false);
+        if (e.monitor == null || !owner.equals(e.monitor.motionOwner) || e.deadline == Long.MAX_VALUE)
+            throw new Api.Failure(409, "monitor conflict");
+        e.deadline = clock.getAsLong() + hold * 1000L;
+        return Json.fields("ok", true, "renewed", true);
+    }
+
+    synchronized Map<String, Object> closeMotionMonitor(String id, String owner) {
+        tick();
+        Entry e = active.get(id);
+        if (e == null) return Json.fields("ok", true, "closed", false);
+        if (e.monitor == null || !owner.equals(e.monitor.motionOwner) || pending.containsKey(id))
+            throw new Api.Failure(409, "monitor conflict");
+        return Json.fields("ok", true, "closed", delete(id));
     }
 
     synchronized boolean transferFocus(CardSpec from, CardSpec to) {
@@ -897,9 +939,10 @@ final class CardBoard {
         return true;
     }
 
-    synchronized void press(CardSpec spec, int index) {
+    /** True only when a kept event was actually accepted for the current focused card. */
+    synchronized boolean press(CardSpec spec, int index) {
         tick();
-        if (focusOwner() != spec || index < 0 || index >= spec.buttons.size()) return;
+        if (focusOwner() != spec || index < 0 || index >= spec.buttons.size()) return false;
         Entry e = active.get(spec.id);
         Map<String, Object> button = spec.buttons.get(index);
         switch ((String) button.get("action")) {
@@ -907,7 +950,7 @@ final class CardBoard {
                 e.expanded = !e.expanded;
                 if (e.expanded && !spec.sticky()) e.deadline = Math.max(e.deadline, clock.getAsLong() + 60000);
                 changed();
-                return;
+                return false;
             case "event":
                 e.button = (String) button.get("id");
                 Map<String, Object> pressed = Json.fields("id", spec.id, "button", e.button);
@@ -916,7 +959,7 @@ final class CardBoard {
                     pressed.put("stream_index", e.streamIndex);
                 }
                 events.add("card.button", pressed);
-                if (Boolean.TRUE.equals(button.get("keep"))) return; // reported; the card stays
+                if (Boolean.TRUE.equals(button.get("keep"))) return true; // reported; the card stays
                 finish(e, "ended", "button");
                 break;
             case "dismiss":
@@ -925,6 +968,7 @@ final class CardBoard {
         }
         promote();
         reconcileHud();
+        return false;
     }
 
     synchronized void back(CardSpec spec, long uptimeMs) {
@@ -1115,6 +1159,13 @@ final class CardBoard {
         int visible = showing().size();
         Map<String, Object> result = Json.fields("cards_visible", visible, "cards_queued", active.size() - visible,
                 "hud_open", hudOpen, "last_card", last);
+        List<Map<String, Object>> monitors = new ArrayList<>();
+        for (Entry e : active.values()) {
+            if (e.monitor != null) monitors.add(Json.fields("id", e.spec.id, "state", e.state,
+                    "mode", e.monitor.mode, "managed", e.monitor.motionOwner != null,
+                    "stream_index", e.streamIndex, "stream_count", e.monitor.streams.size()));
+        }
+        result.put("active_monitors", monitors);
         if (camera != null) result.put("last_camera", new LinkedHashMap<>(camera));
         return result;
     }

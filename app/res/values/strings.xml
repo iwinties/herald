@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">Herald</string>
     <string name="monitor_shortcut_name">Herald remote shortcut</string>
-    <string name="monitor_shortcut_description">Uses Android\'s AccessibilityService API to detect the TV remote buttons you choose while another app is open, so you can open the Herald HUD, focus a camera monitor, trigger a paired local Home Assistant action, or run Home and Back commands from Home Assistant. Herald does not read screen content, keep a key history, or share data with third parties.</string>
+    <string name="monitor_shortcut_description">Herald uses Android\'s AccessibilityService API to detect your chosen remote buttons while other apps are open. You can open the HUD, focus a camera monitor, trigger a paired local Home Assistant action or send Home and Back commands from Home Assistant. Herald never reads the screen, logs keys or shares data with third parties.</string>
 </resources>

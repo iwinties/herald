@@ -22,6 +22,22 @@ WINDOW = 24 * 60 * 60
 LIMIT = 2
 
 
+async def report_outcome(hass, outcome):
+    """Optional one-shot aggregate. No retries, user content, identifiers or credentials."""
+    if outcome not in ("saved", "restricted", "failed"):
+        return
+    try:
+        async with asyncio.timeout(3):
+            async with async_get_clientsession(hass).post(
+                f"{pro.PRO_BASE_URL}/v1/studio/outcome", data=outcome.encode("ascii"),
+                allow_redirects=False,
+            ):
+                pass
+    except (TimeoutError, aiohttp.ClientError, OSError):
+        # Reporting must never delay, retry or reverse a local save.
+        return
+
+
 class LookupFailed(Exception):
     """The requested short code could not be resolved."""
 
@@ -175,13 +191,13 @@ class Allowance:
             mode, row = self.check(target, fingerprint)
             if mode == "adjust":
                 end = dt_util.as_local(dt_util.utc_from_timestamp(row["until"]))
-                return mode, f"Free adjustments on this TV until {end:%b %d, %H:%M %Z}. This save uses no import."
+                return mode, f"Free adjustments on this TV until {end:%b %d, %H:%M %Z}. This save won’t count as an import."
             if mode == "retry":
-                return mode, "Reapplying this unchanged design uses no import."
+                return mode, "Nothing changed. Saving again won’t use another import."
             if mode == "limit":
-                return mode, "Both free imports are used. Existing designs keep working. Activate Pro for unlimited imports."
-            return mode, (f"{LIMIT - len(self.rows)} of {LIMIT} free imports remaining. "
-                          "Saving uses one. Adjust this named design on this TV for 24 hours.")
+                return mode, "You’ve used both free imports. Saved designs still work. Activate Pro for unlimited imports."
+            return mode, (f"{LIMIT - len(self.rows)} of {LIMIT} free imports left. "
+                          "Saving uses one. You have 24 hours to edit on this TV under the same name and type.")
 
     async def apply(self, target, fingerprint, reviewed, is_pro, save):
         async with self.lock:

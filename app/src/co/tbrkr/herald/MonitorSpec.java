@@ -11,7 +11,10 @@ import java.util.Map;
 final class MonitorSpec {
     final List<CardSpec> streams;
     final String preload;
+    final String motionOwner;
+    final int initialIndex;
     final boolean withHud;
+    final boolean hasFeedButtons;
     /** single, rotate or wall (PLAN-20261201-camera-wall). */
     final String mode;
     /** Seconds between automatic advances; 0 means manual only. */
@@ -51,6 +54,12 @@ final class MonitorSpec {
     }
 
     MonitorSpec(Map<String, Object> request, Settings settings) {
+        this(request, settings, null, 0);
+    }
+
+    MonitorSpec(Map<String, Object> request, Settings settings, String owner, int index) {
+        motionOwner = owner;
+        initialIndex = index;
         for (String field : request.keySet())
             if (!Arrays.asList("streams", "preload", "visibility", "id", "title", "category", "look", "icon", "style",
                     "mode", "interval", "max", "start", "buttons").contains(field))
@@ -76,6 +85,7 @@ final class MonitorSpec {
         Object input = request.get("streams");
         List<?> sources = input instanceof List ? (List<?>)input : Collections.singletonList(input);
         if (sources.isEmpty() || sources.size() > 16) throw CardSpec.bad("streams");
+        if (index < 0 || index >= sources.size()) throw new Api.Failure(400, "bad index");
         Map<String,Object> card = new LinkedHashMap<>(request);
         card.remove("streams");
         card.remove("preload");
@@ -98,13 +108,20 @@ final class MonitorSpec {
         card.put("buttons", custom == null ? Arrays.asList(Json.fields("id","expand","label","Expand","action","expand"),
                 Json.fields("id","dismiss","label",withHud ? "Dismiss monitor" : "Dismiss","action","dismiss"))
                 : monitorButtons(custom));
+        Object sharedButtons = card.get("buttons");
+        boolean perFeed = false;
         List<CardSpec> parsed = new ArrayList<>();
         for (Object source : sources) {
             Map<String,Object> video = source instanceof String ? Json.fields("url", source)
                     : new LinkedHashMap<>(CardSpec.object(source, "streams"));
             Object name = video.remove("name");
+            // A wall has one focus target per page, so only page-wide controls are meaningful.
+            if (wall() && video.containsKey("buttons")) throw CardSpec.bad("streams");
+            perFeed |= video.containsKey("buttons");
+            card.put("buttons", video.containsKey("buttons")
+                    ? monitorButtons(video.remove("buttons")) : sharedButtons);
             for (String field : video.keySet())
-                if (!Arrays.asList("url","whep","webrtc","mjpeg","snapshot","tcp","muted","timeout","preview","cert_sha256","decoder","buffer_ms","headers").contains(field))
+                if (!Arrays.asList("url","whep","webrtc","mjpeg","snapshot","tcp","muted","timeout","preview","cert_sha256","decoder","buffer_ms","headers","crop").contains(field))
                     throw CardSpec.bad("streams");
             if (name != null && (!(name instanceof String) || ((String)name).trim().isEmpty()))
                 throw CardSpec.bad("streams");
@@ -113,6 +130,7 @@ final class MonitorSpec {
             card.put("video", video);
             parsed.add(new CardSpec(card, settings));
         }
+        hasFeedButtons = perFeed;
         if (wall()) {
             Object title = request.get("title");
             String pageTitle = title instanceof String ? (String) title : "Cameras";

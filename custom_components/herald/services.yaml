@@ -1,6 +1,6 @@
 show_card:
   name: Show card
-  description: Display text, buttons, an image or live video over the current TV app.
+  description: Show text, buttons, an image or live video over the current TV app.
   fields:
     device_id:
       name: TVs
@@ -8,7 +8,7 @@ show_card:
         device:
           integration: herald
           multiple: true
-      description: Omit all targets to use every connected TV. Spoken cards also reach configured speakers.
+      description: Leave all targets empty to reach every connected TV. Spoken cards also play on configured speakers.
     id:
       name: ID
       selector:
@@ -39,35 +39,45 @@ show_card:
       name: From
       selector:
         text: {}
+    camera_toggle:
+      name: Toggle this camera
+      description: Select one TV and a dedicated card ID. Call again to close just this view.
+      selector:
+        boolean: {}
+    camera_controls: &herald_camera_controls
+      name: Camera controls
+      description: Give each reply an ID and label. Free fits three replies and Dismiss. With up to two replies, you also get Expand. Pro fits four replies and both controls. Pro can limit a button to one feed on a single or rotating monitor, starting at index 0.
+      selector:
+        object: {}
     buttons:
       name: Buttons
-      description: Up to three buttons with id, action (event, expand or dismiss), and a label, an icon (mdi:... or emoji:...) or both. keep true on an event button reports the press without closing the card.
+      description: Use up to 4 buttons on Free, 6 on Pro or 3 on older TVs. Give each an id, an action (event, expand or dismiss) and a label, icon (mdi:… or emoji:…) or both. Set keep to true on an event button to report the press and leave the card open.
       selector:
         object: {}
     metrics:
       name: Metric rows (Herald Pro)
-      description: Herald Pro. Up to six configurable key/value rows with optional 0–100 progress bars and custom colors — show any sensors, energy, server stats, timers, scores, or live-updating status from HA, MQTT, or scripts.
+      description: Show up to 6 label and value pairs from Home Assistant, MQTT or scripts. Add colors and progress bars (0–100) for readings, timers or scores.
       selector:
         object: {}
     web:
-      name: Embedded Lovelace / Web card (Herald Pro)
-      description: Herald Pro. Float a Home Assistant Lovelace view or web page directly over live TV (url or lovelace_path starting with /, plus optional height, zoom, and interactive). Cannot be combined with video.
+      name: Dashboard or web card (Herald Pro)
+      description: Show a web page (url) or Home Assistant dashboard (lovelace_path starting with /). You can set height, zoom and interactive. Leave video empty.
       selector:
         object:
           fields:
             url: {label: "Page URL (http/https)", selector: {text: {}}}
-            lovelace_path: {label: "Home Assistant dashboard path (e.g. /lovelace/weather?kiosk — requires local trusted-network login)", selector: {text: {}}}
-            height: {label: "Height in 1080p px (0 = auto-fit, or 120–900)", selector: {number: {min: 0, max: 900, step: 10, mode: box}}}
+            lovelace_path: {label: "Dashboard path (such as /lovelace/weather?kiosk). Requires local trusted-network login.", selector: {text: {}}}
+            height: {label: "Height in 1080p pixels (120–900 or 0 to fit)", selector: {number: {min: 0, max: 900, step: 10, mode: box}}}
             zoom: {label: Zoom (%), selector: {number: {min: 50, max: 200, step: 5, mode: box}}}
-            interactive: {label: Allow pointer / touch interaction, selector: {boolean: {}}}
+            interactive: {label: Allow touch or pointer input, selector: {boolean: {}}}
     image:
       name: Image
-      description: Use url (with optional headers map for bearer or custom auth), camera, media, path, key, data, or icon. Animated GIFs animate on Android 9+ TVs.
+      description: Use url, camera, media, path, key, data or icon. For URLs, add a headers map for bearer or custom authentication. GIFs animate on Android 9 and later.
       selector:
         object: {}
     video:
       name: Video
-      description: Use url, camera, whep, mjpeg, or snapshot for live video. Optional transport (auto, stream, webrtc, hls, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100-10000), preview_camera, or verify_ssl false for rtsps. Optional headers map for direct mjpeg or snapshot URLs.
+      description: "Use url, camera, whep, mjpeg or snapshot. You can set transport (auto, stream, webrtc, hls, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100–10000) preview_camera and crop (x/y 0–100, zoom 100–300). Expand shows the full frame. Direct mjpeg and snapshot URLs accept a headers map. For rtsps, verify_ssl: false turns off certificate checks."
       selector:
         object: {}
     style: &herald_card_style
@@ -310,7 +320,7 @@ show_card:
       name: Request ID
       selector:
         text: {}
-      description: Optional. Reuse for retries of the same announcement.
+      description: Reuse this ID if you retry the same announcement.
     volume:
       name: TV announcement volume
       selector:
@@ -353,7 +363,7 @@ show_card:
         boolean: {}
     audio_focus:
       name: TV audio focus (spoken cards)
-      description: Applies when announce is enabled. None mixes audio, Duck lowers TV volume, Pause pauses playback while sounding. (For card-level style overrides, use style.audio_focus.)
+      description: When announce is on, none mixes audio. With duck or pause, Herald asks other apps to lower their volume or pause during speech. Use style.audio_focus for the whole card.
       selector:
         select:
           options:
@@ -407,7 +417,7 @@ show_card:
           custom_value: true
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -415,7 +425,7 @@ show_card:
           multiple: true
 clear_card:
   name: Clear card
-  description: Remove a card by ID, category, or all cards.
+  description: Remove one card by ID, all cards in a category or every card.
   fields:
     device_id:
       name: TVs
@@ -423,7 +433,7 @@ clear_card:
         device:
           integration: herald
           multiple: true
-      description: Leave both TV fields empty to use every connected TV.
+      description: Leave both TV fields empty for all connected TVs.
     id:
       name: ID
       selector:
@@ -448,7 +458,7 @@ clear_card:
         boolean: {}
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -464,7 +474,7 @@ set_chip:
         device:
           integration: herald
           multiple: true
-      description: Leave both TV fields empty to use every connected TV.
+      description: Leave both TV fields empty for all connected TVs.
     id:
       name: ID
       selector:
@@ -475,7 +485,7 @@ set_chip:
         text: {}
     sublabel:
       name: Sublabel
-      description: Optional secondary status line shown under the title in tile and square modes (up to 40 characters).
+      description: Show up to 40 characters under the title on control and square tiles.
       selector:
         text: {}
     priority:
@@ -495,7 +505,7 @@ set_chip:
         text: {}
     visibility:
       name: When it shows
-      description: Overrides the TV's status chip visibility for this chip. Leave empty to follow the TV.
+      description: Choose when this chip appears. Leave blank to use the TV setting.
       selector:
         select:
           options:
@@ -511,31 +521,31 @@ set_chip:
             id: {label: Action ID, required: true, selector: {text: {}}}
             label: {label: Tooltip, required: true, selector: {text: {}}}
             keep: {label: Keep chip after pressing OK, selector: {boolean: {}}}
-            step: {label: Allow remote step arrows (requires keep), selector: {boolean: {}}}
+            step: {label: Adjust with remote arrows (requires keep), selector: {boolean: {}}}
             step_hint: {label: "Step hint (e.g. Brightness, Volume)", selector: {text: {}}}
-            confirm: {label: Require second OK press to confirm, selector: {boolean: {}}}
-            confirm_label: {label: Confirmation tooltip prompt, selector: {text: {}}}
+            confirm: {label: Press OK twice to confirm, selector: {boolean: {}}}
+            confirm_label: {label: Confirmation message, selector: {text: {}}}
     occurrence:
       name: Reminder occurrence
-      description: An identifier for this particular reminder. Requires a button and returns with its action.
+      description: Give this reminder an ID. It needs a button and returns the ID with the button action.
       selector: {text: {}}
     outside_until:
       name: Also show until
-      description: Unix timestamp in whole seconds when an on-demand chip returns to HUD-only.
+      description: Unix time in whole seconds when this chip returns to the HUD only.
       selector: {number: {min: 0, max: 253402300799, mode: box}}
     timer_entity:
       name: Home Assistant timer
-      description: Automatically mirror a timer entity (live countdown when active, paused text when paused, cleared when idle).
+      description: Follow a timer. The chip counts down while active, shows when paused and clears when idle.
       selector:
         entity:
           domain: timer
     countdown_until:
       name: Countdown until
-      description: Unix timestamp in whole seconds for a live local 1 Hz countdown on the TV.
+      description: Enter the end time in whole Unix seconds. The TV counts down once a second.
       selector: {number: {min: 0, max: 253402300799, mode: box}}
     countdown_format:
       name: Countdown format
-      description: How the remaining time is displayed (requires countdown_until or timer_entity).
+      description: Choose a countdown format. Set countdown_until or timer_entity first.
       selector:
         select:
           options:
@@ -544,7 +554,7 @@ set_chip:
           - {label: Compact (14m / 1h 20m), value: short}
     state:
       name: Toggle state
-      description: Optional stateful highlight for HUD quick-control chips (on highlights the chip with its accent color).
+      description: Choose on to highlight this Quick Controls chip in its accent color.
       selector:
         select:
           options:
@@ -552,7 +562,7 @@ set_chip:
           - {label: "Off", value: "off"}
     kind:
       name: Chip kind
-      description: Distinguishes passive status indicators from interactive HUD quick controls.
+      description: Choose a status indicator or an interactive Quick Control.
       selector:
         select:
           options:
@@ -560,7 +570,7 @@ set_chip:
           - {label: Quick control, value: control}
     variant:
       name: Presentation variant
-      description: Choose classic chip, Control Center tile, 2-up square tile, Quick Controls card, icon-only dock button, or compact badge.
+      description: Choose a status chip, control tile, square tile, Quick Controls card, icon or compact badge.
       selector:
         select:
           options:
@@ -572,7 +582,7 @@ set_chip:
           - {label: Compact, value: compact}
     icon_animation:
       name: Icon animation
-      description: Optional live icon animation (spin for active fans, pulse for active climate/recording).
+      description: Spin an active fan icon or pulse a climate or recording icon.
       selector:
         select:
           options:
@@ -581,12 +591,12 @@ set_chip:
           - {label: Pulse, value: pulse}
     badge:
       name: Corner badge
-      description: Short secondary corner badge shown on Quick Controls cards (for example, room temperature, up to 16 characters).
+      description: Show up to 16 characters in a corner of the card, such as the room temperature.
       selector:
         text: {}
     tile_size:
       name: Card height
-      description: Optional vertical card size hint for Quick Controls staggered grids.
+      description: Set the height of a card in a staggered Quick Controls grid.
       selector:
         select:
           options:
@@ -596,12 +606,12 @@ set_chip:
           - {label: Tall, value: tall}
     on_color:
       name: Active (ON) color
-      description: ON-state card fill hex color (#RRGGBB, or #AARRGGBB with the alpha first) for Quick Controls cards.
+      description: "Set the card color when on. Use #RRGGBB or #AARRGGBB with alpha first."
       selector:
         text: {}
     indicator:
       name: Tile indicator
-      description: Right-side control cue shown in tile mode (toggle pill, action chevron, level readout, or lock status dot).
+      description: Show a toggle, arrow, level or lock indicator on the right of the tile.
       selector:
         select:
           options:
@@ -612,11 +622,11 @@ set_chip:
           - {label: Lock status dot, value: lock}
     order:
       name: Sort order
-      description: Optional explicit sort position (0-999) so chips stay in a fixed order.
+      description: Set a position from 0 to 999 to keep chips in order.
       selector: {number: {min: 0, max: 999, step: 1, mode: box}}
     meter:
       name: Stepping meter / slider
-      description: Live progress slider shown on the stepping tooltip and tile bottom bar.
+      description: Show the current level in the tooltip and along the bottom of the tile.
       selector:
         object:
           fields:
@@ -717,7 +727,7 @@ set_chip:
           - bottom_right
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -733,14 +743,14 @@ clear_chip:
         device:
           integration: herald
           multiple: true
-      description: Leave both TV fields empty to use every connected TV.
+      description: Leave both TV fields empty for all connected TVs.
     id:
       name: ID
       selector:
         text: {}
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -756,7 +766,7 @@ announce:
         device:
           integration: herald
           multiple: true
-      description: If no TVs, TV entities or speakers are selected, sends to all connected TVs and configured speakers.
+      description: Leave all targets empty to reach every connected TV and configured speaker.
     speakers:
       name: Cast speakers
       selector:
@@ -767,7 +777,7 @@ announce:
       name: Request ID
       selector:
         text: {}
-      description: Optional. Reuse for retries of the same announcement.
+      description: Reuse this ID if you retry the same announcement.
     volume:
       name: TV announcement volume
       selector:
@@ -834,7 +844,7 @@ announce:
         boolean: {}
     audio_focus:
       name: TV audio focus
-      description: None mixes audio, Duck lowers TV volume, Pause pauses playback while sounding.
+      description: Use none to mix audio. With duck or pause, Herald asks other apps to lower their volume or pause during the sound.
       selector:
         select:
           options:
@@ -843,7 +853,7 @@ announce:
           - pause
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -859,7 +869,7 @@ play_sound:
         device:
           integration: herald
           multiple: true
-      description: If no TVs, TV entities or speakers are selected, sends to all connected TVs and configured speakers.
+      description: Leave all targets empty to reach every connected TV and configured speaker.
     speakers:
       name: Cast speakers
       selector:
@@ -870,7 +880,7 @@ play_sound:
       name: Request ID
       selector:
         text: {}
-      description: Optional. Reuse for retries of the same announcement.
+      description: Reuse this ID if you retry the same announcement.
     volume:
       name: TV announcement volume
       selector:
@@ -899,7 +909,7 @@ play_sound:
         text: {}
     audio_focus:
       name: TV audio focus
-      description: None mixes audio, Duck lowers TV volume, Pause pauses playback while sounding.
+      description: Use none to mix audio. With duck or pause, Herald asks other apps to lower their volume or pause during the sound.
       selector:
         select:
           options:
@@ -908,7 +918,7 @@ play_sound:
           - pause
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -924,10 +934,10 @@ stop:
         device:
           integration: herald
           multiple: true
-      description: Leave both TV fields empty to use every connected TV.
+      description: Leave both TV fields empty for all connected TVs.
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -943,14 +953,14 @@ restore_settings:
         device:
           integration: herald
           multiple: true
-      description: Leave both TV fields empty to use every connected TV.
+      description: Leave both TV fields empty for all connected TVs.
     snapshot:
       name: Snapshot
       selector:
         text: {}
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -966,7 +976,7 @@ save_look:
         device:
           integration: herald
           multiple: true
-      description: Leave both TV fields empty to use every connected TV.
+      description: Leave both TV fields empty for all connected TVs.
     id:
       name: ID
       required: true
@@ -1062,7 +1072,7 @@ save_look:
         text: {}
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -1078,7 +1088,7 @@ delete_look:
         device:
           integration: herald
           multiple: true
-      description: Leave both TV fields empty to use every connected TV.
+      description: Leave both TV fields empty for all connected TVs.
     id:
       name: ID
       required: true
@@ -1086,7 +1096,7 @@ delete_look:
         text: {}
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -1110,7 +1120,7 @@ set_hud:
 
 set_display:
   name: Change TV display
-  description: Change the selected clock and screen tint settings on the targeted TVs.
+  description: Change the clock, screen tint, HUD, chips or video decoder on the selected TVs.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
     entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
@@ -1126,7 +1136,7 @@ set_display:
     chip_visibility: {name: Status chip visibility, selector: *herald_status_visibility}
     video_decoder:
       name: Video decoder
-      description: Choose hardware or software video decoding on the TV (auto tries hardware first and falls back to software on decoder errors or stalls).
+      description: Auto tries hardware first and switches to software if the decoder fails or stalls. You can also choose a decoder.
       selector:
         select:
           options:
@@ -1135,7 +1145,7 @@ set_display:
           - {label: Software, value: software}
     hud_close_visibility:
       name: Close HUD hint
-      description: Briefly fades the hint 4 seconds after the HUD opens; Never keeps it hidden while Back still closes the HUD.
+      description: Choose Briefly for a 4-second hint or Never to hide it. Back still closes the HUD.
       selector:
         select:
           options:
@@ -1144,7 +1154,7 @@ set_display:
           - {label: Never, value: never}
     hud_on_card:
       name: HUD when a card arrives
-      description: Pause temporarily hides the HUD while an interactive card is shown and restores it afterward; Keep leaves the HUD open alongside the card; Close dismisses the HUD.
+      description: Pause and restore hides the HUD until the interactive card closes. Keep open shows both. Close HUD dismisses the HUD.
       selector:
         select:
           options:
@@ -1153,19 +1163,19 @@ set_display:
           - {label: Close HUD, value: close}
     hud_idle_timeout:
       name: HUD idle auto-close
-      description: Automatically close the HUD after this many idle seconds (0 disables auto-close).
+      description: Close the HUD after this many idle seconds. Use 0 to keep it open.
       selector: {number: {min: 0, max: 600, step: 5, unit_of_measurement: s, mode: box}}
     chip_look:
       name: Status chip Look
-      description: Default built-in or custom Look ID for status chips and Quick Controls (Pro built-in Looks require Herald Pro).
+      description: Enter a built-in or custom Look ID for status chips and Quick Controls. Pro Looks require Herald Pro.
       selector: {text: {}}
     chip_max_visible:
       name: Visible chips per bar
-      description: Maximum chips shown in each position bar before collapsing extra chips into +N (1–10; applies globally across all bars on the TV).
+      description: Show 1–10 chips per bar on this TV. Extra chips appear as +N.
       selector: {number: {min: 1, max: 10, step: 1, mode: box}}
     chip_layout:
       name: Chip bar layout
-      description: Default layout for chip bars that do not have a per-position override in chip_layouts.
+      description: Set the layout for bars without an override in chip_layouts.
       selector:
         select:
           options:
@@ -1173,8 +1183,8 @@ set_display:
           - {label: Vertical column, value: column}
           - {label: Multi-row / 2-column grid, value: grid}
     chip_layouts:
-      name: Per-position chip layouts
-      description: Override row, column, or grid layout for individual positions (for example, bottom_left as grid while top_right stays row). Set a position to null in YAML to clear its override.
+      name: Chip layout by position
+      description: Choose row, column or grid for each position. For example, use grid at bottom_left and row at top_right. Set a position to null in YAML to clear it.
       selector:
         object:
           fields:
@@ -1185,8 +1195,8 @@ set_display:
             bottom: {label: Bottom, selector: {select: {options: [row, column, grid]}}}
             bottom_right: {label: Bottom right, selector: {select: {options: [row, column, grid]}}}
     chip_docks:
-      name: Per-position dock backdrop
-      description: Optional container backdrop behind a chip or quick-controls bar (none, scrim, or panel). Set a position to null in YAML to clear.
+      name: Dock background by position
+      description: Choose none, scrim or panel for each bar. Set a position to null in YAML to clear it.
       selector:
         object:
           fields:
@@ -1197,8 +1207,8 @@ set_display:
             bottom: {label: Bottom, selector: {select: {options: [none, scrim, panel]}}}
             bottom_right: {label: Bottom right, selector: {select: {options: [none, scrim, panel]}}}
     chip_dock_titles:
-      name: Per-position panel header title
-      description: Optional header title shown at the top of a dock panel (up to 40 characters). Set a position to null in YAML to clear.
+      name: Panel title by position
+      description: Enter up to 40 characters. Set a position to null in YAML to clear it.
       selector:
         object:
           fields:
@@ -1209,8 +1219,8 @@ set_display:
             bottom: {label: Bottom, selector: {text: {}}}
             bottom_right: {label: Bottom right, selector: {text: {}}}
     chip_dock_clocks:
-      name: Per-position embedded panel clock
-      description: Show a live clock in the top-right of the dock panel header. Set a position to null in YAML to clear.
+      name: Panel clock by position
+      description: Show a clock at the top right of the panel. Set a position to null in YAML to clear it.
       selector:
         object:
           fields:
@@ -1222,7 +1232,7 @@ set_display:
             bottom_right: {label: Bottom right, selector: {boolean: {}}}
     chip_dock_colors:
       name: Per-position panel color
-      description: Optional #RRGGBB panel background color per position, or #AARRGGBB whose alpha sets the panel opacity (defaults to #0F1416 for Quick Controls panels, #0E131D for standard panels, #0A0E16 for scrim). Set a position to null in YAML to clear.
+      description: "Use #RRGGBB or #AARRGGBB with alpha first. The defaults are #0F1416 for Quick Controls, #0E131D for standard panels and #0A0E16 for scrims. Set a position to null in YAML to clear it."
       selector:
         object:
           fields:
@@ -1233,8 +1243,8 @@ set_display:
             bottom: {label: Bottom, selector: {text: {}}}
             bottom_right: {label: Bottom right, selector: {text: {}}}
     chip_dock_opacities:
-      name: Per-position panel opacity
-      description: Optional panel opacity (0–100% in multiples of 5) per position. Set a position to null in YAML to clear.
+      name: Panel opacity by position
+      description: Choose 0–100% in steps of 5. Set a position to null in YAML to clear it.
       selector:
         object:
           fields:
@@ -1245,8 +1255,8 @@ set_display:
             bottom: {label: Bottom, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
             bottom_right: {label: Bottom right, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
     chip_dock_transitions:
-      name: Per-position panel transition
-      description: Whole-bar entrance/exit animation per position (none, slide, or fade). Set a position to null in YAML to clear.
+      name: Panel animation by position
+      description: Choose none, slide or fade for each bar. Set a position to null in YAML to clear it.
       selector:
         object:
           fields:
@@ -1269,7 +1279,7 @@ set_display:
     clock_seconds: {name: Show seconds on clock, selector: {boolean: {}}}
     clock_font:
       name: Typeface
-      description: A built-in name, system:<family> for a font on the TV, or google:<Family>[:<weight>] for any Google Font (the TV downloads it once).
+      description: Enter a built-in name, system:<family> for a TV font or google:<Family>[:<weight>] for a Google Font. The TV downloads Google Fonts once.
       selector: &herald_font {select: {custom_value: true, options: [sans, condensed, serif, mono, light, thin, "google:Rubik", "google:Outfit:200"]}}
     clock_weight: {name: Weight, selector: &herald_font_weight {select: {options: [thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
     clock_stroke: {name: Clock text outline, selector: {select: {options: [none, thin, thick]}}}
@@ -1282,17 +1292,17 @@ set_display:
     tint_opacity: {name: Screen tint strength, selector: {number: {min: 0, max: 60, step: 5}}}
     night_start:
       name: Night starts
-      description: Local 24-hour start time for TV night mode (HH:MM, default 22:00). Set equal to Night ends (for example, 00:00) to disable night mode.
+      description: Enter local TV time in HH:MM (default 22:00). To turn off night mode, set both times to the same value, such as 00:00.
       selector: {time: {}}
     night_end:
       name: Night ends
-      description: Local 24-hour end time for TV night mode (HH:MM, default 07:00). Set equal to Night starts (for example, 00:00) to disable night mode.
+      description: Enter local TV time in HH:MM (default 07:00). To turn off night mode, set both times to the same value, such as 00:00.
       selector: {time: {}}
     dnd: {name: Do not disturb (Movie mode), selector: {boolean: {}}}
 
 show_monitor:
   name: Show camera monitor
-  description: Open one persistent card for one camera or a list of up to 16 streams.
+  description: Keep one camera or up to 16 streams on screen in a single card.
   fields:
     device_id:
       name: TVs
@@ -1300,10 +1310,10 @@ show_monitor:
         device:
           integration: herald
           multiple: true
-      description: Leave targets empty to use all connected TVs.
+      description: Leave targets empty for all connected TVs.
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -1368,7 +1378,7 @@ show_monitor:
         text: {}
     visibility:
       name: Visibility
-      description: With HUD waits until you open the status overlay.
+      description: Choose With HUD to show the monitor only when the HUD is open.
       selector:
         select:
           options:
@@ -1376,7 +1386,7 @@ show_monitor:
           - {label: With HUD, value: hud}
     preload:
       name: Preload streams
-      description: Keep additional camera connections open while the monitor is visible.
+      description: Keep extra cameras connected while the monitor is visible.
       selector:
         select:
           options:
@@ -1385,7 +1395,7 @@ show_monitor:
           - {label: All cameras, value: all}
     mode:
       name: Mode
-      description: Show one camera, rotate through them, or show several at once as a wall.
+      description: Show one camera, rotate through cameras or show a camera wall.
       selector:
         select:
           options:
@@ -1394,12 +1404,12 @@ show_monitor:
           - {label: Wall, value: wall}
     interval:
       name: Rotate every
-      description: Seconds before the next camera (rotate) or the next page of the wall. Leave empty to change only with the remote on a wall.
+      description: Seconds between cameras or wall pages. Leave blank to change wall pages only with the remote.
       selector:
         number: {min: 5, max: 600, unit_of_measurement: s}
     max:
       name: Cameras per screen
-      description: Wall only. Up to nine; a TV decodes a limited number of streams at once.
+      description: Show up to 9 cameras per wall page. Some TVs can play fewer streams at once.
       selector:
         number: {min: 1, max: 9}
     start:
@@ -1410,19 +1420,19 @@ show_monitor:
           options:
           - {label: Minimized, value: minimized}
           - {label: Expanded, value: expanded}
+    camera_controls: *herald_camera_controls
     buttons:
       name: Buttons
-      description: Replace Expand and Dismiss with up to three buttons (exactly one dismiss). Event buttons keep the monitor open and report the press with its mode.
+      description: Replace the default controls. Free fits 4 buttons, Pro fits 6 and older TVs fit 3. Include exactly one dismiss button. Event buttons report the press and monitor mode without closing the monitor.
       selector:
         object: {}
     streams:
       name: Streams
-      description: Choose cameras in viewing order. In YAML you can also supply URLs
-        or named source objects (with transport auto/stream/webrtc for camera entities,
-        or direct mjpeg, snapshot, whep, optional headers map for mjpeg/snapshot,
-        decoder, buffer_ms, preview_camera, or verify_ssl false for rtsps). To enter
-        plain URLs in the visual editor without an unknown-entity warning, use Stream
-        URLs below.
+      description: Choose cameras in viewing order. For direct URLs in the visual editor,
+        use Stream URLs below to avoid an unknown entity warning. YAML also accepts URLs
+        and named sources. Use auto, stream or webrtc for camera entities, or direct mjpeg,
+        snapshot or whep. You can set headers for mjpeg and snapshot, plus decoder,
+        buffer_ms, preview_camera and crop. Pro adds per-camera buttons in single or rotate mode. Setting verify_ssl to false skips rtsps certificate checks.
       selector:
         entity:
           domain: camera
@@ -1437,7 +1447,7 @@ show_monitor:
     style: *herald_card_style
 focus_monitor:
   name: Focus camera monitor
-  description: Give the remote back to an open monitor without restarting the stream.
+  description: Use the remote with an open monitor again without restarting the stream.
   fields:
     device_id:
       name: TVs
@@ -1445,10 +1455,10 @@ focus_monitor:
         device:
           integration: herald
           multiple: true
-      description: Leave targets empty to use all connected TVs.
+      description: Leave targets empty for all connected TVs.
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -1459,9 +1469,73 @@ focus_monitor:
       selector:
         text: {}
       description: Leave empty to focus the last used visible monitor on each selected TV.
+follow_motion:
+  name: Follow motion
+  description: Switch cameras with the Follow motion blueprint. Check the automation trace for each TV’s result. Requires Herald Pro.
+  fields:
+    device_id:
+      name: Target TVs
+      description: Choose TVs for managed monitors. Existing monitors use all loaded TVs by default.
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    id:
+      name: Monitor ID
+      description: The default ID is monitor. In existing mode, leave blank to also look for an older follow monitor.
+      selector:
+        text: {}
+    behavior:
+      name: Monitor behavior
+      required: true
+      selector:
+        select:
+          options: [existing, persistent, motion_only]
+    phase:
+      name: Trigger
+      required: true
+      selector:
+        select:
+          options: [motion, quiet, restore, renew]
+    quiet_seconds:
+      name: Quiet period
+      description: A motion-only monitor also closes if the TV stops receiving timer updates.
+      selector:
+        number:
+          min: 10
+          max: 3600
+          mode: box
+          unit_of_measurement: s
+    automation:
+      name: Owning automation
+      required: true
+      selector:
+        entity:
+          domain: automation
+    index:
+      name: Camera position
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 15
+          mode: box
+    sensors:
+      name: Ordered motion sensors
+      required: true
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    cameras:
+      name: Cameras in viewing order
+      selector:
+        entity:
+          domain: camera
+          multiple: true
 select_monitor_feed:
   name: Switch monitor feed
-  description: Shows a chosen feed on a camera monitor that is on screen or waiting in the HUD. Needs Herald Pro.
+  description: Switch cameras on a monitor that’s visible or waiting in the HUD. Requires Herald Pro.
   fields:
     device_id:
       name: TVs
@@ -1469,10 +1543,10 @@ select_monitor_feed:
         device:
           integration: herald
           multiple: true
-      description: Leave targets empty to use all connected TVs.
+      description: Leave targets empty for all connected TVs.
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -1495,7 +1569,7 @@ select_monitor_feed:
           mode: box
 launch_app:
   name: Launch TV app or deep link
-  description: Launch an installed TV app by package name or open a deep-link URI on the selected TVs. Requires Herald Pro.
+  description: Open an installed app by package name or follow a deep link on the selected TVs. Requires Herald Pro.
   fields:
     device_id:
       name: TVs
@@ -1503,10 +1577,10 @@ launch_app:
         device:
           integration: herald
           multiple: true
-      description: Leave targets empty to use all connected TVs.
+      description: Leave targets empty for all connected TVs.
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -1515,18 +1589,18 @@ launch_app:
     package:
       name: Package name
       example: com.google.android.youtube.tv
-      description: Optional Android package name to launch or scope the deep-link URI to. Specify package, uri, or both.
+      description: Open this Android package or limit a deep link to it. Enter package, uri or both.
       selector:
         text: {}
     uri:
       name: Deep-link URI
       example: https://www.youtube.com/watch?v=dQw4w9WgXcQ
-      description: Optional deep-link URI to open on the TV (http, https, or app scheme). Specify package, uri, or both.
+      description: Open an http, https or app link. Enter package, uri or both.
       selector:
         text: {}
 media_command:
   name: Send TV media command
-  description: Send a media playback, volume, or navigation command to the selected TVs. Requires Herald Pro. Home and Back require the Remote shortcut edition.
+  description: Control playback, volume or navigation on the selected TVs with Herald Pro. Home and Back also need the Remote shortcut edition and Accessibility permission.
   fields:
     device_id:
       name: TVs
@@ -1534,10 +1608,10 @@ media_command:
         device:
           integration: herald
           multiple: true
-      description: Leave targets empty to use all connected TVs.
+      description: Leave targets empty for all connected TVs.
     entity_id:
       name: TV notification entities
-      description: Select by entity name instead of TV device.
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
@@ -1564,6 +1638,6 @@ media_command:
     package:
       name: Target package
       example: com.google.android.youtube.tv
-      description: Optional Android package name to target a specific active MediaSession when sending playback commands.
+      description: Limit playback to this Android package. Requires TV app 0.7.8 or later. Leave blank to allow system media keys. Volume and navigation always affect the TV.
       selector:
         text: {}

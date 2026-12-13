@@ -73,11 +73,13 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
             return MediaPlayerState.PAUSED
         if media_state in ("buffering", "connecting"):
             return MediaPlayerState.BUFFERING
-        return (
-            MediaPlayerState.IDLE
-            if data.get("tv_state_v1") is True
-            else MediaPlayerState.ON
-        )
+        # A disconnected listener cannot tell us whether the TV is idle.
+        if (
+            data.get("tv_state_v1") is not True
+            or self._tv().get("notification_listener_connected") is False
+        ):
+            return MediaPlayerState.ON
+        return MediaPlayerState.IDLE
 
     @property
     def app_id(self) -> str | None:

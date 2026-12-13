@@ -94,6 +94,7 @@ class NowPlayingSensor(BoxEntity, SensorEntity):
             "duration_ms": media.get("duration_ms"),
             "position_ms": media.get("position_ms"),
             "artwork_hash": media.get("artwork_hash"),
+            "notification_listener_allowed": tv.get("notification_listener_allowed"),
             "notification_listener_connected": tv.get(
                 "notification_listener_connected"
             ),

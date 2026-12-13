@@ -119,6 +119,36 @@ final class Api {
         }
     }
 
+    /** A fingerprint prevents one automation from taking over a different view. */
+    private Map<String, Object> motion(String id, Map<String, Object> data, Auth.Client client) {
+        Object owner = data.get("owner");
+        if (!(owner instanceof String) || !((String) owner).matches("[a-f0-9]{32}"))
+            throw CardSpec.bad("monitor");
+        if (data.size() == 2 && Boolean.TRUE.equals(data.get("close")))
+            return cards.closeMotionMonitor(id, (String) owner);
+        int hold = 0;
+        if (data.containsKey("hold_seconds")) {
+            try { hold = Settings.integer(data.get("hold_seconds"), "", 100, 3690); }
+            catch (Settings.Invalid bad) { throw CardSpec.bad("monitor"); }
+            if (data.size() == 2) return cards.renewMotionMonitor(id, (String) owner, hold);
+        }
+        int index;
+        try { index = Settings.integer(data.get("index"), "", 0, 15); }
+        catch (Settings.Invalid bad) { throw new Failure(400, "bad index"); }
+        int fields = hold == 0 ? 2 : 3;
+        if (data.size() == fields) return cards.selectMonitorFeed(id, index, (String) owner, hold);
+        if (data.size() != fields + 1 || !(data.get("streams") instanceof java.util.List))
+            throw CardSpec.bad("monitor");
+        Map<String, Object> request = Json.fields("id", id, "streams", data.get("streams"));
+        if (hold > 0) request.put("style", Json.fields("sticky_cap", hold));
+        WebRtcSessions.Claim claim = WebRtcSessions.claim(request, client);
+        try {
+            MonitorSpec spec = new MonitorSpec(request, settings, (String) owner, index);
+            settings.enforceMonitor(spec);
+            return cards.postMonitor(spec);
+        } finally { cards.settle(claim); }
+    }
+
     private Map<String, Object> dispatch(Http.Request req, InputStream in, String path, int queryAt,
             Auth.Client client) throws IOException {
         switch (path) {
@@ -160,6 +190,12 @@ final class Api {
                 status.put("style_v5", true);
                 status.put("focus_hold_v1", true);
                 status.put("monitor_select_v1", true);
+                status.put("monitor_motion_v1", true);
+                status.put("max_card_buttons", ButtonGrid.MAX);
+                status.put("free_card_buttons", Entitlements.FREE_CARD_BUTTONS);
+                status.put("monitor_buttons_v1", true);
+                status.put("camera_crop_v1", true);
+                status.put("media_target_v1", true);
                 status.put("shortcut_status_v1", true);
                 status.put("media_headers_v1", true);
                 status.put("animated_gif_v1", backend.animatedGifSupported());
@@ -245,7 +281,7 @@ final class Api {
                 WebRtcSessions.Claim streams = WebRtcSessions.claim(monitor, client);
                 try {
                     MonitorSpec spec = new MonitorSpec(monitor, settings);
-                    for (CardSpec stream : spec.streams) settings.enforceCard(stream);
+                    settings.enforceMonitor(spec);
                     return cards.postMonitor(spec);
                 }
                 finally { cards.settle(streams); }
@@ -305,6 +341,11 @@ final class Api {
                 if (path.matches("/v1/monitors/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/focus")) {
                     method(req, "POST");
                     return cards.focusMonitor(path.split("/")[3]);
+                }
+                if (path.matches("/v1/monitors/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/motion")) {
+                    method(req, "POST");
+                    entitlements.requirePro("switching monitor feeds");
+                    return motion(path.split("/")[3], body(req, in), client);
                 }
                 if (path.matches("/v1/monitors/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/select")) {
                     method(req, "POST");

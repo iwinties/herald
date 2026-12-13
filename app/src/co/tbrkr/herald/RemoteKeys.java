@@ -170,6 +170,11 @@ final class RemoteKeys {
         return new ArrayList<>();
     }
 
+    /** Back, D-pad directions/center, Enter, Escape and numpad Enter operate the test dialog. */
+    static boolean testNavigation(int code) {
+        return code == 4 || (code >= 19 && code <= 23) || code == 66 || code == 111 || code == 160;
+    }
+
     /** A key code a mapping may use: 1..400 and not reserved for the system. */
     static boolean learnable(int code) {
         return code >= 1 && code <= 400 && !RESERVED.contains(code);
@@ -195,6 +200,14 @@ final class RemoteKeys {
             else if (m.device.equals(device)) return m;
         }
         return any;
+    }
+
+    /** A test is a read-only lookup. Never include the device descriptor in the result. */
+    static String testResult(List<Mapping> keys, int code, String device, String label) {
+        Mapping same = match(keys, code, device);
+        return label + " (key " + code + ")\n\n" + (same == null
+                ? "No match. Choose Add key to assign this button."
+                : "Assigned to " + same.name + ". Settings unchanged.");
     }
 
     static String newId(String name, Set<String> taken) {

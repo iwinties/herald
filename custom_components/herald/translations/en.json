@@ -5,61 +5,66 @@
       "user": {
         "menu_options": {
           "box": "Add a TV",
-          "speakers": "Herald settings (speakers, voice & Pro)"
+          "speakers": "Herald settings (speakers, voice and Pro)"
         }
       },
       "box": {
-        "title": "Connect a TV",
+        "title": "Add a TV",
         "data": {
-          "host": "Host",
+          "host": "TV address",
           "port": "Port"
         },
-        "description": "Use the address shown in Herald → Setup. Enter the host and port separately."
+        "description": "Open Herald → Setup on your TV. Enter the host and port in separate fields."
       },
       "confirm": {
         "title": "Pair {name}",
-        "description": "Wake the TV at {host}. Continue to display its six-digit pairing code."
+        "description": "Wake the TV at {host}. Continue to show a six-digit pairing code on the TV."
       },
       "code": {
-        "title": "Enter the code shown on the TV",
-        "description": "Fingerprint {fingerprint}. Compare it with the TV before entering the code.",
+        "title": "Enter the TV pairing code",
+        "description": "Check that {fingerprint} matches the fingerprint on your TV before you enter the code.",
         "data": {
           "code": "Pairing code"
         }
       }
     },
     "error": {
-      "screen_off": "Turn on the screen",
-      "wrong_code": "Incorrect code",
-      "pairing_disabled": "Pairing is disabled",
-      "too_many_clients": "The client list is full",
-      "expired": "The code expired",
-      "cannot_connect": "Cannot connect to Herald",
-      "other_app": "Something other than Herald answered on this port without HTTPS. PiPup also uses port 7979. On the TV, open Herald → Setup, choose Use port, then enter that port here.",
-      "existing_code": "A code is already on the TV. Use it if you started pairing on the TV or from Home Assistant. If another app requested it, wait two minutes and restart pairing.",
-      "overlay_required": "On Android TV, open Herald → Setup and allow Show cards over other apps. On Fire TV, open Herald → Pairing & clients → Pair an app or script first, then try again to enter the code shown on screen.",
+      "screen_off": "Turn on the TV screen and try again.",
+      "wrong_code": "Check the code on your TV and try again.",
+      "pairing_disabled": "Turn on Allow pairing under Pairing & clients on your TV.",
+      "too_many_clients": "The client list is full. Remove an unused client under Pairing & clients on your TV.",
+      "expired": "This code expired. Start pairing again.",
+      "cannot_connect": "Can’t connect to Herald. Check the address and port in Setup on your TV.",
+      "other_app": "Another app answered without HTTPS. PiPup also uses port 7979. On your TV, open Herald → Setup, select Use port and enter the new port here.",
+      "existing_code": "Your TV already shows a code. Use it only if you started pairing on the TV or in Home Assistant. Otherwise, wait two minutes and start again.",
+      "overlay_required": "On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, choose Pairing & clients → Pair an app or script in Herald, then try again here with the code on your TV.",
       "pairing_locked": "Pairing is temporarily locked. Try again in one minute."
     },
     "abort": {
-      "wrong_device": "This is not the paired box",
-      "already_configured": "Already configured",
-      "unsupported_box": "This box needs Herald API 2 and a valid certificate fingerprint.",
-      "invalid_discovery": "Invalid discovery",
+      "wrong_device": "This TV doesn’t match the one you paired.",
+      "already_configured": "Already set up.",
+      "unsupported_box": "This TV needs Herald API 2 and a valid certificate fingerprint.",
+      "invalid_discovery": "Couldn’t verify the discovered TV. Try adding it by address.",
       "reauth_successful": "Pairing renewed"
     },
     "flow_title": "{name} ({host})"
   },
   "options": {
+    "progress": {
+      "checking_camera": "Checking when video starts, whether it stops and whether the TV tries a backup. The card closes automatically."
+    },
     "step": {
       "init": {
         "menu_options": {
           "speakers": "Cast speakers",
           "voice": "Default voice",
           "pro": "Herald Pro",
-          "quick_controls": "HUD Quick Controls",
+          "quick_controls": "Quick Controls",
           "import_design": "Import website design",
           "themes": "Shared themes",
-          "quick_controls_labels": "Quick Control labels",
+          "connection_test": "Test connection",
+          "camera_test": "Test a camera",
+          "quick_controls_labels": "Quick Controls labels",
           "remote_keys": "Remote keys",
           "tv_control": "TV control",
           "adb_updates": "TV app updates (ADB)"
@@ -90,20 +95,41 @@
           "options": "Voice options"
         }
       },
+      "connection_test": {
+        "title": "Test connection to {tv}",
+        "description": "{result}\n\nThis checks the paired connection without showing a card or opening a camera. Select Submit to return to the menu."
+      },
+      "camera_test": {
+        "title": "Test a camera",
+        "description": "Show a muted card on **{tv}** for 12 seconds. Start with Automatic. Repeat during playback to compare routes without changing saved settings. Direct streams require a camera URL the TV can reach. Closing the test leaves the card until its timer ends.",
+        "data": {
+          "camera": "Camera",
+          "route": "Playback for this test",
+          "still": "Optional snapshot camera with a recent timestamp"
+        }
+      },
+      "camera_result": {
+        "title": "Camera test result",
+        "description": "{outcome}\n\n**Preparation in Home Assistant** · {preparation}\n\n**From TV acceptance**\n\nStill · {still}  \nFirst video frame · {timing}\n\n**Primary stream** · {transport}\n\n**Backup view** · {backup}\n\n**Previous successful test on this TV** · {previous}\n\nCopy these results for support. Select Submit to return to the menu."
+      },
+      "camera_unavailable": {
+        "title": "Camera test unavailable",
+        "description": "No confirmed result. Check that the TV is online, Herald can show cards over other apps and the camera plays in Home Assistant. If you chose a specific route, try Automatic. Select Submit to return to the menu."
+      },
       "remote_keys": {
         "title": "Remote keys",
         "menu_options": {
-          "remote_keys_add": "Add a key",
-          "remote_keys_edit": "Edit a key",
-          "remote_keys_remove": "Remove a key"
+          "remote_keys_add": "Add key",
+          "remote_keys_edit": "Edit key",
+          "remote_keys_remove": "Remove key"
         }
       },
       "remote_keys_add": {
         "title": "Add a remote key",
-        "description": "Select Submit, then press the button on the TV remote within 20 seconds."
+        "description": "Select Submit, then press a remote button within 20 seconds."
       },
       "remote_keys_name": {
-        "title": "Configure remote key",
+        "title": "Set up a remote key",
         "data": {
           "name": "Name",
           "press": "Press",
@@ -135,31 +161,31 @@
         "title": "TV control",
         "description": "{edition_note}",
         "data": {
-          "tv_volume_enabled": "Volume and mute from Home Assistant"
+          "tv_volume_enabled": "Allow volume and mute commands from Home Assistant"
         },
         "data_description": {
-          "tv_volume_enabled": "Turn this on only if the TV volume changes when Home Assistant sends volume commands. When the remote controls TV volume directly (HDMI-CEC volume control off), the box ignores them."
+          "tv_volume_enabled": "Turn this on only if Home Assistant can change the TV volume. If your remote controls the TV directly and HDMI-CEC volume control is off, the box ignores these commands."
         }
       },
       "adb_updates": {
-        "title": "TV app updates (LAN ADB)",
-        "description": "Optionally let Home Assistant's Herald app update entity install signed GitHub Releases over LAN ADB (verifies SHA-256 and release certificate before pushing; preserves Accessibility permissions). You can also switch between Standard and Remote shortcut editions here.\n\nDetected TV edition: {detected_edition}\nADB key fingerprint (MD5): {fingerprint}",
+        "title": "TV app updates (ADB)",
+        "description": "Home Assistant can install signed GitHub releases over local ADB. It checks the SHA-256 hash and signing certificate first and keeps your Accessibility permissions. You can also switch between Standard and Remote shortcut.\n\nDetected edition · {detected_edition}\nADB key fingerprint (MD5) · {fingerprint}",
         "data": {
-          "adb_update_enabled": "Enable one-click LAN ADB updates on this TV",
+          "adb_update_enabled": "Allow one-click ADB updates on this TV",
           "adb_restart_enabled": "Restart Herald over ADB if it stops answering",
           "adb_port": "ADB TCP port",
           "adb_edition": "APK edition to install",
-          "adb_key_path": "Optional existing ADB private key path (blank creates /config/.storage/herald_adbkey)"
+          "adb_key_path": "ADB private key path (leave blank to create /config/.storage/herald_adbkey)"
         },
         "data_description": {
-          "adb_restart_enabled": "Only when TV app updates over ADB are on. Home Assistant asks Herald to start again after 2 minutes without an answer, at most every 15 minutes."
+          "adb_restart_enabled": "Requires ADB updates. After 2 minutes without a reply, Home Assistant asks Herald to restart. It tries at most once every 15 minutes."
         }
       },
       "pro": {
         "title": "Herald Pro",
-        "description": "{pro_status}\n\nUnlock Herald Pro once at herald.tbrkr.co ($5.99 one-time for all TVs in your home) — or scan the QR code under Settings → Herald Pro on any TV and Home Assistant will sync it to every paired TV automatically.",
+        "description": "{pro_status}\n\nPay $5.99 once at herald.tbrkr.co for all the TVs in your home. On a TV with the GitHub edition, choose Herald Pro → Activate by phone and scan the QR code. Home Assistant shares the license with your paired TVs.",
         "data": {
-          "license_key": "Optional Polar license key or offline token (HRLD1...)",
+          "license_key": "Polar license key or offline token (HRLD1…, optional)",
           "clear_license": "Remove stored household license from Home Assistant"
         }
       },
@@ -172,24 +198,24 @@
       },
       "share_design": {
         "title": "Share a design",
-        "description": "Paste the full design code from [Design Studio]({editor_url}). Review it before sharing. This creates a separate copy online without changing a TV or using an import.",
+        "description": "Paste the full design code from [Design Studio]({editor_url}). You can review it before sharing. Sharing creates an online copy without changing your TV or using an import.",
         "data": { "design": "Full design code" }
       },
       "publish_theme": {
         "title": "Review your theme",
-        "description": "**{summary}**\n\nAnyone with the code can see this name, visual settings and any labels. Keep personal details out. Your local device selections and actions stay in Home Assistant. Confirming sends the theme and signed household authorization to Herald over HTTPS.",
+        "description": "**{summary}**\n\nAnyone with the code can see the name, settings and labels. Leave out personal details. Devices and actions stay in Home Assistant. Confirming sends the theme and signed household license to Herald over HTTPS.",
         "data": {
-          "listed": "Also list in the public gallery",
-          "confirm": "Create this shareable code online"
+          "listed": "List this theme in the public gallery",
+          "confirm": "Create a theme code online"
         }
       },
       "theme_created": {
         "title": "Theme shared",
-        "description": "**{visibility} · {code}**\n\n[Open the shared preview]({url}). Save this code before closing. Anyone with it can open the theme. Use Shared themes to remove it later."
+        "description": "**{visibility} · {code}**\n\n[Preview your theme]({url}). Save the code before closing. Anyone with it can open the theme. To remove it, choose Shared themes → Remove a theme."
       },
       "remove_theme": {
         "title": "Remove a shared theme",
-        "description": "Enter a code you created. Confirming sends the code and signed household authorization to Herald. This permanently removes the code and gallery listing. Saved copies keep working.",
+        "description": "Enter a code you created. Confirming sends the code and signed household license to Herald over HTTPS. This permanently removes the code and listing. Saved copies still work.",
         "data": {
           "code": "Theme code",
           "confirm": "Permanently remove this code"
@@ -197,8 +223,11 @@
       },
       "import_design": {
         "title": "Import website design",
-        "description": "Paste a design from the [Herald editor]({editor_url}) for local import, or enter a short theme code (HT-XXXX-XXXX) to fetch it from Herald online. Review before applying. Two free imports per Home Assistant installation. Adjust each named design on that TV for 24 hours. Pro unlocks unlimited imports.",
-        "data": { "design": "Design or theme code" }
+        "description": "Paste the full [Design Studio]({editor_url}) code to import locally. A theme code (HT-XXXX-XXXX) fetches the design online. Review before applying.\n\nEach Home Assistant installation includes two free imports. You have 24 hours to edit on the same TV under the same name and type. Pro TVs have unlimited imports.",
+        "data": {
+          "design": "Design or theme code",
+          "report_outcome": "Optional. Send only this attempt’s result (saved, restricted or failed) to herald.tbrkr.co. The service sees your network address."
+        }
       },
       "review_design": {
         "title": "Review {name} on {tv}",
@@ -214,71 +243,71 @@
           "slot_8": "Control 8",
           "slot_9": "Control 9",
           "slot_10": "Control 10",
-          "confirm": "Apply this design to the selected TV"
+          "confirm": "Apply to this TV"
         }
       },
       "quick_controls": {
-        "title": "HUD Quick Controls",
-        "description": "{tv_summary}\n\n[Preview a layout]({editor_url}) or try a sample room under Herald Pro on the TV.",
+        "title": "Quick Controls",
+        "description": "{tv_summary}\n\n[Preview in Design Studio]({editor_url}) or try a sample room under Herald Pro on your TV.",
         "data": {
-          "quick_controls": "Entities to show in HUD",
+          "quick_controls": "Entities to show",
           "quick_controls_position": "HUD position",
           "quick_controls_appearance": "Control appearance",
           "quick_controls_layout": "Bar layout",
-          "quick_controls_look": "Theme look"
+          "quick_controls_look": "Look"
         },
         "data_description": {
-          "quick_controls": "Select up to 3 entities on Free or up to 10 with Herald Pro (per TV). Rendered in exact selection order (controls, live cameras, and sensors).",
-          "quick_controls_look": "Skins the panel, tiles, corners, font, and tooltips in one setting."
+          "quick_controls": "Choose up to 3 entities per TV with Free or 10 with Pro. Controls, cameras and sensors appear in the order you select them.",
+          "quick_controls_look": "Set the panel, tiles, corners, font and tooltips together."
         },
         "sections": {
           "panel_styling": {
-            "name": "Panel & dock styling",
-            "description": "Customize the Quick Controls backdrop, room title, clock, colors, and open/close animation.",
+            "name": "Panel and dock",
+            "description": "Choose a background, room title, clock, colors and animation.",
             "data": {
               "quick_controls_dock": "Dock backdrop",
-              "quick_controls_title": "Panel header title",
-              "quick_controls_show_clock": "Show live clock inside panel header",
-              "quick_controls_on_color": "Active (ON) color",
+              "quick_controls_title": "Panel title",
+              "quick_controls_show_clock": "Show clock in panel header",
+              "quick_controls_on_color": "Color when on",
               "quick_controls_dock_color": "Panel background color",
               "quick_controls_dock_opacity": "Panel background opacity",
-              "quick_controls_transition": "Open / close transition"
+              "quick_controls_transition": "Open and close animation"
             },
             "data_description": {
-              "quick_controls_title": "Optional room or header label (up to 40 characters, e.g. Living Room).",
-              "quick_controls_on_color": "Auto follows the selected Look and entity colors, or pick a preset / hex value.",
-              "quick_controls_dock_color": "Optional #RRGGBB override, or #AARRGGBB with the alpha first (leave blank to follow the selected Look)."
+              "quick_controls_title": "Enter up to 40 characters, such as Living Room, or leave blank.",
+              "quick_controls_on_color": "Auto uses the Look and entity colors. You can also choose a preset or enter a hex color.",
+              "quick_controls_dock_color": "Leave blank to use the Look. For a custom color, enter #RRGGBB or #AARRGGBB with alpha first."
             }
           },
           "hud_behavior": {
-            "name": "HUD behavior & labels",
-            "description": "Control idle auto-close timers and customize short display names for each control.",
+            "name": "HUD behavior and labels",
+            "description": "Choose when the HUD closes and give each control a short name.",
             "data": {
-              "quick_controls_auto_close": "HUD idle auto-close timer (TV-wide)",
-              "quick_controls_auto_close_domains": "Auto-close HUD after tapping",
+              "quick_controls_auto_close": "HUD idle timer for this TV",
+              "quick_controls_auto_close_domains": "Close HUD after a tap",
               "edit_labels": "Customize entity labels next"
             },
             "data_description": {
-              "quick_controls_auto_close_domains": "Automatically close the HUD immediately after tapping entities in these domains."
+              "quick_controls_auto_close_domains": "Close the HUD as soon as you tap an entity in one of these domains."
             }
           },
           "advanced_overrides": {
             "name": "Advanced YAML overrides",
-            "description": "Optional power-user style and per-entity overrides in YAML.",
+            "description": "Set optional styles and actions for individual entities.",
             "data": {
-              "quick_controls_style": "Bar & tooltip style overrides",
+              "quick_controls_style": "Bar and tooltip styles",
               "quick_controls_overrides": "Per-entity overrides"
             },
             "data_description": {
-              "quick_controls_style": "Optional YAML map overriding bar, dock, or tooltip styling.",
-              "quick_controls_overrides": "Optional YAML map keyed by entity_id (supports name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, preview_camera, style)."
+              "quick_controls_style": "Use a YAML map to change the bar, dock or tooltip style.",
+              "quick_controls_overrides": "Optional YAML map keyed by entity_id (supports name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, preview_camera, crop, style)."
             }
           }
         }
       },
       "quick_controls_labels": {
-        "title": "Quick Control labels",
-        "description": "Set short custom labels for each entity on this TV (leave blank to use the Home Assistant name).\n\nCurrent names: {entities}"
+        "title": "Quick Controls labels",
+        "description": "Give each control a short name on this TV. Leave a field blank to use its Home Assistant name.\n\nCurrent names · {entities}"
       }
     },
     "abort": {
@@ -287,41 +316,41 @@
     },
     "error": {
       "unsupported_speaker": "Select players that support playback and volume control.",
-      "invalid_design": "Use an unmodified design code from the website editor.",
-      "theme_pro": "Sharing requires Pro on the selected TV and a synced household license. Check Herald Pro in Home Assistant.",
-      "theme_confirm": "Check the confirmation box to proceed.",
-      "theme_unavailable": "Could not confirm the gallery update. Check your connection and try again.",
-      "theme_labels": "Use generic names and labels without addresses, links or keys.",
+      "invalid_design": "Paste the full design code exactly as you copied it from Design Studio.",
+      "theme_pro": "To share, activate Pro on this TV and sync your household license. Check Herald Pro in Home Assistant.",
+      "theme_confirm": "Select the confirmation box to continue.",
+      "theme_unavailable": "Couldn’t confirm the gallery update. Check your connection and try again.",
+      "theme_labels": "Use generic names and labels. Leave out addresses, links and keys.",
       "theme_missing": "That code is unavailable or belongs to a different license.",
       "theme_full": "This license has 20 shared themes or the public gallery is full. Remove an old theme or try unlisted sharing.",
-      "design_lookup": "Could not open that theme. Check the code and connection or paste the full design from Studio.",
-      "design_limit": "Both free imports are used. Your saved layouts keep working. Activate Herald Pro for unlimited imports.",
-      "design_recheck": "The adjustment window or your Pro status changed. Review the allowance before confirming again.",
-      "design_update_stops": "Update the Herald TV app to import custom gradient stops, or reset them to the preset in Studio.",
-      "design_pro": "This design uses Pro features. Choose the free version in the editor or activate Pro on this TV.",
-      "confirm_design": "Review the target and check Apply to continue.",
+      "design_lookup": "Can’t open this theme. Check the code and connection, or paste the full code from Design Studio.",
+      "design_limit": "You’ve used both free imports. Saved designs still work. Activate Pro for unlimited imports.",
+      "design_recheck": "Your adjustment period or Pro status changed. Check your remaining imports before confirming again.",
+      "design_update_stops": "Update Herald on your TV for custom gradient stops, or choose Reset stops in Studio.",
+      "design_pro": "Activate Pro on this TV or choose Use Free settings in Design Studio.",
+      "confirm_design": "Check the TV name, then select Apply to this TV.",
       "design_entities": "Choose a different supported entity for each control.",
-      "design_unavailable": "Could not apply the design. Check the paired TV, Herald version and available Look slots.",
+      "design_unavailable": "Couldn’t apply the design. Check the paired TV, Herald version and available Look slots.",
       "invalid_color": "Enter a hex color such as #87D1EB, or #800F1416 with the alpha first.",
-      "invalid_title": "Title must be a single line of at most 40 characters.",
-      "too_many_entities": "Select at most 10 entities for HUD Quick Controls.",
-      "too_many_entities_free": "Free supports 3 controls. Your saved layout is unchanged. Try a sample room under Herald Pro on the TV to preview up to 10 controls and a two-column grid.",
-      "invalid_license": "License key could not be verified. Check the key or activate via QR code on your TV.",
-      "cannot_connect": "Could not reach herald.tbrkr.co to verify the key. Check internet access or paste an offline HRLD1 token.",
-      "storage_failed": "Could not save Herald Pro household license to Home Assistant storage. Try again.",
-      "invalid_overrides": "One or more override keys are not recognized. Check the field description for valid keys.",
-      "adb_auth_required": "TV has not authorized this ADB key yet. Accept 'Allow USB debugging?' on your TV (matching the MD5 fingerprint above) and submit again.",
-      "adb_connect_failed": "Could not connect to ADB on this TV. Ensure Network Debugging is enabled and the TCP port matches.",
-      "invalid_adb_key": "The ADB key path could not be read or is not a valid RSA key.",
-      "edition_unknown": "This TV did not report its Herald edition (older TV app). Choose Standard or Remote shortcut explicitly for this update.",
-      "unsupported_edition": "Google Play builds update through Google Play rather than LAN ADB.",
-      "no_key": "No button arrived in 20 seconds. Some buttons go straight to the TV or soundbar.",
-      "shortcut_off": "Turn on Herald's remote shortcut on the TV first.",
+      "invalid_title": "Use one line of up to 40 characters.",
+      "too_many_entities": "Choose up to 10 Quick Controls.",
+      "too_many_entities_free": "Free supports 3 controls. Your layout hasn’t changed. Under Herald Pro on your TV, try a sample room with up to 10 controls and a two-column grid.",
+      "invalid_license": "Couldn’t verify the key. Check it or choose Activate by phone under Herald Pro on your TV.",
+      "cannot_connect": "Can’t reach herald.tbrkr.co to verify your key. Check your internet connection or paste an offline HRLD1 token.",
+      "storage_failed": "Home Assistant couldn’t save your household license. Try again.",
+      "invalid_overrides": "Unknown override key. Check the field description for supported keys.",
+      "adb_auth_required": "On the TV, compare the MD5 fingerprint above with the one in “Allow USB debugging?” If they match, select Allow and submit again.",
+      "adb_connect_failed": "Can’t connect over ADB. Check that network debugging is on and the TCP port matches the TV.",
+      "invalid_adb_key": "Check the ADB key path. It must point to a readable RSA private key.",
+      "edition_unknown": "This TV didn’t report its edition. Choose Standard or Remote shortcut for this update.",
+      "unsupported_edition": "Update the Google Play edition through Google Play. ADB updates aren’t available.",
+      "no_key": "No button detected in 20 seconds. Some buttons go straight to the TV or soundbar. Try another.",
+      "shortcut_off": "Turn on Herald’s Remote shortcut in Android Accessibility on the TV.",
       "pro_required": "Home Assistant triggers and more than one key need Herald Pro.",
-      "revision_changed": "The keys changed on the TV. Open this step again.",
+      "revision_changed": "The remote keys changed on the TV. Reopen this step.",
       "invalid_key": "The TV did not accept this key.",
       "learning": "The TV is already waiting for a button. Try again in a moment.",
-      "tv_unreachable": "Could not reach Herald on the TV. Check that the TV is on and Herald is receiving, then try again."
+      "tv_unreachable": "Can’t reach Herald. Check that your TV is on and Herald is receiving, then try again."
     }
   },
   "issues": {
@@ -331,12 +360,12 @@
         "step": {
           "init": {
             "title": "Check Herald on {name} again?",
-            "description": "Home Assistant has not reached Herald on {name} for 15 minutes while the TV was on. Select Submit to check again. With ADB updates and ADB restart on, Home Assistant also asks Herald to start again. If it still does not answer, open Herald on the TV; it starts receiving again by itself. If Setup still shows Start receiving, select it. Status → Last stop shows why it stopped."
+            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. If ADB updates and restart are on, Home Assistant will also ask Herald to restart. Still no reply? Open Herald on the TV. It should resume receiving. If Setup shows Start receiving, select it. Check Status → Last stop for the reason."
           }
         },
         "error": {
-          "offline": "Home Assistant cannot reach the TV on the network. Check that it is on and connected. If it has a new address, Home Assistant shows a new-address repair when it finds it.",
-          "not_running": "The TV is on the network, but Herald is not answering. Open Herald on the TV."
+          "offline": "Check that the TV is on and connected. If its address changed, Home Assistant will offer a repair when it finds the new address.",
+          "not_running": "The TV is online, but Herald isn’t answering. Open Herald on the TV."
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant."
@@ -345,7 +374,7 @@
     },
     "shortcut_off": {
       "title": "Remote shortcut is off on {name}",
-      "description": "Herald is set to open with the remote, but Android has turned its remote shortcut off. On the TV open Settings, then Accessibility (sometimes under System or Device Preferences), choose Herald and turn it on. Or, in Herald, set Display, More options, Remote shortcut to Off and remove any Remote keys."
+      "description": "Android turned off Herald’s remote shortcut. On your TV, open Settings → Accessibility and turn on Herald. Look under System or Device Preferences if needed. To stop using shortcuts, choose Display → More options → Remote shortcut → Off in Herald and remove any Remote keys."
     },
     "shortcut_off_fix": {
       "title": "Remote shortcut is off on {name}",
@@ -353,7 +382,7 @@
         "step": {
           "init": {
             "title": "Turn the remote shortcut back on?",
-            "description": "Android has turned Herald's remote shortcut off. Home Assistant will turn it back on over ADB."
+            "description": "Android turned off Herald’s remote shortcut. Home Assistant will turn it back on over ADB."
           }
         },
         "error": {
@@ -366,7 +395,7 @@
     },
     "overlay_missing": {
       "title": "Overlay permission is missing on {name}",
-      "description": "Herald cannot show cards or cameras on {name} until overlay permission is allowed. On Android TV, open Herald → Setup and allow Show cards over other apps. On Fire TV, enable ADB Debugging, turn on Configure → TV app updates (ADB) for this TV, and use the fix button here, or run adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow from a computer."
+      "description": "Herald needs overlay permission to show cards and cameras on {name}. On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, enable ADB Debugging and Configure → TV app updates (ADB), then use the fix here. Or run adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow from a computer."
     },
     "overlay_missing_fix": {
       "title": "Overlay permission is missing on {name}",
@@ -374,7 +403,7 @@
         "step": {
           "init": {
             "title": "Grant overlay permission over ADB?",
-            "description": "Herald cannot show cards or cameras on this TV until overlay permission is allowed. Home Assistant will grant Herald permission to show cards over other apps over ADB."
+            "description": "Home Assistant will use ADB to let Herald show cards and cameras over other apps on this TV."
           }
         },
         "error": {
@@ -387,17 +416,17 @@
       }
     },
     "usage_stats_missing": {
-      "title": "Usage access is missing on {name}",
+      "title": "Usage Access is off on {name}",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Grant usage access over ADB?",
-            "description": "Herald cannot report the active foreground app on this TV until Usage Access is granted. Home Assistant will grant it over ADB. To do it yourself instead, run adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+            "title": "Allow Usage Access over ADB?",
+            "description": "Herald needs Usage Access to report the current app. Home Assistant will grant it over ADB. You can also run adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
           }
         },
         "error": {
           "cannot_connect": "Cannot reach the TV over ADB",
-          "grant_failed": "The TV did not confirm usage access. Check ADB authorization on the TV and try again."
+          "grant_failed": "The TV didn’t confirm Usage Access. Check ADB authorization on the TV and try again."
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant."
@@ -405,17 +434,17 @@
       }
     },
     "media_listener_missing": {
-      "title": "Now-playing access is missing on {name}",
+      "title": "Notification Access is off on {name}",
       "fix_flow": {
         "step": {
           "init": {
-            "title": "Grant now-playing access over ADB?",
-            "description": "Herald cannot report what is playing on this TV until Notification Access is granted. Herald only reads media sessions, never notification text. Home Assistant will allow Herald's media-session listener over ADB. To do it yourself instead, run adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener."
+            "title": "Allow Notification Access over ADB?",
+            "description": "Herald needs Notification Access to report what’s playing. It reads only media sessions, never notification text. Home Assistant will enable the listener over ADB. You can also run adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener."
           }
         },
         "error": {
           "cannot_connect": "Cannot reach the TV over ADB",
-          "grant_failed": "The TV did not confirm now-playing listener access. Check ADB authorization on the TV and try again."
+          "grant_failed": "The TV didn’t confirm Notification Access. Check ADB authorization on the TV and try again."
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant."
@@ -428,12 +457,12 @@
         "step": {
           "init": {
             "title": "Connect to ADB on {name} again?",
-            "description": "Home Assistant could not use ADB on {name}, so it cannot restart Herald or fix permissions there. On the TV, check that network debugging (or ADB debugging) is on in Developer options, then select Submit. If the TV asks 'Allow USB debugging?', select 'Always allow from this computer' and Allow, then select Submit again."
+            "description": "Home Assistant needs ADB to restart Herald or fix permissions on {name}. In Developer options on the TV, turn on network or ADB debugging and select Submit here. If you see “Allow USB debugging?” on the TV, verify the request, choose “Always allow from this computer” and Allow, then select Submit again."
           }
         },
         "error": {
           "cannot_connect": "Cannot reach ADB on the TV. Check that network debugging is on.",
-          "auth_required": "The TV has not allowed Home Assistant's ADB key yet. Accept 'Allow USB debugging?' on the TV with 'Always allow', then select Submit again."
+          "auth_required": "The TV hasn’t authorized Home Assistant’s ADB key. Check the “Allow USB debugging?” prompt on the TV, choose “Always allow” and Allow, then select Submit again."
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant."
@@ -441,43 +470,43 @@
       }
     },
     "new_address": {
-      "title": "Herald {name} appeared at {host}:{port}",
+      "title": "Found {name} at {host}:{port}",
       "fix_flow": {
         "step": {
           "init": {
             "title": "Use the new address?",
-            "description": "Confirm the new address to reconnect."
+            "description": "Check the new address and confirm to reconnect."
           }
         },
         "error": {
-          "wrong_device": "This is not the paired box",
-          "cannot_connect": "Cannot connect to Herald"
+          "wrong_device": "This TV doesn’t match the one you paired.",
+          "cannot_connect": "Can’t connect to Herald. Check the TV address and port."
         }
       }
     },
     "camera_unreachable": {
       "title": "{camera} isn't playing on Herald TVs",
-      "description": "Herald TVs could not reach the stream of {camera} {count} times in a row (last reason: {failure}). TVs often cannot look up names that only Home Assistant knows, or reach a camera on another network. Give the camera an address the TVs can reach, or turn on go2rtc in Home Assistant so it relays the stream. This clears the next time the camera plays."
+      "description": "Herald couldn’t reach {camera} from the TV {count} times in a row. Last error · {failure}. The TV may be on another network or unable to look up the camera name. Use an address the TV can reach or enable go2rtc in Home Assistant to relay the stream. This warning clears when playback succeeds."
     },
     "camera_login": {
       "title": "{camera} isn't playing on Herald TVs",
-      "description": "The camera refused the login Herald used for {camera} {count} times in a row. Check the user name and password in the stream address or the camera's integration. This clears the next time the camera plays."
+      "description": "{camera} rejected Herald’s login {count} times in a row. Check the username and password in the stream address or camera integration. This warning clears when playback succeeds."
     },
     "camera_format": {
       "title": "{camera} isn't playing on Herald TVs",
-      "description": "Herald TVs could not play the video of {camera} {count} times in a row (last reason: {failure}). Use an H.264 substream, or add a go2rtc stream that copies the video, such as front_fixed: ffmpeg:front#video=copy, and show that stream instead. This clears the next time the camera plays."
+      "description": "{camera} failed to play {count} times in a row. Last error · {failure}. Try an H.264 substream or use go2rtc to copy the video. For example, add front_fixed: ffmpeg:front#video=copy and show that stream. This warning clears when playback succeeds."
     },
     "camera_relay": {
       "title": "{camera} isn't playing on Herald TVs",
-      "description": "Home Assistant's WebRTC relay failed for {camera} {count} times in a row. Check that {camera} plays live in Home Assistant through go2rtc or its own WebRTC. This clears the next time the camera plays."
+      "description": "The Home Assistant WebRTC relay failed {count} times in a row for {camera}. Check that {camera} plays in Home Assistant using go2rtc or the camera’s own WebRTC stream. This warning clears when playback succeeds."
     },
     "camera_certificate": {
       "title": "{camera} isn't playing on Herald TVs",
-      "description": "Herald TVs refused the secure connection to {camera} {count} times in a row (last reason: {failure}). Check the camera's certificate; the rtsps section of the docs explains pinning. This clears the next time the camera plays."
+      "description": "Herald TVs rejected the secure connection to {camera} {count} times in a row. Last error · {failure}. Check the camera certificate. See the rtsps guide for certificate pinning. This warning clears when playback succeeds."
     },
     "camera_failed": {
       "title": "{camera} isn't playing on Herald TVs",
-      "description": "{camera} failed to play on Herald TVs {count} times in a row. Device diagnostics for the TV show the last camera attempt. This clears the next time the camera plays."
+      "description": "{camera} failed to play on Herald TVs {count} times in a row. Check the TV’s device diagnostics for the last attempt. This warning clears when playback succeeds."
     }
   }
 }

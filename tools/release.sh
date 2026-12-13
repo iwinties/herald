@@ -125,10 +125,20 @@ fi
 if [[ $1 == publish ]]; then
     if ! gh release view "$tag" --json isDraft,assets > "$stage/github.json"; then
         downloads="https://github.com/iwinties/herald/releases/download/$tag"
-        cat > "$stage/notes.md" <<EOF
+        # A version can opt into a short excerpt. Keep older or unmarked notes out.
+        if [[ -f CHANGELOG.md ]]; then
+            awk -v start="<!-- release:$tag -->" '
+                $0 == start { if (seen++) exit 1; body=1; next }
+                body && $0 == "<!-- /release -->" { body=0; print ""; next }
+                body && /^## / { exit 1 }
+                body { print; if (NF) lines++ }
+                END { if (body || (seen && !lines)) exit 1 }
+            ' CHANGELOG.md > "$stage/notes.md" || die "invalid release excerpt for $tag"
+        fi
+        cat >> "$stage/notes.md" <<EOF
 [Herald (recommended)]($downloads/$apk) · [Herald with remote shortcut]($downloads/$shortcut)
 
-Choose the standard APK for the cleanest sideload (omits Accessibility, Usage Access, and Notification Access). Choose the remote-shortcut APK if you want physical remote shortcuts, learned remote keys, or local TV current-app and now-playing tracking. Install your chosen APK over Herald. Both editions use the same Home Assistant integration.
+**Standard** includes alerts, cameras and controls. Choose **Remote shortcut** for learned keys, the current app or now-playing details. Only that edition offers optional Accessibility, Usage Access and Notification Access. Both editions use the same Home Assistant integration.
 
 [Install and permissions](https://github.com/iwinties/herald/blob/$tag/docs/SETUP.md#sideload-the-tv-app) · [Changes in $version](https://github.com/iwinties/herald/blob/$tag/CHANGELOG.md)
 EOF

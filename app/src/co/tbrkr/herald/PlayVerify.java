@@ -60,7 +60,7 @@ final class PlayVerify {
 
     static String message(Outcome outcome) {
         if (outcome == null) {
-            return "Couldn't reach herald.tbrkr.co to activate. Herald will retry; select Restore purchase to try now.";
+            return "Can't reach herald.tbrkr.co. Herald will retry. Select Restore purchase to try now.";
         }
         switch (outcome) {
             case PENDING:
@@ -73,7 +73,7 @@ final class PlayVerify {
                 return "Herald Pro is active.";
             case RETRY:
             default:
-                return "Couldn't reach herald.tbrkr.co to activate. Herald will retry; select Restore purchase to try now.";
+                return "Can't reach herald.tbrkr.co. Herald will retry. Select Restore purchase to try now.";
         }
     }
 

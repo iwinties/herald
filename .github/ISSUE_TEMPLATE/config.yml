@@ -1,11 +1,11 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Share your first-install result
+  - name: Tell us how setup went
     url: https://github.com/iwinties/herald/issues/1
-    about: Tell us which TV you used and where setup worked or got stuck.
+    about: Share your TV model, what worked and where you got stuck.
   - name: Ask a question
     url: https://github.com/iwinties/herald/discussions/categories/q-a
-    about: Setup help and how-to questions.
+    about: Get help with setup or an automation.
   - name: Show your setup
     url: https://github.com/iwinties/herald/discussions/categories/show-and-tell
-    about: Share what Herald shows on your TV.
+    about: Show how you use Herald. Leave out private details.

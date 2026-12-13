@@ -13,6 +13,7 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .camera_actions import validate_crop
 from .client import ApiError
 from .colors import without_alpha
 from .const import DOMAIN
@@ -385,6 +386,7 @@ KNOWN_OVERRIDE_KEYS = frozenset({
     "muted",
     "expanded",
     "preview_camera",
+    "crop",
     "tap_service",
     "tap_data",
     "tap_target",
@@ -465,6 +467,13 @@ def normalize_overrides(raw, custom_looks: set[str] | frozenset[str] = frozenset
             clean["muted"] = entry["muted"]
         if isinstance(entry.get("expanded"), bool):
             clean["expanded"] = entry["expanded"]
+        if "crop" in entry:
+            try:
+                validate_crop(entry["crop"])
+            except ValueError:
+                pass
+            else:
+                clean["crop"] = dict(entry["crop"])
         prev_cam = _valid_entity_ref(entry.get("preview_camera"))
         if prev_cam and prev_cam.startswith("camera."):
             clean["preview_camera"] = prev_cam
@@ -585,7 +594,7 @@ def _format_relative_timestamp(raw_state: str, now_utc: datetime | None = None) 
 def _format_sensor_value(raw_state: str, unit: str, device_class: str | None = None) -> str:
     cleaned = _clean_text(str(raw_state))
     if cleaned in ("unavailable", "unknown", ""):
-        return "—"
+        return "Unknown"
     if device_class == "timestamp" or ("T" in cleaned and len(cleaned) >= 19 and cleaned[:4].isdigit()):
         rel = _format_relative_timestamp(cleaned)
         if rel:
@@ -594,7 +603,7 @@ def _format_sensor_value(raw_state: str, unit: str, device_class: str | None = N
     try:
         num = float(cleaned)
         if not math.isfinite(num):
-            return "—"
+            return "Unknown"
         if num.is_integer():
             value = str(int(num))
         elif abs(num) >= 100:
@@ -761,12 +770,7 @@ def build_chip_payload(
         indicator = "none"
         button_id = None
         sublabel = status_word
-        if domain == "binary_sensor":
-            text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, " · —")
-        elif domain == "sensor":
-            text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, " —")
-        else:
-            text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, f" · {status_word}")
+        text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, f" · {status_word}")
     elif assumed_unknown:
         icon = _unavailable_icon(domain, attrs)
         color = "#94A3B8"
@@ -1790,7 +1794,7 @@ class QuickControls:
             if self._entities and not self._warned_no_v3:
                 self._warned_no_v3 = True
                 _LOGGER.warning(
-                    "HUD Quick Controls require a newer Herald TV app (style_v3) on %s; update the TV app to enable them",
+                    "Update Herald on %s to use Quick Controls (requires style_v3).",
                     self.box.entry.title,
                 )
             return
@@ -1967,7 +1971,7 @@ class QuickControls:
             if not self._warned_no_v3:
                 self._warned_no_v3 = True
                 _LOGGER.warning(
-                    "HUD Quick Controls require a newer Herald TV app (style_v3) on %s; update the TV app to enable them",
+                    "Update Herald on %s to use Quick Controls (requires style_v3).",
                     self.box.entry.title,
                 )
             return
@@ -2392,6 +2396,8 @@ class QuickControls:
                     return ok
                 prev_cam = self._open_camera
                 stream_item: dict = {"name": trimmed_label, "camera": entity_id, "muted": ov.get("muted", True)}
+                if ov.get("crop"):
+                    stream_item["crop"] = ov["crop"]
                 if ov.get("preview_camera"):
                     stream_item["preview_camera"] = ov["preview_camera"]
                 monitor_data: dict = {

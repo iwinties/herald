@@ -1,34 +1,37 @@
 blueprint:
-  name: Herald — Phone Notification Mirroring (Companion App)
+  name: "Herald · Android phone notifications"
   description: >-
-    Mirror selected Android phone app notifications onto your Herald TVs using
-    the Home Assistant Companion App's Last Notification sensor—no extra phone app needed.
+    Show notifications from selected Android apps on your TVs. Use the Last
+    Notification sensor in the Home Assistant Companion app. Anyone watching can
+    see the message.
   domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/phone_notification_mirror.yaml
   input:
     notification_sensor:
-      name: Phone Last Notification sensor
-      description: Enable the Last Notification sensor in the Home Assistant Android Companion App.
+      name: Last Notification sensor
+      description: Turn on Last Notification in the Home Assistant Companion app on Android.
       selector:
         entity:
           domain: sensor
     allowed_packages:
       name: Allowed app packages (comma-separated)
       description: >-
-        Only notifications from these Android packages will appear on TV
-        (e.g. com.dd.doordash,com.ubercab,com.slack,com.whatsapp). Leave blank to allow all non-ongoing apps.
+        Enter Android package names separated by commas, such as
+        com.dd.doordash,com.ubercab,com.slack,com.whatsapp. Leave blank to allow
+        every app. Ongoing notifications stay hidden.
       default: ""
       selector:
         text: {}
     target_tvs:
-      name: Target Herald TVs
-      description: Leave empty to send to all connected Herald TVs.
+      name: Herald TVs
+      description: Leave blank for all connected TVs.
       default: []
       selector:
         device:
           integration: herald
           multiple: true
     look:
-      name: Card Look
+      name: Look
       default: glass
       selector:
         select:
@@ -38,17 +41,17 @@ blueprint:
             - {label: "Pill (Free)", value: pill}
             - {label: "Minimal (Free)", value: minimal}
             - {label: "Daylight (Herald Pro)", value: daylight}
-            - {label: "Now Playing / Turntable (Herald Pro)", value: turntable}
+            - {label: "Now Playing (Herald Pro)", value: turntable}
             - {label: "Ember (Herald Pro)", value: ember}
             - {label: "Terminal (Herald Pro)", value: terminal}
             - {label: "Blueprint (Herald Pro)", value: blueprint}
-            - {label: "Transit / Swiss (Herald Pro)", value: swiss}
+            - {label: "Transit (Herald Pro)", value: swiss}
             - {label: "Terracotta (Herald Pro)", value: terracotta}
             - {label: "Subtitle (Herald Pro)", value: subtitle}
             - {label: "Hi-Fi VFD (Herald Pro)", value: vfd}
           custom_value: true
     duration:
-      name: Display duration (seconds)
+      name: Display time (seconds)
       default: 12
       selector:
         number:

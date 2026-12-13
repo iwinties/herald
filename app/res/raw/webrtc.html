@@ -31,6 +31,13 @@ function layoutWall(rects) {
     box.style.top = (r[1] * 100).toFixed(4) + '%';
     box.style.width = (r[2] * 100).toFixed(4) + '%';
     box.style.height = (r[3] * 100).toFixed(4) + '%';
+    if (r.length === 7) {
+      var video = wallVideos[i], origin = r[6] ? r[4] + '% ' + r[5] + '%' : '50% 50%';
+      video.style.objectFit = r[6] ? 'cover' : 'contain';
+      video.style.objectPosition = origin;
+      video.style.transformOrigin = origin;
+      video.style.transform = r[6] ? 'scale(' + r[6] / 100 + ')' : 'none';
+    }
   }
 }
 

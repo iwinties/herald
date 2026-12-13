@@ -1,32 +1,35 @@
 # Advanced ADB installation
 
-For a typical install, follow the [TV setup guide](SETUP.md#sideload-the-tv-app). These options are for installing from a computer or provisioning a box without its remote.
+Use this guide to install from a computer or set up a TV without its remote. For a regular install, follow the [TV setup guide](SETUP.md#sideload-the-tv-app).
 
-Enable developer options and debugging on the box. If using **Wireless debugging → Pair device with pairing code**, run `adb pair <box>:<pairing-port>` and enter the code at the prompt. Then use the **connection** port shown on the Wireless debugging screen. For a USB connection, approve the computer on the TV and use the serial listed by `adb devices`.
+Turn on developer options and debugging on the TV.
 
-From a computer with Android platform-tools (`adb` on PATH) and either `aapt2` or `sha256sum`:
+- **Wireless.** Choose **Wireless debugging → Pair device with pairing code**. Run `adb pair <box>:<pairing-port>` and enter the code at the prompt. For the next step, use the **connection** port on the Wireless debugging screen.
+- **USB.** Approve your computer on the TV and use the serial from `adb devices`.
+
+On your computer, install Android platform-tools (`adb` on PATH) and either `aapt2` or `sha256sum`. Choose the command for your edition.
 
 ```sh
 tools/install-adb.sh 192.0.2.10
 # Use this edition for physical remote shortcuts, learned keys, and TV foreground-app / now-playing state.
-tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-0.7.7-remote-shortcut.apk'
+tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-0.7.8-remote-shortcut.apk'
 ```
 
-The helper defaults to TCP 5555 for a bare host and to `out/herald.apk`. It installs or updates the package and checks the package path and installed version against the APK. When `aapt2` is unavailable, it checks that the installed APK matches the source checksum before reporting its version. For an update, select the same edition you want to keep. Both editions use the same app ID.
+The helper defaults to TCP port 5555 for a bare host and to `out/herald.apk` (Standard). It installs or updates Herald, then checks the package path and installed version against the APK. Without `aapt2`, it compares the installed and source checksums before reporting the version. Both editions use the same app ID. Choose the edition you want to keep.
 
-For full ADB setup, add `--start-receiving`. This also requires curl, OpenSSL, Python 3, sha256sum, base64 and timeout. It grants overlay access and the battery exemption, opens Setup, requests receiving and checks the running version over pinned HTTPS. For a USB serial it uses a temporary port forward. If you changed Herald's native API port, pass that port separately from the ADB connection port.
+Add `--start-receiving` to grant overlay access and battery exemption, open Setup, request receiving and check the running version over pinned HTTPS. You’ll also need curl, OpenSSL, Python 3, sha256sum, base64 and timeout. USB uses a temporary port forward. If you changed Herald’s API port, pass it separately from the ADB port.
 
 ```sh
 tools/install-adb.sh '<serial>' --start-receiving
 tools/install-adb.sh '<box>:<connection-port>' --start-receiving --port 8080
 ```
 
-**Without platform-tools on the host.** Place the release APK and its checksum file in the checkout’s `out/` directory. With the Docker image from `tools/build.sh` available, run these Bash commands, substituting your connection address and release version. For wireless debugging, use `tools/adb.sh pair '<box>:<pairing-port>'` after starting the container if the TV asks for pairing.
+**Without local platform-tools**, place the release APK and checksum file under `out/`. Use the Docker image from `tools/build.sh`. Run these Bash commands with your address and release version. If wireless debugging asks for pairing, run `tools/adb.sh pair '<box>:<pairing-port>'` after starting the container.
 
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.7.7
+version=0.7.8
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
@@ -44,14 +47,14 @@ trap - EXIT
 
 The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<version>.apk`. After the checksum matches, open Herald and follow Setup on the TV.
 
-> **Prefer one-click updates from Home Assistant?** Once Herald is installed and Network Debugging is enabled, you can turn on **Configure → TV app updates (ADB)** on each paired TV in Home Assistant to download, verify (SHA-256 + pinned release certificate), and install new GitHub releases directly from `update.<tv>_herald_app` (supports reusing `/config/.storage/androidtv_adbkey`). See [Home Assistant integration](HOME_ASSISTANT.md#what-the-integration-provides).
+> **One-click updates.** Enable Network Debugging and **Configure → TV app updates (ADB)** on each paired TV. Install from `update.<tv>_herald_app`. Home Assistant checks the SHA-256 hash and pinned signing certificate first. You can reuse `/config/.storage/androidtv_adbkey`. [Setup and verification](HOME_ASSISTANT.md#what-the-integration-provides)
 
-**Manual installation and start.** With platform-tools on the host, connect to the box, install the verified APK and enable receiving as follows. With container ADB, keep the container running for these steps, substitute `tools/adb.sh` for `adb` and use the APK path under `/apk/`. Run `tools/adb.sh stop` when finished.
+**Manual setup.** Connect to the TV, install the verified APK and enable receiving. For container ADB, keep the container running, replace `adb` with `tools/adb.sh` and use the path under `/apk/`. Finish with `tools/adb.sh stop`.
 
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.7.7  # Set this to the release you downloaded.
+version=0.7.8  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 sha256sum -c "$apk.sha256"
 adb connect "$serial"
@@ -65,7 +68,7 @@ printf '%s\n' "$result"
 [[ $result =~ result=-1([^0-9]|$) ]] || { echo "Start refused" >&2; exit 1; }
 ```
 
-After `result=-1`, verify that the listener actually started. In the [API guide](API.md), run the first Bash block with the native address and port, and compare its fingerprint with **Pairing & clients** on the TV. In the same shell, check the running version with the verified pin:
+After `result=-1`, check that the receiver started. Use the TV’s native address and port in the first Bash block of the [API guide](API.md). Compare the fingerprint with **Pairing & clients** on the TV. In the same shell, verify the running version with the pin.
 
 ```bash
 curl -q --noproxy '*' --insecure --pinnedpubkey "sha256//${pin:?verified pin required}" -fsS "$box/v1/info" |

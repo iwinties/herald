@@ -1,6 +1,8 @@
 """Herald's v1 API. Only documented errors cross the transport boundary."""
 
 import asyncio
+import errno
+import socket
 import re
 
 import aiohttp
@@ -9,6 +11,7 @@ from yarl import URL
 
 SAFE_ERRORS = {
     "app not found",
+    "media session unavailable",
     "audio too large",
     "bad announce",
     "bad audio",
@@ -78,12 +81,34 @@ SAFE_ERRORS = {
     "monitor unavailable",
     "another card expanded",
     "unknown monitor",
+    "monitor conflict",
     "unknown card",
     "unknown category",
     "unknown look",
     "unknown path",
     "wrong code",
 }
+
+
+RETRYABLE = ("connection refused", "network unreachable", "connection timed out", "connection dropped", "host lookup failed")
+
+
+def network_error(exc):
+    """Only these fixed descriptions may leave the network layer."""
+    cause = getattr(exc, "os_error", exc)
+    code = getattr(cause, "errno", None)
+    if isinstance(cause, socket.gaierror):
+        return "host lookup failed"
+    if isinstance(cause, ConnectionRefusedError) or code == errno.ECONNREFUSED:
+        return "connection refused"
+    if code in (errno.EHOSTUNREACH, errno.ENETUNREACH, errno.ENETDOWN, errno.EHOSTDOWN):
+        return "network unreachable"
+    if isinstance(exc, TimeoutError) or isinstance(cause, TimeoutError) or code == errno.ETIMEDOUT:
+        return "connection timed out"
+    if isinstance(exc, (aiohttp.ServerDisconnectedError, aiohttp.ClientPayloadError, ConnectionResetError,
+                        ConnectionAbortedError, BrokenPipeError)) or code in (errno.ECONNRESET, errno.EPIPE):
+        return "connection dropped"
+    return "cannot connect"
 
 
 class ApiError(Exception):
@@ -181,7 +206,7 @@ class HeraldClient:
                                 r"Herald Pro required for [A-Za-z0-9 _.-]{1,64}(?: \(https://herald\.tbrkr\.co\))?",
                                 error,
                             )
-                            else "Herald Pro required — unlock on your TV under Settings -> Herald Pro (herald.tbrkr.co)"
+                            else "Herald Pro required. Open Herald Pro on your TV to activate it."
                         )
                         raise ApiError(402, pro_msg)
                     raise ApiError(
@@ -196,19 +221,15 @@ class HeraldClient:
         except aiohttp.ClientSSLError:
             # A plain-HTTP app (PiPup also uses 7979) on the port fails the TLS handshake.
             raise ApiError(0, "not https") from None
-        except aiohttp.ConnectionTimeoutError:
-            raise ApiError() from None
-        except (
-            aiohttp.ServerDisconnectedError,
-            aiohttp.ClientConnectionResetError,
-            aiohttp.ClientPayloadError,
-            asyncio.TimeoutError,
-        ):
+        except (ValueError, aiohttp.ClientError, OSError) as exc:
+            uncertain = isinstance(exc, (
+                aiohttp.ServerDisconnectedError, aiohttp.ClientConnectionResetError,
+                aiohttp.ClientPayloadError, asyncio.TimeoutError,
+            )) and not isinstance(exc, aiohttp.ConnectionTimeoutError)
             raise ApiError(
-                lost=announcement is not None and announcement.sent
+                error=network_error(exc),
+                lost=uncertain and announcement is not None and announcement.sent,
             ) from None
-        except (ValueError, aiohttp.ClientError, OSError):
-            raise ApiError() from None
 
     async def request_bytes(self, method, path, *, max_bytes=262144):
         if self.fingerprint is None:
@@ -241,7 +262,7 @@ class HeraldClient:
                                 r"Herald Pro required for [A-Za-z0-9 _.-]{1,64}(?: \(https://herald\.tbrkr\.co\))?",
                                 error,
                             )
-                            else "Herald Pro required -- unlock on your TV under Settings -> Herald Pro (herald.tbrkr.co)"
+                            else "Herald Pro required. Open Herald Pro on your TV to activate it."
                         )
                         raise ApiError(402, pro_msg)
                     raise ApiError(
@@ -264,14 +285,5 @@ class HeraldClient:
             raise ApiError(0, "certificate changed") from None
         except aiohttp.ClientSSLError:
             raise ApiError(0, "not https") from None
-        except aiohttp.ConnectionTimeoutError:
-            raise ApiError() from None
-        except (
-            aiohttp.ServerDisconnectedError,
-            aiohttp.ClientConnectionResetError,
-            aiohttp.ClientPayloadError,
-            asyncio.TimeoutError,
-        ):
-            raise ApiError() from None
-        except (ValueError, aiohttp.ClientError, OSError):
-            raise ApiError() from None
+        except (ValueError, aiohttp.ClientError, OSError) as exc:
+            raise ApiError(error=network_error(exc)) from None

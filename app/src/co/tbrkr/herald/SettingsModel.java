@@ -82,10 +82,10 @@ final class SettingsModel {
                 return pretty + " is a Herald Pro Look";
             }
             if (subLower.contains("advanced visual effects")) return "Visual effects require Herald Pro";
-            if (subLower.contains("grid")) return "2-column Grid layout requires Herald Pro";
-            if (subLower.contains("panel")) return "Panel dock styling requires Herald Pro";
-            if (subLower.contains("metrics")) return "Native Metrics cards require Herald Pro";
-            if (subLower.contains("web") || subLower.contains("lovelace")) return "Lovelace & Web cards require Herald Pro";
+            if (subLower.contains("grid")) return "The two-column grid requires Herald Pro";
+            if (subLower.contains("panel")) return "Panel styling requires Herald Pro";
+            if (subLower.contains("metrics")) return "Metrics cards require Herald Pro";
+            if (subLower.contains("web") || subLower.contains("lovelace")) return "Dashboards and web cards require Herald Pro";
             if (!subject.isEmpty()) {
                 return subject.substring(0, 1).toUpperCase(Locale.ROOT) + subject.substring(1) + " requires Herald Pro";
             }
@@ -178,47 +178,47 @@ final class SettingsModel {
             case "ntfy": return "Show messages from subscribed topics.";
             case "TvOverlay": return "Receive cards from existing TvOverlay senders.";
             case "sticky_cap": return "Seconds before sticky cards expire. Use 0 for no time limit.";
-            case "chip_visibility": case "clock_visibility": return "With cards follows notifications and monitors. On demand waits for the HUD.";
-            case "hud_close_visibility": return "Briefly fades the hint after 4 seconds. Back still closes the HUD; another key shows the hint again.";
-            case "hud_on_card": return "Pause hides the HUD until the card clears, Keep leaves it visible alongside the card, or Close dismisses it.";
+            case "chip_visibility": case "clock_visibility": return "Choose With cards for notifications and camera monitors, or On demand for the HUD.";
+            case "hud_close_visibility": return "Choose Briefly to show the hint for 4 seconds. Back closes the HUD. Other buttons bring the hint back.";
+            case "hud_on_card": return "Pause hides the HUD until the card closes. Keep shows both. Close dismisses the HUD.";
             case "pixel_shift": return "Moves persistent chips slightly to reduce burn-in.";
             case "focus_while_playing": return "Lets card buttons use the remote while media plays.";
-            case "video_decoder": return "Auto and Hardware try hardware decoding first and fall back to software on failure. Choose Software if live TV or another app locks the hardware decoder.";
+            case "video_decoder": return "Auto and Hardware fall back to software if needed. Choose Software if another app is using the hardware decoder.";
             case "base_topic": return "Prefix shared by this TV’s MQTT topics.";
             case "Catch-up (seconds)": return "How far back to fetch messages after reconnecting.";
             case "Allowed senders (comma-separated)": return "Separate trusted IP addresses or network ranges with commas.";
-            case "camera_header": return "Bar above video, translucent overlay, brief flash on switch, or none for frameless video.";
-            case "live_badge": return "Show text, a colored dot, dot + Live, or hide the Live indicator.";
-            case "live_badge_color": return "Auto or a custom hex color for the Live badge or dot.";
+            case "camera_header": return "Show a bar above the video, overlay it, flash it on camera changes or hide it.";
+            case "live_badge": return "Show Live, a colored dot, both or neither.";
+            case "live_badge_color": return "Use Auto or enter a hex color for the Live badge or dot.";
             case "padding": return "Inner spacing around card text and headers.";
-            case "camera_buttons": return "Show camera buttons always, or reveal them only when focused.";
-            case "camera_icon_buttons": return "Where icon-only camera buttons sit, or keep the bar.";
-            case "camera_icon_opacity": return "How solid unselected icon buttons are over the video.";
-            case "wall_labels": return "Show camera names at the bottom or top of each wall cell, or hide them.";
+            case "camera_buttons": return "Show camera buttons all the time or only in focus.";
+            case "camera_icon_buttons": return "Place camera icons in a corner or on the button bar.";
+            case "camera_icon_opacity": return "Set the opacity of unselected icons over video.";
+            case "wall_labels": return "Show camera names above or below each feed, or hide them.";
             case "media_fit": return "Fit the full picture or crop to fill the frame without black bars.";
             case "image_position": return "Stack still images below text, or place a thumbnail on the left or right.";
-            case "max_lines": return "Maximum message lines before ellipsis (0 for unlimited).";
+            case "max_lines": return "Limit the number of message lines. Use 0 for no limit.";
             case "text_align": return "Align card text to the start edge or center.";
-            case "progress_bar": return "Show a subtle countdown bar along the bottom edge of timed cards.";
+            case "progress_bar": return "Show the time left along the bottom of a card.";
             case "chip_size": return "Text and icon size for status chips.";
             case "chip_padding": return "Inner padding for status chips.";
             case "chip_gap": return "Space between neighboring status chips.";
-            case "chip_max_visible": return "Maximum chips shown per position before the overflow count.";
-            case "chip_layout": return "Arrange status chips in a horizontal row, vertical column, or 2D grid.";
-            case "hud_idle_timeout": return "Automatically close the HUD after idle seconds (pauses while a camera monitor is open).";
-            case "clock_pill": return "Draw a pill behind the clock matching the status chip look.";
+            case "chip_max_visible": return "Limit the chips at each position. A counter shows how many are hidden.";
+            case "chip_layout": return "Arrange chips in a row, column or grid.";
+            case "hud_idle_timeout": return "Close the HUD after this many idle seconds. The timer pauses while a monitor is open.";
+            case "clock_pill": return "Match the clock background to the chip Look.";
             case "clock_date": return "Show a short or full date under the clock.";
-            case "clock_seconds": return "Include seconds in the clock display.";
-            case "blur": return "Adds frosted sheen on cards and hardware backdrop blur on Android 12+ TVs.";
+            case "clock_seconds": return "Show seconds on the clock.";
+            case "blur": return "Frost the card surface. Android 12+ can also blur the background.";
             case "gradient_start_color": case "gradient_middle_color": case "gradient_end_color":
                 return "Auto follows the surface preset. Press OK to enter #RRGGBB or #AARRGGBB.";
             case "surface": return "Flat fill, accent tint, overhead gradient, studio sweep, or radial vignette.";
-            case "frame_accent": return "Draw viewfinder corner brackets around the card or camera viewport.";
-            case "edge_glow": return "Breathe a soft colored glow along the TV bezel while the card is active.";
+            case "frame_accent": return "Add corner brackets to the card or camera view.";
+            case "edge_glow": return "Pulse a soft glow around the screen while the card is visible.";
             case "dnd": return "Suppress non-urgent cards and routine chips while watching movies.";
-            case "audio_focus": return "None mixes with TV audio, Duck lowers volume, Pause pauses playback while sounding.";
-            case "focus_while_shown": return "Keeps the audio focus above for as long as the card is on screen, so most players pause or duck until it ends.";
-            case "focus_ring": return "Strength of the selection ring on card and chip buttons. Choose Strong or Large for easy reading across the room.";
+            case "audio_focus": return "None mixes audio. Duck and Pause ask other apps to lower their volume or pause playback.";
+            case "focus_while_shown": return "Keep the audio setting until the card closes. Most apps stay paused or play at a lower volume.";
+            case "focus_ring": return "Highlight the selected button. Choose Strong or Large to see it from across the room.";
             default: return null;
         }
     }
@@ -285,6 +285,6 @@ final class SettingsModel {
     }
 
     private static String row(String label, Object value) {
-        return label + "  " + (value == null ? "—" : value instanceof Map ? Json.stringify(value) : value);
+        return label + "  " + (value == null ? "Unknown" : value instanceof Map ? Json.stringify(value) : value);
     }
 }

@@ -1,0 +1,178 @@
+blueprint:
+  name: "Herald · Saved notification or camera"
+  description: >-
+    Save one script per reminder or camera. Choose the TVs here, then call the
+    script from a dashboard, automation or Quick Controls. A test is silent and
+    lasts 12 seconds. Clear affects only this profile on the selected TVs.
+
+    Try Test for 12 seconds with one TV before adding a dashboard button.
+    Use a separate script for each view you want to clear independently.
+    [Dashboard example](https://github.com/iwinties/herald/blob/main/docs/CAMERAS.md#add-dashboard-buttons)
+  domain: script
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/script/herald/notification_profile.yaml
+  input:
+    target_tvs:
+      name: TVs for this profile
+      description: Select at least one TV. A dashboard or script call can narrow this list.
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    card_title:
+      name: Title
+      default: Reminder
+      selector:
+        text: {}
+    default_message:
+      name: Saved message
+      default: ""
+      selector:
+        text:
+          multiline: true
+    message_helper:
+      name: Message from a dashboard
+      description: Optional text helper. A message passed to the script takes priority.
+      default: ""
+      selector:
+        entity:
+          domain: input_text
+    room_helper:
+      name: TV from a dashboard
+      description: Optional dropdown helper. Each option must match one selected TV’s device name exactly.
+      default: ""
+      selector:
+        entity:
+          domain: input_select
+    camera_entity:
+      name: Live camera
+      description: Leave blank for a text notification. Camera audio stays muted.
+      default: ""
+      selector:
+        entity:
+          domain: camera
+    snapshot_camera:
+      name: Snapshot while connecting
+      description: Optional camera with a timestamp from the past two minutes.
+      default: ""
+      selector:
+        entity:
+          domain: camera
+    crop:
+      name: Camera framing
+      description: >-
+        Leave empty for the normal view. For a closer view on Herald 0.7.8,
+        enter an object such as {x: 40, y: 55, zoom: 140}. Use whole percentages.
+        Expand shows the full picture.
+      default: {}
+      selector:
+        object: {}
+    look_id:
+      name: Look ID
+      description: Leave blank to use the TV’s category settings.
+      default: ""
+      selector:
+        text: {}
+    seconds:
+      name: Display time
+      default: 20
+      selector:
+        number:
+          min: 3
+          max: 300
+          step: 1
+          unit_of_measurement: s
+    play_chime:
+      name: Play a chime
+      default: false
+      selector:
+        boolean: {}
+
+fields:
+  operation:
+    name: What to do
+    default: show
+    selector:
+      select:
+        options:
+          - {label: Show, value: show}
+          - {label: Test for 12 seconds, value: test}
+          - {label: Clear this profile, value: clear}
+  tv:
+    name: Just this TV
+    description: Optional. Choose a TV from this profile to override the dashboard selection.
+    selector:
+      device:
+        integration: herald
+  message:
+    name: Message for this send
+    selector:
+      text:
+        multiline: true
+
+mode: queued
+max: 5
+sequence:
+  # Only the public script fields may override choices. HA lets service data
+  # replace top-level script variables, including variables absent from fields.
+  - variables:
+      permitted: !input target_tvs
+      headline: !input card_title
+      saved: !input default_message
+      composer: !input message_helper
+      picker: !input room_helper
+      camera: !input camera_entity
+      still: !input snapshot_camera
+      framing: !input crop
+      theme: !input look_id
+      seconds_visible: !input seconds
+      chime: !input play_chime
+      command: "{{ operation | default('show') }}"
+      profile_id: "{{ 'profile_' ~ (this.entity_id | sha256)[:20] }}"
+      selected: >-
+        {% if tv is defined %}
+          {{ [tv] if tv in permitted else [] }}
+        {% elif picker %}
+          {% set ns = namespace(matches=[]) %}
+          {% for candidate in permitted %}
+            {% set name = device_attr(candidate, 'name_by_user') or device_attr(candidate, 'name') %}
+            {% if has_value(picker) and name == states(picker) %}
+              {% set ns.matches = ns.matches + [candidate] %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.matches if ns.matches | length == 1 else [] }}
+        {% else %}
+          {{ permitted }}
+        {% endif %}
+  - if: "{{ not selected or command not in ['show', 'test', 'clear'] }}"
+    then:
+      - stop: Select a valid operation and TV. Check the dashboard dropdown against the device names in this profile.
+        error: true
+  - choose:
+      - conditions: "{{ command == 'clear' }}"
+        sequence:
+          - action: herald.clear_card
+            data:
+              id: "{{ profile_id }}"
+              device_id: "{{ selected }}"
+    default:
+      - if: "{{ command == 'show' and composer and message is not defined and (not has_value(composer) or not states(composer) | trim) }}"
+        then:
+          - stop: Enter a dashboard message before sending.
+            error: true
+      - action: herald.show_card
+        data: >-
+          {% set test = command == 'test' %}
+          {% set text = message if message is defined else states(composer) if composer else saved %}
+          {% set sound = chime and not test %}
+          {% set style = {'duration': 12 if test else seconds_visible | int,
+             'sound': 'chime' if sound else 'none', 'audio_focus': 'duck' if sound else 'none'} %}
+          {% set card = {'id': profile_id, 'device_id': selected, 'title': headline | string,
+             'message': ('Test notification' if not camera else '') if test else text | string,
+             'style': style, 'announce': false} %}
+          {% if camera %}
+            {% set video = {'camera': camera, 'muted': true} %}
+            {% if still %}{% set video = dict(video, preview_camera=still) %}{% endif %}
+            {% if framing %}{% set video = dict(video, crop=framing) %}{% endif %}
+            {% set card = dict(card, video=video, category='camera', camera_controls=[]) %}
+          {% endif %}
+          {{ dict(card, look=theme | trim) if theme | trim else card }}

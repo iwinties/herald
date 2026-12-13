@@ -107,6 +107,10 @@ final class Settings {
         this.entitlements = entitlements == null ? Entitlements.memory(true) : entitlements;
     }
 
+    synchronized void enforceMonitor(MonitorSpec spec) {
+        entitlements.enforceMonitor(spec);
+    }
+
     synchronized void enforceCard(CardSpec spec) {
         entitlements.enforceCard(spec);
     }

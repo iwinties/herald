@@ -5,7 +5,7 @@ from copy import deepcopy
 from time import monotonic
 from weakref import WeakSet, WeakValueDictionary
 
-from .client import SAFE_ERRORS
+from .client import RETRYABLE, SAFE_ERRORS
 from .diagnostics import CARD_REASONS
 
 
@@ -15,11 +15,51 @@ class ConnectionHealth:
         self.recovery_at = self.resync_at = None
         self.backoff = 0
         self.counts = Counter()
+        self.history = deque(maxlen=20)
+        self.last_contact = self.last_latency = None
+        self.interrupted = False
+
+    def observe(self, path, started, error=None):
+        # Never retain paths (they can contain monitor IDs), response bodies or exceptions.
+        channel = path if path in ("status", "events") else "action"
+        now = monotonic()
+        elapsed = max(0, round((now - started) * 1000))
+        if error is not None:
+            if error.status == 401:
+                outcome = "unauthorized"
+            elif error.status:
+                # A valid HTTP response such as a missing monitor proves reachability.
+                self.last_contact = now
+                return
+            else:
+                outcome = error.error if error.error in (*RETRYABLE, "certificate changed", "not https") else "cannot connect"
+            self.interrupted = True
+            self.counts["connection_failures"] += 1
+        else:
+            self.last_contact = now
+            # The event listener intentionally holds requests open for up to 25 seconds.
+            if channel != "events":
+                self.last_latency = elapsed
+            if not self.interrupted:
+                return
+            self.interrupted = False
+            outcome = "recovered"
+        self.history.append((now, channel, outcome, elapsed))
+
+    def restarted(self):
+        self.history.append((monotonic(), "events", "receiver restarted", None))
 
     def snapshot(self):
         now = monotonic()
         result = {"listener_backoff_s": self.backoff, "since_load": dict(self.counts)}
+        result["recent"] = [
+            {"age_s": max(0, int(now - at)), "channel": channel, "outcome": outcome, "elapsed_ms": ms}
+            for at, channel, outcome, ms in self.history
+        ]
+        if self.last_latency is not None:
+            result["last_response_ms"] = self.last_latency
         for name, when in (
+            ("contact", self.last_contact),
             ("status", self.status_at),
             ("events", self.events_at),
             ("recovery", self.recovery_at),
@@ -87,6 +127,7 @@ class CameraEvents:
 
 # Only protocol reasons can become report keys. Exceptions and provider text stay private.
 AUDIO_REASONS = SAFE_ERRORS | {
+    *RETRYABLE,
     "cannot connect",
     "duplicate",
     "playing",

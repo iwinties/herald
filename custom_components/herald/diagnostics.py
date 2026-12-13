@@ -99,14 +99,30 @@ CARD_REASONS = [
 def receiver_status(source):
     result = fields(
         source,
-        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1",
-        numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision",
+        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1",
+        numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision max_card_buttons",
         pro_source=("free", "license", "play"),
         edition=("standard", "remote_shortcut", "play"),
         mqtt=CONNECTION,
         ntfy=(*CONNECTION, "unauthorized"),
         compat=("off", "listening", "port in use"),
     )
+    if type(source.get("monitor_select_v1")) is bool:
+        result["monitor_select_v1"] = source["monitor_select_v1"]
+    if type(source.get("monitor_motion_v1")) is bool:
+        result["monitor_motion_v1"] = source["monitor_motion_v1"]
+    if isinstance(source.get("active_monitors"), list):
+        monitors = []
+        for row in source["active_monitors"]:
+            if not isinstance(row, Mapping):
+                continue
+            summary = fields(row, flags="managed", numbers="stream_index stream_count",
+                             mode=("single", "rotate", "wall"), state=(*CARD_STATES, "hidden"))
+            # IDs can contain names, locations and camera identifiers.
+            key = row.get("id")
+            summary["id"] = key if key in ("monitor", "follow") else f"custom_{len(monitors) + 1}"
+            monitors.append(summary)
+        result["active_monitors"] = monitors
     version = source.get("version")
     if isinstance(version, str):
         # Keep the release number usable on development builds with private suffixes.
@@ -176,7 +192,7 @@ def receiver_status(source):
             tv,
             flags=(
                 "usage_stats_supported usage_stats_allowed "
-                "notification_listener_supported notification_listener_connected "
+                "notification_listener_supported notification_listener_allowed notification_listener_connected "
                 "app_launch_supported volume_fixed navigation_supported"
             ),
         )
@@ -374,5 +390,15 @@ async def async_get_config_entry_diagnostics(hass, entry):
         if "last_camera" not in status and box.camera_events.last:
             status = {**status, "last_camera": box.camera_events.last}
         result["status"] = receiver_status(status)
+        if getattr(box, "last_motion", None):
+            result["last_motion"] = fields(
+                box.last_motion, flags="ok", numbers="status",
+                phase=("motion", "quiet", "restore", "renew"), behavior=("existing", "persistent", "motion_only"),
+                error=("none", "unknown monitor", "cannot connect", "unauthorized", "TV unloaded", "monitor conflict",
+                       "network unreachable", "host lookup failed", "connection dropped", "connection refused",
+                       "connection timed out", "certificate changed", "not https",
+                       "bad index", "wall monitor", "preparation failed", "overlay not allowed",
+                       "update the TV app for managed motion", "Herald Pro required for switching monitor feeds"),
+            )
         result["snapshots"] = snapshot_history(box.snapshots)
     return result

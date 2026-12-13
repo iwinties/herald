@@ -10,8 +10,9 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector
+from homeassistant.loader import async_get_integration
 
-from . import adb_updater, layout_import, pro, studio
+from . import adb_updater, camera_test, layout_import, pro, studio
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .quick_controls import (
@@ -308,7 +309,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
     async def async_step_init(self, user_input=None):
         if self.config_entry.unique_id != SPEAKERS:
             box = getattr(self.config_entry, "runtime_data", None)
-            menu = ["quick_controls", "import_design", "themes"]
+            menu = ["quick_controls", "import_design", "themes", "connection_test", "camera_test"]
             if self.config_entry.options.get("quick_controls"):
                 menu.append("quick_controls_labels")
             if (
@@ -333,6 +334,82 @@ class SpeakerOptions(config_entries.OptionsFlow):
             return self.async_show_menu(step_id="init", menu_options=menu)
 
         return self.async_show_menu(step_id="init", menu_options=["speakers", "voice", "pro"])
+
+    async def async_step_connection_test(self, user_input=None):
+        if user_input is not None:
+            return await self.async_step_init()
+        box = getattr(self.config_entry, "runtime_data", None)
+        message = "This TV is unavailable. Check that the integration is loaded."
+        if box is not None:
+            try:
+                elapsed, attempts = await box.probe_connection()
+            except ApiError as exc:
+                if exc.status == 401:
+                    message = "The TV rejected pairing. Follow the Home Assistant prompt to pair again."
+                else:
+                    message = {
+                        "TV unloaded": "The TV was removed or reloaded. Open its settings again.",
+                        "certificate changed": "The TV certificate changed. Check the fingerprint on the TV before pairing again.",
+                        "not https": "The secure connection failed. Check the Herald port on the TV.",
+                        "connection refused": "Connection refused. Open Herald on the TV and check the port.",
+                        "network unreachable": "Network unreachable. Check the TV’s network and address.",
+                        "host lookup failed": "Home Assistant can’t find the TV by name. Check the hostname and your network.",
+                        "connection timed out": "No reply in time. Check whether the TV is awake and online.",
+                        "connection dropped": "The connection dropped before the full reply arrived. Check the network and try again.",
+                    }.get(exc.error, "The status check failed. Check the TV and download its diagnostics for details.")
+            else:
+                retry = " after one retry" if attempts > 1 else ""
+                message = f"Connected and authenticated in {elapsed} ms{retry}."
+                integration = await async_get_integration(self.hass, DOMAIN)
+                message += "\n\n" + camera_test.setup_summary(box, integration.version)
+        return self.async_show_form(
+            step_id="connection_test", data_schema=vol.Schema({}),
+            description_placeholders={"tv": self.config_entry.title, "result": message},
+        )
+
+    async def async_step_camera_test(self, user_input=None):
+        if user_input is not None:
+            self._camera_check = self.hass.async_create_task(
+                camera_test.run(
+                    self.hass, self.config_entry, user_input["camera"], self.context.get("user_id"),
+                    user_input.get("route", "auto"), user_input.get("still"),
+                )
+            )
+            return await self.async_step_camera_wait()
+        return self.async_show_form(
+            step_id="camera_test",
+            data_schema=vol.Schema({
+                vol.Required("camera"): selector.EntitySelector({"domain": "camera"}),
+                vol.Optional("route", default="auto"): selector.SelectSelector({
+                    "options": [{"label": label, "value": value}
+                                for value, label in camera_test.ROUTES.items()],
+                    "mode": "dropdown",
+                }),
+                vol.Optional("still"): selector.EntitySelector({"domain": "camera"}),
+            }),
+            description_placeholders={"tv": self.config_entry.title},
+        )
+
+    async def async_step_camera_wait(self, user_input=None):
+        if not self._camera_check.done():
+            return self.async_show_progress(
+                step_id="camera_wait", progress_action="checking_camera",
+                progress_task=self._camera_check,
+            )
+        return self.async_show_progress_done(next_step_id="camera_result")
+
+    async def async_step_camera_result(self, user_input=None):
+        if user_input is not None:
+            return await self.async_step_init()
+        result = self._camera_check.result()
+        if result is None:
+            return self.async_show_form(step_id="camera_unavailable", data_schema=vol.Schema({}))
+        return self.async_show_form(
+            step_id="camera_result", data_schema=vol.Schema({}), description_placeholders=result
+        )
+
+    async def async_step_camera_unavailable(self, user_input=None):
+        return await self.async_step_init()
 
     async def async_step_remote_keys(self, user_input=None):
         self._rk_edit_id = None
@@ -630,20 +707,20 @@ class SpeakerOptions(config_entries.OptionsFlow):
         tv_edition = data.get("edition")
         if tv_edition == "play":
             edition_note = (
-                "This TV runs the Google Play edition, which includes media_player "
-                "controls, app launch, and deep links."
+                "This TV runs the Google Play edition. With Pro, you can control playback, "
+                "open apps and use deep links from Home Assistant."
             )
         elif tv_edition == "remote_shortcut" or data.get("tv_state_v1") is True:
             edition_note = (
-                "This TV runs the Remote shortcut edition, which includes foreground app, "
-                "now playing, artwork, Home/Back navigation, and programmable remote keys."
+                "The Remote shortcut edition can show the current app, what’s playing and artwork. "
+                "You can also set up remote keys. With Pro, you can control playback, open apps "
+                "and use deep links, Home and Back."
             )
         elif tv_edition == "standard":
             edition_note = (
-                "This TV runs the Standard edition (media_player controls, app launch, and "
-                "deep links). Install the Remote shortcut APK over Herald (or select it "
-                "under TV app updates (ADB)) to add current app, now playing, artwork, "
-                "Home/Back navigation, and programmable remote keys."
+                "The Standard edition supports playback controls, app launch and deep links with Pro. "
+                "For remote keys, current app, media details, artwork and Pro Home and Back commands, "
+                "install the Remote shortcut APK over Herald or choose it in TV app updates (ADB)."
             )
         else:
             edition_note = ""
@@ -718,14 +795,14 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 vol.Optional("adb_edition", default=cur_edition): selector.SelectSelector(
                     selector.SelectSelectorConfig(
                         options=[
-                            selector.SelectOptionDict(value="auto", label="Auto-detect from TV"),
+                            selector.SelectOptionDict(value="auto", label="Match the TV"),
                             selector.SelectOptionDict(
                                 value="standard",
-                                label="Herald (standard - no Accessibility, Usage Access, or Notification Access)",
+                                label="Standard (no Accessibility, Usage Access or Notification Access)",
                             ),
                             selector.SelectOptionDict(
                                 value="remote_shortcut",
-                                label="Herald with remote shortcut (adds remote keys, Home/Back, current app, now playing)",
+                                label="Remote shortcut (remote keys, Home and Back, current app and now playing)",
                             ),
                         ],
                         mode=selector.SelectSelectorMode.DROPDOWN,
@@ -800,16 +877,16 @@ class SpeakerOptions(config_entries.OptionsFlow):
             parts = []
             if capable_boxes:
                 if pro_count == len(capable_boxes):
-                    parts.append(f"Herald Pro is active on all {pro_count} supported TV(s)")
+                    parts.append(f"Herald Pro is active on every supported TV ({pro_count})")
                 elif pro_count > 0:
-                    parts.append(f"Herald Pro is active on {pro_count} of {len(capable_boxes)} supported TV(s)")
+                    parts.append(f"Herald Pro is active on {pro_count} of {len(capable_boxes)} supported TVs")
                 else:
-                    parts.append(f"Free tier on {len(capable_boxes)} supported TV(s)")
+                    parts.append(f"All supported TVs use Free ({len(capable_boxes)})")
             if legacy_count > 0:
-                parts.append(f"{legacy_count} TV(s) need a Herald app update (0.7.0+) for Herald Pro")
+                parts.append(f"TVs that need Herald 0.7.0 or later for Pro · {legacy_count}")
             status = ". ".join(parts) + "."
         elif has_saved:
-            status = "Household license saved (will sync automatically when a TV is paired)."
+            status = "Household license saved. It will sync when you pair a TV."
         else:
             status = "No paired TVs yet."
         fields: dict = {
@@ -912,8 +989,21 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 raise layout_import.UnsupportedStops
         return design
 
+    def _report_import(self, error=None):
+        # Consent covers this attempt only, including an early validation failure.
+        if not getattr(self, "_report_outcome", False):
+            return
+        self._report_outcome = False
+        outcome = "saved" if error is None else (
+            "restricted" if error in ("design_limit", "design_pro") else "failed"
+        )
+        self.hass.async_create_background_task(
+            studio.report_outcome(self.hass, outcome), "herald_studio_outcome"
+        )
+
     async def async_step_import_design(self, user_input=None):
         errors = {}
+        self._report_outcome = (user_input or {}).get("report_outcome") is True
         if user_input is not None:
             try:
                 raw = await studio.resolve(self.hass, user_input["design"])
@@ -929,10 +1019,14 @@ class SpeakerOptions(config_entries.OptionsFlow):
             else:
                 self._design = raw
                 return await self.async_step_review_design()
+            self._report_import(errors["design"])
         return self.async_show_form(
             step_id="import_design", errors=errors,
             description_placeholders={"editor_url": _EDITOR_URL},
-            data_schema=vol.Schema({vol.Required("design"): selector.TextSelector({"multiline": True})}),
+            data_schema=vol.Schema({
+                vol.Required("design"): selector.TextSelector({"multiline": True}),
+                vol.Optional("report_outcome", default=False): selector.BooleanSelector(),
+            }),
         )
 
     async def async_step_review_design(self, user_input=None):
@@ -940,7 +1034,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
         try:
             design = self._read_design(self._design)
         except (PermissionError, layout_import.UnsupportedStops):
-            return await self.async_step_import_design({"design": self._design})
+            return await self.async_step_import_design({
+                "design": self._design, "report_outcome": self._report_outcome,
+            })
         errors = {}
         entry = self.config_entry
         box = getattr(entry, "runtime_data", None)
@@ -954,15 +1050,15 @@ class SpeakerOptions(config_entries.OptionsFlow):
             panel = design["panel"]
             summary = (
                 f"{panel['layout']} / {panel['position']} / {panel['appearance']}. "
-                "Replace this TV’s Quick Controls and update the selected labels. "
-                "Existing individual actions and other overrides stay in place. "
+                "This replaces Quick Controls on this TV and updates the selected labels. "
+                "Your actions and other overrides stay the same. "
                 + " · ".join(f"{i+1}. {label}" for i, label in enumerate(labels))
             )
         else:
             key = layout_import.look_id(design["name"])
             summary = (
-                f"Save custom Look {key} on this TV, replacing the same design name. "
-                "Select it under Looks on the TV or use its ID in an automation."
+                f"This saves a custom Look ({key}) on this TV and replaces any design with the same name. "
+                "Choose it under Looks on the TV or use its ID in an automation."
             )
         fields[vol.Required("confirm", default=False)] = selector.BooleanSelector()
         counter = studio.allowance(self.hass)
@@ -1012,15 +1108,18 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     errors["base"] = "design_unavailable"
                 else:
                     if not error:
+                        self._report_import()
                         return self.async_create_entry(data=dict(entry.options))
                     errors["base"] = error
+            if errors.get("base"):
+                self._report_import(errors["base"])
         if pro.box_has_pro(box):
             self._reviewed, offer = "pro", "Herald Pro · Unlimited Studio imports."
         else:
             try:
                 self._reviewed, offer = await counter.review(target, fingerprint)
                 if labels and self._reviewed in ("new", "limit"):
-                    offer += " Reapplying the identical design and device selections uses no import."
+                    offer += " Saving again with the same design and entities won’t count twice."
             except (HomeAssistantError, OSError):
                 self._reviewed, offer = "unavailable", "Could not check free imports. Try again later."
                 errors["base"] = "design_unavailable"
@@ -1157,9 +1256,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 ): selector.SelectSelector(
                     {
                         "options": [
-                            {"value": "panel", "label": "HUD dock panel (Pro)"},
+                            {"value": "panel", "label": "Panel (Pro)"},
                             {"value": "scrim", "label": "Subtle dark backdrop"},
-                            {"value": "none", "label": "Floating (no dock background)"},
+                            {"value": "none", "label": "Floating (no background)"},
                         ]
                     }
                 ),
@@ -1175,8 +1274,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     {
                         "custom_value": True,
                         "options": [
-                            {"value": "auto", "label": "Auto (follow selected Look / entity colors)"},
-                            {"value": "sky", "label": "Ice Blue (#87D1EB)"},
+                            {"value": "auto", "label": "Auto (Look and entity colors)"},
+                            {"value": "sky", "label": "Ice blue (#87D1EB)"},
                             {"value": "amber", "label": "Amber (#FFB74D)"},
                             {"value": "lavender", "label": "Lavender (#C2C3EB)"},
                             {"value": "coral", "label": "Coral (#FFB4AB)"},
@@ -1191,7 +1290,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 ): selector.SelectSelector(
                     {
                         "options": [
-                            {"value": "auto", "label": "Automatic (95% Quick Controls cards, 89% panel, 65% scrim)"},
+                            {"value": "auto", "label": "Auto (95% cards, 89% panel, 65% backdrop)"},
                             *[{"value": str(v), "label": f"{v}%"} for v in range(100, -1, -5)],
                         ]
                     }
@@ -1202,10 +1301,10 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 ): selector.SelectSelector(
                     {
                         "options": [
-                            {"value": "auto", "label": "Auto (slide drawer for Quick Controls cards, per-chip otherwise)"},
-                            {"value": "slide", "label": "Slide from screen edge + fade (Pro)"},
-                            {"value": "fade", "label": "Fade in / out"},
-                            {"value": "none", "label": "Instant (no bar animation)"},
+                            {"value": "auto", "label": "Auto (slide cards or animate each chip)"},
+                            {"value": "slide", "label": "Slide from the edge and fade (Pro)"},
+                            {"value": "fade", "label": "Fade in and out"},
+                            {"value": "none", "label": "Instant"},
                         ]
                     }
                 ),
@@ -1283,12 +1382,12 @@ class SpeakerOptions(config_entries.OptionsFlow):
             ): selector.SelectSelector(
                 {
                     "options": [
-                        {"value": "quick_control", "label": "Quick Controls (Pro — filled cards, staggered grid & animated icons)"},
-                        {"value": "square", "label": "Square tiles (2-up grid cards)"},
-                        {"value": "tile", "label": "Control tiles (icon badge, 2-line status & indicator)"},
-                        {"value": "icon", "label": "Icon only (compact squircle / circle dock)"},
-                        {"value": "chip", "label": "Status chips (classic pill / rounded bar)"},
-                        {"value": "compact", "label": "Compact dock (tight badges)"},
+                        {"value": "quick_control", "label": "Quick Controls cards (Pro, animated icons and staggered grid)"},
+                        {"value": "square", "label": "Square tiles (two per row)"},
+                        {"value": "tile", "label": "Control tiles (icon, two lines and status indicator)"},
+                        {"value": "icon", "label": "Icons only (rounded or circular)"},
+                        {"value": "chip", "label": "Status chips (pill or rounded bar)"},
+                        {"value": "compact", "label": "Compact dock (small badges)"},
                     ]
                 }
             ),
@@ -1298,8 +1397,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
             ): selector.SelectSelector(
                 {
                     "options": [
-                        {"value": "grid", "label": "Multi-row / 2-column grid (Pro)"},
-                        {"value": "column", "label": "Vertical sidebar column"},
+                        {"value": "grid", "label": "Two-column grid (Pro)"},
+                        {"value": "column", "label": "Vertical column"},
                         {"value": "row", "label": "Horizontal row"},
                         {"value": "auto", "label": "Match TV default"},
                     ]
@@ -1374,17 +1473,17 @@ class SpeakerOptions(config_entries.OptionsFlow):
             suggested_qc["advanced_overrides"] = advanced_sug
 
         if isinstance(box_data, dict) and (box_data.get("style_v3") is not True or "pro" not in box_data):
-            tv_summary = "This TV is running an older Herald app. Update the TV app to enable HUD Quick Controls."
+            tv_summary = "This TV runs an older Herald app. Update it to use Quick Controls."
         elif is_pro:
             tv_summary = (
-                "Mirror up to 10 Home Assistant entities (controls, live cameras, and sensors) "
-                "as interactive HUD tiles or Quick Controls cards on this TV."
+                "With Pro, you can show up to 10 controls, live cameras and sensors on this TV. "
+                "Choose tiles or cards for the HUD."
             )
         else:
             tv_summary = (
-                "Free tier on this TV: mirror up to 3 entities in a row or column with a subtle backdrop. "
-                "Unlock Herald Pro on your TV (Settings → Herald Pro, herald.tbrkr.co) for up to 10 entities, "
-                "2-column grid, Quick Controls panel styling, and live stepping."
+                "Free includes up to 3 controls in a row or column with a subtle backdrop. "
+                "With Pro, you can use up to 10 controls, a two-column grid, panel styling "
+                "and live adjustments."
             )
         return self.async_show_form(
             step_id="quick_controls",

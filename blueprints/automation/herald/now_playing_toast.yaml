@@ -1,10 +1,10 @@
 blueprint:
-  name: Herald — Now Playing Media Toast
+  name: "Herald · Now playing"
   description: >-
-    Display a compact media toast with album/poster artwork whenever a media player
-    starts a new track or episode. Works on Free TVs out of the box, with the
-    Turntable look available on Herald Pro.
+    Show a small card with album or poster art when a new track or episode starts.
+    Choose a Free Look or try the Now Playing Look with Herald Pro.
   domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/now_playing_toast.yaml
   input:
     media_player:
       name: Media player
@@ -12,14 +12,14 @@ blueprint:
         entity:
           domain: media_player
     target_tvs:
-      name: Target Herald TVs
+      name: Herald TVs
       default: []
       selector:
         device:
           integration: herald
           multiple: true
     look:
-      name: Card Look
+      name: Look
       default: glass
       selector:
         select:
@@ -29,12 +29,12 @@ blueprint:
             - {label: "Minimal (Free)", value: minimal}
             - {label: "Pill (Free)", value: pill}
             - {label: "Cinema PiP (Free)", value: viewport}
-            - {label: "Now Playing / Turntable (Herald Pro)", value: turntable}
+            - {label: "Now Playing (Herald Pro)", value: turntable}
             - {label: "Hi-Fi VFD (Herald Pro)", value: vfd}
             - {label: "Daylight (Herald Pro)", value: daylight}
           custom_value: true
     duration:
-      name: Toast duration (seconds)
+      name: Display time (seconds)
       default: 8
       selector:
         number:

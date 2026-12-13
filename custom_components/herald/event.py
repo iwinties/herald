@@ -28,15 +28,15 @@ class Button(BoxEntity, EventEntity):
     @callback
     def handle(self, event):
         data = event.data
-        if data["entry_id"] != self.coordinator.entry.entry_id:
+        if data.get("entry_id") != self.coordinator.entry.entry_id:
             return
-        if data["type"] == "card.button":
+        if data.get("type") == "card.button" and data.get("id") and data.get("button"):
             # A monitor's press also names its layout and feed (PLAN-20261201-monitor-buttons).
             extra = {k: data[k] for k in ("mode", "stream_index") if k in data}
             self._trigger_event(
                 "button", {"card": data["id"], "button": data["button"], **extra}
             )
-        elif data["type"] == "card.ended" and data.get("reason") == "dismissed":
+        elif data.get("type") == "card.ended" and data.get("reason") == "dismissed":
             self._trigger_event("dismissed", {"card": data["id"]})
         else:
             return

@@ -1,32 +1,30 @@
 blueprint:
-  name: "Herald Pro: Show a dashboard on the TV"
+  name: "Herald Pro · Show a dashboard"
   description: >-
-    Float a Home Assistant dashboard view over whatever is playing, such as the
-    weather, the energy view or a camera dashboard. Add the script to Herald
-    Quick Controls to open it from the TV remote, or run it from any automation.
-    Needs Herald Pro on the TV. The TV opens the dashboard without signing in,
-    so Home Assistant must let the TV's address in through trusted_networks with
-    allow_bypass_login.
+    Show a Home Assistant dashboard over your program. Run the script from an
+    automation or add it to Quick Controls for remote access. Requires Herald Pro
+    on the TV. The TV opens the dashboard without signing in. Limit
+    trusted_networks to the TV’s address and enable allow_bypass_login.
   domain: script
   source_url: https://github.com/iwinties/herald/blob/main/blueprints/script/herald/show_dashboard.yaml
   input:
     dashboard_path:
       name: Dashboard path
       description: >-
-        The part of the dashboard address after the host, starting with /.
-        For example /lovelace/weather or /energy.
+        Enter the part after the host, starting with /, such as /lovelace/weather
+        or /energy.
       default: /lovelace/0
       selector:
         text: {}
     card_title:
       name: Title
-      description: Leave empty for a frameless card.
+      description: Leave blank for a frameless card.
       default: ""
       selector:
         text: {}
     height:
       name: Height
-      description: 0 fits the dashboard's content. Otherwise 120 to 900 pixels at 1080p.
+      description: Use 0 to fit the content or choose 120–900 pixels at 1080p.
       default: 0
       selector:
         number:
@@ -44,8 +42,8 @@ blueprint:
           step: 5
           unit_of_measurement: "%"
     seconds:
-      name: Keep on screen for
-      description: 0 keeps it until you close it with the remote.
+      name: Display time
+      description: Use 0 to keep the dashboard open until you close it with the remote.
       default: 30
       selector:
         number:
@@ -53,8 +51,8 @@ blueprint:
           max: 3600
           unit_of_measurement: s
     target_tvs:
-      name: Target Herald TVs
-      description: Leave empty to show the dashboard on every Herald TV.
+      name: Herald TVs
+      description: Leave blank for all connected TVs.
       default: []
       selector:
         device:

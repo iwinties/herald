@@ -344,6 +344,21 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
   assert.equal(pc0.closed, false, 'slot 0 PeerConnection preserved across layoutWall');
   assert.equal(pc1.closed, false, 'slot 1 PeerConnection preserved across layoutWall');
 
+  h.sandbox.layoutWall([[0, 0, .5, 1, 0, 80, 150], [.5, 0, .5, 1, 90, 15, 230]]);
+  assert.equal(vid0.style.objectFit, 'cover');
+  assert.equal(vid0.style.objectPosition, '0% 80%');
+  assert.equal(vid0.style.transformOrigin, '0% 80%');
+  assert.equal(vid0.style.transform, 'scale(1.5)');
+  assert.equal(vid1.style.transform, 'scale(2.3)');
+  assert.equal(vid1.style.transformOrigin, '90% 15%');
+  h.sandbox.layoutWall([[0, 0, .5, 1, 0, 80, 0], [.5, 0, .5, 1, 90, 15, 0]]);
+  assert.equal(vid0.style.objectFit, 'contain');
+  assert.equal(vid0.style.transform, 'none');
+  assert.equal(vid1.style.objectPosition, '50% 50%');
+  assert.equal(h.tiles[0].children[0], vid0);
+  assert.equal(h.pcs.length, 2, 'framing and expanding reuse both live feeds');
+  console.log('PASS separate WebRTC wall framing, full picture on expand and no reconnect');
+
   // Stale gen answer ignored; matching gen answer accepted on slot 0
   h.sandbox.answerSlot(0, 999, 'v=0\r\na=stale\r\n');
   await h.flushMicrotasks();

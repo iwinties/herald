@@ -2,29 +2,30 @@ package co.tbrkr.herald;
 
 /** Setup decisions shared by the TV controls and the startup paths. */
 final class Setup {
-    static final String PRIVACY = "Herald has no accounts, analytics or ads. Your settings, paired client token "
-            + "hashes, device identity, subscriptions and cached media are stored on this TV. "
-            + "While receiving is on, devices on your network can discover this TV and, before pairing, "
-            + "read its name, identifier, model, version, pairing availability and public certificate fingerprints. "
-            + "Other data goes only to clients you pair, to the Home Assistant, MQTT, ntfy, media and web "
-            + "dashboard servers you configure, to Google Fonts if you choose a custom font, and — only on explicit "
-            + "user action — to herald.tbrkr.co (your device identifier and activation code during Herald "
-            + "Pro QR activation, Polar for checkout, or a cookieless /v1/latest lookup if you select "
-            + "About -> Update Herald -> Check for update). "
-            + "Remove a client in Pairing & clients to revoke access, or uninstall Herald to delete its data.\n\n"
-            + "https://github.com/iwinties/herald/blob/main/docs/PRIVACY.md\n\n"
-            + "Contact: https://github.com/iwinties/herald/issues";
-    static final String OVERLAY_ADB = "This TV has no setting for it. From a computer: adb shell appops set "
+    static final String PRIVACY = "The TV app has no accounts, ads or analytics. This TV stores settings, "
+            + "paired client token hashes, its identity, subscriptions and cached media.\n"
+            + "While receiving, this TV shares its name, ID, model, version, pairing status and public certificate "
+            + "fingerprints with devices on your network, even before pairing.\n\n"
+            + "Herald connects to paired clients and the Home Assistant, MQTT, ntfy, media and dashboard servers "
+            + "you choose. Custom fonts may download from Google Fonts.\n"
+            + "When you activate by phone, herald.tbrkr.co gets your TV ID and code. Polar gets both at checkout. "
+            + "Choosing About → Update Herald → Check for update sends a request to herald.tbrkr.co/v1/latest without cookies. "
+            + "The Google Play edition sends purchase details to herald.tbrkr.co for verification.\n"
+            + "Remove a client in Pairing & clients to revoke access. Uninstall Herald to erase its data.\n\n"
+            + "https://github.com/iwinties/herald/blob/main/docs/PRIVACY.md\n"
+            + "Questions? https://github.com/iwinties/herald/issues";
+    static final String OVERLAY_ADB = "This TV has no overlay setting. On a computer, run adb shell appops set "
             + "co.tbrkr.herald SYSTEM_ALERT_WINDOW allow";
-    static final String BATTERY_ADB = "This TV has no setting for it. From a computer: adb shell dumpsys "
+    static final String BATTERY_ADB = "This TV has no battery setting. On a computer, run adb shell dumpsys "
             + "deviceidle whitelist +co.tbrkr.herald";
 
     // Fire OS has no setting for either permission and its App Info screen has no overlay toggle
     // (PLAN-20261209-fire-tv-support T01).
-    static final String OVERLAY_FIRE_TV = "Fire TV has no setting for this permission. Start receiving below, pair in "
-            + "Home Assistant via Pairing & clients → Pair an app or script to grant it over ADB, or from a computer run: "
+    static final String OVERLAY_FIRE_TV = "Fire TV has no overlay setting. Select Start receiving, then "
+            + "Pairing & clients → Pair an app or script. Pair in Home Assistant to grant access over ADB. "
+            + "Or use a computer to run "
             + "adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow";
-    static final String BATTERY_FIRE_TV = "Fire TV has no setting for this. From a computer: adb shell dumpsys "
+    static final String BATTERY_FIRE_TV = "Fire TV has no battery setting. On a computer, run adb shell dumpsys "
             + "deviceidle whitelist +co.tbrkr.herald";
 
     enum Target { PACKAGE_OVERLAY, OVERLAY, APP_DETAILS, BATTERY, ADB }
@@ -48,6 +49,15 @@ final class Setup {
     static Target batteryTarget(boolean resolves) { return batteryTarget(false, resolves); }
 
     static Target batteryTarget(boolean fireTv, boolean resolves) { return !fireTv && resolves ? Target.BATTERY : Target.ADB; }
+    static String trackingStatus(java.util.Map<String, Object> tv, boolean playback) {
+        if (!Boolean.TRUE.equals(tv.get(playback ? "notification_listener_supported" : "usage_stats_supported")))
+            return null;
+        if (playback && Boolean.TRUE.equals(tv.get("notification_listener_connected"))) return "Connected";
+        Object allowed = tv.get(playback ? "notification_listener_allowed" : "usage_stats_allowed");
+        if (Boolean.TRUE.equals(allowed)) return playback ? "Allowed · waiting" : "Allowed";
+        return Boolean.FALSE.equals(allowed) ? "Off" : "Check access";
+    }
+
     static String grantStatus(boolean granted) { return granted ? "Allowed" : "Missing"; }
     static String testCardStatus(boolean overlay) { return overlay ? "Ready" : "Allow overlay access first"; }
 
@@ -88,7 +98,7 @@ final class Setup {
         return on ? "On" : "Off";
     }
 
-    static final String RESUMED = "Herald had stopped and is receiving again.";
+    static final String RESUMED = "Herald stopped earlier. It’s receiving again.";
 
     /** Status row text for the latest unexpected stop, or null without a complete record. */
     static String lastStop(Object value, java.time.ZoneId zone) {

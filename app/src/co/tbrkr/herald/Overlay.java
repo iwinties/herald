@@ -353,7 +353,7 @@ final class Overlay implements CardBoard.Display {
                             main.postDelayed(clearConfirm, 3500);
                             String prompt = press.button.get("confirm_label") instanceof String
                                     ? (String) press.button.get("confirm_label")
-                                    : "Press OK again: " + press.button.get("label");
+                                    : "Press OK again · " + press.button.get("label");
                             if (tooltip != null) tooltip.setConfirming(true, prompt);
                             for (ChipBar bar : bars.values()) bar.animatePress(press.id);
                             changed();
@@ -366,7 +366,7 @@ final class Overlay implements CardBoard.Display {
                                 triggerOptimisticToggle(press);
                             }
                         } catch (Api.Failure failure) {
-                            android.widget.Toast.makeText(service, "Could not save chip action", android.widget.Toast.LENGTH_SHORT).show();
+                            android.widget.Toast.makeText(service, "Couldn’t save this chip action.", android.widget.Toast.LENGTH_SHORT).show();
                         }
                         changed();
                     }
@@ -632,7 +632,7 @@ final class Overlay implements CardBoard.Display {
                 && ChipLayout.confirmKey(selectedChip).equals(tipConfirmSig)
                 && SystemClock.uptimeMillis() < confirmUntil;
         String confirmPrompt = btn.get("confirm_label") instanceof String
-                ? (String) btn.get("confirm_label") : "Press OK again: " + label;
+                ? (String) btn.get("confirm_label") : "Press OK again · " + label;
         tooltip.setConfirming(confirming, confirmPrompt);
         tooltip.measure(View.MeasureSpec.makeMeasureSpec(size.x,View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(size.y,View.MeasureSpec.AT_MOST));
@@ -698,7 +698,7 @@ final class Overlay implements CardBoard.Display {
         HudClose(String mode, Map<String, Object> style, int screenHeight) {
             super(service);
             setAllCaps(false);
-            setText("Close HUD  ·  Back");
+            setText("Back  ·  Close HUD");
             setFocusableInTouchMode(true);
             setOnClickListener(view -> cards.setHud(false));
             applyLook(style, screenHeight);
@@ -1283,7 +1283,7 @@ final class Overlay implements CardBoard.Display {
         }
         BackRegistration back;
         CardSpec backSpec, armed;
-        int armedKey;
+        int armedKey, armedButton;
 
         Window(Context context, long position) {
             super(context);
@@ -1321,11 +1321,18 @@ final class Overlay implements CardBoard.Display {
             if (!KeyPolicy.isCardKey(key)) return false;
             if (!owner || !hasWindowFocus() || cards.focusOwner() != view.spec) return true;
             if (event.getAction() == KeyEvent.ACTION_DOWN && cards.hudOpen()) bumpHudIdleTimer();
-            if (chipKey(this,event,!browsing && isMonitor && key == KeyPolicy.DOWN)) { armed = null; return true; }
+            // Down leaves for the HUD only after the last row. An already focused chip
+            // still owns all directions, even if the covered card has another row.
+            boolean inGrid = !browsing && view.nextButton(key) >= 0;
+            if (chipKey(this,event,!browsing && isMonitor && !inGrid && key == KeyPolicy.DOWN)) {
+                armed = null;
+                return true;
+            }
             if (event.getAction() == KeyEvent.ACTION_DOWN) {
                 if (event.getRepeatCount() == 0) {
                     armed = view.spec;
                     armedKey = key;
+                    armedButton = view.selected();
                 }
                 boolean horizontal = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT;
                 if (horizontal || key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
@@ -1333,9 +1340,12 @@ final class Overlay implements CardBoard.Display {
                         queuedKey = key;
                         return true;
                     }
+                    if (inGrid) {
+                        view.selectButton(view.nextButton(key));
+                        return true;
+                    }
                     if (cards.monitorDirection(view.spec, key)) return true;
-                    if ((!horizontal || !view.move(key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1))
-                            && !navigate(this, key, horizontal) && horizontal && isMonitor && !browsing
+                    if (!navigate(this, key, horizontal) && horizontal && isMonitor && !browsing
                             && chipKey(this, event, true)) armed = null;
                 }
             } else if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
@@ -1344,7 +1354,14 @@ final class Overlay implements CardBoard.Display {
                 } else if (armed == view.spec && armedKey == key &&
                         (key == KeyEvent.KEYCODE_ENTER || key == KeyEvent.KEYCODE_DPAD_CENTER
                                 || key == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
-                    cards.press(view.spec, view.selected());
+                    if (armedButton == view.selected()) {
+                        if (browsing && view.selectedIsEvent()) {
+                            // An invisible action should never fire while browsing feeds.
+                            cards.monitorDirection(view.spec, KeyPolicy.DOWN);
+                        } else if (cards.press(view.spec, armedButton)) {
+                            view.markPressed(armedButton);
+                        }
+                    }
                 }
                 armed = null;
             }

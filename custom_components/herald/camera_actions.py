@@ -1,0 +1,194 @@
+"""Camera controls are event labels. Only an HA automation knows what a press does."""
+
+from collections import OrderedDict
+import logging
+import time
+import unicodedata
+
+import voluptuous as vol
+
+_LOGGER = logging.getLogger(__name__)
+
+# Keep the public card/monitor APIs usable without the blueprint. A feed number is
+# zero-based, just like stream_index on the resulting monitor button event.
+CONTROLS = vol.All(
+    [vol.Schema({
+        vol.Required("id"): vol.All(str, vol.Match(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}\Z")),
+        vol.Required("label"): str,
+        vol.Optional("feed"): vol.All(int, vol.Range(min=0, max=15)),
+    })],
+    vol.Length(max=4),
+)
+MAX_BUTTONS = 6
+LEGACY_BUTTONS = 3
+UPDATE = "Update the TV app to 0.7.8 for more than three buttons"
+EXPAND = {"id": "expand", "label": "Expand", "action": "expand"}
+DISMISS = {"id": "dismiss", "label": "Dismiss", "action": "dismiss"}
+
+
+def _short(text, limit=24):
+    """Fit the TV's UTF-16 budget without bisecting a surrogate or a joined emoji."""
+    text = " ".join(unicodedata.normalize("NFC", text).split())
+    trimmed = text.encode("utf-16-le", "ignore")[:limit * 2].decode("utf-16-le", "ignore")
+    if len(trimmed) < len(text):
+        while trimmed and (trimmed.endswith("\u200d") or text[len(trimmed)] == "\u200d"
+                           or unicodedata.combining(text[len(trimmed)])
+                           or text[len(trimmed)] in "\ufe0e\ufe0f"):
+            trimmed = trimmed[:-1]
+    return trimmed.rstrip()
+
+
+def buttons(controls, limit):
+    """Keep every requested reply and Dismiss. Add Expand if there is room."""
+    if not 0 <= len(controls) <= 4 or len(controls) + 1 > limit:
+        raise ValueError(UPDATE)
+    used = {"expand", "minimize", "dismiss"}
+    ids = {"expand", "dismiss"}
+    result = []
+    for index, control in enumerate(controls, start=1):
+        ident = control["id"]
+        if ident in ids:
+            raise ValueError("Choose different camera control IDs, excluding expand and dismiss")
+        ids.add(ident)
+        label = _short(control["label"])
+        if not label:
+            raise ValueError("Give each camera control a label")
+        if label.casefold() in used:
+            base = _short(label, 20)
+            n = index
+            while label.casefold() in used:
+                label = f"{base} ({n})"
+                n += 1
+        used.add(label.casefold())
+        result.append({"id": ident, "label": label, "action": "event", "keep": True})
+    if len(result) + 2 <= limit:
+        result.append(EXPAND.copy())
+    result.append(DISMISS.copy())
+    return result
+
+
+def validate_crop(crop):
+    if (not isinstance(crop, dict) or not crop or set(crop) - {"x", "y", "zoom"}
+            or any(type(value) is not int or not (100 <= value <= 300 if key == "zoom"
+                                                  else 0 <= value <= 100)
+                   for key, value in crop.items())):
+        raise ValueError("Use whole crop percentages, x and y from 0 to 100 and zoom from 100 to 300")
+
+
+def prepare(data, status, *, monitor=False):
+    """Expand HA-only control labels per receiver. Never change a shared fan-out payload."""
+    data = dict(data)
+    limit = status.get("max_card_buttons", LEGACY_BUTTONS)
+    if type(limit) is not int or not LEGACY_BUTTONS <= limit <= MAX_BUTTONS:
+        limit = LEGACY_BUTTONS
+    controls = data.pop("camera_controls", None)
+    streams = data.get("streams", []) if monitor else []
+    has_feed_buttons = any("buttons" in s for s in streams)
+    wall = data.get("mode") == "wall"
+    if controls is not None:
+        if not data.get("id") or not (monitor or data.get("video")):
+            raise ValueError("Camera controls need a card ID and video or a monitor")
+        if "buttons" in data or has_feed_buttons:
+            raise ValueError("Use camera controls or custom buttons, not both")
+        if len({c["id"] for c in controls}) != len(controls):
+            raise ValueError("Use a distinct control ID for each camera")
+        if any("feed" in c for c in controls):
+            if (not monitor or wall or any(type(c.get("feed")) is not int
+                                           or not 0 <= c["feed"] < len(streams) for c in controls)):
+                raise ValueError("Choose a valid feed for every control on a single or rotating monitor")
+            streams = data["streams"] = [
+                {**s, "buttons": buttons([c for c in controls if c["feed"] == i], limit)}
+                for i, s in enumerate(streams)
+            ]
+            has_feed_buttons = True
+        else:
+            # Only adapt an optional Expand. Leave explicit layouts and the
+            # final entitlement decision to the receiver, including stale tiers.
+            free = status.get("free_card_buttons")
+            layout_limit = limit
+            if (status.get("pro") is False and type(free) is int
+                    and LEGACY_BUTTONS <= free < limit and len(controls) + 1 == free):
+                layout_limit = free
+            data["buttons"] = buttons(controls, layout_limit)
+    if has_feed_buttons and (wall or status.get("monitor_buttons_v1") is not True):
+        raise ValueError("Use a single or rotating monitor and TV app 0.7.8 for per-camera buttons")
+    for source in [data, *streams]:
+        if "buttons" in source and (not isinstance(source["buttons"], list)
+                                    or len(source["buttons"]) > limit):
+            raise ValueError(UPDATE if limit < MAX_BUTTONS else "Use up to six buttons")
+    for video in streams if monitor else [data.get("video") or {}]:
+        if "crop" in video:
+            validate_crop(video["crop"])
+            if status.get("camera_crop_v1") is not True:
+                raise ValueError("Update the TV app to 0.7.8 to frame a camera")
+    return data
+
+
+class CameraControls:
+    """Bind only offered controls to one connected TV. Never store speech or action data."""
+
+    def __init__(self):
+        self.active = OrderedDict()
+        self.seen = OrderedDict()
+
+    def sent(self, data, reply):
+        key = data.get("id")
+        if not key or reply.get("ok") is False:
+            return
+        self.active.pop(key, None)
+        if (data.get("camera_controls") and reply.get("id", key) == key
+                and reply.get("state") in ("showing", "waiting", "queued", "hidden")):
+            binding = {c["id"]: c.get("feed") for c in data["camera_controls"]}
+            floor = reply.get("event_seq")
+            self.active[key] = (time.time(), binding, reply.get("category", data.get("category")),
+                                floor if type(floor) is int and floor >= 0 else None)
+            if len(self.active) > 128:
+                self.active.popitem(last=False)
+
+    def clear(self, data):
+        if "id" in data:
+            self.active.pop(data["id"], None)
+        elif data.get("all"):
+            self.active.clear()
+        elif "category" in data:
+            for key, (_, _, category, _) in list(self.active.items()):
+                if category == data["category"]:
+                    self.active.pop(key)
+
+    def observe(self, event):
+        """Return HA offer time once for a fresh, offered button on the right feed."""
+        kind, key = event.get("type"), event.get("id")
+        if not isinstance(key, str):
+            return False
+        if key not in self.active:
+            return False
+        button, seq, stamp = event.get("button"), event.get("seq"), event.get("time")
+        offered, controls, _, floor = self.active[key]
+        if type(seq) is not int or seq < 1 or type(stamp) is not int:
+            return False
+        # A delayed press (or end) from before a same-ID replacement belongs
+        # to the previous card. On older TVs allow up to 2 s of clock skew.
+        if ((floor is not None and seq <= floor)
+                or (floor is None and stamp < offered * 1000 - 2000)):
+            return False
+        if kind in ("card.ended", "card.skipped"):
+            self.active.pop(key, None)
+        if kind != "card.button" or not isinstance(button, str) or button not in controls:
+            return False
+        # A sequence after this offer proves order on the same receiver.
+        # A fast TV clock must not invalidate that evidence. Older receivers
+        # without a sequence boundary still need the two-sided clock check.
+        age_ms = time.time() * 1000 - stamp
+        if age_ms > 30000 or (floor is None and age_ms < -2000):
+            _LOGGER.debug("Ignored a camera reply outside the allowed time window")
+            return False
+        feed = controls[button]
+        if feed is not None and (type(event.get("stream_index")) is not int
+                                 or event.get("stream_index") != feed):
+            return False
+        if seq in self.seen:
+            return False
+        self.seen[seq] = True
+        if len(self.seen) > 256:
+            self.seen.popitem(last=False)
+        return offered

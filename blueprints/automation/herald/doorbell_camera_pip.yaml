@@ -1,18 +1,30 @@
 blueprint:
-  name: "Herald: Doorbell / Motion Camera PiP (Cinema PiP)"
+  name: "Herald · Doorbell or motion camera"
   description: >-
-    Show a frameless live camera feed using Herald's Cinema PiP (viewport) Look
-    when a doorbell rings or motion is detected, and clear it automatically after motion stops.
-    Set "Longest time on screen" to 0 to keep the camera up for as long as the motion lasts.
-    Optional answer mode: pause what's playing while the camera is up, hear the doorbell,
-    and pick a quick reply on the TV that a speaker at the door says out loud.
+    Open a camera on a ring, motion or learned remote key. Use Herald 0.7.8 in HA.
+    Free fits three replies and Dismiss. With up to two replies, you also get Expand.
+    Pro fits four replies and both controls. A new ring can interrupt the view while a reply continues.
+    Older TVs fit two replies and Dismiss. Each automation controls its own view.
+
+    For a quiet first test, select one TV, turn off the chime and set Button 1
+    to create a persistent notification in Home Assistant. Give it a short
+    label such as Coming. Leave speech blank until you have a speaker nearby.
+    [Examples and setup](https://github.com/iwinties/herald/blob/main/docs/CAMERAS.md#set-up-one-camera)
   domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/doorbell_camera_pip.yaml
   input:
     trigger_entity:
-      name: Doorbell or motion binary sensor
+      name: Doorbell, motion sensor or Herald remote key
+      description: Select a binary sensor or an event that updates its timestamp on each ring. A Herald remote event toggles this camera on its own TV.
       selector:
         entity:
-          domain: binary_sensor
+          domain: [binary_sensor, event]
+    event_type:
+      name: Event type
+      description: Optional. For event entities, enter one exact type such as ding. Leave blank for any type or single_press on a Herald remote. For remote shortcuts, you can also use multi_press or long_press_start.
+      default: ""
+      selector:
+        text: {}
     camera_entity:
       name: Camera
       selector:
@@ -24,14 +36,15 @@ blueprint:
       selector:
         text: {}
     target_tvs:
-      name: Target Herald TVs
+      name: Herald TVs
+      description: Leave blank for all TVs. A remote always targets its own TV.
       default: []
       selector:
         device:
           integration: herald
           multiple: true
     cooldown_seconds:
-      name: Keep visible after clear (seconds)
+      name: Seconds to keep showing after the sensor clears
       default: 15
       selector:
         number:
@@ -41,8 +54,9 @@ blueprint:
     max_seconds:
       name: Longest time on screen
       description: >-
-        The camera closes after this long even if the sensor is still on.
-        0 keeps it until the sensor clears, up to the TV's sticky limit (1 hour by default).
+        Close the camera after this many seconds, even if the sensor stays on. Use
+        0 to wait for the sensor to clear. The TV’s sticky limit still applies (1
+        hour by default). Events and shortcuts use 30 seconds when this is 0.
       default: 120
       selector:
         number:
@@ -51,12 +65,12 @@ blueprint:
           step: 5
           unit_of_measurement: s
     play_chime:
-      name: Play TV chime
+      name: Play a chime on the TV
       default: true
       selector:
         boolean: {}
     audio_focus:
-      name: TV audio focus while chiming
+      name: TV audio focus during the chime
       default: duck
       selector:
         select:
@@ -65,73 +79,191 @@ blueprint:
             - duck
             - pause
     pause_playback:
-      name: Pause what's playing while the camera is up
+      name: Pause playback while the camera is on screen
       description: >-
-        Pauses most players for as long as the camera is on screen, not only while the chime sounds.
-        Needs Herald 0.7.5 or newer on the TV.
+        Most players stay paused until the card closes, even after the chime ends.
+        Requires Herald 0.7.5 or later on the TV.
       default: false
       selector:
         boolean: {}
     doorbell_audio:
-      name: Play the doorbell's audio
-      description: Plays the camera's own sound on the TV.
+      name: Play doorbell audio
+      description: Hear the camera on the TV. To speak to a visitor, set up a reply speaker or a compatible Home Assistant action.
       default: false
       selector:
         boolean: {}
-    reply_speaker:
-      name: Reply speaker
-      description: >-
-        The speaker at the door that says your quick replies.
-        Replies need both Reply speaker and Text-to-speech.
+    snapshot_camera:
+      name: Snapshot while connecting
+      description: Optional camera with a timestamp from the last two minutes. A recent still can appear while video starts.
       default: ""
       selector:
         entity:
-          domain: media_player
-    reply_tts:
-      name: Text-to-speech for replies
-      description: Replies need both Reply speaker and Text-to-speech.
-      default: ""
-      selector:
-        entity:
-          domain: tts
-    reply_1:
-      name: Quick reply 1
-      description: >-
-        A short message the speaker says when you pick it on the TV, such as "Be right there".
-        Replies need both Reply speaker and Text-to-speech.
-      default: ""
-      selector:
-        text: {}
-    reply_2:
-      name: Quick reply 2
-      description: >-
-        A second reply. With two replies the card shows both and Dismiss, without Expand.
-        Replies need both Reply speaker and Text-to-speech.
-      default: ""
-      selector:
-        text: {}
+          domain: camera
+    framing:
+      name: Frame the camera
+      description: Keep the full image on Expand. Use Studio to try a crop first. Requires TV 0.7.8.
+      collapsed: true
+      input:
+        crop_enabled:
+          name: Use custom framing
+          default: false
+          selector:
+            boolean: {}
+        crop_x:
+          name: Horizontal focus
+          default: 50
+          selector:
+            number: {min: 0, max: 100, step: 1, unit_of_measurement: "%"}
+        crop_y:
+          name: Vertical focus
+          default: 50
+          selector:
+            number: {min: 0, max: 100, step: 1, unit_of_measurement: "%"}
+        crop_zoom:
+          name: Zoom
+          default: 100
+          selector:
+            number: {min: 100, max: 300, step: 5, unit_of_measurement: "%"}
+    speech:
+      name: Speak replies
+      description: Choose a TTS voice and a media player the visitor can hear. A camera alone cannot play a spoken reply. Leave both blank for actions only.
+      collapsed: true
+      input:
+        reply_speaker:
+          name: Reply speaker
+          description: >-
+            Choose the speaker at the door and a text-to-speech voice below.
+          default: ""
+          selector:
+            entity:
+              domain: media_player
+        reply_tts:
+          name: Text-to-speech for replies
+          description: Select a text-to-speech entity and a reply speaker to use quick replies.
+          default: ""
+          selector:
+            entity:
+              domain: tts
+    reply_1_settings:
+      name: Button 1
+      description: Set a label for an action, a spoken message or both. Actions run first.
+      collapsed: true
+      input:
+        reply_1_label:
+          name: Button label
+          description: For speech only, leave blank to use the start of the message. Keep labels short and distinct.
+          default: ""
+          selector:
+            text: {}
+        reply_1:
+          name: Spoken reply
+          description: The selected TTS voice reads the full message on the reply speaker.
+          default: ""
+          selector:
+            text: {}
+        reply_1_actions:
+          name: Home Assistant actions
+          description: Run a script, press a saved message button or choose another action. Set a label above.
+          default: []
+          selector:
+            action: {}
+    reply_2_settings:
+      name: Button 2
+      description: Set a label for an action, a spoken message or both. Actions run first.
+      collapsed: true
+      input:
+        reply_2_label:
+          name: Button label
+          description: For speech only, leave blank to use the start of the message. Keep labels short and distinct.
+          default: ""
+          selector:
+            text: {}
+        reply_2:
+          name: Spoken reply
+          description: The selected TTS voice reads the full message on the reply speaker.
+          default: ""
+          selector:
+            text: {}
+        reply_2_actions:
+          name: Home Assistant actions
+          description: Run a script, press a saved message button or choose another action. Set a label above.
+          default: []
+          selector:
+            action: {}
+    reply_3_settings:
+      name: Button 3
+      description: Set a label for an action, a spoken message or both. Actions run first.
+      collapsed: true
+      input:
+        reply_3_label:
+          name: Button label
+          description: For speech only, leave blank to use the start of the message. Keep labels short and distinct.
+          default: ""
+          selector:
+            text: {}
+        reply_3:
+          name: Spoken reply
+          description: The selected TTS voice reads the full message on the reply speaker.
+          default: ""
+          selector:
+            text: {}
+        reply_3_actions:
+          name: Home Assistant actions
+          description: Run a script, press a saved message button or choose another action. Set a label above.
+          default: []
+          selector:
+            action: {}
+    reply_4_settings:
+      name: Button 4 · Pro with four replies
+      description: Set a label for an action, a spoken message or both. Actions run first.
+      collapsed: true
+      input:
+        reply_4_label:
+          name: Button label
+          description: For speech only, leave blank to use the start of the message. Keep labels short and distinct.
+          default: ""
+          selector:
+            text: {}
+        reply_4:
+          name: Spoken reply
+          description: The selected TTS voice reads the full message on the reply speaker.
+          default: ""
+          selector:
+            text: {}
+        reply_4_actions:
+          name: Home Assistant actions
+          description: Run a script, press a saved message button or choose another action. Set a label above.
+          default: []
+          selector:
+            action: {}
 
-mode: restart
-
-trigger:
-  - platform: state
+# Keep new rings and clears independent of ongoing replies. Herald serializes
+# display changes to this card ID, including repeated remote toggles.
+mode: parallel
+max: 10
+triggers:
+  - trigger: state
     entity_id: !input trigger_entity
-    to: "on"
+    to: null
     id: active
-  - platform: state
+  - trigger: state
     entity_id: !input trigger_entity
     to: "off"
     for:
       seconds: !input cooldown_seconds
     id: clear
-  - platform: event
+  - trigger: event
     event_type: herald_event
     event_data:
       type: card.button
+      camera_control: true
     id: reply
 
 variables:
+  source_entity: !input trigger_entity
+  wanted_type: !input event_type
   target_devices: !input target_tvs
+  owner: "{{ this.attributes.get('id') or this.entity_id }}"
   cam: !input camera_entity
   title_text: !input card_title
   use_chime: !input play_chime
@@ -141,45 +273,76 @@ variables:
   door_audio: !input doorbell_audio
   speaker: !input reply_speaker
   tts_entity: !input reply_tts
-  reply_one: !input reply_1
-  reply_two: !input reply_2
-  card_key: "{{ 'bp_cam_' ~ (cam | slugify)[:44] ~ '_' ~ (cam | sha256)[:8] }}"
-  # Replies need both a speaker and a text-to-speech entity; empty texts are skipped.
-  replies: >-
-    {{ ([(reply_one or '') | string | trim, (reply_two or '') | string | trim] | reject('eq', '') | list)
-       if (speaker and tts_entity) else [] }}
+  snapshot: !input snapshot_camera
+  cropped: !input crop_enabled
+  x: !input crop_x
+  y: !input crop_y
+  zoom: !input crop_zoom
+  labels:
+    - !input reply_1_label
+    - !input reply_2_label
+    - !input reply_3_label
+    - !input reply_4_label
+  messages:
+    - !input reply_1
+    - !input reply_2
+    - !input reply_3
+    - !input reply_4
+  remote: "{{ source_entity.startswith('event.') and source_entity in integration_entities('herald') }}"
+  remote_tv: "{{ device_id(source_entity) if remote else none }}"
+  event_filter: "{{ (wanted_type or '') | trim or ('single_press' if remote else '') }}"
+  targets: "{{ [remote_tv] if remote else target_devices }}"
+  card_key: >-
+    {{ ('bp_key_' if remote else 'bp_cam_') ~ ((owner ~ '|' ~ cam) | sha256)[:24] }}
+  controls: >-
+    {% set ns = namespace(items=[]) %}
+    {% for item in labels %}
+      {% set text = (messages[loop.index0] or '') | string | trim if speaker and tts_entity else '' %}
+      {% set label = (item or '') | string | trim or text %}
+      {% if label %}
+        {% set ns.items = ns.items + [{'id': 'reply_' ~ loop.index, 'label': label}] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.items }}
 
-# Button presses on other cards must not restart a run, so unrelated replies stop here.
-condition:
+conditions:
   - condition: template
     value_template: >-
-      {{ trigger.id != 'reply'
-         or (trigger.event.data.id == card_key
-             and trigger.event.data.button in ['reply_1', 'reply_2'][:replies | length]) }}
+      {{ not remote or (remote_tv and (not target_devices or remote_tv in target_devices)
+         and event_filter in ['single_press', 'multi_press', 'long_press_start']) }}
+  - condition: template
+    value_template: >-
+      {% if trigger.id == 'reply' %}
+        {% set e = trigger.event.data %}
+        {{ e.get('id') == card_key and e.get('button') in controls | map(attribute='id') | list
+           and e.get('camera_offered_at', 0) >= as_timestamp(this.last_changed)
+           and e.get('device_id') and (not targets or e.device_id in targets) }}
+      {% elif trigger.id == 'clear' %}
+        {{ source_entity.startswith('binary_sensor.') }}
+      {% else %}
+        {% set new = trigger.to_state %}
+        {% if new is none or new.attributes.get('restored', false) %}
+          {{ false }}
+        {% elif source_entity.startswith('binary_sensor.') %}
+          {{ new.state == 'on' }}
+        {% else %}
+          {% set previous = trigger.from_state %}
+          {% set stamp = as_timestamp(new.state, 0) %}
+          {{ previous is not none and stamp > as_timestamp(previous.state, 0)
+             and -2 <= as_timestamp(now()) - stamp <= 30
+             and (not event_filter or new.attributes.get('event_type') == event_filter) }}
+        {% endif %}
+      {% endif %}
 
-action:
+actions:
   - choose:
-      - conditions:
-          - condition: trigger
-            id: active
+      - conditions: "{{ trigger.id == 'active' }}"
         sequence:
           - action: herald.show_card
             data: >-
-              {% set expand = {'id': 'expand', 'label': 'Expand', 'action': 'expand'} %}
-              {% set dismiss = {'id': 'dismiss', 'label': 'Dismiss', 'action': 'dismiss'} %}
-              {% if replies | length == 0 %}
-                {% set buttons = [expand, dismiss] %}
-              {% elif replies | length == 1 %}
-                {% set buttons = [{'id': 'reply_1', 'label': replies[0][:24], 'action': 'event', 'keep': true}, expand, dismiss] %}
-              {% else %}
-                {% set buttons = [
-                  {'id': 'reply_1', 'label': replies[0][:24], 'action': 'event', 'keep': true},
-                  {'id': 'reply_2', 'label': replies[1][:24], 'action': 'event', 'keep': true},
-                  dismiss
-                ] %}
-              {% endif %}
+              {% set seconds = max_on_screen | int %}
               {% set style = {
-                'duration': (0 if max_on_screen | int == 0 else ([max_on_screen | int, 3] | max)),
+                'duration': ([seconds, 3] | max) if seconds else (30 if source_entity.startswith('event.') else 0),
                 'sound': 'chime' if use_chime else 'none',
                 'audio_focus': 'pause' if pause_all else focus_mode
               } %}
@@ -187,42 +350,50 @@ action:
                 {% set style = dict(style, focus_while_shown=true) %}
               {% endif %}
               {% set video = {'camera': cam} %}
+              {% if snapshot %}
+                {% set video = dict(video, preview_camera=snapshot) %}
+              {% endif %}
+              {% if cropped %}
+                {% set video = dict(video, crop={'x': x|int, 'y': y|int, 'zoom': zoom|int}) %}
+              {% endif %}
               {% if door_audio %}
                 {% set video = dict(video, muted=false) %}
               {% endif %}
-              {% set d = {
-                'id': card_key,
-                'category': 'doorbell',
-                'look': 'viewport',
-                'title': title_text | string,
-                'video': video,
-                'buttons': buttons,
-                'style': style
-              } %}
-              {% if target_devices | length > 0 %}
-                {% set d = dict(d, device_id=target_devices) %}
-              {% endif %}
-              {{ d }}
-      - conditions:
-          - condition: trigger
-            id: clear
+              {% set card = {'id': card_key, 'category': 'camera' if remote else 'doorbell',
+                'look': 'viewport', 'title': title_text | string, 'video': video, 'style': style,
+                'camera_toggle': remote, 'camera_controls': controls} %}
+              {{ dict(card, device_id=targets) if targets else card }}
+      - conditions: "{{ trigger.id == 'clear' }}"
         sequence:
-          - action: herald.clear_card
-            data: >-
-              {% set d = {'id': card_key} %}
-              {% if target_devices | length > 0 %}
-                {% set d = dict(d, device_id=target_devices) %}
-              {% endif %}
-              {{ d }}
-      - conditions:
-          - condition: trigger
-            id: reply
           - condition: template
-            value_template: "{{ trigger.event.data.id == card_key and trigger.event.data.button in ['reply_1', 'reply_2'][:replies | length] }}"
+            value_template: "{{ is_state(source_entity, 'off') }}"
+          - action: herald.clear_card
+            data: "{{ dict(id=card_key, device_id=targets) if targets else dict(id=card_key) }}"
+      - conditions: "{{ trigger.id == 'reply' }}"
         sequence:
-          - action: tts.speak
-            target:
-              entity_id: "{{ tts_entity }}"
-            data:
-              media_player_entity_id: "{{ speaker }}"
-              message: "{{ replies[0] if trigger.event.data.button == 'reply_1' else replies[1] }}"
+          - variables:
+              camera_entity_id: "{{ cam }}"
+              tv_device_id: "{{ trigger.event.data.device_id }}"
+              button_id: "{{ trigger.event.data.button }}"
+              reply_text: "{{ (messages[(button_id[-1] | int) - 1] or '') | string | trim }}"
+          - choose:
+              - conditions: "{{ trigger.event.data.button == 'reply_1' }}"
+                sequence:
+                  - sequence: !input reply_1_actions
+              - conditions: "{{ trigger.event.data.button == 'reply_2' }}"
+                sequence:
+                  - sequence: !input reply_2_actions
+              - conditions: "{{ trigger.event.data.button == 'reply_3' }}"
+                sequence:
+                  - sequence: !input reply_3_actions
+              - conditions: "{{ trigger.event.data.button == 'reply_4' }}"
+                sequence:
+                  - sequence: !input reply_4_actions
+          - if: "{{ speaker and tts_entity and reply_text | string | trim | length > 0 }}"
+            then:
+              - action: tts.speak
+                target:
+                  entity_id: "{{ tts_entity }}"
+                data:
+                  media_player_entity_id: "{{ speaker }}"
+                  message: "{{ reply_text | string }}"

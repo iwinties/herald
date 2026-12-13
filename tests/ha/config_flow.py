@@ -228,6 +228,7 @@ async def exercise(hass, a, b, root):
             lambda: (
                 getattr(entry, "runtime_data", old) is not old
                 and entry.runtime_data.event_task is not None
+                and entry.state.value == "loaded"
             )
         )
         print("PASS a 401 stops polling, re-pairs the same box and reloads")
@@ -256,6 +257,7 @@ async def exercise(hass, a, b, root):
                 lambda: (
                     getattr(entry, "runtime_data", old) is not old
                     and entry.runtime_data.event_task is not None
+                    and entry.state.value == "loaded"
                 )
             )
             assert entry.data["cert_sha256"] == b.cert_sha256
@@ -341,7 +343,20 @@ async def exercise(hass, a, b, root):
             {"id": "private-time", "settings": row} for row in (previous, snapshot)
         ]
         original = deepcopy(box.snapshots)
+        box.data["active_monitors"] = [
+            {"id": "monitor", "stream_index": 1, "mode": "single", "managed": False},
+            {"id": "follow", "state": "hidden"},
+            {"id": "private-location", "state": "private-state", "owner": "private-owner"},
+        ]
+        box.last_motion = {"status": 404, "phase": "motion", "error": "unknown monitor",
+                           "ok": False, "other": "private-device"}
         report = await async_get_config_entry_diagnostics(hass, entry)
+        rows = report["status"]["active_monitors"]
+        assert [r["id"] for r in rows] == ["monitor", "follow", "custom_3"]
+        assert rows[0]["stream_index"] == 1 and rows[1]["state"] == "hidden"
+        assert report["last_motion"]["error"] == "unknown monitor"
+        box.data.pop("active_monitors")
+        box.last_motion = None
         diagnostic = json.dumps(report)
         for secret in (
             "private-",
@@ -529,9 +544,214 @@ async def exercise(hass, a, b, root):
         }
         print("PASS the default voice can be cleared without configuring speakers")
 
+        # Options flow uses the paired box only and observes just its own timed card.
+        from custom_components.herald import camera_test
+
+        original_options = dict(entry.options)
+        import asyncio
+        import socket
+        import errno
+        import aiohttp
+        from unittest.mock import AsyncMock
+        receiver = entry.runtime_data
+        cards_before = len(b.seen("POST", "cards"))
+        probe_menu = await manager.async_init(entry.entry_id)
+        probe_id = probe_menu["flow_id"]
+        result = await manager.async_configure(probe_id, {"next_step_id": "connection_test"})
+        description = result["description_placeholders"]["result"]
+        assert "Connected and authenticated" in description, result
+        assert "Remote shortcut" in description and "0.7.8" in description
+        assert "Overlay" in description and "Now playing" in description
+        assert "None since integration startup" in description
+        assert "without MQTT" in description and "Connected. Play" in description
+        from custom_components.herald.diagnostics import receiver_status
+
+        def access_summary(edition, **flags):
+            clean = receiver_status({"edition": edition, "tv": {
+                "media": {"title": "PRIVATE"}, "app": {"package": "SECRET"}, **flags,
+            }})
+            assert "PRIVATE" not in str(clean) and "SECRET" not in str(clean)
+            sample = SimpleNamespace(probe_report=clean, last_camera_test=None)
+            return camera_test.setup_summary(sample, "0.7.8")
+
+        for edition in ("standard", "play"):
+            report = access_summary(edition, usage_stats_supported=False, notification_listener_supported=False)
+            assert "Requires the Remote shortcut APK" in report and "Check Usage" not in report
+        flags = dict(usage_stats_supported=True, usage_stats_allowed=False,
+                     notification_listener_supported=True, notification_listener_connected=False)
+        report = access_summary("remote_shortcut", **flags)
+        assert "Setup → Current app" in report and "Setup → Now playing" in report
+        waiting = access_summary("remote_shortcut", **flags, notification_listener_allowed=True)
+        assert "waiting for Android" in waiting and "Check Notification" not in waiting
+        assert "Check Notification" in access_summary("remote_shortcut", **flags, notification_listener_allowed=False)
+        assert len(b.seen("POST", "cards")) == cards_before
+        assert (await manager.async_configure(probe_id, {}))["type"] == "menu"
+        manager.async_abort(probe_id)
+        for error, reason in (
+            (ConnectionRefusedError(), "connection refused"),
+            (socket.gaierror(), "host lookup failed"),
+            (OSError(errno.EHOSTUNREACH, "private"), "network unreachable"),
+            (aiohttp.ServerDisconnectedError("private"), "connection dropped"),
+            (aiohttp.ClientConnectionResetError(), "connection dropped"),
+            (aiohttp.ConnectionTimeoutError(), "connection timed out"),
+            (TimeoutError(), "connection timed out"),
+            (aiohttp.ServerFingerprintMismatch(b"a", b"b", "private", 7979), "certificate changed"),
+        ):
+            with patch.object(receiver.client, "session") as fake:
+                fake.request.side_effect = error
+                try:
+                    await receiver.client.request("GET", "status")
+                    assert False
+                except ApiError as exc:
+                    assert exc.error == reason, exc.error
+        with patch.object(receiver.client, "request", new=AsyncMock(side_effect=[
+            ApiError(error="connection dropped"), receiver.data
+        ])) as read:
+            both = await asyncio.gather(receiver.probe_connection(), receiver.probe_connection())
+            assert both[0] == both[1] and both[0][1] == 2 and read.await_count == 2
+        # Cancelling one caller must not drop another caller's shared status result.
+        release = asyncio.Event()
+        async def wait_for_response(*args):
+            await release.wait()
+            return receiver.data
+        with patch.object(receiver, "request", side_effect=wait_for_response) as read:
+            first_probe = asyncio.create_task(receiver.probe_connection())
+            second_probe = asyncio.create_task(receiver.probe_connection())
+            await until(lambda: read.await_count == 1)
+            first_probe.cancel()
+            release.set()
+            assert (await second_probe)[1] == 1 and read.await_count == 1
+            assert first_probe.cancelled()
+        with patch.dict(hass.data["herald"]["boxes"], {receiver.device_id: object()}), patch.object(receiver, "request") as read:
+            try:
+                await receiver.probe_connection()
+                assert False
+            except ApiError as exc:
+                assert exc.error == "TV unloaded" and not read.called
+        with patch.object(receiver, "request", side_effect=ApiError(401, "unauthorized")) as read:
+            probe_menu = await manager.async_init(entry.entry_id)
+            result = await manager.async_configure(probe_menu["flow_id"], {"next_step_id": "connection_test"})
+            assert read.await_count == 1 and "pairing" in result["description_placeholders"]["result"]
+            manager.async_abort(probe_menu["flow_id"])
+        assert entry.options == original_options
+        print("PASS paired connection test, fixed network errors, shared retry and no replay after pairing failure")
+        hass.states.async_set("camera.private_check", "idle")
+        before = len(b.seen("POST", "cards"))
+        other_before = len(a.seen("POST", "cards"))
+        tv = await manager.async_init(entry.entry_id)
+        fid = tv["flow_id"]
+        form = await manager.async_configure(fid, {"next_step_id": "camera_test"})
+        assert form["step_id"] == "camera_test" and len(b.seen("POST", "cards")) == before
+        assert form["description_placeholders"]["tv"] == entry.title
+        with patch.object(camera_test.services.webrtc, "resolve",
+                          return_value={"url": "rtsp://hidden.invalid/private_check"}):
+            checking = await manager.async_configure(fid, {"camera": "camera.private_check"})
+            assert checking["type"] == "progress", checking
+            await until(lambda: len(b.seen("POST", "cards")) == before + 1)
+            card = b.seen("POST", "cards")[-1]
+            assert card["style"]["duration"] == 12 and card["video"]["muted"] is True
+            assert card["id"].startswith("check_") and len(a.seen("POST", "cards")) == other_before
+            event = {"entry_id": entry.entry_id, "id": card["id"], "type": "card.media",
+                     "kind": "video", "state": "playing", "ms": 745}
+            for change in ({"entry_id": "another", "ms": 4}, {"id": "old", "ms": 5},
+                           {"kind": "image", "ms": 6}, {}, {"type": "card.ended"}):
+                hass.bus.async_fire("herald_event", {**event, **change})
+            await hass.async_block_till_done()
+        result = await manager.async_configure(fid)
+        assert result["step_id"] == "camera_result", result
+        values = result["description_placeholders"]
+        assert values["timing"] == "745 ms" and values["transport"] == "Direct stream", values
+        assert "private_check" not in str(values) and "hidden.invalid" not in str(values)
+        assert values["preparation"].endswith(" ms") and values["still"] == "No still requested"
+        assert "745 ms" in receiver.last_camera_test
+        assert "private_check" not in receiver.last_camera_test
+        assert "745 ms" in camera_test.setup_summary(receiver, "test")
+        assert (await manager.async_configure(fid, {}))["type"] == "menu"
+        manager.async_abort(fid)
+        assert dict(entry.options) == original_options
+        print("PASS camera check opens one target, ignores unrelated playback and returns a private timing summary")
+
+        obs = camera_test.Observation()
+        assert "No video" in obs.report("webrtc", False)["outcome"]
+        obs.record({**event, "ms": -1, "state": "failed", "failure": "private_check"})
+        assert "before" in obs.report("webrtc", False)["outcome"]
+        obs = camera_test.Observation()
+        obs.record({**event, "fallback": "private_check"})
+        obs.record({**event, "state": "failed", "failure": "private_check"})
+        report = obs.report("direct", True)
+        assert "stopped" in report["outcome"] and "attempted" in report["backup"]
+        assert "private_check" not in str(report)
+        obs = camera_test.Observation()
+        obs.record({"type": "card.skipped"})
+        assert "Skipped" in obs.report("direct", False)["outcome"]
+        listeners = hass.bus.async_listeners().get("herald_event", 0)
+        with patch.object(camera_test.services.webrtc, "resolve") as resolve:
+            assert await camera_test.run(hass, entry, "camera.private_check", "unknown_user") is None
+            assert await camera_test.run(hass, entry, "light.unknown", None) is None
+            assert not resolve.called
+        with patch.object(camera_test.services.webrtc, "resolve",
+                          return_value={"url": "rtsp://hidden.invalid/private_check"}):
+            tv = await manager.async_init(entry.entry_id)
+            fid = tv["flow_id"]
+            await manager.async_configure(fid, {"next_step_id": "camera_test"})
+            await manager.async_configure(fid, {"camera": "camera.private_check"})
+            await until(lambda: len(b.seen("POST", "cards")) == before + 2)
+            manager.async_abort(fid)
+            await hass.async_block_till_done()
+        assert hass.bus.async_listeners().get("herald_event", 0) == listeners
+        assert b.seen("POST", "cards")[-1]["id"] != card["id"]
+        obs = camera_test.Observation()
+        obs.record({"type": "card.ended", "camera": {"first_frame_ms": 650,
+                    "playback": "failed_after_frame", "fallback": "private_check"}})
+        obs.record({**event, "ms": 100})
+        summary = obs.report("webrtc", True)
+        assert summary["timing"] == "650 ms" and "stopped" in summary["outcome"]
+        assert "attempted" in summary["backup"] and "private_check" not in str(summary)
+        with patch.object(camera_test.services.webrtc, "resolve",
+                          return_value={"url": "rtsp://hidden.invalid/private_check"}):
+            b.next["POST", "cards"] = (400, {"ok": False, "error": "private_check"})
+            assert await camera_test.run(hass, entry, "camera.private_check", None) is None
+        assert hass.bus.async_listeners().get("herald_event", 0) == listeners
+        print("PASS camera skip, backup, end summary, access denial, rejection and cancellation cleanup")
+        obs = camera_test.Observation()
+        obs.record({**event, "kind": "image", "state": "shown", "ms": -5})
+        obs.record({**event, "kind": "image", "state": "shown", "ms": True})
+        obs.record({**event, "kind": "image", "state": "shown", "ms": 123})
+        obs.record({**event, "kind": "image", "state": "shown", "ms": 999})
+        assert obs.report("direct", False)["still"] == "123 ms" and not obs.played
+        obs = camera_test.Observation()
+        obs.record({"type": "card.ended", "camera": {"still_ms": 82, "first_frame_ms": 1100}})
+        assert obs.report("direct", False)["still"] == "82 ms"
+        assert obs.report("direct", False)["timing"] == "1100 ms"
+        last = receiver.last_camera_test
+        old_transports = receiver.data.get("video_transports")
+        receiver.data["video_transports"] = ["direct", "webrtc", "mjpeg"]
+        with patch.object(camera_test.services.webrtc, "resolve",
+                          return_value={"url": "rtsp://hidden.invalid/test"}) as resolve:
+            assert await camera_test.run(hass, entry, "camera.private_check", None, "other") is None
+            before = len(b.seen("POST", "cards"))
+            task = asyncio.create_task(camera_test.run(
+                hass, entry, "camera.private_check", None, "software", "camera.private_check"
+            ))
+            await until(lambda: task.done() or len(b.seen("POST", "cards")) == before + 1)
+            assert resolve.call_args.args[2] == "stream", resolve.call_args
+            probe = b.seen("POST", "cards")[-1]
+            assert probe["video"]["decoder"] == "software" and probe["video"]["muted"] is True
+            assert "preview" not in probe["video"]
+            hass.bus.async_fire("herald_event", {**event, "id": probe["id"], "type": "card.skipped"})
+            check = await task
+            assert check["previous"] == last and receiver.last_camera_test == last
+            assert check["still"] == "Still has no timestamp" and "software" in check["transport"]
+            assert dict(entry.options) == original_options
+        if old_transports is None:
+            receiver.data.pop("video_transports")
+        else:
+            receiver.data["video_transports"] = old_transports
+        print("PASS separate still and first-frame timings, temporary software decoding and safe previous result")
+
         # TV entry options: menu includes Herald Pro + Quick Controls, collapsible sections, 10-entity validation + sticky selections, inline label step, and menu-driven label editing.
         qc_init_menu = await manager.async_init(entry.entry_id)
-        assert qc_init_menu["type"] == "menu" and set(qc_init_menu["menu_options"]) == {"import_design", "themes", "quick_controls", "tv_control", "adb_updates", "pro"}, qc_init_menu
+        assert qc_init_menu["type"] == "menu" and set(qc_init_menu["menu_options"]) == {"import_design", "themes", "connection_test", "camera_test", "quick_controls", "tv_control", "adb_updates", "pro"}, qc_init_menu
         qc_init = await manager.async_configure(qc_init_menu["flow_id"], {"next_step_id": "quick_controls"})
         assert qc_init["step_id"] == "quick_controls", qc_init
         editor_url = f"{herald_pro.PRO_BASE_URL}/editor.html"
@@ -598,7 +818,7 @@ async def exercise(hass, a, b, root):
             "light.qc_1": {"name": "Foyer"},
         }, qc_opts["quick_controls_overrides"]
         qc_menu = await manager.async_init(entry.entry_id)
-        assert set(qc_menu["menu_options"]) == {"import_design", "themes", "quick_controls", "quick_controls_labels", "tv_control", "adb_updates", "pro"}, qc_menu
+        assert set(qc_menu["menu_options"]) == {"import_design", "themes", "connection_test", "camera_test", "quick_controls", "quick_controls_labels", "tv_control", "adb_updates", "pro"}, qc_menu
         qc_labels2 = await manager.async_configure(
             qc_menu["flow_id"], {"next_step_id": "quick_controls_labels"}
         )
@@ -746,12 +966,12 @@ async def exercise(hass, a, b, root):
         # Free-tier TV enforces 3-entity cap in Quick Controls form; Herald settings -> pro verifies ECDSA locally, stores token & redacts it.
         box_rt.data = {**(box_rt.data or {}), "pro": False, "pro_source": "free"}
         b.flags["pro"] = False
-        async def import_design(data):
+        async def import_design(data, report=False):
             menu = await manager.async_init(entry.entry_id)
             page = await manager.async_configure(menu["flow_id"], {"next_step_id": "import_design"})
             assert page["description_placeholders"]["editor_url"] == editor_url
             raw = data if isinstance(data, str) else json.dumps(data)
-            return await manager.async_configure(page["flow_id"], {"design": raw})
+            return await manager.async_configure(page["flow_id"], {"design": raw, **({"report_outcome": True} if report else {})})
 
         design = {"v": 1, "kind": "controls", "name": "Den", "labels": ["Lamp", "Door"],
                   "panel": {}, "tiles": [{"chip_padding": "compact", "icon_on": "bell"}, {}],
@@ -826,8 +1046,35 @@ async def exercise(hass, a, b, root):
         assert response["type"] == "create_entry" and entry.options == old_options, response
         print("PASS website import validates, checks tier, confirms bindings and saves one TV Look")
         from custom_components.herald import studio
-        from unittest.mock import AsyncMock, patch
-        import asyncio
+
+        with patch.object(studio, "async_get_clientsession") as session:
+            post = session.return_value.post
+            for outcome, item in (("failed", "not a design"), ("restricted", look)):
+                private = await import_design(item)
+                manager.async_abort(private["flow_id"])
+                await asyncio.sleep(0)
+                post.assert_not_called()
+                shared = await import_design(item, report=True)
+                manager.async_abort(shared["flow_id"])
+                await until(lambda: post.called)
+                post.assert_called_once_with(
+                    f"{herald_pro.PRO_BASE_URL}/v1/studio/outcome", data=outcome.encode("ascii"), allow_redirects=False,
+                )
+                post.reset_mock()
+            cancelled = await import_design(design, report=True)
+            manager.async_abort(cancelled["flow_id"])
+            await asyncio.sleep(0)
+            post.assert_not_called()
+            post.side_effect = TimeoutError
+            opted = await import_design(design, report=True)
+            saved = await manager.async_configure(opted["flow_id"], binding)
+            assert saved["type"] == "create_entry"
+            await until(lambda: post.called)
+            post.assert_called_once_with(
+                f"{herald_pro.PRO_BASE_URL}/v1/studio/outcome", data=b"saved", allow_redirects=False,
+            )
+            assert "report_outcome" not in entry.options
+        print("PASS reporting is per attempt, off by default, outcome-only and optional on outages")
 
         # A controls save and a Look share the two successful imports. Changed
         # bindings and a new Look style within the original windows remain free.

@@ -5,7 +5,10 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
+import java.util.function.ToIntFunction;
 import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -172,6 +175,37 @@ final class TvControl {
             if (trimmed.isEmpty()) return null;
         }
         return trimmed;
+    }
+
+    // Preserve Android's session order for ties. An active background session
+    // wins over an idle foreground one. A paused session is useful only when
+    // it belongs to the foreground app or usage access is unavailable.
+    static <T> T selectSession(List<T> sessions, String foreground, String target,
+                               Function<T, String> packageOf, ToIntFunction<T> stateOf) {
+        T selected = null;
+        int best = 0;
+        for (T session : sessions) {
+            try {
+                String pkg = packageOf.apply(session);
+                if (pkg == null || target != null && !target.equals(pkg)) continue;
+                boolean visible = pkg.equals(foreground);
+                int state = stateOf.applyAsInt(session);
+                int score;
+                if (state == 3 || state == 6) score = 6; // playing, buffering
+                else if (state == 4 || state == 5 || state >= 8 && state <= 11) score = 4;
+                else if (state == 2 && (target != null || visible || foreground == null)) score = 2;
+                else if (target != null && (state == 0 || state == 1)) score = 1; // explicit play
+                else continue;
+                if (visible) score++;
+                if (score > best) {
+                    selected = session;
+                    best = score;
+                }
+            } catch (RuntimeException ignored) {
+                // A dead binder must not mask the next working controller.
+            }
+        }
+        return selected;
     }
 
     static String playbackStateName(int state) {

@@ -119,6 +119,18 @@ public final class PureTest {
         eq("netflix_2", RemoteKeys.newId("Netflix", new java.util.HashSet<>(Arrays.asList("netflix"))), "id clash");
         eq("key", RemoteKeys.newId("!!", new java.util.HashSet<>()), "empty id");
         eq("big_red_button", RemoteKeys.newId("Big Red Button!", new java.util.HashSet<>()), "spaces and punctuation");
+        for (int code : new int[]{4, 19, 20, 21, 22, 23, 66, 111, 160}) {
+            eq(true, RemoteKeys.testNavigation(code), "keep test dialog usable");
+            eq(true, RemoteKeys.learnable(code), "normal learning unaffected");
+        }
+        eq(false, RemoteKeys.testNavigation(183), "spare button can be tested");
+        eq(false, RemoteKeys.testNavigation(164), "mute can be tested without triggering classic shortcut");
+        String beforeTest = keys.get(1).id;
+        String bound = RemoteKeys.testResult(keys, 183, "abc123", "Prog Red");
+        eq(true, bound.contains("183") && bound.contains(keys.get(1).name) && !bound.contains("abc123"), "test reports assignment without device");
+        eq(true, RemoteKeys.testResult(keys, 183, "other", "Prog Red").contains("Add key"), "test respects device scope");
+        eq(true, RemoteKeys.testResult(keys, 191, null, "Button 4").contains("unchanged"), "test recognizes any remote");
+        eq(beforeTest, keys.get(1).id, "test does not edit mappings");
         eq("Button 4", RemoteKeys.keyName(191, "KEYCODE_BUTTON_4"), "key name");
         eq("Prog Red", RemoteKeys.keyName(183, "KEYCODE_PROG_RED"), "colour key name");
         eq("Key 999", RemoteKeys.keyName(999, "999"), "numeric name");
@@ -223,6 +235,25 @@ public final class PureTest {
         eq("Allow overlay access first", Setup.testCardStatus(false), "missing overlay");
         eq("Ready", Setup.testCardStatus(true), "overlay granted");
         pass("setup: test card row needs the overlay permission");
+        Map<String, Object> access = Json.fields("usage_stats_supported", false, "notification_listener_supported", false);
+        check(Setup.trackingStatus(access, false) == null && Setup.trackingStatus(access, true) == null,
+                "no tracking controls on unsupported editions");
+        access.put("usage_stats_supported", true);
+        access.put("usage_stats_allowed", false);
+        eq("Off", Setup.trackingStatus(access, false), "usage access off");
+        access.put("usage_stats_allowed", true);
+        eq("Allowed", Setup.trackingStatus(access, false), "usage access on");
+        check(Setup.trackingStatus(access, true) == null, "playback still unsupported");
+        access.put("notification_listener_supported", true);
+        access.put("notification_listener_connected", false);
+        eq("Check access", Setup.trackingStatus(access, true), "older TV reports connection only");
+        access.put("notification_listener_allowed", false);
+        eq("Off", Setup.trackingStatus(access, true), "notification access off");
+        access.put("notification_listener_allowed", true);
+        eq("Allowed · waiting", Setup.trackingStatus(access, true), "binding has not completed");
+        access.put("notification_listener_connected", true);
+        eq("Connected", Setup.trackingStatus(access, true), "ready to observe media sessions");
+        pass("setup: optional current app and media status distinguish access from connection");
         for (String section : SettingsModel.SECTIONS) {
             eq(section.equals("Setup") || section.equals("Herald Pro") || section.equals("About"), Setup.available(section, false), section);
             check(Setup.available(section, true), section);
@@ -244,6 +275,9 @@ public final class PureTest {
         pass("setup: a port conflict suggests the next free port within 20, skipping the compat port");
         check(Setup.PRIVACY.contains("https://github.com/iwinties/herald/blob/main/docs/PRIVACY.md"), "policy");
         check(Setup.PRIVACY.contains("https://github.com/iwinties/herald/issues"), "contact");
+        for (String disclosure : List.of("before pairing", "fingerprints", "Google Fonts", "Polar", "/v1/latest",
+                "Play edition", "revoke access", "Uninstall Herald"))
+            check(Setup.PRIVACY.contains(disclosure), "TV privacy covers " + disclosure);
         pass("setup: the privacy text names the public policy URL and the contact");
         for (boolean before : new boolean[]{false, true}) {
             eq(before, Setup.afterStart(before, true), "refused");
@@ -296,7 +330,7 @@ public final class PureTest {
         eq(PlayVerify.Outcome.UNKNOWN, PlayVerify.fromStatus(400).outcome, "playVerify 400");
         eq(PlayVerify.Outcome.RETRY, PlayVerify.fromStatus(502).outcome, "playVerify 502");
         eq(PlayVerify.Outcome.RETRY, PlayVerify.fromStatus(0).outcome, "playVerify 0");
-        eq("Couldn't reach herald.tbrkr.co to activate. Herald will retry; select Restore purchase to try now.",
+        eq("Can't reach herald.tbrkr.co. Herald will retry. Select Restore purchase to try now.",
                 PlayVerify.message(PlayVerify.Outcome.RETRY), "playVerify retry message");
         pass("play verify: requestBody, response validation, HTTP status mapping and messages");
     }
@@ -518,12 +552,15 @@ public final class PureTest {
         eventOwners();
         pass("owned events reach only their client, never MQTT");
         buttonFields();
-        pass("buttons accept at most 3 with ids, labels at most 24 and the three actions");
+        pass("buttons accept at most 6 with ids, labels at most 24 and the three actions");
         buttonDefault();
         focusWhileShown();
         pass("buttons default to the event action");
         buttonIcons();
         pass("buttons accept an icon and may then omit the label");
+        cardCorners();
+        buttonGrid();
+        pass("button rows keep horizontal focus, project vertically, and preserve both RTL edges");
         monitorButtons();
         pass("monitors take caller buttons, report their mode, and keep focus when re-posted");
         cornersRetriesAndChipMotion();
@@ -758,9 +795,9 @@ public final class PureTest {
         eq(Arrays.asList("Setup", "Pairing & clients", "Looks", "Categories", "Display", "Sound & voice",
                 "Integrations", "Status", "Herald Pro", "About"), SettingsModel.SECTIONS, "sections");
         eq(Arrays.asList("Version  0.2", "Address  host:7979", "Address  [::1]:7979",
-                "API  TLS unavailable", "Paired clients  2 · One, Two", "Last card  —", "Last audio  played chime",
-                "Last stop  —", "Sound playing  false", "Screen on  true", "MQTT  off", "ntfy  —", "Compatibility  listening",
-                "Overlay permission  true", "Battery exemption  —", "Receiving  On"),
+                "API  TLS unavailable", "Paired clients  2 · One, Two", "Last card  Unknown", "Last audio  played chime",
+                "Last stop  Unknown", "Sound playing  false", "Screen on  true", "MQTT  off", "ntfy  Unknown", "Compatibility  listening",
+                "Overlay permission  true", "Battery exemption  Unknown", "Receiving  On"),
                 SettingsModel.statusRows(Json.fields("version", "0.2", "api_status", "TLS unavailable", "last_audio", "played chime",
                         "sound_playing", false, "screen_on", true, "mqtt", "off", "compat", "listening",
                         "overlay_allowed", true), Arrays.asList("One", "Two"), Arrays.asList("host:7979", "[::1]:7979"), true), "status");
@@ -772,7 +809,7 @@ public final class PureTest {
         eq("Bar", SettingsModel.fieldValue("camera_icon_buttons", "bar"), "icon button bar label");
         eq("my_Look", SettingsModel.fieldValue("chip_look", "my_Look"), "literal look id");
         eq(7, SettingsModel.statusRows(Json.fields(), List.of(), List.of(), false).size(), "compact status");
-        pass("settings app: the sections and the Status rows, with — for unknown values");
+        pass("settings app: the sections and the Status rows, with labels for unknown values");
         Settings tileSettings = new Fake().settings;
         tileSettings.putLook("kids", Json.fields("name", "Kids", "style", Json.fields()));
         tileSettings.putCategory("media", Json.fields("look", "kids"));
@@ -1025,12 +1062,45 @@ public final class PureTest {
         eq(false, st0.get("pro"), "unlicensed TV reports pro=false");
         eq("free", st0.get("pro_source"), "unlicensed TV reports free source");
 
+        eq(4, ((Number)st0.get("free_card_buttons")).intValue(), "separate the free limit from hardware capability");
+        eq(6, ((Number)st0.get("max_card_buttons")).intValue(), "six buttons supported");
+        List<Object> grid = new ArrayList<>();
+        grid.add(Json.fields("id", "dismiss", "action", "dismiss", "label", "Close"));
+        grid.add(Json.fields("id", "expand", "action", "expand", "label", "Expand"));
+        String front = "rtsp://fixture.invalid/door";
+        Map<String,Object> framed = Json.fields("url", front, "crop", Json.fields("x", 0, "zoom", 150));
+        for (int n = 3; n <= 6; n++) {
+            grid.add(Json.fields("id", "b" + n, "label", "Action " + n));
+            int status = n <= 4 ? 200 : 402;
+            Map<String,Object> alert = Json.fields("id", "g", "title", "Door", "buttons", grid);
+            eq(status, freeTv.route("POST", "cards", alert).code, "Free card with " + n + " buttons");
+            for (String mode : List.of("single", "rotate", "wall"))
+                eq(status, freeTv.route("POST", "monitors", Json.fields("id","multi","mode",mode,
+                        "streams", List.of(framed, front), "buttons", grid)).code, "Free " + mode + " with " + n + " buttons");
+            if (n > 4) {
+                eq(402, freeTv.route("POST","announce",Json.fields("text","Hello","card",Json.fields("title","Door","buttons",grid))).code, "nested button limit");
+                failure(() -> MqttTopics.run("card", Json.stringify(alert).getBytes(StandardCharsets.UTF_8),
+                        freeTv, freeTv.settings, freeTv.cards, freeTv.chips, freeTv.requestIds),
+                        402, "Herald Pro required for more than four buttons (" + Entitlements.PRO_BASE_URL + ")");
+            }
+        }
+        Map<String,Object> perCamera = Json.fields("streams", List.of(front,
+                Json.fields("url", front, "buttons", grid.subList(0,2))));
+        eq(402, freeTv.route("POST","monitors",perCamera).code, "individual camera layout needs Pro even with two buttons");
+        Fake proTv = new Fake();
+        eq(200, proTv.route("POST","monitors",perCamera).code, "per-camera buttons on Pro");
+        eq(200, proTv.route("POST","monitors",Json.fields("streams",List.of(front),"buttons",grid)).code, "six buttons on Pro");
+        pass("Free accepts four buttons and per-camera framing, Pro adds five, six and per-feed layouts, including nested and MQTT cards");
+        freeTv.cards.clear(Json.fields("all",true));
+
         // Free features work: glass/viewport cards, neutral style resets, 3 quick controls, copying all 0.6.3 presets.
         eq(200, freeTv.route("POST", "cards", Json.fields("title", "Doorbell", "look", "viewport")).code, "free viewport card");
         eq(200, freeTv.route("POST", "monitors", Json.fields("id", "cams",
                 "streams", List.of("rtsp://fixture.invalid/a", "rtsp://fixture.invalid/b"))).code, "free monitor");
         Reply freeSelect = freeTv.route("POST", "monitors/cams/select", Json.fields("index", 1));
         eq(402, freeSelect.code, "switching monitor feeds needs Pro");
+        eq(402, freeTv.route("POST", "monitors/cams/motion",
+                Json.fields("owner", "a".repeat(32), "index", 0)).code, "managed motion needs Pro");
         check(freeSelect.body.contains("Herald Pro required for switching monitor feeds"), "Pro message");
         eq(0, freeTv.cards.detail("cams").get("stream_index"), "a refused select leaves the feed alone");
         eq(200, freeTv.route("POST", "cards",
@@ -4002,8 +4072,12 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 style_v4 style_v5 focus_hold_v1 monitor_select_v1 shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 style_v4 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
+        eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
+        eq(true, status.get("monitor_buttons_v1"), "per-feed button support");
+        eq(true, status.get("camera_crop_v1"), "framing support");
+        eq(true, status.get("media_target_v1"), "package-scoped playback");
         eq(List.of("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback"), status.get("video_transports"), "video_transports");
         eq("standard", status.get("edition"), "default status edition");
         eq("standard", ok(f.request("GET", "/v1/info", "", "")).get("edition"), "default info edition");
@@ -4240,6 +4314,14 @@ public final class PureTest {
     }
 
     static void settingsStyle() {
+        CameraCrop crop = CameraCrop.parse(Json.fields("x",100,"y",0,"zoom",200));
+        eq("[-300.0, 0.0, 400.0, 200.0]", java.util.Arrays.toString(crop.rect(100,100,2,0)), "upper right zoom");
+        eq("[0.0, 25.0, 100.0, 50.0]", java.util.Arrays.toString(crop.rect(100,100,2,1)), "expand reveals full wide image");
+        CameraCrop vertical = CameraCrop.parse(Json.fields("y",100));
+        eq("[0.0, -100.0, 100.0, 200.0]", java.util.Arrays.toString(vertical.rect(100,100,.5f,0)), "portrait anchor");
+        for (Object bad : List.of(Json.fields(), Json.fields("x", -1), Json.fields("x",true),
+                Json.fields("zoom", 99), Json.fields("zoom", 301), Json.fields("z", 50), Json.fields("y",55.5)))
+            failure(() -> CameraCrop.parse(bad),400,"bad video");
         eq("[540, 540]", java.util.Arrays.toString(CardFrame.cameraSize(614,1080,1)), "square camera");
         eq("[614, 345]", java.util.Arrays.toString(CardFrame.cameraSize(614,1080,16f/9)), "wide camera");
         eq("[304, 540]", java.util.Arrays.toString(CardFrame.cameraSize(614,1080,9f/16)), "portrait camera");
@@ -5352,7 +5434,11 @@ public final class PureTest {
         for (String action : List.of("event","expand","dismiss"))
             buttons.add(Json.fields("id",action,"label","a".repeat(24),"action",action));
         f.post("a","buttons",buttons);
-        buttons.add(Json.fields("id","four","label","four"));
+        for (int n = 4; n <= 6; n++) {
+            buttons.add(Json.fields("id", "button_" + n, "label", "Test " + n));
+            f.post("a", "buttons", buttons);
+        }
+        buttons.add(Json.fields("id", "seven", "label", "Seven"));
         failure(() -> f.post("a","buttons",buttons),400,"bad buttons");
         for (Map<String,Object> b : List.of(Json.fields("label","x"),Json.fields("id","x","label","x".repeat(25)),
                 Json.fields("id","x","label","x","action","open")))
@@ -5371,12 +5457,82 @@ public final class PureTest {
         f.cards.clear(Json.fields("all", true));
         CardSpec kept = new CardSpec(Json.fields("id", "kept", "title", "t", "style", Json.fields("stacking", "stack"),
                 "buttons", List.of(Json.fields("id", "stay", "label", "Mark", "keep", true))), f.settings);
-        f.cards.post(kept);
+        long beforeOffer = f.events.latest();
+        Map<String,Object> offer = f.cards.post(kept);
+        eq(beforeOffer, offer.get("event_seq"), "button receipt marks the event cursor at admission");
         eq(kept, f.cards.focusOwner(), "the kept-button card has focus");
         long cursor = f.events.latest();
-        f.cards.press(kept, 0);
+        check(f.cards.press(kept, 0), "kept event is acknowledged");
+        check(!f.cards.press(kept, 1), "bad button cannot appear pressed");
         check(f.cards.owns(kept), "a kept event button leaves the card up");
         check(f.since(cursor).toString().contains("card.button"), "and reports the press");
+        eq(f.events.latest(), f.cards.post(kept).get("event_seq"), "replacement excludes presses from the old offer");
+    }
+
+    static void cardCorners() {
+        Settings settings = new Fake().settings;
+        CardSpec plain = new CardSpec(Json.fields("title", "Ready", "look", "pill"), settings);
+        CardSpec still = new CardSpec(Json.fields("image", Json.fields("url", "https://fixture.invalid/p.jpg")), settings);
+        CardSpec camera = new CardSpec(Json.fields("video", Json.fields("url", "rtsp://fixture.invalid/live")), settings);
+        CardSpec web = new CardSpec(Json.fields("web", Json.fields("url", "https://fixture.invalid/view")), settings);
+        CardSpec metrics = new CardSpec(Json.fields("metrics", List.of(Json.fields("label", "Lights", "value", "Off"))), settings);
+        eq("pill", SurfaceStyle.cardCorner("pill", plain.requiresCardLayout()), "plain Pill keeps capsule");
+        for (CardSpec card : List.of(still, camera, plain.asWall(List.of(camera, still), "Cameras"), web, metrics)) {
+            eq("large", SurfaceStyle.cardCorner("pill", card.requiresCardLayout()), "media and metrics clear the corners");
+            eq("none", SurfaceStyle.cardCorner("none", card.requiresCardLayout()), "square corners preserved");
+        }
+        pass("Pill preserves text and protects images, video, walls, web and metric cards without buttons");
+        List<Map<String, Object>> choices = new ArrayList<>();
+        for (int n = 1; n <= 6; n++) {
+            choices.add(Json.fields("id", "action_" + n, "label", "Choice " + n));
+            for (Map<String, Object> doc : List.of(Json.fields("title", "Pick", "buttons", choices),
+                    Json.fields("video", camera.video, "buttons", choices))) {
+                CardSpec card = new CardSpec(doc, settings);
+                eq("large", SurfaceStyle.cardCorner("pill", card.requiresCardLayout()), "Pill buttons " + n);
+                eq("none", SurfaceStyle.cardCorner("none", card.requiresCardLayout()), "square buttons " + n);
+            }
+        }
+        pass("Pill keeps camera headers and action buttons inside the frame");
+    }
+
+    static void buttonGrid() {
+        for (boolean rtl : new boolean[]{false, true}) {
+            int forward = rtl ? KeyPolicy.LEFT : KeyPolicy.RIGHT;
+            int back = rtl ? KeyPolicy.RIGHT : KeyPolicy.LEFT;
+            for (int n=1; n<=6; n++) {
+                int cols = n == 4 ? 2 : Math.min(n, 3);
+                for (int i=0; i<n; i++) {
+                    int first = i<cols ? 0 : cols, last = (i<cols ? cols : n) - 1;
+                    eq(i == first ? -1 : i-1, ButtonGrid.next(n,i,back,rtl), "start edge");
+                    eq(i == last ? -1 : i+1, ButtonGrid.next(n,i,forward,rtl), "end edge");
+                    eq(first, ButtonGrid.edge(n,i,forward,rtl), "re-enter from start");
+                    eq(last, ButtonGrid.edge(n,i,back,rtl), "re-enter from end");
+                    eq(-1, ButtonGrid.next(n,i,i<cols ? KeyPolicy.UP : KeyPolicy.DOWN,rtl), "exit row");
+                    if (n <= 3) eq(-1, ButtonGrid.next(n,i,KeyPolicy.DOWN,rtl), "one row");
+                    else {
+                        int to = ButtonGrid.next(n,i,i<cols ? KeyPolicy.DOWN : KeyPolicy.UP,rtl);
+                        check(to>=0 && to<n && (to<cols)!=(i<cols), "moves to other row");
+                        if (n!=5) eq(i%cols, to%cols, "same column");
+                    }
+                }
+            }
+            eq(2, ButtonGrid.next(5,4,KeyPolicy.UP,rtl), "last button reaches third column");
+        }
+        Fake f = new Fake();
+        String url = "rtsp://fixture.invalid/front";
+        List<Object> custom = List.of(Json.fields("id","porch","label","Light"),
+                Json.fields("id","close","label","Close","action","dismiss"));
+        Map<String,Object> camera = Json.fields("url",url,"buttons",custom,"crop",Json.fields("x",0,"zoom",175));
+        MonitorSpec monitor = new MonitorSpec(Json.fields("streams",List.of(camera,url)), f.settings);
+        eq(175,CameraCrop.of(monitor.streams.get(0)).zoom,"per-feed zoom survives validation");
+        eq(null,CameraCrop.of(monitor.streams.get(1)),"no framing leaks to other cameras");
+        eq("porch",monitor.streams.get(0).buttons.get(0).get("id"),"custom buttons on feed one");
+        eq("expand",monitor.streams.get(1).buttons.get(0).get("id"),"other feeds keep default controls");
+        failure(() -> new MonitorSpec(Json.fields("mode","wall","streams",List.of(camera,url)),f.settings),400,"bad streams");
+        f.cards.postMonitor(monitor);
+        CardSpec old = f.cards.focusOwner();
+        f.cards.monitorDirection(old, KeyPolicy.RIGHT);
+        check(!f.cards.press(old,0), "key release cannot activate a replaced camera");
     }
 
     static void monitorButtons() {
@@ -5764,6 +5920,47 @@ public final class PureTest {
                     Json.fields("index", 1, "extra", true), Json.fields("index", 2)))
                 eq(400, api.route("POST", "monitors/cams/select", bad).code, "bad select body " + bad);
             eq(404, api.route("POST", "monitors/none/select", Json.fields("index", 0)).code, "unknown monitor route");
+            String path = "monitors/yard/motion", owner = "a".repeat(32), other = "b".repeat(32);
+            Map<String, Object> open = Json.fields("owner", owner, "index", 1, "streams", List.of(url, url));
+            Map<String, Object> close = Json.fields("owner", owner, "close", true);
+            eq(404, api.route("POST", path, Json.fields("owner", owner, "index", 1)).code, "absent managed monitor");
+            eq(409, api.route("POST", "monitors/cams/motion", open).code, "no manual replacement");
+            eq(409, api.route("POST", "monitors/cams/motion", close).code, "no manual deletion");
+            for (Map<String, Object> bad : List.of(Json.fields("owner", owner, "index", 1.5),
+                    Json.fields("owner", "bad", "index", 0), Json.fields("owner", owner, "index", 2, "streams", List.of(url)),
+                    Json.fields("owner", owner, "index", 1, "close", true), Json.fields("owner", owner, "index", 0, "title", "bad")))
+                eq(400, api.route("POST", path, bad).code, "invalid motion request");
+            eq(200, api.route("POST", path, open).code, "create only if absent");
+            eq(1, api.cards.detail("yard").get("stream_index"), "first frame targets motion feed");
+            eq("Camera 2", api.cards.focusOwner().title, "no flash of home feed");
+            eq(409, api.route("POST", path, open).code, "late creation cannot replace");
+            eq(409, api.route("POST", path, Json.fields("owner", other, "index", 0)).code, "no takeover");
+            eq(409, api.route("POST", path, Json.fields("owner", other, "close", true)).code, "no foreign clear");
+            String report = Json.stringify(api.cards.status().get("active_monitors"));
+            check(report.contains("yard") && !report.contains(owner) && !report.contains(url), "local monitor status");
+            eq(200, api.route("POST", path, Json.fields("owner", owner, "index", 0)).code, "return home");
+            eq(0, api.cards.detail("yard").get("stream_index"), "returned home");
+            eq(200, api.route("POST", path, close).code, "close owned monitor");
+            eq(200, api.route("POST", path, close).code, "repeat close is harmless");
+            eq(1, api.cards.detail("cams").get("stream_index"), "manual monitor retained");
+            Map<String, Object> renewal = Json.fields("owner", owner, "hold_seconds", 100);
+            eq(400, api.route("POST", path, Json.fields("owner", owner, "hold_seconds", 99)).code, "invalid timer");
+            open.put("hold_seconds", 100);
+            eq(200, api.route("POST", path, open).code, "timed motion");
+            api.now += 60000;
+            eq(200, api.route("POST", path, renewal).code, "positive heartbeat");
+            api.now += 50000;
+            eq(1, api.cards.detail("yard").get("stream_index"), "renewal leaves feed alone");
+            api.now += 50001;
+            eq(404, api.route("POST", path, Json.fields("owner", owner, "index", 0)).code, "offline timer expired");
+            eq(false, ok(api.route("POST", path, renewal)).get("renewed"), "heartbeat never recreates");
+            eq(1, api.cards.detail("cams").get("stream_index"), "independent monitor survives expiration");
+            Fake defaults = new Fake();
+            defaults.cards.postMonitor(new MonitorSpec(Json.fields("streams", List.of(url, url)), defaults.settings));
+            failure(() -> defaults.cards.selectMonitorFeed("follow", 1), 404, "unknown monitor");
+            eq(1, defaults.cards.selectMonitorFeed("monitor", 1).get("stream_index"), "default motion");
+            eq(0, defaults.cards.selectMonitorFeed("monitor", 0).get("stream_index"), "default quiet");
+            pass("managed motion: create on selected camera, conflicts, owner-only return and close, sanitized status");
         } catch (java.io.IOException e) {
             throw new AssertionError(e);
         }
@@ -8108,6 +8305,28 @@ public final class PureTest {
                 Json.fields("package", "com.a.b", "label", "App")), "same app");
         eq(true, TvControl.appChanged(Json.fields("package", "com.a.b", "label", "App"),
                 Json.fields("package", "com.a.c", "label", "App")), "package changed");
+        List<String> sessions = Arrays.asList("dead", "old", "visible", "music");
+        Map<String, Integer> states = new LinkedHashMap<>();
+        states.put("old", 2);
+        states.put("visible", 1);
+        states.put("music", 0);
+        java.util.function.BiFunction<String, String, String> pick = (fg, pkg) ->
+                TvControl.selectSession(sessions, fg, pkg, s -> s, s -> {
+                    if ("dead".equals(s)) throw new IllegalStateException("binder");
+                    return states.get(s);
+                });
+        eq(null, pick.apply("visible", null), "do not resurrect background paused or stopped media");
+        eq("old", pick.apply(null, null), "preserve paused state without usage access");
+        eq("old", pick.apply("visible", "old"), "explicit package targets a background app");
+        eq(null, pick.apply("visible", "unknown"), "missing package does not select another app");
+        states.put("visible", 2);
+        eq("visible", pick.apply("visible", null), "prefer foreground among two paused apps");
+        states.put("music", 3);
+        eq("music", pick.apply("visible", null), "preserve genuine background playback");
+        states.put("visible", 6);
+        eq("visible", pick.apply("visible", null), "foreground buffering among active apps");
+        states.put("visible", 7);
+        eq("music", pick.apply("visible", null), "skip failed sessions");
         eq("playing", TvControl.playbackStateName(3), "state 3 playing");
         eq("none", TvControl.playbackStateName(99), "unknown state none");
         eq("Hello World", TvControl.sanitizeSingleLine("  Hello\nWorld\u0000  ", 20), "sanitize control chars");

@@ -1,0 +1,68 @@
+# Paste into a Manual card. See docs/CAMERAS.md for the two helpers and saved scripts.
+# Change entity IDs to match your installation. These status tiles are read-only.
+type: vertical-stack
+cards:
+  - type: entities
+    title: Send to a TV
+    show_header_toggle: false
+    entities:
+      - entity: input_select.herald_tv
+        name: Send to
+      - entity: input_text.herald_message
+        name: Reminder
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: button
+        name: Send reminder
+        icon: mdi:message-text-outline
+        tap_action:
+          action: perform-action
+          perform_action: script.herald_reminder
+      - type: button
+        name: Clear reminder
+        icon: mdi:message-off-outline
+        tap_action:
+          action: perform-action
+          perform_action: script.herald_reminder
+          data:
+            operation: clear
+      - type: button
+        name: Front door
+        icon: mdi:doorbell-video
+        tap_action:
+          action: perform-action
+          perform_action: script.herald_front_door
+      - type: button
+        name: Test camera · 12 s
+        icon: mdi:camera-timer
+        tap_action:
+          action: perform-action
+          perform_action: script.herald_front_door
+          data:
+            operation: test
+      - type: button
+        name: Clear camera
+        icon: mdi:close-box-outline
+        tap_action:
+          action: perform-action
+          perform_action: script.herald_front_door
+          data:
+            operation: clear
+      - type: button
+        entity: script.herald_reminder
+        name: Custom send
+        icon: mdi:send-outline
+        tap_action:
+          action: more-info
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: binary_sensor.living_room_screen_on
+        name: Living room
+      - type: tile
+        entity: binary_sensor.bedroom_screen_on
+        name: Bedroom

@@ -71,6 +71,9 @@ case "$action" in
         [[ " $* " == *" --draft "* && " $* " == *" --verify-tag "* ]]
         mkdir "$dir"
         mkdir "$dir/assets"
+        while [[ $# -gt 0 && $1 != --notes-file ]]; do shift; done
+        [[ $1 == --notes-file && -s $2 ]]
+        cp "$2" "$dir/notes.md"
         echo draft > "$dir/state"
         ;;
     upload)
@@ -122,6 +125,20 @@ if [[ -x $root/tools/export-public.sh ]]; then
     printf 'tools/export-public.sh\ntools/public-denylist.txt\n.public-exclude\n' > .public-exclude
     echo '^SENSITIVE_FIXTURE_TEXT$' > tools/public-denylist.txt
 fi
+cat > CHANGELOG.md <<'NOTES'
+## 0.5.9
+
+<!-- release:v0.5.9 -->
+Try Design Studio first
+<!-- /release -->
+Private fixture remainder
+
+## 0.5.8
+<!-- release:v0.5.8 -->
+Older release text
+<!-- /release -->
+NOTES
+
 set_version 0.5.9
 reject env FIXTURE_SHORTCUT_SIGNER=wrong "$run" build
 [[ ! -e $manifest ]]
@@ -166,6 +183,11 @@ fi
 
 reject env INTERRUPT_UPLOAD="$shortcut" "$run" publish
 remote=$FIXTURE_GH/$tag
+[[ $(head -1 "$remote/notes.md") == "Try Design Studio first" ]]
+grep -Fq "/$tag/$apk)" "$remote/notes.md"
+grep -Fq "/$tag/$shortcut)" "$remote/notes.md"
+if grep -Eq 'Older release text|Private fixture remainder|<!--' "$remote/notes.md"; then exit 1; fi
+echo 'Retain this draft edit' >> "$remote/notes.md"
 [[ $(cat "$remote/state") == draft && -f $remote/assets/$apk && ! -e $remote/assets/$shortcut ]]
 echo conflict > "$remote/assets/$apk"
 reject "$run" publish
@@ -173,6 +195,7 @@ reject "$run" publish
 cp "out/$apk" "$remote/assets/$apk"
 "$run" publish
 [[ $(cat "$remote/state") == public ]]
+grep -q 'Retain this draft edit' "$remote/notes.md"
 "$run" publish
 "$run" verify
 echo bad > "$remote/assets/$apk.sha256"
@@ -182,6 +205,13 @@ reject "$run" publish
 rm "$remote/assets/$shortcut.sha256"
 reject "$run" publish
 [[ ! -e $remote/assets/$shortcut.sha256 ]]
+
+# New version without its own notes gets the edition links only.
+set_version 0.5.10
+"$run" build
+"$run" publish
+grep -Fq "/$tag/$apk)" "$FIXTURE_GH/$tag/notes.md"
+if grep -Eq 'Try Design Studio first|Older release text' "$FIXTURE_GH/$tag/notes.md"; then exit 1; fi
 
 set_version 0.5.8
 "$run" build

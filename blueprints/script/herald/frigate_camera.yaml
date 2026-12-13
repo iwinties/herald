@@ -1,9 +1,9 @@
 blueprint:
-  name: "Herald: Frigate alert on TV"
+  name: "Herald · Frigate camera alert"
   description: >-
-    Run this script with script.turn_on from a Frigate notification automation's
-    Custom Action (Auto Trigger). Create one script per camera. Uses a fixed
-    Home Assistant camera, so no event URLs or credentials are needed.
+    Create one script per camera. In your Frigate notification automation, use
+    Custom Action (Auto Trigger) to call script.turn_on. The script uses a Home
+    Assistant camera, so you don’t need event URLs or credentials.
   domain: script
   source_url: https://github.com/iwinties/herald/blob/main/blueprints/script/herald/frigate_camera.yaml
   input:
@@ -19,7 +19,7 @@ blueprint:
         text: {}
     target_tvs:
       name: Herald TVs
-      description: Leave empty to show on all paired TVs.
+      description: Leave blank for all paired TVs.
       default: []
       selector:
         device:
@@ -40,7 +40,7 @@ blueprint:
       selector:
         boolean: {}
     pause_playback:
-      name: Request a playback pause while visible
+      name: Ask the TV to pause playback while the camera is on screen
       default: false
       selector:
         boolean: {}

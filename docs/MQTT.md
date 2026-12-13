@@ -1,12 +1,14 @@
 # Discovery and MQTT
 
-On the TV, open **Integrations → MQTT**, enter your broker address and credentials, then enable MQTT. Subscribe to `herald/+/availability` in your MQTT client to find the TV’s topic. With commands enabled, publish the text `Dinner is ready` to `herald/<device UUID>/cmd/notify` with **retain off**. The TV shows it as a card.
+1. On your TV, open **Integrations → MQTT**. Enter your broker address and credentials, then enable MQTT.
+2. Subscribe to `herald/+/availability` in your MQTT client to find the TV’s topic.
+3. With commands enabled, publish `Dinner is ready` to `herald/<device UUID>/cmd/notify` with **retain off**. Look for a card on the TV.
 
-Under **More options**, you can change the base topic or turn off incoming commands for a status-only connection. Restrict publishing on command topics to trusted clients.
+Use **More options** to change the base topic or turn off incoming commands for status only. Allow only trusted clients to publish commands.
 
 ### Box publications
 
-Let `R` be `<base_topic>/<device UUID>`, where base_topic defaults to `herald`. All payloads use UTF-8.
+In the examples, `R` means `<base_topic>/<device UUID>`. The base topic defaults to `herald`. All payloads use UTF-8.
 
 | Topic | QoS | Retained | Payload |
 |---|---:|---|---|
@@ -19,7 +21,7 @@ Let `R` be `<base_topic>/<device UUID>`, where base_topic defaults to `herald`. 
 
 ### Commands
 
-Set `mqtt.commands` to false for reporting only. With commands on (default), Herald subscribes at QoS 1. Publish with retain off. Herald ignores deliveries marked retained. The broker grants command access independently of HTTP pairing. Restrict publish rights on the six command topics to trusted clients. Supply a stable request_id when retrying announcements.
+Commands are on by default. Herald subscribes at QoS 1 and ignores retained deliveries. Publish with retain off. Use `mqtt.commands: false` for reporting only. The broker controls access separately from HTTP pairing. Limit publishing on all six command topics to trusted clients. Reuse the same `request_id` when retrying an announcement.
 
 | Topic | Payload | Byte limit |
 |---|---|---:|
@@ -30,7 +32,7 @@ Set `mqtt.commands` to false for reporting only. With commands on (default), Her
 | R/cmd/stop | Any payload, including empty | 65536 |
 | R/cmd/notify | Plain UTF-8 text, at most 1000 UTF-16 units. Creates a general card with the text as its message and uses the category look and announce default. | 1572864 |
 
-Payload overflow reports `body too large`. Malformed UTF-8 or malformed JSON where required reports `bad json`. Overlength notify reports `message too long`. Native validation and admission errors use the same strings as HTTP. An unexpected command failure reports `command failed`.
+An oversized payload returns `body too large`. Invalid UTF-8 or required JSON returns `bad json`. A long notification returns `message too long`. Validation and admission errors match HTTP. Unexpected failures return `command failed`.
 
 For a blue doorbell with a white label, publish this to `R/cmd/chip` with retain off. It clears after three minutes. Configure a persistent clock on the TV or with the authenticated settings API.
 
@@ -51,4 +53,4 @@ With discovery enabled, each retained QoS 1 config goes to `<discovery_prefix>/<
 
 HTTP `/v1/status` still includes `quiet_seconds`.
 
-Turning discovery off or changing the prefix clears the previous config topics with empty retained payloads before publishing new ones. The old prefix is remembered per broker endpoint for retry. On a sleeping device Doze can interrupt outgoing MQTT connections. See the battery exemption in [Setup](SETUP.md).
+If you turn off discovery or change the prefix, Herald clears the previous configuration topics with empty retained payloads before publishing new ones. It keeps the old prefix per broker endpoint for retries. Android Doze can interrupt outgoing MQTT connections while the TV sleeps. See the battery exemption in [Setup](SETUP.md).

@@ -1,17 +1,19 @@
 # Show ntfy messages on your TV
 
-Herald can show messages from up to four topics on one ntfy server. Receiving must be on in **Setup**. To subscribe, open **Integrations → ntfy** in the TV settings.
+Subscribe to up to 4 topics on one ntfy server. Turn on receiving in **Setup**, then open **Integrations → ntfy** on the TV.
 
-1. Set **Server** to your ntfy base URL. The default is `https://ntfy.sh`. You can include a path prefix. Leave off the trailing slash.
-2. For a protected topic, enter a bearer token in **Token**. The TV shows whether a token is set. Use **Clear token** to remove it.
-3. Choose **Add topic** and enter the exact topic name. Add a label for messages that arrive without a title. Choose a category and, optionally, a look. Turn on **Speak priority 5** for each topic you want to hear.
-4. Switch **Enabled** on. To change how far back Herald checks for missed messages, open **More options → Catch-up (seconds)**. **Status** shows the combined connection state. Use **Remove topic** to unsubscribe from one topic, or turn **Enabled** off to stop all streams.
+1. Enter the base URL in **Server** (default `https://ntfy.sh`). You can include a path prefix. Leave off the trailing slash.
+2. For protected topics, enter a bearer token in **Token**. The TV shows whether you’ve set one. Choose **Clear token** to remove it.
+3. Choose **Add topic** and enter the exact topic name. Add a label for messages without a title. Pick a category and an optional Look. Turn on **Speak priority 5** for each topic you want to hear.
+4. Turn on **Enabled**. Check **Status** for the combined connection state.
 
-Try it from your phone: open the same topic in the ntfy app, publish “Dinner is ready”, and look for the card on the TV. On public ntfy.sh, keep the topic name private or use a reserved topic with access control.
+To test, open the same topic in the ntfy app on your phone. Publish “Dinner is ready” and look for the card on your TV. On public ntfy.sh, keep the topic name private or use a reserved topic with access control.
+
+Set **More options → Catch-up (seconds)** to choose how far back Herald checks after reconnecting. Use **Remove topic** to unsubscribe or turn off **Enabled** to stop all streams.
 
 ## Set up through the API
 
-Send a partial document to the paired, pinned HTTPS endpoint with `PUT /v1/settings`. This example uses a placeholder server and topic. Supplying `topics` replaces the entire list. Omitting it keeps the current list.
+Send a partial update to the paired, pinned HTTPS endpoint with `PUT /v1/settings`. Replace the example server and topic below. Supplying `topics` replaces the whole list. Omit it to keep existing topics.
 
 ```json
 {
@@ -26,11 +28,11 @@ Send a partial document to the paired, pinned HTTPS endpoint with `PUT /v1/setti
 }
 ```
 
-Topic names are unique, case-sensitive, and 1–64 ASCII letters, digits, underscores or hyphens. A label can use up to 40 UTF-16 code units. The category defaults to `general`. A null look uses the category look. An explicit look must exist in the resulting settings document. Deleting a custom look clears topic selections that used it.
+Give each topic a unique, case-sensitive name of 1–64 ASCII letters, digits, underscores or hyphens. Labels allow 40 UTF-16 code units. The category defaults to `general`. A null `look` uses the category Look. An explicit Look must exist in the resulting settings. Deleting a custom Look clears it from any topics that used it.
 
 With HTTPS, the server must present a certificate the TV trusts. Plain HTTP is available only for a numeric address in 10/8, 172.16/12, 192.168/16 or IPv6 fc00::/7. Server URLs exclude user information, query strings and fragments. A redirect ends the connection.
 
-`ntfy.token` accepts a string of 1–256 characters without whitespace. An empty string keeps the current token. JSON null clears it. GET returns only `token_set`, which is ignored on PUT. Changing the canonical server clears the token unless the same patch supplies a new nonempty token. Scheme and host are case-insensitive, and the path prefix is part of the binding.
+Set `ntfy.token` to 1–256 characters without whitespace. An empty string keeps the token. JSON null clears it. GET returns only `token_set`. PUT ignores that field. Changing the canonical server clears the old token unless the same patch supplies a new nonempty one. Scheme and host ignore case. The path prefix is part of the binding.
 
 ## Message mapping
 
@@ -59,9 +61,11 @@ With HTTPS, the server must present a certificate the TV trusts. Plain HTTP is a
 
 ## Catch-up and privacy
 
-Catch-up defaults to 120 seconds and accepts 0–600. Zero requests only live events and disables the age filter. With a positive window Herald resumes from the last handled message ID when it is younger than the window. Otherwise it requests that many seconds of history. Expired messages, duplicates among the last 256 handled IDs, and messages older than the window are skipped. These skips advance the cursor. Keepalives and other topics leave it alone. Cursor history is separate for every server and topic.
+Catch-up accepts 0–600 seconds and defaults to 120. Choose 0 for live events only, with no age filter. Otherwise, Herald resumes from the last handled message ID if it falls within the window. If it’s older, Herald requests the full window.
 
-On public ntfy.sh, anyone who knows an unreserved topic name may read or publish messages. Treat the name as a secret. Use a reserved topic with token-based access control or a self-hosted server for private notifications. A token on a plain HTTP connection travels unencrypted. Herald’s ntfy logs identify subscriptions by index and omit topic names, message text and tokens.
+Herald skips expired messages, duplicates among the last 256 handled IDs and messages older than the window. These skips advance the cursor. Keepalives and other topics leave it alone. Each server and topic has its own cursor history.
+
+Anyone who knows an unreserved ntfy.sh topic name can read or publish messages. Treat the name as a secret. For private alerts, reserve a topic with token access or host your own server. Plain HTTP sends tokens unencrypted. Herald’s ntfy logs use subscription numbers and omit topic names, message text and tokens.
 
 ## Connection status
 

@@ -1,19 +1,17 @@
 blueprint:
-  name: "Herald Pro: Live Metrics card"
+  name: "Herald Pro · Live Metrics card"
   description: >-
-    Show up to six sensors as a native Metrics card on your TVs while a switch,
-    helper or binary sensor is on. Values refresh in place, sensors measured in
-    percent get a progress bar, and the card clears when the entity turns off.
-    Good for a running washer, solar and battery, or a 3D print.
-    Needs Herald Pro on the TV.
+    Track up to 6 sensors on a live Metrics card. A switch, helper or binary
+    sensor opens the card when it turns on and closes it when it turns off. Try it
+    with your washer or solar panels. Requires Herald Pro on the TV.
   domain: automation
   source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/live_metrics_card.yaml
   input:
     show_while:
       name: Show while this is on
       description: >-
-        For example the washer's running sensor, a "Show energy on TV" helper,
-        or the TV's power switch.
+        Choose a sensor that shows when the washer runs, a helper or the TV’s
+        power switch.
       selector:
         entity:
           domain:
@@ -22,7 +20,7 @@ blueprint:
             - switch
     sensors:
       name: Sensors
-      description: Up to six, shown in this order. Sensors measured in % get a progress bar.
+      description: Choose up to 6 sensors in display order. Percentages get a progress bar.
       selector:
         entity:
           domain: sensor
@@ -48,7 +46,7 @@ blueprint:
               value: ember
             - label: Daylight
               value: daylight
-            - label: Keep the category's Look
+            - label: Use category Look
               value: category
     refresh_seconds:
       name: Refresh every
@@ -59,8 +57,8 @@ blueprint:
           max: 300
           unit_of_measurement: s
     target_tvs:
-      name: Target Herald TVs
-      description: Leave empty to show the card on every Herald TV.
+      name: Herald TVs
+      description: Leave blank for all connected TVs.
       default: []
       selector:
         device:

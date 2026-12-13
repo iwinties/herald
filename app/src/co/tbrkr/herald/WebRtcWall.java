@@ -79,7 +79,9 @@ final class WebRtcWall {
             if (i > 0) sb.append(',');
             double[] r = list.get(i);
             sb.append('[').append(r[0]).append(',').append(r[1]).append(',')
-                    .append(r[2]).append(',').append(r[3]).append(']');
+                    .append(r[2]).append(',').append(r[3]);
+            if (r.length == 7) sb.append(',').append(r[4]).append(',').append(r[5]).append(',').append(r[6]);
+            sb.append(']');
         }
         return sb.append(']').toString();
     }

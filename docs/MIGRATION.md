@@ -1,27 +1,21 @@
 # Switching to Herald
 
-This guide is for people moving to Herald from:
+Move existing automations to Herald one at a time. Jump to [TvOverlay](#moving-from-tvoverlay), [PiPup](#moving-from-pipup) or [Notifications for Android TV and Fire TV](#moving-from-nfandroidtv) (`nfandroidtv`). The PiPup examples also cover forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup` and the `ha-pipup` integration.
 
-- **TvOverlay** (closed source, last updated in 2024).
-- **PiPup** (upstream unmaintained since 2023, plus forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup`, and the `ha-pipup` integration).
-- **Notifications for Android TV / Fire TV (`nfandroidtv`)** in Home Assistant (where HA core #192089 dropped remote image URLs from the new action).
-
-Herald runs on Android TV and Google TV (Android 8 or newer) and connects to Home Assistant (2026.10 or newer) over paired local HTTPS.
+Herald runs on Android TV and Google TV with Android 8 or later. It pairs with Home Assistant 2026.10 or later over local HTTPS.
 
 ## Before you switch
 
-1. **Install the Herald TV app.** Pick **Herald** (standard) or **Herald with remote shortcut** (if you want a remote key to open the HUD or recall a camera), allow overlay permission in **Herald → Setup**, try **Test card**, and select **Start receiving**. See [Install and pair Herald](SETUP.md#sideload-the-tv-app).
-2. **Check port 7979 if you use PiPup.** Herald's native HTTPS API defaults to port 7979, the same default port as PiPup. Stop or uninstall PiPup first, or choose **Use port** in **Herald → Setup** to pick another free port.
-3. **Install the Herald integration and pair the TV.** Install Herald in Home Assistant from Marketplace (HA 2026.11 or newer) or HACS (HA 2026.10), then add your TV under **Settings → Devices & services**. See [Install](HOME_ASSISTANT.md#install) and [Add a box](HOME_ASSISTANT.md#add-a-box).
+1. **[Install the TV app](SETUP.md#sideload-the-tv-app).** Choose **Standard**, or **Remote shortcut** for remote keys, the current app and media details. In **Herald → Setup**, turn on **Show cards over other apps**, choose **Test card**, then **Start receiving**.
+2. **Check the port.** PiPup and Herald both default to 7979. Stop or uninstall PiPup, or select **Use port** in **Herald → Setup** for a free port.
+3. **[Install the integration](HOME_ASSISTANT.md#install).** Use Marketplace on Home Assistant 2026.11 or later or HACS on 2026.10. [Add your TV](HOME_ASSISTANT.md#add-a-box) under **Settings → Devices & services**. Compare the fingerprint on both screens before entering the pairing code.
 
-Once paired, each TV appears as a Home Assistant device and `notify.<tv>` entity. You do not need `rest_command` or `notify: platform: rest` entries in `configuration.yaml`.
+Each paired TV gets a Home Assistant device and a `notify.<tv>` entity. You can use Herald without `rest_command` or `notify: platform: rest` in `configuration.yaml`.
 
 ## Moving from TvOverlay
 
-You have two ways to move off TvOverlay:
-
-- **Keep existing REST senders temporarily:** Herald includes an optional allowlisted TvOverlay-compatible HTTP listener on port 5001 (**Integrations → TvOverlay** on the TV). See [Compatibility](COMPAT.md) for its exact `/notify`, `/notify_fixed` and `/set/*` rules.
-- **Switch directly to Home Assistant actions (recommended):** Replace your TvOverlay REST calls with `herald.show_card`, `herald.clear_card`, `herald.set_chip` and `herald.clear_chip`.
+- **Move to Home Assistant actions.** Replace TvOverlay REST calls with `herald.show_card`, `herald.clear_card`, `herald.set_chip` and `herald.clear_chip`.
+- **Keep existing senders during the switch.** Open **Integrations → TvOverlay** on the TV. The optional HTTP listener uses port 5001 by default. Allow only trusted senders. Check the [compatibility guide](COMPAT.md) for `/notify`, `/notify_fixed` and `/set/*` rules.
 
 ### TvOverlay `/notify` to `herald.show_card`
 
@@ -140,9 +134,15 @@ data:
 
 ## Moving from PiPup
 
-Herald does **not** run a PiPup-compatible plain-HTTP listener. Port 7979 on Herald is reserved for its paired HTTPS API ([API reference](API.md)). Move PiPup `rest_command` calls and `ha-pipup` (`pipup.show`, `pipup.dismiss`) automations to Herald's Home Assistant actions.
+Herald uses port 7979 for its [paired HTTPS API](API.md). It can’t accept PiPup’s plain HTTP requests. Replace PiPup `rest_command` calls and `ha-pipup` actions (`pipup.show` and `pipup.dismiss`) with Herald actions.
 
 If PiPup is still installed on the TV, stop or uninstall it before starting Herald, or choose **Use port** in **Herald → Setup**.
+
+### Moving an HA automation
+
+Keep one working automation while testing Herald on a different port. Replace `pipup.show` with `herald.show_card`. Choose a paired TV, give the card a stable ID and test one video source. For a doorbell or motion sensor, the [one-camera blueprint](CAMERAS.md#set-up-one-camera) handles opening, replies and clearing the card.
+
+[Build an example in Studio](https://herald.tbrkr.co/editor.html?mode=yaml). Choose **Camera card**, enter the TV and camera entities and add buttons. Copy both the show action and the button automation. Check the IDs against your existing automations before enabling the new trigger. Disable the old trigger when switching over so the same press cannot run both.
 
 ### PiPup `POST /notify` and `/cancel` to Herald actions
 
@@ -164,9 +164,18 @@ If PiPup is still installed on the TV, stop or uninstall it before starting Hera
 | `media.video.uri` | `video: {url: ...}` or `video: {camera: ...}` | Supports RTSP, RTSPS, HLS, DASH, HTTP/S, WHEP, MJPEG, snapshot, and HA WebRTC relay. |
 | `media.web.uri` (for cameras) | `video` (Free) | If you used `media.web` to show a go2rtc, Frigate, or MJPEG stream, use Herald's free native `video` (`camera`, `whep`, `mjpeg`, `snapshot`, or `url`). |
 | `media.web.uri` (for web pages / dashboards) | `web` (Herald Pro) | Use `web: {url: ...}` or `web: {lovelace_path: /lovelace/...}` with optional `height`, `zoom`, `interactive`. HA dashboards require `trusted_networks` login bypass. |
+| `camera_entity` or `video_url` | `video.camera` or `video.url` | Use one source. A Home Assistant camera lets HA select the transport. |
+| `poster_url` | `video.preview` or `video.preview_camera` | For a doorbell still, prefer an HA camera with a fresh timestamp. Never relabel an old poster as a current snapshot. |
+| `center_left`, `center_right`, `top_center`, `bottom_center` | `style.placement` | Use `left`, `right`, `top` or `bottom`. |
+| `buffer_ms` | `video.buffer_ms` | Choose 100–10000 ms for a supported source. Start with the receiver default. |
+| `software_decoder` | `video.decoder: software` | Try Automatic first. Use [Test a camera](HOME_ASSISTANT.md#test-a-camera-on-one-tv) to compare playback. |
+| `buttons_keep_open` or a button’s `keep_open` | `buttons[].keep` | Use the individual value if present, otherwise the shared value. Set `keep: true` on each event button that should leave the card open. Include a Dismiss route. |
+| Button callback | HA automation for `herald_event` | Match the TV, card ID and button ID. For per-camera actions also check `stream_index`. [Reply examples](CAMERAS.md#add-a-reply) |
 | Fork `id` / `popup_id` | `id` | Reusing an ID updates the card in place and lets `herald.clear_card` remove it later. |
 | `GET /cancel?id=...` / `pipup.dismiss` (`popup_id`) | `herald.clear_card` with `id` | Clears that card by ID. |
 | `GET /cancel?all=true` / `pipup.dismiss` (`all: true`) | `herald.clear_card` with `all: true` | Clears every active card (or pass `category` to clear one category). |
+
+For pixel widths, choose `style.size` and compare **TV scale** in Studio. Use an HA timer or countdown chip for a changing time. A running `{clock}` placeholder, capturing the TV screen and sending arbitrary Android keys have no direct equivalent. Media artwork, where available, comes from the playback session.
 
 **Before (PiPup `POST /notify` JSON payload via `rest_command`):**
 
@@ -234,7 +243,7 @@ To clear every active card on the TV, replace `id: doorbell` with `all: true`.
 
 ## Moving from nfandroidtv
 
-Home Assistant's `nfandroidtv` integration moved from `notify.<tv>` to `nfandroidtv.send_message` and dropped remote image URLs (HA core #192089). Herald's `herald.show_card` accepts remote `image.url` (HTTP or HTTPS, up to 2 MiB), relative Home Assistant paths, `image.camera`, `image.media`, `image.path`, base64 `image.data`, and offline `image.icon` (`mdi:...`), as well as live `video`.
+Home Assistant moved `nfandroidtv` from `notify.<tv>` to `nfandroidtv.send_message` and dropped remote image URLs (Home Assistant core #192089). With `herald.show_card`, use `image.url` for HTTP or HTTPS files up to 2 MiB or relative Home Assistant paths. You can also use `image.camera`, `image.media`, `image.path`, base64 `image.data`, offline `image.icon` (`mdi:...`) or live `video`.
 
 For simple text-only messages without images or custom styling, you can also call `notify.send_message` against your TV's `notify.<tv>` entity.
 
@@ -292,38 +301,38 @@ For full styling options, see [Card styles and display policy](STYLES.md) and [H
 
 ## What Herald adds
 
-- **Keep cards up until cleared and swap by ID.** Set `style.duration: 0` (and `style.sticky_cap: 0` for no timeout) to hold a card on screen, update it in place by reusing `id`, or clear it from another automation with `herald.clear_card`.
-- **Target several TVs and speakers at once.** Pass multiple TVs in `entity_id` or `device_id`, or omit targets to send to every connected TV. Add `announce: true` (and optional `speakers`) to speak a card on TVs and Cast speakers.
-- **Persistent camera monitors and walls.** Use `herald.show_monitor` to keep one camera, a rotating list, or a multi-camera wall (up to 9 feeds per page) on screen, with automatic RTSP, RTSPS, WebRTC, WHEP, MJPEG and snapshot handling plus Backup view fallback on timed cards.
-- **Remote buttons, pause while shown, and blueprints.** Add up to three remote-control buttons to any card (`buttons`) and handle presses with `herald_event`. Use `style.focus_while_shown: true` with `style.audio_focus: pause` to pause playback while a card is up, or import the ready-made [Home Assistant blueprints](HOME_ASSISTANT.md#blueprints).
-- **Reusable Looks and categories.** Pick a Look (`look: glass`, `viewport`, `on-air`, and others) or configure per-category defaults on the TV instead of repeating colors, fonts, and margins in every automation.
+- **Update a card in place.** Reuse its `id`. Set `style.duration: 0` for a sticky card. Add `style.sticky_cap: 0` for no timeout. Use `herald.clear_card` to close it from another automation.
+- **Reach several TVs.** List them in `entity_id` or `device_id`. Omit targets for every connected TV. Add `announce: true` and optional `speakers` to speak on TVs and Cast speakers.
+- **Keep cameras visible.** Use `herald.show_monitor` for one camera, a rotation or a wall with up to 9 feeds per page. Sources include RTSP, RTSPS, WebRTC, WHEP, MJPEG and snapshots. Timed camera cards can also use Backup view.
+- **Add remote actions.** Add up to 4 `buttons` on Free or 6 on Pro and listen for `herald_event`. Older TVs accept up to 3. Set `style.focus_while_shown: true` with `style.audio_focus: pause` to pause playback while a card is open. Try the [Home Assistant blueprints](HOME_ASSISTANT.md#blueprints).
+- **Reuse a style.** Choose a Look such as `look: glass`, `viewport` or `on-air`. Save colors, fonts and margins as category defaults on the TV.
 
 ## Free vs Herald Pro
 
-Everything below matches Herald 0.7.7.
+The feature list assumes 0.7.8 on the TV and in Home Assistant. [Check upgrade notes](../CHANGELOG.md#078) for mixed versions.
 
 ### Included free (Apache 2.0)
 
 - Unlimited local notifications, remote/local/camera images, and live camera cards (RTSP, RTSPS, HLS, DASH, Home Assistant WebRTC relay, WHEP, MJPEG, snapshot, and timed-card Backup view).
-- Persistent camera monitors (`herald.show_monitor`), including single, rotating, and multi-camera wall views.
+- Persistent camera monitors (`herald.show_monitor`), framing, single, rotating and wall views, and up to four shared buttons.
 - Cast and TV voice announcements (`herald.announce`, `herald.play_sound`, and spoken cards).
 - 10 built-in Looks (`classic`, `glass`, `minimal`, `banner`, `alert`, `pill`, `paper-note`, `night-shift`, `on-air`, `viewport`), plus custom Looks and Google Fonts.
 - Status chips, actionable HUD chips, and live countdown timer chips (`timer_entity`, `countdown_until`).
-- HUD Quick Controls for up to 3 entities (`row`/`column`, `square`/`tile`/`icon`/`chip`/`compact`, `scrim` or floating dock).
-- Pause while shown (`style.focus_while_shown`) and the Doorbell / motion camera blueprint (including pause playback, doorbell audio, and quick replies).
-- 1 free remote shortcut on the remote-shortcut edition (classic Hold Back, Hold OK, or Mute, or 1 learned remote key that opens the HUD or focuses a monitor).
+- Quick Controls for up to 3 entities (`row` or `column` with `square`, `tile`, `icon`, `chip` or `compact`, and a `scrim` or floating dock).
+- Pause during a card (`style.focus_while_shown`) and the Doorbell or motion camera blueprint with playback pause, doorbell audio and quick replies.
+- One shortcut in the Remote shortcut edition with Accessibility. Use **Hold Back**, **Hold OK** or **Mute**, or teach one key to open the HUD or focus a monitor.
 - Request headers for protected image and camera URLs (`headers`, for example a bearer token), animated GIFs, and a larger remote focus ring (`style.focus_ring`).
-- TV state in Home Assistant: a `media_player.<tv>` entity on every edition, plus current app, now-playing metadata, artwork, `sensor.<tv>_current_app`, and `sensor.<tv>_now_playing` (foreground app, now-playing, and artwork tracking need the remote-shortcut edition).
+- A `media_player.<tv>` entity on every edition. Remote shortcut can also report the current app, media details and artwork through optional permissions. It adds `sensor.<tv>_current_app` and `sensor.<tv>_now_playing`.
 - Optional TvOverlay compatibility listener (port 5001), MQTT, and ntfy subscribers.
 
 ### Optional Herald Pro
 
-[Herald Pro](https://herald.tbrkr.co/#pro) is a $5.99 one-time household license verified offline on the TV with no subscription. Activating on one TV syncs to all other paired TVs in Home Assistant. It adds:
+[Herald Pro](https://herald.tbrkr.co/#pro) costs $5.99 once for the household. There’s no subscription. Activate on one TV and Home Assistant can sync the license to the others you’ve paired. Each TV verifies it offline.
 
 - Embedded Home Assistant Lovelace and web cards (`web.url`, `web.lovelace_path`) and the Show a dashboard blueprint.
 - Native Metrics cards (`metrics`) with up to 6 key/value rows and progress bars, plus the Live Metrics card blueprint.
-- HUD Quick Controls for up to 10 entities, 2-column grids, filled `quick_control` cards, custom panel docks (room title, live clock, edge-slide transitions, idle auto-close), and live remote stepping for dimmers, fans, thermostats, volume, and covers.
+- Up to 10 Quick Controls, a two-column grid, filled `quick_control` cards and panels with room titles, clocks, slide animations and idle timers. Adjust dimmers, fans, thermostats, volume and covers with the remote.
 - 14 extra Pro Looks (`terminal`, `daylight`, `spotlight`, `turntable`, `ember`, `editorial`, `chyron`, `ambient-glow`, `blueprint`, `swiss`, `terracotta`, `subtitle`, `vfd`, `quick-controls`) and visual effects (`blur`, `surface`, `frame_accent`, `edge_glow`).
-- Up to 16 learned remote keys on the remote-shortcut edition, multiple actions per key (press, hold, double press), Home Assistant button triggers, and using learned keys alongside the classic shortcut.
-- Switching a camera monitor's feed from Home Assistant (`herald.select_monitor_feed`, `POST /v1/monitors/{id}/select`) and the Follow motion blueprint.
-- TV control from Home Assistant: launching apps and deep links, play, pause, skip, volume, and Home and Back on the remote-shortcut edition (`herald.launch_app`, `herald.media_command`, and the `media_player` controls).
+- Up to 16 learned keys in the Remote shortcut edition with Accessibility. Assign a press, hold or double press to a Home Assistant trigger. Keep the classic shortcut alongside learned keys.
+- Switch cameras using `herald.select_monitor_feed`, `POST /v1/monitors/{id}/select` or the [Follow motion blueprint](HOME_ASSISTANT.md#follow-motion). Re-import the blueprint after updating the integration to 0.7.8. Keep any explicit monitor ID, including `follow`. Existing monitors need TV app 0.7.5 or later. Automatic opening, optional restart recovery and motion-only closing require selected TVs with TV app 0.7.8 or later.
+- Open apps or deep links and control playback and volume with `herald.launch_app`, `herald.media_command` and `media_player`. Home and Back also require Remote shortcut and Accessibility.

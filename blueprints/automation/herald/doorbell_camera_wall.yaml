@@ -1,16 +1,32 @@
 blueprint:
-  name: "Herald: Two to four doorbell cameras"
+  name: "Herald · Doorbell camera wall"
   description: >-
-    Show a timed wall on a doorbell or motion event. Choose 2–4 distinct cameras.
-    The TV renews the same wall on each trigger and closes it locally.
+    Show 2–4 cameras together or browse them individually on a ring or motion.
+    Each trigger restarts the same timer. Optional actions use the camera order below.
+    Use Herald 0.7.8 in HA and on the TV. Free includes framing and three actions
+    with Dismiss. With up to two actions, you also get Expand. Pro fits four
+    actions and both controls, or separate buttons when browsing one camera at a time.
+    A new ring can show the wall while an earlier action continues.
+
+    Start with one TV and two different cameras. Keep the camera order in
+    sync with the numbered sections below. Check each button, snapshot and
+    crop again after reordering.
+    [Camera examples](https://github.com/iwinties/herald/blob/main/docs/CAMERAS.md#choose-a-button-layout)
   domain: automation
   source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/doorbell_camera_wall.yaml
   input:
     trigger_entity:
-      name: Doorbell or motion
+      name: Doorbell or motion sensor
+      description: Select a binary sensor or an event that updates its timestamp on each ring.
       selector:
         entity:
-          domain: binary_sensor
+          domain: [binary_sensor, event]
+    event_type:
+      name: Event type
+      description: Optional. For event entities, enter one exact type such as ding. Leave blank for any type.
+      default: ""
+      selector:
+        text: {}
     cameras:
       name: Cameras in display order (2–4)
       selector:
@@ -19,7 +35,7 @@ blueprint:
           multiple: true
     target_tvs:
       name: Herald TVs
-      description: Leave empty to show on all paired TVs.
+      description: Leave blank for all paired TVs.
       default: []
       selector:
         device:
@@ -40,36 +56,259 @@ blueprint:
       selector:
         boolean: {}
     pause_playback:
-      name: Request a playback pause while visible
+      name: Ask the TV to pause playback while the wall is open
       default: false
       selector:
         boolean: {}
+    view_mode:
+      name: Camera layout
+      description: A wall shares all configured buttons. Browse shows the selected camera’s own button with Pro. Leave labels and actions blank for just Expand and Dismiss.
+      default: wall
+      selector:
+        select:
+          options:
+            - {value: wall, label: Camera wall}
+            - {value: single, label: Browse one at a time (per-camera buttons need Pro)}
+    feed_1_settings:
+      name: Camera 1
+      description: Add a label and choose what happens when you press this camera’s button.
+      collapsed: true
+      input:
+        feed_1_label:
+          name: Button label
+          description: Leave blank to omit this button.
+          default: ""
+          selector:
+            text: {}
+        feed_1_actions:
+          name: Home Assistant actions
+          description: Use an action or script for this camera. Keep sensitive controls behind their confirmation step.
+          default: []
+          selector:
+            action: {}
+        snapshot_1:
+          name: Snapshot while connecting
+          default: ""
+          selector:
+            entity:
+              domain: camera
+        crop_1:
+          name: Camera framing
+          description: Optional x, y and zoom percentages from Studio. Leave empty for the usual framing.
+          default: {}
+          selector:
+            object: {}
+    feed_2_settings:
+      name: Camera 2
+      description: Add a label and choose what happens when you press this camera’s button.
+      collapsed: true
+      input:
+        feed_2_label:
+          name: Button label
+          description: Leave blank to omit this button.
+          default: ""
+          selector:
+            text: {}
+        feed_2_actions:
+          name: Home Assistant actions
+          description: Use an action or script for this camera. Keep sensitive controls behind their confirmation step.
+          default: []
+          selector:
+            action: {}
+        snapshot_2:
+          name: Snapshot while connecting
+          default: ""
+          selector:
+            entity:
+              domain: camera
+        crop_2:
+          name: Camera framing
+          description: Optional x, y and zoom percentages from Studio. Leave empty for the usual framing.
+          default: {}
+          selector:
+            object: {}
+    feed_3_settings:
+      name: Camera 3
+      description: Add a label and choose what happens when you press this camera’s button.
+      collapsed: true
+      input:
+        feed_3_label:
+          name: Button label
+          description: Leave blank to omit this button.
+          default: ""
+          selector:
+            text: {}
+        feed_3_actions:
+          name: Home Assistant actions
+          description: Use an action or script for this camera. Keep sensitive controls behind their confirmation step.
+          default: []
+          selector:
+            action: {}
+        snapshot_3:
+          name: Snapshot while connecting
+          default: ""
+          selector:
+            entity:
+              domain: camera
+        crop_3:
+          name: Camera framing
+          description: Optional x, y and zoom percentages from Studio. Leave empty for the usual framing.
+          default: {}
+          selector:
+            object: {}
+    feed_4_settings:
+      name: Camera 4
+      description: Add a label and choose what happens when you press this camera’s button.
+      collapsed: true
+      input:
+        feed_4_label:
+          name: Button label
+          description: Leave blank to omit this button.
+          default: ""
+          selector:
+            text: {}
+        feed_4_actions:
+          name: Home Assistant actions
+          description: Use an action or script for this camera. Keep sensitive controls behind their confirmation step.
+          default: []
+          selector:
+            action: {}
+        snapshot_4:
+          name: Snapshot while connecting
+          default: ""
+          selector:
+            entity:
+              domain: camera
+        crop_4:
+          name: Camera framing
+          description: Optional x, y and zoom percentages from Studio. Leave empty for the usual framing.
+          default: {}
+          selector:
+            object: {}
 
-mode: restart
+mode: parallel
+max: 10
 triggers:
   - trigger: state
     entity_id: !input trigger_entity
-    to: "on"
+    to: null
+    id: active
+  - trigger: event
+    event_type: herald_event
+    event_data:
+      type: card.button
+      camera_control: true
+    id: reply
 variables:
+  source_entity: !input trigger_entity
+  wanted_type: !input event_type
+  target_devices: !input target_tvs
+  owner: "{{ this.attributes.get('id') or this.entity_id }}"
   feeds: !input cameras
-  devices: !input target_tvs
   seconds_visible: !input seconds
   chime: !input play_chime
   pause: !input pause_playback
+  layout: !input view_mode
+  event_filter: "{{ (wanted_type or '') | trim }}"
+  card_key: "{{ 'wall_' ~ ((owner ~ '|' ~ (feeds | join('|'))) | sha256)[:24] }}"
+  labels:
+    - !input feed_1_label
+    - !input feed_2_label
+    - !input feed_3_label
+    - !input feed_4_label
+  snapshots:
+    - !input snapshot_1
+    - !input snapshot_2
+    - !input snapshot_3
+    - !input snapshot_4
+  crops:
+    - !input crop_1
+    - !input crop_2
+    - !input crop_3
+    - !input crop_4
+  controls: >-
+    {% set ns = namespace(items=[]) %}
+    {% for cam in feeds[:4] %}
+      {% set label = (labels[loop.index0] or '') | string | trim %}
+      {% if label %}
+        {% set item = {'id': 'feed_' ~ loop.index, 'label': label} %}
+        {% set ns.items = ns.items + [dict(item, feed=loop.index0) if layout == 'single' else item] %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.items }}
+conditions:
+  - condition: template
+    value_template: >-
+      {% if trigger.id == 'reply' %}
+        {% set e = trigger.event.data %}
+        {{ e.get('id') == card_key and e.get('button') in controls | map(attribute='id') | list
+           and e.get('camera_offered_at', 0) >= as_timestamp(this.last_changed)
+           and e.get('device_id') and (not target_devices or e.device_id in target_devices)
+           and e.get('mode') == layout
+           and (layout == 'wall' or e.get('stream_index') == (e.button[-1] | int) - 1) }}
+      {% else %}
+        {% set new = trigger.to_state %}
+        {% if new is none or new.attributes.get('restored', false) %}
+          {{ false }}
+        {% elif source_entity.startswith('binary_sensor.') %}
+          {{ new.state == 'on' }}
+        {% else %}
+          {% set previous = trigger.from_state %}
+          {% set stamp = as_timestamp(new.state, 0) %}
+          {{ previous is not none and stamp > as_timestamp(previous.state, 0)
+             and -2 <= as_timestamp(now()) - stamp <= 30
+             and (not event_filter or new.attributes.get('event_type') == event_filter) }}
+        {% endif %}
+      {% endif %}
 actions:
-  - if:
-      - condition: template
-        value_template: "{{ not (2 <= feeds | unique | list | length <= 4) or feeds | unique | list | length != feeds | length }}"
+  - if: "{{ not (2 <= feeds | length <= 4) or feeds | unique | list | length != feeds | length }}"
     then:
       - stop: Choose two to four different camera entities.
         error: true
-  - action: herald.show_monitor
-    data: >-
-      {% set style = {'duration': seconds_visible | int, 'sound': 'chime' if chime else 'none'} %}
-      {% if pause %}
-        {% set style = dict(style, audio_focus='pause', focus_while_shown=true) %}
-      {% endif %}
-      {% set wall = {'id': 'wall_' ~ (this.entity_id | sha256)[:16],
-        'mode': 'wall', 'max': feeds | length, 'streams': feeds,
-        'title': 'Doorbell', 'category': 'doorbell', 'style': style} %}
-      {{ dict(wall, device_id=devices) if devices else wall }}
+  - choose:
+      - conditions: "{{ trigger.id == 'reply' }}"
+        sequence:
+          - variables:
+              tv_device_id: "{{ trigger.event.data.device_id }}"
+              button_id: "{{ trigger.event.data.button }}"
+              camera_entity_id: "{{ feeds[(button_id[-1] | int) - 1] }}"
+          - choose:
+              - conditions: "{{ trigger.event.data.button == 'feed_1' }}"
+                sequence:
+                  - sequence: !input feed_1_actions
+              - conditions: "{{ trigger.event.data.button == 'feed_2' }}"
+                sequence:
+                  - sequence: !input feed_2_actions
+              - conditions: "{{ trigger.event.data.button == 'feed_3' }}"
+                sequence:
+                  - sequence: !input feed_3_actions
+              - conditions: "{{ trigger.event.data.button == 'feed_4' }}"
+                sequence:
+                  - sequence: !input feed_4_actions
+    default:
+      - action: herald.show_monitor
+        data: >-
+          {% set style = {'duration': seconds_visible | int, 'sound': 'chime' if chime else 'none'} %}
+          {% if pause %}
+            {% set style = dict(style, audio_focus='pause', focus_while_shown=true) %}
+          {% endif %}
+          {% set ns = namespace(streams=[]) %}
+          {% for camera in feeds %}
+            {% set source = {'camera': camera} %}
+            {% if snapshots[loop.index0] %}
+              {% set source = dict(source, preview_camera=snapshots[loop.index0]) %}
+            {% endif %}
+            {% if crops[loop.index0] %}
+              {% set source = dict(source, crop=crops[loop.index0]) %}
+            {% endif %}
+            {% set ns.streams = ns.streams + [source] %}
+          {% endfor %}
+          {% set view = {'id': card_key, 'mode': layout, 'streams': ns.streams,
+            'title': 'Doorbell', 'category': 'doorbell', 'style': style} %}
+          {% if layout == 'wall' %}
+            {% set view = dict(view, max=feeds | length) %}
+          {% endif %}
+          {% if controls %}
+            {% set view = dict(view, camera_controls=controls) %}
+          {% endif %}
+          {{ dict(view, device_id=target_devices) if target_devices else view }}

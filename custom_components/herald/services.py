@@ -11,6 +11,7 @@ from hashlib import sha1, sha256
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 import voluptuous as vol
 from homeassistant.auth.permissions.const import POLICY_READ
@@ -25,7 +26,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import camera_health, pro, webrtc
+from . import camera_actions, camera_health, pro, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
@@ -192,7 +193,9 @@ FIELDS = {
         "title": str,
         "message": str,
         "from": str,
-        "buttons": [dict],
+        "buttons": vol.All([dict], vol.Length(max=6)),
+        "camera_controls": camera_actions.CONTROLS,
+        "camera_toggle": bool,
         "metrics": [dict],
         "web": dict,
         "image": dict,
@@ -210,7 +213,8 @@ FIELDS = {
         "start": vol.In(["minimized", "expanded"]),
         "streams": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [vol.Any(str, dict)]),
         "urls": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [str]),
-        "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=3), [dict]),
+        "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=6), [dict]),
+        "camera_controls": camera_actions.CONTROLS,
         "id": KEY, "title": str, "category": str, "look": str, "icon": str,
         "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING}, extra=vol.ALLOW_EXTRA),
     },
@@ -747,6 +751,10 @@ NEW_BUILTIN_LOOKS_070 = pro.PRO_BUILTIN_LOOKS | frozenset({"viewport"})
 
 
 async def _prepare_card_payload(hass, box, data, preview):
+    try:
+        data = camera_actions.prepare(data, box.data or {})
+    except ValueError as exc:
+        raise Failure("prepare", str(exc)) from None
     style = data.get("style") or {}
     if STYLE_V2.keys() & style.keys():
         await require_style_v2(box)
@@ -793,6 +801,14 @@ async def _prepare_card_payload(hass, box, data, preview):
 
 
 async def card_action(hass, box, data, preview):
+    if data.get("camera_toggle"):
+        # A live list prevents a stale HA cache toggling the wrong way after
+        # manual dismissal, expiry or a receiver restart. Never clear by category.
+        current = await request(box, "prepare", "GET", "cards")
+        if any(row.get("id") == data["id"] and row.get("state") in
+               ("showing", "queued", "hidden", "waiting") for row in current["cards"]):
+            return await simple(hass, box, "clear_card", {"id": data["id"]}, preview)
+    data = {k: v for k, v in data.items() if k != "camera_toggle"}
     video = data.get("video")
     camera_entity = (
         video.get("camera")
@@ -801,6 +817,7 @@ async def card_action(hass, box, data, preview):
     )
     card = await _prepare_card_payload(hass, box, data, preview)
     reply = await send_bound(box, "cards", card, retry="announce" in card)
+    box.camera_controls.sent(data, reply)
     if camera_entity and isinstance(reply, dict) and isinstance(reply.get("id"), str):
         camera_health.remember_card(box, reply["id"], camera_entity)
     return reply
@@ -854,7 +871,12 @@ async def simple(hass, box, name, data, preview):
         return await card_action(hass, box, card, preview)
     if name == "show_monitor":
         try:
-            return await send_bound(box, "monitors", webrtc.bind_monitor(box, data))
+            prepared = camera_actions.prepare(data, box.data or {}, monitor=True)
+            result = await send_bound(box, "monitors", webrtc.bind_monitor(box, prepared))
+            box.camera_controls.sent(data, result)
+            return result
+        except ValueError as exc:
+            raise Failure("prepare", str(exc)) from None
         except webrtc.Full:
             raise Failure("prepare", "too many cameras") from None
         except webrtc.Closed:
@@ -891,6 +913,13 @@ async def simple(hass, box, name, data, preview):
             raise Failure(
                 "prepare", pro.pro_required_message(box, "TV media control"), 402
             )
+        if data.get("package") and data["command"] in (
+            "play", "pause", "play_pause", "stop", "next", "previous"
+        ):
+            await require_flag(
+                box, "media_target_v1",
+                "update the TV app to target playback without sending a system media key",
+            )
         return await request(box, "request", "POST", "tv/media", data)
     if name == "set_display":
         if not data:
@@ -923,8 +952,11 @@ async def simple(hass, box, name, data, preview):
         return await request(box, "request", "PUT", path, fields)
     if name == "clear_card":
         if one(data, ("id", "all", "category")) == "id":
-            return await request(box, "request", "DELETE", "cards/" + data["id"])
-        return await request(box, "request", "POST", "cards/clear", data)
+            result = await request(box, "request", "DELETE", "cards/" + data["id"])
+        else:
+            result = await request(box, "request", "POST", "cards/clear", data)
+        box.camera_controls.clear(data)
+        return result
     if name == "stop":
         return await request(box, "request", "POST", "stop", {})
     if name == "restore_settings":
@@ -1253,7 +1285,26 @@ def update_snapshots(hass):
 
 
 def register(hass):
+    from . import motion
+
+    motion.register(hass)
+
+    # Serialize a camera's display changes from preview preparation through
+    # delivery. A second toggle must see the first one's result. Scripts and
+    # speech run outside this lock, as do other automations with their own ID.
+    camera_locks = WeakValueDictionary()
+
     async def handle(call):
+        key = call.data.get("id")
+        camera = call.service in ("show_card", "show_monitor") and (
+            "camera_controls" in call.data or call.data.get("camera_toggle")
+        )
+        if key and (call.service == "clear_card" or camera):
+            async with camera_locks.setdefault(key, asyncio.Lock()):
+                return await execute(call)
+        return await execute(call)
+
+    async def execute(call):
         data = dict(call.data)
         if call.service == "set_chip" and "occurrence" in data and "button" not in data:
             raise ServiceValidationError("A chip occurrence requires a button")
@@ -1308,6 +1359,11 @@ def register(hass):
             if ids is None and entities is None
             else {i: available[i] for i in ids or []}
         )
+        if call.service == "show_card" and data.get("camera_toggle"):
+            if len(boxes) != 1 or not ids or not data.get("id") or not data.get("video") or data.get("announce"):
+                raise ServiceValidationError("Choose one TV, a dedicated ID and a video to toggle a camera")
+        if data.get("announce") and "camera_controls" in data:
+            raise ServiceValidationError("Use a camera card without a spoken announcement for camera controls")
         if call.service == "show_monitor":
             raw_streams = list(data.get("streams") or [])
             raw_urls = list(data.pop("urls", None) or [])

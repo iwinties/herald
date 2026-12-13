@@ -522,7 +522,8 @@ async def exercise(hass, a, b, root):
             raise ApiError(401, "unauthorized")
 
     session = x.webrtc[gap]["session"]
-    probe = SimpleNamespace(hass=hass, client=Unpaired(), auth_failed=False, event_task=None,
+    from custom_components.herald.support import ConnectionHealth
+    probe = SimpleNamespace(hass=hass, client=Unpaired(), health=ConnectionHealth(), auth_failed=False, event_task=None,
                             webrtc={gap: x.webrtc.pop(gap)}, webrtc_tasks=set())
     try:
         await Box.request(probe, "GET", "status")
@@ -2308,6 +2309,17 @@ async def exercise(hass, a, b, root):
         assert (await east("media_command", command=nav))["ok"]
         assert a.seen("POST", "tv/media")[-1] == {"command": nav}
 
+    targeted = {"command": "pause", "package": "com.example.stream"}
+    assert (await east("media_command", **targeted))["ok"]
+    assert a.seen("POST", "tv/media")[-1] == targeted
+    a.flags["media_target_v1"] = False
+    await x.async_refresh()
+    media_before = len(a.seen("POST", "tv/media"))
+    blocked = await east("media_command", **targeted)
+    assert not blocked["ok"] and "system media key" in blocked["error"]
+    assert len(a.seen("POST", "tv/media")) == media_before
+    assert (await east("media_command", command="pause"))["ok"]
+    a.flags["media_target_v1"] = True
     a.flags["tv_control_v1"] = False
     await x.async_refresh()
     res_old_tv = await east("media_command", command="play")
@@ -2335,6 +2347,40 @@ async def exercise(hass, a, b, root):
         assert ir.async_get(hass).async_get_issue("herald", usage_id) is None
         assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
 
+        # No app and no listener is not positive evidence that the TV is idle.
+        a.flags["tv"].update(app=None, media=None)
+        a.flags["screen_on"] = True
+        a.flags["edition"] = "remote_shortcut"
+        a.flags["tv_state_v1"] = True
+        for allowed in (None, False, True):
+            if allowed is None:
+                a.flags["tv"].pop("notification_listener_allowed", None)
+            else:
+                a.flags["tv"]["notification_listener_allowed"] = allowed
+            await x.async_refresh()
+            assert hass.states.get("sensor.east_current_app").state == "unknown"
+            playing = hass.states.get("sensor.east_now_playing")
+            assert playing.state == "unknown"
+            assert playing.attributes["notification_listener_allowed"] is allowed
+            assert playing.attributes["notification_listener_connected"] is False
+            assert hass.states.get(mp_id).state == "on"
+        a.flags["screen_on"] = False
+        await x.async_refresh()
+        assert hass.states.get(mp_id).state == "off"
+        a.flags["screen_on"] = True
+        a.flags["tv"]["notification_listener_connected"] = True
+        await x.async_refresh()
+        assert hass.states.get(mp_id).state == "idle"
+        assert hass.states.get("sensor.east_now_playing").state == "idle"
+        a.flags["tv"]["media"] = {"state": "playing", "title": "Fixture"}
+        await x.async_refresh()
+        assert hass.states.get(mp_id).state == "playing"
+        assert hass.states.get("sensor.east_current_app").state == "unknown"
+        a.flags["tv"].update(media=None, notification_listener_connected=False)
+        a.flags["tv"].pop("notification_listener_allowed")
+        await x.async_refresh()
+        print("PASS unobservable playback reports on, connected idle and actual playback remain distinct")
+
         hass.config_entries.async_update_entry(
             x.entry, options={**saved_tv_opts, "adb_update_enabled": True}
         )
@@ -2343,6 +2389,15 @@ async def exercise(hass, a, b, root):
         l_issue = ir.async_get(hass).async_get_issue("herald", listener_id)
         assert u_issue is not None and u_issue.is_fixable is True
         assert l_issue is not None and l_issue.is_fixable is True
+
+        # Don't ask for another grant when access is already allowed but Android is still binding.
+        a.flags["tv"]["notification_listener_allowed"] = True
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", listener_id) is None
+        a.flags["tv"]["notification_listener_allowed"] = False
+        await x.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", listener_id) is not None
+        a.flags["tv"].pop("notification_listener_allowed")
 
         # Suppressed on Play edition and when *_supported is False.
         a.flags["edition"] = "play"
@@ -2611,7 +2666,7 @@ async def exercise(hass, a, b, root):
     assert len(hass.states.async_all("automation")) == 7
     assert hass.states.get("script.bp_dash_test") is not None
     import hashlib
-    cam_bp_id = f"bp_cam_camera_bp_front_{hashlib.sha256(b'camera.bp_front').hexdigest()[:8]}"
+    cam_bp_id = "bp_cam_" + hashlib.sha256(b"bp_doorbell_test|camera.bp_front").hexdigest()[:24]
     timer_bp_id = f"bp_timer_timer_bp_kitchen_{hashlib.sha256(b'timer.bp_kitchen').hexdigest()[:8]}"
     np_bp_id = f"bp_np_media_player_bp_stereo_{hashlib.sha256(b'media_player.bp_stereo').hexdigest()[:8]}"
     with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
@@ -2715,7 +2770,7 @@ async def exercise(hass, a, b, root):
         hass.states.async_set("binary_sensor.bp_motion", "on")
         await until(lambda: len(a.seen("POST", "cards")) > cards_before)
     motion_card = a.seen("POST", "cards")[-1]
-    assert motion_card["id"] == cam_bp_id and motion_card["style"]["duration"] == 0, motion_card
+    assert motion_card["id"] != cam_bp_id and motion_card["id"].startswith("bp_cam_") and motion_card["style"]["duration"] == 0, motion_card
     assert motion_card["style"]["sound"] == "none" and motion_card["video"]["url"] == stream
     assert doorbell_card["style"]["duration"] == 120, doorbell_card
     # 7. Pro Live Metrics card: % sensors get a clamped progress bar, unavailable % sensors none; off clears by ID.
@@ -2812,13 +2867,25 @@ async def exercise(hass, a, b, root):
             },
         },
     ]
+    for behavior, mid in (("existing", ""), ("persistent", "porch"), ("motion_only", "gate")):
+        motion_input = {
+            "target_tvs": [x.device_id], "return_seconds": 10.0,
+            "motion_sensors": ["binary_sensor.bp_yard_a", "binary_sensor.bp_yard_b"],
+        }
+        if mid:
+            motion_input.update(behavior=behavior, monitor_id=mid, restore_on_start=True,
+                                cameras=["camera.bp_side", "camera.bp_porch"])
+        existing_cfg["automation"].append({
+            "id": f"bp_{behavior}_test", "alias": f"BP Test {behavior}",
+            "use_blueprint": {"path": "herald/monitor_follow_motion.yaml", "input": motion_input},
+        })
     cfg_yaml.write_text(yaml.safe_dump(existing_cfg))
     await hass.services.async_call("automation", "reload", blocking=True)
     await hass.async_block_till_done()
-    assert len(hass.states.async_all("automation")) == 10
+    assert len(hass.states.async_all("automation")) == 13
     for auto in ("automation.bp_answer", "automation.bp_one_reply", "automation.bp_follow"):
         assert hass.states.get(auto).state == "on", hass.states.get(auto)
-    side_id = f"bp_cam_camera_bp_side_{hashlib.sha256(b'camera.bp_side').hexdigest()[:8]}"
+    side_id = "bp_cam_" + hashlib.sha256(b"bp_answer_test|camera.bp_side").hexdigest()[:24]
     cards_before = len(a.seen("POST", "cards"))
     with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
         hass.states.async_set("binary_sensor.bp_answer", "on")
@@ -2828,20 +2895,25 @@ async def exercise(hass, a, b, root):
     assert answer_card["buttons"] == [
         {"id": "reply_1", "label": "Be right there", "action": "event", "keep": True},
         {"id": "reply_2", "label": "Please leave it at the d", "action": "event", "keep": True},
+        {"id": "expand", "label": "Expand", "action": "expand"},
         {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
     ], answer_card
     assert answer_card["style"]["audio_focus"] == "pause" and answer_card["style"]["focus_while_shown"] is True, answer_card
     assert answer_card["video"]["muted"] is False and answer_card["video"]["url"] == stream, answer_card
     # A press on another card is ignored; the reply speaks its full text on the chosen speaker.
-    hass.bus.async_fire("herald_event", {"type": "card.button", "id": "other_card", "button": "reply_1"})
-    hass.bus.async_fire("herald_event", {"type": "card.button", "id": side_id, "button": "reply_2"})
+    async def press(card_id, button):
+        await x.process_event({"type": "card.button", "id": card_id, "button": button,
+                               "time": int(time.time() * 1000), "seq": time.monotonic_ns()})
+
+    await press("other_card", "reply_1")
+    await press(side_id, "reply_2")
     await until(lambda: len(spoken) >= 1)
     await hass.async_block_till_done()
     assert len(spoken) == 1, spoken
     assert spoken[0]["message"] == "Please leave it at the door", spoken
     assert spoken[0]["media_player_entity_id"] == "media_player.bp_stereo", spoken
     assert "tts.bp_voice" in str(spoken[0]["entity_id"]), spoken
-    porch_id = f"bp_cam_camera_bp_porch_{hashlib.sha256(b'camera.bp_porch').hexdigest()[:8]}"
+    porch_id = "bp_cam_" + hashlib.sha256(b"bp_one_reply_test|camera.bp_porch").hexdigest()[:24]
     cards_before = len(a.seen("POST", "cards"))
     with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
         hass.states.async_set("binary_sensor.bp_porch_ring", "on")
@@ -2853,18 +2925,114 @@ async def exercise(hass, a, b, root):
         {"id": "expand", "label": "Expand", "action": "expand"},
         {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
     ], porch_card
-    hass.bus.async_fire("herald_event", {"type": "card.button", "id": porch_id, "button": "reply_2"})
-    hass.bus.async_fire("herald_event", {"type": "card.button", "id": porch_id, "button": "reply_1"})
+    await press(porch_id, "reply_2")
+    await press(porch_id, "reply_1")
     await until(lambda: len(spoken) >= 2)
     await hass.async_block_till_done()
     assert [s["message"] for s in spoken] == ["Please leave it at the door", "On my way"], spoken
-    # Follow motion: motion on the second sensor shows the second feed; all quiet returns home.
-    hass.states.async_set("binary_sensor.bp_yard_b", "on")
-    await until(lambda: len(a.seen("POST", "monitors/yard/select")) >= 1)
-    assert a.seen("POST", "monitors/yard/select")[-1] == {"index": 1}, a.seen("POST", "monitors/yard/select")
-    hass.states.async_set("binary_sensor.bp_yard_b", "off")
-    await until(lambda: len(a.seen("POST", "monitors/yard/select")) >= 2, timeout=20)
-    assert a.seen("POST", "monitors/yard/select")[-1] == {"index": 0}, a.seen("POST", "monitors/yard/select")
+    # Exercise a real, reloaded automation with the default ID and both managed modes.
+    default_path = "monitors/monitor/select"
+    managed_path = "monitors/gate/motion"
+    persistent_path = "monitors/porch/motion"
+    sensors = ["binary_sensor.bp_yard_a", "binary_sensor.bp_yard_b"]
+    cameras = ["camera.bp_side", "camera.bp_porch"]
+
+    def restarted(box):
+        hass.bus.async_fire("herald_event", {"type": "receiver.started", "device_id": box.device_id})
+
+    other_calls = len(b.seen("POST", default_path))
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value=stream):
+        restarted(y)
+        await hass.async_block_till_done()
+        assert not a.seen("POST", managed_path) and not b.seen("POST", persistent_path)
+        restarted(x)
+        await until(lambda: "porch" in a.motion)
+        assert a.motion["porch"]["index"] == 0 and "gate" not in a.motion
+        assert not a.seen("POST", default_path)
+        hass.states.async_set(sensors[1], "on")
+        await until(lambda: "gate" in a.motion and a.motion["porch"]["index"] == 1)
+        await until(lambda: len(a.seen("POST", default_path)) == 1)
+        assert a.seen("POST", default_path) == [{"index": 1}]
+        assert a.seen("POST", "monitors/yard/select")[-1] == {"index": 1}
+        assert a.motion["gate"]["index"] == 1 and len(a.motion["gate"]["streams"]) == 2
+        assert a.motion["gate"]["hold_seconds"] == 100 and "hold_seconds" not in a.motion["porch"]
+        renewal = dict(automation="automation.bp_test_motion_only", behavior="motion_only",
+                       phase="renew", index=0, sensors=sensors, cameras=cameras, quiet_seconds=10, id="gate")
+        assert (await east("follow_motion", **renewal))["renewed"]
+        assert "index" not in a.seen("POST", managed_path)[-1] and a.motion["gate"]["index"] == 1
+        assert not b.seen("POST", managed_path) and len(b.seen("POST", default_path)) == other_calls
+        assert len(a.seen("POST", persistent_path)) == 3  # select, create, switch
+        # Simulate a receiver losing all its monitors while motion is still active.
+        a.motion.clear()
+        restarted(x)
+        await until(lambda: "gate" in a.motion and "porch" in a.motion)
+        assert a.motion["gate"]["index"] == a.motion["porch"]["index"] == 1
+        hass.states.async_set(sensors[1], "off")
+        await until(lambda: "gate" not in a.motion and a.motion["porch"]["index"] == 0, timeout=20)
+        await until(lambda: len(a.seen("POST", default_path)) == 2)
+        assert a.seen("POST", default_path)[-1] == {"index": 0}
+        assert a.seen("POST", "monitors/yard/select")[-1] == {"index": 0}
+        assert a.seen("POST", managed_path)[-1]["close"] is True
+        assert not (await east("follow_motion", **renewal))["renewed"] and "gate" not in a.motion
+        assert all("owner" in request for request in a.seen("POST", managed_path))
+    print("PASS default monitor ID, explicit legacy configuration, managed motion and TV-specific restart and quiet")
+
+    inputs = dict(automation="automation.bp_test", behavior="existing", phase="motion",
+                  sensors=sensors, index=1)
+    missing = (404, {"ok": False, "error": "unknown monitor"})
+    a.next["POST", default_path] = missing
+    assert (await east("follow_motion", **inputs))["id"] == "follow"
+    a.next["POST", default_path] = missing
+    with patch.dict(x.data, {"active_monitors": [{"id": "manual_view"}]}):
+        reply = await east("follow_motion", **inputs, id="monitor")
+        assert reply["last_polled_monitor_ids"] == ["manual_view"]
+    assert reply["status"] == 404 and len(a.seen("POST", "monitors/follow/select")) == 1
+    # An unavailable or unloaded device must not block a healthy target or start a camera.
+    from custom_components.herald.client import ApiError
+    # A previous failed poll must not suppress the first motion after recovery.
+    before_select = len(a.seen("POST", default_path))
+    with patch.object(x, "last_update_success", False):
+        assert (await east("follow_motion", **inputs))["ok"]
+        assert x.last_update_success
+    assert len(a.seen("POST", default_path)) == before_select + 1
+    with patch.object(x, "last_update_success", False), patch.object(
+        x, "request", side_effect=ApiError(error="connection refused")
+    ) as offline:
+        assert (await east("follow_motion", **inputs))["error"] == "connection refused"
+        assert [call.args for call in offline.await_args_list] == [("GET", "status")] * 2
+    with patch.object(x, "request", side_effect=ApiError(error="connection dropped")) as once:
+        assert (await east("follow_motion", **inputs))["error"] == "connection dropped"
+        assert once.await_count == 1 and once.await_args.args[0] == "POST"
+    with patch.object(x, "last_update_success", False), patch.object(x, "auth_failed", True), patch.object(x, "request") as no_request:
+        assert (await east("follow_motion", **inputs))["error"] == "unauthorized"
+        assert not no_request.called
+    print("PASS motion probes stale availability, retries reads only and respects authentication")
+    with patch.object(x, "request", side_effect=ApiError()) as offline:
+        replies = await action(hass, "follow_motion", **inputs, device_id=[x.device_id, y.device_id, "gone"])
+        assert replies[y.device_id]["ok"] and replies[x.device_id]["error"] == "cannot connect"
+        assert replies["gone"]["error"] == "TV unloaded" and offline.await_count == 1
+        assert x.last_motion["ok"] is False
+    managed = {**inputs, "behavior": "persistent", "id": "private_test", "cameras": cameras}
+    with patch.object(herald_services, "prepare_monitor") as prepare:
+        for invalid in ({"device_id": []}, {"device_id": [x.device_id], "cameras": [cameras[0]]},
+                        {"device_id": [x.device_id], "cameras": ["light.wrong", cameras[1]]},
+                        {"device_id": [x.device_id], "cameras": [cameras[1]] * 2},
+                        {"device_id": [x.device_id], "index": 2}):
+            try:
+                await action(hass, "follow_motion", **{**managed, **invalid})
+            except ServiceValidationError:
+                pass
+            else:
+                raise AssertionError(invalid)
+        assert (await east("follow_motion", **{**managed, "phase": "quiet"}))["state"] == "absent"
+        with patch.dict(x.data, {"pro": False}):
+            assert "Pro required" in (await east("follow_motion", **managed))["error"]
+        with patch.dict(x.data, {"monitor_motion_v1": False}), patch.dict(a.flags, {"monitor_motion_v1": False}):
+            assert "update" in (await east("follow_motion", **managed))["error"]
+        a.next["POST", "monitors/private_test/motion"] = (409, {"ok": False, "error": "monitor conflict"})
+        assert (await east("follow_motion", **managed))["status"] == 409
+        assert not prepare.called
+    print("PASS implicit follow fallback, explicit ID isolation, unavailable TV, conflicts and creation guards")
     if real_speak is not None:
         hass.services._services["tts"]["speak"] = real_speak
     else:

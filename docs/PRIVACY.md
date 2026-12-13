@@ -1,51 +1,157 @@
 # Herald privacy policy
 
-Herald shows cards and plays announcements on your TV. You can use it without an account. The TV app has no advertising or usage analytics. Herald’s website never receives your notifications.
+Herald shows cards and plays announcements on your TV. You can use it without an account. The TV app has no ads or usage analytics. Herald’s website never receives your notifications.
 
 ## Design Studio and the theme gallery
 
-The website counts Studio and gallery visits, first edits, gradient edits, transfer previews and successful clipboard copies. A link may include a fixed campaign label such as `github`. These cookieless daily totals expire after 180 days. The counter sends no draft text, colors, theme codes, license keys, device IDs or selected entities. Request limits use network addresses to limit abuse. These counts measure browser actions and cannot confirm TV installations or successful imports.
+**Editing.** Design Studio creates previews, full design codes and QR links in your browser. Reloading closes the draft. Anyone with the full link can read the design and labels in its URL fragment. You can paste a full design code into Home Assistant without an online lookup.
 
-The editor builds previews, full design codes and QR links in your browser. Anyone with a full link can read its design and labels from the URL fragment. Local editing does not upload your draft. Opening the gallery fetches listed themes. Entering a short theme code in the website or Home Assistant sends that code to `herald.tbrkr.co` for lookup. The service sees the network address like any website. You can paste the full design code in Home Assistant without an online lookup.
+**Opening a theme.** The gallery fetches listed themes. Entering a short theme code on the website or in Home Assistant sends the code to `herald.tbrkr.co`. The service sees your network address.
 
-The editor and gallery never ask for a license key or read your Pro status. On confirmation, Home Assistant checks the paired TV locally. When you explicitly share or remove a theme, Home Assistant sends its signed household license in an HTTPS authorization header directly to Herald’s service. The service verifies the signature and uses a hash of the signed license ID to check ownership. The gallery does not store the signed license. Normal imports never send it to the gallery.
+**Applying a design.** Studio and the gallery never ask for a license key or read your Pro status. When you confirm an import, Home Assistant checks the paired TV locally. Your entity choices and actions stay in Home Assistant. To track the two Free imports, it stores local hashes of the target, design and selections, plus the adjustment deadlines. Choosing a built-in Look on your TV needs no gallery access.
 
-Sharing uploads a copy of the design name, visual settings and any control labels. Use generic labels without private details. Anyone with a short code can read the copy until it is removed. Public listing is optional. Use **Shared themes → Remove a theme** in Home Assistant with the same household license to withdraw it. Copies already imported or saved elsewhere remain.
+**Sharing.** Home Assistant uploads a copy of the design name, visual settings and control labels. Leave out private details. Listing a theme publicly is optional. Anyone with the short code can read the copy until you remove it.
 
-The gallery records aggregate preview, copy and Studio open counts per theme. Public totals include listed themes only. The service uses request limits to prevent abuse. It collects no installation IDs or import receipts for gallery statistics. Entity selections and actions stay in Home Assistant. Its two-import allowance stores local hashes of the target, design and selections with adjustment deadlines. Choosing an included Look on a TV requires no gallery access.
+- When you choose to share or remove a theme, Home Assistant sends the signed household license directly to Herald’s service in an HTTPS authorization header. The service verifies the signature and checks ownership using a hash of the signed license ID.
+- The gallery doesn’t store the signed license. Normal imports never send it to the gallery.
+- To withdraw a theme, use **Shared themes → Remove a theme** in Home Assistant with the same household license. Copies already saved or imported elsewhere remain.
+
+**HA YAML.** Studio builds Home Assistant examples in your browser using a sample picture. It never connects to your Home Assistant or TV. The text, entities, action targets and framing stay out of design links and shared themes. Clipboard copies and downloaded YAML include your entries. Check those before sharing a file.
+
+### Private Studio examples
+
+When this feature is available, Studio shares examples with Herald’s maintainer by default. Choose **Keep local** at the bottom of Studio to stop sharing from this browser. **Share examples** turns it back on. The browser remembers only the off setting. Studio skips examples when offline, embedded or using Do Not Track or Global Privacy Control.
+
+After four seconds without another edit, Studio can send an example even if you never export anything. It can also send one when you copy a design or YAML, or download YAML. Examples help the maintainer reproduce layout issues and see which features people use together.
+
+- An example includes visual settings, control and camera counts, button behavior and YAML structure. The maintainer sees a preview and generated YAML with sample text, entities and actions.
+- Original YAML, names, messages, labels, camera addresses, framing coordinates, IDs, credentials and images stay out of examples. The service uses a temporary network address hash for rate limiting.
+- Examples stay private for up to 30 days. Turning sharing off stops new examples. Earlier examples expire on their own.
+
+The maintainer can also preview the layouts of active public and unlisted themes. Shared themes follow the removal rules above. The 30-day limit applies to draft and export examples.
+
+### What the site counts
+
+The website keeps daily totals for 180 days without cookies. It counts Studio and gallery visits, edits by design type, built-in Looks customized, Pro features enabled, gradient edits, conversions to Free settings, transfer previews, successful clipboard copies and Pro link clicks. It also counts HA YAML opens, edits, output previews, copies, download clicks and previews of larger or per-camera button layouts. The pricing link can credit Studio for a checkout. A link may carry a fixed campaign label such as `github`.
+
+These counters send no draft text, colors, theme codes, license keys, device IDs or selected entities. The service uses network addresses to limit requests. Browser activity can’t confirm a TV installation or a successful import.
+
+The gallery counts previews, copies and Studio opens for each theme. Public totals cover listed themes only. Gallery statistics include no installation IDs or import receipts.
+
+### Optional import reports
+
+The checkbox in Home Assistant **starts off for every import**. If you select it, Home Assistant can send one result to `herald.tbrkr.co` for this attempt. That includes a validation failure before review.
+
+- The only possible values are `saved`, `restricted` and `failed`. The request includes no design, code, entity, account, license or installation identifier.
+- The service sees your network address. It temporarily uses a hash that changes hourly to limit requests.
+- Daily totals expire after 180 days. The service keeps these reports separate from browser events and orders.
+
+Home Assistant also keeps the last 20 connection failures, recoveries and receiver restarts in memory for each TV. Downloaded diagnostics include this history. It stays local unless you share the download.
 
 ## What others on the network can see
 
-While receiving is on, devices on your network can discover the TV. A device that can reach Herald can read its name, identifier, model, version, pairing availability and public certificate fingerprints before pairing. LAN discovery advertises the service and port. The HTTPS endpoint `GET /v1/info` supplies the identity details without a code or token.
+While Herald is receiving, devices on your network can discover the service and port. Even before pairing, anyone who can reach `GET /v1/info` over HTTPS can read the TV’s name, identifier, model, version, pairing availability and public certificate fingerprints. This request needs no code or token.
 
-Other data goes only to clients you pair and to the Home Assistant, MQTT, ntfy, media and web dashboard servers you configure, except for the optional Google Fonts downloads, optional manual **About → Update Herald → Check for update** checks, and optional Herald Pro activation described below. Paired clients can send cards and announcements, read status and settings, and receive events such as a button press. The native API uses HTTPS. Compare the certificate fingerprint on the TV when pairing a client.
+Compare the certificate fingerprint on the TV before pairing a client. The native API uses HTTPS. Paired clients can send cards and announcements, read status and settings, and receive events such as button presses.
 
-If you enable MQTT, your broker can receive identifiers, state and events. If you subscribe to ntfy, the server receives the topic names you request and any access token you configure. A server you use for pictures, audio, video or embedded web dashboard cards (`web` URLs and any subresources those pages load in Android WebView) receives the request and sees the TV’s connection. These servers may be outside your network. Their operators control access and retention. Transport depends on your choices, including MQTT with or without TLS, private-address HTTP for ntfy and cleartext media or web URLs. The optional TvOverlay-compatible input also uses plain HTTP with a sender allowlist.
+### TV apps and media
 
-If you choose a Google Font (`google:<Family>`) for the clock, a card, a chip or a Look, the TV downloads that font once over HTTPS from Google Fonts (`fonts.googleapis.com` and `fonts.gstatic.com`) and keeps it. Google receives the TV’s address and the font requested, under [Google’s privacy policy](https://policies.google.com/privacy). Built-in fonts and fonts the TV already has make no request.
+Paired clients can list apps the TV can launch. Herald uses targeted Android `<queries>` intent filters and never requests `QUERY_ALL_PACKAGES`. With Pro, clients can open apps and deep links or send media and volume commands.
 
-If you explicitly choose **About → Update Herald → Check for update** on a non-Play TV build, Herald sends one HTTPS `GET` request to `https://herald.tbrkr.co/v1/latest` (with no device identifier, token, or cookies) to look up the latest GitHub release version. Opening **About → Update Herald** makes no network call on its own; scanning the QR code or visiting `herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut` redirects your browser or Downloader to the matching APK on `github.com/iwinties/herald/releases`. If you opt into **Configure → TV app updates (ADB)** in Home Assistant and click **Install** on `update.<tv>_herald_app`, Home Assistant downloads the signed APK and `.sha256` file from `github.com/iwinties/herald/releases` and pushes the verified APK to your TV over your local network.
+The Remote shortcut edition offers two optional permissions. Standard and Google Play omit both.
 
-If you explicitly choose **Herald Pro → Scan QR to Unlock** on your TV, Herald sends the TV’s random local `device_id` to `https://herald.tbrkr.co` to request a temporary activation code (10 minutes, extended to 15 minutes while a checkout is in progress), polls every 3 seconds while that screen remains open until unlocked or cancelled, and sends a completion acknowledgment after saving the signed household license token on the TV. Starting a checkout passes the TV code and `device_id` in Polar checkout metadata so the verified payment unlocks the matching TV session. On `herald.tbrkr.co`, the marketing homepage keeps cookieless, IP-free daily aggregate visit, referrer-domain, download, and checkout-funnel counters (retained up to 180 days, plus optional Cloudflare Web Analytics on the homepage only — never on `/activate` or inside the TV app), and short-lived operational records are stored only as needed to complete activation and prevent abuse, and are pruned automatically after expiry: activation codes (10–15 minutes), IP/session rate-limit counters (1 hour), checkout correlation records (24 hours), order deduplication records (30 days; order revocation records up to 90 days), and — when you complete a purchase or activate with a Polar license key in your browser — an optional `HttpOnly` `herald_pro_session` cookie (90 days) backed by a revocable server-side handle holding your Polar key or order token so you can unlock additional household TVs without retyping it (**Forget saved license in this browser** on `/activate` clears only that browser's saved session and checkout recovery; **Remove** in Home Assistant clears the stored household copy without touching already-unlocked TVs; **Deactivate on this TV** in **Herald Pro** removes the offline token from that TV alone). Entering a Polar license key in Home Assistant under **Herald settings → Herald Pro** (or any paired TV entry's **Configure → Herald Pro**) sends that key to `https://herald.tbrkr.co` once to exchange it for the same offline signed token. Once activated, Herald verifies the license locally with no ongoing network calls, accounts, or telemetry. Checkout payments and email-verified license lookup (Polar Customer Portal) are processed by Polar.sh.
+- **Usage Access** (`GET_USAGE_STATS`) lets Herald read the current app’s package and label while the screen is on and share them with paired clients.
+- **Notification Access** lets Herald use Android’s `MediaSessionManager` to report active `MediaSession` details and compressed artwork to paired clients. The TV app uses this permission only for media sessions. It never reads, stores or sends personal notification text.
 
-Paired clients can also query the TV's list of launchable apps (discovered through targeted Android `<queries>` intent filters, never `QUERY_ALL_PACKAGES`) and send app launch, deep-link, and media or volume commands. On the remote-shortcut edition, when Usage Access (`GET_USAGE_STATS`) is granted, Herald reads the active foreground app package and label while the screen is on and shares it with paired clients. On the remote-shortcut edition, when Notification Access is granted, Herald uses it solely to authorize Android's `MediaSessionManager` so it can report active `MediaSession` now-playing metadata and compressed artwork to paired clients; Herald never reads, stores, or transmits personal notification text. The standard and Google Play editions omit Usage Access and Notification Access.
+### Servers you choose
+
+Herald sends other data only to paired clients and the Home Assistant, MQTT, ntfy, media and dashboard servers you configure, with the optional Studio, font, update and activation services described here.
+
+- An MQTT broker can receive identifiers, state and events. You can use MQTT with or without TLS.
+- An ntfy server receives the requested topic names and any access token you set. Private addresses can use HTTP.
+- Servers for images, audio, video and dashboard cards see the TV’s requests and connection. This includes `web` URLs and resources a page loads in Android WebView. Media and web URLs may use unencrypted HTTP.
+- The optional TvOverlay input uses plain HTTP and a sender allowlist.
+
+Servers may be outside your network. Their operators control access and retention.
+
+If you choose a Google Font (`google:<Family>`) for a clock, card, chip or Look, the TV downloads it once over HTTPS from `fonts.googleapis.com` and `fonts.gstatic.com` and keeps it. Google receives the TV’s address and the requested font under [Google’s privacy policy](https://policies.google.com/privacy). Built-in fonts and fonts already on the TV make no request.
+
+### App updates
+
+On a GitHub edition, opening **About → Update Herald** makes no network request. Choosing **Check for update** sends one HTTPS `GET` request to `https://herald.tbrkr.co/v1/latest` for the latest GitHub release version. It sends no device ID, token or cookies.
+
+Scanning the QR code or opening `herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut` redirects your browser or Downloader to the matching APK on `github.com/iwinties/herald/releases`.
+
+If you enable **Configure → TV app updates (ADB)** and choose **Install** on `update.<tv>_herald_app`, Home Assistant downloads the signed APK and `.sha256` file from `github.com/iwinties/herald/releases`. It verifies the APK and sends it to the TV over your local network.
+
+## Herald Pro on the website
+
+1. Choose **Herald Pro → Activate by phone** on the TV. Herald sends the TV’s random local `device_id` to `https://herald.tbrkr.co` to request a code. It lasts 10 minutes, extended to 15 minutes during checkout.
+2. While the screen is open, the TV normally checks every 3 seconds until activation, cancellation or expiry. Starting checkout includes the TV code and `device_id` in Polar’s checkout metadata so a verified payment reaches the right TV.
+3. The TV saves a signed household license token and confirms completion to the service. It then verifies that token locally, without ongoing network checks, accounts or telemetry.
+
+You can also enter a Polar license key in Home Assistant under **Herald settings → Herald Pro** or a paired TV’s **Configure → Herald Pro**. Home Assistant sends the key once to `https://herald.tbrkr.co` for the same signed offline token. Polar.sh processes payments and handles email-verified license lookup in the Polar Customer Portal.
+
+### Website data and retention
+
+The site keeps daily totals for visits, referrer domains, countries, downloads, update checks, activation and checkout steps, purchases and refunds. These counts use no cookies and store no IP addresses. The homepage may also use Cloudflare Web Analytics. It never runs on `/activate` or in the TV app.
+
+Herald keeps temporary records to complete activation and prevent abuse. The service automatically removes expired records.
+
+| Record | How long it lasts |
+|---|---|
+| Activation code | 10–15 minutes |
+| IP and session request limits | 1 hour |
+| Checkout matching and `herald_pro_checkout` recovery cookie | 24 hours |
+| Duplicate order checks | 30 days |
+| Order revocations | Up to 90 days |
+| Optional saved browser session | 90 days |
+| Daily site totals | Up to 180 days |
+
+After a purchase or activation with a Polar key in your browser, an optional `HttpOnly` cookie (`herald_pro_session`) lets you activate more TVs without retyping the key. It points to a revocable server record holding your Polar key or order token.
+
+### Remove a saved license
+
+- **Browser.** Choose **Forget saved license in this browser** on `/activate`. This clears only that browser’s saved session and checkout recovery.
+- **Home Assistant.** Choose **Remove stored household license from Home Assistant**. Already activated TVs keep their licenses.
+- **TV.** Choose **Herald Pro → Deactivate on this TV** to remove the offline token from that TV alone.
 
 ## Google Play purchases
 
-This section applies to the Google Play edition of Herald only. Nothing is sent to `herald.tbrkr.co` until you choose **Buy Herald Pro** or **Restore purchase** (or when Herald checks an existing Google Play purchase on the TV).
+Only the Google Play edition uses this flow. It contacts `herald.tbrkr.co` when you choose **Buy Herald Pro** or **Restore purchase**, or when it checks an existing Google Play purchase.
 
-When you buy or restore Herald Pro on Google Play, the TV sends the Google Play purchase token, product identifier (`herald_pro`) and package name (`co.tbrkr.herald`) over HTTPS to `https://herald.tbrkr.co/v1/play/verify`. The service checks the purchase with Google Play and returns the same offline signed household license token used by web purchases, so Home Assistant can share Herald Pro with every paired TV in your home. On `herald.tbrkr.co`, only a SHA-256 hash of the purchase token and the first-seen timestamp are stored (to avoid double-counting orders); the raw purchase token, Google order ID and Google account details are not stored or logged.
+The TV sends the Google Play purchase token, product ID (`herald_pro`) and package name (`co.tbrkr.herald`) over HTTPS to `https://herald.tbrkr.co/v1/play/verify`. The service checks the purchase with Google Play and returns the same signed offline token as a web purchase. Home Assistant can then share Pro with your paired TVs.
 
-Google handles payment processing under [Google's privacy policy](https://policies.google.com/privacy), and the Google Play Billing Library included in the Google Play edition sends its own diagnostic telemetry to Google.
+To avoid counting an order twice, Herald stores only a SHA-256 hash of the purchase token and the time it first saw it. It never stores or logs the raw token, Google order ID or Google account details.
+
+Google processes payments under [Google’s privacy policy](https://policies.google.com/privacy). The Google Play Billing Library in this edition sends its own diagnostic telemetry to Google.
 
 ## What stays on the TV and how to remove it
 
-Optional camera performance sampling writes stage names, elapsed times, slot numbers and numeric media counters to local Android logs. The Home Assistant integration can separately emit preparation and signaling timings through its camera-performance debug logger. A short-lived digest and an attempt number can link the two sides of a brokered session. Sampling is off by default. The diagnostic records exclude camera names, URLs, credentials, raw session tokens, signaling content, images and audio. They use the existing log systems on each host and have no separate Herald retention store. Restoring the previous log levels ends collection for new tests; retained or exported logs follow each host's retention and access settings.
+The TV stores its identity, settings, paired client names and token hashes. Optional features can also store broker credentials, topic subscriptions, their access token, recent subscription positions and cached media. This lets Herald recognize clients, reconnect and reuse media.
 
-Herald keeps the TV’s identity, settings, paired client names and token hashes on the device. Optional features also keep broker credentials, topic subscriptions and their access token, recent subscription positions and cached media. These let the TV recognize clients, reconnect to services and reuse media.
+### Remote shortcut and Accessibility
 
-The standard and Google Play editions declare no Android Accessibility service, Usage Access, or Notification Access. **AccessibilityService API (optional):** When you enable Remote shortcut or Remote keys in **Herald with remote shortcut** (or any future build that declares the optional Accessibility service), Herald uses Android's AccessibilityService API (with screen-content reading disabled and no accessibility events requested) solely to detect the physical remote buttons you choose while another app is active, and to run Home and Back commands sent by a paired local client. Herald processes key presses locally on the TV, never reads screen content or text, keeps no key history, and sends configured button events only to the local Home Assistant server you paired. This permission is off by default and can be turned off in Herald or revoked anytime in Android Accessibility settings.
+Standard and Google Play declare no Android Accessibility service, Usage Access or Notification Access.
 
-Choose **Setup → Stop receiving** to stop the receiver. To revoke a client, remove it under **Pairing & clients**. To erase Herald’s stored settings, credentials and cached files, clear its app data in Android settings or uninstall it. Manage copies already held by clients, Home Assistant or your servers separately, including retained MQTT messages.
+The Remote shortcut edition uses Android’s **AccessibilityService API** only if you enable Remote shortcut or Remote keys. The same limits apply to any future build that declares the optional service.
 
-The same policy is linked from **Privacy** in Setup and About. For questions, contact the maintainer through [Herald issues](https://github.com/iwinties/herald/issues). Issues are public. Leave private messages and credentials out of reports.
+- Herald detects the physical remote buttons you choose while other apps are open. It can also run Home and Back commands from a paired local client.
+- Screen reading is disabled. Herald requests no accessibility events, reads no screen content or text and keeps no key history.
+- The TV processes presses locally. Only configured button events go to the local Home Assistant server you paired.
+- This permission starts off. Turn off the feature in Herald or revoke permission anytime in Android Accessibility settings.
+
+### Camera diagnostics
+
+Camera performance sampling starts off. If enabled, local Android logs record stage names, elapsed times, slot numbers and numeric media counters. Home Assistant can log preparation and signaling times separately through its camera performance debug logger. A short-lived digest and attempt number can link both sides of a relayed session.
+
+These records exclude camera names, URLs, credentials, raw session tokens, signaling content, images and audio. Herald uses each host’s existing logs and keeps no separate copy. Restore the previous log levels to stop collecting new samples. Each host controls access and retention for saved or exported logs.
+
+### Stop or erase Herald
+
+- To stop receiving, choose **Setup → Stop receiving**.
+- To revoke access, remove a client under **Pairing & clients**.
+- To erase settings, credentials and cached files, clear Herald’s app data in Android settings or uninstall it.
+- Manage copies on clients, Home Assistant and other servers separately, including retained MQTT messages.
+
+Open **Privacy** in Setup or About to find this policy. For questions, contact the maintainer through [Herald issues](https://github.com/iwinties/herald/issues). Issues are public. Leave out private messages and credentials.
