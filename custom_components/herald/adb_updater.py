@@ -1,7 +1,7 @@
 """Opt-in Play-Protect-safe LAN ADB updater for sideloaded Herald TV editions.
 
 Herald APKs never declare REQUEST_INSTALL_PACKAGES. When a user opts in per TV
-under Configure -> TV app updates (ADB), Home Assistant binds the target TV over
+under Configure → TV settings → TV app updates (ADB), Home Assistant binds the target TV over
 pinned HTTPS (/v1/info), resolves the edition, downloads the exact edition-matched
 APK and .sha256 sidecar from GitHub Releases (enforcing redirect policy before
 each hop), verifies the SHA-256 digest, cryptographically verifies Android APK

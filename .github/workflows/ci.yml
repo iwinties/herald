@@ -7,18 +7,69 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # CI_RUNS_ON is a repository variable with a JSON label list. Unset, the job uses a GitHub-hosted runner.
+    runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+      - name: Check source and local release fixtures
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          scanner=$(mktemp -d)
+          trap 'rm -rf -- "$scanner"' EXIT
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            -o "$scanner/archive"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $scanner/archive" | sha256sum -c -
+          tar -xzf "$scanner/archive" -C "$scanner" gitleaks
+          export PATH="$scanner:$PATH"
+          gitleaks detect --no-git --source . --redact --exit-code 1
+          bash tests/release/editions.sh
+          node --test tests/camera/webrtc_html.mjs
+      - name: Check that the ADB helper creates its own out directory
+        run: tests/tools/adb_start.sh
       - name: Build APK and run JVM and packaging checks
         run: HERALD_KEYS="$RUNNER_TEMP/keys" DOCKER=docker tools/build.sh
-      - name: Run offline Home Assistant tests
-        run: tests/ha/run.sh
-      - name: Run Herald Pro worker tests
+      - name: Run offline Home Assistant tests on the minimum and current versions
+        run: |
+          for version in 2026.10.1 2026.12.2; do
+            echo "Home Assistant $version"
+            DOCKER=docker HERALD_HA_VERSION="$version" tests/ha/run.sh
+          done
+      - name: Run Herald Worker and Studio tests
         if: ${{ hashFiles('pro-worker/test/worker.test.mjs') != '' }}
-        run: node --test pro-worker/test/worker.test.mjs
+        run: node --test pro-worker/test/*.test.mjs
+      - name: Run Studio browser tests
+        if: ${{ hashFiles('pro-worker/test/*-smoke.py') != '' }}
+        shell: bash
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          venv=$(mktemp -d)
+          trap 'rm -rf -- "$venv"' EXIT
+          python3 -m venv "$venv"
+          export PATH="$venv/bin:$PATH"
+          python -m pip install --only-binary=:all: playwright==1.66.0 Pillow==13.0.0 zxing-cpp==3.2.2
+          python -m playwright install chromium firefox webkit
+          run_browser_tests() {
+            export HERALD_STUDIO_BROWSER="$1"
+            for suite in pro-worker/test/*-smoke.py; do
+              echo "$1 $suite"
+              python "$suite" || return 1
+            done
+          }
+          pids=()
+          for engine in chromium firefox webkit; do
+            run_browser_tests "$engine" &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          exit "$failed"
       - name: Remove temporary signing material
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/keys"

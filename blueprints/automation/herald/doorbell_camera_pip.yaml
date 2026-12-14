@@ -1,9 +1,10 @@
 blueprint:
   name: "Herald · Doorbell or motion camera"
   description: >-
-    Open a camera on a ring, motion or learned remote key. Use Herald 0.7.8 in HA.
+    Open a camera on a ring, motion or learned remote key. Use Herald 0.8.0 in HA.
     Free fits three replies and Dismiss. With up to two replies, you also get Expand.
     Pro fits four replies and both controls. A new ring can interrupt the view while a reply continues.
+    Expand and Dismiss come before replies. TV 0.8.0 shows a check when HA finishes the steps.
     Older TVs fit two replies and Dismiss. Each automation controls its own view.
 
     For a quiet first test, select one TV, turn off the chime and set Button 1
@@ -43,6 +44,12 @@ blueprint:
         device:
           integration: herald
           multiple: true
+    first_reply:
+      name: One reply across TVs (Pro)
+      description: Select two or more Herald Pro TVs with version 0.8.0 or later and set up at least one reply. Only the first button press runs the reply. Other TVs show the answering TV’s Home Assistant area, if set. The camera closes after the reply or after 90 seconds at most. After 15 seconds without confirmation, the TV shows “Reply unconfirmed”. The action may still run. Check the automation trace before trying again. Use a sensor or doorbell event, not a remote.
+      default: false
+      selector:
+        boolean: {}
     cooldown_seconds:
       name: Seconds to keep showing after the sensor clears
       default: 15
@@ -263,6 +270,7 @@ variables:
   source_entity: !input trigger_entity
   wanted_type: !input event_type
   target_devices: !input target_tvs
+  one_reply: !input first_reply
   owner: "{{ this.attributes.get('id') or this.entity_id }}"
   cam: !input camera_entity
   title_text: !input card_title
@@ -315,6 +323,8 @@ conditions:
       {% if trigger.id == 'reply' %}
         {% set e = trigger.event.data %}
         {{ e.get('id') == card_key and e.get('button') in controls | map(attribute='id') | list
+           and e.get('first_reply', false) == one_reply
+           and (not one_reply or e.get('button_receipt') is string)
            and e.get('camera_offered_at', 0) >= as_timestamp(this.last_changed)
            and e.get('device_id') and (not targets or e.device_id in targets) }}
       {% elif trigger.id == 'clear' %}
@@ -335,6 +345,10 @@ conditions:
       {% endif %}
 
 actions:
+  - if: "{{ one_reply and (target_devices | unique | list | length < 2 or not controls or remote) }}"
+    then:
+      - stop: For one reply across TVs, choose at least two different TVs, a doorbell or sensor and a reply.
+        error: true
   - choose:
       - conditions: "{{ trigger.id == 'active' }}"
         sequence:
@@ -361,7 +375,8 @@ actions:
               {% endif %}
               {% set card = {'id': card_key, 'category': 'camera' if remote else 'doorbell',
                 'look': 'viewport', 'title': title_text | string, 'video': video, 'style': style,
-                'camera_toggle': remote, 'camera_controls': controls} %}
+                'camera_toggle': remote, 'camera_controls': controls, 'camera_navigation_first': true} %}
+              {% if one_reply %}{% set card = dict(card, first_reply=true) %}{% endif %}
               {{ dict(card, device_id=targets) if targets else card }}
       - conditions: "{{ trigger.id == 'clear' }}"
         sequence:
@@ -376,6 +391,17 @@ actions:
               tv_device_id: "{{ trigger.event.data.device_id }}"
               button_id: "{{ trigger.event.data.button }}"
               reply_text: "{{ (messages[(button_id[-1] | int) - 1] or '') | string | trim }}"
+          - if: "{{ one_reply }}"
+            then:
+              - action: herald.claim_reply
+                data:
+                  device_id: "{{ tv_device_id }}"
+                  id: "{{ card_key }}"
+                  button: "{{ button_id }}"
+                  receipt: "{{ trigger.event.data.button_receipt }}"
+                response_variable: reply_claim
+          - condition: template
+            value_template: "{{ not one_reply or (reply_claim is defined and reply_claim.accepted | default(false)) }}"
           - choose:
               - conditions: "{{ trigger.event.data.button == 'reply_1' }}"
                 sequence:
@@ -397,3 +423,10 @@ actions:
                 data:
                   media_player_entity_id: "{{ speaker }}"
                   message: "{{ reply_text | string }}"
+          - if: "{{ trigger.event.data.get('button_receipt') is string }}"
+            then:
+              - action: herald.confirm_button
+                continue_on_error: true
+                data:
+                  device_id: "{{ tv_device_id }}"
+                  receipt: "{{ trigger.event.data.button_receipt }}"

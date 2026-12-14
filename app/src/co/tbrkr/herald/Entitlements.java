@@ -40,8 +40,16 @@ final class Entitlements {
             "classic", "glass", "minimal", "banner", "alert", "pill",
             "paper-note", "night-shift", "on-air", "viewport")));
 
-    /** Style v3 visual primitives gated on explicit user/card/chip/custom-Look overrides. */
-    static final Set<String> PRO_STYLE_KEYS = Style.VISUAL_PRIMITIVES_DEFAULTS.keySet();
+    /** Only explicit changes from these defaults require Pro. Built-in Looks stay sparse. */
+    private static final Map<String, Object> PRO_DEFAULTS;
+    static {
+        Map<String, Object> values = new java.util.LinkedHashMap<>(Style.VISUAL_PRIMITIVES_DEFAULTS);
+        values.putAll(Style.TYPOGRAPHY_DEFAULTS);
+        values.putAll(SurfaceDetails.DEFAULTS);
+        values.putAll(SurfaceDetails.CARD);
+        PRO_DEFAULTS = Collections.unmodifiableMap(values);
+    }
+    static final Set<String> PRO_STYLE_KEYS = PRO_DEFAULTS.keySet();
 
     private final File file;
     private final File deactivatedFile;
@@ -155,24 +163,45 @@ final class Entitlements {
         return lookId != null && Look.builtin(lookId) != null && !FREE_LOOKS.contains(lookId);
     }
 
-    static boolean hasProStyleOverride(Map<String, Object> style) {
-        return hasNewProStyleOverride(null, style);
+    private static boolean same(Object a, Object b) {
+        // Json reads numbers as doubles. Validated styles hold integers.
+        if (a instanceof Number && b instanceof Number)
+            return ((Number) a).doubleValue() == ((Number) b).doubleValue();
+        return java.util.Objects.equals(a, b);
     }
 
-    static boolean hasNewProStyleOverride(Map<String, Object> existing, Map<String, Object> next) {
-        if (next == null || next.isEmpty()) return false;
-        if ("edge_glow".equals(next.get("layout")) && (existing == null || !"edge_glow".equals(existing.get("layout")))) {
-            return true;
-        }
-        for (Map.Entry<String, Object> def : Style.VISUAL_PRIMITIVES_DEFAULTS.entrySet()) {
+    void enforceStyle(Map<String, Object> existing, Map<String, Object> next, String feature) {
+        if (next == null || next.isEmpty() || isPro()) return;
+        if ("edge_glow".equals(next.get("layout")) && (existing == null || !"edge_glow".equals(existing.get("layout"))))
+            requirePro(feature);
+        if (Style.proButton(next.get("button_style")) &&
+                (existing == null || !same(existing.get("button_style"), next.get("button_style"))))
+            requirePro("premium button styles");
+        for (Map.Entry<String, Object> def : PRO_DEFAULTS.entrySet()) {
             String key = def.getKey();
-            if (!next.containsKey(key)) continue;
-            Object v = next.get(key);
-            if (v == null || def.getValue().equals(v)) continue;
-            if (existing != null && v.equals(existing.get(key))) continue;
-            return true;
+            Object value = next.get(key);
+            if (value == null || same(def.getValue(), value)) continue;
+            if (existing != null && same(existing.get(key), value)) continue;
+            requirePro(Style.TYPOGRAPHY_DEFAULTS.containsKey(key) ? "individual typography"
+                    : SurfaceDetails.CARD.containsKey(key) ? "background effects"
+                    : SurfaceDetails.DEFAULTS.containsKey(key) ? "patterns and stripes" : feature);
         }
-        return false;
+    }
+
+    // Render paid overrides at their default values on Free, without changing
+    // stored settings. An included Look (e.g. Glass) keeps its native effects.
+    static Map<String, Object> freeOverrides(Map<String, Object> style) {
+        Map<String, Object> copy = null;
+        for (Map.Entry<String, Object> e : style.entrySet()) {
+            String key = e.getKey();
+            Object reset = PRO_DEFAULTS.get(key);
+            if ("button_style".equals(key) && Style.proButton(e.getValue())) reset = "solid";
+            if ("layout".equals(key) && "edge_glow".equals(e.getValue())) reset = "card";
+            if (reset == null || same(reset, e.getValue())) continue;
+            if (copy == null) copy = new java.util.LinkedHashMap<>(style);
+            copy.put(key, reset);
+        }
+        return copy == null ? style : copy;
     }
 
     static Map<String, Object> stripProStyleKeys(Map<String, Object> style) {
@@ -181,6 +210,7 @@ final class Entitlements {
         for (Map.Entry<String, Object> entry : style.entrySet()) {
             String key = entry.getKey();
             if (PRO_STYLE_KEYS.contains(key)) continue;
+            if ("button_style".equals(key) && Style.proButton(entry.getValue())) continue;
             if ("layout".equals(key) && "edge_glow".equals(entry.getValue())) continue;
             cleaned.put(key, entry.getValue());
         }
@@ -194,11 +224,12 @@ final class Entitlements {
 
     void enforceCard(CardSpec spec) {
         if (isPro() || spec == null) return;
+        if (spec.replySession != null) requirePro("shared camera replies");
         if (spec.buttons.size() > FREE_CARD_BUTTONS) requirePro("more than four buttons");
         if (!spec.metrics.isEmpty()) requirePro("metrics cards");
         if (spec.web != null) requirePro("web cards");
         if (isProBuiltinLook(spec.requestedLook)) requirePro("the " + spec.requestedLook + " look");
-        if (hasProStyleOverride(spec.requestedStyle)) requirePro("advanced visual effects");
+        enforceStyle(null, spec.requestedStyle, "advanced visual effects");
         if (spec.wall != null) {
             for (CardSpec cell : spec.wall) enforceCard(cell);
         }

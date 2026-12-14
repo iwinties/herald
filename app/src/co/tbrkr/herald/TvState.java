@@ -147,7 +147,9 @@ final class TvState {
     }
 
     void onScreenChanged(boolean on) {
-        if (closed || !usageStatsSupported || handler == null) return;
+        if (closed || handler == null) return;
+        if (on && notificationListenerSupported) postSyncMediaListener();
+        if (!usageStatsSupported) return;
         handler.removeCallbacks(pollApp);
         if (on) {
             handler.post(pollApp);

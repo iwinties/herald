@@ -23,6 +23,7 @@ from homeassistant.helpers.storage import Store
 
 from .client import ApiError
 from .const import DOMAIN, SPEAKERS
+from .editor_fields import DETAILS, EFFECTS, PRO_BUTTONS, TYPOGRAPHY
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,6 +65,12 @@ FREE_LOOKS = frozenset(
         "viewport",
     }
 )
+DETAIL_LOOKS = frozenset({
+    "pit-lane", "pink-press", "lunar-tide", "mint-grid",
+    "northern-lights", "marquee", "prism", "after-rain", "golden-hour",
+    "ridgeline", "soundcheck", "atlas", "orbit", "weave", "aurora-glass",
+    "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate",
+})
 PRO_BUILTIN_LOOKS = frozenset(
     {
         "terminal",
@@ -80,9 +87,13 @@ PRO_BUILTIN_LOOKS = frozenset(
         "subtitle",
         "vfd",
         "quick-controls",
+        *DETAIL_LOOKS,
     }
 )
 PRO_STYLE_DEFAULTS = {
+    **{key: spec[0] for key, spec in DETAILS.items()},
+    **{key: spec[0] for key, spec in EFFECTS.items()},
+    **{key: spec[0] for key, spec in TYPOGRAPHY.items()},
     "blur": "none",
     "surface": "flat",
     "gradient_stops": "auto",
@@ -160,7 +171,9 @@ def verify_license_token(
 
 
 def is_pro_style_override(key: str, value: object) -> bool:
-    """Return True when (key, value) is a paid style_v3 override rather than a neutral default."""
+    """Return True when (key, value) is a paid style override."""
+    if key == "button_style" and value in PRO_BUTTONS:
+        return True
     if key == "layout" and value == "edge_glow":
         return True
     if key in PRO_STYLE_DEFAULTS:
@@ -396,9 +409,11 @@ async def async_exchange_key(hass, key_or_token: str) -> str:
                 raise ValueError("invalid_license")
             if resp.status < 200 or resp.status >= 300:
                 raise ValueError("cannot_connect")
-            body = await resp.json(content_type=None)
-    except ValueError:
-        raise
+            try:
+                body = await resp.json(content_type=None)
+            except ValueError:
+                # A captive portal or proxy can return HTML or invalid bytes with a 200.
+                raise ValueError("cannot_connect") from None
     except (aiohttp.ClientError, TimeoutError):
         raise ValueError("cannot_connect") from None
     token = body.get("token") if isinstance(body, dict) else None

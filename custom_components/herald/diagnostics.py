@@ -96,10 +96,22 @@ CARD_REASONS = [
 ]
 
 
+def visible_tv(tv):
+    """Withhold cached data on explicit denial. Older receivers may omit the access flags."""
+    result = dict(tv)
+    if tv.get("usage_stats_supported") is False or tv.get("usage_stats_allowed") is False:
+        result.pop("app", None)
+    if any(tv.get(key) is False for key in ("notification_listener_supported",
+                                           "notification_listener_allowed", "notification_listener_connected")):
+        result.pop("media", None)
+        result["notification_listener_connected"] = False
+    return result
+
+
 def receiver_status(source):
     result = fields(
         source,
-        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1",
+        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1",
         numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision max_card_buttons",
         pro_source=("free", "license", "play"),
         edition=("standard", "remote_shortcut", "play"),
@@ -107,6 +119,9 @@ def receiver_status(source):
         ntfy=(*CONNECTION, "unauthorized"),
         compat=("off", "listening", "port in use"),
     )
+    age = source.get("screen_changed_s")
+    if "screen_on" in result and type(age) is int and 0 <= age <= 315360000:
+        result["screen_changed_s"] = age
     if type(source.get("monitor_select_v1")) is bool:
         result["monitor_select_v1"] = source["monitor_select_v1"]
     if type(source.get("monitor_motion_v1")) is bool:
@@ -196,6 +211,13 @@ def receiver_status(source):
                 "app_launch_supported volume_fixed navigation_supported"
             ),
         )
+        visible = visible_tv(tv)
+        for key, fields_to_check in (("app", ("package", "label")), ("media", ("state", "package"))):
+            if key in tv:
+                item = visible.get(key)
+                result["tv"][key + "_reported"] = isinstance(item, Mapping) and any(
+                    isinstance(item.get(name), str) and bool(item[name].strip()) for name in fields_to_check
+                )
     return result
 
 

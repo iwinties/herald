@@ -46,6 +46,16 @@ def _valid_ms(value):
     return type(value) is int and 0 <= value <= 60000
 
 
+def last_screen_summary(box):
+    """A failed test cannot establish that the TV is asleep."""
+    health = box.health.snapshot()
+    if "last_screen_on" not in health:
+        return ""
+    last = "on" if health["last_screen_on"] else "off"
+    return (f"\n\n**Last screen report** · {last}, {health['last_screen_age_s']} s ago. "
+            "Current state unknown. If you just woke the TV, test again with Herald open.")
+
+
 def setup_summary(box, integration_version):
     """Use only the filtered reply from this probe, never the full status."""
     status = box.probe_report
@@ -61,25 +71,46 @@ def setup_summary(box, integration_version):
         f"**Herald integration** · {integration_version}",
         f"**Overlay** · {overlay}",
     ]
+    if "screen_on" in status:
+        on = status["screen_on"]
+        timing = ""
+        if "screen_changed_s" in status:
+            change = "woke" if on else "turned off"
+            timing = f" · {change} {status['screen_changed_s']} s ago"
+        lines.append(f"**Android screen** · {'On' if on else 'Off'}{timing}")
+    if (health := getattr(box, "health", None)) is not None:
+        latest = next((row for row in reversed(health.snapshot()["recent"])
+                       if row["outcome"] not in ("recovered", "receiver restarted")), None)
+        if latest:
+            lines.append(f"**Last connection issue** · {latest['outcome']} · {latest['age_s']} s ago")
     for capability, ready, feature, permission in (
         ("usage_stats_supported", "usage_stats_allowed", "Current app", "Usage access"),
         ("notification_listener_supported", "notification_listener_connected", "Now playing", "Notification access"),
     ):
-        if tv.get(capability) is False:
-            state = ("Requires the Remote shortcut APK" if edition in ("Standard", "Google Play")
-                     else "Unavailable on this TV")
+        if edition in ("Standard", "Google Play") and tv.get(capability) is not True:
+            state = "Requires the Remote shortcut APK"
+        elif tv.get(capability) is False:
+            state = "Unavailable on this TV"
         elif tv.get(capability) is not True:
-            continue
+            state = "This TV version did not report support"
+        elif ready == "notification_listener_connected" and tv.get("notification_listener_allowed") is False:
+            state = "Check Notification access in Herald → Setup → Now playing"
         elif tv.get(ready) is True:
-            state = ("Connected. Play something in an app that shares playback"
-                     if ready == "notification_listener_connected" else "Allowed. Open an app on the TV")
+            if ready == "notification_listener_connected":
+                state = ("Connected. Playback session reported" if tv.get("media_reported")
+                         else "Connected. Play something in an app that shares playback, then test again")
+            else:
+                state = ("Allowed. Current app reported" if tv.get("app_reported")
+                         else "Allowed. Open an app on the TV, then test again")
         elif ready == "notification_listener_connected" and tv.get("notification_listener_allowed") is True:
             state = "Access allowed, waiting for Android. If this persists, reopen Herald and check again"
+        elif tv.get(ready) is not False:
+            state = "Access status unavailable"
         else:
-            state = f"Check {permission} in TV settings or Herald → Setup → {feature} on 0.7.8+"
+            state = f"Check {permission} in TV settings or Herald → Setup → {feature}"
         lines.append(f"**{feature}** · {state}")
     if tv.get("usage_stats_supported") is True or tv.get("notification_listener_supported") is True:
-        lines.append("Both are optional. They use the paired connection and work without MQTT.")
+        lines.append("Both are optional and work without MQTT or Pro.")
     previous = box.last_camera_test or "None since integration startup"
     lines.append(f"**Last successful camera test** · {previous}")
     return "\n\n".join(lines)

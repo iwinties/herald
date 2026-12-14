@@ -5,6 +5,14 @@ from .coordinator import BoxEntity, shortcut_in_use
 
 
 class Flag(BoxEntity, BinarySensorEntity):
+    def __init__(self, box, key):
+        super().__init__(box, key)
+        self._attr_icon = {
+            "screen_on": "mdi:television",
+            "sound_playing": "mdi:music-note-outline",
+            "overlay_allowed": "mdi:picture-in-picture-bottom-right-outline",
+        }[key]
+
     @property
     def is_on(self):
         return self.coordinator.data.get(self.key)
@@ -19,6 +27,7 @@ class Flag(BoxEntity, BinarySensorEntity):
 class ShortcutFlag(BoxEntity, BinarySensorEntity):
     """Remote shortcut health on remote-shortcut TVs (PLAN-20261209-reliability-pack T02)."""
 
+    _attr_icon = "mdi:remote-tv"
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, box):

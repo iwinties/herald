@@ -6,6 +6,22 @@
 
 [Watch the one-minute demo](../README.md#highlight-reel) · [Download the 13-second GIF](images/herald-demo.gif) · [Download the full 720p video](images/highlights.mp4)
 
+## Try Herald 0.8.0
+
+[Center the light or place a single motif](#move-the-artwork) · [Preview all 20 new Looks](STYLES.md#named-looks) · [Try one doorbell reply across rooms](STUDIO_RECIPES.md)
+
+[Try the four patterned Looks](#try-the-new-looks), [add moving light and buttons](#try-moving-light-and-buttons) or [resize a glass effect](#resize-a-glass-effect). In Studio, choose **Compare with Free** before saving.
+
+For a ready-to-copy monitor with the current TV selected, choose [Configure → Design Studio → Camera monitor](STUDIO_RECIPES.md#motion) in HA.
+
+[TV recipes](STUDIO_RECIPES.md) can build the matching YAML for a [remote key](https://herald.tbrkr.co/recipes.html#remote), [motion between two cameras](https://herald.tbrkr.co/recipes.html#motion), a [timed door reminder](https://herald.tbrkr.co/recipes.html#live) or [I’ll get it](STUDIO_RECIPES.md#reply) across two TVs. Try the sample TV first. Replace every sample entity before saving.
+
+[Open Floating icons in Studio](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs). Change **Show icons** from **When focused** to **Always**. Turn off **Preview focus** and compare. Adjust the corner, title bar and background opacity. Switch to **Labels** to get the original text back.
+
+[![Design Studio showing a porch with four floating icons and the button layout choices.](images/studio-floating.png)](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs)
+
+[Make a bar-free camera](CAMERAS.md#floating-camera-icons) · [Copy both parts and test a quiet response](CAMERAS.md#generate-the-yaml) · [Understand the arrow and check](HA_ACTIONS.md#confirm-a-button-press)
+
 ## Try Herald 0.7.8
 
 Start with the [front door example in Design Studio](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs). Choose **Buttons & replies** and **Close-up** for this view. The preview uses a sample photo. You can edit and copy YAML without an account, a TV or a design import.
@@ -98,11 +114,182 @@ Choose up to **3 entities with Free** or **10 with [Herald Pro](https://herald.t
 
 ![Quick Controls Pro horizontal bottom drawer showing Quick Controls title, live clock, brightness slider, and six rounded cards](images/quick-controls-bottom.webp)
 
+## Try the new Looks
+
+[Open Lunar Tide in Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.lunar-tide). Compare its rings with the fine lines in **Pit Lane**, the dots in **Pink Press** and the grid in **Mint Grid**. Preview all four for free. To show one on a TV, update both parts to 0.8.0 and use a Pro TV.
+
+In **Developer tools → Actions**, switch to YAML. Replace `notify.living_room_tv` with your Herald notify entity. This quiet reminder disappears after ten seconds.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  title: Laundry is ready
+  message: Time to move the clothes to the dryer.
+  announce: false
+  look: lunar-tide
+  style: {duration: 10, sound: none, audio_focus: none}
+```
+
+Try changing `look` to `pit-lane`, `pink-press` or `mint-grid`. For a smaller status update, this chip uses a grid with wider spacing and a stripe along the bottom. It clears after one minute.
+
+```yaml
+action: herald.set_chip
+data:
+  entity_id: notify.living_room_tv
+  id: laundry
+  text: Dryer running
+  expires: 60
+  look: mint-grid
+  style:
+    pattern_spacing: wide
+    stripe: bottom
+    stripe_width: double
+```
+
+For a custom version, choose **HA YAML → Status chip** in Studio. Open **Colors & frame → Draw or import a pattern**, start with **Paw** and choose **Use pattern**. Copy the resulting `pattern` and `pattern_tile` fields under `style` to reuse that design on the chip above.
+
+For a Free version, switch to `look: classic` and remove the chip’s `style` block. [Pattern settings and defaults](STYLES.md#patterns-and-stripes)
+
+## Try moving light and buttons
+
+[Open Northern Lights in Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.northern-lights). In **Buttons**, choose **Cut** to try the corners from Prism. This example pairs them with a slow aurora on a Pro TV. **Done** sends a [button event](HOME_ASSISTANT.md#events) and closes the reminder. **Dismiss** just closes it.
+
+Replace `notify.living_room_tv` with your Herald notify entity.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: laundry_lights
+  title: Laundry is ready
+  message: Time to move the clothes to the dryer.
+  announce: false
+  look: northern-lights
+  style:
+    duration: 30
+    sound: none
+    audio_focus: none
+    background_effect: aurora
+    effect_color: "#7BEECC"
+    effect_highlight_color: "#BA97FF"
+    effect_motion: slow
+    effect_strength: 70
+    button_style: cut
+  buttons:
+    - {id: done, label: Done, action: event}
+    - {id: dismiss, label: Dismiss, action: dismiss}
+```
+
+Try `effect_motion: still` for the same colors without movement. To run it on a Free TV, use `look: classic` and remove the last six style fields, from `background_effect` through `button_style`. [See all 16 lighting effects and five button finishes](STYLES.md#background-light).
+
+[Aurora Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aurora-glass) lets the picture show through on the right. The same preset below changes the two light colors. Replace the TV entity with yours.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: porch_lights
+  title: Porch lights
+  message: "On until 10:30 PM."
+  announce: false
+  look: aurora-glass
+  style:
+    sound: none
+    audio_focus: none
+    effect_color: "#61F7DC"
+    effect_highlight_color: "#AA98FF"
+```
+
+Omit the two color lines to use the original hues. To change how much shows through, choose [Glass edge](STYLES.md#glass-edge) in Studio and copy the updated YAML.
+
+### Resize a glass effect
+
+This quiet reminder uses [Levitate](STYLES.md#glass-looks) on a Pro TV. Its four panes float apart slowly. Set `effect_scale` to `70` for smaller panes or `130` for larger ones. Set `effect_motion` to `still` to keep the stack in place.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: ready_to_collect
+  title: Pickup ready
+  message: Your order is at the front desk.
+  announce: false
+  look: levitate
+  style:
+    sound: none
+    audio_focus: none
+    effect_scale: 110
+    effect_motion: slow
+    effect_color: "#61EDDA"
+    effect_highlight_color: "#D1FF8E"
+```
+
+## Move the artwork
+
+These two actions target one TV. Replace `notify.living_room_tv` with its Herald notification entity. Both designs need Herald 0.8.0 and Pro on the TV. You can edit them and copy YAML in Studio for free. The previews show Studio’s sample message and buttons. Add [your own buttons](HA_ACTIONS.md#confirm-a-button-press) if you want them.
+
+### Center a glass flower
+
+[Open Glass Orchid in Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.glass-orchid). Choose **Move and resize light → Fill the card**. Set both coordinates to 50 for the center. Try 20 for X to move the flower left while keeping its height.
+
+[![Glass Orchid with large translucent petals centered behind a laundry reminder.](images/looks/centered-orchid.webp)](STYLES.md#move-and-resize-light)
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: ready
+  title: Laundry is ready
+  message: Time to move the clothes to the dryer.
+  announce: false
+  look: glass-orchid
+  style:
+    sound: none
+    audio_focus: none
+    effect_x: 50
+    effect_y: 50
+    effect_scale: 360
+    effect_strength: 40
+```
+
+### Show a single pattern
+
+Keep Levitate’s green surface, turn off the light and place one Kite on the right. Try `pattern_mode: repeat` for a texture. To use a different symbol, choose **Draw or import a pattern** and copy the generated `pattern_tile`.
+
+[![A single mint diamond on a Levitate card, above the second button.](images/looks/single-pattern.webp)](STYLES.md#patterns-and-stripes)
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: parcel
+  title: Package delivered
+  message: Check the front door.
+  announce: false
+  look: levitate
+  style:
+    sound: none
+    audio_focus: none
+    background_effect: none
+    pattern: custom
+    pattern_tile: auto
+    pattern_mode: single
+    pattern_spacing: wide
+    pattern_x: 86
+    pattern_y: 30
+    pattern_scale: 140
+    pattern_color: "#C4FFBD"
+    pattern_opacity: 35
+```
+
+[See the equivalent TV API requests](API.md#position-effects-and-patterns) or [place artwork on a Quick Control](QUICK_CONTROLS.md#choose-a-starting-point).
+
 ## Choose a Look or reply with the remote
 
-[![All 24 built-in Herald Looks and the Quick Controls HUD side by side](images/default-looks.webp)](STYLES.md#named-looks)
+[![The original 24 Herald Looks, including the Quick Controls HUD, side by side](images/default-looks.webp)](STYLES.md#named-looks)
 
-[Open all 24 individual Look screenshots](STYLES.md#named-looks).
+[See all 44 Looks](STYLES.md#named-looks).
 
 **Minimal** works for a quiet lighting update. **Alert** brings a leak warning to the center. **Paper Note** gives reminders a light background and outlined actions. Any Look can use a different placement or transition. [Compare button finishes, shapes and focus states](STYLES.md#buttons-and-playback) · [Mark a reminder done](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
 

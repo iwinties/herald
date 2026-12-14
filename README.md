@@ -6,13 +6,22 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 [![Four Herald overlays on one TV. A package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
-**New in 0.7.8** · [Try the front door camera in Design Studio](https://herald.tbrkr.co/editor.html?mode=yaml&ref=github). Give the remote a **Leave it** button, preview the result and copy the Home Assistant YAML. You can try it free without installing anything. [See the examples](docs/EXAMPLES.md#try-herald-078) or [copy plain YAML for all ten blueprint workflows](examples/automations.md).
+**New in 0.8.0** · [Try Glass Orchid in Design Studio](https://herald.tbrkr.co/editor.html?ref=github#look.glass-orchid). Choose **Move and resize light → Fill the card** to spread the petals behind the message. [Explore 20 new Looks](docs/STYLES.md#named-looks) and compare any design with Free before you save. Previews and YAML are free. Applying the new Looks on your TV requires Pro.
+
+[![Design Studio with Glass Orchid, the five new glass Looks and Compare with Free.](docs/images/looks/studio-080.webp)](https://herald.tbrkr.co/editor.html?ref=github#look.glass-orchid)
+
+[Try floating camera icons in Design Studio](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=github). Pick a corner, hide the button bar and copy the Home Assistant YAML. Test a reply with a quiet HA notification. [See how it works](docs/EXAMPLES.md#try-herald-080) or [copy plain YAML for all ten blueprint workflows](examples/automations.md).
+
+[**TV recipes**](https://herald.tbrkr.co/recipes.html) · Try a remote shortcut, follow motion, change a reminder over time or [tell the other room you’ve got the door](https://herald.tbrkr.co/recipes.html#reply). [Copy the Home Assistant setup](docs/STUDIO_RECIPES.md) for free. To start with a paired TV, choose [Configure → Design Studio → Camera monitor](docs/STUDIO_RECIPES.md#motion) in HA.
+
+**[Studio privacy](docs/PRIVACY.md#private-studio-examples)** · When private review is available, Studio automatically saves valid drafts and exports for the maintainer for up to 30 days. These can include Home Assistant entity IDs, actions, messages, spoken replies and original pattern images. Choose **Keep local** before editing to keep your drafts on this device.
 
 ## Get started
 
 1. **Install Herald.** Choose an APK from the [latest release](https://github.com/iwinties/herald/releases/latest). Both editions work with Free and Pro. [Install on your TV](docs/SETUP.md#sideload-the-tv-app) or [use ADB](docs/SETUP.md#install-with-adb).
 2. **Try a card.** On your TV, open **Herald → Setup**. Turn on **Show cards over other apps**, choose **Test card**, then **Start receiving**.
 3. **Pair Home Assistant.** [Install Herald from Marketplace or HACS](docs/HOME_ASSISTANT.md#install) and add your TV. Check that the fingerprints match before you enter the code. To check the connection, choose [**Configure → Test connection**](docs/HOME_ASSISTANT.md#test-the-tv-connection).
+4. **Send your first action.** Open [**Configure → Design Studio → Starter YAML**](docs/HOME_ASSISTANT.md#starter-yaml) to copy a quiet card or a camera toggle with your TV already selected.
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
@@ -27,7 +36,7 @@ You can also send alerts from [ntfy](docs/NTFY.md), [MQTT](docs/MQTT.md) or [a s
 
 - **Answer the door.** Show a live camera over your program. [Use the remote](docs/CAMERAS.md) to run a Home Assistant action, play a reply on a speaker at the door or do both. The [doorbell blueprint](docs/HOME_ASSISTANT.md#blueprints) fits three replies and Dismiss on Free.
 - **Use the remote.** Open [Quick Controls](docs/QUICK_CONTROLS.md) to control lights and see live sensors. With Pro, you can also press Red for a movie scene or double-press it to turn on the porch light.
-- **Design a card or panel.** Try 24 Looks and 128 popular Google Fonts. [Build a Home Assistant action](docs/CAMERAS.md#generate-the-yaml) with a preview, buttons and ready-to-copy YAML. [Apply your design in Home Assistant](docs/QUICK_CONTROLS.md#design-a-layout-in-your-browser). Editing is free.
+- **Design a card or panel.** Preview [all 44 Looks](docs/STYLES.md#named-looks) on TV. [Try Levitate](https://herald.tbrkr.co/editor.html?ref=github#look.levitate) in Studio. Change the colors, resize the panes or try one of the other [glass Looks](docs/STYLES.md#glass-looks). Choose from 128 popular Google Fonts. [Build a Home Assistant action](docs/CAMERAS.md#generate-the-yaml) with a preview, buttons and ready-to-copy YAML. [Apply your design in Home Assistant](docs/QUICK_CONTROLS.md#design-a-layout-in-your-browser). Editing is free.
 
 ## Highlight reel
 
@@ -53,10 +62,11 @@ Free includes unlimited local notifications, live cameras, animated GIFs and voi
 | Quick Controls | Up to 3 entities per TV | Up to 10, a two-column grid, custom panels and live adjustments |
 | Remote keys | One shortcut to the HUD or a camera monitor | Up to 16 keys with press, hold and double-press actions, including Home Assistant triggers |
 | TV in Home Assistant | A local `media_player` and app list. Remote shortcut can also report the current app and what’s playing. | Open apps and deep links, control playback or change volume |
-| Cards and Looks | 10 built-in Looks, custom Looks, Google Fonts and colors with transparency | 14 more Looks, gradients, blur, edge glow, dashboards, web pages and live Metrics cards with up to 6 rows |
-| Design Studio | Unlimited previews and YAML copies. Two successful Free design imports per Home Assistant installation, shared across TVs | Unlimited imports on Pro TVs and theme sharing |
+| Cards and Looks | 10 built-in Looks, custom Looks, Google Fonts and colors with transparency | 34 more Looks, [16 background effects and five button finishes](docs/STYLES.md#background-light), [patterns and stripes](docs/STYLES.md#patterns-and-stripes), [drawn or imported tiles](docs/STYLES.md#draw-or-import-a-pattern), gradients, blur, edge glow, dashboards, web pages and live Metrics cards with up to 6 rows |
+| [Typography](docs/STYLES.md#individual-typography) | Shared font, weight and size, the Google Fonts picker and tooltip settings | Separate fonts, weights and sizes for titles, messages, button labels and chip text |
+| Design Studio | Unlimited previews and YAML copies. One free import per Home Assistant installation, shared across TVs | Unlimited imports on Pro TVs and theme sharing |
 
-Remote keys and the Home and Back commands require the Remote shortcut edition and Accessibility. After each Free import, you can adjust the same design on the same TV for 24 hours. Keep its name and type the same.
+Remote keys and the Home and Back commands require the Remote shortcut edition and Accessibility. Your first successful import of a Free design includes 24 hours of adjustments on the same TV. Keep its name and type the same. [How imports work after an update](docs/QUICK_CONTROLS.md#apply-to-one-tv).
 
 To activate a GitHub edition, open **Herald Pro → Activate by phone** on the TV and scan the QR code. Home Assistant can sync the household license to your other paired TVs. Herald verifies the signed license offline.
 
@@ -64,6 +74,6 @@ To activate a GitHub edition, open **Herald Pro → Activate by phone** on the T
 
 - [Home Assistant features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
 - [Local HTTPS API and events](docs/API.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [What to try in 0.7.8](docs/EXAMPLES.md#try-herald-078) · [0.7.8 changes and upgrade notes](CHANGELOG.md#078) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [What to try in 0.8.0](docs/EXAMPLES.md#try-herald-080) · [0.8.0 changes and upgrade notes](CHANGELOG.md#080) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

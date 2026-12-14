@@ -4,6 +4,14 @@ from .coordinator import BoxEntity
 
 
 class Reading(BoxEntity, SensorEntity):
+    def __init__(self, box, key):
+        super().__init__(box, key)
+        self._attr_icon = {
+            "quiet_seconds": "mdi:timer-outline",
+            "last_card": "mdi:card-text-outline",
+            "last_audio": "mdi:volume-high",
+        }[key]
+
     @property
     def native_value(self):
         value = self.coordinator.data.get(self.key)
@@ -18,6 +26,8 @@ class Reading(BoxEntity, SensorEntity):
 
 
 class CurrentAppSensor(BoxEntity, SensorEntity):
+    _attr_icon = "mdi:apps"
+
     def __init__(self, box):
         super().__init__(box, "current_app")
 
@@ -29,11 +39,6 @@ class CurrentAppSensor(BoxEntity, SensorEntity):
             and isinstance(data, dict)
             and data.get("tv_state_v1") is True
         )
-
-    def _tv(self):
-        data = self.coordinator.data
-        tv = data.get("tv") if isinstance(data, dict) else None
-        return tv if isinstance(tv, dict) else {}
 
     @property
     def native_value(self):
@@ -54,6 +59,8 @@ class CurrentAppSensor(BoxEntity, SensorEntity):
 
 
 class NowPlayingSensor(BoxEntity, SensorEntity):
+    _attr_icon = "mdi:play-circle-outline"
+
     def __init__(self, box):
         super().__init__(box, "now_playing")
 
@@ -65,11 +72,6 @@ class NowPlayingSensor(BoxEntity, SensorEntity):
             and isinstance(data, dict)
             and data.get("tv_state_v1") is True
         )
-
-    def _tv(self):
-        data = self.coordinator.data
-        tv = data.get("tv") if isinstance(data, dict) else None
-        return tv if isinstance(tv, dict) else {}
 
     @property
     def native_value(self):

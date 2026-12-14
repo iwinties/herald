@@ -15,6 +15,10 @@ keys=${HERALD_KEYS:-$HOME/.config/herald}
 out=$repo/out
 version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$repo/app/AndroidManifest.xml")
 [ -n "$version" ] || { echo "no versionName in $repo/app/AndroidManifest.xml" >&2; exit 1; }
+container_user=$(id -u):$(id -g)
+# Rootless Docker maps container root to the calling user. Other ids cannot write to the mounts.
+# The container runs without capabilities, so file permissions also bind that root (PureTest needs this).
+case $($DOCKER info --format '{{.SecurityOptions}}') in *name=rootless*) container_user=0:0 ;; esac
 
 if ! $DOCKER image inspect "$image" >/dev/null 2>&1; then
   $DOCKER build -t "$image" "$here" >&2
@@ -25,9 +29,9 @@ chmod 700 "$keys"
 rm -f "$out/herald.apk" "$out/herald-remote-shortcut.apk" "$out/herald.aab" "$out/herald-universal.apk"
 
 # Signing commands read passwords from files. The build runs offline.
-$DOCKER run -i --rm --network none \
+$DOCKER run -i --rm --network none --cap-drop ALL \
   -v "$repo:/src:ro" -v "$out:/out" -v "$keys:/keys" \
-  --user "$(id -u):$(id -g)" -e HOME=/tmp \
+  --user "$container_user" -e HOME=/tmp \
   "$image" sh -s <<'BUILD'
 set -eu
 SDK=/opt/android-sdk
@@ -40,8 +44,8 @@ mkdir -p "$w/test" "$w/classes" "$w/dex"
 
 javac -d "$w/test" "$p/TlsIdentity.java" "$p/Http.java" "$p/Json.java" "$p/Api.java" "$p/Auth.java" "$p/EventLog.java" "$p/Backend.java" \
   "$p/LicenseToken.java" "$p/Entitlements.java" "$p/QrCode.java" "$p/PlayVerify.java" "$p/ProClient.java" \
-  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/SurfaceStyle.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
-  "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/ButtonGrid.java" "$p/CameraCrop.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/RtspSetup.java" "$p/CameraPerf.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
+  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/Typography.java" "$p/SurfaceDetails.java" "$p/SurfaceStyle.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/CardFrame.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
+  "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/ButtonGrid.java" "$p/CameraCrop.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/SharedReply.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/RtspSetup.java" "$p/CameraPerf.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
   "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" "$p/TvControl.java" "$p/RequestHeaders.java" "$p/GifInspector.java" /src/app/test/co/tbrkr/herald/PureTest.java >&2
 keytool -genkeypair -keystore "$w/tls-test.p12" -storetype PKCS12 -storepass herald-test \
   -keypass herald-test -alias test -keyalg EC -groupname secp256r1 -dname CN=herald-test -validity 2

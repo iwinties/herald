@@ -93,8 +93,30 @@ final class SettingsModel {
         return clean;
     }
 
+    static String typeSummary(Map<String,Object> style, String role) {
+        List<String> parts = new ArrayList<>();
+        for (String suffix : new String[]{"_font", "_font_weight", "_text_scale"}) {
+            String key = role + suffix;
+            Object value = style.get(key);
+            if (value == null || value.equals(Style.TYPOGRAPHY_DEFAULTS.get(key))) continue;
+            if (suffix.equals("_font")) {
+                // Show the family as it will be used, without a superseded weight suffix.
+                value = new Typography(style, role, false).font.replaceFirst("^(google|system):", "");
+            }
+            parts.add(value instanceof Number ? value + "%" : value.toString());
+        }
+        return parts.isEmpty() ? "Shared settings" : String.join(" · ", parts);
+    }
+
     static String fieldLabel(String key) {
         switch (key) {
+            case "effect_x": return "Effect horizontal position";
+            case "effect_y": return "Effect vertical position";
+            case "effect_scale": return "Effect size";
+            case "pattern_x": return "Pattern horizontal position";
+            case "pattern_y": return "Pattern vertical position";
+            case "pattern_scale": return "Pattern size";
+            case "pattern_mode": return "Pattern layout";
             case "max_visible": return "Maximum visible cards";
             case "night_start": return "Night starts";
             case "night_end": return "Night ends";
@@ -191,8 +213,8 @@ final class SettingsModel {
             case "live_badge": return "Show Live, a colored dot, both or neither.";
             case "live_badge_color": return "Use Auto or enter a hex color for the Live badge or dot.";
             case "padding": return "Inner spacing around card text and headers.";
-            case "camera_buttons": return "Show camera buttons all the time or only in focus.";
-            case "camera_icon_buttons": return "Place camera icons in a corner or on the button bar.";
+            case "camera_buttons": return "Always shows a bar. On focus reveals controls when selected. Floating keeps corner icons visible.";
+            case "camera_icon_buttons": return "Choose a corner for icon-only controls, or use a bar. Labeled buttons always use a bar.";
             case "camera_icon_opacity": return "Set the opacity of unselected icons over video.";
             case "wall_labels": return "Show camera names above or below each feed, or hide them.";
             case "media_fit": return "Fit the full picture or crop to fill the frame without black bars.";
@@ -213,6 +235,23 @@ final class SettingsModel {
             case "gradient_start_color": case "gradient_middle_color": case "gradient_end_color":
                 return "Auto follows the surface preset. Press OK to enter #RRGGBB or #AARRGGBB.";
             case "surface": return "Flat fill, accent tint, overhead gradient, studio sweep, or radial vignette.";
+            case "pattern": return "Try dots, lines or rings. Draw or import a custom tile in Design Studio.";
+            case "pattern_spacing": return "Fine packs the pattern closer. Wide leaves more room.";
+            case "pattern_color": return "Auto uses light marks on a dark background or dark marks on a light one.";
+            case "button_style": return "Solid, outline, underline and raised are free. Press OK to see every style.";
+            case "background_effect": return "Choose a decorative effect behind the card. None turns it off.";
+            case "effect_motion": return "Choose Still, Slow or Normal. Turning off Android animations keeps the light still.";
+            case "effect_color": return "Set the main effect color. Auto uses the original color for this effect.";
+            case "effect_highlight_color": return "Set the second effect color. Auto restores its original highlights.";
+            case "effect_scale": case "pattern_scale": return "Resize the artwork from 40% to 600%. Press OK for common sizes.";
+            case "pattern_mode": return "Repeat the pattern across the surface or show a single motif.";
+            case "effect_x": case "pattern_x": return "Set the horizontal center. 0% is left, 50% is centered and 100% is right. Press OK for presets and Auto.";
+            case "effect_y": case "pattern_y": return "Set the vertical center. 0% is top, 50% is centered and 100% is bottom. Press OK for presets and Auto.";
+            case "effect_strength": return "Set the effect intensity from 20% to 100%.";
+            case "pattern_opacity": return "Choose the pattern strength from 5% to 35%.";
+            case "stripe": return "Add a stripe along one edge. It stays inside the corners.";
+            case "stripe_width": return "Choose a single line or two fine parallel lines.";
+            case "stripe_color": return "Auto follows the card accent or the chip color.";
             case "frame_accent": return "Add corner brackets to the card or camera view.";
             case "edge_glow": return "Pulse a soft glow around the screen while the card is visible.";
             case "dnd": return "Suppress non-urgent cards and routine chips while watching movies.";
@@ -223,8 +262,30 @@ final class SettingsModel {
         }
     }
 
+    // OK offers common stops. Left and Right still walk the exact wire values.
+    static List<Integer> artworkStops(String key, Object current) {
+        List<Integer> stops;
+        switch (key) {
+            case "effect_x": case "effect_y": case "pattern_x": case "pattern_y":
+                stops = Arrays.asList(-1, 0, 25, 50, 75, 100);
+                break;
+            case "effect_scale": case "pattern_scale":
+                stops = Arrays.asList(40, 50, 100, 150, 200, 300, 360, 400, 600);
+                break;
+            default: return Collections.emptyList();
+        }
+        if (!(current instanceof Integer) || stops.contains(current)) return stops;
+        List<Integer> withCurrent = new ArrayList<>(stops);
+        withCurrent.add((Integer)current);
+        Collections.sort(withCurrent);
+        return withCurrent;
+    }
+
     static String fieldValue(String key, Object value) {
         if (value instanceof Boolean) return (boolean) value ? "On" : "Off";
+        if (key.equals("pattern_x") || key.equals("pattern_y") || key.equals("effect_x") || key.equals("effect_y"))
+            return Integer.valueOf(-1).equals(value) ? "Auto" : value + "%";
+        if (key.equals("effect_scale") || key.equals("pattern_scale")) return value + "%";
         if (key.equals("speaker_at_night") && "urgent".equals(value)) return "Urgent only";
         if (key.equals("volume_tv") || key.equals("volume_speaker") || key.equals("opacity") || key.equals("chip_tooltip_opacity")
                 || key.equals("camera_icon_opacity")) return value + "%";

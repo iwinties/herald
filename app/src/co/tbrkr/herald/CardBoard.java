@@ -14,6 +14,7 @@ final class CardBoard {
     interface Display {
         void changed();
         void loadImage(CardSpec spec);
+        default void buttonConfirmed(CardSpec spec, int index, String receipt) {}
     }
 
     static final class Entry {
@@ -29,12 +30,20 @@ final class CardBoard {
         long rotateAt;
         String button;
 
+        // Belongs to this live presentation only. Replacements and feed changes start empty.
+        String receipt;
+        int receiptIndex;
+        long pressedAt;
+        boolean confirmed;
+        final SharedReply shared;
+
         Entry(CardSpec spec, long accepted, long order, int stickyCap) {
             this.spec = spec;
             this.accepted = accepted;
             this.order = order;
             this.position = order;
             this.appearance = spec.style;
+            shared = spec.replySession == null ? null : new SharedReply(accepted);
             expanded = "fullscreen".equals(spec.style.fields.get("placement"));
             Object override = spec.style.fields.get("sticky_cap");
             int cap = override instanceof Integer ? (int)override : stickyCap;
@@ -58,6 +67,7 @@ final class CardBoard {
             attached = e.attached;
             expanded = e.expanded;
             button = e.button;
+            shared = e.shared;
         }
 
         Map<String, Object> answer() {
@@ -577,7 +587,8 @@ final class CardBoard {
     }
 
     private static boolean usable(Entry entry) {
-        return entry != null && "showing".equals(entry.state) && !entry.spec.buttons.isEmpty()
+        return entry != null && (entry.shared == null || !entry.shared.busy())
+                && "showing".equals(entry.state) && !entry.spec.buttons.isEmpty()
                 && "auto".equals(entry.spec.style.fields.get("focus"));
     }
 
@@ -708,6 +719,7 @@ final class CardBoard {
 
     private static void hideMonitor(Entry e) {
         e.state = "hidden";
+        e.receipt = null;
         e.controls = e.attached = e.expanded = false;
         e.spec = e.spec.withId(e.spec.id);
     }
@@ -900,6 +912,7 @@ final class CardBoard {
             throw new Api.Failure(409, "monitor conflict");
         if (old.monitor == null) throw new Api.Failure(404, "unknown monitor");
         if (old.monitor.wall()) throw new Api.Failure(409, "wall monitor");
+        if (old.shared != null && old.shared.busy()) throw new Api.Failure(409, "monitor conflict");
         if (index < 0 || index >= old.monitor.streams.size()) throw new Api.Failure(400, "bad index");
         if (owner != null)
             old.deadline = hold > 0 ? clock.getAsLong() + hold * 1000L : Long.MAX_VALUE;
@@ -939,6 +952,46 @@ final class CardBoard {
         return true;
     }
 
+    synchronized String replyLabel(CardSpec spec) {
+        Entry e = active.get(spec.id);
+        return e != null && e.spec == spec && e.shared != null ? e.shared.label() : null;
+    }
+
+    synchronized boolean reply(SharedReply.Update update) {
+        tick();
+        Entry e = active.get(update.id);
+        if (!interactive || e == null || e.shared == null || !"showing".equals(e.state)
+                || !update.session.equals(e.spec.replySession)) return false;
+        long now = clock.getAsLong();
+        if (now < e.accepted || now >= e.deadline || update.receipt != null && now < e.pressedAt
+                || !e.shared.apply(update, e.receipt, now)) return false;
+        changed();
+        return true;
+    }
+
+    private boolean livePress(Entry e, String receipt) {
+        if (!interactive || !usable(e) || receipt == null || !receipt.equals(e.receipt)) return false;
+        long now = clock.getAsLong();
+        return now >= e.pressedAt && now - e.pressedAt < 15000 && now < e.deadline;
+    }
+
+    /** A receipt paints feedback only. It never selects a button, emits an event or extends a card. */
+    synchronized boolean confirmButton(String receipt) {
+        for (Entry e : active.values()) {
+            if (!e.confirmed && livePress(e, receipt)) {
+                e.confirmed = true;
+                display.buttonConfirmed(e.spec, e.receiptIndex, receipt);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    synchronized boolean currentConfirmation(CardSpec spec, String receipt) {
+        Entry e = active.get(spec.id);
+        return e != null && e.spec == spec && e.confirmed && livePress(e, receipt);
+    }
+
     /** True only when a kept event was actually accepted for the current focused card. */
     synchronized boolean press(CardSpec spec, int index) {
         tick();
@@ -958,8 +1011,21 @@ final class CardBoard {
                     pressed.put("mode", e.monitor.mode);
                     pressed.put("stream_index", e.streamIndex);
                 }
+                boolean keep = Boolean.TRUE.equals(button.get("keep"));
+                if (keep) {
+                    e.receipt = "h_" + java.util.UUID.randomUUID().toString().replace("-", "");
+                    e.receiptIndex = index;
+                    e.pressedAt = clock.getAsLong();
+                    e.confirmed = false;
+                    pressed.put("receipt", e.receipt);
+                    if (e.shared != null) {
+                        e.shared.pressed(e.pressedAt);
+                        pressed.put("reply_session", spec.replySession);
+                        changed();
+                    }
+                }
                 events.add("card.button", pressed);
-                if (Boolean.TRUE.equals(button.get("keep"))) return true; // reported; the card stays
+                if (keep) return true;
                 finish(e, "ended", "button");
                 break;
             case "dismiss":
@@ -1006,6 +1072,7 @@ final class CardBoard {
     synchronized void screen(boolean on) {
         if (interactive == on) return;
         interactive = on;
+        if (!on) for (Entry e : active.values()) e.receipt = null;
         expire();
         if (on) {
             List<Entry> waiting = in("waiting");
@@ -1042,7 +1109,9 @@ final class CardBoard {
     private void expire() {
         long now = clock.getAsLong();
         for (Entry e : new ArrayList<>(active.values())) {
-            if (now >= e.deadline) finish(e, "ended", e.spec.sticky() ? "capped" : "expired");
+            if (now >= e.deadline || e.shared != null && e.shared.expired(now))
+                finish(e, "ended", e.spec.sticky() ? "capped" : "expired");
+            else if (e.shared != null && e.shared.timedOut(now)) changed();
         }
         details.values().removeIf(d -> now >= d.until);
     }
@@ -1053,6 +1122,7 @@ final class CardBoard {
         for (Entry e : new ArrayList<>(active.values())) {
             if (e.monitor == null || e.monitor.interval <= 0 || e.monitor.streams.size() < 2 || !"showing".equals(e.state))
                 continue;
+            if (e.shared != null && e.shared.busy()) continue;
             if (e.rotateAt == 0) {
                 e.rotateAt = now + e.monitor.interval * 1000L;
                 continue;

@@ -24,6 +24,84 @@ def valid_stops(value):
 
 FONT = "sans condensed serif mono light thin"
 WEIGHT = "thin extralight light normal medium semibold bold extrabold black"
+TYPOGRAPHY = {}
+for role in ("title", "body", "button", "chip"):
+    TYPOGRAPHY.update({
+        f"{role}_font": ["inherit", "inherit " + FONT],
+        f"{role}_font_weight": ["inherit", "inherit " + WEIGHT],
+        f"{role}_text_scale": [100, [85, 125, 5]],
+    })
+CHIP_TYPOGRAPHY = tuple(k for k in TYPOGRAPHY if k.startswith("chip_"))
+
+
+BUTTONS = "solid outline underline raised"
+PRO_BUTTONS = ("glass", "neon", "cut", "keycap", "ticket")
+EFFECTS = {
+    "background_effect": ["none", "none aurora chase prism rain bokeh landscape equalizer contours orbit weave aurora_glass ripples fluted bloom liquid layers"],
+    "effect_motion": ["still", "still slow normal"],
+    "effect_strength": [80, [20, 100, 10]],
+    "effect_color": ["auto", "auto-color"],
+    "effect_highlight_color": ["auto", "auto-color"],
+    "effect_scale": [100, [40, 600, 10]],
+    "effect_x": [-1, [-1, 100, 1]],
+    "effect_y": [-1, [-1, 100, 1]],
+}
+
+
+def uses_card_effects(style):
+    return bool(EFFECTS.keys() & style.keys()) or style.get("button_style") in PRO_BUTTONS
+
+
+DETAILS = {
+    "pattern": ["none", "none dots grid diagonal rings custom"],
+    "pattern_tile": ["auto", "mask"],
+    "pattern_spacing": ["normal", "fine normal wide"],
+    "pattern_mode": ["repeat", "repeat single"],
+    "pattern_scale": [100, [40, 600, 10]],
+    "pattern_x": [-1, [-1, 100, 1]],
+    "pattern_y": [-1, [-1, 100, 1]],
+    "pattern_color": ["auto", "auto-color"],
+    "pattern_opacity": [15, [5, 35, 5]],
+    "stripe": ["none", "none left right top bottom"],
+    "stripe_color": ["auto", "auto-color"],
+    "stripe_width": ["normal", "fine normal bold double"],
+}
+
+
+def valid_detail(key, value):
+    """Validate TV and Home Assistant settings. Studio uses six-digit colors."""
+    _, rule = EFFECTS[key] if key in EFFECTS else DETAILS[key]
+    if isinstance(rule, list):
+        lo, hi, step = rule
+        return type(value) is int and lo <= value <= hi and (value - lo) % step == 0
+    if not isinstance(value, str):
+        return False
+    if rule == "mask":
+        return value == "auto" or bool(
+            re.fullmatch(r"pt1:[0-9a-f]{288}", value) and not re.fullmatch(r"pt1:([05af])\1+", value)
+        )
+    if rule == "auto-color":
+        return value == "auto" or bool(re.fullmatch(r"#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", value))
+    return value in rule.split()
+
+
+def valid_named_font(value):
+    """Studio and Quick Controls keep the complete font key within 64 characters."""
+    return isinstance(value, str) and len(value) <= 64 and bool(re.fullmatch(
+        r"(?:system:[a-z0-9][a-z0-9-]{0,55}|google:[A-Za-z0-9][A-Za-z0-9 ]{0,56}(?::[1-9]00)?)", value
+    ))
+
+
+def valid_typography(key, value):
+    _, rule = TYPOGRAPHY[key]
+    if isinstance(rule, list):
+        lo, hi, step = rule
+        return type(value) is int and lo <= value <= hi and (value - lo) % step == 0
+    return isinstance(value, str) and (
+        value in rule.split() or key.endswith("_font") and valid_named_font(value)
+    )
+
+
 PADDING = "compact normal roomy"
 RADIUS = "none small medium large pill"
 BORDER = "none thin medium thick"
@@ -58,6 +136,8 @@ GROUPS = {
         "blur": ["none", SHADOW],
         "surface": ["flat", "flat tinted gradient sweep radial"],
         "gradient_stops": ["auto", "stops"],
+        **DETAILS,
+        **EFFECTS,
         "frame_accent": ["none", "none brackets"],
         "edge_glow": ["none", "none top edges frame"],
     },
@@ -68,6 +148,7 @@ GROUPS = {
         "title_weight": ["bold", "bold normal"],
         "font": ["sans", FONT],
         "font_weight": ["normal", WEIGHT],
+        **TYPOGRAPHY,
         "text_align": ["start", "start center"],
         "max_lines": [0, [0, 10, 1]],
         "label": ["none", "none category"],
@@ -77,7 +158,7 @@ GROUPS = {
     "Buttons": {
         "button_shape": ["rounded", "square rounded pill"],
         "button_spacing": ["normal", PADDING],
-        "button_style": ["solid", "solid outline underline raised"],
+        "button_style": ["solid", BUTTONS + " " + " ".join(PRO_BUTTONS)],
         "button_background": ["#303A46", "color"],
         "button_text_color": ["#DCE3EA", "color"],
         "button_focus_background": ["#526579", "color"],
@@ -88,7 +169,7 @@ GROUPS = {
         "camera_header": ["bar", "bar overlay brief none"],
         "live_badge": ["show", "show dot dot_live hide"],
         "live_badge_color": ["auto", "auto-color"],
-        "camera_buttons": ["always", "always on_focus"],
+        "camera_buttons": ["always", "always on_focus floating"],
         "camera_icon_buttons": ["bottom_end", "bottom_end bottom_start top_end bar"],
         "camera_icon_opacity": [65, [0, 100, 1]],
         "wall_labels": ["show", "show top hide"],
@@ -132,7 +213,7 @@ VISUAL = {key: spec for group in GROUPS.values() for key, spec in group.items()}
 HUD_KEYS = (
     "icon_color text_color background opacity border border_color chip_shape chip_size chip_padding "
     "transition_in transition_out font font_weight blur surface gradient_stops focus_ring"
-).split() + [k for k in VISUAL if k.startswith(("chip_focus_", "chip_tooltip_"))]
+).split() + list(DETAILS) + list(CHIP_TYPOGRAPHY) + [k for k in VISUAL if k.startswith(("chip_focus_", "chip_tooltip_"))]
 HUD = {
     "position": ["bottom_right", "top_left top top_right bottom_left bottom bottom_right"],
     "layout": ["row", "row column grid"],
@@ -150,6 +231,10 @@ HUD = {
 TILES = {
     "surface": ["inherit", "inherit flat tinted gradient sweep radial"],
     "gradient_stops": ["inherit", "tile-stops"],
+    "pattern_tile": ["inherit", "tile-mask"],
+    **{k: ["inherit", "inherit " + DETAILS[k][1]]
+       for k in ("pattern", "pattern_spacing", "pattern_mode", "stripe", "stripe_width")},
+    **{k: DETAILS[k] for k in ("pattern_x", "pattern_y", "pattern_scale")},
     "variant": ["inherit", "inherit square tile icon chip compact quick_control"],
     "tile_size": ["auto", "auto compact medium tall"],
     "icon": ["inherit", "inherit info bell door camera alarm warning home media megaphone person package tv timer check"],
@@ -172,7 +257,7 @@ if __name__ == "__main__":
 
     target = Path(__file__).resolve().parents[2] / "pro-worker/public/editor-fields.mjs"
     source = "// Generated by custom_components/herald/editor_fields.py\n"
-    for name, data in (("groups", GROUPS), ("hudKeys", HUD_KEYS), ("panel", HUD), ("tiles", TILES)):
+    for name, data in (("groups", GROUPS), ("typographyKeys", list(TYPOGRAPHY)), ("detailKeys", list(DETAILS)), ("effectKeys", list(EFFECTS)), ("proButtons", PRO_BUTTONS), ("hudKeys", HUD_KEYS), ("panel", HUD), ("tiles", TILES)):
         source += "export const " + name + " = " + json.dumps(data) + ";\n"
     target.write_text(source)
 

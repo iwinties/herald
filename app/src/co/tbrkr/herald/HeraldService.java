@@ -71,7 +71,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.7.8";
+    static final String VERSION = "0.8.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -393,10 +393,14 @@ public class HeraldService extends Service implements Backend {
         }
     }
 
+    // Signed monotonic timestamp, positive for wake and negative for sleep. Zero until a broadcast.
+    private volatile long lastScreenChange;
+
     private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             auth.expire();
             boolean on = Intent.ACTION_SCREEN_ON.equals(intent.getAction());
+            lastScreenChange = on ? SystemClock.elapsedRealtime() : -SystemClock.elapsedRealtime();
             events.add("screen", Json.fields("on", on));
             overlay.cards.screen(on);
             if (tvState != null) tvState.onScreenChanged(on);
@@ -651,6 +655,11 @@ public class HeraldService extends Service implements Backend {
             fields.put("sound_playing", sound.playing());
             fields.put("quiet_seconds", sound.quietSeconds(SystemClock.elapsedRealtime()));
         }
+        long transition = lastScreenChange;
+        boolean on = screenOn();
+        fields.put("screen_on", on);
+        if (transition != 0 && (transition > 0) == on)
+            fields.put("screen_changed_s", (SystemClock.elapsedRealtime() - Math.abs(transition)) / 1000);
         fields.put("mqtt", mqtt.status());
         fields.put("ntfy", ntfy.status());
         String stop = prefs.getString("last_stop", null);

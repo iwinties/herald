@@ -8,13 +8,13 @@ Prefer a regular automation? [Copy a doorbell trigger and a reply](../examples/a
 
 ## Set up one camera
 
-1. Update the TV app and the Home Assistant integration to 0.7.8. Restart Home Assistant after the integration update. Reimport the [doorbell or motion camera blueprint](../blueprints/automation/herald/doorbell_camera_pip.yaml) and review your existing automation.
+1. Update the TV app and the Home Assistant integration to 0.8.0. Restart Home Assistant after the integration update. Reimport the [doorbell or motion camera blueprint](../blueprints/automation/herald/doorbell_camera_pip.yaml) and review your existing automation.
 2. Choose a doorbell or motion sensor, the camera and one paired TV for your first test. Leaving the TV list empty sends the card to all paired TVs.
 3. For a binary sensor, the card can stay open until motion clears. Set **Longest time on screen** to `0` for that behavior, subject to the TV’s sticky limit. An `event` entity fires on a fresh timestamp. Set **Event type** to a specific value such as `ding` if the same entity reports several events. A zero timeout becomes 30 seconds for events and shortcuts.
 4. Optionally choose a snapshot camera with a timestamp from the past two minutes. A still can fill the gap while live video starts. A missing, stale or inaccessible still does not establish whether the live stream works.
 5. Leave the reply sections blank for Expand and Dismiss alone. To try a reply safely, set the first label to **Coming**, select an action such as **Create a persistent notification** and leave speech blank. Press the button and check the automation trace and your HA notifications.
 
-Each automation has its own card ID. Presses are matched to the TV, current card and button. Two automations watching the same camera can run different actions. Each deliberate new press can run the action again. A brief check mark means the TV registered a press. Check Home Assistant for the action result.
+Each automation has its own card ID. Presses are matched to the TV, current card and button. Two automations watching the same camera can run different actions. Each deliberate new press can run the action again. On 0.8.0, the blue arrow means the TV registered a press on a button that stays open. A green check means Home Assistant reached the [confirmation step](HA_ACTIONS.md#confirm-a-button-press). Older TVs use a check for the local press. Verify speech at the speaker.
 
 Another ring can reopen the camera while an earlier reply finishes. Clearing the view leaves that reply running. If a script must finish before speech starts, call the script directly. Use `script.turn_on` only when the next step can run immediately.
 
@@ -44,15 +44,27 @@ If you already use [Ring Camera Messages](https://github.com/EndOfTheLine-HA/rin
 
 That integration is optional and third-party. It requires a different bridge with speaker support. Confirm your model, access controls, other Ring devices and live video still work before using it. Herald does not connect to your Ring account or send microphone audio.
 
+## One reply across TVs
+
+If the doorbell rings in two rooms, let the first person who answers handle it. [Try both remotes](https://herald.tbrkr.co/recipes.html#reply) in Studio. The sample is silent.
+
+1. Update the integration and each participating TV to 0.8.0 or later. Both TVs need Pro. Import the current single-camera or camera wall blueprint again.
+2. Choose a doorbell event or sensor, select at least two different **Herald TVs** and set up a reply. Turn on **One reply across TVs**. Leave it off to keep independent replies or a remote toggle.
+3. Give each TV an area in Home Assistant if you want the room name to appear. Test with a quiet notification action first.
+
+The first valid press Home Assistant receives runs the configured actions and speech once. The other screens show **Living room is replying…**, then **Living room answered**. Without an area, they show **Another TV**. A check or **Reply handled** confirms the HA steps finished. Only someone at the door can confirm they heard the audio.
+
+After 15 seconds without confirmation, the TV shows **Reply unconfirmed**. The action may still run. Check the automation trace before trying again. There’s no automatic retry. The result closes after a few seconds. The original timeout or a sensor clear can close it sooner. The shared view waits up to 90 seconds for an answer. Each new ring starts a fresh visit. An offline screen can miss the result.
+
 ## Choose a button layout
 
 | TV | Available on a card or monitor |
 |---|---|
 | 0.7.7 and earlier | Up to three buttons. With two blueprint replies, Herald keeps both replies and Dismiss. |
-| 0.7.8 Free | Two blueprint replies with Expand and Dismiss, or three replies with Dismiss. |
-| 0.7.8 Pro | Up to six buttons. Each camera in a single or rotating monitor can have its own layout. |
+| 0.7.8+ Free | Two blueprint replies with Expand and Dismiss, or three replies with Dismiss. |
+| 0.7.8+ Pro | Up to six buttons. Each camera in a single or rotating monitor can have its own layout. |
 
-Expand and Dismiss count toward the total. If you need Expand on Free, use up to two replies. A fourth reply needs Pro. Custom button lists keep the layout you chose. Four buttons use two rows of two. Five use three above two. Six use three above three. Use the arrows to move between buttons and OK to press one. On a monitor, press Down to enter the actions. The [monitor guide](HOME_ASSISTANT.md#camera-monitors) explains navigation and focus.
+The 0.8.0 blueprints put Expand and Dismiss before the replies so the first OK press is a navigation action. Both count toward the total. If you need Expand on Free, use up to two replies. A fourth reply needs Pro. Custom button lists keep the layout you chose. Four buttons use two rows of two. Five use three above two. Six use three above three. Use the arrows to move between buttons and OK to press one. On a monitor, press Down to enter the actions. The [monitor guide](HOME_ASSISTANT.md#camera-monitors) explains navigation and focus.
 
 Use the [doorbell camera wall blueprint](../blueprints/automation/herald/doorbell_camera_wall.yaml) for two to four cameras. Choose a binary sensor or event, then match the settings for **Camera 1**, **Camera 2** and so on to your selected order. Add a short label and an HA action for each button you want. **Camera wall** uses one shared row or grid of buttons. **Browse one at a time** shows the current feed’s own button when configured, which requires Pro. Framing and snapshots are independent for each camera.
 
@@ -79,6 +91,7 @@ data:
     camera: camera.front_door
     muted: true
     crop: {x: 40, y: 55, zoom: 140}
+  camera_navigation_first: true
   camera_controls:
     - {id: coming, label: Coming}
     - {id: leave_it, label: Leave it}
@@ -90,6 +103,45 @@ data:
 
 `camera_controls` adds Expand and Dismiss where supported and sends `card.button` events for your labels. This example alone does not run a reply. Use the blueprint or write an automation for the event. For an explicit layout, use `buttons` instead of `camera_controls`. Never put a service call, credentials or a speech script in a TV button. Home Assistant should own the action.
 
+## Floating camera icons
+
+[Open the four-button example](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs). Under **HA YAML → Buttons & replies**, choose a layout for a camera card, single or rotating monitor, or camera wall.
+
+| Layout | On TV |
+|---|---|
+| **Labels** | Use your original text and icons. Your Look controls when the bar appears. |
+| **Icon bar** | Icons sit below the picture, with no text. |
+| **Floating icons** | Icons sit over the picture in one corner. The button bar and title bar start hidden. |
+
+Choose **Always** or **When focused**, then toggle **Preview focus**. **Background** sets the opacity of the unselected buttons. At 0% their icons stay visible. **Start** is left in a left-to-right layout. Choose **Title bar → Hidden** for a clear picture. On a monitor you can still see a short navigation hint while browsing.
+
+Switching layouts keeps your original labels, icons, actions, IDs, colors and camera assignments. Every button needs an icon before you can copy an icon-only layout. **Go to field** selects the missing icon, including on a different feed. Give spoken actions distinctive icons. **Put navigation first** moves Expand and Dismiss ahead of replies.
+
+For a simple view with just two buttons, run this in **Developer tools → Actions → YAML** after replacing the entities. No button automation is needed for Expand and Dismiss.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_herald
+  id: porch_camera
+  category: camera
+  title: Front door
+  announce: false
+  video: {camera: camera.front_door, muted: true}
+  buttons:
+    - {id: expand, action: expand, icon: "mdi:fullscreen"}
+    - {id: dismiss, action: dismiss, icon: "mdi:close"}
+  style:
+    duration: 20
+    sound: none
+    camera_header: none
+    camera_buttons: floating
+    camera_icon_buttons: bottom_end
+    camera_icon_opacity: 65
+```
+
+The 0.8.0 integration uses `on_focus` when an earlier TV supports corner icons but cannot keep them visible. A saved Look with `floating` requires a compatible TV. [All camera style options](STYLES.md)
+
 ## Generate the YAML
 
 [Open the sample front door](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs). Start here if you want to build the automation yourself. The [doorbell blueprint](#set-up-one-camera) already handles button presses, so you don’t need a second automation for its buttons.
@@ -97,14 +149,14 @@ data:
 1. In **Content**, replace **TV notify entity** and **Live entity** with one paired TV and a camera that already works in Home Assistant. Set a distinct card ID for each independent view.
 2. Open **Buttons & replies**. Select **Coming** and keep **When pressed → Notify in HA** for a quiet test. Use **Close-up** for detail or **TV scale** to check placement. The 1080p preview uses a sample image. Font substitutions, device settings and the real camera can change the result.
 3. Choose **View YAML → Button automation**. Copy it into a new Home Assistant automation in YAML mode and save it. This part listens for a press from the selected TV.
-4. Choose **Show on TV**, copy the separate action into **Developer tools → Actions** in YAML mode and run it. Press **Coming** on the TV. Check Home Assistant notifications for **Pressed Coming**. The TV check mark alone only confirms the press.
+4. Choose **Show on TV**, copy the separate action into **Developer tools → Actions** in YAML mode and run it. Press **Coming** on the TV. Check Home Assistant notifications for **Pressed Coming**. The arrow on the TV marks the press. A check means HA reached the last step.
 5. Select **Dismiss**, or run **Clear from TV** to remove that card. To use your own script later, change **When pressed** to **Run a script** and choose its entity. Update the automation too.
 
 Use **Show on TV** in Studio to switch the example to a notification, single or rotating monitor, wall or chip. Save the generated parts before reloading. Replace both the show action and the automation after changing IDs, reassigning buttons or reordering feeds.
 
 Editing, previewing and copying YAML are free. A Pro TV is required for paid features. **Use Free layout** reduces the layout and keeps the current feed’s controls where possible. Undo restores the original. The Studio import allowance applies to saving shared designs through Home Assistant. Copying YAML does not consume an import. Sample messages, entities and actions stay out of shared design codes.
 
-Studio can share [sample layouts and YAML structure](PRIVACY.md#private-studio-examples) with the maintainer for up to 30 days. Your original YAML, entities and reply text stay out of those examples. Choose **Keep local** to turn this off.
+By default, Studio can save [private examples](PRIVACY.md#private-studio-examples) for the maintainer for up to 30 days, including entity IDs, camera names, button actions, messages, replies and original pattern images. Select **Keep local** before editing if you prefer. Never enter credentials.
 
 ## Add dashboard buttons
 

@@ -6,6 +6,8 @@ Use these if you prefer writing your own automations and scripts. Each block sta
 2. Replace every `notify.living_room_tv` with your Herald notify entity, including inside templates. Change the camera and sensor names. Leave the ID of each card or chip unique on that TV.
 3. Save, then cause the event described in the example. **Run actions** skips triggers and conditions. For a manual test, run the [saved message script](#saved-message) first.
 
+For a quiet second-room acknowledgment, [generate the I’ll get it automation](../docs/STUDIO_RECIPES.md#reply). It uses your TV notification entities and no speaker. For a custom action, [claim the first reply](../docs/HA_ACTIONS.md#one-reply-across-tvs) before doing anything.
+
 Shortcuts to the examples
 
 | Cameras | Cards and chips | Scripts |
@@ -54,12 +56,13 @@ actions:
         camera: camera.front_door
         muted: true
         crop: {x: 50, y: 55, zoom: 130}
+      camera_navigation_first: true
       camera_controls:
         - {id: coming, label: Coming}
 mode: queued
 ```
 
-**Companion automation.** Test with a private notification in Home Assistant. The camera stays open. Herald adds **Expand** and **Dismiss**. The conditions check the originating TV and that Herald offered this control. Keep the two IDs and the TV consistent across both automations.
+**Companion automation.** Test with a private notification in Home Assistant. The camera stays open. **Expand** and **Dismiss** come first. On TV 0.8.0 a blue arrow marks the press and a green check means HA reached the confirmation step. The conditions check the originating TV and that Herald offered this control. Keep the two IDs and the TV consistent across both automations.
 
 ```yaml
 alias: Respond to the front door from the living room TV
@@ -82,6 +85,13 @@ actions:
     data:
       title: Front door
       message: Coming was pressed on the living room TV.
+  - if: "{{ trigger.event.data.get('button_receipt') is string }}"
+    then:
+      - action: herald.confirm_button
+        continue_on_error: true
+        data:
+          device_id: "{{ trigger.event.data.device_id }}"
+          receipt: "{{ trigger.event.data.button_receipt }}"
 mode: queued
 ```
 
@@ -401,4 +411,4 @@ sequence:
 mode: queued
 ```
 
-For a custom arrangement, [start with the camera example in Design Studio](../docs/EXAMPLES.md#try-herald-078). Copying YAML is free. A Pro badge describes the features the TV needs when it receives the action.
+For a custom arrangement, [start with the camera example in Design Studio](../docs/EXAMPLES.md#try-herald-080). Copying YAML is free. A Pro badge describes the features the TV needs when it receives the action.

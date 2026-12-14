@@ -26,7 +26,9 @@ final class ChipSpec {
     static {
         STYLE_KEYS.addAll(Style.CHIP_FOCUS_DEFAULTS.keySet());
         STYLE_KEYS.add("focus_ring");
+        for (String key : Style.TYPOGRAPHY_DEFAULTS.keySet()) if (key.startsWith("chip_")) STYLE_KEYS.add(key);
         STYLE_KEYS.addAll(Style.CHIP_STYLE_DEFAULTS.keySet());
+        STYLE_KEYS.addAll(SurfaceDetails.DEFAULTS.keySet());
         STYLE_KEYS.remove("chip_gap");
     }
 

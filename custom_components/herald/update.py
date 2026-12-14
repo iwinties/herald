@@ -48,7 +48,7 @@ class AppUpdate(BoxEntity, UpdateEntity):
         opts = self.coordinator.entry.options or {}
         if opts.get("adb_update_enabled") is not True:
             raise HomeAssistantError(
-                "Enable TV app updates (ADB) in this TV's Configure options to install updates from Home Assistant."
+                "On this TV, open Configure → TV settings → TV app updates (ADB) to allow updates from Home Assistant."
             )
         if isinstance(self.coordinator.data, dict) and self.coordinator.data.get("edition") == "play":
             raise HomeAssistantError(

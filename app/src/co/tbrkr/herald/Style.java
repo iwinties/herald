@@ -6,13 +6,23 @@ import java.util.Map;
 
 /** An effective style. Every instance has all fields, in API document order. */
 final class Style {
-    static final String BUTTON_STYLES = "solid outline underline raised";
+    static final String FREE_BUTTONS = "solid outline underline raised";
+    static final String BUTTON_STYLES = FREE_BUTTONS + " glass neon cut keycap ticket";
+    static boolean proButton(Object value) {
+        return "glass".equals(value) || "neon".equals(value) || "cut".equals(value)
+                || "keycap".equals(value) || "ticket".equals(value);
+    }
     static final String FOCUS_RINGS = "normal strong large";
     static final Map<String, Object> BUTTON_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "button_shape", "rounded", "button_spacing", "normal", "button_style", "solid",
             "button_background", "#303A46", "button_text_color", "#DCE3EA",
             "button_focus_background", "#526579", "button_focus_text_color", "#F3F6F8",
             "focus_ring", "normal"));
+    static final Map<String, Object> TYPOGRAPHY_DEFAULTS = Collections.unmodifiableMap(Json.fields(
+            "title_font", "inherit", "title_font_weight", "inherit", "title_text_scale", 100,
+            "body_font", "inherit", "body_font_weight", "inherit", "body_text_scale", 100,
+            "button_font", "inherit", "button_font_weight", "inherit", "button_text_scale", 100,
+            "chip_font", "inherit", "chip_font_weight", "inherit", "chip_text_scale", 100));
     static final Map<String, Object> CHIP_FOCUS_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "chip_focus_background", "#283B4A", "chip_focus_text_color", "#F3F8FF", "chip_focus_border_color", "#C7EAFF",
             "chip_tooltip_font", "sans", "chip_tooltip_font_weight", "normal", "chip_tooltip_size", "small",
@@ -47,6 +57,7 @@ final class Style {
                 "text_color", "#FFFFFF", "title_weight", "bold", "label", "none");
         values.put("font", "sans");
         values.put("font_weight", "normal");
+        values.putAll(TYPOGRAPHY_DEFAULTS);
         values.put("icon_color", "auto");
         values.put("chip_shape", "auto");
         values.put("backdrop_color", "#000000");
@@ -57,6 +68,8 @@ final class Style {
         values.putAll(CARD_STYLE_DEFAULTS);
         values.putAll(CHIP_STYLE_DEFAULTS);
         values.putAll(VISUAL_PRIMITIVES_DEFAULTS);
+        values.putAll(SurfaceDetails.DEFAULTS);
+        values.putAll(SurfaceDetails.CARD);
         values.put("edge_margin",3);
         values.put("sticky_cap", "inherit");
         values.putAll(MotionPresets.DEFAULTS);
@@ -193,7 +206,7 @@ final class Style {
                     v = Settings.choice(v, field, "compact normal roomy"); break;
                 case "camera_header": v = Settings.choice(v, field, "bar overlay brief none"); break;
                 case "live_badge": v = Settings.choice(v, field, "show dot dot_live hide"); break;
-                case "camera_buttons": v = Settings.choice(v, field, "always on_focus"); break;
+                case "camera_buttons": v = Settings.choice(v, field, "always on_focus floating"); break;
                 case "camera_icon_buttons": v = Settings.choice(v, field, "bottom_end bottom_start top_end bar"); break;
                 case "camera_icon_opacity": v = Settings.integer(v, field, 0, 100); break;
                 case "wall_labels": v = Settings.choice(v, field, "show top hide"); break;
@@ -207,6 +220,14 @@ final class Style {
                 case "chip_tooltip_font_weight": case "font_weight": v = FontNames.weight(v, field); break;
                 case "label": v = Settings.choice(v, field, "none category"); break;
                 default:
+                    if (SurfaceDetails.DEFAULTS.containsKey(key) || SurfaceDetails.CARD.containsKey(key)) {
+                        v = SurfaceDetails.validate(key, v, field);
+                        break;
+                    }
+                    if (TYPOGRAPHY_DEFAULTS.containsKey(key)) {
+                        v = Typography.validate(key, v, field);
+                        break;
+                    }
                     if (!MotionPresets.OPTIONS.containsKey(key)) throw new AssertionError(key);
                     v = Settings.choice(v, field, (String) MotionPresets.OPTIONS.get(key));
             }

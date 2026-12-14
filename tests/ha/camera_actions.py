@@ -85,6 +85,31 @@ async def exercise(hass, a, b, root):
         small = camera_actions.prepare({**shared, "camera_controls": replies[:2]},
                                        {**a.flags, "pro": False}, monitor=monitor)
         assert [b["id"] for b in small["buttons"]] == ["c0", "c1", "expand", "dismiss"]
+        icons = [{"id": "food", "icon": "mdi:food"}, {"id": "package", "icon": "emoji:📦"}]
+        floating = {**shared, "style": {"camera_buttons": "floating"}, "camera_controls": icons,
+                    "camera_navigation_first": True}
+        for supported in (False, True):
+            out = camera_actions.prepare(floating, {**a.flags, "floating_icons_v1": supported}, monitor=monitor)
+            assert out["style"]["camera_buttons"] == ("floating" if supported else "on_focus")
+            assert [item["id"] for item in out["buttons"]] == ["expand", "dismiss", "food", "package"]
+            assert all("label" not in item for item in out["buttons"])
+            assert "camera_navigation_first" not in out and floating["style"]["camera_buttons"] == "floating"
+        navigation = camera_actions.prepare({**floating, "camera_controls": []}, a.flags, monitor=monitor)
+        assert [b["icon"] for b in navigation["buttons"]] == ["mdi:fullscreen", "mdi:close"]
+        assert all("label" not in b for b in navigation["buttons"])
+        legacy = camera_actions.prepare({**shared, "camera_controls": []}, a.flags, monitor=monitor)
+        assert [b["label"] for b in legacy["buttons"]] == ["Expand", "Dismiss"]
+        if monitor:
+            split = camera_actions.prepare({**floating, "mode": "single", "style": {"camera_buttons": "on_focus"},
+                                            "camera_controls": [dict(icons[0], feed=0)]}, a.flags, monitor=True)
+            assert [b["id"] for b in split["streams"][1]["buttons"]] == ["expand", "dismiss"]
+            assert all("icon" in b and "label" not in b for s in split["streams"] for b in s["buttons"])
+        for bad in ({}, {"icon": "house"}, {"icon": "emoji: "}, {"icon": "emoji:ABCDEFGHI"}):
+            try:
+                camera_actions.buttons([{"id": "bad", **bad}], 4)
+                raise AssertionError(bad)
+            except ValueError:
+                pass
     print("PASS three shared Free replies keep Dismiss, two or Pro also keep Expand")
     posted, spoken, calls = [], [], []
 
@@ -197,7 +222,8 @@ async def exercise(hass, a, b, root):
         await update("binary_sensor.one", "on")
         first = latest()["id"]
         assert latest(b)["id"] == first and len(latest()["buttons"]) == 4 and len(latest(b)["buttons"]) == 3
-        assert latest(b)["buttons"][-1]["action"] == "dismiss"
+        assert latest(b)["buttons"][0]["action"] == "dismiss"
+        assert [b["id"] for b in latest()["buttons"][:2]] == ["expand", "dismiss"]
         await update("binary_sensor.two", "on")
         other = latest()["id"]
         assert first != other and latest(b)["id"] == first
@@ -229,9 +255,12 @@ async def exercise(hass, a, b, root):
         assert len(cards()) == before + 1 and len(event["buttons"]) == 6
         assert event["style"]["duration"] == 30 and event["video"]["preview"]["timestamp"] == stamp
         assert event["video"]["crop"] == {"x": 60, "y": 50, "zoom": 125}
-        assert event["buttons"][0]["label"] == "Leave it" and msg not in str(event)
+        assert event["buttons"][2]["label"] == "Leave it" and msg not in str(event)
         assert "camera_controls" not in event and "fixture" not in str(event["buttons"])
-        await press(x, event["id"], "reply_1")
+        assert not a.seen("POST", "buttons/confirm")
+        await press(x, event["id"], "reply_1", receipt="h_" + "a" * 32)
+        assert a.seen("POST", "buttons/confirm") == [{"receipt": "h_" + "a" * 32}]
+        assert not b.seen("POST", "buttons/confirm")
         assert spoken[-1]["message"] == msg and len(spoken) == 3
         assert calls == ["speak", "speak", "record", "speak"], calls
         assert posted.pop() == {"source": x.device_id, "camera": "camera.front", "button": "reply_1"}
@@ -251,11 +280,12 @@ async def exercise(hass, a, b, root):
         assert wall["streams"][0]["preview"]["timestamp"] == stamp and "preview" not in wall["streams"][1]
         assert wall["streams"][1]["crop"] == {"x": 80, "zoom": 120}
         assert len(wall["buttons"]) == 4 and wall["mode"] == "wall"
-        await press(x, wall["id"], "feed_2", stream_index=0, mode="wall")
+        await press(x, wall["id"], "feed_2", stream_index=0, mode="wall", receipt="h_" + "b" * 32)
+        assert a.seen("POST", "buttons/confirm")[-1] == {"receipt": "h_" + "b" * 32}
         assert posted[-1]["camera"] == "camera.back" and len(posted) == 4
         await update("binary_sensor.browse", "on")
         browse = a.seen("POST", "monitors")[-1]
-        assert browse["mode"] == "single" and browse["streams"][1]["buttons"][0]["label"] == "Garden"
+        assert browse["mode"] == "single" and browse["streams"][1]["buttons"][2]["label"] == "Garden"
         await press(x, browse["id"], "feed_1", stream_index=1, mode="single")
         assert len(posted) == 4
         await press(x, browse["id"], "feed_1", stream_index=0, mode="single")
@@ -271,7 +301,7 @@ async def exercise(hass, a, b, root):
         await until(lambda: len(cards()) == before + 1)
         await hass.async_block_till_done()
         manual = latest()
-        assert manual["id"].startswith("bp_key_") and manual["buttons"][0]["id"] == "reply_2"
+        assert manual["id"].startswith("bp_key_") and manual["buttons"][2]["id"] == "reply_2"
         await press(x, manual["id"], "reply_2")
         assert len(posted) == 6
         a.emit("remote.key", key="front", gesture="single_press")

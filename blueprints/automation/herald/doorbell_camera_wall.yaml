@@ -3,9 +3,10 @@ blueprint:
   description: >-
     Show 2–4 cameras together or browse them individually on a ring or motion.
     Each trigger restarts the same timer. Optional actions use the camera order below.
-    Use Herald 0.7.8 in HA and on the TV. Free includes framing and three actions
+    Use Herald 0.8.0 in HA. On TV 0.8.0 a check means HA finished the steps. Free includes framing and three actions
     with Dismiss. With up to two actions, you also get Expand. Pro fits four
     actions and both controls, or separate buttons when browsing one camera at a time.
+    Navigation comes first so a reply takes a deliberate press.
     A new ring can show the wall while an earlier action continues.
 
     Start with one TV and two different cameras. Keep the camera order in
@@ -41,6 +42,12 @@ blueprint:
         device:
           integration: herald
           multiple: true
+    first_reply:
+      name: One reply across TVs (Pro)
+      description: Select two or more Herald Pro TVs with version 0.8.0 or later and set up at least one reply. Only the first button press runs the reply. Other TVs show the answering TV’s Home Assistant area, if set. The camera closes after the reply or after 90 seconds at most. After 15 seconds without confirmation, the TV shows “Reply unconfirmed”. The action may still run. Check the automation trace before trying again.
+      default: false
+      selector:
+        boolean: {}
     seconds:
       name: Display time
       default: 20
@@ -203,6 +210,7 @@ variables:
   source_entity: !input trigger_entity
   wanted_type: !input event_type
   target_devices: !input target_tvs
+  one_reply: !input first_reply
   owner: "{{ this.attributes.get('id') or this.entity_id }}"
   feeds: !input cameras
   seconds_visible: !input seconds
@@ -242,6 +250,8 @@ conditions:
       {% if trigger.id == 'reply' %}
         {% set e = trigger.event.data %}
         {{ e.get('id') == card_key and e.get('button') in controls | map(attribute='id') | list
+           and e.get('first_reply', false) == one_reply
+           and (not one_reply or e.get('button_receipt') is string)
            and e.get('camera_offered_at', 0) >= as_timestamp(this.last_changed)
            and e.get('device_id') and (not target_devices or e.device_id in target_devices)
            and e.get('mode') == layout
@@ -261,6 +271,10 @@ conditions:
         {% endif %}
       {% endif %}
 actions:
+  - if: "{{ one_reply and (target_devices | unique | list | length < 2 or not controls) }}"
+    then:
+      - stop: For one reply across TVs, choose at least two different TVs and a reply.
+        error: true
   - if: "{{ not (2 <= feeds | length <= 4) or feeds | unique | list | length != feeds | length }}"
     then:
       - stop: Choose two to four different camera entities.
@@ -272,6 +286,17 @@ actions:
               tv_device_id: "{{ trigger.event.data.device_id }}"
               button_id: "{{ trigger.event.data.button }}"
               camera_entity_id: "{{ feeds[(button_id[-1] | int) - 1] }}"
+          - if: "{{ one_reply }}"
+            then:
+              - action: herald.claim_reply
+                data:
+                  device_id: "{{ tv_device_id }}"
+                  id: "{{ card_key }}"
+                  button: "{{ button_id }}"
+                  receipt: "{{ trigger.event.data.button_receipt }}"
+                response_variable: reply_claim
+          - condition: template
+            value_template: "{{ not one_reply or (reply_claim is defined and reply_claim.accepted | default(false)) }}"
           - choose:
               - conditions: "{{ trigger.event.data.button == 'feed_1' }}"
                 sequence:
@@ -285,6 +310,13 @@ actions:
               - conditions: "{{ trigger.event.data.button == 'feed_4' }}"
                 sequence:
                   - sequence: !input feed_4_actions
+          - if: "{{ trigger.event.data.get('button_receipt') is string }}"
+            then:
+              - action: herald.confirm_button
+                continue_on_error: true
+                data:
+                  device_id: "{{ tv_device_id }}"
+                  receipt: "{{ trigger.event.data.button_receipt }}"
     default:
       - action: herald.show_monitor
         data: >-
@@ -309,6 +341,7 @@ actions:
             {% set view = dict(view, max=feeds | length) %}
           {% endif %}
           {% if controls %}
-            {% set view = dict(view, camera_controls=controls) %}
+            {% set view = dict(view, camera_controls=controls, camera_navigation_first=true) %}
           {% endif %}
+          {% if one_reply %}{% set view = dict(view, first_reply=true) %}{% endif %}
           {{ dict(view, device_id=target_devices) if target_devices else view }}

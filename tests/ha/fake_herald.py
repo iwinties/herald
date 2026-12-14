@@ -203,6 +203,11 @@ class FakeHerald:
             "style_v2": True,
             "style_v3": True,
             "style_v4": True,
+            "floating_icons_v1": True,
+            "button_receipts_v1": True,
+            "shared_replies_v1": True,
+            "typography_v1": True,
+            "surface_detail_v1": True,
             "gradient_stops_v1": True,
             "style_v5": True,
             "focus_hold_v1": True,
@@ -330,6 +335,8 @@ class FakeHerald:
             "clients/self": {"DELETE"},
             "status": {"GET"},
             "events": {"GET"},
+            "buttons/confirm": {"POST"},
+            "buttons/reply": {"POST"},
             "monitors": {"POST"},
             "hud": {"PUT"},
             "cards": {"GET", "POST"},
@@ -396,6 +403,17 @@ class FakeHerald:
             await asyncio.sleep(delay)
         if preset := self.next.pop((method, path), None):
             return web.json_response(preset[1], status=preset[0])
+        from custom_components.herald.quick_controls import BUILTIN_LOOKS as builtins
+
+        if isinstance(body, dict) and method in ("POST", "PUT"):
+            # The receiver never resolves display names for these requests.
+            ref = None
+            if path in ("cards", "monitors") or path.startswith("chips/"):
+                ref = body.get("look")
+            elif path == "settings":
+                ref = (body.get("display") or {}).get("chip_look")
+            if ref and ref not in builtins and not any(row.get("id") == ref for row in self.settings["looks"]):
+                return fail(400, "bad look")
         if path == "info" and method == "GET":
             info_ed = {"edition": self.flags["edition"]} if "edition" in self.flags else {}
             return ok(
@@ -625,11 +643,6 @@ class FakeHerald:
                 self.emit("settings.changed", revision=self.settings["revision"])
             return ok(**self.settings)
         if group == "looks":
-            builtins = (
-                "classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air",
-                "viewport", "terminal", "daylight", "spotlight", "turntable", "ember", "editorial", "chyron", "ambient-glow",
-                "blueprint", "swiss", "terracotta", "subtitle", "vfd", "quick-controls",
-            )
             rows = self.settings["looks"]
             if not sep:
                 return ok(
@@ -703,6 +716,12 @@ class FakeHerald:
             if key not in self.cards:
                 return fail(404, "unknown card")
             return ok(**self.cards[key], reason=None, button=None)
+        if path == "buttons/reply" and method == "POST":
+            if not self.flags.get("shared_replies_v1"):
+                return fail(404, "unknown")
+            return ok(applied=body["id"] in self.cards and self.flags.get("pro", False))
+        if path == "buttons/confirm" and method == "POST":
+            return ok(applied=True) if self.flags.get("button_receipts_v1") else fail(404, "unknown")
         if path == "cards":
             if method == "GET":
                 return ok(cards=list(self.cards.values()))

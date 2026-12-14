@@ -884,7 +884,7 @@ public final class SettingsActivity extends Activity {
         String[] perks = new String[]{
                 "Home Assistant dashboards, web cards and live Metrics",
                 "Up to 10 Quick Controls, a two-column grid and live adjustments",
-                "All 24 Looks, blur, gradients, corner brackets and edge glow"
+                "All 44 Looks, animated backgrounds, patterns and new buttons"
         };
         for (String perk : perks) {
             LinearLayout item = new LinearLayout(this);
@@ -1240,7 +1240,7 @@ public final class SettingsActivity extends Activity {
         body.put("title", "Front door");
         body.put("message", "A package has arrived.");
         if (!look.style.containsKey("icon")) body.put("icon", "info");
-        return new LookPreview(this, new CardSpec(body, service.settings()), thumbnail);
+        return new LookPreview(this, new CardSpec(body, service.settings()).preview(look), thumbnail);
     }
 
     private void showLookPreview(Look look, View tile) {
@@ -1304,7 +1304,7 @@ public final class SettingsActivity extends Activity {
         boolean isPro = activeEntitlements().isPro();
         if (!pickingLook) {
             heading(rows, isPro
-                    ? "All 24 Looks available · OK to preview · Hold OK to assign"
+                    ? "All 44 Looks available · OK to preview · Hold OK to assign"
                     : "OK to preview · Hold OK to assign · Gold marks Pro Looks",
                     .0195f, MUTED, false);
         }
@@ -1490,6 +1490,11 @@ public final class SettingsActivity extends Activity {
                 "backdrop_color", "backdrop_opacity");
         lookFields(settings, look, "font", "font_weight", "text_size", "title_color", "text_color", "title_weight",
                 "label", "text_align", "max_lines", "padding", "image_position", "progress_bar");
+        typographyControls(settings, look, null, look.style);
+        groupHeading("Patterns and stripes");
+        lookFields(settings, look, SurfaceDetails.CARD.keySet().toArray(new String[0]));
+        lookFields(settings, look, SurfaceDetails.DEFAULTS.keySet().toArray(new String[0]));
+        groupHeading("Frame and controls");
         lookFields(settings, look, "border_color", "border", "shadow", "glow", "accent_style",
                 "blur", "surface", "gradient_stops", "frame_accent", "edge_glow",
                 "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
@@ -1587,6 +1592,104 @@ public final class SettingsActivity extends Activity {
         dialog.show();
     }
 
+    private void typographyControls(Settings settings, Look look, String categoryId, Map<String,Object> saved) {
+        groupHeading("Individual typography");
+        Map<String,Object> card = look == null ? settings.effective(categoryId)
+                : settings.resolve("general", look.id, null).fields;
+        for (String role : new String[]{"title", "body", "button", "chip"}) {
+            if (categoryId != null && role.equals("chip")) continue;
+            Map<String,Object> effective = role.equals("chip") ? settings.chipVisual(look.id) : card;
+            String title = role.equals("body") ? "Message" : role.equals("button") ? "Button labels"
+                    : role.equals("chip") ? "Chip text" : "Title";
+            int index = rows.getChildCount();
+            LinearLayout row = valueRow(title, SettingsModel.typeSummary(saved, role) + "  ›",
+                    null, !activeEntitlements().isPro());
+            bindLeftToRail(row);
+            row.setOnClickListener(v -> act(() -> typographyPicker(title, role, effective, saved, patch -> {
+                synchronized (settings) {
+                    if (look == null) {
+                        settings.putCategory(categoryId, Json.fields("style", patch));
+                    } else {
+                        Look current = settings.look(look.id);
+                        if (current == null) throw new Api.Failure(404, "unknown look");
+                        Map<String,Object> style = new LinkedHashMap<>(current.style);
+                        patch.forEach((key, value) -> {
+                            if (value == null) style.remove(key);
+                            else style.put(key, value);
+                        });
+                        settings.putLook(look.id, Json.fields("name", current.name, "style", style));
+                    }
+                }
+                render(index);
+            })));
+        }
+    }
+
+    /** A local preview only. The usual Look/category validation checks the tier on Save. */
+    private void typographyPicker(String title, String role, Map<String,Object> effective,
+            Map<String,Object> saved, Consumer<Map<String,Object>> save) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(sh(.025f), sh(.015f), sh(.025f), 0);
+        String example = role.equals("body") ? "A package has arrived." : role.equals("button")
+                ? "Remind me" : role.equals("chip") ? "Porch light" : "Front door";
+        TextView sample = heading(panel, example, .03f, TEXT, false);
+        sample.setMaxLines(2);
+        sample.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        Map<String,Object> style = new LinkedHashMap<>(effective);
+        style.putAll(saved);
+        String[] keys = {role + "_font", role + "_font_weight", role + "_text_scale"};
+        String[] labels = {"Font", "Weight", "Size"};
+        Map<String,Object> patch = new LinkedHashMap<>();
+        Runnable preview = () -> {
+            boolean bold = role.equals("button") || role.equals("title") && "bold".equals(style.get("title_weight"));
+            Typography type = new Typography(style, role, bold);
+            sample.setTypeface(Fonts.face(type.font, type.weight));
+            sample.setTextSize(TypedValue.COMPLEX_UNIT_PX, type.size(Typography.baseSize(style, role, sh(1f))));
+        };
+        for (int i = 0; i < keys.length; i++) {
+            String key = keys[i];
+            Object initial = style.get(key);
+            List<Object> values = new ArrayList<>();
+            if (key.endsWith("_text_scale")) {
+                for (int n = Typography.MIN; n <= Typography.MAX; n += Typography.STEP) values.add(n);
+            } else {
+                values.add("inherit");
+                if (key.endsWith("_font")) values.addAll(choices("font", "sans"));
+                else values.addAll(Arrays.asList(FontNames.WEIGHTS.split(" ")));
+                if (!values.contains(initial)) values.add(initial);
+            }
+            List<String> names = new ArrayList<>();
+            for (Object option : values) names.add(option.equals("inherit") ? "Use shared setting"
+                    : option instanceof Integer ? option + "%" : label(option.toString()));
+            heading(panel, labels[i], .018f, MUTED, false);
+            android.widget.Spinner picker = new android.widget.Spinner(this);
+            picker.setContentDescription(title + " " + labels[i]);
+            picker.setAdapter(new android.widget.ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, names));
+            picker.setSelection(values.indexOf(initial));
+            picker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                public void onNothingSelected(android.widget.AdapterView<?> parent) { }
+                public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                    Object next = values.get(position);
+                    if (next.equals(initial)) patch.remove(key);
+                    else patch.put(key, next);
+                    style.put(key, next);
+                    preview.run();
+                }
+            });
+            panel.addView(picker);
+        }
+        if (!activeEntitlements().isPro())
+            heading(panel, "Preview for free. Saving custom typography requires Pro.", .018f, MUTED, false);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setNegativeButton("Cancel", null)
+                .setNeutralButton("Reset", (d, w) -> act(() -> save.accept(Json.fields(
+                        keys[0], null, keys[1], null, keys[2], null))))
+                .setPositiveButton("Save", (d, w) -> { if (!patch.isEmpty()) act(() -> save.accept(patch)); }).show();
+        preview.run();
+    }
+
     private void lookFields(Settings settings, Look look, String... fields) {
         for (String key : fields) {
             if ("gradient_stops".equals(key) && !showStops(look.style)) continue;
@@ -1667,6 +1770,10 @@ public final class SettingsActivity extends Activity {
                         "camera_header", "live_badge", "live_badge_color", "camera_buttons", "camera_icon_buttons", "camera_icon_opacity",
                 "wall_labels", "media_fit",
                         "button_background", "button_text_color", "button_focus_background", "button_focus_text_color");
+                groupHeading("Patterns and stripes");
+                categoryFields(settings, id, effective, SurfaceDetails.CARD.keySet().toArray(new String[0]));
+                categoryFields(settings, id, effective, SurfaceDetails.DEFAULTS.keySet().toArray(new String[0]));
+                typographyControls(settings, null, id, Settings.object(item.get("style"), "style"));
                 action("Reset to default", () -> confirm("Reset " + item.get("name") + "?",
                         "Restore the default Look, speech and appearance.", "Reset", () -> {
                     synchronized (settings) {
@@ -2559,7 +2666,7 @@ public final class SettingsActivity extends Activity {
                 {"mdi:view-grid", "Up to 10 Quick Controls", "Use a two-column grid, custom panel, clock and slide effect."},
                 remote ? new String[]{"mdi:remote", "Remote keys & scenes", "Run Home Assistant actions with up to 16 remote buttons."}
                        : new String[]{"mdi:tune-vertical", "Adjust with the remote", "Hold OK to dim lights, adjust thermostats and change fan speeds."},
-                {"mdi:auto-fix", "All 24 Looks", "Add 14 Looks, blur, gradients, brackets and edge glow."},
+                {"mdi:auto-fix", "All 44 Looks", "Add 34 Looks, animated backgrounds and five button styles."},
                 {"mdi:home-automation", "One purchase per home", "Home Assistant shares Pro. Your TVs verify it offline."}
         };
         int gap = sh(.014f);
@@ -3320,6 +3427,15 @@ public final class SettingsActivity extends Activity {
     }
 
     private void field(String key, Object value, Consumer<Object> put, List<Object> choices) {
+        if ("pattern_tile".equals(key)) {
+            if (!"auto".equals(value)) {
+                int row = rows.getChildCount();
+                action("Reset imported pattern", () -> confirm("Remove the custom tile?",
+                        "Custom will use the default diamond. Keep your original design code to restore it.",
+                        "Reset tile", () -> { put.accept("auto"); render(row); }));
+            }
+            return;
+        }
         if ("gradient_stops".equals(key)) {
             gradientFields(value, put);
             return;
@@ -3334,6 +3450,7 @@ public final class SettingsActivity extends Activity {
         if (choices != null && value instanceof String && choices.contains(value)
                 && display.equals(value) && display.matches("[a-z][a-z_]*")) display = label(display.replace('_', ' '));
         boolean showProBadge = !isPro && (SettingsModel.isProStyleField(key)
+                || ("button_style".equals(key) && Style.proButton(value))
                 || ("chip_layout".equals(key) && "grid".equals(value))
                 || ("chip_look".equals(key) && value instanceof String && Entitlements.isProBuiltinLook((String) value)));
         int index = rows.getChildCount();
@@ -3415,6 +3532,10 @@ public final class SettingsActivity extends Activity {
                     if (cmp * dir > 0) { pos = i; if (dir > 0) break; }
                 }
             } else pos = dir > 0 ? 0 : choices.size()-1;
+            if (!isPro && "button_style".equals(key)) {
+                // Preserve the original directional-key cycle for a Free TV.
+                while (Style.proButton(choices.get(pos))) pos = Math.floorMod(pos + dir, choices.size());
+            }
             save.accept(choices.get(pos));
         };
         row.setOnKeyListener((v,k,e) -> {
@@ -3430,6 +3551,25 @@ public final class SettingsActivity extends Activity {
             return true;
         });
         row.setOnClickListener(v -> act(() -> {
+            List<Integer> stops = SettingsModel.artworkStops(key, value);
+            if (!stops.isEmpty()) {
+                String[] names = new String[stops.size()];
+                for (int i = 0; i < names.length; i++) names[i] = SettingsModel.fieldValue(key, stops.get(i));
+                showStyledListDialog(title, names, null, stops.indexOf(value),
+                        which -> act(() -> save.accept(stops.get(which))));
+                return;
+            }
+            if ("button_style".equals(key) && choices != null) {
+                String[] names = new String[choices.size()];
+                boolean[] flags = new boolean[choices.size()];
+                for (int i = 0; i < choices.size(); i++) {
+                    names[i] = label((String)choices.get(i));
+                    flags[i] = !isPro && Style.proButton(choices.get(i));
+                }
+                showStyledListDialog(title, names, flags, choices.indexOf(value),
+                        which -> act(() -> save.accept(choices.get(which))));
+                return;
+            }
             if ((key.startsWith("clock_") && !key.equals("clock_enabled") && !key.equals("clock_visibility")) || key.equals("chip_shape")
                     || key.equals("icon") || key.equals("icon_color")) {
                 appearancePicker(key, title, value, choices, save);
@@ -3484,7 +3624,9 @@ public final class SettingsActivity extends Activity {
             try {
                 Style.icon(icon, "icon");
                 if (key.endsWith("_color") && !Style.validColor(next)
-                        && !(key.equals("icon_color") && "auto".equals(next))) valid = false;
+                        && !((key.equals("icon_color") || key.equals("live_badge_color") || key.equals("pattern_color")
+                           || key.equals("effect_color") || key.equals("effect_highlight_color")
+                           || key.equals("stripe_color")) && "auto".equals(next))) valid = false;
             } catch (Settings.Invalid invalid) { valid = false; }
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid);
             hint.setText(valid ? "" : key.equals("icon") ? "Enter a built-in icon or a supported mdi:name." : "Use #RRGGBB or #AARRGGBB with alpha first.");
@@ -3559,6 +3701,8 @@ public final class SettingsActivity extends Activity {
                 return list;
             case "chip_shape": words = "auto pill rounded rectangle circle"; break;
             case "chip_size": words = "small medium large"; break;
+            case "effect_color": case "effect_highlight_color":
+            case "pattern_color": case "stripe_color":
             case "icon_color": case "live_badge_color": words = "auto " + COLORS; break;
             case "clock_color": case "tint_color": case "backdrop_color": case "title_color": case "text_color": words = COLORS; break;
             case "backdrop_opacity": case "tint_opacity":
@@ -3568,7 +3712,7 @@ public final class SettingsActivity extends Activity {
             case "button_spacing": case "padding": case "chip_padding": case "chip_gap": words = "compact normal roomy"; break;
             case "camera_header": words = "bar overlay brief none"; break;
             case "live_badge": words = "show dot dot_live hide"; break;
-            case "camera_buttons": words = "always on_focus"; break;
+            case "camera_buttons": words = "always on_focus floating"; break;
             case "camera_icon_buttons": words = "bottom_end bottom_start top_end bar"; break;
             case "wall_labels": words = "show top hide"; break;
             case "media_fit": words = "fit crop"; break;
@@ -3576,6 +3720,25 @@ public final class SettingsActivity extends Activity {
             case "text_align": words = "start center"; break;
             case "progress_bar": words = "none bottom"; break;
             case "blur": words = "none soft strong"; break;
+            case "background_effect": words = SurfaceDetails.EFFECTS; break;
+            case "effect_motion": words = SurfaceDetails.MOTION; break;
+            case "pattern_mode": words = "repeat single"; break;
+            case "effect_x": case "effect_y": case "pattern_x": case "pattern_y":
+                for (int i=-1; i<=100; i++) list.add(i);
+                return list;
+            case "effect_scale": case "pattern_scale":
+                for (int i=40; i<=600; i+=10) list.add(i);
+                return list;
+            case "effect_strength":
+                for (int i=20; i<=100; i+=10) list.add(i);
+                return list;
+            case "pattern": words = SurfaceDetails.PATTERNS; break;
+            case "pattern_spacing": words = SurfaceDetails.SPACING; break;
+            case "pattern_opacity":
+                for (int i=5; i<=35; i+=5) list.add(i);
+                return list;
+            case "stripe": words = SurfaceDetails.SIDES; break;
+            case "stripe_width": words = SurfaceDetails.WIDTHS; break;
             case "surface": words = "flat tinted gradient sweep radial"; break;
             case "frame_accent": words = "none brackets"; break;
             case "edge_glow": words = "none top edges frame"; break;

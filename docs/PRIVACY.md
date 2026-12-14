@@ -4,31 +4,39 @@ Herald shows cards and plays announcements on your TV. You can use it without an
 
 ## Design Studio and the theme gallery
 
+**TV recipes.** [Remote Studio, Follow motion, Live Looks and I’ll get it](STUDIO_RECIPES.md) build examples in this browser tab. The page uses sample pictures. It doesn’t connect to your home, send usage events or submit edits to the Studio example service. Copied or downloaded YAML can include private entity names. Check it before sharing.
+
 **Editing.** Design Studio creates previews, full design codes and QR links in your browser. Reloading closes the draft. Anyone with the full link can read the design and labels in its URL fragment. You can paste a full design code into Home Assistant without an online lookup.
+
+**Pattern images.** Studio turns a drawing or crop into a 24 × 24 tile with four shades. Design codes, themes, YAML and the TV use the tile. With [private examples](#private-studio-examples) on, applying an image also shares the original picture with the maintainer, including everything outside the crop. Choose **Keep local** first to prevent this.
+
+**Font previews.** Studio loads its own font samples. It never sends your sample text to a font provider. A full design code or shared theme includes the font names you chose. Previewing a Google Font on the TV can trigger the usual font download from Google.
 
 **Opening a theme.** The gallery fetches listed themes. Entering a short theme code on the website or in Home Assistant sends the code to `herald.tbrkr.co`. The service sees your network address.
 
-**Applying a design.** Studio and the gallery never ask for a license key or read your Pro status. When you confirm an import, Home Assistant checks the paired TV locally. Your entity choices and actions stay in Home Assistant. To track the two Free imports, it stores local hashes of the target, design and selections, plus the adjustment deadlines. Choosing a built-in Look on your TV needs no gallery access.
+**Applying a design.** Studio and the gallery never ask for a license key or read your Pro status. When you confirm an import, Home Assistant checks the paired TV locally. The entity choices and actions you assign inside Home Assistant stay there. To track the one free import, it stores local hashes of the target, design and selections, plus the adjustment deadline. Older installations can retain two records so both existing designs keep their adjustment periods. Choosing a built-in Look on your TV needs no gallery access.
 
 **Sharing.** Home Assistant uploads a copy of the design name, visual settings and control labels. Leave out private details. Listing a theme publicly is optional. Anyone with the short code can read the copy until you remove it.
 
 - When you choose to share or remove a theme, Home Assistant sends the signed household license directly to Herald’s service in an HTTPS authorization header. The service verifies the signature and checks ownership using a hash of the signed license ID.
 - The gallery doesn’t store the signed license. Normal imports never send it to the gallery.
-- To withdraw a theme, use **Shared themes → Remove a theme** in Home Assistant with the same household license. Copies already saved or imported elsewhere remain.
+- To withdraw a theme, use **Configure → Design Studio → Remove a theme** in Home Assistant with the same household license. Copies already saved or imported elsewhere remain.
 
 **HA YAML.** Studio builds Home Assistant examples in your browser using a sample picture. It never connects to your Home Assistant or TV. The text, entities, action targets and framing stay out of design links and shared themes. Clipboard copies and downloaded YAML include your entries. Check those before sharing a file.
 
 ### Private Studio examples
 
-When this feature is available, Studio shares examples with Herald’s maintainer by default. Choose **Keep local** at the bottom of Studio to stop sharing from this browser. **Share examples** turns it back on. The browser remembers only the off setting. Studio skips examples when offline, embedded or using Do Not Track or Global Privacy Control.
+When this feature is available, Studio shares examples with Herald’s maintainer by default. Choose **Keep local** before editing to stop sharing from this browser. You’ll find it above the editor, in the pattern dialog and at the bottom of the page. **Share examples** turns it back on. The browser remembers only the off setting. Studio skips examples when offline, embedded or using Do Not Track or Global Privacy Control.
 
 After four seconds without another edit, Studio can send an example even if you never export anything. It can also send one when you copy a design or YAML, or download YAML. Examples help the maintainer reproduce layout issues and see which features people use together.
 
-- An example includes visual settings, control and camera counts, button behavior and YAML structure. The maintainer sees a preview and generated YAML with sample text, entities and actions.
-- Original YAML, names, messages, labels, camera addresses, framing coordinates, IDs, credentials and images stay out of examples. The service uses a temporary network address hash for rate limiting.
-- Examples stay private for up to 30 days. Turning sharing off stops new examples. Earlier examples expire on their own.
+- The maintainer can see design names, control labels, visual settings and the finished pattern tile. HA YAML examples can include the text, entity IDs, camera names, framing, action targets, button IDs and spoken replies you entered. The maintainer can view the preview and regenerate the YAML. Studio has no access to the rest of your Home Assistant setup.
+- Applying a pattern from a picture can save the full-resolution, uncropped image for private review. The maintainer can view and download it. The editor removes the file name and embedded metadata such as GPS coordinates. It keeps the orientation separately so the preview and downloaded picture can display upright. Anything visible in the picture itself remains visible. Canceling or trying a picture without applying it does not send it.
+- Font choices in examples are limited to built-in or catalog fonts. Studio replaces other names with `sans` before sending. Individual weights and sizes can appear in examples.
+- Leave out passwords, access tokens, camera URLs and other sensitive details. Studio substitutes sample values when it recognizes likely secrets or addresses. This check can miss private information. The service uses a temporary network address hash for rate limiting.
+- Private examples and pictures expire from the maintainer’s view after 30 days. The service schedules deletion at expiry. [Cloudflare’s recovery system](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/) can retain earlier copies for up to 30 more days after deletion. The reader has no access to those copies. Turning sharing off stops new examples. Earlier examples expire on their own. A picture used in several examples expires on its original schedule. The service can’t erase a copy someone downloaded.
 
-The maintainer can also preview the layouts of active public and unlisted themes. Shared themes follow the removal rules above. The 30-day limit applies to draft and export examples.
+The maintainer can also preview the layouts of active public and unlisted themes. Shared themes follow the removal rules above. The 30-day review window applies to draft and export examples.
 
 ### What the site counts
 
@@ -46,7 +54,13 @@ The checkbox in Home Assistant **starts off for every import**. If you select it
 - The service sees your network address. It temporarily uses a hash that changes hourly to limit requests.
 - Daily totals expire after 180 days. The service keeps these reports separate from browser events and orders.
 
-Home Assistant also keeps the last 20 connection failures, recoveries and receiver restarts in memory for each TV. Downloaded diagnostics include this history. It stays local unless you share the download.
+Home Assistant keeps the last 20 connection failures, recoveries and receiver restarts in memory for each TV. Downloaded diagnostics can include this history, the last reported Android screen state, elapsed times, access status and whether an app or media session was available. This troubleshooting summary leaves out app names and media titles. It stays local unless you share the download.
+
+**Button feedback.** For a button that keeps the card open, the TV can send a random, single-use receipt to paired clients. Home Assistant can send it back to the same TV within 15 seconds to show a confirmation. It identifies one press. The receipt and your action stay off the Herald website. Your Home Assistant event listeners and automation traces can retain event details beyond those 15 seconds.
+
+## Shared doorbell replies
+
+With **One reply across TVs** enabled, Home Assistant keeps the current visit in memory for up to 90 seconds and a pending press for up to 15 seconds. It uses a random value for each delivery. Your other selected TVs can display the answering TV’s Home Assistant area. If it has no area, they show “Another TV”. This coordination runs over your paired local connections. It sends no room names or replies to Herald’s website. As with other automations, your own Home Assistant traces may contain service inputs. Any speaker, script or cloud service you choose has its own data handling.
 
 ## What others on the network can see
 
@@ -82,7 +96,7 @@ On a GitHub edition, opening **About → Update Herald** makes no network reques
 
 Scanning the QR code or opening `herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut` redirects your browser or Downloader to the matching APK on `github.com/iwinties/herald/releases`.
 
-If you enable **Configure → TV app updates (ADB)** and choose **Install** on `update.<tv>_herald_app`, Home Assistant downloads the signed APK and `.sha256` file from `github.com/iwinties/herald/releases`. It verifies the APK and sends it to the TV over your local network.
+If you enable **Configure → TV settings → TV app updates (ADB)** and choose **Install** on `update.<tv>_herald_app`, Home Assistant downloads the signed APK and `.sha256` file from `github.com/iwinties/herald/releases`. It verifies the APK and sends it to the TV over your local network.
 
 ## Herald Pro on the website
 

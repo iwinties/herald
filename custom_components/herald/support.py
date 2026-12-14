@@ -18,6 +18,27 @@ class ConnectionHealth:
         self.history = deque(maxlen=20)
         self.last_contact = self.last_latency = None
         self.interrupted = False
+        self.screen_on = self.screen_at = self.transition_at = None
+
+    def screen(self, on, age=None):
+        """A status poll observes a state, never infer a transition solely from a changed value."""
+        if type(on) is not bool:
+            return
+        now = monotonic()
+        self.screen_on, self.screen_at = on, now
+        # Even the same value can follow a restart or a missed off/on cycle.
+        self.transition_at = now - age if type(age) is int and 0 <= age <= 315360000 else None
+
+    def _screen_context(self, now):
+        if self.screen_at is None:
+            return {}
+        result = {"last_screen_on": self.screen_on, "last_screen_age_s": max(0, int(now - self.screen_at))}
+        if self.transition_at is not None:
+            result["screen_changed_s"] = max(0, int(now - self.transition_at))
+        return result
+
+    def _record(self, now, channel, outcome, elapsed):
+        self.history.append((now, channel, outcome, elapsed, self._screen_context(now)))
 
     def observe(self, path, started, error=None):
         # Never retain paths (they can contain monitor IDs), response bodies or exceptions.
@@ -44,17 +65,19 @@ class ConnectionHealth:
                 return
             self.interrupted = False
             outcome = "recovered"
-        self.history.append((now, channel, outcome, elapsed))
+        self._record(now, channel, outcome, elapsed)
 
     def restarted(self):
-        self.history.append((monotonic(), "events", "receiver restarted", None))
+        self._record(monotonic(), "events", "receiver restarted", None)
 
     def snapshot(self):
         now = monotonic()
         result = {"listener_backoff_s": self.backoff, "since_load": dict(self.counts)}
+        result.update(self._screen_context(now))
         result["recent"] = [
-            {"age_s": max(0, int(now - at)), "channel": channel, "outcome": outcome, "elapsed_ms": ms}
-            for at, channel, outcome, ms in self.history
+            {"age_s": max(0, int(now - at)), "channel": channel, "outcome": outcome,
+             "elapsed_ms": ms, **screen}
+            for at, channel, outcome, ms, screen in self.history
         ]
         if self.last_latency is not None:
             result["last_response_ms"] = self.last_latency

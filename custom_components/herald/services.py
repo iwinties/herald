@@ -30,8 +30,12 @@ from . import camera_actions, camera_health, pro, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
-from .editor_fields import valid_stops
+from .editor_fields import (
+    BUTTONS, CHIP_TYPOGRAPHY, DETAILS, EFFECTS, PRO_BUTTONS, TYPOGRAPHY,
+    uses_card_effects, valid_detail, valid_stops,
+)
 from .preview import prepare_preview
+from .quick_controls import BUILTIN_LOOKS
 from .support import Announcement
 
 KEY = vol.Match(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}\Z")
@@ -86,7 +90,7 @@ STYLE_V2 = {
     "camera_header": vol.In(["bar", "overlay", "brief", "none"]),
     "live_badge": vol.In(["show", "dot", "dot_live", "hide"]),
     "live_badge_color": vol.Any("auto", COLOR),
-    "camera_buttons": vol.In(["always", "on_focus"]),
+    "camera_buttons": vol.In(["always", "on_focus", "floating"]),
     "wall_labels": vol.In(["show", "top", "hide"]),
     "media_fit": vol.In(["fit", "crop"]),
     "padding": vol.In(["compact", "normal", "roomy"]),
@@ -122,6 +126,30 @@ STYLE_V4 = {
 STYLE_V6 = {"focus_while_shown": bool}
 # Visible remote focus ring (PLAN-20261210-media-gaps T03/T04); TVs report focus_ring_v1.
 STYLE_FOCUS_RING = {"focus_ring": vol.In(["normal", "strong", "large"])}
+
+
+def _type_field(key, rule):
+    if isinstance(rule, list):
+        lo, hi, step = rule
+        return vol.All(integer, vol.In(range(lo, hi + 1, step)))
+    return vol.Any("inherit", FONT if key.endswith("_font") else WEIGHT)
+
+
+def _detail_field(key):
+    def validate(value):
+        if not valid_detail(key, value):
+            raise vol.Invalid(f"invalid {key}")
+        return value
+    return validate
+
+
+STYLE_DETAILS = {k: _detail_field(k) for k in DETAILS}
+CARD_EFFECTS = {
+    **{k: _detail_field(k) for k in EFFECTS},
+    "button_style": vol.In([*BUTTONS.split(), *PRO_BUTTONS]),
+}
+STYLE_TYPOGRAPHY = {k: _type_field(k, rule) for k, (_, rule) in TYPOGRAPHY.items()}
+CARD_STYLE = {**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING, **STYLE_TYPOGRAPHY, **STYLE_DETAILS, **CARD_EFFECTS}
 CHIP_STYLE_V2 = {k: STYLE_V2[k] for k in ("chip_size", "chip_padding")}
 CHIP_STYLE_V3 = {k: STYLE_V3[k] for k in ("blur", "surface", "gradient_stops")}
 DISPLAY_V2_KEYS = {"clock_pill", "clock_date", "clock_seconds", "chip_max_visible", "chip_layout", "hud_on_card"}
@@ -195,12 +223,14 @@ FIELDS = {
         "from": str,
         "buttons": vol.All([dict], vol.Length(max=6)),
         "camera_controls": camera_actions.CONTROLS,
+        "camera_navigation_first": bool,
+        "first_reply": bool,
         "camera_toggle": bool,
         "metrics": [dict],
         "web": dict,
         "image": dict,
         "video": dict,
-        "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING}, extra=vol.ALLOW_EXTRA),
+        "style": vol.Schema(CARD_STYLE, extra=vol.ALLOW_EXTRA),
         "priority": str,
         "icon": str,
     },
@@ -215,8 +245,10 @@ FIELDS = {
         "urls": vol.All(cv.ensure_list, vol.Length(min=0, max=16), [str]),
         "buttons": vol.All(cv.ensure_list, vol.Length(min=1, max=6), [dict]),
         "camera_controls": camera_actions.CONTROLS,
+        "camera_navigation_first": bool,
+        "first_reply": bool,
         "id": KEY, "title": str, "category": str, "look": str, "icon": str,
-        "style": vol.Schema({**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING}, extra=vol.ALLOW_EXTRA),
+        "style": vol.Schema(CARD_STYLE, extra=vol.ALLOW_EXTRA),
     },
     "set_hud": {"state": vol.In(["open", "closed"])},
     "focus_monitor": {"id": KEY},
@@ -242,7 +274,7 @@ FIELDS = {
         "package": vol.All(str, vol.Length(min=1, max=160)),
     },
     "clear_card": {"id": KEY, "category": str, "all": vol.In([True])},
-    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING}, extra=vol.ALLOW_EXTRA)},
+    "save_look": {"id": LOOK_ID, "name": str, "style": vol.Schema({**CHIP_FOCUS_STYLE, **CARD_STYLE}, extra=vol.ALLOW_EXTRA)},
     "delete_look": {"id": LOOK_ID},
     "set_display": {
         "clock_enabled": bool,
@@ -319,6 +351,8 @@ FIELDS = {
             **CHIP_FOCUS_STYLE,
             **CHIP_STYLE_V2,
             **CHIP_STYLE_V3,
+            **STYLE_DETAILS,
+            **{k: STYLE_TYPOGRAPHY[k] for k in CHIP_TYPOGRAPHY},
             **STYLE_FOCUS_RING,
             "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
             "icon_color": vol.Any("auto", COLOR),
@@ -339,7 +373,9 @@ FIELDS = {
         "message": str,
         "media": str,
         "audio": str,
-        "card": dict,
+        "card": vol.Schema({
+            "style": vol.Schema({**STYLE_TYPOGRAPHY, **STYLE_DETAILS, **CARD_EFFECTS}, extra=vol.ALLOW_EXTRA),
+        }, extra=vol.ALLOW_EXTRA),
         "show": bool,
         "from": str,
     },
@@ -720,7 +756,9 @@ async def require_flag(box, flag, message):
 
 FOCUS_HOLD_MESSAGE = "update the TV app to pause playback while a card is shown"
 MEDIA_HEADERS_MESSAGE = "update the TV app to send custom headers with image or camera URLs"
+DETAIL_MESSAGE = "Update the TV app to 0.8.0 or later to use patterns and stripes, background effects or premium buttons"
 STOPS_MESSAGE = "Update the TV app to use custom gradient stops"
+TYPOGRAPHY_MESSAGE = "update the TV app to use individual typography"
 FOCUS_RING_MESSAGE = "update the TV app to use the focus_ring style option"
 
 
@@ -750,26 +788,76 @@ def _uses_media_headers(data):
 NEW_BUILTIN_LOOKS_070 = pro.PRO_BUILTIN_LOOKS | frozenset({"viewport"})
 
 
-async def _prepare_card_payload(hass, box, data, preview):
-    try:
-        data = camera_actions.prepare(data, box.data or {})
-    except ValueError as exc:
-        raise Failure("prepare", str(exc)) from None
+async def _resolve_look(box, data, field="look"):
+    """Resolve a typed name on its own TV. IDs, including migrated IDs, take precedence."""
+    if field not in data:
+        return data
+    value = data[field].strip()
+    if value in BUILTIN_LOOKS or value in getattr(box, "custom_look_ids", ()):
+        resolved = value
+    else:
+        # A Look can be saved, renamed or deleted on the TV between HA snapshots.
+        # Fetch the current list only for typed names or as yet unseen IDs.
+        rows = (await request(box, "prepare", "GET", "looks")).get("looks", [])
+        ids = {
+            row["id"]: row.get("name")
+            for row in rows if isinstance(row, dict) and isinstance(row.get("id"), str)
+        }
+        if value in ids:
+            resolved = value
+        else:
+            matches = sorted(k for k, label in ids.items() if label == value and value)
+            if not matches:
+                raise Failure("prepare", "Unknown Look. Choose a preset or enter the exact saved name or ID on this TV.")
+            if len(matches) > 1:
+                raise Failure("prepare", "Several Looks have this name. Enter one of these IDs: " + ", ".join(matches))
+            resolved = matches[0]
+    # Multiple target TVs share the original service data.
+    return data if resolved == data[field] else {**data, field: resolved}
+
+
+async def _require_details(box, data):
+    look = data.get("look") or data.get("chip_look")
+    named = (isinstance(look, str) and look in pro.DETAIL_LOOKS
+             and look not in getattr(box, "custom_look_ids", frozenset()))
     style = data.get("style") or {}
+    if named or uses_card_effects(style) or DETAILS.keys() & style.keys():
+        await require_flag(box, "surface_detail_v1", DETAIL_MESSAGE)
+
+
+async def _require_style(box, style, *, persistent=False):
+    """Stored Looks and snapshot styles must round-trip without camera fallbacks."""
     if STYLE_V2.keys() & style.keys():
         await require_style_v2(box)
     if uses_style_v3(style):
         await require_style_v3(box)
     if uses_style_v4(style):
         await require_style_v4(box)
-    if uses_alpha_color(data):
-        await require_style_v5(box)
     if "focus_while_shown" in style:
         await require_flag(box, "focus_hold_v1", FOCUS_HOLD_MESSAGE)
     if "gradient_stops" in style:
         await require_flag(box, "gradient_stops_v1", STOPS_MESSAGE)
+    if TYPOGRAPHY.keys() & style.keys():
+        await require_flag(box, "typography_v1", TYPOGRAPHY_MESSAGE)
     if "focus_ring" in style:
         await require_flag(box, "focus_ring_v1", FOCUS_RING_MESSAGE)
+    if persistent and style.get("camera_buttons") == "floating":
+        await require_flag(box, "floating_icons_v1", "Update the TV app to 0.8.0 to save always-visible corner icons")
+    if persistent and CHIP_FOCUS_STYLE.keys() & style.keys():
+        await require_flag(box, "chip_actions_v1", "Update the TV app to use chip actions and reminder windows")
+
+
+async def _prepare_card_payload(hass, box, data, preview):
+    data = await _resolve_look(box, data)
+    await _require_details(box, data)
+    try:
+        data = camera_actions.prepare(data, box.data or {})
+    except ValueError as exc:
+        raise Failure("prepare", str(exc)) from None
+    style = data.get("style") or {}
+    await _require_style(box, style)
+    if uses_alpha_color(data):
+        await require_style_v5(box)
     if _uses_media_headers(data):
         await require_flag(box, "media_headers_v1", MEDIA_HEADERS_MESSAGE)
     if "metrics" in data:
@@ -818,38 +906,30 @@ async def card_action(hass, box, data, preview):
     card = await _prepare_card_payload(hass, box, data, preview)
     reply = await send_bound(box, "cards", card, retry="announce" in card)
     box.camera_controls.sent(data, reply)
+    if "reply_session" in data:
+        await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
     if camera_entity and isinstance(reply, dict) and isinstance(reply.get("id"), str):
         camera_health.remember_card(box, reply["id"], camera_entity)
     return reply
 
 
 async def simple(hass, box, name, data, preview):
+    if name in ("show_monitor", "set_chip", "set_display"):
+        data = await _resolve_look(box, data, "chip_look" if name == "set_display" else "look")
+    if name in ("show_monitor", "save_look", "set_chip", "set_display"):
+        await _require_details(box, data)
     needs_hud = (name == "set_hud" or name == "show_monitor" and "visibility" in data
                  or name == "set_display" and bool({"clock_visibility", "chip_visibility"} & data.keys()))
     if needs_hud:
         current = await request(box, "prepare", "GET", "settings")
         if "clock_visibility" not in current.get("display", {}):
             raise Failure("prepare", "update the TV app to use the HUD")
-    needs_style_v2 = (
-        (name in ("show_monitor", "save_look", "set_chip")
-         and bool(STYLE_V2.keys() & data.get("style", {}).keys()))
-        or (name == "set_display"
-            and (bool(DISPLAY_V2_KEYS & data.keys()) or data.get("hud_close_visibility") == "never"))
-    )
-    if needs_style_v2:
+    if name in ("show_monitor", "save_look", "set_chip"):
+        await _require_style(box, data.get("style") or {}, persistent=name == "save_look")
+    if name == "set_display" and (DISPLAY_V2_KEYS & data.keys() or data.get("hud_close_visibility") == "never"):
         await require_style_v2(box)
-    if name in ("show_monitor", "save_look", "set_chip") and uses_style_v3(data.get("style")):
-        await require_style_v3(box)
-    if name in ("show_monitor", "save_look") and uses_style_v4(data.get("style")):
-        await require_style_v4(box)
     if name in ("show_monitor", "save_look", "set_chip", "set_display") and uses_alpha_color(data):
         await require_style_v5(box)
-    if name in ("show_monitor", "save_look") and "focus_while_shown" in (data.get("style") or {}):
-        await require_flag(box, "focus_hold_v1", FOCUS_HOLD_MESSAGE)
-    if name in ("show_monitor", "save_look", "set_chip") and "gradient_stops" in (data.get("style") or {}):
-        await require_flag(box, "gradient_stops_v1", STOPS_MESSAGE)
-    if name in ("show_monitor", "save_look", "set_chip") and "focus_ring" in (data.get("style") or {}):
-        await require_flag(box, "focus_ring_v1", FOCUS_RING_MESSAGE)
     if name == "show_monitor" and _uses_media_headers(data):
         await require_flag(box, "media_headers_v1", MEDIA_HEADERS_MESSAGE)
     if name == "set_display" and (bool(DISPLAY_V3_KEYS & data.keys()) or data.get("chip_layout") == "grid"):
@@ -874,6 +954,8 @@ async def simple(hass, box, name, data, preview):
             prepared = camera_actions.prepare(data, box.data or {}, monitor=True)
             result = await send_bound(box, "monitors", webrtc.bind_monitor(box, prepared))
             box.camera_controls.sent(data, result)
+            if "reply_session" in data:
+                await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
             return result
         except ValueError as exc:
             raise Failure("prepare", str(exc)) from None
@@ -970,6 +1052,10 @@ async def simple(hass, box, name, data, preview):
         payload = rows[-1]["settings"]
         if uses_alpha_color(payload):
             await require_style_v5(box)
+        for part in (payload.get("display", {}), *payload.get("categories", []), *payload.get("looks", [])):
+            if isinstance(part, dict):
+                await _require_details(box, part)
+                await _require_style(box, part.get("style") or {}, persistent=True)
         if (box.data or {}).get("style_v3") is True:
             payload = {**payload, "replace": True}
         return await request(box, "request", "PUT", "settings", payload)
@@ -1261,8 +1347,14 @@ def update_snapshots(hass):
             "name": "Restore settings",
             "description": "Apply a saved settings snapshot to the selected TVs.",
             "fields": {
+                "device_id": {
+                    "name": "TVs",
+                    "description": "Leave both TV fields empty for all connected TVs.",
+                    "selector": {"device": {"integration": DOMAIN, "multiple": True}},
+                },
                 "entity_id": {
                     "name": "TV notification entities",
+                    "description": "Select TVs by entity name.",
                     "selector": {
                         "entity": {
                             "domain": "notify",
@@ -1275,19 +1367,17 @@ def update_snapshots(hass):
                     "name": "Snapshot",
                     "selector": {"select": {"options": ids}},
                 },
-                "device_id": {
-                    "name": "TVs",
-                    "selector": {"device": {"integration": DOMAIN, "multiple": True}},
-                },
             },
         },
     )
 
 
 def register(hass):
-    from . import motion
+    from . import button_receipts, motion, shared_replies
 
     motion.register(hass)
+    button_receipts.register(hass)
+    shared_replies.register(hass)
 
     # Serialize a camera's display changes from preview preparation through
     # delivery. A second toggle must see the first one's result. Scripts and
@@ -1421,6 +1511,8 @@ def register(hass):
             for box in boxes.values():
                 box.camera_prepare = dict(mon_report)
             data["streams"] = prepared_streams
+        if data.pop("first_reply", False):
+            hass.data[DOMAIN]["shared_replies"].start(data, boxes, bool(ids), call.service == "show_monitor")
         if call.service in ("announce", "play_sound") or (
             call.service == "show_card" and data.get("announce")
         ):

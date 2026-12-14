@@ -30,7 +30,7 @@ Inspect that card with `GET /v1/cards/update`. To dismiss it from the sender, us
 
 ## Try a camera button
 
-This example uses a paired TV running 0.7.8. Replace the sample RTSP URL with a reachable camera. The card stays open for 30 seconds. Press **Coming** or **Leave it**. The loop prints the selected ID without running a device action. **Expand** and **Dismiss** are handled on the TV.
+This example uses a paired TV running 0.7.8 or later. On 0.8.0, a paired handler can [confirm a kept press](../docs/API.md#post-v1buttonsconfirm). Replace the sample RTSP URL with a reachable camera. The card stays open for 30 seconds. Press **Coming** or **Leave it**. The loop prints the selected ID without running a device action. **Expand** and **Dismiss** are handled on the TV.
 
 ```bash
 (
@@ -105,14 +105,14 @@ herald -fsS -H @<(auth) -X DELETE "$box/v1/cards/outside"
 
 ## Show a frameless live camera
 
-Hide the header and Live label, crop the picture to fit and slide in the buttons on focus.
+Hide the header and Live label, crop the picture to fit and float two icons over it. Use `floating` only when `GET /v1/status` reports `floating_icons_v1: true`. On older TVs with `style_v4`, change it to `on_focus`.
 
 ```bash
 herald -fsS -H @<(auth) "$box/v1/cards" --json '{
   "category":"camera", "title":"Front Door",
   "video":{"url":"rtsp://porch.example/live","muted":true},
-  "buttons":[{"id":"expand","label":"Expand","action":"expand"},{"id":"dismiss","label":"Dismiss","action":"dismiss"}],
-  "style":{"placement":"top_right","size":"small","camera_header":"none","live_badge":"hide","camera_buttons":"on_focus","media_fit":"crop"}
+  "buttons":[{"id":"expand","icon":"mdi:fullscreen","action":"expand"},{"id":"dismiss","icon":"mdi:close","action":"dismiss"}],
+  "style":{"placement":"top_right","size":"small","camera_header":"none","live_badge":"hide","camera_buttons":"floating","camera_icon_buttons":"bottom_end","media_fit":"crop"}
 }'
 ```
 

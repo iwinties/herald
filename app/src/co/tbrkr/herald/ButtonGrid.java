@@ -6,6 +6,18 @@ final class ButtonGrid {
 
     private ButtonGrid() {}
 
+    static boolean compactIcons(String visibility, String corner, java.util.List<java.util.Map<String, Object>> buttons) {
+        return ("on_focus".equals(visibility) || "floating".equals(visibility)) && !"bar".equals(corner)
+                && !buttons.isEmpty() && buttons.stream()
+                .allMatch(button -> button.containsKey("icon") && !button.containsKey("label"));
+    }
+
+    /** Only swap the built-in fullscreen pair. User-chosen icons keep their meaning. */
+    static String icon(String name, String action, boolean expanded) {
+        return expanded && "expand".equals(action) && "mdi:fullscreen".equals(name)
+                ? "mdi:fullscreen-exit" : name;
+    }
+
     static int columns(int count) { return count == 4 ? 2 : Math.min(count, 3); }
 
     /** -1 means the arrow belongs to the surrounding card, monitor or HUD. */

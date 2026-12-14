@@ -171,9 +171,7 @@ final class ChipBoard {
         if (Entitlements.isProBuiltinLook(chip.look)) {
             entitlements.requirePro("the " + chip.look + " look");
         }
-        if (Entitlements.hasProStyleOverride(chip.style)) {
-            entitlements.requirePro("advanced chip visual effects");
-        }
+        entitlements.enforceStyle(null, chip.style, "advanced chip visual effects");
     }
 
     private static boolean quickControl(ChipSpec chip) {

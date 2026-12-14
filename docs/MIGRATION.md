@@ -309,12 +309,12 @@ For full styling options, see [Card styles and display policy](STYLES.md) and [H
 
 ## Free vs Herald Pro
 
-The feature list assumes 0.7.8 on the TV and in Home Assistant. [Check upgrade notes](../CHANGELOG.md#078) for mixed versions.
+The feature list assumes 0.8.0 on the TV and in Home Assistant. [Check upgrade notes](../CHANGELOG.md#080) for mixed versions.
 
 ### Included free (Apache 2.0)
 
 - Unlimited local notifications, remote/local/camera images, and live camera cards (RTSP, RTSPS, HLS, DASH, Home Assistant WebRTC relay, WHEP, MJPEG, snapshot, and timed-card Backup view).
-- Persistent camera monitors (`herald.show_monitor`), framing, single, rotating and wall views, and up to four shared buttons.
+- Persistent camera monitors (`herald.show_monitor`), framing, single, rotating and wall views, and up to four shared buttons. [Float icons over the picture](CAMERAS.md#floating-camera-icons) and [confirm presses from HA](HA_ACTIONS.md#confirm-a-button-press).
 - Cast and TV voice announcements (`herald.announce`, `herald.play_sound`, and spoken cards).
 - 10 built-in Looks (`classic`, `glass`, `minimal`, `banner`, `alert`, `pill`, `paper-note`, `night-shift`, `on-air`, `viewport`), plus custom Looks and Google Fonts.
 - Status chips, actionable HUD chips, and live countdown timer chips (`timer_entity`, `countdown_until`).
@@ -332,7 +332,7 @@ The feature list assumes 0.7.8 on the TV and in Home Assistant. [Check upgrade n
 - Embedded Home Assistant Lovelace and web cards (`web.url`, `web.lovelace_path`) and the Show a dashboard blueprint.
 - Native Metrics cards (`metrics`) with up to 6 key/value rows and progress bars, plus the Live Metrics card blueprint.
 - Up to 10 Quick Controls, a two-column grid, filled `quick_control` cards and panels with room titles, clocks, slide animations and idle timers. Adjust dimmers, fans, thermostats, volume and covers with the remote.
-- 14 extra Pro Looks (`terminal`, `daylight`, `spotlight`, `turntable`, `ember`, `editorial`, `chyron`, `ambient-glow`, `blueprint`, `swiss`, `terracotta`, `subtitle`, `vfd`, `quick-controls`) and visual effects (`blur`, `surface`, `frame_accent`, `edge_glow`).
+- 34 extra Pro Looks (`terminal`, `daylight`, `spotlight`, `turntable`, `ember`, `editorial`, `chyron`, `ambient-glow`, `blueprint`, `swiss`, `terracotta`, `subtitle`, `vfd`, `quick-controls`, `pit-lane`, `pink-press`, `lunar-tide`, `mint-grid`, `northern-lights`, `marquee`, `prism`, `after-rain`, `golden-hour`, `ridgeline`, `soundcheck`, `atlas`, `orbit`, `weave`, `aurora-glass`, `tidal-glass`, `fluted-glass`, `glass-orchid`, `liquid-pearl`, `levitate`), [16 background effects and five button finishes](STYLES.md#background-light), [patterns and stripes](STYLES.md#patterns-and-stripes), [individual typography](STYLES.md#individual-typography) and visual effects (`blur`, `surface`, `frame_accent`, `edge_glow`).
 - Up to 16 learned keys in the Remote shortcut edition with Accessibility. Assign a press, hold or double press to a Home Assistant trigger. Keep the classic shortcut alongside learned keys.
 - Switch cameras using `herald.select_monitor_feed`, `POST /v1/monitors/{id}/select` or the [Follow motion blueprint](HOME_ASSISTANT.md#follow-motion). Re-import the blueprint after updating the integration to 0.7.8. Keep any explicit monitor ID, including `follow`. Existing monitors need TV app 0.7.5 or later. Automatic opening, optional restart recovery and motion-only closing require selected TVs with TV app 0.7.8 or later.
 - Open apps or deep links and control playback and volume with `herald.launch_app`, `herald.media_command` and `media_player`. Home and Back also require Remote shortcut and Accessibility.

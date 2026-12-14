@@ -17,9 +17,10 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import RETRYABLE, ApiError, HeraldClient
-from . import camera_actions, camera_health, const, pro, webrtc
+from . import button_receipts, camera_actions, camera_health, const, pro, webrtc
 from .const import DOMAIN
-from .diagnostics import receiver_status
+from .diagnostics import receiver_status, visible_tv
+from .monitor_setup import MonitorReport
 from .services import update_snapshots
 from .support import AudioReceipts, CameraEvents, ConnectionHealth
 
@@ -70,6 +71,7 @@ class Box(DataUpdateCoordinator):
         self.auth_failed = False
         self.event_task = None
         self.health = ConnectionHealth()
+        self.button_receipts = button_receipts.ButtonReceipts()
         self._probe_task = None
         self.camera_events = CameraEvents()
         self.camera_controls = camera_actions.CameraControls()
@@ -77,6 +79,7 @@ class Box(DataUpdateCoordinator):
         self.camera_prepare = None
         self.last_camera_test = None
         self.probe_report = {}
+        self.monitor_report = MonitorReport()
         self.audio_receipts = AudioReceipts()
         self.snapshot_lock = asyncio.Lock()
         self.unreachable_since = None
@@ -349,6 +352,9 @@ class Box(DataUpdateCoordinator):
         started = time.monotonic()
         try:
             result = await self.client.request(method, path, *args, **kwargs)
+            if method == "GET" and path == "status" and isinstance(result, dict):
+                self.monitor_report.observe(result)
+                self.health.screen(result.get("screen_on"), result.get("screen_changed_s"))
             self.health.observe(path, started)
             return result
         except ApiError as exc:
@@ -516,6 +522,7 @@ class Box(DataUpdateCoordinator):
                         self.health.restarted()
                         self.camera_events = CameraEvents()
                         self.camera_controls = camera_actions.CameraControls()
+                        self.button_receipts = button_receipts.ButtonReceipts()
                         # A restarted receiver has no players: no close event will come for them.
                         # Requests it accepted since starting keep their tokens; reconcile finds them.
                         webrtc.receiver_restarted(self)
@@ -579,6 +586,14 @@ class Box(DataUpdateCoordinator):
                 delay = min(60, delay * 2)
 
     async def process_event(self, event):
+        # Keep correlation off entity state. Only a fresh kept button may expose it to HA.
+        event = dict(event)
+        receipt = event.pop("receipt", None)
+        event.pop("button_receipt", None)
+        session = event.pop("reply_session", None)
+        event.pop("first_reply", None)
+        event.pop("camera_control", None)
+        event.pop("camera_offered_at", None)
         kind = event["type"]
         if kind == "video.offer":
             webrtc.start_offer(self, event)
@@ -619,8 +634,11 @@ class Box(DataUpdateCoordinator):
                 self.quick_controls.on_card_ended(event.get("id"), event.get("reason"))
         elif kind == "sound":
             data["sound_playing"] = event["playing"]
-        elif kind == "screen":
+        elif kind == "screen" and type(event.get("on")) is bool:
             data["screen_on"] = event["on"]
+            # Events can be delayed after a disconnect. Only the TV's status supplies a reliable age.
+            data.pop("screen_changed_s", None)
+            self.health.screen(event["on"])
         elif kind == "hud":
             data["hud_open"] = bool(event.get("open"))
         elif kind == "announce.ended":
@@ -656,10 +674,19 @@ class Box(DataUpdateCoordinator):
         if kind in ("card.button", "card.ended", "card.skipped"):
             # Never trust a flag supplied by the receiver. Only mark a control
             # that HA actually offered to this TV and has not already handled.
-            event = dict(event)
-            event.pop("camera_control", None)
-            event.pop("camera_offered_at", None)
-            if offered := self.camera_controls.observe(event):
+            if kind == "card.button" and session != self.camera_controls.session_for(event.get("id")):
+                return
+            offered = self.camera_controls.observe(event)
+            if kind == "card.button":
+                if session is not None:
+                    if (not offered or not button_receipts.valid(receipt)
+                            or not self.hass.data[DOMAIN]["shared_replies"].reserve(self, event, receipt, session)):
+                        return
+                    event["first_reply"] = True
+                    event["button_receipt"] = receipt
+                elif self.button_receipts.observe(event, receipt):
+                    event["button_receipt"] = receipt
+            if offered:
                 event["camera_control"] = True
                 event["camera_offered_at"] = offered
         if kind == "chip.button" and self.quick_controls:
@@ -687,6 +714,16 @@ class Box(DataUpdateCoordinator):
 
 class BoxEntity(CoordinatorEntity):
     _attr_has_entity_name = True
+
+    def _tv(self):
+        data = self.coordinator.data
+        tv = data.get("tv") if isinstance(data, dict) else None
+        if not isinstance(tv, dict):
+            return {}
+        if data.get("tv_state_v1") is not True:
+            tv = {k: v for k, v in tv.items() if k not in {"app", "media"}}
+        # Permission changes can race a queued app or playback event. Never resurface old metadata.
+        return visible_tv(tv)
 
     def __init__(self, box, key):
         super().__init__(box)

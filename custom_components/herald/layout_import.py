@@ -4,13 +4,43 @@ import hashlib
 import json
 import re
 
-from .editor_fields import HUD, HUD_KEYS, TILES, VISUAL, valid_stops
+from .editor_fields import DETAILS, HUD, HUD_KEYS, TILES, TYPOGRAPHY, VISUAL, uses_card_effects, valid_detail, valid_named_font, valid_stops, valid_typography
 from .pro import FREE_QUICK_CONTROLS, is_pro_style_override
 from .quick_controls import MAX_QUICK_CONTROLS, QUICK_CONTROL_DOMAINS
 
 
-class UnsupportedStops(ValueError):
+class UnsupportedDesign(ValueError):
+    """A validated Studio design needs a capability this receiver does not advertise."""
+
+
+class UnsupportedIcons(UnsupportedDesign):
+    """The TV cannot keep floating camera buttons on screen."""
+
+    error = "design_update_icons"
+
+
+class UnsupportedStops(UnsupportedDesign):
     """A design requires a newer receiver."""
+
+    error = "design_update_stops"
+
+
+class UnsupportedDetails(UnsupportedDesign):
+    """The TV needs an update for the selected surface or buttons."""
+
+    error = "design_update_detail"
+
+
+def uses_details(design):
+    return uses_card_effects(design["style"]) or bool(DETAILS.keys() & design["style"].keys()) or any(
+        t.get(k, "inherit") != "inherit" for t in design.get("tiles", []) for k in DETAILS
+    )
+
+
+class UnsupportedTypography(UnsupportedDesign):
+    """The TV cannot read individual text settings yet."""
+
+    error = "design_update_typography"
 
 
 def _unique(pairs):
@@ -32,9 +62,13 @@ def _fields(values, specs):
         raise ValueError
     for key, value in values.items():
         _, rule = specs[key]
-        if isinstance(rule, list):
+        if key in TYPOGRAPHY:
+            valid = valid_typography(key, value)
+        elif isinstance(rule, list):
             lo, hi, step = rule
             valid = type(value) is int and lo <= value <= hi and (value - lo) % step == 0
+        elif rule in ("mask", "tile-mask"):
+            valid = (rule == "tile-mask" and value == "inherit") or valid_detail(key, value)
         elif rule in ("stops", "tile-stops"):
             valid = (rule == "tile-stops" and value == "inherit") or valid_stops(value)
         elif rule == "boolean":
@@ -42,9 +76,7 @@ def _fields(values, specs):
         elif key in ("icon", "icon_on", "icon_off") and isinstance(value, str) and value.startswith("mdi:"):
             valid = re.fullmatch(r"mdi:[a-z0-9-]{1,60}", value)
         elif key in ("font", "chip_tooltip_font") and isinstance(value, str) and ":" in value:
-            valid = len(value) <= 64 and re.fullmatch(
-                r"(?:system:[a-z0-9][a-z0-9-]{0,55}|google:[A-Za-z0-9][A-Za-z0-9 ]{0,56}(?::[1-9]00)?)", value
-            )
+            valid = valid_named_font(value)
         elif rule in ("color", "auto-color"):
             valid = isinstance(value, str) and (
                 rule == "auto-color" and value == "auto"
@@ -137,9 +169,19 @@ def bind_controls(design, entities, old):
     for entity, label, tile in zip(entities, design["labels"], design["tiles"], strict=True):
         options_for_tile = {**overrides.get(entity, {}), "name": label}
         per_tile = dict(options_for_tile.get("style") or {})
+        # A new design must not resurrect an image from an older panel.
+        if per_tile.get("pattern") == "custom":
+            for key in DETAILS:
+                if key == "pattern" or key.startswith("pattern_"):
+                    per_tile.pop(key, None)
+        else:
+            per_tile.pop("pattern_tile", None)
+        # Numeric tile fields inherit by omission, including in older designs.
+        for key in ("pattern_mode", "pattern_x", "pattern_y", "pattern_scale"):
+            per_tile.pop(key, None)
         for key, value in tile.items():
             target = per_tile if key in HUD_KEYS else options_for_tile
-            if value == "inherit" or (value == "auto" and key not in ("chip_shape", "gradient_stops")):
+            if value == "inherit" or (value == "auto" and key not in ("chip_shape", "gradient_stops", "pattern_tile")):
                 target.pop(key, None)
             else:
                 target[key] = value

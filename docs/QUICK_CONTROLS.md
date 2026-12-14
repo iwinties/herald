@@ -23,7 +23,7 @@ Dim the lights, check the garage or open a live camera with your TV remote. Quic
 
 The preview uses sample data and assumes the Glass Look for chips. Your TV’s Look, fonts, video, motion, clipping and live states may differ.
 
-Choose **Keep local** to stop sharing [private layout examples](PRIVACY.md#private-studio-examples) from this browser. Your control labels stay out of those examples. Public listing is a separate choice in Home Assistant.
+When private review is on, Studio can save your design and control labels in [private examples](PRIVACY.md#private-studio-examples) for up to 30 days. Choose **Keep local** before editing to stop new examples from this browser. Listing a theme publicly is a separate choice in Home Assistant.
 
 **Gradients.** Open **Colors & frame → Surface** to try a [gradient, sweep or radial fill](STYLES.md#gradient-stops). Set the three stops for the bar or override a control under **Individual tiles**. **Use bar stops** follows later bar edits. **Reset stops** restores the automatic preset for that tile.
 
@@ -37,6 +37,8 @@ You can enter `system:family` or `google:Family` in **Font**. A suffix such as `
 
 Studio hosts Latin samples. It may substitute fonts for unlisted families, missing characters or unsupported weights. Your TV may download the font separately.
 
+**Chip text.** In **Type & icon → Individual typography**, choose **Chips**. Set a separate family, weight or size for the panel’s chip text. A per-entity style can override it, for example `style: {chip_font: mono, chip_font_weight: medium, chip_text_scale: 110}`. The dock title, clock and focus tooltip stay separate. Try it free in Studio. Applying [individual typography](STYLES.md#individual-typography) needs Pro. On Free or an older TV, Quick Controls keeps the saved choices and sends the shared settings.
+
 **Preview size.** Switch between **TV scale** for placement and **Close-up** for detail. Studio scales a 1080p layout to fit your screen. A TV’s preferred font, category and live state can affect the result.
 
 **HA YAML.** [Build an action](CAMERAS.md#generate-the-yaml) for a card, monitor or status chip. Preview buttons and copy the show action, event automation and clear action. This does not use a saved design import.
@@ -45,7 +47,15 @@ Studio hosts Latin samples. It may substitute fonts for unlisted families, missi
 
 Browse the [theme gallery](https://herald.tbrkr.co/themes.html) or enter a code such as `HT-XXXX-XXXX`. Select a thumbnail to see the placement. **Edit a copy** opens your own draft.
 
-**Free TV Looks** includes all 10 Free Looks. Editable copies leave out Pro effects such as blur, just as copies on the TV do. Selecting the original on your TV uses no import. The 14 Pro Looks require Pro on the TV and aren’t available as editable presets.
+**Free TV Looks** includes all 10 Free Looks. Editable copies leave out Pro effects such as blur, just as copies on the TV do. Selecting the original on your TV uses no import. **New TV Looks** lets you edit 20 of the 34 Pro Looks. The [16 light effects and five button finishes](STYLES.md#background-light) appear on cards. Their colors and typography carry over to controls. In Quick Controls, **Try a tile style** applies those colors, patterns and text settings to your existing layout. It keeps your labels, tile order and individual overrides.
+
+Use **Colors & frame** to change the group palette or mix a custom accent. This updates the background, text, focus, tooltips and state colors. Your per-tile overrides still win. Chips and panels stay still. [Glass edge](STYLES.md#glass-edge) and animated backgrounds are for cards.
+
+In **Colors & frame**, set a [pattern or edge stripe](STYLES.md#patterns-and-stripes) for the whole set. Under **Individual tiles**, select one control and change its pattern or stripe. Choose **Inherit** to match the other tiles. A named TV Look can style the dock too.
+
+Choose [Draw or import a pattern](STYLES.md#draw-or-import-a-pattern) for the bar or a single control. A small symbol such as a paw print works well. Use **Pattern layout → Single** to show the symbol once or **Repeat** to fill the tile. Set X and Y to 50 for the center. Drag the pin to move the pattern and change **Pattern size** to scale it. Under **Individual tiles**, **Use bar position** restores the bar’s position and size. **Inherit** on Pattern restores the bar’s pattern and clears tile-specific adjustments. Custom patterns require Pro. When you replace the design, Home Assistant clears previous custom artwork on the controls you selected. Other local settings such as what happens when you press a button are preserved.
+
+**Compare with Free** previews your current design and its Free version. Choose **Keep editing** to return without changing your draft.
 
 Try Pro settings in Studio without a key. Studio shows which features need Pro and never reads your license. **Use Free settings** removes paid effects and keeps the first 3 controls. **Undo** restores the draft.
 
@@ -53,19 +63,23 @@ To practice on a Free TV, open **Herald Pro → Try a sample room**. Press **OK*
 
 ### Apply to one TV
 
-Each Home Assistant installation includes **two successful imports of Free designs**. All paired TVs share them. Full design codes and short theme codes count toward the same limit. Pro on the selected TV allows unlimited imports.
+Each Home Assistant installation includes **one free import** across all TVs. Use it for a Free Look or a Quick Controls panel, with a full design code or a short theme code. Only a successful save counts. Pro on the selected TV allows unlimited imports.
 
 - For 24 hours after the first save, edit that design on the same TV under the same name and type. Edits don’t extend the deadline.
-- After that, a change uses another import. Repeating the last identical save with the same entities is free.
-- Canceled and failed saves don’t count. Your saved designs and manual Free settings keep working.
+- After that, changes through Studio imports require Pro. Repeating the last identical save with the same entities is free.
+- Canceled or failed saves, previews, YAML copies and choosing an included Look directly on the TV use no imports. You can still adjust Free settings by hand.
+
+**Upgrading to 0.8.0?** Earlier free imports count. If you already used one or both, you keep each saved design and the remainder of its 24 hours. The update doesn’t grant a new import.
+
+If you see **Free import already used**, choose **Enter another code** to adjust an eligible design. Choose **Herald Pro** to enter your key and return to the same design once the TV confirms activation. If you activated Pro on the TV, choose **Check this TV again**. Either way, review the design and confirm the save.
 
 Keep the TV online. Home Assistant checks it over the paired connection when you confirm. The TV enforces Look, effect and control limits.
 
 1. In Studio, choose **Apply or share → Copy design code**. In the gallery, choose **Copy theme code**. To move a draft to your phone first, scan the QR code and copy the design code there. Scanning doesn’t change the TV or require a camera on it.
-2. In Home Assistant, open **Settings → Devices & services → Herald**. Choose the TV and **Configure → Import website design**. If the option is missing, update both the integration and TV app to matching versions that support imports.
-3. Paste the code. Reporting the result to Herald is optional and off for every attempt. Review the TV, design and control order. Choose a different local entity for each numbered slot. Select **Apply to this TV**, then **Submit**.
+2. In Home Assistant, open **Settings → Devices & services → Herald**. Choose the TV and **Configure → Design Studio → Import a design**. If the option is missing, update both the integration and TV app to matching versions that support imports.
+3. Paste the code and choose **Review design**. Reporting the result to Herald is optional and off for every attempt. Choose a different local entity for each numbered slot. Check **I checked the TV and design**, then select **Apply to this TV**.
 
-**For a Look**, note the ID shown at review. Reusing the design name replaces that website Look. Choose it under **Looks** on the TV or use its ID in an automation.
+**For a Look**, note the ID shown at review. Reusing the design name replaces that website Look. Choose it under **Looks** on the TV. For a card, chip, monitor or the default chip Look in Home Assistant, use its ID or exact name. Use the ID if the name appears twice.
 
 **For Quick Controls**, the design replaces that TV’s panel and updates the selected labels. Open the HUD to see it. Existing actions, confirmations and other overrides you didn’t edit remain. Check them before using the controls, since they can take priority over panel defaults.
 
@@ -76,9 +90,9 @@ Studio creates previews and QR links in your browser. Anyone with the link can r
 ### Share a theme with Pro
 
 1. Use generic names and labels. In Studio, choose **Apply or share → Copy design code**.
-2. In Home Assistant, select a Pro TV under **Herald**. Choose **Configure → Shared themes → Share a design**. Paste the full code and review what others will see.
-3. Leave **List this theme in the public gallery** off to keep the copy unlisted. Anyone with the code or link can open it. Confirm and save your short code. Later edits stay in your draft.
-4. To withdraw the theme, use **Shared themes → Remove a theme** with the same household license. Enter the code and confirm. Copies others saved still work.
+2. In Home Assistant, select a Pro TV under **Herald**. Choose **Configure → Design Studio → Share a design**. Paste the full code and choose **Review theme** to see what others will receive.
+3. Leave **List this theme in the public gallery** off to keep the copy unlisted. Anyone with the code or link can open it. Confirm, select **Share theme** and save your short code. Later edits stay in your draft.
+4. To withdraw the theme, use **Configure → Design Studio → Remove a theme** with the same household license. Enter the code, confirm and select **Remove theme**. Copies others saved still work.
 
 Sharing leaves your TV and import allowance unchanged. Sharing and removal require an online connection to Herald, a check of the selected TV and a signed household license synced to Home Assistant. If the TV has Pro but the license is missing, check **Configure → Herald Pro**. The shared design contains no license, TV address, entity IDs or actions.
 
@@ -96,7 +110,7 @@ Short codes need an online lookup. Full design codes work locally. Gallery count
 1. In Home Assistant, open **Settings → Devices & services → Herald**. Select your TV and choose **Configure → Quick Controls**. You can also manage **Herald Pro** from **Configure**.
 2. Under **Entities to show**, choose up to 3 entities with Free or 10 with [Herald Pro](https://herald.tbrkr.co/#pro). The TV keeps your order.
 3. Choose **Control appearance**, **HUD position** (default **Bottom right**), **Bar layout** and **Look**. Open **Panel and dock**, **HUD behavior and labels** or **Advanced YAML overrides** for more options.
-4. To shorten names, select **Customize entity labels next**. Choose **Submit**.
+4. Choose **Save controls**. To shorten names, select **Customize entity labels next** before saving, then edit the names and choose **Save labels**.
 5. Open the HUD. In the Remote shortcut edition, enable **Hold Back** and set **Display → More options → Shortcut opens → HUD**, then hold Back. On either edition, call `herald.set_hud` with `state: open` or toggle `switch.<tv>_hud`.
 
 With a Quick Controls drawer or `hud_close_visibility: never`, the HUD focuses the first control. Press **OK** to use it.
@@ -137,7 +151,7 @@ These settings apply to Quick Controls separately from your other status chips.
 
 | Option | Values | Default |
 |---|---|---|
-| **Look** | Match TV status chips, pick one of [24 built-in Looks](STYLES.md#named-looks) or use a custom Look. It sets the dock background, border, title, tiles, focus ring, corners, font and tooltips. With Pro, try `quick-controls` for slate and ice blue. | Match TV status chips |
+| **Look** | Match TV status chips, pick one of [44 built-in Looks](STYLES.md#named-looks) or use a custom Look. It sets the dock background, border, title, tiles, focus ring, corners, font and tooltips. With Pro, try `quick-controls` for slate and ice blue. | Match TV status chips |
 | **HUD position** | `bottom_right`, `bottom`, `bottom_left`, `top_right`, `top`, `top_left` | `bottom_right` |
 | **Bar layout** | `row`, `column`, `auto` or `grid` (Pro). A grid has two columns on the sides or two rows at the top and bottom. | `row` (Free) or `grid` (Pro) |
 | **Dock backdrop** | `scrim` (dark backdrop), `none` (floating) or `panel` (rounded panel, Pro) | `scrim` (Free) or `panel` (Pro) |
@@ -329,4 +343,4 @@ sequence:
 | A dimmed tile won’t take focus | Check for `unavailable` or `unknown`. Sensors, PIN-protected locks and alarm panels can be read-only. |
 | A lock or garage door doesn’t respond | Press **OK** again within 3.5 seconds while the confirmation appears. |
 | Only a few controls appear | Check **Display → Visible chips per bar** (`chip_max_visible`). On older versions, look for a 12-chip limit warning in the Home Assistant logs. |
-| A title or color stayed on the TV | Open **Configure → Quick Controls**, clear the field or choose **Auto** for opacity, then select **Submit**. Herald checks the live settings and clears removed fields even after a restart. |
+| A title or color stayed on the TV | Open **Configure → Quick Controls**, clear the field or choose **Auto** for opacity, then select **Save controls**. Herald checks the live settings and clears removed fields even after a restart. |

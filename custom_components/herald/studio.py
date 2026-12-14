@@ -19,7 +19,10 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 WINDOW = 24 * 60 * 60
-LIMIT = 2
+LIMIT = 1
+# 0.7.7 and 0.7.8 could save two designs. Honor both deadlines and exact
+# retries on upgrade. Admission and the stored history bound are independent.
+MAX_STORED_IMPORTS = 2
 
 
 async def report_outcome(hass, outcome):
@@ -166,7 +169,7 @@ class Allowance:
         if self.rows is None:
             data = await self.store.async_load()
             rows = data.get("rows") if isinstance(data, dict) else ([] if data is None else None)
-            if not isinstance(rows, list) or len(rows) > LIMIT or any(
+            if not isinstance(rows, list) or len(rows) > MAX_STORED_IMPORTS or any(
                 not isinstance(row, dict)
                 or type(row.get("until")) is not int or not 0 < row["until"] < 10**10
                 or any(not isinstance(row.get(key), str) or len(row[key]) != 64
@@ -182,10 +185,14 @@ class Allowance:
                     return "adjust", row
                 if row["last"] == fingerprint:
                     return "retry", row
+                # At review time a Quick Controls panel has no entity bindings
+                # yet. Only a previously imported target can be an exact retry.
+                if len(self.rows) >= LIMIT:
+                    return "limit", row
                 break
         return ("new" if len(self.rows) < LIMIT else "limit"), None
 
-    async def review(self, target, fingerprint):
+    async def review(self, target, fingerprint, *, needs_bindings=False):
         async with self.lock:
             await self.load()
             mode, row = self.check(target, fingerprint)
@@ -195,9 +202,16 @@ class Allowance:
             if mode == "retry":
                 return mode, "Nothing changed. Saving again won’t use another import."
             if mode == "limit":
-                return mode, "You’ve used both free imports. Saved designs still work. Activate Pro for unlimited imports."
-            return mode, (f"{LIMIT - len(self.rows)} of {LIMIT} free imports left. "
-                          "Saving uses one. You have 24 hours to edit on this TV under the same name and type.")
+                if needs_bindings and row is not None:
+                    return "reapply", (
+                        "The adjustment period has ended. Choose the same entities in the same order "
+                        "to reapply the last saved panel for free. Changes require Pro."
+                    )
+                return mode, ""
+            return mode, (
+                "Saving uses your one free import across all TVs in this Home Assistant installation. "
+                "You can adjust this design on this TV for 24 hours. Keep its name and type the same."
+            )
 
     async def apply(self, target, fingerprint, reviewed, is_pro, save):
         async with self.lock:

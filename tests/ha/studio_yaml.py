@@ -49,6 +49,25 @@ async def exercise(hass, a, b, root):
     for kind, sample in samples.items():
         data = sample["action"]["data"]
         chip = kind == "chip"
+        typographic = {k: v for k, v in data["style"].items() if k.endswith(("_font", "_font_weight", "_text_scale"))}
+        expected = {}
+        if kind in ("card", "single"):
+            expected.update(title_font="google:Rubik:300", title_font_weight="medium", title_text_scale=125)
+        if kind == "card":
+            expected.update(body_font="system:serif", body_text_scale=85, button_font_weight="bold")
+        if chip:
+            expected.update(chip_font="mono", chip_text_scale=110)
+        assert typographic == expected, (kind, typographic)
+        lighting = {"background_effect": "prism", "effect_motion": "slow", "effect_strength": 70, "button_style": "cut",
+                    "effect_color": "#218EBE", "effect_highlight_color": "#FFE9AE"}
+        if kind in ("card", "camera", "chip"):
+            lighting.update(background_effect="layers", effect_scale=120, effect_x=50, effect_y=50)
+        assert {k: v for k, v in data["style"].items() if k in lighting} == ({} if chip else lighting), kind
+        for key, value in {"pattern": "custom", "pattern_tile": "pt1:" + "1b" * 144,
+                           "pattern_spacing": "wide", "pattern_opacity": 20,
+                           "pattern_scale": 250, "pattern_x": 0, "pattern_y": 100, "pattern_mode": "single",
+                           "stripe": "right", "stripe_color": "#EADDFF"}.items():
+            assert data["style"].get(key) == value, (kind, key, data["style"])
         ident = data["id"]
         assert sample["clear"]["data"] == {"id": ident, "entity_id": tv}
         for feed in data.get("streams", [data.get("video")]):
@@ -60,6 +79,7 @@ async def exercise(hass, a, b, root):
             sent = a.seen("POST", "cards")[-1]
             assert sent["title"] == "ON" and sent["message"] == "A: #1, 'quoted' and \"safe\".\n- second line"
             assert sent["style"]["background"] == "#123456"
+            assert sent["style"]["effect_scale"] == 120
             assert "camera_header" not in data["style"] and "camera_header" not in sent["style"]
         elif kind == "camera":
             sent = a.seen("POST", "cards")[-1]
@@ -76,17 +96,29 @@ async def exercise(hass, a, b, root):
             else:
                 assert "title" not in data
                 assert sent["streams"][0]["name"] == "Front door"
+        sent_style = a.chips[ident]["style"] if chip else sent["style"]
+        assert all(sent_style[k] == v for k, v in expected.items()), sent_style
         if kind == "rotate":
             assert "buttons" not in sent
-            assert [feed["buttons"][0]["label"] for feed in sent["streams"]] == ["Coming", "Lamp"]
+            assert [feed["buttons"][0]["id"] for feed in sent["streams"]] == ["coming", "coming"]
+            assert all("label" not in button for feed in sent["streams"] for button in feed["buttons"])
             assert "script.lamp" not in str(sent)
             controls = [(i, button) for i, stream in enumerate(data["streams"])
                         for button in stream["buttons"] if button["action"] == "event"]
         else:
             controls = [(None, data["button"])] if chip else [
                 (None, v) for v in data["buttons"] if v["action"] == "event"]
+        if kind in ("camera", "wall", "single", "rotate"):
+            assert all("label" not in btn for btn in sent.get("buttons", []))
+            if kind == "single":
+                assert sent["style"]["camera_buttons"] == "always" and sent["style"]["camera_icon_buttons"] == "bar"
+            else:
+                assert sent["style"]["camera_buttons"] == ("on_focus" if kind == "wall" else "floating")
+                assert sent["style"]["camera_icon_opacity"] == 0 and sent["style"]["camera_header"] == "none"
+                assert sent["style"]["camera_icon_buttons"] == "top_end"
         for index, control in controls:
             count = len(notices)
+            confirmations = len(a.seen("POST", "buttons/confirm"))
             event = {"type": "chip.button" if chip else "card.button", "id": ident,
                      "button": control["id"], "seq": 100 + count, "time": int(time.time() * 1000)}
             if index is not None:
@@ -94,11 +126,17 @@ async def exercise(hass, a, b, root):
                 await hass.async_block_till_done()
                 assert len(notices) == count, notices
                 event["stream_index"] = index
+            # Include one legacy kept press, with no receipt on either end.
+            if control.get("keep") and not chip and not (kind == "wall" and control["id"] == "delivery"):
+                event["receipt"] = "h_" + f"{count:032x}"
             await y.process_event(event)
             await hass.async_block_till_done()
             assert len(notices) == count
+            assert not b.seen("POST", "buttons/confirm")
             await x.process_event(event)
             await hass.async_block_till_done()
+            replies = a.seen("POST", "buttons/confirm")[confirmations:]
+            assert replies == ([{"receipt": event["receipt"]}] if "receipt" in event else []), replies
             if index == 1 and control["id"] == "coming":
                 assert [n[0] for n in notices[count:]] == ["script", "tts"], notices
                 assert notices[-1][2]["message"] == "The light is on."

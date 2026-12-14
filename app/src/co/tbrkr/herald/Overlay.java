@@ -64,7 +64,7 @@ final class Overlay implements CardBoard.Display {
     private final Map<String, ChipBar> bars = new HashMap<>();
     private final Map<String, ChipBar> retiringBars = new HashMap<>();
     private final ChipPulse pulses = new ChipPulse();
-    private int chipRevision = -1;
+    private long chipRevision = -1;
     /** Clock, chip and card typefaces; a Google Font arriving redraws the chip rows and clock (T12). */
     final Fonts fonts;
     private java.util.Locale chipLocale;
@@ -586,8 +586,8 @@ final class Overlay implements CardBoard.Display {
         }
         boolean inGrid = bar.isGrid();
         boolean verticalBar = bar.isVertical();
-        Map<String,Object> style = settings.chipVisual((String)selectedChip.get("look"));
-        style.putAll(Settings.object(selectedChip.getOrDefault("style",Json.fields()),"style"));
+        Map<String,Object> style = settings.chipVisual((String)selectedChip.get("look"),
+                Settings.object(selectedChip.getOrDefault("style",Json.fields()),"style"));
         Map<?, ?> btn = (Map<?, ?>) selectedChip.get("button");
         String label = (String) btn.get("label");
         boolean steppable = Boolean.TRUE.equals(btn.get("step"));
@@ -1435,6 +1435,11 @@ final class Overlay implements CardBoard.Display {
         this.chips = chips;
         this.images = images;
         fonts = new Fonts(service.getFilesDir(), workers, () -> main.post(() -> {
+            if (closed) return;
+            if (service.entitlements().isPro()) {
+                for (Window window : windows.values())
+                    if (window.view != null) window.view.fontsReady();
+            }
             chipRevision = -1;
             changed();
         }));
@@ -1458,6 +1463,14 @@ final class Overlay implements CardBoard.Display {
             main.postDelayed(this, 500);
         }
     };
+
+    @Override public void buttonConfirmed(CardSpec spec, int index, String receipt) {
+        main.post(() -> {
+            Window w = windows.get(spec.id);
+            if (!closed && w != null && w.view != null && w.view.spec == spec
+                    && cards.currentConfirmation(spec, receipt)) w.view.markConfirmed(index);
+        });
+    }
 
     @Override public void changed() {
         main.removeCallbacks(redraw);
@@ -1803,6 +1816,7 @@ final class Overlay implements CardBoard.Display {
                 w.isMonitor = e.monitor != null;
                 w.browsing = e.monitor != null && !e.controls;
                 w.view.buttonFocus(w.owner && selectedChip == null, paused, w.browsing);
+                if (e.shared != null) w.view.showReply(cards.replyLabel(e.spec));
                 w.syncBack();
                 if (w.view.edgeGlowOnly) continue;
                 boolean full = "fullscreen".equals(w.view.placement);
@@ -2088,7 +2102,7 @@ final class Overlay implements CardBoard.Display {
                 clearBars(true);
                 return;
             }
-            int revision = settings.revision();
+            long revision = settings.chipVisualRevision();
             java.util.Locale locale = service.getResources().getConfiguration().getLocales().get(0);
             Map<String, Integer> widths = chipWidths(size);
             boolean widthChanged = false;

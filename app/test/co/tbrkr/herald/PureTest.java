@@ -557,6 +557,8 @@ public final class PureTest {
         focusWhileShown();
         pass("buttons default to the event action");
         buttonIcons();
+        buttonConfirmations();
+        sharedReplies();
         pass("buttons accept an icon and may then omit the label");
         cardCorners();
         buttonGrid();
@@ -690,6 +692,9 @@ public final class PureTest {
         pass("looks: custom looks are saved, replaced at capacity, listed, used and deleted, with categories and the chip look falling back to glass");
         lookErrors();
         pass("looks: built-in looks are read-only and bad look writes, a missing style and unknown looks are refused with the documented errors");
+        typography();
+        surfaceDetails();
+        lightAndButtons();
         visualFields();
         pass("styles: the new visual fields and size full validate");
         iconValues();
@@ -818,7 +823,10 @@ public final class PureTest {
         for (Look look : tiles.keySet()) tileIds.add(look.id);
         eq(Arrays.asList("classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air",
                 "viewport", "terminal", "daylight", "spotlight", "turntable", "ember", "editorial", "chyron", "ambient-glow",
-                "blueprint", "swiss", "terracotta", "subtitle", "vfd", "quick-controls", "kids"), tileIds, "tile order");
+                "blueprint", "swiss", "terracotta", "subtitle", "vfd", "quick-controls",
+                "pit-lane", "pink-press", "lunar-tide", "mint-grid", "northern-lights", "marquee", "prism", "after-rain", "golden-hour",
+                "ridgeline", "soundcheck", "atlas", "orbit", "weave", "aurora-glass",
+                "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate", "kids"), tileIds, "tile order");
         eq(Arrays.asList("Doorbell", "Camera"), tiles.get(tileSettings.look("classic")), "classic uses");
         eq(Arrays.asList("Media"), tiles.get(tileSettings.look("kids")), "custom uses");
         eq(Arrays.asList(), tiles.get(tileSettings.look("pill")), "unused look");
@@ -1738,9 +1746,9 @@ public final class PureTest {
                 "button_shape", "pill", "button_background", "#282D38", "button_text_color", "#E4E8F0",
                 "button_focus_background", "#FFFFFF", "button_focus_text_color", "#14171E",
                 "chip_focus_background", "#FFFFFF", "chip_focus_text_color", "#14171E", "chip_focus_border_color", "#FFFFFF"));
-        String[] ids = "classic glass minimal banner alert pill paper-note night-shift on-air viewport terminal daylight spotlight turntable ember editorial chyron ambient-glow blueprint swiss terracotta subtitle vfd quick-controls".split(" ");
+        String[] ids = "classic glass minimal banner alert pill paper-note night-shift on-air viewport terminal daylight spotlight turntable ember editorial chyron ambient-glow blueprint swiss terracotta subtitle vfd quick-controls pit-lane pink-press lunar-tide mint-grid northern-lights marquee prism after-rain golden-hour ridgeline soundcheck atlas orbit weave aurora-glass tidal-glass fluted-glass glass-orchid liquid-pearl levitate".split(" ");
         List<?> rows = (List<?>) ok(f.route("GET", "looks", Json.fields())).get("looks");
-        eq(ids.length, rows.size(), "twenty-four looks");
+        eq(ids.length, rows.size(), "all built-in Looks");
         for (int i = 0; i < ids.length; i++) {
             Map<String, Object> row = Settings.object(rows.get(i), "look");
             eq(ids[i], row.get("id"), "built-in order");
@@ -1756,7 +1764,10 @@ public final class PureTest {
                 int pos = nonAmbient.indexOf(ids[i]);
                 eq(List.of("outline", "raised", "underline",
                         "solid", "outline", "solid", "solid", "solid", "outline", "underline", "solid",
-                        "outline", "solid", "solid", "outline", "outline", "solid").get(pos),
+                        "outline", "solid", "solid", "outline", "outline", "solid",
+                        "solid", "solid", "raised", "solid", "glass", "neon", "cut", "keycap", "ticket",
+                        "glass", "neon", "ticket", "keycap", "cut", "glass",
+                        "glass", "glass", "glass", "glass", "glass").get(pos),
                         overrides.get("button_style"), "new Look finish for " + ids[i]);
             }
             Map<String, Object> fields = Json.parse(Json.stringify(f.settings.resolve("general", ids[i], null).fields));
@@ -1881,6 +1892,416 @@ public final class PureTest {
         eq(before, failing.document(), "failed saves preserve full document");
     }
 
+    static void lightAndButtons() throws IOException {
+        Fake f = new Fake();
+        Entitlements tier = Entitlements.memory(false);
+        f.settings.setEntitlements(tier);
+        f.chips.setEntitlements(tier);
+        eq(0, SurfaceDetails.period("normal", false), "disabled animations");
+        eq(0, SurfaceDetails.period("still", true), "static");
+        eq(6500, SurfaceDetails.period("normal", true), "normal loop");
+        eq(13000, SurfaceDetails.period("slow", true), "slow loop");
+        eq("none", f.settings.effective("general").get("background_effect"), "opt in only");
+        eq("still", f.settings.effective("general").get("effect_motion"), "defaults to still");
+        ok(f.route("POST", "cards", Json.fields("title", "Reset", "style", SurfaceDetails.CARD)));
+        for (String s : Style.FREE_BUTTONS.split(" ")) {
+            Map<String,Object> face = Json.fields("button_style", s);
+            ok(f.route("POST", "cards", Json.fields("title", "A", "style", face)));
+            eq(face, Entitlements.stripProStyleKeys(face), "existing buttons remain free");
+            eq(face, Entitlements.freeOverrides(face), "preserve Free buttons");
+        }
+        eq("auto", f.settings.effective("general").get("effect_color"), "original main tones");
+        eq("auto", f.settings.effective("general").get("effect_highlight_color"), "original highlights");
+        eq(0xffacdef1, SurfaceDetails.color("auto", 0xffacdef1), "default palette");
+        eq(0x00112233, SurfaceDetails.color("#00112233", 0xffffffff), "zero alpha is not Auto");
+        eq(0x4077ccaa, SurfaceDetails.color("#4077CCAA", 0), "alpha first");
+        eq(0xff66aabb, SurfaceDetails.color("#66AaBb", 0), "opaque tint");
+        Map<String,Object> one = Json.fields("effect_motion","slow", "effect_strength",70, "background_effect","ripples", "effect_scale",120,
+                "effect_color","#0099CC", "effect_highlight_color","#80ABCDEF");
+        for (String key : one.keySet()) {
+            check(SettingsModel.isProStyleField(key), "marked as Pro " + key);
+            Map<String,Object> card = Json.fields(key, one.get(key));
+            eq(402, f.route("POST", "cards", Json.fields("title","A","style",card)).code, "paid effect " + key);
+            eq(402, f.route("PUT", "categories/general", Json.fields("style",card)).code, "category " + key);
+            eq(402, f.route("PUT", "looks/sample", Json.fields("style",card)).code, "paid Look " + key);
+            eq(400, f.route("PUT", "chips/x", Json.fields("text","Test","style",card)).code, "card only " + key);
+        }
+        pass("card-only light defaults, disabled motion, categories and overrides, four existing Free finishes");
+        CardSpec blank = new CardSpec(Json.fields("title","Test"), f.settings);
+        String[] ids = {"northern-lights","marquee","prism","after-rain","golden-hour",
+                "ridgeline","soundcheck","atlas","orbit","weave","aurora-glass",
+                "tidal-glass","fluted-glass","glass-orchid","liquid-pearl","levitate"};
+        String[] effects = {"aurora","chase","prism","rain","bokeh",
+                "landscape","equalizer","contours","orbit","weave","aurora_glass",
+                "ripples","fluted","bloom","liquid","layers"};
+        String[] shapes = {"glass","neon","cut","keycap","ticket",
+                "glass","neon","ticket","keycap","cut","glass",
+                "glass","glass","glass","glass","glass"};
+        for (int i = 0; i < ids.length; i++) {
+            String id = ids[i];
+            Look preset = Look.builtin(id);
+            check(Entitlements.isProBuiltinLook(id), id + " is Pro");
+            Look.validate("copy", Json.fields("style",preset.style), "look");
+            eq(effects[i], blank.preview(preset).style.fields.get("background_effect"), id + " effect preview");
+            eq(shapes[i], blank.preview(preset).style.fields.get("button_style"), id + " buttons preview");
+            eq(402, f.route("POST","cards",Json.fields("title","A","look",id)).code, id + " named");
+            eq(402, f.route("PUT","chips/test",Json.fields("text","A","look",id)).code, id + " chip");
+            Map<String,Object> face = Json.fields("button_style",shapes[i]);
+            eq(402, f.route("POST","cards",Json.fields("title","A","style",face)).code, "button alone");
+            // Re-saving an existing paid finish is permitted on Free. Exercise a new Look each time.
+            eq(402, f.route("PUT","looks/fresh",Json.fields("style",face)).code, "persisted button");
+            eq(402, f.route("PUT","categories/general",Json.fields("style",face)).code, "category button");
+            eq(Json.fields(), Entitlements.stripProStyleKeys(face), "remove paid finish");
+            tier.setPlayPro(true);
+            // Replace the same two previews so this catalog sweep stays below the 32-card limit.
+            ok(f.route("POST","cards",Json.fields("id","named","title","A","look",id)));
+            ok(f.route("POST","cards",Json.fields("id","finish","title","A","style",face)));
+            ok(f.route("PUT","looks/test",Json.fields("style",preset.style)));
+            ok(f.route("PUT","categories/general",Json.fields("look","test")));
+            eq(shapes[i], f.settings.effective("general").get("button_style"), "paid face");
+            tier.setPlayPro(false);
+            eq("solid", f.settings.effective("general").get("button_style"), "no paid face");
+            eq("none", f.settings.effective("general").get("background_effect"), "no paid light");
+            eq(shapes[i], f.settings.look("test").style.get("button_style"), "stored style survives downgrade");
+        }
+        tier.setPlayPro(true);
+        eq("glass", f.settings.effective("general").get("button_style"), "upgrade restores finish");
+        eq("layers", f.settings.effective("general").get("background_effect"), "upgrade restores light");
+        ok(f.route("PUT", "looks/recolor", Json.fields("style", one)));
+        ok(f.route("PUT", "categories/general", Json.fields("look","recolor")));
+        for (String key : List.of("effect_color", "effect_highlight_color")) {
+            eq(one.get(key), f.settings.effective("general").get(key), "custom ink");
+            tier.setPlayPro(false);
+            eq("auto", f.settings.effective("general").get(key), "strip paid ink");
+            tier.setPlayPro(true);
+            eq(one.get(key), f.settings.effective("general").get(key), "restore ink");
+            for (String bad : List.of("none", "#fff", "#12xz34", "rgba(1,2,3,1)", "#123456789"))
+                lookField(f, "test", at("style." + key, bad), "look.style." + key);
+        }
+        pass("two independent Pro effect colors, alpha, Auto, invalid overrides and Free fallback");
+        for (Object invalid : List.of(10, 21, 55, 99, 110, true, "80", 40.5))
+            lookField(f, "test", at("style.effect_strength",invalid), "look.style.effect_strength");
+        for (String key : List.of("effect_motion","background_effect","button_style"))
+            lookField(f, "test", at("style." + key,"other"), "look.style." + key);
+        eq(120, f.settings.effective("general").get("effect_scale"), "restore edited size");
+        tier.setPlayPro(false);
+        eq(100, f.settings.effective("general").get("effect_scale"), "Free glass size");
+        tier.setPlayPro(true);
+        for (int size = 40; size <= 600; size += 10) {
+            ok(f.route("PUT","looks/size",Json.fields("style",Json.fields("background_effect","layers","effect_scale",size))));
+            eq(size, f.settings.look("size").style.get("effect_scale"), "saved glass size");
+        }
+        for (Object bad : List.of(30, 71, 85, 131, 610, -1, "90", false, 110.5))
+            lookField(f, "test", at("style.effect_scale",bad), "look.style.effect_scale");
+        for (String key : List.of("effect_x", "effect_y", "pattern_x", "pattern_y")) {
+            for (Object bad : List.of(-2, 101, "0", false, 0.5))
+                lookField(f, "test", at("style." + key, bad), "look.style." + key);
+            eq("Auto", SettingsModel.fieldValue(key, -1), "original pivot");
+            eq("0%", SettingsModel.fieldValue(key, 0), "zero is an explicit edge");
+        }
+        for (Object bad : List.of(-1, 30, 95, 610, true, "80"))
+            lookField(f, "test", at("style.pattern_scale", bad), "look.style.pattern_scale");
+        lookField(f, "test", at("style.pattern_mode", "invalid"), "look.style.pattern_mode");
+        Map<String,Object> layout = Json.fields("background_effect", "orbit", "effect_x", 50, "effect_y", 50,
+                "effect_scale", 600, "pattern", "custom", "pattern_mode", "single", "pattern_x", 0,
+                "pattern_y", 100, "pattern_scale", 40);
+        ok(f.route("PUT", "looks/compose", Json.fields("style", layout)));
+        for (String k : layout.keySet()) eq(layout.get(k), f.settings.look("compose").style.get(k), k);
+        SurfaceDetails.Placement pos = new SurfaceDetails.Placement(layout, "effect");
+        eq(300f, pos.x(600, 516), "center effect");
+        eq(100f, pos.y(200, 65), "center effect vertically");
+        eq(6f, pos.scale, "largest zoom");
+        SurfaceDetails detail = new SurfaceDetails(layout, 1080, -1, 0, 255);
+        eq(true, detail.single, "single motif");
+        eq(0f, detail.placement.x(600, 18), "left edge");
+        eq(200f, detail.placement.y(200, 18), "bottom edge");
+        eq(54, detail.step, "scale leaves texture allocation unchanged");
+        eq(840f, SurfaceDetails.pivotX("equalizer", 1000), "position the tall bars");
+        eq(86f, SurfaceDetails.pivotY("equalizer", 1000, 100), "bars cross the anchor");
+        eq(800f, SurfaceDetails.pivotX("prism", 1000), "position the prism facets");
+        eq(43f, SurfaceDetails.pivotY("prism", 1000, 100), "prism center");
+        eq(620f, SurfaceDetails.pivotX("chase", 1000), "marquee glow at rest");
+        eq(0f, SurfaceDetails.pivotY("chase", 1000, 100), "marquee glow at the top");
+        eq(51.84f, SurfaceDetails.pivotY("bloom", 480, 300), "automatic natural center");
+        eq(75f, SurfaceDetails.pivotY("layers", 900, 150), "short card");
+        pos = new SurfaceDetails.Placement(Json.fields("effect_y", -1), "effect");
+        eq(false, pos.edited(), "explicit Auto has no transform");
+        eq(15f, pos.y(200, 15), "original vertical pivot");
+        eq(List.of(-1,0,25,50,71,75,100), SettingsModel.artworkStops("pattern_y",71), "retain current position");
+        eq(List.of(-1,0,25,50,75,100), SettingsModel.artworkStops("effect_x",50), "no duplicate center");
+        eq(List.of(40,50,100,130,150,200,300,360,400,600),
+                SettingsModel.artworkStops("effect_scale",130), "include fill size and current zoom");
+        eq(List.of(), SettingsModel.artworkStops("title_text_scale",100), "other settings stay independent");
+        pass("moving and resizing artwork, automatic axes, single patterns, restored Pro setting");
+        pass("TV artwork stops preserve custom values and center in one selection");
+        pass("sixteen animated Pro Looks and five sculpted finishes, preview, invalid input and loss/restoration");
+    }
+
+    static void surfaceDetails() throws IOException {
+        Map<String,Object> paid = Json.fields("pattern", "dots", "pattern_spacing", "wide",
+                "pattern_color", "#8055CC99", "pattern_opacity", 20, "stripe", "top",
+                "stripe_width", "double", "stripe_color", "#FFAACC");
+        String mask = "pt1:" + "1b".repeat(144);
+        paid.put("pattern_tile", mask);
+        SurfaceDetails tile = new SurfaceDetails(Json.fields("pattern", "custom", "pattern_tile", mask),
+                1080, 0xfffedcba, 0xff000000, 255);
+        eq(54, tile.step, "normal tile repeat");
+        for (int i = 0; i < 24*24; i++) eq(i%4, tile.inkAt(i%24,i/24), "two bits per pixel, high bits first");
+        SurfaceDetails sample = new SurfaceDetails(Json.fields("pattern", "custom"), 720, 0, 0, 255);
+        eq(2, sample.inkAt(11, 11), "default kite center");
+        eq(0, sample.inkAt(0, 0), "clear corners");
+        check(!SurfaceDetails.enabled(SurfaceDetails.DEFAULTS), "neutral look allocates no pattern");
+        SurfaceDetails d = new SurfaceDetails(paid, 1080, 0xfffedcba, 0xff000000, 255);
+        eq(43, d.step, "wide repeat");
+        eq(1, d.line, "line weight");
+        eq(3, d.stripeWidth, "fine double line");
+        check(d.twice, "double line");
+        eq(0x1A55CC99, d.patternColor, "pattern opacity multiplies ARGB alpha");
+        eq(0xffffaacc, d.stripeColor, "explicit edge color");
+        d = new SurfaceDetails(SurfaceDetails.DEFAULTS, 2160, 0xffedddbc, 0xfff2f4f7, 128);
+        eq(54, d.step, "4K default pitch");
+        eq(3, d.line, "4K line weight");
+        eq(0x13000000, d.patternColor, "dark ink on light color");
+        eq(0x80edddbc, d.stripeColor, "auto stripe follows accent and opacity");
+        eq(0x26ffffff, new SurfaceDetails(SurfaceDetails.DEFAULTS, 720, 0, 0xff121329, 255).patternColor,
+                "light ink on dark color");
+        pass("surface patterns: TV-relative geometry, auto contrast and alpha composition");
+
+        Fake f = new Fake();
+        Entitlements tier = Entitlements.memory(false);
+        f.settings.setEntitlements(tier);
+        f.chips.setEntitlements(tier);
+        eq(44, Look.BUILTIN_IDS.size(), "new Looks added to existing list");
+        eq(10, Entitlements.FREE_LOOKS.size(), "preserves all ten Free Looks");
+        CardSpec blank = new CardSpec(Json.fields("title", "Sample"), f.settings);
+        for (String id : List.of("pit-lane", "pink-press", "lunar-tide", "mint-grid")) {
+            Look built = Look.builtin(id);
+            check(Entitlements.isProBuiltinLook(id), id + " is Pro");
+            Look.validate("copy", Json.fields("style", built.style), "look");
+            eq(402, f.route("POST", "cards", Json.fields("title", "A", "look", id)).code, "Pro Look " + id);
+            eq(402, f.route("PUT", "chips/paid", Json.fields("text", "A", "look", id)).code, "Pro chip Look " + id);
+            eq(built.style.get("pattern"), blank.preview(built).style.fields.get("pattern"), "local sample " + id);
+            check(!SurfaceDetails.enabled(blank.style.fields), "sample never mutates a live design");
+            failure(() -> f.settings.copyBuiltinLook("copy", "Custom", id), 402,
+                    "Herald Pro required for the " + id + " look (" + Entitlements.PRO_BASE_URL + ")");
+        }
+        eq(200, f.route("POST", "cards", Json.fields("title", "Reset", "style", SurfaceDetails.DEFAULTS)).code,
+                "reset to defaults is Free");
+        for (String key : paid.keySet()) {
+            Map<String,Object> one = Json.fields(key, paid.get(key));
+            check(SettingsModel.isProStyleField(key), "paid badge " + key);
+            Reply refused = f.route("POST", "cards", Json.fields("title", "A", "style", one));
+            eq(402, refused.code, "Free direct card " + key);
+            check(refused.body.contains("patterns and stripes"), "specific Pro reason");
+            eq(402, f.route("PUT", "looks/custom", Json.fields("style", one)).code, "Free saved Look " + key);
+            eq(402, f.route("PUT", "chips/test", Json.fields("text", "A", "style", one)).code, "Free chip " + key);
+            lookField(f, "bad", at("style." + key, "bad"), "look.style." + key);
+        }
+        for (Object invalid : List.of(0, 6, 20.1, 36, "25", true))
+            lookField(f, "bad", at("style.pattern_opacity", invalid), "look.style.pattern_opacity");
+        for (Object invalid : List.of("pt1:" + "0".repeat(288), mask.substring(1), mask + "\n",
+                mask.toUpperCase(java.util.Locale.ROOT), "pt1:" + "g".repeat(288), "https://test.invalid/a", true))
+            lookField(f, "bad", at("style.pattern_tile", invalid), "look.style.pattern_tile");
+        check(Entitlements.stripProStyleKeys(paid).isEmpty(), "Free copy strips pattern and stripe properties");
+        pass("surface patterns: named Looks, local previews and per-field validation and gating");
+
+        tier.setPlayPro(true);
+        Map<String,Object> custom = Json.fields("pattern", "custom", "pattern_tile", mask);
+        ok(f.route("POST", "cards", Json.fields("title", "Custom", "style", custom)));
+        ok(f.route("PUT", "chips/pattern", Json.fields("text", "Custom", "style", custom)));
+        pass("custom pattern tile, high-bit order, Free gating, valid and invalid content");
+        ok(f.route("PUT", "looks/paper", Json.fields("style", paid)));
+        ok(f.route("PUT", "categories/general", Json.fields("look", "paper")));
+        ok(f.route("PUT", "chips/test", Json.fields("text", "A", "style", paid)));
+        eq("dots", f.settings.effective("general").get("pattern"), "category uses stored design");
+        tier.setPlayPro(false);
+        eq("none", f.settings.effective("general").get("pattern"), "Free category fallback");
+        eq("none", f.settings.chipVisual("pit-lane", paid).get("stripe"), "Free chip fallback");
+        eq(paid, f.settings.look("paper").style, "never destroy the user's design");
+        tier.setPlayPro(true);
+        eq("dots", f.settings.effective("general").get("pattern"), "restored category");
+        eq("left", f.settings.chipVisual("pit-lane").get("stripe"), "restored chip");
+        f.settings.copyBuiltinLook("moon", "Moon", "lunar-tide");
+        ok(f.route("PUT", "categories/general", Json.fields("look", "moon", "style",
+                Json.fields("edge_glow", "top", "frame_accent", "brackets"))));
+        tier.setPlayPro(false);
+        Map<String,Object> restored = f.settings.effective("general");
+        eq("flat", restored.get("surface"), "no saved paid fill on Free");
+        eq("auto", restored.get("gradient_stops"), "no saved stops on Free");
+        eq("none", restored.get("pattern"), "no saved pattern on Free");
+        eq("none", restored.get("edge_glow"), "no saved edge glow on Free");
+        eq("none", restored.get("frame_accent"), "no saved brackets on Free");
+        eq("#111632", restored.get("background"), "keep Free palette");
+        eq("flat", f.settings.chipVisual("moon").get("surface"), "no saved chip gradient on Free");
+        eq("gradient", f.settings.chipVisual("glass").get("surface"), "native Free Glass stays intact");
+        eq("card", f.settings.chipVisual("moon", Json.fields("layout", "edge_glow")).get("layout"),
+                "no saved edge-glow layout on Free");
+        tier.setPlayPro(true);
+        eq("gradient", f.settings.effective("general").get("surface"), "saved gradient back on Pro");
+        eq("rings", f.settings.effective("general").get("pattern"), "saved rings back on Pro");
+        eq("top", f.settings.effective("general").get("edge_glow"), "saved effects back on Pro");
+        pass("surface patterns: deactivation preserves saved data, reactivation restores it");
+    }
+
+    static void typography() throws IOException {
+        Fake f = new Fake();
+        Entitlements tier = Entitlements.memory(false);
+        f.settings.setEntitlements(tier);
+        f.chips.setEntitlements(tier);
+        Map<String,Object> global = Json.fields("font", "google:Rubik:500", "font_weight", "light",
+                "title_weight", "normal", "text_size", "large", "chip_size", "small",
+                "chip_tooltip_font", "mono", "chip_tooltip_font_weight", "black");
+        Map<String,Object> reset = new LinkedHashMap<>(Style.TYPOGRAPHY_DEFAULTS);
+        reset.putAll(global);
+        eq(12, Style.TYPOGRAPHY_DEFAULTS.size(), "three independent settings per role");
+        // All 24 pre-0.8.0 Looks still inherit each role from the shared font.
+        for (String id : Look.BUILTIN_IDS.subList(0, 24))
+            for (String key : Style.TYPOGRAPHY_DEFAULTS.keySet())
+                check(!Look.builtin(id).style.containsKey(key), id + " leaves " + key + " alone");
+        eq(200, f.route("POST", "cards", Json.fields("title", "Привет", "style", reset)).code,
+                "global font and numeric reset are Free through JSON");
+        eq(200, f.route("PUT", "looks/free", Json.fields("style", global)).code, "Free type settings");
+        eq(200, f.route("PUT", "chips/free", Json.fields("text", "玄関", "style",
+                Json.fields("font", "system:serif", "chip_font", "inherit", "chip_text_scale", 100))).code,
+                "Free direct chip reset");
+        for (String role : List.of("title", "body", "button", "chip")) {
+            String family = role + "_font", weight = family + "_weight", scale = role + "_text_scale";
+            for (String key : List.of(family, weight, scale)) {
+                check(SettingsModel.isProStyleField(key), "badge " + key);
+                Object value = key.equals(scale) ? 105 : key.equals(weight) ? "medium" : "serif";
+                Map<String,Object> one = Json.fields(key, value);
+                Reply refused = f.route("POST", "cards", Json.fields("title", "A", "style", one));
+                eq(402, refused.code, "free direct card " + key);
+                check(refused.body.contains("individual typography"), "specific Pro reason");
+                eq(402, f.route("PUT", "looks/custom", Json.fields("style", one)).code, "Free Look " + key);
+                eq(402, f.route("PUT", "categories/general", Json.fields("style", one)).code, "Free category " + key);
+                eq(role.equals("chip") ? 402 : 400,
+                        f.route("PUT", "chips/custom", Json.fields("text", "On", "style", one)).code,
+                        "direct chip supports only its own role");
+            }
+            for (Object invalid : List.of(80, 130, 101, 100.1, "100", true, "inherit", List.of(100)))
+                lookField(f, "bad", at("style." + scale, invalid), "look.style." + scale);
+            for (Object invalid : List.of("google:../Remote", "system:Sans", "url(x)", "google:Roboto:999", 700))
+                lookField(f, "bad", at("style." + family, invalid), "look.style." + family);
+            for (Object invalid : List.of("heavy", "500", 500, false))
+                lookField(f, "bad", at("style." + weight, invalid), "look.style." + weight);
+        }
+        check(!SettingsModel.isProStyleField("font") && !SettingsModel.isProStyleField("title_weight")
+                && !SettingsModel.isProStyleField("chip_tooltip_font"), "free settings have no Pro badge");
+        Map<String,Object> paid = Json.fields("title_font", "google:Outfit:300", "title_font_weight", "normal",
+                "title_text_scale", 125, "body_font", "system:serif", "body_text_scale", 85,
+                "button_font_weight", "medium", "chip_text_scale", 120, "chip_font", "mono");
+        Map<String,Object> card = Json.fields("title", "مرحبا", "message", "玄関 👋", "style", paid);
+        eq(402, f.route("POST", "monitors", Json.fields("streams", List.of("rtsp://fixture.invalid/a"), "style", paid)).code,
+                "monitor checks typography");
+        eq(402, f.route("POST", "announce", Json.fields("text", "Hello", "card", card)).code, "nested card");
+        failure(() -> MqttTopics.run("card", Json.stringify(card).getBytes(StandardCharsets.UTF_8),
+                        f, f.settings, f.cards, f.chips, f.requestIds),
+                402, "Herald Pro required for individual typography (" + Entitlements.PRO_BASE_URL + ")");
+        eq(402, f.route("PUT", "settings", Json.fields("looks", List.of(Json.fields("id", "type", "style", paid)))).code,
+                "bulk settings enforce the same boundary");
+        eq(402, f.route("PUT", "chips", Json.fields("chips", List.of(Json.fields("id", "test", "text", "TV",
+                "style", Json.fields("chip_font", "mono"))))).code, "replacement also gated");
+        check(f.settings.look("type") == null && f.settings.look("custom") == null, "refused Looks not stored");
+        eq(1, f.chips.rows().size(), "refused chips do not replace existing chips");
+        pass("typography: inherited defaults stay Free, all 12 overrides gated and bounded across receiver entry points");
+
+        tier.setPlayPro(true);
+        eq(200, f.route("POST", "cards", card).code, "Pro direct card");
+        eq(200, f.route("PUT", "looks/type", Json.fields("name", "Type", "style", paid)).code, "Pro Look");
+        eq(200, f.route("PUT", "categories/general", Json.fields("look", "type", "style", global)).code, "layered Look");
+        f.settings.putCategory("general", at("style.body_text_scale", 120));
+        eq(120, f.settings.effective("general").get("body_text_scale"), "category overrides Look");
+        eq(100, f.settings.resolve("general", Json.fields("body_text_scale", 100)).fields.get("body_text_scale"),
+                "single request can return to shared scale");
+        f.settings.putCategory("general", at("style.body_text_scale", null));
+        eq(85, f.settings.effective("general").get("body_text_scale"), "category reset restores Look");
+        Map<String,Object> chip = Json.fields("chip_font_weight", "light", "chip_text_scale", 90);
+        eq(200, f.route("PUT", "chips/active", Json.fields("text", "A🌙", "look", "type", "style", chip)).code,
+                "Pro chip style");
+        Map<String,Object> style = f.settings.resolve("general", "glass", Json.fields("title_weight", "bold")).fields;
+        Typography title = new Typography(style, "title", true), body = new Typography(style, "body", false);
+        Typography button = new Typography(style, "button", true);
+        eq("google:Outfit", title.font, "explicit weight frees pinned family");
+        eq(400, title.weight, "explicit normal beats bold title");
+        eq(40f, title.size(32), "enlarged heading");
+        eq(17f, body.size(20), "body shrinks independently");
+        eq("system:serif", body.font, "body family");
+        eq(300, body.weight, "body inherits global weight");
+        eq("google:Rubik", button.font, "button unpins global suffix");
+        eq(500, button.weight, "button can be lighter than bold");
+        eq(24f, button.size(24), "unchanged button size");
+        check(title.watchFont() && button.watchFont(), "custom and inherited Google families can replace fallback");
+        check(!body.watchFont(), "local font needs no download");
+        f.settings.putCategory("general", at("style.button_text_scale", 115));
+        eq(27.6f, new Typography(f.settings.effective("general"), "button", true).size(24),
+                "category can scale the button independently");
+        Map<String,Object> cleared = f.settings.resolve("general", Style.TYPOGRAPHY_DEFAULTS).fields;
+        Typography inherited = new Typography(cleared, "title", true);
+        eq("google:Rubik:500", inherited.font, "inherit preserves global suffix");
+        check(!inherited.watchFont(), "shared typography keeps its existing behavior");
+        check(!inherited.custom && inherited.weight == 700, "inherited bold policy");
+        Typography tile = new Typography(f.settings.chipVisual("type", chip), "chip", false);
+        eq("mono", tile.font, "chip retains Look font");
+        eq(300, tile.weight, "chip weight overrides Look");
+        eq(18f, tile.size(20), "chip scale overrides Look");
+        eq("Outfit · normal · 125%", SettingsModel.typeSummary(paid, "title"), "TV role summary");
+        eq("Shared settings", SettingsModel.typeSummary(reset, "title"), "TV inherited summary");
+        eq("Individual typography requires Herald Pro", SettingsModel.proFeatureHeadline(
+                "Herald Pro required for individual typography (https://example.invalid)"), "friendly tier prompt");
+        Typography pinned = new Typography(Json.fields("chip_font", "google:Rubik:300"), "chip", true);
+        check(pinned.custom && pinned.fixedWeight, "chip retains a pinned family over emphasis");
+        Typography regular = new Typography(Json.fields("font", "thin", "button_font_weight", "normal"), "button", true);
+        check(regular.fixedWeight && regular.weight == 400 && "sans".equals(regular.font), "explicit regular beats thin alias");
+        eq(32, Math.round(Typography.baseSize(Json.fields(), "title", 1080)), "1080p shared title");
+        eq(24, Math.round(Typography.baseSize(Json.fields(), "button", 1080)), "1080p default button");
+        eq(18, Typography.chipSize(global, 1080, false), "1080p small chip");
+        eq(16, Typography.chipSize(global, 1080, true), "1080p compact small chip");
+        for (int percent = 85; percent <= 125; percent += 5) {
+            Map<String,Object> scaled = Json.fields("button_text_scale", percent);
+            float label = new Typography(scaled, "button", true).size(24);
+            eq(30, Math.round(label * Typography.buttonGlyphScale(scaled, true)), "labeled icon size");
+            eq(1.25f, Typography.buttonGlyphScale(scaled, false), "standalone icon size");
+        }
+        eq("A🌙", Typography.initials("A🌙mar"), "no split surrogate in icon fallback");
+        eq("Á日", Typography.initials("Á日本"), "no split combining mark in icon fallback");
+        eq("", Typography.initials(""), "empty fallback");
+        eq(global, Entitlements.stripProStyleKeys(reset), "Free copy preserves basic type");
+        pass("typography: independent families, fixed and inherited weights, scales, inline resets and Unicode fallback");
+
+        f.restart();
+        tier.setPlayPro(false);
+        f.settings.setEntitlements(tier);
+        f.chips.setEntitlements(tier);
+        eq(paid, f.settings.look("type").style, "stored sparse Look survives restart");
+        eq(100, f.settings.resolve("general", null).fields.get("title_text_scale"), "stored Look renders Free");
+        eq(100, f.settings.effective("general").get("button_text_scale"), "stored category renders Free");
+        eq(200, f.route("PUT", "categories/general", at("style.title_weight", "bold")).code, "edit a Free setting");
+        eq(402, f.route("PUT", "categories/general", at("style.button_text_scale", 110)).code, "cannot alter paid scale");
+        Map<String,Object> bulk = Json.fields("categories", List.of(Json.fields("id", "general",
+                "style", Json.fields("button_text_scale", 105))));
+        eq(402, f.route("PUT", "settings", bulk).code, "bulk categories cannot bypass role gate");
+        eq("google:Rubik:500", f.settings.effective("general").get("font"), "retains Free global family");
+        eq("inherit", f.settings.chipVisual("type", chip).get("chip_font_weight"), "stored chip renders Free");
+        eq(200, f.route("PUT", "looks/type", Json.fields("name", "Renamed", "style", paid)).code, "unrelated edit");
+        Map<String,Object> changed = new LinkedHashMap<>(paid);
+        changed.put("chip_text_scale", 105);
+        eq(402, f.route("PUT", "looks/type", Json.fields("style", changed)).code, "new paid value refused");
+        int settingsRevision = f.settings.revision();
+        long freeChips = f.settings.chipVisualRevision();
+        tier.setPlayPro(true);
+        check(freeChips != f.settings.chipVisualRevision(), "refresh unchanged chip rows on activation");
+        eq(settingsRevision, f.settings.revision(), "activation does not rewrite settings");
+        eq(125, f.settings.resolve("general", null).fields.get("title_text_scale"), "saved Look active again");
+        eq(115, f.settings.effective("general").get("button_text_scale"), "saved category active again");
+        eq(90, f.settings.chipVisual("type", chip).get("chip_text_scale"), "saved chip active again");
+        tier.setPlayPro(false);
+        eq(freeChips, f.settings.chipVisualRevision(), "refresh unchanged chip rows on downgrade");
+        eq(200, f.route("PUT", "looks/type", Json.fields("style", Style.TYPOGRAPHY_DEFAULTS)).code,
+                "Free can reset after downgrade");
+        pass("typography: downgrade preserves stored designs, Free rendering, reset and reactivation");
+    }
+
     static void visualFields() throws IOException {
         Settings s = new Fake().settings;
         String[][] values = {{"layout","card text strip pill edge_glow"}, {"corner","none small medium large pill"},
@@ -1895,7 +2316,7 @@ public final class PureTest {
                 {"button_focus_background","#ABCDEF"}, {"button_focus_text_color","#010203"},
                 {"label","none category"}, {"size","full"},
                 {"camera_header","bar overlay brief none"}, {"live_badge","show dot dot_live hide"},
-                {"live_badge_color","auto #FF5252"}, {"camera_buttons","always on_focus"},
+                {"live_badge_color","auto #FF5252"}, {"camera_buttons","always on_focus floating"},
                 {"camera_icon_buttons","bottom_end bottom_start top_end bar"},
                 {"wall_labels","show top hide"}, {"media_fit","fit crop"},
                 {"padding","compact normal roomy"}, {"image_position","bottom left right"},
@@ -3531,6 +3952,7 @@ public final class PureTest {
             return Json.fields("command", req.command, "method", "transport", "package", req.pkg);
         }
         boolean enabled = true, screen = true, overlay = true, show = true;
+        int paintedConfirmations;
         long now = 1800000000123L;
         String saved, displayed, shownName, paired;
         final SecureRandom random = new SecureRandom();
@@ -3649,6 +4071,7 @@ public final class PureTest {
             });
             cards = new CardBoard(settings, events, this, new CardBoard.Display() {
                 public void changed() {}
+                public void buttonConfirmed(CardSpec spec, int index, String receipt) { paintedConfirmations++; }
                 public void loadImage(CardSpec spec) {
                     imageAttempts.add(spec);
                     try {
@@ -4072,7 +4495,7 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 style_v4 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
         eq(true, status.get("monitor_buttons_v1"), "per-feed button support");
@@ -4095,6 +4518,8 @@ public final class PureTest {
         f.fakeEdition = "standard";
         eq(true, status.get("chip_actions_v1"), "actionable chip capability");
         eq(true, status.get("style_v2"), "style v2 capability");
+        eq(true, status.get("typography_v1"), "role typography capability");
+        eq(true, status.get("surface_detail_v1"), "pattern and stripe capability");
         eq(true, status.get("style_v3"), "style v3 capability");
         eq(List.of("http", "https", "rtsp", "rtsps"), status.get("video_schemes"), "playable video schemes");
         eq(1.0, status.get("event_seq"), "current cursor");
@@ -4235,7 +4660,10 @@ public final class PureTest {
             expected.get(i).putAll(Style.CAMERA_DEFAULTS);
             expected.get(i).putAll(Style.CARD_STYLE_DEFAULTS);
             expected.get(i).putAll(Style.CHIP_STYLE_DEFAULTS);
+            expected.get(i).putAll(Style.TYPOGRAPHY_DEFAULTS);
             expected.get(i).putAll(Style.VISUAL_PRIMITIVES_DEFAULTS);
+            expected.get(i).putAll(SurfaceDetails.DEFAULTS);
+            expected.get(i).putAll(SurfaceDetails.CARD);
             expected.get(i).putAll(Look.builtin(Category.base(ids[i]).look).style);
             eq(expected.get(i), row.get("effective"), "resolved " + ids[i]);
             eq(Json.fields(), row.get("style"), "sparse " + ids[i]);
@@ -5443,6 +5871,161 @@ public final class PureTest {
         for (Map<String,Object> b : List.of(Json.fields("label","x"),Json.fields("id","x","label","x".repeat(25)),
                 Json.fields("id","x","label","x","action","open")))
             failure(() -> f.post("a","buttons",List.of(b)),400,"bad buttons");
+    }
+
+    static String keepPress(Fake f, CardSpec card) {
+        long cursor = f.events.latest();
+        check(f.cards.press(card, 0), "accepted press");
+        Object event = f.since(cursor).get(0);
+        String receipt = (String) ((Map<?, ?>) event).get("receipt");
+        check(receipt != null && receipt.matches("h_[0-9a-f]{32}"), "opaque press receipt");
+        return receipt;
+    }
+
+    static void sharedReplies() throws IOException {
+        String route = "buttons/reply", session = "r_" + "a".repeat(32), again = "r_" + "b".repeat(32);
+        String video = "rtsp://fixture.invalid/front";
+        List<Map<String,Object>> actions = List.of(Json.fields("id","reply_1","label","Later","keep",true),
+                Json.fields("id","dismiss","label","Dismiss","action","dismiss"));
+        Map<String,Object> doc = Json.fields("id","visit","video",Json.fields("url",video),"buttons",actions,
+                "reply_session",session,"style",Json.fields("duration",0));
+        Map<String,Object> wall = Json.fields("id","visit","mode","wall","streams",List.of(video,video),
+                "buttons",actions,"reply_session",session);
+        Fake f = new Fake();
+        eq(true, ok(f.route("GET","status",Json.fields())).get("shared_replies_v1"), "advertised");
+        eq(401, f.request("POST","/v1/" + route, "", "{}").code, "paired feedback only");
+        eq(405, f.route("GET",route,Json.fields()).code, "post feedback");
+        eq(400, f.route("POST",route,Json.fields("id","visit")).code, "invalid update");
+        eq(400, f.route("POST","cards",Json.fields("title","plain","reply_session",session)).code, "camera only");
+        eq(400, f.route("POST","cards",Json.fields("video",Json.fields("url",video),"reply_session",session)).code,
+                "explicit ID");
+        Fake free = new Fake();
+        Entitlements tier = Entitlements.memory(false);
+        free.settings.setEntitlements(tier);
+        free.api = new Api(free, free.auth, free.events, free.settings, (r,p) -> {},
+                "free", "fixture", "0.8.0", free.cards, free.chips, free.images, free.requestIds, tier);
+        eq(402, free.route("POST","cards",doc).code, "paid on TV");
+        eq(402, free.route("POST","monitors",wall).code, "wall also paid");
+        eq(402, free.route("POST",route,Json.fields()).code, "paid feedback");
+        ok(f.route("POST","cards",doc));
+        CardSpec card = f.cards.focusOwner();
+        long before = f.events.latest();
+        String receipt = keepPress(f,card);
+        eq(session, ((Map<?,?>) f.since(before).get(0)).get("reply_session"), "exact delivery");
+        check(!Json.stringify(f.cards.rows()).contains(session), "no session in state");
+        check(f.cards.focusOwner() == null && !f.cards.press(card,0), "release focus on press");
+        check(!f.cards.confirmButton(receipt), "generic feedback cannot claim");
+        Map<String,Object> update = Json.fields("id","visit","reply_session",session,"phase","confirmed","receipt",receipt);
+        eq(false, ok(f.route("POST",route,update)).get("applied"), "no early success");
+        update.put("phase","claim");
+        update.put("receipt","h_" + "0".repeat(32));
+        eq(false, ok(f.route("POST",route,update)).get("applied"), "wrong receipt");
+        update.put("receipt",receipt);
+        eq(true, ok(f.route("POST",route,update)).get("applied"), "one live claim");
+        eq(false, ok(f.route("POST",route,update)).get("applied"), "duplicate claim");
+        eq("Replying…", f.cards.replyLabel(card), "local pending label");
+        update.put("phase","confirmed");
+        eq(true, ok(f.route("POST",route,update)).get("applied"), "local confirmation");
+        eq("Reply handled", f.cards.replyLabel(card), "action handled");
+        eq(false, ok(f.route("POST",route,update)).get("applied"), "no duplicate success");
+        f.now += 3500;
+        f.cards.tick();
+        check(f.cards.showing().isEmpty(), "close result");
+        ok(f.route("POST","monitors",wall));
+        CardSpec page = f.cards.focusOwner();
+        String lost = keepPress(f,page);
+        Map<String,Object> peer = Json.fields("id","visit","reply_session",session,"phase","pending","room","Den\nBad");
+        eq(400, f.route("POST",route,peer).code, "single line");
+        peer.put("room","Den");
+        eq(true, ok(f.route("POST",route,peer)).get("applied"), "concurrent press loses");
+        eq("Den is replying…", f.cards.replyLabel(page), "progress in other room");
+        update.put("receipt",lost);
+        update.put("phase","claim");
+        eq(false, ok(f.route("POST",route,update)).get("applied"), "cannot take over");
+        peer.put("phase","confirmed");
+        eq(true, ok(f.route("POST",route,peer)).get("applied"), "peer confirmation");
+        eq("Den answered", f.cards.replyLabel(page), "peer label");
+        doc.put("reply_session",again);
+        ok(f.route("POST","cards",doc));
+        eq(false, ok(f.route("POST",route,peer)).get("applied"), "do not clear next visit");
+        card = f.cards.focusOwner();
+        update.put("reply_session",again);
+        update.put("receipt",keepPress(f,card));
+        f.now += 15000;
+        eq(false, ok(f.route("POST",route,update)).get("applied"), "timeout");
+        eq("Reply unconfirmed",f.cards.replyLabel(card),"no false success");
+        f.now += 3500;
+        f.cards.tick();
+        check(f.cards.showing().isEmpty(),"close timeout");
+        ok(f.route("POST","cards",doc));
+        update.put("receipt",keepPress(f,f.cards.focusOwner()));
+        f.cards.screen(false);
+        f.cards.screen(true);
+        eq(false, ok(f.route("POST",route,update)).get("applied"), "wake invalidates press");
+        f.cards.delete("visit");
+        eq(false, ok(f.route("POST",route,update)).get("applied"), "closed");
+        ok(f.route("POST","cards",doc));
+        f.now += 90000;
+        f.cards.tick();
+        check(f.cards.showing().isEmpty(), "bounded unanswered visit");
+    }
+
+    static void buttonConfirmations() throws IOException {
+        Fake f = new Fake();
+        List<Map<String, Object>> icons = List.of(Json.fields("id", "light", "icon", "mdi:lightbulb", "keep", true),
+                Json.fields("id", "dismiss", "action", "dismiss", "icon", "mdi:close"));
+        for (String corner : List.of("top_end", "bottom_end", "bottom_start")) {
+            check(ButtonGrid.compactIcons("floating", corner, icons), "floating icons");
+            check(ButtonGrid.compactIcons("on_focus", corner, icons), "focus-only icons");
+            check(!ButtonGrid.compactIcons("always", corner, icons), "existing bar");
+        }
+        eq("mdi:fullscreen-exit", ButtonGrid.icon("mdi:fullscreen", "expand", true), "exit fullscreen");
+        check(CardSpec.buttonIcon("mdi:fullscreen-exit"), "matching font glyph");
+        eq("mdi:fullscreen", ButtonGrid.icon("mdi:fullscreen", "event", true), "event icon preserved");
+        eq("mdi:fullscreen", ButtonGrid.icon("mdi:fullscreen", "expand", false), "restore fullscreen");
+        eq("mdi:camera", ButtonGrid.icon("mdi:camera", "expand", true), "custom icon preserved");
+        check(!ButtonGrid.compactIcons("floating", "bar", icons), "explicit bar");
+        check(!ButtonGrid.compactIcons("floating", "top_end", List.of(icons.get(0),
+                Json.fields("icon", "mdi:close", "label", "Close"))), "mixed labels retain bar");
+        String path = "buttons/confirm";
+        eq(401, f.request("POST", "/v1/" + path, "", "{}").code, "paired clients only");
+        eq(405, f.route("GET", path, Json.fields()).code, "only POST");
+        eq(400, f.route("POST", path, Json.fields("receipt", "no")).code, "receipt shape");
+        String url = "rtsp://fixture.invalid/test";
+        Map<String, Object> doc = Json.fields("id", "porch", "video", Json.fields("url", url),
+                "style", Json.fields("duration", 0, "camera_buttons", "floating"), "buttons", icons);
+        eq(200, f.route("POST", "cards", doc).code, "floating controls on Free");
+        CardSpec card = f.cards.focusOwner();
+        String first = keepPress(f, card), second = keepPress(f, card);
+        check(!first.equals(second), "same button, different press");
+        check(!f.cards.confirmButton(first), "superseded");
+        eq(400, f.route("POST", path, Json.fields("receipt", second, "id", "porch")).code, "no other fields");
+        long cursor = f.events.latest();
+        f.now += 14999;
+        eq(true, ok(f.route("POST", path, Json.fields("receipt", second))).get("applied"), "confirmed");
+        eq(false, ok(f.route("POST", path, Json.fields("receipt", second))).get("applied"), "once");
+        eq(1, f.paintedConfirmations, "one mark");
+        eq(cursor, f.events.latest(), "feedback cannot trigger another event");
+        check(f.cards.currentConfirmation(card, second), "pending visible callback");
+        String late = keepPress(f, card);
+        check(!f.cards.currentConfirmation(card, second), "prior callback invalidated");
+        f.now += 15000;
+        check(!f.cards.confirmButton(late), "expired");
+        String sleep = keepPress(f, card);
+        f.cards.screen(false);
+        f.cards.screen(true);
+        check(!f.cards.confirmButton(sleep), "screen cycle");
+        String previous = keepPress(f, f.cards.focusOwner());
+        f.cards.post(new CardSpec(doc, f.settings));
+        check(!f.cards.confirmButton(previous), "replacement");
+        String cleared = keepPress(f, f.cards.focusOwner());
+        f.cards.clear(Json.fields("all", true));
+        check(!f.cards.confirmButton(cleared), "removal");
+        f.cards.postMonitor(new MonitorSpec(Json.fields("streams", List.of(url, url), "buttons", icons), f.settings));
+        CardSpec feed = f.cards.focusOwner();
+        String old = keepPress(f, feed);
+        f.cards.monitorDirection(feed, KeyPolicy.RIGHT);
+        check(!f.cards.confirmButton(old), "feed changed");
     }
 
     static void buttonIcons() {

@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.8.0
+
+<!-- release:v0.8.0 -->
+### Move the artwork, keep the message in place
+
+[Open Glass Orchid in Design Studio](https://herald.tbrkr.co/editor.html?ref=release#look.glass-orchid). Choose **Move and resize light → Fill the card**. Drag the flower behind the text, turn down the light or try the same idea with ripples and floating panes. **Compare with Free** shows both versions side by side. Previews and YAML are free.
+
+![The Android TV renderer with five repositioned glass effects and a single paw pattern.](https://raw.githubusercontent.com/iwinties/herald/v0.8.0/docs/images/looks/glass-tv.webp)
+
+The library now has **44 Looks**, including 10 Free and 20 new Pro designs. [See all 20 with examples and Studio links](https://github.com/iwinties/herald/blob/v0.8.0/docs/STYLES.md#named-looks). Try **Tidal Glass**, **Fluted Glass**, **Glass Orchid**, **Liquid Pearl** and **Levitate** at the top of Studio.
+
+- **Light and motion.** Move and scale all 16 effects from 40% to 600%. Choose separate colors, strength and motion. Reduced motion keeps the effect still. [Aurora Glass](https://herald.tbrkr.co/editor.html?ref=release#look.aurora-glass) lets the picture show through without reading the screen.
+- **Patterns.** Draw a tile or import a picture. Repeat it, use a single motif, or style one control differently. [See the placement examples](https://github.com/iwinties/herald/blob/v0.8.0/docs/EXAMPLES.md#move-the-artwork).
+- **Type and buttons.** Adjust the font, weight and size of titles, body text, buttons and chips separately. Compare Glass, Neon, Cut, Keycap and Ticket buttons with and without focus.
+- **Colors.** Try six palettes, or build one around an accent. **Undo** restores the previous design in one step. Your shared fonts, existing button styles and color tools stay free.
+
+Applying the new effects, patterns, button finishes and individual type settings requires Pro on the TV. [Open the style and API reference](https://github.com/iwinties/herald/blob/v0.8.0/docs/API.md#position-effects-and-patterns).
+
+### Leave more room for the camera
+
+[Try floating camera icons](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=release). Pick a corner, hide the bar and choose **Always** or **When focused**. All three button layouts are free. Free supports four buttons. Pro adds buttons five and six and different actions per camera.
+
+[Try a quiet reply](https://github.com/iwinties/herald/blob/v0.8.0/docs/CAMERAS.md#generate-the-yaml). Set your TV and camera in **Content**, choose **View YAML** and save **Button automation** in Home Assistant. Run **Show on TV** and pick the sample reply. A blue arrow means the TV registered a press. A green check means HA reached the confirmation step. Check any spoken reply at the speaker.
+
+### See who’s getting the door
+
+[Try the two-room recipe](https://herald.tbrkr.co/recipes.html#reply). One TV can confirm a press for free. With **One reply across TVs** on Pro, Home Assistant accepts the first reply and tells the other room who answered.
+
+![Studio example with the front door on two TVs. The living room answered and the kitchen shows the result.](https://raw.githubusercontent.com/iwinties/herald/v0.8.0/docs/images/looks/recipe-080.webp)
+
+[Try the other TV recipes](https://herald.tbrkr.co/recipes.html). Test a remote shortcut, follow motion between cameras or fast-forward a door reminder. Each recipe includes preview controls and Home Assistant YAML. One shortcut, Show, Focus, Clear and two-stage reminders are free. Multiple gestures, remote HA events and automatic camera switching require Pro. Remote keys require the Remote shortcut edition.
+
+### Find the right Home Assistant settings
+
+- **Configure → Design Studio** groups imports, sharing, [Starter YAML](https://github.com/iwinties/herald/blob/v0.8.0/docs/HOME_ASSISTANT.md#starter-yaml) for the selected TV and camera monitor examples. Add two cameras for Show and Clear or two sensors for Follow motion.
+- **TV settings** groups remote keys, volume and updates. Both tests and Quick Controls stay on the first screen. Six action forms now group related options. **Show card**, **Set chip**, **Show monitor** and the chip Look in **Change TV display** offer all 44 Looks. Enter a saved Look’s exact name or ID. Each TV resolves its own matching Look. If names repeat, use the ID. Existing YAML still works.
+- When a TV needs an update to show floating camera icons, Studio imports explain which app to update before checking the Free allowance. An empty license key keeps the import open. A settings restore checks compatibility before writing to the TV.
+- [Test connection](https://github.com/iwinties/herald/blob/v0.8.0/docs/HOME_ASSISTANT.md#test-the-tv-connection) shows recent Android screen timing when available and distinguishes missing access from an app or playback session waiting for data.
+- The [doorbell blueprints](https://github.com/iwinties/herald/blob/v0.8.0/docs/HOME_ASSISTANT.md#blueprints) put navigation before replies. Studio includes **Put navigation first** for existing layouts.
+
+### Private Studio examples
+
+When private review is available, Studio automatically saves valid drafts and exports for the maintainer for up to 30 days. This includes active entity IDs, actions, labels, messages, spoken replies and uncropped pattern images. Choose **Keep local** before editing to keep your drafts on this device. [What Studio saves](https://github.com/iwinties/herald/blob/v0.8.0/docs/PRIVACY.md#private-studio-examples)
+
+### Studio import change
+
+Free now includes **one successful import per Home Assistant installation**, down from two. Studio and gallery codes share it across TVs. Earlier free imports count. You keep your saved designs and each existing 24-hour adjustment window keeps its original deadline. Editing, previews and YAML stay free. Pro TVs have unlimited imports. [How it works](https://github.com/iwinties/herald/blob/v0.8.0/docs/QUICK_CONTROLS.md#apply-to-one-tv).
+
+If Pro becomes inactive, categories using a built-in Pro Look now display Classic. Custom Looks keep their Free settings. Your saved Pro styling returns when you reactivate Pro.
+
+### Update both parts
+
+Update the HA integration, restart HA and install the matching TV APK over your current edition. Reimport the doorbell blueprints you use. For custom automations, [add the confirmation step](https://github.com/iwinties/herald/blob/v0.8.0/docs/HA_ACTIONS.md#confirm-a-button-press) or replace the existing button automation from Studio. TVs with earlier corner icon support show floating controls on focus. Earlier TV versions keep their original press feedback.
+<!-- /release -->
+
 ## 0.7.8
 
 <!-- release:v0.7.8 -->
@@ -36,7 +91,7 @@ Update the integration in Home Assistant, restart Home Assistant and install the
 
 - Build notifications, camera cards, monitors, walls and status chips at a simulated 1080p, with 128 Google Fonts. Preview button focus and tooltips, reorder cameras with their actions, undo framing changes or jump to an invalid field. The TV checks paid features.
 - Pill keeps its capsule shape for text. Images, cameras, web pages, metrics and buttons use smaller corners so the content fits.
-- Studio links to Pro when needed. The site counts editing and checkout events in aggregate. [Import reporting](docs/PRIVACY.md#design-studio-and-the-theme-gallery) is off by default. Studio can share [private examples](docs/PRIVACY.md#private-studio-examples) of draft layouts and action structure for up to 30 days. Original YAML, text and entity IDs stay out of examples. Select **Keep local** to opt out.
+- Studio links to Pro when needed. The site counts editing and checkout events in aggregate. [Import reporting](docs/PRIVACY.md#design-studio-and-the-theme-gallery) is off by default. Studio can share [private examples](docs/PRIVACY.md#private-studio-examples) of draft layouts and action structure for up to 30 days. In 0.7.8 the reader used sample text and entity IDs. Select **Keep local** to opt out.
 
 ### Setup and troubleshooting
 

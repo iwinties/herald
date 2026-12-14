@@ -12,10 +12,13 @@ async def exercise(hass, a, b, root):
     box = (await pair(hass, a)).runtime_data
     await pair(hass, b)
     observed = []
+    activated = set()
     from homeassistant.core import callback
 
     @callback
     def receive(event):
+        if event.data.get("type") == "license.changed" and event.data.get("pro") is True:
+            activated.add(event.data["device_id"])
         if event.data["device_id"] == box.device_id:
             observed.append(event.data)
 
@@ -389,16 +392,26 @@ async def exercise(hass, a, b, root):
             "quick_controls_layout": "column",
             "quick_controls_appearance": "chip",
             "quick_controls_dock": "scrim",
-            "quick_controls_overrides": {"light.living_room": {"name": "Lamps", "step": False}},
+            "quick_controls_style": {"chip_text_scale": 110},
+            "quick_controls_overrides": {
+                "light.living_room": {"name": "Lamps", "step": False},
+                "sensor.patio_temp": {"style": {"chip_font": "mono", "chip_font_weight": "medium"}},
+            },
         },
     )
+    # Each chip is written separately. Wait for the sensor's own style before checking its inline text.
     await until(
         lambda: a.settings["display"]["chip_layouts"] == {"bottom_right": "column"}
         and a.settings["display"]["chip_docks"] == {"bottom_right": "scrim"}
         and a.chips.get("qc_light_living_room", {}).get("text") == "Lamps 50%"
+        and a.chips.get("qc_sensor_patio_temp", {}).get("style", {}).get("chip_font") == "mono"
     )
     assert "step" not in a.chips["qc_light_living_room"]["button"] and "meter" not in a.chips["qc_light_living_room"]
     assert a.chips["qc_sensor_patio_temp"]["text"] == "Patio 72.4°F"
+    assert a.chips["qc_light_living_room"]["style"] == {"chip_text_scale": 110}
+    assert a.chips["qc_sensor_patio_temp"]["style"] == {
+        "chip_text_scale": 110, "chip_font": "mono", "chip_font_weight": "medium",
+    }
     # 3. Grid + square/icon variants, HA entity icon inheritance, number/select/source, dual-setpoint climate,
     #    unavailable/unknown/missing entities, relative timestamp sensor, default confirm opt-out,
     #    held-key step coalescing, and rejected-chip 400 fallback retry.
@@ -1153,6 +1166,7 @@ async def exercise(hass, a, b, root):
         a.flags["pro_source"] = "free"
         await box.async_refresh()
         # User custom Look survives on Free; Pro built-in Look (ember) is stripped.
+        a.settings["looks"].append({"id": "my_custom_look", "name": "My custom Look", "style": {"font": "serif"}})
         hass.config_entries.async_update_entry(
             box.entry,
             options={
@@ -1176,6 +1190,11 @@ async def exercise(hass, a, b, root):
                 "quick_controls_appearance": "quick_control",
                 "quick_controls_dock": "panel",
                 "quick_controls_title": "Should Hide On Free",
+                "quick_controls_style": {"chip_font": "mono", "chip_text_scale": 115, "font": "serif",
+                                         "pattern": "custom", "pattern_tile": "pt1:" + "1b" * 144},
+                "quick_controls_overrides": {"light.free_0": {"style": {"chip_font_weight": "black",
+                                                                        "stripe": "right", "stripe_width": "double"}},
+                                             "light.free_1": {"look": "pink-press"}},
                 "quick_controls_look": "ember",
             },
         )
@@ -1187,6 +1206,7 @@ async def exercise(hass, a, b, root):
         assert a.settings["display"]["chip_layouts"].get("bottom_left") == "row", a.settings["display"]
         assert a.settings["display"]["chip_docks"].get("bottom_left") == "scrim", a.settings["display"]
         assert "bottom_left" not in a.settings["display"].get("chip_dock_titles", {}), a.settings["display"]
+        assert a.chips["qc_light_free_0"]["style"] == {"font": "serif"}
         # Simulate TV QR unlock -> license.changed persists to independent store (even with NO Herald settings entry!) & expands!
         a.license_token = good_pro_token
         a.flags["pro"] = True
@@ -1201,6 +1221,24 @@ async def exercise(hass, a, b, root):
         )
         assert await herald_pro.async_stored_token(hass) == good_pro_token
 
+        assert a.chips["qc_light_free_0"]["style"] == {
+            "font": "serif", "chip_font": "mono", "chip_font_weight": "black", "chip_text_scale": 115,
+            "pattern": "custom", "pattern_tile": "pt1:" + "1b" * 144,
+            "stripe": "right", "stripe_width": "double",
+        }
+        assert "chip_font_weight" not in a.chips["qc_light_free_1"]["style"]
+        assert a.chips["qc_light_free_1"]["look"] == "pink-press"
+        box.data["surface_detail_v1"] = False
+        _, _, _, _, _, _, bar_style, per_entity, *_ = box.quick_controls._configured()
+        assert "pattern" not in bar_style and "stripe" not in per_entity["light.free_0"]["style"]
+        assert "look" not in per_entity["light.free_1"]
+        assert box.entry.options["quick_controls_overrides"]["light.free_0"]["style"]["stripe_width"] == "double"
+        box.data["typography_v1"] = False
+        _, _, _, _, _, _, bar_style, per_entity, *_ = box.quick_controls._configured()
+        assert bar_style == {"font": "serif"} and not per_entity["light.free_0"].get("style")
+        assert box.entry.options["quick_controls_style"]["chip_text_scale"] == 115
+        box.data["typography_v1"] = True
+        box.data["surface_detail_v1"] = True
         # Legacy pre-rename HA options migrate cleanly while preserving a genuine custom "quickbars" Look.
         from custom_components.herald.quick_controls import (
             normalize_appearance,
@@ -1235,6 +1273,9 @@ async def exercise(hass, a, b, root):
         assert a.settings["display"]["chip_docks"].get("bottom_left") == "scrim", (
             "Unchanged Pro dock downgrades cleanly to scrim"
         )
+        assert a.chips["qc_light_free_0"]["style"] == {"font": "serif"}
+        assert box.entry.options["quick_controls_overrides"]["light.free_0"]["style"]["chip_font_weight"] == "black"
+        print("PASS Quick Controls restore individual text on Pro and keep settings on Free and older TVs")
         # Runtime stepping is gated on Free even if a step event arrives.
         assert await box.quick_controls.async_handle_chip_button({"id": "qc_light_free_0", "button": "step_up"}) is False
         # B2: Free-tier climate tile stays focusable/toggleable when active (does not strip button to None).
@@ -1344,6 +1385,9 @@ async def exercise(hass, a, b, root):
             b_free.flags["pro_source"] = "free"
             b_entry = await pair(hass, b_free)
             await until(lambda: b_free.flags.get("pro") is True and b_free.license_token == good_pro_token)
+            # Pairing finishes when the TV accepts the token. Drain the separate
+            # activation event before staging a later loss on that same TV.
+            await until(lambda: b_entry.runtime_data.device_id in activated)
             # Now simulate B losing license while offline and recovering -> reconcile_due re-pushes stored household license.
             b_free.license_token = None
             b_free.flags["pro"] = False
@@ -1463,6 +1507,25 @@ async def exercise(hass, a, b, root):
     health = sample.snapshot()
     assert len(health["recent"]) == 20 and "private-" not in str(health)
     assert [row["outcome"] for row in health["recent"][-2:]] == ["recovered", "receiver restarted"]
+    with patch("custom_components.herald.support.monotonic", return_value=100):
+        sample.screen(True, 12)
+        sample.observe("status", 100, ApiError(error="connection refused"))
+    with patch("custom_components.herald.support.monotonic", return_value=106):
+        health = sample.snapshot()
+        assert health["last_screen_on"] and health["last_screen_age_s"] == 6 and health["screen_changed_s"] == 18
+        assert health["recent"][-1]["screen_changed_s"] == 12
+        # A receiver can restart or miss an off/on cycle between identical states.
+        # A newer report without timing must not perpetuate the previous wake time.
+        sample.screen(True)
+        assert "screen_changed_s" not in sample.snapshot()
+        assert sample.snapshot()["recent"][-1]["screen_changed_s"] == 12
+        sample.screen(True, 1)
+        sample.screen(False)
+        assert "screen_changed_s" not in sample.snapshot()
+        for age in (-1, True, "45", 315360001):
+            sample.screen(True, 2)
+            sample.screen(True, age)
+            assert "screen_changed_s" not in sample.snapshot()
     print("PASS bounded per-TV history only exports fixed connection categories")
     before = box.health.events_at
     a.next["GET", "events"] = (200, {"ok": True, "stream": a.stream, "gap": False, "reset": False,
@@ -1740,6 +1803,8 @@ async def exercise(hass, a, b, root):
         "notification_listener_connected",
         "app_launch_supported",
         "volume_fixed",
+        "app_reported",
+        "media_reported",
         "navigation_supported",
     }, diag_tv["status"]["tv"]
     diag_blob = str(diag_tv)
@@ -1747,6 +1812,20 @@ async def exercise(hass, a, b, root):
     assert "SENTINEL-TV-ARTIST" not in diag_blob
     assert "com.example.stream" not in diag_blob
 
+    assert diag_tv["status"]["tv"]["app_reported"] and diag_tv["status"]["tv"]["media_reported"]
+    snapshot = box.data
+    for permission in ("notification_listener_connected", "notification_listener_allowed", "notification_listener_supported"):
+        denied = {**snapshot["tv"], "usage_stats_allowed": False, permission: False}
+        box.async_set_updated_data({**snapshot, "tv": denied})
+        await hass.async_block_till_done()
+        for sensor in ("current_app", "now_playing"):
+            ent = state("sensor", sensor)
+            assert ent.state == "unknown" and ent.attributes.get("package") is None
+        silent = hass.states.get("media_player.east")
+        assert silent.state == "on" and not silent.attributes.get("media_title") and not silent.attributes.get("app_id")
+        denied_diag = (await report())["status"]["tv"]
+        assert denied_diag["app_reported"] is False and denied_diag["media_reported"] is False
+    box.async_set_updated_data(snapshot)
     a.emit("tv.media", active=False, state="idle")
     await until(
         lambda: hass.states.get("media_player.east").state == "idle"
@@ -1754,6 +1833,48 @@ async def exercise(hass, a, b, root):
     )
     assert hass.states.get("media_player.east").attributes.get("media_title") is None
     print("PASS tv.app and tv.media live events update sensors and media_player while diagnostics redact TV media")
+
+    from custom_components.herald.button_receipts import ButtonReceipts
+    store = ButtonReceipts()
+    token = lambda n: "h_" + f"{n:032x}"
+    with patch("custom_components.herald.button_receipts.monotonic", return_value=100):
+        for i in range(1, 66):
+            assert store.observe({"seq": i, "id": str(i)}, token(i))
+        assert not store.take(token(1)) and store.take(token(2)) == 15
+        assert not store.observe({"seq": 2, "id": "2"}, token(2))
+        assert store.observe({"seq": 66, "id": "65"}, token(66))
+        assert not store.take(token(65))
+    with patch("custom_components.herald.button_receipts.monotonic", return_value=115):
+        assert not store.take(token(66))
+
+    async def confirm(device_id, n):
+        await hass.services.async_call("herald", "confirm_button",
+            {"device_id": device_id, "receipt": token(n)}, blocking=True)
+
+    dest = next(key for key in hass.data["herald"]["boxes"] if key != box.device_id)
+    async def push(seq, value):
+        await box.process_event({"type": "card.button", "id": "test", "button": "test",
+            "seq": seq, "time": int(time.time() * 1000), "receipt": value, "button_receipt": "spoofed"})
+        await hass.async_block_till_done()
+        assert "receipt" not in observed[-1] and "receipt" not in str(box.data["last_card"])
+
+    await push(700, token(700))
+    assert observed[-1]["button_receipt"] == token(700)
+    assert token(700) not in str(await report())
+    await confirm(dest, 700)
+    await confirm("unloaded", 700)
+    assert not b.seen("POST", "buttons/confirm") and not a.seen("POST", "buttons/confirm")
+    await confirm(box.device_id, 700)
+    await confirm(box.device_id, 700)
+    assert a.seen("POST", "buttons/confirm") == [{"receipt": token(700)}]
+    await push(701, "bad")
+    assert "button_receipt" not in observed[-1]
+    await push(702, token(702))
+    with patch.object(box, "request", side_effect=ApiError(error="connection dropped", lost=True)) as lost:
+        await confirm(box.device_id, 702)
+        await confirm(box.device_id, 702)
+        assert lost.await_count == 1 and lost.await_args.args[:2] == ("POST", "buttons/confirm")
+    print("PASS single-use, bounded, source-specific HA button receipts without stale metadata or write retries")
 
 
 if __name__ == "__main__":

@@ -87,7 +87,8 @@ async def _run(hass, device_id, data, user_id):
         reply = services.Failure("prepare", "unauthorized", 401).reply
     else:
         try:
-            if not box.last_update_success:
+            # A failed action may precede the next periodic poll. Probe only the read, never replay motion.
+            if not box.last_update_success or box.health.interrupted:
                 await box.probe_connection()
         except ApiError as exc:
             reply = services.Failure("prepare", exc.error, exc.status).reply

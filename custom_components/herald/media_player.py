@@ -42,10 +42,6 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
     def _data(self) -> dict:
         return self.coordinator.data if isinstance(self.coordinator.data, dict) else {}
 
-    def _tv(self) -> dict:
-        tv = self._data().get("tv")
-        return tv if isinstance(tv, dict) else {}
-
     def _app(self) -> dict:
         app = self._tv().get("app")
         return app if isinstance(app, dict) else {}
@@ -76,7 +72,7 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
         # A disconnected listener cannot tell us whether the TV is idle.
         if (
             data.get("tv_state_v1") is not True
-            or self._tv().get("notification_listener_connected") is False
+            or self._tv().get("notification_listener_connected") is not True
         ):
             return MediaPlayerState.ON
         return MediaPlayerState.IDLE

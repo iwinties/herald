@@ -100,6 +100,8 @@ Choose a camera with a stream URL the TV can reach. For a recent still while vid
 
 ## Toggle one camera
 
+For a basic toggle with your own TV and camera, use [**Configure → Design Studio → Starter YAML**](../docs/HOME_ASSISTANT.md#starter-yaml). The example below adds custom framing.
+
 Run this action twice on the same TV in **Developer tools → Actions**. The first call opens a muted camera. A second call while it’s open closes it. Use a unique ID so the toggle won’t close another view. The small picture focuses on the doorway. **Expand** shows the whole frame.
 
 ```yaml
@@ -413,11 +415,11 @@ data:
     size: small
     camera_header: none       # bar | overlay | brief | none
     live_badge: hide          # show | dot | dot_live | hide
-    camera_buttons: on_focus  # always | on_focus
+    camera_buttons: on_focus  # always | on_focus | floating
     media_fit: crop           # fit | crop
 ```
 
-If all buttons use icons alone, `on_focus` places them in a corner. The next example centers the title and its icon over the video.
+If every button has an icon and no label, `on_focus` puts the icons in a corner. On 0.8.0, use `floating` to keep them visible. Choose `camera_header: none` to remove the title. The next example keeps an overlay title. [Preview both](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs).
 
 ```yaml
 action: herald.show_card

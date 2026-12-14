@@ -2,6 +2,7 @@
 
 from collections import OrderedDict
 import logging
+import re
 import time
 import unicodedata
 
@@ -14,7 +15,8 @@ _LOGGER = logging.getLogger(__name__)
 CONTROLS = vol.All(
     [vol.Schema({
         vol.Required("id"): vol.All(str, vol.Match(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}\Z")),
-        vol.Required("label"): str,
+        vol.Optional("label"): str,
+        vol.Optional("icon"): str,
         vol.Optional("feed"): vol.All(int, vol.Range(min=0, max=15)),
     })],
     vol.Length(max=4),
@@ -38,7 +40,16 @@ def _short(text, limit=24):
     return trimmed.rstrip()
 
 
-def buttons(controls, limit):
+def _valid_icon(icon):
+    if not isinstance(icon, str):
+        return False
+    if re.fullmatch(r"mdi:[a-z0-9-]{1,60}", icon):
+        return True
+    return (icon.startswith("emoji:") and 1 <= len(icon[6:]) <= 8
+            and not any(c.isspace() or unicodedata.category(c) in {"Cc", "Cs"} for c in icon[6:]))
+
+
+def buttons(controls, limit, *, navigation_first=False, empty_icons=False):
     """Keep every requested reply and Dismiss. Add Expand if there is room."""
     if not 0 <= len(controls) <= 4 or len(controls) + 1 > limit:
         raise ValueError(UPDATE)
@@ -50,9 +61,17 @@ def buttons(controls, limit):
         if ident in ids:
             raise ValueError("Choose different camera control IDs, excluding expand and dismiss")
         ids.add(ident)
-        label = _short(control["label"])
+        button = {"id": ident, "action": "event", "keep": True}
+        if "icon" in control:
+            if not _valid_icon(control["icon"]):
+                raise ValueError("Choose an mdi: or emoji: icon for the camera control")
+            button["icon"] = control["icon"]
+        result.append(button)
+        label = _short(control.get("label", ""))
         if not label:
-            raise ValueError("Give each camera control a label")
+            if "icon" not in button:
+                raise ValueError("Give each camera control a label or an icon")
+            continue
         if label.casefold() in used:
             base = _short(label, 20)
             n = index
@@ -60,11 +79,14 @@ def buttons(controls, limit):
                 label = f"{base} ({n})"
                 n += 1
         used.add(label.casefold())
-        result.append({"id": ident, "label": label, "action": "event", "keep": True})
-    if len(result) + 2 <= limit:
-        result.append(EXPAND.copy())
-    result.append(DISMISS.copy())
-    return result
+        button["label"] = label
+    navigation = [EXPAND.copy()] if len(result) + 2 <= limit else []
+    navigation.append(DISMISS.copy())
+    if (result or empty_icons) and all("label" not in button for button in result):
+        for button in navigation:
+            del button["label"]
+            button["icon"] = "mdi:fullscreen" if button["action"] == "expand" else "mdi:close"
+    return navigation + result if navigation_first else result + navigation
 
 
 def validate_crop(crop):
@@ -81,7 +103,13 @@ def prepare(data, status, *, monitor=False):
     limit = status.get("max_card_buttons", LEGACY_BUTTONS)
     if type(limit) is not int or not LEGACY_BUTTONS <= limit <= MAX_BUTTONS:
         limit = LEGACY_BUTTONS
+    style = data.get("style") or {}
+    if style.get("camera_buttons") == "floating" and status.get("floating_icons_v1") is not True:
+        data["style"] = {**style, "camera_buttons": "on_focus"}
     controls = data.pop("camera_controls", None)
+    navigation_first = data.pop("camera_navigation_first", False)
+    if navigation_first and controls is None:
+        raise ValueError("Choose camera controls before setting navigation order")
     streams = data.get("streams", []) if monitor else []
     has_feed_buttons = any("buttons" in s for s in streams)
     wall = data.get("mode") == "wall"
@@ -92,12 +120,17 @@ def prepare(data, status, *, monitor=False):
             raise ValueError("Use camera controls or custom buttons, not both")
         if len({c["id"] for c in controls}) != len(controls):
             raise ValueError("Use a distinct control ID for each camera")
+        # Keep the same navigation on feeds with no replies. Preserve labelled navigation
+        # for legacy empty controls unless the caller explicitly chose floating icons.
+        empty_icons = (style.get("camera_buttons") == "floating" or
+                       bool(controls) and all(not c.get("label", "").strip() for c in controls))
         if any("feed" in c for c in controls):
             if (not monitor or wall or any(type(c.get("feed")) is not int
                                            or not 0 <= c["feed"] < len(streams) for c in controls)):
                 raise ValueError("Choose a valid feed for every control on a single or rotating monitor")
             streams = data["streams"] = [
-                {**s, "buttons": buttons([c for c in controls if c["feed"] == i], limit)}
+                {**s, "buttons": buttons([c for c in controls if c["feed"] == i], limit,
+                                         navigation_first=navigation_first, empty_icons=empty_icons)}
                 for i, s in enumerate(streams)
             ]
             has_feed_buttons = True
@@ -109,7 +142,8 @@ def prepare(data, status, *, monitor=False):
             if (status.get("pro") is False and type(free) is int
                     and LEGACY_BUTTONS <= free < limit and len(controls) + 1 == free):
                 layout_limit = free
-            data["buttons"] = buttons(controls, layout_limit)
+            data["buttons"] = buttons(controls, layout_limit, navigation_first=navigation_first,
+                                      empty_icons=empty_icons)
     if has_feed_buttons and (wall or status.get("monitor_buttons_v1") is not True):
         raise ValueError("Use a single or rotating monitor and TV app 0.7.8 for per-camera buttons")
     for source in [data, *streams]:
@@ -140,10 +174,19 @@ class CameraControls:
                 and reply.get("state") in ("showing", "waiting", "queued", "hidden")):
             binding = {c["id"]: c.get("feed") for c in data["camera_controls"]}
             floor = reply.get("event_seq")
+            floor = floor if type(floor) is int and floor >= 0 else None
+            if data.get("reply_session") and floor is None:
+                return
             self.active[key] = (time.time(), binding, reply.get("category", data.get("category")),
-                                floor if type(floor) is int and floor >= 0 else None)
+                                floor, data.get("reply_session"),
+                                data.get("mode", "single") if data.get("streams") else None)
             if len(self.active) > 128:
                 self.active.popitem(last=False)
+
+    def session_for(self, key):
+        if isinstance(key, str) and key in self.active:
+            return self.active[key][4]
+        return None
 
     def clear(self, data):
         if "id" in data:
@@ -151,7 +194,7 @@ class CameraControls:
         elif data.get("all"):
             self.active.clear()
         elif "category" in data:
-            for key, (_, _, category, _) in list(self.active.items()):
+            for key, (_, _, category, _, _, _) in list(self.active.items()):
                 if category == data["category"]:
                     self.active.pop(key)
 
@@ -163,7 +206,7 @@ class CameraControls:
         if key not in self.active:
             return False
         button, seq, stamp = event.get("button"), event.get("seq"), event.get("time")
-        offered, controls, _, floor = self.active[key]
+        offered, controls, _, floor, session, mode = self.active[key]
         if type(seq) is not int or seq < 1 or type(stamp) is not int:
             return False
         # A delayed press (or end) from before a same-ID replacement belongs
@@ -181,6 +224,8 @@ class CameraControls:
         age_ms = time.time() * 1000 - stamp
         if age_ms > 30000 or (floor is None and age_ms < -2000):
             _LOGGER.debug("Ignored a camera reply outside the allowed time window")
+            return False
+        if session and event.get("mode") != mode:
             return False
         feed = controls[button]
         if feed is not None and (type(event.get("stream_index")) is not int

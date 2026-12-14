@@ -2157,6 +2157,51 @@ def media_gaps():
         server.shutdown()
         server.server_close()
 
+def camera_receipt(url, icons):
+    # Exercise 0.8.0 on the signed app with the same synthetic MJPEG source as E20.
+    # Never print a receipt or a session, even on a failed check.
+    status = request("status")
+    for flag in ("floating_icons_v1", "button_receipts_v1", "shared_replies_v1", "surface_detail_v1"):
+        require(status.get(flag) is True, f"missing {flag}")
+    require(status.get("pro") is False, "expected a clean Free receiver")
+    looks = ("pit-lane pink-press lunar-tide mint-grid northern-lights marquee prism after-rain golden-hour "
+             "ridgeline soundcheck atlas orbit weave aurora-glass tidal-glass fluted-glass glass-orchid "
+             "liquid-pearl levitate").split()
+    for look in looks:
+        code, _ = call("cards", "POST", {"id": "sample", "title": "Example", "look": look})
+        require(code == 402, f"Free {look} returned HTTP {code}")
+    code, _ = call("cards", "POST", {"id": "arrival", "video": {"mjpeg": url},
+                                     "reply_session": "r_" + os.urandom(16).hex(), "buttons": icons[:1]})
+    require(code == 402, f"Free shared reply returned HTTP {code}")
+    style = {"focus": "auto", "camera_buttons": "floating", "camera_header": "none"}
+    show_camera("floating", {"mjpeg": url}, style, icons)
+    time.sleep(1.5)
+    _, frame = screenshot()
+    left, top, right, bottom = frame_box(frame)
+    corner = (right - (right-left)//4, bottom - 3*(bottom-top)//10, right, bottom)
+    require(white_pixels(frame, corner) >= 300, "floating icon missing from picture corner")
+    cursor = request("status")["event_seq"]
+    key("DPAD_CENTER")
+    def matches(event):
+        return event["type"] == "card.button" and event.get("id") == "floating"
+    pressed = wait_event(cursor, matches, 3)
+    require(pressed and pressed.get("button") == "a", "missing kept press")
+    receipt = pressed.get("receipt")
+    require(isinstance(receipt, str) and re.fullmatch(r"h_[0-9a-f]{32}", receipt), "missing receipt")
+    def confirm():
+        return request("buttons/confirm", "POST", {"receipt": receipt})["applied"]
+    require(confirm() is True, "first confirmation was refused")
+    # The check mark has a green disc behind it for 1.5 seconds.
+    time.sleep(.25)
+    _, marked = screenshot()
+    green = sum(1 for p in marked.crop(corner).getdata()
+                if all(abs(a-b) <= 18 for a, b in zip(p, (0,96,77))))
+    require(green >= 60, f"confirmed floating icon has only {green} green pixels")
+    require(confirm() is False, "second confirmation accepted")
+    events = request(f"events?after={cursor}&wait=0")["events"]
+    require(sum(1 for event in events if matches(event)) == 1, "confirmation repeated the press")
+    return f"floating icon confirmed ({green} green pixels), duplicate ignored, 20 paid Looks and shared reply gated"
+
 def camera_icons():
     # iwinties/herald#8 (PLAN-20261209-camera-icons-and-rtsp-setup T01): icon-only on_focus buttons are
     # small faces in the card's corner, not a bar across the picture; Right moves, OK presses, Back dismisses.
@@ -2229,11 +2274,12 @@ def camera_icons():
         strip = [frame.getpixel((x, row)) for x in range(left + width // 10, left + 6 * width // 10)]
         barred = sum(1 for p in strip if all(abs(a - b) <= 24 for a, b in zip(p, SOLID))) / len(strip)
         require(barred < 0.6, f"bar: bottom strip still {barred:.0%} picture, want the bar across it")
+        receipt_result = camera_receipt(url, icons)
         return (f"corner faces: bottom strip {clear:.0%} picture, {corner} selected pixels in the corner, "
                 f"Right then OK pressed b, Back dismissed; bottom_start {start} pixels in the start corner, "
                 f"top_end under a header bar {top_end} pixels in the picture's top corner, "
                 f"#4DFFFFFF face {see_white} white and {see_blend} see-through pixels, "
-                f"bar leaves {barred:.0%} picture in the strip")
+                f"bar leaves {barred:.0%} picture in the strip, {receipt_result}")
     finally:
         request("cards/clear", "POST", {"all": True})
         server.shutdown()

@@ -163,19 +163,42 @@ Send `"visibility":"hud"` in a monitor request to arm one camera monitor per TV.
 
 ### Camera framing and button events
 
-Read `GET /v1/status` before using 0.7.8 features. Check `camera_crop_v1` for framing and `monitor_buttons_v1` for per-feed layouts. `max_card_buttons` describes receiver support, including Pro. Use `free_card_buttons` for Free and assume at most three buttons on older receivers without these fields. Count Expand and Dismiss. [Working curl example](../examples/curl.md#try-a-camera-button)
+Read `GET /v1/status` before using new camera features. Check `camera_crop_v1` for framing and `monitor_buttons_v1` for per-feed layouts. `max_card_buttons` describes receiver support, including Pro. Use `free_card_buttons` for Free and assume at most three buttons on older receivers without these fields. Count Expand and Dismiss. [Working curl example](../examples/curl.md#try-a-camera-button)
 
 **Framing.** Use `"crop":{"x":40,"y":55,"zoom":140}` inside `video` or a monitor source. At least one field is required. Whole numbers only. Horizontal and vertical anchors default to 50 and range from 0 to 100. The zoom defaults to 100 and ranges from 100 to 300. The minimized picture fills the frame before zooming. Expanding fits the whole picture. Omit `crop` to preserve the ordinary media fit. [Examples](CAMERAS.md#frame-a-camera)
 
 **Buttons.** Four actions use two rows of two. Five use three above two. Six use three above three. When the receiver accepts a new button layout on the board, its response can include `event_seq`. An announcement waiting for speech (`pending_voice`) or a duplicate request may omit it. Read the status stream and cursor before posting. Use the returned `event_seq` when present, otherwise start from that pre-request cursor. Match a fresh `card.button` to the same stream, card ID and button ID. With monitors, check `mode` and zero-based `stream_index` too. A wall index identifies a page. Discard the old cursor on a restart, reset or gap. [Event delivery](#get-v1events)
 
-The TV handles Expand and Dismiss locally. Only an event button emits `card.button`. For an ordinary card, set `keep: true` to leave it open. Monitor event buttons stay open by default. A check mark on the TV confirms the press. Check the receiving system for the action result.
+The TV handles Expand and Dismiss locally. Only an event button emits `card.button`. For an ordinary card, set `keep: true` to leave it open. Monitor event buttons stay open by default. On 0.8.0 the TV displays a blue arrow for a kept press. A client can [confirm that press](#post-v1buttonsconfirm) to show a green check. Older TVs show a check for the local press.
 
-**Home Assistant only.** [`camera_controls` and `camera_toggle`](HA_ACTIONS.md#camera-buttons-in-home-assistant) belong in Home Assistant service calls. Send ordinary `buttons` to the TV. Home Assistant adds `device_id` and `entry_id` to its `herald_event`. For fresh matched controls it also adds `camera_control: true` and `camera_offered_at` (offer time in epoch seconds). A listener for hand-written `buttons` should match the device, card and button without requiring this marker.
+**Home Assistant only.** [`camera_controls`, `camera_navigation_first`, `first_reply` and `camera_toggle`](HA_ACTIONS.md#camera-buttons-in-home-assistant) belong in Home Assistant service calls. Send ordinary `buttons` to the TV. Home Assistant adds `device_id` and `entry_id` to its `herald_event`. For fresh matched controls it also adds `camera_control: true` and `camera_offered_at` (offer time in epoch seconds). A listener for hand-written `buttons` should match the device, card and button without requiring this marker.
 
 For blueprint replies, Home Assistant checks the offering TV, view, button and applicable feed. A press must be newer than the offer’s sequence and no more than 30 seconds old. Repeated sequences are ignored. A fast TV clock is tolerated when the offer includes `event_seq`. Without it, the timestamp must also be within two seconds of the offer or later and no more than two seconds ahead of Home Assistant.
 
 When a Free TV reports a four-button limit, `camera_controls` fits three shared replies by omitting Expand. Dismiss stays available. Explicit `buttons` lists are sent as configured. The TV enforces the tier.
+
+### `POST /v1/buttons/confirm`
+
+Requires pairing and `button_receipts_v1: true`. After handling a kept `card.button` event, echo its `receipt` field to the same TV. The JSON body must contain only `{"receipt":"h_0123456789abcdef0123456789abcdef"}`. Replace the example value with the one from the event. The format is `h_` and 32 lowercase hexadecimal digits.
+
+A matching press on a visible card returns `{"ok":true,"applied":true}` once within 15 seconds. A stale, duplicate or unknown receipt returns `{"ok":true,"applied":false}`. Only the latest kept press on each live card qualifies. Removing or replacing the card, changing feeds or turning off the Android screen invalidates it. Malformed receipts return 400 `bad receipt`.
+
+The confirmation changes only the visual feedback. It never executes an action, extends the card or emits another button event. Home Assistant exposes the short-lived value to automations as `button_receipt` and provides [`herald.confirm_button`](HA_ACTIONS.md#confirm-a-button-press). Omit this step on older receivers.
+
+### `POST /v1/buttons/reply`
+
+For [one reply across TVs](HA_ACTIONS.md#one-reply-across-tvs), check `shared_replies_v1`, `button_receipts_v1` and Pro on each selected TV. Use the same explicit `id` and a fresh `reply_session` (`r_` followed by 32 random lowercase hex digits) on every copy of one camera card or independent monitor. Use kept event buttons. A new ring gets a new session even if the card ID stays the same. HUD and motion-managed monitors cannot participate.
+
+The paired client coordinates the visit. Only the first valid press can win. Keep the event’s `reply_session` and single-use `receipt` private. Send exactly four fields per request.
+
+| Destination | `phase` | Other fields |
+| --- | --- | --- |
+| TV that pressed first | `claim` | `id`, `reply_session`, `receipt` |
+| Other selected TVs | `pending` | `id`, `reply_session`, `room` |
+| First TV after success | `confirmed` | `id`, `reply_session`, `receipt` |
+| Other TVs after success | `confirmed` | `id`, `reply_session`, `room` |
+
+`room` is the first TV’s HA area or “Another TV”, up to 32 UTF-16 units on one line. Proceed with the action only when the original TV returns `{"ok":true,"applied":true}` for the claim. Stop on a timeout or `applied: false`. Never retry a claim or repeat the action. Use the shared route for confirmation. The ordinary confirmation route cannot claim a visit. Without confirmation within 15 seconds, the TV shows **Reply unconfirmed**. A result stays for up to 3.5 seconds, subject to the original card timeout. An unanswered visit expires after at most 90 seconds.
 
 ### WebRTC sources
 
@@ -297,6 +320,9 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `chip_actions_v1` | True when the receiver supports chip buttons, focus and tooltip styling, and `outside_until`. |
 | `style_v2` | True when the receiver supports extended camera/card/chip style fields (`camera_header`, `live_badge`, `camera_buttons`, `wall_labels`, `media_fit`, `padding`, `image_position`, `max_lines`, `text_align`, `progress_bar`, `chip_size`, `chip_padding`, `chip_gap`) and display options (`clock_pill`, `clock_date`, `clock_seconds`, `chip_max_visible`, `chip_layout`, `hud_close_visibility: never`, `hud_on_card`). |
 | `style_v3` | True when the receiver supports visual primitives (`blur`, `surface`, `frame_accent`, `edge_glow`, `layout: edge_glow`), `audio_focus`, `display.dnd`, `hud_open`, `hud_idle_timeout`, per-position chip bar maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`), countdown chips, stateful control chips (`variant`: `tile`/`square`/`quick_control`/`icon`/`compact`, `indicator`, `sublabel`, `order`, `meter`, `icon_animation`, `badge`, `tile_size`, `on_color`, `button.step`, `button.confirm`), `metrics` cards, and `web` widget cards. |
+| `floating_icons_v1` | Supports `camera_buttons: floating` for always-visible corner icons. Use `on_focus` on earlier TVs with `style_v4`. |
+| `shared_replies_v1` | Supports [one reply across TVs](#post-v1buttonsreply) with Pro. |
+| `button_receipts_v1` | Emits receipts for kept card and monitor presses and supports [confirmation](#post-v1buttonsconfirm). |
 | `style_v4` | True when the receiver supports the camera icon button options `camera_icon_buttons` and `camera_icon_opacity`. |
 | `style_v5` | True when the receiver accepts `#AARRGGBB` colors (alpha first) on every color field. |
 | `focus_hold_v1` | True when the receiver accepts the `focus_while_shown` style key. |
@@ -310,6 +336,8 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `active_monitors` | Active monitors including hidden or waiting views. Each has `id`, `state`, `mode`, `managed`, `stream_index` and `stream_count`. For walls the positions refer to pages. Authenticated local status includes exact IDs. HA diagnostics replace custom IDs with aliases. |
 | `media_headers_v1` | True when the receiver accepts `headers` on `image.url`, `video.mjpeg`, `video.snapshot`, and `video.preview.url`. |
 | `animated_gif_v1` | True on Android 9+ (API 28+) receivers that animate GIF image cards; false on Android 8 where the first frame displays as a still. |
+| `surface_detail_v1` | Supports [patterns and stripes](STYLES.md#patterns-and-stripes), [card lighting and Pro buttons](STYLES.md#background-light) and the [20 new 0.8.0 Looks](STYLES.md#named-looks). When absent, omit the new fields (including resets), new Looks and Pro button values. |
+| `typography_v1` | Accepts [individual typography](STYLES.md#individual-typography) in Look, category, card, monitor and chip styles. Omit all twelve keys when absent. |
 | `gradient_stops_v1` | True when the receiver accepts `gradient_stops` in a Look, category, card, monitor or chip style. |
 | `focus_ring_v1` | True when the receiver accepts the `focus_ring` style key. |
 | `shortcut_status_v1` | True when the Remote shortcut edition reports `remote_shortcut`. |
@@ -323,6 +351,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `video_transports` | Video source transports supported by this TV: `direct`, `webrtc`, `whep`, `mjpeg`, `snapshot`, and `fallback` when it accepts `video.fallback`. |
 | `api`, `tls_failures` | API version 2 and number of failed or timed-out native TLS handshakes since service start. |
 | `stream`, `event_seq` | Random 16-hex service-start ID and latest event sequence. Use together as a cursor. |
+| `screen_changed_s` | Whole seconds since the last Android screen transition observed by Herald. Absent until the TV reports a change. An external display may have separate power. |
 | `screen_on`, `overlay_allowed`, `battery_exempt`, `tts_ready` | Screen interactive, permission to draw, exemption from battery optimization and speech engine readiness. |
 | `remote_shortcut` | Remote shortcut edition only. `mode` (`off`, `mute`, `hold_back` or `hold_ok`), `target` (`hud` or `monitor`), `enabled` (Android lists Herald's Accessibility service as on), `bound` (Android has connected it), `filtering` (it is asking Android for remote keys right now), `keys` (learned remote keys stored) and `active` (learned keys that run now: all of them with Herald Pro, otherwise the one free HUD or monitor action). |
 | `outputs`, `audio_busy`, `last_audio` | Available `speaker` and/or `tv`, audio worker busy flag, and latest audio status string (initially `none`, e.g. `said`, `played <key>`, `played voice`, `error voice`). |
@@ -359,7 +388,7 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `card.skipped` | `id`, `reason` = screen_off, dnd, hidden, night or over_playback (disabled is reserved) |
 | `hud` | `open` (boolean), emitted when the TV HUD opens or closes |
 | `chip.button` | `id` (chip), `button` (action ID, or `step_up` / `step_down` for remote step presses on chips with `button.step: true`), optional `occurrence` from the publisher |
-| `card.button` | `id`, `button` (selected button ID); a monitor's also `mode` and `stream_index` |
+| `card.button` | `id`, `button` (selected button ID), plus `mode` and `stream_index` for a monitor. Shared camera presses include `reply_session`. Kept presses can include a [single-use `receipt`](#post-v1buttonsconfirm). |
 | `remote.key` | `key` (learned key ID), `name`, `gesture` = single_press, multi_press, long_press_start or long_press_end, and `count` (2) on multi_press. Sent only for gestures set to `event`, which needs Herald Pro. |
 | `remote_keys.changed` | `revision` of the saved remote key list |
 | `card.media` | `id`, `kind` image or video, `state` shown (image), playing (first video frame) or failed, `ms` since acceptance. Video failure after rendering includes `after_first_frame:true`. A video failure with a known cause includes `failure`: host, connect, timeout, login, not_found, status, format, decode, audio, no_picture, webrtc, relay, certificate (an `rtsps` certificate was refused) or tls (the TLS connection failed). After a switch to `video.fallback`, events include `fallback` with the first source's failure reason (or `unknown`). |
@@ -380,7 +409,7 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Card object described below. At least one nonblank `title` or `message`, or an `image`, `video`, `metrics` or `web` body. | `ok`, `id`, effective `category`, `state` (showing, queued, waiting, skipped, ended or pending_voice), `reason` (null or lifecycle reason), optional [`event_seq`](#camera-framing-and-button-events) for buttons. | 400 `bad json`, `bad id`, `bad category`, `empty card`, `bad image`, `bad video`, `bad metrics`, `bad web`, `bad buttons`, `bad priority`, `bad look`, `bad style`, then the spoken-card checks below when applicable. 402 Herald Pro required (for five or six buttons, `metrics`, `web`, Pro Looks or paid visual effects). Board refusals are 409 `overlay not allowed`, 429 `too many cards`. |
+| Card object described below. At least one nonblank `title` or `message`, or an `image`, `video`, `metrics` or `web` body. | `ok`, `id`, effective `category`, `state` (showing, queued, waiting, skipped, ended or pending_voice), `reason` (null or lifecycle reason), optional [`event_seq`](#camera-framing-and-button-events) for buttons. | 400 `bad json`, `bad id`, `bad category`, `empty card`, `bad image`, `bad video`, `bad metrics`, `bad web`, `bad buttons`, `bad priority`, `bad look`, `bad style`, then the spoken-card checks below when applicable. 402 Herald Pro required (for five or six buttons, `metrics`, `web`, Pro Looks, individual typography or paid visual effects). Board refusals are 409 `overlay not allowed`, 429 `too many cards`. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/cards" --json '{"id":"notice","message":"Update ready"}'
@@ -499,6 +528,26 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | layout | card, text, strip, pill, edge_glow | card |
 | blur | none, soft, strong | none |
 | surface | flat, tinted, gradient (top-to-bottom 3-stop), sweep (left-to-right 3-stop), radial (off-center vignette) | flat |
+| background_effect | none, aurora, chase, prism, rain, bokeh, landscape, equalizer, contours, orbit, weave, aurora_glass, ripples, fluted, bloom, liquid, layers. [Background light](STYLES.md#background-light) (Pro) | none |
+| effect_color | Main color for the effect. `auto` restores its original hues. Accepts `#RRGGBB` or `#AARRGGBB` in HA and the TV API. | auto |
+| effect_highlight_color | Secondary color for the effect. Same values as `effect_color`. | auto |
+| effect_motion | still, slow, normal | still |
+| effect_strength | 20 to 100 in steps of 10 | 80 |
+| effect_x | Horizontal center, integer 0 (left) to 100 (right). -1 uses the original position. | -1 |
+| effect_y | Vertical center, integer 0 (top) to 100 (bottom). -1 uses the original position. | -1 |
+| effect_scale | Size of any of the 16 effects. Integer 40 to 600 in steps of 10, as a percentage. | 100 |
+| pattern | `none`, `dots`, `grid`, `diagonal`, `rings` or `custom` | none |
+| pattern_tile | `auto` (Kite) or `pt1:` followed by 288 lowercase hexadecimal digits | auto |
+| pattern_spacing | `fine`, `normal` or `wide` | normal |
+| pattern_mode | `repeat` tiles the surface. `single` draws one motif. | repeat |
+| pattern_x | Motif center from left to right, integer 0 to 100 or -1 for Auto. | -1 |
+| pattern_y | Motif center from top to bottom, integer 0 to 100 or -1 for Auto. | -1 |
+| pattern_scale | Integer 40 to 600 in steps of 10, as a percentage of the chosen spacing. | 100 |
+| pattern_color | `auto` for light or dark ink, #RRGGBB or #AARRGGBB | auto |
+| pattern_opacity | Integer from 5 to 35 in steps of 5, as a percentage | 15 |
+| stripe | `none`, `left`, `right`, `top` or `bottom` | none |
+| stripe_width | `fine`, `normal`, `bold` or `double` | normal |
+| stripe_color | `auto` for the accent, #RRGGBB or #AARRGGBB | auto |
 | gradient_stops | `auto` or three comma-separated color@percent pairs, e.g. `#103050@0,auto@35,#80501B34@100`. Use `auto`, #RRGGBB or #AARRGGBB with strictly increasing whole percentages 0–100. Requires `gradient_stops_v1`. See [Gradient stops](STYLES.md#gradient-stops). | auto |
 | frame_accent | none, brackets | none |
 | edge_glow | none, top, edges, frame | none |
@@ -512,8 +561,12 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | chip_shape | auto, pill, rounded, rectangle or circle. Applies when a chip uses this look. | auto |
 | backdrop_color, backdrop_opacity | Color behind a visible card (#RRGGBB) and opacity (0–60 in steps of 5). An #AARRGGBB alpha sets `backdrop_opacity`. | #000000, 0 |
 | title_color, text_color | #RRGGBB for title and body respectively | #FFFFFF |
+| font, font_weight | Shared [font and weight](#get-v1fonts). These settings stay Free. | sans, normal |
+| title_font, body_font, button_font, chip_font | `inherit` or a valid `font` value. Requires `typography_v1`. | inherit |
+| title_font_weight, body_font_weight, button_font_weight, chip_font_weight | `inherit` or a named `font_weight`. An explicit weight overrides bold emphasis and a Google Font weight suffix. | inherit |
+| title_text_scale, body_text_scale, button_text_scale, chip_text_scale | Integer percent from 85 to 125 in steps of 5. Scales text only. | 100 |
 | title_weight | bold, normal | bold |
-| button_style | solid, outline, underline, raised | solid |
+| button_style | solid, outline, underline, raised. Pro adds glass, neon, cut, keycap and ticket | solid |
 | button_shape | square, rounded, pill | rounded |
 | button_spacing | compact, normal, roomy | normal |
 | button_background, button_text_color | #RRGGBB fill and label for an unselected action | #303A46, #DCE3EA |
@@ -528,7 +581,9 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | camera_header | bar, overlay, brief, none. Top bar presentation on camera cards and monitors. | bar |
 | live_badge | show, dot, dot_live, hide. Live indicator style on streaming video cards. | show |
 | live_badge_color | `auto` or `#RRGGBB`. Custom color for the Live badge/dot. | auto |
-| camera_buttons | always, on_focus. Keeps camera buttons visible below the video or reveals them with a slide/fade transition over the video only while focused. | always |
+| camera_buttons | `always` shows the bar, `on_focus` overlays controls when focused, `floating` keeps icon-only corner controls visible. A label or explicit bar keeps a bar with `floating`. | always |
+| camera_icon_buttons | `bottom_end`, `bottom_start`, `top_end` or `bar`. Corner controls require icons without labels for every button. | bottom_end |
+| camera_icon_opacity | Unselected corner button background opacity from 0 to 100. | 65 |
 | wall_labels | show, top, hide. Per-cell camera label placement on wall monitors. | show |
 | media_fit | fit, crop. Fit inside frame or crop to fill without black bars. | fit |
 | chip_size, chip_padding, chip_gap | `small`/`medium`/`large` size and `compact`/`normal`/`roomy` padding/spacing for chips. | medium, normal, normal |
@@ -590,7 +645,7 @@ Card validation runs first, followed by the speech wrapper, announcement member 
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, >3 `kind: control` chips, >3 `source: quick_controls` chips, Pro Look, or v3 style override), 409 `too many chips` (more than 12 chips without `source`, or more than 10 with `source: quick_controls`), 500 `store failed`. |
+| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, >3 `kind: control` chips, >3 `source: quick_controls` chips, Pro Look, individual typography or v3 style override), 409 `too many chips` (more than 12 chips without `source`, or more than 10 with `source: quick_controls`), 500 `store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","color":"#FFFFFF"}'
@@ -601,6 +656,48 @@ herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","co
 | Request | Reply | Errors |
 |---|---|---|
 | No fields. | `system` (TV font families for `system:<family>`) and `downloaded` (Google Font files on the TV). | Shared checks |
+
+Use a built-in family (`sans`, `condensed`, `serif`, `mono`, `light`, `thin`), `system:<family>` or `google:<Family>[:<weight>]`. A numeric suffix runs from 100 to 900 in steps of 100. Named weights are `thin`, `extralight`, `light`, `normal`, `medium`, `semibold`, `bold`, `extrabold` and `black`.
+
+### Position effects and patterns
+
+On 0.8.0, check `surface_detail_v1` before sending any of these fields, including explicit resets. Use integer percentages. The receiver validates each axis from 0 to 100 inclusive. `-1` resets one axis to Auto. Omitting a field inherits the previous layer.
+
+Card, monitor, Look and category styles can set `background_effect`, `effect_motion`, `effect_strength`, `effect_color`, `effect_highlight_color`, `effect_x`, `effect_y`, `effect_scale` and `button_style`. Keep these fields out of direct chip and Quick Controls styles. A named Look can still supply their colors and type. For a static light use `effect_motion: still`. Clear inherited light with `background_effect: none`. New non-default lighting values and the five new button finishes require Pro. The existing four button styles are Free. [HA example](EXAMPLES.md#try-moving-light-and-buttons)
+
+For `chase`, `effect_x` and `effect_y` move the glow. `effect_scale` changes the bulb size along the card edge. For `landscape`, the coordinates place the sun. For `prism` they place the meeting point of the facets, and for `equalizer` they place the tall bars.
+
+For example, send this body to `POST /v1/cards` to use [Levitate](STYLES.md#glass-looks) with smaller panes and a violet highlight.
+
+```json
+{"id":"movie","title":"Movie night","message":"The lights are dimmed.","look":"levitate","style":{"effect_scale":70,"effect_highlight_color":"#E4A3FF","effect_motion":"slow"}}
+```
+
+Use `look` to apply a complete preset, or set only `style.background_effect` to keep the current colors, fonts and button finish. The five pairs are `tidal-glass` → `ripples`, `fluted-glass` → `fluted`, `glass-orchid` → `bloom`, `liquid-pearl` → `liquid` and `levitate` → `layers`. All 16 effects accept `effect_scale`. For `chase` it changes the bulb size along the frame. The automatic center depends on the effect. Explicit X and Y move it to a percentage of the card’s width and height. The rounded edge clips any overflow. Use `100` to restore the original size.
+
+To match Studio’s **Fill the card** on [Glass Orchid](STYLES.md#glass-looks), use `POST /v1/cards` with the following body.
+
+```json
+{"id":"ready","title":"Laundry is ready","message":"Time to move the clothes to the dryer.","look":"glass-orchid","announce":false,"style":{"effect_x":50,"effect_y":50,"effect_scale":360,"effect_strength":40}}
+```
+
+`pattern_x`, `pattern_y` and `pattern_scale` work independently of the light. `pattern_mode: single` centers one motif by default. In `repeat` mode, Auto starts a tile at the top left. Repeating rings use their original center at 92% across and 8% down. When you specify a position, one motif is centered there. The spacing preset determines its base size. Both scales accept 40 through 600 in steps of 10. Invalid sizes such as `105` or coordinates such as `101` return 400.
+
+To show one Kite motif, send the following card. Omit `pattern_tile` on an unmodified Look or set it to `auto` to override an inherited mask.
+
+```json
+{"id":"parcel","title":"Package delivered","message":"Check the front door.","look":"levitate","announce":false,"style":{"background_effect":"none","pattern":"custom","pattern_tile":"auto","pattern_mode":"single","pattern_spacing":"wide","pattern_x":86,"pattern_y":30,"pattern_scale":140,"pattern_color":"#C4FFBD","pattern_opacity":35}}
+```
+
+[Two matching Home Assistant actions](EXAMPLES.md#move-the-artwork) · [Visual editing guide](STYLES.md#move-and-resize-light)
+
+Check `surface_detail_v1` before using pattern and stripe fields in a Look, category, card, monitor or chip. Omit a field to inherit it. Explicit `none` hides a pattern or stripe. Non-default color, spacing, opacity, width, position, size and layout still require Pro with the effect hidden. Invalid values return 400. A new paid setting on a Free TV returns 402. Send defaults to clear settings. [Examples and inheritance](STYLES.md#patterns-and-stripes)
+
+For `pattern: custom`, use [Studio](STYLES.md#draw-or-import-a-pattern) to generate `pattern_tile`. A tile contains 24 × 24 ink levels in row order from the top left. Each hex digit packs two levels from 0 (clear) to 3 (full strength), high pair first. Uniform tiles are invalid. Use `auto` to reset the tile. The receiver repeats it at twice the ordinary pattern spacing. Supply the tile value directly. Image files and URLs are invalid.
+
+### Fonts and individual text settings
+
+Check `typography_v1` before sending any [role fields](STYLES.md#individual-typography), including resets. Direct chip styles accept only the `chip_` role. Invalid values return 400. A non-default override requires Pro on the receiving TV and returns 402 on Free. Stored settings may keep unchanged overrides. Omit a key to inherit the previous layer, or explicitly use `inherit` and `100` to return to shared settings.
 
 Cards, notifications, chips and looks take `font` and `font_weight` in `style` with the same values as `clock_font` and `clock_weight`; built-in looks pick matching typefaces where appropriate (such as `mono` on `terminal`/`blueprint`/`vfd`, `serif` on `terracotta`/`editorial`, `condensed` on `swiss`/`chyron`, and `light` on `ember`) and otherwise inherit `sans`, `normal`.
 
@@ -675,7 +772,7 @@ Chip `style.transition_in` and `style.transition_out` accept card transitions. I
 
 Chip `visibility` (`always`, `with_cards` or `on_demand`) overrides `display.chip_visibility` for that chip; omit it or send null to follow the TV. An open-door alert can show always while a summary waits for the HUD.
 
-Chip `style` accepts `blur`, `surface`, `gradient_stops`, `chip_shape`, `chip_size`, `chip_padding`, `focus_ring`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color` (`chip_gap` is read from `display.chip_look`, not per chip). Colors use #RRGGBB, or #AARRGGBB on TV app 0.7.4 or newer. Set `icon_color` to `auto` to use the chip color. A circular icon uses equal width and height. Labeled chips fall back to a pill. Card-style tiles have their own corner defaults. Omit `style` for the existing chip appearance.
+Chip `style` accepts `font`, `font_weight`, `chip_font`, `chip_font_weight`, `chip_text_scale`, `blur`, `surface`, `gradient_stops`, `pattern`, `pattern_tile`, `pattern_spacing`, `pattern_mode`, `pattern_x`, `pattern_y`, `pattern_scale`, `pattern_color`, `pattern_opacity`, `stripe`, `stripe_color`, `stripe_width`, `chip_shape`, `chip_size`, `chip_padding`, `focus_ring`, `icon_color`, `text_color`, `background`, `opacity`, `border` and `border_color` (`chip_gap` is read from `display.chip_look`, not per chip). Colors use #RRGGBB, or #AARRGGBB on TV app 0.7.4 or newer. Set `icon_color` to `auto` to use the chip color. A circular icon uses equal width and height. Labeled chips fall back to a pill. Card-style tiles have their own corner defaults. Omit `style` for the existing chip appearance.
 
 A missing or null `look` inherits `display.chip_look`. A missing or null `position` inherits `display.chip_placement`. Valid positions are top_left, top, top_right, bottom_left, bottom and bottom_right. An unknown look string gives 400 `bad look`. A non-string look or invalid position gives 400 `bad chip`. Deleting a chip's named look preserves the stored name, ID and expiry. The chip draws with the display look until its named look exists again.
 
@@ -756,11 +853,13 @@ Up to 256 unexpired request IDs can be held in the journal. Structural validatio
 
 A look contains visual overrides. The built-in maps and the list of writable visual keys are in [Card styles](STYLES.md). All three routes require pairing. Other methods return 405 `method not allowed`. On upgrade, any stored custom look whose ID collides with a newly added built-in look is automatically renamed to `<id>_custom` (updating categories, `display.chip_look`, ntfy topics, and saved chips).
 
+Use the `id` from `GET /v1/looks` for `look` and `display.chip_look` in HTTP requests. The [Home Assistant actions](HA_ACTIONS.md#common-options) can also take a saved name. The integration resolves it to an ID on each TV before sending the request.
+
 ### `GET /v1/looks`
 
 | Request | Success |
 |---|---|
-| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, then custom looks sorted by ID. |
+| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, quick-controls, pit-lane, pink-press, lunar-tide, mint-grid, northern-lights, marquee, prism, after-rain, golden-hour, ridgeline, soundcheck, atlas, orbit, weave, aurora-glass, tidal-glass, fluted-glass, glass-orchid, liquid-pearl, levitate, then custom looks sorted by ID. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/looks"
@@ -770,7 +869,7 @@ herald -sS -H @<(auth) "$box/v1/looks"
 
 | Request | Success | Route errors in order |
 |---|---|---|
-| Create or replace. ID matches `^[a-z0-9_]{1,32}$`. Optional `name` (1–40 Unicode code points, defaults to ID). Required `style` object, possibly empty. | `{"ok":true,"look":{…}}`, with `builtin:false` and the supplied overrides. Replacing an existing look is allowed at capacity. | 400 `bad settings` field `id`, 409 `built-in look`, 400 `bad json` (body), 400 `bad settings` field `look.<unknown key>`, `look.name`, `look.style` or `look.style.<key>`, 402 Herald Pro required (for new v3 visual effect overrides), 409 `too many looks` for a 33rd custom look, 500 `settings store failed`. |
+| Create or replace. ID matches `^[a-z0-9_]{1,32}$`. Optional `name` (1–40 Unicode code points, defaults to ID). Required `style` object, possibly empty. | `{"ok":true,"look":{…}}`, with `builtin:false` and the supplied overrides. Replacing an existing look is allowed at capacity. | 400 `bad settings` field `id`, 409 `built-in look`, 400 `bad json` (body), 400 `bad settings` field `look.<unknown key>`, `look.name`, `look.style` or `look.style.<key>`, 402 Herald Pro required (for new individual typography or v3 visual effect overrides), 409 `too many looks` for a 33rd custom look, 500 `settings store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/looks/notice" --json '{"name":"Notice","style":{"border":"thin"}}'
@@ -933,7 +1032,7 @@ herald -sS -H @<(auth) "$box/v1/categories" |
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Optional `name`, `look`, boolean `announce`, partial `style`. New custom categories use general's base, glass and `announce:false`. Each style key merges individually. Set a key to null to remove its override. | `ok`, `category` (stored row, without `effective`). | 400 `bad json`, 400 `bad settings` (invalid id), 409 `too many categories` for a new 33rd row, 400 `bad settings` (invalid category field), 402 Herald Pro required (for newly set Pro Look or v3 visual effect), 500 `settings store failed`. |
+| Optional `name`, `look`, boolean `announce`, partial `style`. New custom categories use general's base, glass and `announce:false`. Each style key merges individually. Set a key to null to remove its override. | `ok`, `category` (stored row, without `effective`). | 400 `bad json`, 400 `bad settings` (invalid id), 409 `too many categories` for a new 33rd row, 400 `bad settings` (invalid category field), 402 Herald Pro required (for a new Pro Look, individual typography or v3 visual effect), 500 `settings store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/categories/updates" --json '{"name":"Updates","style":{"duration":20}}'

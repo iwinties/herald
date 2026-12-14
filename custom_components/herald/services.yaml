@@ -1,3 +1,47 @@
+claim_reply:
+  name: Claim a shared reply
+  description: Before replying on behalf of several TVs, check the first press. Use only with One reply across TVs. Continue only if accepted is true. The doorbell blueprints do this for you.
+  fields:
+    device_id:
+      name: TV
+      required: true
+      selector:
+        device:
+          integration: herald
+    id:
+      name: Card or monitor ID
+      required: true
+      selector:
+        text: {}
+    button:
+      name: Button ID
+      required: true
+      selector:
+        text: {}
+    receipt:
+      name: Button receipt
+      description: Use button_receipt from the same card.button event.
+      required: true
+      selector:
+        text: {}
+
+confirm_button:
+  name: Confirm a button press
+  description: Show a check after the steps for a kept TV button. Use the device and receipt from the same Herald event within 15 seconds.
+  fields:
+    device_id:
+      name: TV
+      required: true
+      selector:
+        device:
+          integration: herald
+    receipt:
+      name: Button receipt
+      description: Use button_receipt from the card.button event.
+      required: true
+      selector:
+        text: {}
+
 show_card:
   name: Show card
   description: Show text, buttons, an image or live video over the current TV app.
@@ -9,412 +53,6 @@ show_card:
           integration: herald
           multiple: true
       description: Leave all targets empty to reach every connected TV. Spoken cards also play on configured speakers.
-    id:
-      name: ID
-      selector:
-        text: {}
-    category:
-      name: Category
-      selector:
-        select:
-          options:
-          - general
-          - doorbell
-          - camera
-          - alarm
-          - media
-          - announcement
-          - reminder
-          - system
-          custom_value: true
-    title:
-      name: Title
-      selector:
-        text: {}
-    message:
-      name: Message
-      selector:
-        text: {}
-    from:
-      name: From
-      selector:
-        text: {}
-    camera_toggle:
-      name: Toggle this camera
-      description: Select one TV and a dedicated card ID. Call again to close just this view.
-      selector:
-        boolean: {}
-    camera_controls: &herald_camera_controls
-      name: Camera controls
-      description: Give each reply an ID and label. Free fits three replies and Dismiss. With up to two replies, you also get Expand. Pro fits four replies and both controls. Pro can limit a button to one feed on a single or rotating monitor, starting at index 0.
-      selector:
-        object: {}
-    buttons:
-      name: Buttons
-      description: Use up to 4 buttons on Free, 6 on Pro or 3 on older TVs. Give each an id, an action (event, expand or dismiss) and a label, icon (mdi:… or emoji:…) or both. Set keep to true on an event button to report the press and leave the card open.
-      selector:
-        object: {}
-    metrics:
-      name: Metric rows (Herald Pro)
-      description: Show up to 6 label and value pairs from Home Assistant, MQTT or scripts. Add colors and progress bars (0–100) for readings, timers or scores.
-      selector:
-        object: {}
-    web:
-      name: Dashboard or web card (Herald Pro)
-      description: Show a web page (url) or Home Assistant dashboard (lovelace_path starting with /). You can set height, zoom and interactive. Leave video empty.
-      selector:
-        object:
-          fields:
-            url: {label: "Page URL (http/https)", selector: {text: {}}}
-            lovelace_path: {label: "Dashboard path (such as /lovelace/weather?kiosk). Requires local trusted-network login.", selector: {text: {}}}
-            height: {label: "Height in 1080p pixels (120–900 or 0 to fit)", selector: {number: {min: 0, max: 900, step: 10, mode: box}}}
-            zoom: {label: Zoom (%), selector: {number: {min: 50, max: 200, step: 5, mode: box}}}
-            interactive: {label: Allow touch or pointer input, selector: {boolean: {}}}
-    image:
-      name: Image
-      description: Use url, camera, media, path, key, data or icon. For URLs, add a headers map for bearer or custom authentication. GIFs animate on Android 9 and later.
-      selector:
-        object: {}
-    video:
-      name: Video
-      description: "Use url, camera, whep, mjpeg or snapshot. You can set transport (auto, stream, webrtc, hls, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100–10000) preview_camera and crop (x/y 0–100, zoom 100–300). Expand shows the full frame. Direct mjpeg and snapshot URLs accept a headers map. For rtsps, verify_ssl: false turns off certificate checks."
-      selector:
-        object: {}
-    style: &herald_card_style
-      name: Style
-      selector:
-        object:
-          fields:
-            transition_in: &herald_transition_in
-              label: Arrive
-              selector:
-                select:
-                  options:
-                  - {"label": "None", "value": "none"}
-                  - {"label": "Fade", "value": "fade"}
-                  - {"label": "Slide automatically", "value": "slide_auto"}
-                  - {"label": "Slide from left", "value": "slide_left"}
-                  - {"label": "Slide from right", "value": "slide_right"}
-                  - {"label": "Slide from top", "value": "slide_top"}
-                  - {"label": "Slide from bottom", "value": "slide_bottom"}
-                  - {"label": "Slide automatically + fade", "value": "slide_auto_fade"}
-                  - {"label": "Slide from left + fade", "value": "slide_left_fade"}
-                  - {"label": "Slide from right + fade", "value": "slide_right_fade"}
-                  - {"label": "Slide from top + fade", "value": "slide_top_fade"}
-                  - {"label": "Slide from bottom + fade", "value": "slide_bottom_fade"}
-                  - {"label": "Grow", "value": "grow"}
-                  - {"label": "Shrink", "value": "shrink"}
-                  - {"label": "Grow fade", "value": "grow_fade"}
-                  - {"label": "Shrink fade", "value": "shrink_fade"}
-            transition_out: &herald_transition_out
-              label: Leave
-              selector:
-                select:
-                  options:
-                  - {"label": "Disappear instantly", "value": "none"}
-                  - {"label": "Fade", "value": "fade"}
-                  - {"label": "Slide automatically", "value": "slide_auto"}
-                  - {"label": "Slide to left", "value": "slide_left"}
-                  - {"label": "Slide to right", "value": "slide_right"}
-                  - {"label": "Slide to top", "value": "slide_top"}
-                  - {"label": "Slide to bottom", "value": "slide_bottom"}
-                  - {"label": "Slide automatically + fade", "value": "slide_auto_fade"}
-                  - {"label": "Slide to left + fade", "value": "slide_left_fade"}
-                  - {"label": "Slide to right + fade", "value": "slide_right_fade"}
-                  - {"label": "Slide to top + fade", "value": "slide_top_fade"}
-                  - {"label": "Slide to bottom + fade", "value": "slide_bottom_fade"}
-                  - {"label": "Grow", "value": "grow"}
-                  - {"label": "Shrink", "value": "shrink"}
-                  - {"label": "Grow fade", "value": "grow_fade"}
-                  - {"label": "Shrink fade", "value": "shrink_fade"}
-            attention_animation: &herald_attention_animation
-              label: Attention
-              selector:
-                select:
-                  options:
-                  - {"label": "None", "value": "none"}
-                  - {"label": "Pulse", "value": "pulse"}
-                  - {"label": "Double pulse", "value": "double_pulse"}
-                  - {"label": "Glow", "value": "glow"}
-                  - {"label": "Nudge", "value": "nudge"}
-            transition_expand: &herald_transition_expand
-              label: Expand
-              selector:
-                select:
-                  options:
-                  - {"label": "Smooth resize", "value": "morph"}
-                  - {"label": "Smooth resize + fade", "value": "morph_fade"}
-                  - {"label": "Fade", "value": "fade"}
-                  - {"label": "None", "value": "none"}
-            transition_stream: &herald_transition_stream
-              label: Switch camera
-              selector: {select: {options: [slide, fade, none]}}
-            transition_minimize: &herald_transition_minimize
-              label: Minimize
-              selector:
-                select:
-                  options:
-                  - {"label": "Smooth resize", "value": "morph"}
-                  - {"label": "Smooth resize + fade", "value": "morph_fade"}
-                  - {"label": "Fade", "value": "fade"}
-                  - {"label": "None", "value": "none"}
-            text_animation: &herald_text_animation
-              label: Text scrolling
-              selector:
-                select:
-                  options:
-                  - {"label": "None", "value": "none"}
-                  - {"label": "Scroll long text", "value": "ticker"}
-            ticker_speed: &herald_ticker_speed
-              label: Scroll speed
-              selector:
-                select:
-                  options:
-                  - {label: Slow, value: slow}
-                  - {label: Normal, value: normal}
-                  - {label: Fast, value: fast}
-            icon_color: &herald_icon_color {label: Icon tint, selector: {text: {}}}
-            chip_shape: &herald_chip_shape {label: Chip shape, selector: {select: {options: [auto, pill, rounded, rectangle, circle]}}}
-            backdrop_color: &herald_backdrop_color {label: Backdrop color, selector: {text: {}}}
-            backdrop_opacity: &herald_backdrop_opacity {label: Backdrop strength, selector: {number: {min: 0, max: 60, step: 5}}}
-            edge_margin: &herald_edge_margin {"label": "Screen edge margin (%)", "selector": {"number": {"min": 0, "max": 10, "step": 1, "mode": "box"}}}
-            placement: &herald_placement {"label": "Placement", "selector": {"select": {"options": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "fullscreen"]}}}
-            size: &herald_size {"label": "Size", "selector": {"select": {"options": ["small", "medium", "large", "full"]}}}
-            text_size: &herald_text_size {"label": "Text size", "selector": {"select": {"options": ["small", "medium", "large", "xlarge"]}}}
-            layout: &herald_layout {"label": "Layout", "selector": {"select": {"options": ["card", "text", "strip", "pill", "edge_glow"]}}}
-            corner: &herald_corner {"label": "Corner", "selector": {"select": {"options": ["none", "small", "medium", "large", "pill"]}}}
-            background: &herald_background {"label": "Background", "selector": {"text": {}}}
-            opacity: &herald_opacity {"label": "Opacity", "selector": {"number": {"min": 0, "max": 100, "step": 5, "mode": "box"}}}
-            border: &herald_border {"label": "Border", "selector": {"select": {"options": ["none", "thin", "medium", "thick"]}}}
-            border_color: &herald_border_color {"label": "Border color", "selector": {"text": {}}}
-            shadow: &herald_shadow {"label": "Shadow", "selector": {"select": {"options": ["none", "soft", "strong"]}}}
-            glow: &herald_glow {"label": "Glow", "selector": {"select": {"options": ["none", "accent", "border"]}}}
-            blur: &herald_blur {"label": "Frosted blur (Pro)", "selector": {"select": {"options": ["none", "soft", "strong"]}}}
-            surface: &herald_surface {"label": "Surface fill (Pro)", "selector": {"select": {"options": ["flat", "tinted", "gradient", "sweep", "radial"]}}}
-            gradient_stops: &herald_gradient_stops {"label": "Gradient stops (Pro)", "selector": {"text": {}}}
-            frame_accent: &herald_frame_accent {"label": "Frame accent (Pro)", "selector": {"select": {"options": ["none", "brackets"]}}}
-            edge_glow: &herald_edge_glow {"label": "Screen edge glow (Pro)", "selector": {"select": {"options": ["none", "top", "edges", "frame"]}}}
-            audio_focus: &herald_audio_focus {"label": "Audio focus", "selector": {"select": {"options": ["none", "duck", "pause"]}}}
-            focus_while_shown: {"label": "Keep audio focus while shown", "selector": {"boolean": {}}}
-            accent_style: &herald_accent_style {"label": "Accent style", "selector": {"select": {"options": ["bar", "badge", "dot", "underline", "none"]}}}
-            title_color: &herald_title_color {"label": "Title color", "selector": {"text": {}}}
-            text_color: &herald_text_color {"label": "Text color", "selector": {"text": {}}}
-            title_weight: &herald_title_weight {"label": "Title weight", "selector": {"select": {"options": ["bold", "normal"]}}}
-            font: &herald_style_font {"label": "Font", "selector": {"select": {"custom_value": true, "options": ["sans", "condensed", "serif", "mono", "light", "thin", "google:Rubik", "google:Outfit:200"]}}}
-            font_weight: &herald_style_font_weight {"label": "Font weight", "selector": {"select": {"options": ["thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black"]}}}
-            label: &herald_label {"label": "Label", "selector": {"select": {"options": ["none", "category"]}}}
-            padding: &herald_padding {"label": "Card padding", "selector": {"select": {"options": ["compact", "normal", "roomy"]}}}
-            image_position: &herald_image_position
-              label: Image position
-              selector:
-                select:
-                  options:
-                  - {"label": "Below text", "value": "bottom"}
-                  - {"label": "Left thumbnail", "value": "left"}
-                  - {"label": "Right thumbnail", "value": "right"}
-            max_lines: &herald_max_lines
-              label: Max message lines (0 unlimited)
-              selector: {"number": {"min": 0, "max": 10, "step": 1, "mode": "box"}}
-            text_align: &herald_text_align
-              label: Text alignment
-              selector: {"select": {"options": ["start", "center"]}}
-            progress_bar: &herald_progress_bar
-              label: Countdown bar
-              selector: {"select": {"options": ["none", "bottom"]}}
-            camera_header: &herald_camera_header
-              label: Camera header
-              selector:
-                select:
-                  options:
-                  - {"label": "Bar above video", "value": "bar"}
-                  - {"label": "Overlay on video", "value": "overlay"}
-                  - {"label": "Brief flash on switch", "value": "brief"}
-                  - {"label": "None", "value": "none"}
-            live_badge: &herald_live_badge
-              label: Live badge
-              selector:
-                select:
-                  options:
-                  - {"label": "Live text", "value": "show"}
-                  - {"label": "Dot only", "value": "dot"}
-                  - {"label": "Dot + Live", "value": "dot_live"}
-                  - {"label": "Hide", "value": "hide"}
-            live_badge_color: &herald_live_badge_color
-              label: Live badge color
-              selector: {"text": {}}
-            camera_buttons: &herald_camera_buttons
-              label: Camera buttons
-              selector:
-                select:
-                  options:
-                  - {"label": "Always", "value": "always"}
-                  - {"label": "Only when focused", "value": "on_focus"}
-            camera_icon_buttons: &herald_camera_icon_buttons
-              label: Icon-only camera buttons
-              selector:
-                select:
-                  options:
-                  - {"label": "Bottom corner, end side", "value": "bottom_end"}
-                  - {"label": "Bottom corner, start side", "value": "bottom_start"}
-                  - {"label": "Top corner, end side", "value": "top_end"}
-                  - {"label": "Full-width bar", "value": "bar"}
-            camera_icon_opacity: &herald_camera_icon_opacity
-              label: Unselected icon button opacity (%)
-              selector: {"number": {"min": 0, "max": 100, "step": 5, "mode": "slider"}}
-            wall_labels: &herald_wall_labels
-              label: Wall camera labels
-              selector:
-                select:
-                  options:
-                  - {"label": "Bottom left", "value": "show"}
-                  - {"label": "Top left", "value": "top"}
-                  - {"label": "Hide", "value": "hide"}
-            media_fit: &herald_media_fit
-              label: Media framing
-              selector:
-                select:
-                  options:
-                  - {"label": "Fit (no crop)", "value": "fit"}
-                  - {"label": "Crop to fill", "value": "crop"}
-            button_style: &herald_button_style {"label": "Button style", "selector": {"select": {"options": ["solid", "outline", "underline", "raised"]}}}
-            button_shape: &herald_button_shape {"label": "Button shape", "selector": {"select": {"options": ["rounded", "square", "pill"]}}}
-            button_spacing: &herald_button_spacing {"label": "Button spacing", "selector": {"select": {"options": ["compact", "normal", "roomy"]}}}
-            button_background: &herald_button_background {"label": "Button background", "selector": {"text": {}}}
-            button_text_color: &herald_button_text_color {"label": "Button text color", "selector": {"text": {}}}
-            button_focus_background: &herald_button_focus_background {"label": "Button focus background", "selector": {"text": {}}}
-            button_focus_text_color: &herald_button_focus_text_color {"label": "Button focus text color", "selector": {"text": {}}}
-            focus_ring: &herald_focus_ring {"label": "Remote focus ring", "selector": {"select": {"options": ["normal", "strong", "large"]}}}
-            animation: &herald_animation {"label": "Legacy entrance", "selector": {"select": {"options": ["slide", "fade", "none"]}}}
-            accent: {"label": "Accent", "selector": {"text": {}}}
-            icon: {"label": "Icon", "selector": {"text": {}}}
-            duration: {"label": "Duration", "selector": {"number": {"min": 0, "max": 3600, "step": 1, "mode": "box"}}}
-            sticky_cap: {"label": "Sticky limit (0 for unlimited)", "selector": {"number": {"min": 0, "max": 86400, "step": 60, "mode": "box"}}}
-            stacking: {"label": "Stacking", "selector": {"select": {"options": ["replace", "queue", "stack"]}}}
-            sound: {"label": "Sound", "selector": {"text": {}}}
-            sound_volume: {"label": "Sound volume", "selector": {"number": {"min": 0, "max": 100, "step": 1, "mode": "box"}}}
-            video_sound: {"label": "Video sound", "selector": {"select": {"options": ["off", "on"]}}}
-            show_here: {"label": "Show here", "selector": {"boolean": {}}}
-            over_playback: {"label": "Over playback", "selector": {"select": {"options": ["show", "skip"]}}}
-            night: {"label": "Night", "selector": {"select": {"options": ["normal", "dim", "hide"]}}}
-            focus: {"label": "Focus", "selector": {"select": {"options": ["auto", "never"]}}}
-    priority:
-      name: Priority
-      selector:
-        select:
-          options:
-          - low
-          - normal
-          - high
-          - critical
-    icon:
-      name: Icon
-      selector:
-        text: {}
-    speakers:
-      name: Cast speakers
-      selector:
-        entity:
-          domain: media_player
-          multiple: true
-    request_id:
-      name: Request ID
-      selector:
-        text: {}
-      description: Reuse this ID if you retry the same announcement.
-    volume:
-      name: TV announcement volume
-      selector:
-        number:
-          min: 0
-          max: 100
-    urgent:
-      name: Urgent
-      selector:
-        boolean: {}
-    output:
-      name: TV audio output
-      selector:
-        select:
-          options:
-          - auto
-          - tv
-          - speaker
-    tts:
-      name: Text-to-speech voice
-      selector:
-        entity:
-          domain: tts
-    language:
-      name: Language
-      selector:
-        text: {}
-    options:
-      name: Options
-      selector:
-        object: {}
-    chime:
-      name: Play a chime first
-      selector:
-        boolean: {}
-      description: For a custom TV chime, use clip:<key> in YAML.
-    duck:
-      name: Lower other audio during playback
-      selector:
-        boolean: {}
-    audio_focus:
-      name: TV audio focus (spoken cards)
-      description: When announce is on, none mixes audio. With duck or pause, Herald asks other apps to lower their volume or pause during speech. Use style.audio_focus for the whole card.
-      selector:
-        select:
-          options:
-          - none
-          - duck
-          - pause
-    announce:
-      name: Speak this card aloud
-      selector:
-        boolean: {}
-    announce_text:
-      name: Text to speak
-      selector:
-        text: {}
-    announce_timing:
-      name: When to show the card
-      selector:
-        select:
-          options:
-          - with_voice
-          - now
-    look:
-      name: Look
-      selector:
-        select:
-          options:
-          - classic
-          - glass
-          - minimal
-          - banner
-          - alert
-          - pill
-          - paper-note
-          - night-shift
-          - on-air
-          - viewport
-          - terminal
-          - daylight
-          - spotlight
-          - turntable
-          - ember
-          - editorial
-          - chyron
-          - ambient-glow
-          - blueprint
-          - swiss
-          - terracotta
-          - subtitle
-          - vfd
-          - quick-controls
-          custom_value: true
     entity_id:
       name: TV notification entities
       description: Select TVs by entity name.
@@ -423,6 +61,499 @@ show_card:
           integration: herald
           domain: notify
           multiple: true
+    title:
+      name: Title
+      selector:
+        text: {}
+    message:
+      name: Message
+      selector:
+        text: {}
+    id:
+      name: Card ID
+      description: Reuse this ID to update or clear the card. A camera toggle needs its own ID.
+      selector:
+        text: {}
+    media_content:
+      name: Camera and media
+      collapsed: true
+      fields:
+        video:
+          name: Video
+          description: "Use url, camera, whep, mjpeg or snapshot. You can set transport (auto, stream, webrtc, hls, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100–10000) preview_camera and crop (x/y 0–100, zoom 100–300). Expand shows the full frame. Direct mjpeg and snapshot URLs accept a headers map. For rtsps, verify_ssl: false turns off certificate checks."
+          selector:
+            object: {}
+        image:
+          name: Image
+          description: Use url, camera, media, path, key, data or icon. For URLs, add a headers map for bearer or custom authentication. GIFs animate on Android 9 and later.
+          selector:
+            object: {}
+        web:
+          name: Dashboard or web card (Herald Pro)
+          description: Show a web page (url) or Home Assistant dashboard (lovelace_path starting with /). You can set height, zoom and interactive. Leave video empty.
+          selector:
+            object:
+              fields:
+                url: {label: "Page URL (http/https)", selector: {text: {}}}
+                lovelace_path: {label: "Dashboard path (such as /lovelace/weather?kiosk). Requires local trusted-network login.", selector: {text: {}}}
+                height: {label: "Height in 1080p pixels (120–900 or 0 to fit)", selector: {number: {min: 0, max: 900, step: 10, mode: box}}}
+                zoom: {label: Zoom (%), selector: {number: {min: 50, max: 200, step: 5, mode: box}}}
+                interactive: {label: Allow touch or pointer input, selector: {boolean: {}}}
+        metrics:
+          name: Metric rows (Herald Pro)
+          description: Show up to 6 label and value pairs from Home Assistant, MQTT or scripts. Add colors and progress bars (0–100) for readings, timers or scores.
+          selector:
+            object: {}
+        camera_toggle:
+          name: Toggle this camera
+          description: Select one TV and a dedicated card ID. Call again to close just this view.
+          selector:
+            boolean: {}
+    controls:
+      name: Buttons and replies
+      collapsed: true
+      fields:
+        camera_controls: &herald_camera_controls
+          name: Camera controls
+          description: Give each reply an ID and a label, icon or both. Omit all labels for icon-only navigation. Free fits three replies and Dismiss. With up to two replies, you also get Expand. Pro fits four replies and both controls. Pro can limit a button to one feed on a single or rotating monitor, starting at index 0.
+          selector:
+            object: {}
+        first_reply: &herald_first_reply
+          name: One reply across TVs (Pro)
+          description: Select at least two Herald Pro TVs running 0.8.0 or later. Use a dedicated ID and Camera controls. Your automation must claim the first reply before acting and confirm it afterward. The view closes after a reply or 90 seconds at most.
+          selector:
+            boolean: {}
+        camera_navigation_first: &herald_camera_navigation_first
+          name: Put camera navigation first
+          description: Start on Expand or Dismiss before the replies in Camera controls.
+          selector:
+            boolean: {}
+        buttons:
+          name: Buttons
+          description: Use up to 4 buttons on Free, 6 on Pro or 3 on older TVs. Give each an id, an action (event, expand or dismiss) and a label, icon (mdi:… or emoji:…) or both. Set keep to true on an event button to report the press and leave the card open.
+          selector:
+            object: {}
+    appearance:
+      name: Look and layout
+      collapsed: true
+      fields:
+        look:
+          name: Look
+          description: Choose a preset or enter the exact name or ID of a Look saved on each TV. Use the ID if names repeat.
+          selector:
+            select:
+              options: &herald_looks
+              - classic
+              - glass
+              - minimal
+              - banner
+              - alert
+              - pill
+              - paper-note
+              - night-shift
+              - on-air
+              - viewport
+              - terminal
+              - daylight
+              - spotlight
+              - turntable
+              - ember
+              - editorial
+              - chyron
+              - ambient-glow
+              - blueprint
+              - swiss
+              - terracotta
+              - subtitle
+              - vfd
+              - quick-controls
+              - pit-lane
+              - pink-press
+              - lunar-tide
+              - mint-grid
+              - northern-lights
+              - marquee
+              - prism
+              - after-rain
+              - golden-hour
+              - ridgeline
+              - soundcheck
+              - atlas
+              - orbit
+              - weave
+              - aurora-glass
+              - tidal-glass
+              - fluted-glass
+              - glass-orchid
+              - liquid-pearl
+              - levitate
+              custom_value: true
+        icon:
+          name: Icon
+          selector:
+            text: {}
+        style: &herald_card_style
+          name: Style
+          selector:
+            object:
+              fields:
+                transition_in: &herald_transition_in
+                  label: Arrive
+                  selector:
+                    select:
+                      options:
+                      - {"label": "None", "value": "none"}
+                      - {"label": "Fade", "value": "fade"}
+                      - {"label": "Slide automatically", "value": "slide_auto"}
+                      - {"label": "Slide from left", "value": "slide_left"}
+                      - {"label": "Slide from right", "value": "slide_right"}
+                      - {"label": "Slide from top", "value": "slide_top"}
+                      - {"label": "Slide from bottom", "value": "slide_bottom"}
+                      - {"label": "Slide automatically + fade", "value": "slide_auto_fade"}
+                      - {"label": "Slide from left + fade", "value": "slide_left_fade"}
+                      - {"label": "Slide from right + fade", "value": "slide_right_fade"}
+                      - {"label": "Slide from top + fade", "value": "slide_top_fade"}
+                      - {"label": "Slide from bottom + fade", "value": "slide_bottom_fade"}
+                      - {"label": "Grow", "value": "grow"}
+                      - {"label": "Shrink", "value": "shrink"}
+                      - {"label": "Grow fade", "value": "grow_fade"}
+                      - {"label": "Shrink fade", "value": "shrink_fade"}
+                transition_out: &herald_transition_out
+                  label: Leave
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Disappear instantly", "value": "none"}
+                      - {"label": "Fade", "value": "fade"}
+                      - {"label": "Slide automatically", "value": "slide_auto"}
+                      - {"label": "Slide to left", "value": "slide_left"}
+                      - {"label": "Slide to right", "value": "slide_right"}
+                      - {"label": "Slide to top", "value": "slide_top"}
+                      - {"label": "Slide to bottom", "value": "slide_bottom"}
+                      - {"label": "Slide automatically + fade", "value": "slide_auto_fade"}
+                      - {"label": "Slide to left + fade", "value": "slide_left_fade"}
+                      - {"label": "Slide to right + fade", "value": "slide_right_fade"}
+                      - {"label": "Slide to top + fade", "value": "slide_top_fade"}
+                      - {"label": "Slide to bottom + fade", "value": "slide_bottom_fade"}
+                      - {"label": "Grow", "value": "grow"}
+                      - {"label": "Shrink", "value": "shrink"}
+                      - {"label": "Grow fade", "value": "grow_fade"}
+                      - {"label": "Shrink fade", "value": "shrink_fade"}
+                attention_animation: &herald_attention_animation
+                  label: Attention
+                  selector:
+                    select:
+                      options:
+                      - {"label": "None", "value": "none"}
+                      - {"label": "Pulse", "value": "pulse"}
+                      - {"label": "Double pulse", "value": "double_pulse"}
+                      - {"label": "Glow", "value": "glow"}
+                      - {"label": "Nudge", "value": "nudge"}
+                transition_expand: &herald_transition_expand
+                  label: Expand
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Smooth resize", "value": "morph"}
+                      - {"label": "Smooth resize + fade", "value": "morph_fade"}
+                      - {"label": "Fade", "value": "fade"}
+                      - {"label": "None", "value": "none"}
+                transition_stream: &herald_transition_stream
+                  label: Switch camera
+                  selector: {select: {options: [slide, fade, none]}}
+                transition_minimize: &herald_transition_minimize
+                  label: Minimize
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Smooth resize", "value": "morph"}
+                      - {"label": "Smooth resize + fade", "value": "morph_fade"}
+                      - {"label": "Fade", "value": "fade"}
+                      - {"label": "None", "value": "none"}
+                text_animation: &herald_text_animation
+                  label: Text scrolling
+                  selector:
+                    select:
+                      options:
+                      - {"label": "None", "value": "none"}
+                      - {"label": "Scroll long text", "value": "ticker"}
+                ticker_speed: &herald_ticker_speed
+                  label: Scroll speed
+                  selector:
+                    select:
+                      options:
+                      - {label: Slow, value: slow}
+                      - {label: Normal, value: normal}
+                      - {label: Fast, value: fast}
+                icon_color: &herald_icon_color {label: Icon tint, selector: {text: {}}}
+                chip_shape: &herald_chip_shape {label: Chip shape, selector: {select: {options: [auto, pill, rounded, rectangle, circle]}}}
+                backdrop_color: &herald_backdrop_color {label: Backdrop color, selector: {text: {}}}
+                backdrop_opacity: &herald_backdrop_opacity {label: Backdrop strength, selector: {number: {min: 0, max: 60, step: 5}}}
+                edge_margin: &herald_edge_margin {"label": "Screen edge margin (%)", "selector": {"number": {"min": 0, "max": 10, "step": 1, "mode": "box"}}}
+                placement: &herald_placement {"label": "Placement", "selector": {"select": {"options": ["top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right", "fullscreen"]}}}
+                size: &herald_size {"label": "Size", "selector": {"select": {"options": ["small", "medium", "large", "full"]}}}
+                text_size: &herald_text_size {"label": "Text size", "selector": {"select": {"options": ["small", "medium", "large", "xlarge"]}}}
+                layout: &herald_layout {"label": "Layout", "selector": {"select": {"options": ["card", "text", "strip", "pill", "edge_glow"]}}}
+                corner: &herald_corner {"label": "Corner", "selector": {"select": {"options": ["none", "small", "medium", "large", "pill"]}}}
+                background: &herald_background {"label": "Background", "selector": {"text": {}}}
+                opacity: &herald_opacity {"label": "Opacity", "selector": {"number": {"min": 0, "max": 100, "step": 5, "mode": "box"}}}
+                border: &herald_border {"label": "Border", "selector": {"select": {"options": ["none", "thin", "medium", "thick"]}}}
+                border_color: &herald_border_color {"label": "Border color", "selector": {"text": {}}}
+                shadow: &herald_shadow {"label": "Shadow", "selector": {"select": {"options": ["none", "soft", "strong"]}}}
+                glow: &herald_glow {"label": "Glow", "selector": {"select": {"options": ["none", "accent", "border"]}}}
+                blur: &herald_blur {"label": "Frosted blur (Pro)", "selector": {"select": {"options": ["none", "soft", "strong"]}}}
+                surface: &herald_surface {"label": "Surface fill (Pro)", "selector": {"select": {"options": ["flat", "tinted", "gradient", "sweep", "radial"]}}}
+                gradient_stops: &herald_gradient_stops {"label": "Gradient stops (Pro)", "selector": {"text": {}}}
+                background_effect: &herald_background_effect {"label": "Background effect (Pro)", "selector": {"select": {"options": ["none", "aurora", "chase", "prism", "rain", "bokeh", "landscape", "equalizer", "contours", "orbit", "weave", "aurora_glass", "ripples", "fluted", "bloom", "liquid", "layers"]}}}
+                effect_color: &herald_effect_color {"label": "Effect color (Pro)", "selector": {"text": {}}}
+                effect_highlight_color: &herald_effect_highlight_color {"label": "Effect highlight color (Pro)", "selector": {"text": {}}}
+                effect_motion: &herald_effect_motion {"label": "Effect motion (Pro)", "selector": {"select": {"options": ["still", "slow", "normal"]}}}
+                effect_strength: &herald_effect_strength {"label": "Effect strength (%) (Pro)", "selector": {"number": {"min": 20, "max": 100, "step": 10, "mode": "slider"}}}
+                effect_scale: &herald_effect_scale {"label": "Effect size (%) (Pro)", "selector": {"number": {"min": 40, "max": 600, "step": 10, "mode": "slider"}}}
+                effect_x: &herald_effect_x {"label": "Effect X (% or -1 for Auto) (Pro)", "selector": {"number": {"min": -1, "max": 100, "step": 1, "mode": "slider"}}}
+                effect_y: &herald_effect_y {"label": "Effect Y (% or -1 for Auto) (Pro)", "selector": {"number": {"min": -1, "max": 100, "step": 1, "mode": "slider"}}}
+                pattern: &herald_pattern {"label": "Pattern (Pro)", "selector": {"select": {"options": ["none", "dots", "grid", "diagonal", "rings", "custom"]}}}
+                pattern_tile: &herald_pattern_tile {"label": "Custom tile code from Studio (Pro)", "selector": {"text": {}}}
+                pattern_spacing: &herald_pattern_spacing {"label": "Pattern spacing (Pro)", "selector": {"select": {"options": ["fine", "normal", "wide"]}}}
+                pattern_mode: &herald_pattern_mode {"label": "Pattern layout (Pro)", "selector": {"select": {"options": ["repeat", "single"]}}}
+                pattern_scale: &herald_pattern_scale {"label": "Pattern size (%) (Pro)", "selector": {"number": {"min": 40, "max": 600, "step": 10, "mode": "slider"}}}
+                pattern_x: &herald_pattern_x {"label": "Pattern X (% or -1 for Auto) (Pro)", "selector": {"number": {"min": -1, "max": 100, "step": 1, "mode": "slider"}}}
+                pattern_y: &herald_pattern_y {"label": "Pattern Y (% or -1 for Auto) (Pro)", "selector": {"number": {"min": -1, "max": 100, "step": 1, "mode": "slider"}}}
+                pattern_color: &herald_pattern_color {"label": "Pattern color (Pro)", "selector": {"text": {}}}
+                pattern_opacity: &herald_pattern_opacity {"label": "Pattern opacity (%) (Pro)", "selector": {"number": {"min": 5, "max": 35, "step": 5, "mode": "slider"}}}
+                stripe: &herald_stripe {"label": "Stripe edge (Pro)", "selector": {"select": {"options": ["none", "left", "right", "top", "bottom"]}}}
+                stripe_color: &herald_stripe_color {"label": "Stripe color (Pro)", "selector": {"text": {}}}
+                stripe_width: &herald_stripe_width {"label": "Stripe width (Pro)", "selector": {"select": {"options": ["fine", "normal", "bold", "double"]}}}
+                frame_accent: &herald_frame_accent {"label": "Frame accent (Pro)", "selector": {"select": {"options": ["none", "brackets"]}}}
+                edge_glow: &herald_edge_glow {"label": "Screen edge glow (Pro)", "selector": {"select": {"options": ["none", "top", "edges", "frame"]}}}
+                audio_focus: &herald_audio_focus {"label": "Audio focus", "selector": {"select": {"options": ["none", "duck", "pause"]}}}
+                focus_while_shown: {"label": "Keep audio focus while shown", "selector": {"boolean": {}}}
+                accent_style: &herald_accent_style {"label": "Accent style", "selector": {"select": {"options": ["bar", "badge", "dot", "underline", "none"]}}}
+                title_color: &herald_title_color {"label": "Title color", "selector": {"text": {}}}
+                text_color: &herald_text_color {"label": "Text color", "selector": {"text": {}}}
+                title_weight: &herald_title_weight {"label": "Title weight", "selector": {"select": {"options": ["bold", "normal"]}}}
+                font: &herald_style_font {"label": "Font", "selector": {"select": {"custom_value": true, "options": ["sans", "condensed", "serif", "mono", "light", "thin", "google:Rubik", "google:Outfit:200"]}}}
+                font_weight: &herald_style_font_weight {"label": "Font weight", "selector": {"select": {"options": ["thin", "extralight", "light", "normal", "medium", "semibold", "bold", "extrabold", "black"]}}}
+                title_font: &herald_title_font {label: Title font (Pro), selector: &herald_role_font {select: {custom_value: true, options: [inherit, sans, condensed, serif, mono, light, thin, 'google:Rubik', 'google:Outfit:200']}}}
+                title_font_weight: &herald_title_font_weight {label: Title font weight (Pro), selector: &herald_role_font_weight {select: {options: [inherit, thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
+                title_text_scale: &herald_title_text_scale {label: Title text size (Pro), selector: &herald_role_text_scale {number: {min: 85, max: 125, step: 5, unit_of_measurement: '%', mode: slider}}}
+                body_font: &herald_body_font {label: Message font (Pro), selector: *herald_role_font}
+                body_font_weight: &herald_body_font_weight {label: Message weight (Pro), selector: *herald_role_font_weight}
+                body_text_scale: &herald_body_text_scale {label: Message text size (Pro), selector: *herald_role_text_scale}
+                button_font: &herald_button_font {label: Button font (Pro), selector: *herald_role_font}
+                button_font_weight: &herald_button_font_weight {label: Button weight (Pro), selector: *herald_role_font_weight}
+                button_text_scale: &herald_button_text_scale {label: Button text size (Pro), selector: *herald_role_text_scale}
+                label: &herald_label {"label": "Label", "selector": {"select": {"options": ["none", "category"]}}}
+                padding: &herald_padding {"label": "Card padding", "selector": {"select": {"options": ["compact", "normal", "roomy"]}}}
+                image_position: &herald_image_position
+                  label: Image position
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Below text", "value": "bottom"}
+                      - {"label": "Left thumbnail", "value": "left"}
+                      - {"label": "Right thumbnail", "value": "right"}
+                max_lines: &herald_max_lines
+                  label: Max message lines (0 unlimited)
+                  selector: {"number": {"min": 0, "max": 10, "step": 1, "mode": "box"}}
+                text_align: &herald_text_align
+                  label: Text alignment
+                  selector: {"select": {"options": ["start", "center"]}}
+                progress_bar: &herald_progress_bar
+                  label: Countdown bar
+                  selector: {"select": {"options": ["none", "bottom"]}}
+                camera_header: &herald_camera_header
+                  label: Camera header
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Bar above video", "value": "bar"}
+                      - {"label": "Overlay on video", "value": "overlay"}
+                      - {"label": "Brief flash on switch", "value": "brief"}
+                      - {"label": "None", "value": "none"}
+                live_badge: &herald_live_badge
+                  label: Live badge
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Live text", "value": "show"}
+                      - {"label": "Dot only", "value": "dot"}
+                      - {"label": "Dot + Live", "value": "dot_live"}
+                      - {"label": "Hide", "value": "hide"}
+                live_badge_color: &herald_live_badge_color
+                  label: Live badge color
+                  selector: {"text": {}}
+                camera_buttons: &herald_camera_buttons
+                  label: Camera buttons
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Always", "value": "always"}
+                      - {"label": "Only when focused", "value": "on_focus"}
+                      - {"label": "Always show corner icons", "value": "floating"}
+                camera_icon_buttons: &herald_camera_icon_buttons
+                  label: Icon-only camera buttons
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Bottom corner, end side", "value": "bottom_end"}
+                      - {"label": "Bottom corner, start side", "value": "bottom_start"}
+                      - {"label": "Top corner, end side", "value": "top_end"}
+                      - {"label": "Full-width bar", "value": "bar"}
+                camera_icon_opacity: &herald_camera_icon_opacity
+                  label: Unselected icon button opacity (%)
+                  selector: {"number": {"min": 0, "max": 100, "step": 5, "mode": "slider"}}
+                wall_labels: &herald_wall_labels
+                  label: Wall camera labels
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Bottom left", "value": "show"}
+                      - {"label": "Top left", "value": "top"}
+                      - {"label": "Hide", "value": "hide"}
+                media_fit: &herald_media_fit
+                  label: Media framing
+                  selector:
+                    select:
+                      options:
+                      - {"label": "Fit (no crop)", "value": "fit"}
+                      - {"label": "Crop to fill", "value": "crop"}
+                button_style: &herald_button_style {"label": "Button style (glass through ticket require Pro)", "selector": {"select": {"options": ["solid", "outline", "underline", "raised", "glass", "neon", "cut", "keycap", "ticket"]}}}
+                button_shape: &herald_button_shape {"label": "Button shape", "selector": {"select": {"options": ["rounded", "square", "pill"]}}}
+                button_spacing: &herald_button_spacing {"label": "Button spacing", "selector": {"select": {"options": ["compact", "normal", "roomy"]}}}
+                button_background: &herald_button_background {"label": "Button background", "selector": {"text": {}}}
+                button_text_color: &herald_button_text_color {"label": "Button text color", "selector": {"text": {}}}
+                button_focus_background: &herald_button_focus_background {"label": "Button focus background", "selector": {"text": {}}}
+                button_focus_text_color: &herald_button_focus_text_color {"label": "Button focus text color", "selector": {"text": {}}}
+                focus_ring: &herald_focus_ring {"label": "Remote focus ring", "selector": {"select": {"options": ["normal", "strong", "large"]}}}
+                animation: &herald_animation {"label": "Legacy entrance", "selector": {"select": {"options": ["slide", "fade", "none"]}}}
+                accent: {"label": "Accent", "selector": {"text": {}}}
+                icon: {"label": "Icon", "selector": {"text": {}}}
+                duration: {"label": "Duration", "selector": {"number": {"min": 0, "max": 3600, "step": 1, "mode": "box"}}}
+                sticky_cap: {"label": "Sticky limit (0 for unlimited)", "selector": {"number": {"min": 0, "max": 86400, "step": 60, "mode": "box"}}}
+                stacking: {"label": "Stacking", "selector": {"select": {"options": ["replace", "queue", "stack"]}}}
+                sound: {"label": "Sound", "selector": {"text": {}}}
+                sound_volume: {"label": "Sound volume", "selector": {"number": {"min": 0, "max": 100, "step": 1, "mode": "box"}}}
+                video_sound: {"label": "Video sound", "selector": {"select": {"options": ["off", "on"]}}}
+                show_here: {"label": "Show here", "selector": {"boolean": {}}}
+                over_playback: {"label": "Over playback", "selector": {"select": {"options": ["show", "skip"]}}}
+                night: {"label": "Night", "selector": {"select": {"options": ["normal", "dim", "hide"]}}}
+                focus: {"label": "Focus", "selector": {"select": {"options": ["auto", "never"]}}}
+    speech:
+      name: Speak this card
+      collapsed: true
+      fields:
+        announce:
+          name: Speak this card aloud
+          selector:
+            boolean: {}
+        announce_text:
+          name: Text to speak
+          selector:
+            text: {}
+        announce_timing:
+          name: When to show the card
+          selector:
+            select:
+              options:
+              - with_voice
+              - now
+        speakers:
+          name: Cast speakers
+          selector:
+            entity:
+              domain: media_player
+              multiple: true
+        tts:
+          name: Text-to-speech voice
+          selector:
+            entity:
+              domain: tts
+        language:
+          name: Language
+          selector:
+            text: {}
+        options:
+          name: Options
+          selector:
+            object: {}
+    audio_output:
+      name: Sound and volume
+      collapsed: true
+      fields:
+        chime:
+          name: Play a chime first
+          selector:
+            boolean: {}
+          description: For a custom TV chime, use clip:<key> in YAML.
+        volume:
+          name: TV announcement volume
+          selector:
+            number:
+              min: 0
+              max: 100
+        output:
+          name: TV audio output
+          selector:
+            select:
+              options:
+              - auto
+              - tv
+              - speaker
+        audio_focus:
+          name: TV audio focus (spoken cards)
+          description: When announce is on, none mixes audio. With duck or pause, Herald asks other apps to lower their volume or pause during speech. Use style.audio_focus for the whole card.
+          selector:
+            select:
+              options:
+              - none
+              - duck
+              - pause
+        duck:
+          name: Lower other audio during playback
+          selector:
+            boolean: {}
+        urgent:
+          name: Urgent
+          selector:
+            boolean: {}
+    delivery:
+      name: Category and delivery
+      collapsed: true
+      fields:
+        category:
+          name: Category
+          selector:
+            select:
+              options:
+              - general
+              - doorbell
+              - camera
+              - alarm
+              - media
+              - announcement
+              - reminder
+              - system
+              custom_value: true
+        priority:
+          name: Priority
+          selector:
+            select:
+              options:
+              - low
+              - normal
+              - high
+              - critical
+        from:
+          name: From
+          selector:
+            text: {}
+        request_id:
+          name: Request ID
+          selector:
+            text: {}
+          description: Reuse this ID if you retry the same announcement.
+
 clear_card:
   name: Clear card
   description: Remove one card by ID, all cards in a category or every card.
@@ -434,6 +565,14 @@ clear_card:
           integration: herald
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
+    entity_id:
+      name: TV notification entities
+      description: Select TVs by entity name.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
     id:
       name: ID
       selector:
@@ -456,14 +595,7 @@ clear_card:
       name: All
       selector:
         boolean: {}
-    entity_id:
-      name: TV notification entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: notify
-          multiple: true
+
 set_chip:
   name: Set status chip
   description: Show or update a persistent status indicator.
@@ -475,256 +607,6 @@ set_chip:
           integration: herald
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
-    id:
-      name: ID
-      selector:
-        text: {}
-    text:
-      name: Text
-      selector:
-        text: {}
-    sublabel:
-      name: Sublabel
-      description: Show up to 40 characters under the title on control and square tiles.
-      selector:
-        text: {}
-    priority:
-      name: Priority
-      selector:
-        select:
-          options:
-          - normal
-          - high
-    color:
-      name: Color
-      selector:
-        text: {}
-    icon:
-      name: Icon
-      selector:
-        text: {}
-    visibility:
-      name: When it shows
-      description: Choose when this chip appears. Leave blank to use the TV setting.
-      selector:
-        select:
-          options:
-          - {label: Always, value: always}
-          - {label: With cards, value: with_cards}
-          - {label: On demand (HUD), value: on_demand}
-    button:
-      name: HUD action
-      description: Select this chip and press OK to send its action to Home Assistant.
-      selector:
-        object:
-          fields:
-            id: {label: Action ID, required: true, selector: {text: {}}}
-            label: {label: Tooltip, required: true, selector: {text: {}}}
-            keep: {label: Keep chip after pressing OK, selector: {boolean: {}}}
-            step: {label: Adjust with remote arrows (requires keep), selector: {boolean: {}}}
-            step_hint: {label: "Step hint (e.g. Brightness, Volume)", selector: {text: {}}}
-            confirm: {label: Press OK twice to confirm, selector: {boolean: {}}}
-            confirm_label: {label: Confirmation message, selector: {text: {}}}
-    occurrence:
-      name: Reminder occurrence
-      description: Give this reminder an ID. It needs a button and returns the ID with the button action.
-      selector: {text: {}}
-    outside_until:
-      name: Also show until
-      description: Unix time in whole seconds when this chip returns to the HUD only.
-      selector: {number: {min: 0, max: 253402300799, mode: box}}
-    timer_entity:
-      name: Home Assistant timer
-      description: Follow a timer. The chip counts down while active, shows when paused and clears when idle.
-      selector:
-        entity:
-          domain: timer
-    countdown_until:
-      name: Countdown until
-      description: Enter the end time in whole Unix seconds. The TV counts down once a second.
-      selector: {number: {min: 0, max: 253402300799, mode: box}}
-    countdown_format:
-      name: Countdown format
-      description: Choose a countdown format. Set countdown_until or timer_entity first.
-      selector:
-        select:
-          options:
-          - {label: Automatic (m:ss / h:mm:ss), value: auto}
-          - {label: Clock (m:ss), value: mmss}
-          - {label: Compact (14m / 1h 20m), value: short}
-    state:
-      name: Toggle state
-      description: Choose on to highlight this Quick Controls chip in its accent color.
-      selector:
-        select:
-          options:
-          - {label: "On", value: "on"}
-          - {label: "Off", value: "off"}
-    kind:
-      name: Chip kind
-      description: Choose a status indicator or an interactive Quick Control.
-      selector:
-        select:
-          options:
-          - {label: Status, value: status}
-          - {label: Quick control, value: control}
-    variant:
-      name: Presentation variant
-      description: Choose a status chip, control tile, square tile, Quick Controls card, icon or compact badge.
-      selector:
-        select:
-          options:
-          - {label: Chip, value: chip}
-          - {label: Control tile, value: tile}
-          - {label: Square tile, value: square}
-          - {label: Quick Controls card, value: quick_control}
-          - {label: Icon only, value: icon}
-          - {label: Compact, value: compact}
-    icon_animation:
-      name: Icon animation
-      description: Spin an active fan icon or pulse a climate or recording icon.
-      selector:
-        select:
-          options:
-          - {label: None, value: none}
-          - {label: Spin, value: spin}
-          - {label: Pulse, value: pulse}
-    badge:
-      name: Corner badge
-      description: Show up to 16 characters in a corner of the card, such as the room temperature.
-      selector:
-        text: {}
-    tile_size:
-      name: Card height
-      description: Set the height of a card in a staggered Quick Controls grid.
-      selector:
-        select:
-          options:
-          - {label: Automatic, value: auto}
-          - {label: Compact, value: compact}
-          - {label: Medium, value: medium}
-          - {label: Tall, value: tall}
-    on_color:
-      name: Active (ON) color
-      description: "Set the card color when on. Use #RRGGBB or #AARRGGBB with alpha first."
-      selector:
-        text: {}
-    indicator:
-      name: Tile indicator
-      description: Show a toggle, arrow, level or lock indicator on the right of the tile.
-      selector:
-        select:
-          options:
-          - {label: None, value: none}
-          - {label: Toggle switch, value: toggle}
-          - {label: Action chevron, value: action}
-          - {label: Level readout, value: level}
-          - {label: Lock status dot, value: lock}
-    order:
-      name: Sort order
-      description: Set a position from 0 to 999 to keep chips in order.
-      selector: {number: {min: 0, max: 999, step: 1, mode: box}}
-    meter:
-      name: Stepping meter / slider
-      description: Show the current level in the tooltip and along the bottom of the tile.
-      selector:
-        object:
-          fields:
-            value: {label: Current value, required: true, selector: {number: {min: -1000, max: 10000, step: 0.5, mode: box}}}
-            min: {label: Minimum, selector: {number: {min: -1000, max: 10000, step: 1, mode: box}}}
-            max: {label: Maximum, selector: {number: {min: -1000, max: 10000, step: 1, mode: box}}}
-            step: {label: Step increment, selector: {number: {min: 0.1, max: 1000, step: 0.5, mode: box}}}
-            unit: {label: "Unit (e.g. % or °)", selector: {text: {}}}
-            color: {label: "Slider color (#RRGGBB or #AARRGGBB)", selector: {text: {}}}
-            style: {label: Slider style, selector: {select: {options: [bar, ticks, segmented]}}}
-    style:
-      name: Chip appearance
-      selector:
-        object:
-          fields:
-            chip_focus_background: &herald_chip_focus_background {label: Focus background, selector: {text: {}}}
-            chip_focus_text_color: &herald_chip_focus_text_color {label: Focus text color, selector: {text: {}}}
-            chip_focus_border_color: &herald_chip_focus_border_color {label: Focus border color, selector: {text: {}}}
-            focus_ring: *herald_focus_ring
-            chip_tooltip_font: &herald_chip_tooltip_font {label: Tooltip font, selector: {text: {}}}
-            chip_tooltip_font_weight: &herald_chip_tooltip_font_weight {label: Tooltip font weight, selector: {select: {options: [thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
-            chip_tooltip_size: &herald_chip_tooltip_size {label: Tooltip size, selector: {select: {options: [small, medium, large]}}}
-            chip_tooltip_text_color: &herald_chip_tooltip_text_color {label: Tooltip text color, selector: {text: {}}}
-            chip_tooltip_background: &herald_chip_tooltip_background {label: Tooltip background, selector: {text: {}}}
-            chip_tooltip_border_color: &herald_chip_tooltip_border_color {label: Tooltip border color, selector: {text: {}}}
-            chip_tooltip_opacity: &herald_chip_tooltip_opacity {label: Tooltip opacity, selector: {number: {min: 0, max: 100, step: 5}}}
-            chip_tooltip_corner: &herald_chip_tooltip_corner {label: Tooltip corner, selector: {select: {options: [none, small, medium, large, pill]}}}
-            chip_tooltip_border: &herald_chip_tooltip_border {label: Tooltip border, selector: {select: {options: [none, thin, medium, thick]}}}
-            chip_tooltip_padding: &herald_chip_tooltip_padding {label: Tooltip padding, selector: {select: {options: [compact, normal, roomy]}}}
-            chip_tooltip_shadow: &herald_chip_tooltip_shadow {label: Tooltip shadow, selector: {select: {options: [none, soft, strong]}}}
-            chip_shape: *herald_chip_shape
-            chip_size: &herald_chip_size
-              label: Chip size
-              selector: {"select": {"options": ["small", "medium", "large"]}}
-            chip_padding: &herald_chip_padding
-              label: Chip padding
-              selector: {"select": {"options": ["compact", "normal", "roomy"]}}
-            icon_color: *herald_icon_color
-            text_color: *herald_text_color
-            background: *herald_background
-            opacity: *herald_opacity
-            border: *herald_border
-            border_color: *herald_border_color
-            blur: *herald_blur
-            surface: *herald_surface
-            gradient_stops: *herald_gradient_stops
-            transition_in: *herald_transition_in
-            transition_out: *herald_transition_out
-            font: *herald_style_font
-            font_weight: *herald_style_font_weight
-    expires:
-      name: Clear after (seconds)
-      selector:
-        number:
-          min: 0
-          max: 604800
-      description: Use 0 to keep the indicator until cleared.
-    look:
-      name: Look
-      selector:
-        select:
-          options:
-          - classic
-          - glass
-          - minimal
-          - banner
-          - alert
-          - pill
-          - paper-note
-          - night-shift
-          - on-air
-          - viewport
-          - terminal
-          - daylight
-          - spotlight
-          - turntable
-          - ember
-          - editorial
-          - chyron
-          - ambient-glow
-          - blueprint
-          - swiss
-          - terracotta
-          - subtitle
-          - vfd
-          - quick-controls
-          custom_value: true
-    position:
-      name: Position
-      selector:
-        select:
-          options:
-          - top_left
-          - top
-          - top_right
-          - bottom_left
-          - bottom
-          - bottom_right
     entity_id:
       name: TV notification entities
       description: Select TVs by entity name.
@@ -733,6 +615,271 @@ set_chip:
           integration: herald
           domain: notify
           multiple: true
+    id:
+      name: Chip ID
+      required: true
+      description: Reuse this ID to update or clear the same chip.
+      selector:
+        text: {}
+    text:
+      name: Text
+      selector:
+        text: {}
+    icon:
+      name: Icon
+      selector:
+        text: {}
+    placement:
+      name: Position and visibility
+      collapsed: true
+      fields:
+        position:
+          name: Position
+          selector:
+            select:
+              options:
+              - top_left
+              - top
+              - top_right
+              - bottom_left
+              - bottom
+              - bottom_right
+        visibility:
+          name: When it shows
+          description: Choose when this chip appears. Leave blank to use the TV setting.
+          selector:
+            select:
+              options:
+              - {label: Always, value: always}
+              - {label: With cards, value: with_cards}
+              - {label: On demand (HUD), value: on_demand}
+        priority:
+          name: Priority
+          selector:
+            select:
+              options:
+              - normal
+              - high
+        order:
+          name: Sort order
+          description: Set a position from 0 to 999 to keep chips in order.
+          selector: {number: {min: 0, max: 999, step: 1, mode: box}}
+        expires:
+          name: Clear after (seconds)
+          selector:
+            number:
+              min: 0
+              max: 604800
+          description: Use 0 to keep the indicator until cleared.
+    appearance:
+      name: Look and layout
+      collapsed: true
+      fields:
+        look:
+          name: Look
+          description: Choose a preset or enter the exact name or ID of a Look saved on each TV. Use the ID if names repeat.
+          selector:
+            select:
+              options: *herald_looks
+              custom_value: true
+        color:
+          name: Color
+          selector:
+            text: {}
+        style:
+          name: Chip appearance
+          selector:
+            object:
+              fields:
+                chip_focus_background: &herald_chip_focus_background {label: Focus background, selector: {text: {}}}
+                chip_focus_text_color: &herald_chip_focus_text_color {label: Focus text color, selector: {text: {}}}
+                chip_focus_border_color: &herald_chip_focus_border_color {label: Focus border color, selector: {text: {}}}
+                focus_ring: *herald_focus_ring
+                chip_tooltip_font: &herald_chip_tooltip_font {label: Tooltip font, selector: {text: {}}}
+                chip_tooltip_font_weight: &herald_chip_tooltip_font_weight {label: Tooltip font weight, selector: {select: {options: [thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
+                chip_tooltip_size: &herald_chip_tooltip_size {label: Tooltip size, selector: {select: {options: [small, medium, large]}}}
+                chip_tooltip_text_color: &herald_chip_tooltip_text_color {label: Tooltip text color, selector: {text: {}}}
+                chip_tooltip_background: &herald_chip_tooltip_background {label: Tooltip background, selector: {text: {}}}
+                chip_tooltip_border_color: &herald_chip_tooltip_border_color {label: Tooltip border color, selector: {text: {}}}
+                chip_tooltip_opacity: &herald_chip_tooltip_opacity {label: Tooltip opacity, selector: {number: {min: 0, max: 100, step: 5}}}
+                chip_tooltip_corner: &herald_chip_tooltip_corner {label: Tooltip corner, selector: {select: {options: [none, small, medium, large, pill]}}}
+                chip_tooltip_border: &herald_chip_tooltip_border {label: Tooltip border, selector: {select: {options: [none, thin, medium, thick]}}}
+                chip_tooltip_padding: &herald_chip_tooltip_padding {label: Tooltip padding, selector: {select: {options: [compact, normal, roomy]}}}
+                chip_tooltip_shadow: &herald_chip_tooltip_shadow {label: Tooltip shadow, selector: {select: {options: [none, soft, strong]}}}
+                chip_shape: *herald_chip_shape
+                chip_size: &herald_chip_size
+                  label: Chip size
+                  selector: {"select": {"options": ["small", "medium", "large"]}}
+                chip_padding: &herald_chip_padding
+                  label: Chip padding
+                  selector: {"select": {"options": ["compact", "normal", "roomy"]}}
+                icon_color: *herald_icon_color
+                text_color: *herald_text_color
+                background: *herald_background
+                opacity: *herald_opacity
+                border: *herald_border
+                border_color: *herald_border_color
+                blur: *herald_blur
+                surface: *herald_surface
+                gradient_stops: *herald_gradient_stops
+                pattern: *herald_pattern
+                pattern_tile: *herald_pattern_tile
+                pattern_spacing: *herald_pattern_spacing
+                pattern_mode: *herald_pattern_mode
+                pattern_scale: *herald_pattern_scale
+                pattern_x: *herald_pattern_x
+                pattern_y: *herald_pattern_y
+                pattern_color: *herald_pattern_color
+                pattern_opacity: *herald_pattern_opacity
+                stripe: *herald_stripe
+                stripe_color: *herald_stripe_color
+                stripe_width: *herald_stripe_width
+                transition_in: *herald_transition_in
+                transition_out: *herald_transition_out
+                font: *herald_style_font
+                font_weight: *herald_style_font_weight
+                chip_font: &herald_chip_font {label: Chip font (Pro), selector: *herald_role_font}
+                chip_font_weight: &herald_chip_font_weight {label: Chip weight (Pro), selector: *herald_role_font_weight}
+                chip_text_scale: &herald_chip_text_scale {label: Chip text size (Pro), selector: *herald_role_text_scale}
+        sublabel:
+          name: Sublabel
+          description: Show up to 40 characters under the title on control and square tiles.
+          selector:
+            text: {}
+        icon_animation:
+          name: Icon animation
+          description: Spin an active fan icon or pulse a climate or recording icon.
+          selector:
+            select:
+              options:
+              - {label: None, value: none}
+              - {label: Spin, value: spin}
+              - {label: Pulse, value: pulse}
+    interaction:
+      name: Button and reminders
+      collapsed: true
+      fields:
+        button:
+          name: HUD action
+          description: Select this chip and press OK to send its action to Home Assistant.
+          selector:
+            object:
+              fields:
+                id: {label: Action ID, required: true, selector: {text: {}}}
+                label: {label: Tooltip, required: true, selector: {text: {}}}
+                keep: {label: Keep chip after pressing OK, selector: {boolean: {}}}
+                step: {label: Adjust with remote arrows (requires keep), selector: {boolean: {}}}
+                step_hint: {label: "Step hint (e.g. Brightness, Volume)", selector: {text: {}}}
+                confirm: {label: Press OK twice to confirm, selector: {boolean: {}}}
+                confirm_label: {label: Confirmation message, selector: {text: {}}}
+        occurrence:
+          name: Reminder occurrence
+          description: Give this reminder an ID. It needs a button and returns the ID with the button action.
+          selector: {text: {}}
+        outside_until:
+          name: Also show until
+          description: Unix time in whole seconds when this chip returns to the HUD only.
+          selector: {number: {min: 0, max: 253402300799, mode: box}}
+    countdown:
+      name: Timer and countdown
+      collapsed: true
+      fields:
+        timer_entity:
+          name: Home Assistant timer
+          description: Follow a timer. The chip counts down while active, shows when paused and clears when idle.
+          selector:
+            entity:
+              domain: timer
+        countdown_until:
+          name: Countdown until
+          description: Enter the end time in whole Unix seconds. The TV counts down once a second.
+          selector: {number: {min: 0, max: 253402300799, mode: box}}
+        countdown_format:
+          name: Countdown format
+          description: Choose a countdown format. Set countdown_until or timer_entity first.
+          selector:
+            select:
+              options:
+              - {label: Automatic (m:ss / h:mm:ss), value: auto}
+              - {label: Clock (m:ss), value: mmss}
+              - {label: Compact (14m / 1h 20m), value: short}
+    tile:
+      name: Tile and state
+      collapsed: true
+      fields:
+        kind:
+          name: Chip kind
+          description: Choose a status indicator or an interactive Quick Control.
+          selector:
+            select:
+              options:
+              - {label: Status, value: status}
+              - {label: Quick control, value: control}
+        variant:
+          name: Presentation variant
+          description: Choose a status chip, control tile, square tile, Quick Controls card, icon or compact badge.
+          selector:
+            select:
+              options:
+              - {label: Chip, value: chip}
+              - {label: Control tile, value: tile}
+              - {label: Square tile, value: square}
+              - {label: Quick Controls card, value: quick_control}
+              - {label: Icon only, value: icon}
+              - {label: Compact, value: compact}
+        tile_size:
+          name: Card height
+          description: Set the height of a card in a staggered Quick Controls grid.
+          selector:
+            select:
+              options:
+              - {label: Automatic, value: auto}
+              - {label: Compact, value: compact}
+              - {label: Medium, value: medium}
+              - {label: Tall, value: tall}
+        state:
+          name: Toggle state
+          description: Choose on to highlight this Quick Controls chip in its accent color.
+          selector:
+            select:
+              options:
+              - {label: "On", value: "on"}
+              - {label: "Off", value: "off"}
+        on_color:
+          name: Active (ON) color
+          description: "Set the card color when on. Use #RRGGBB or #AARRGGBB with alpha first."
+          selector:
+            text: {}
+        indicator:
+          name: Tile indicator
+          description: Show a toggle, arrow, level or lock indicator on the right of the tile.
+          selector:
+            select:
+              options:
+              - {label: None, value: none}
+              - {label: Toggle switch, value: toggle}
+              - {label: Action chevron, value: action}
+              - {label: Level readout, value: level}
+              - {label: Lock status dot, value: lock}
+        badge:
+          name: Corner badge
+          description: Show up to 16 characters in a corner of the card, such as the room temperature.
+          selector:
+            text: {}
+        meter:
+          name: Stepping meter / slider
+          description: Show the current level in the tooltip and along the bottom of the tile.
+          selector:
+            object:
+              fields:
+                value: {label: Current value, required: true, selector: {number: {min: -1000, max: 10000, step: 0.5, mode: box}}}
+                min: {label: Minimum, selector: {number: {min: -1000, max: 10000, step: 1, mode: box}}}
+                max: {label: Maximum, selector: {number: {min: -1000, max: 10000, step: 1, mode: box}}}
+                step: {label: Step increment, selector: {number: {min: 0.1, max: 1000, step: 0.5, mode: box}}}
+                unit: {label: "Unit (e.g. % or °)", selector: {text: {}}}
+                color: {label: "Slider color (#RRGGBB or #AARRGGBB)", selector: {text: {}}}
+                style: {label: Slider style, selector: {select: {options: [bar, ticks, segmented]}}}
+
 clear_chip:
   name: Clear status chip
   description: Remove a status indicator by ID.
@@ -744,10 +891,6 @@ clear_chip:
           integration: herald
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
-    id:
-      name: ID
-      selector:
-        text: {}
     entity_id:
       name: TV notification entities
       description: Select TVs by entity name.
@@ -756,6 +899,13 @@ clear_chip:
           integration: herald
           domain: notify
           multiple: true
+    id:
+      name: Chip ID
+      required: true
+      description: Use the ID from Set status chip.
+      selector:
+        text: {}
+
 announce:
   name: Announce
   description: Speak a message or play a recorded voice note. Choose one audio source.
@@ -767,90 +917,6 @@ announce:
           integration: herald
           multiple: true
       description: Leave all targets empty to reach every connected TV and configured speaker.
-    speakers:
-      name: Cast speakers
-      selector:
-        entity:
-          domain: media_player
-          multiple: true
-    request_id:
-      name: Request ID
-      selector:
-        text: {}
-      description: Reuse this ID if you retry the same announcement.
-    volume:
-      name: TV announcement volume
-      selector:
-        number:
-          min: 0
-          max: 100
-    urgent:
-      name: Urgent
-      selector:
-        boolean: {}
-    output:
-      name: TV audio output
-      selector:
-        select:
-          options:
-          - auto
-          - tv
-          - speaker
-    message:
-      name: Message
-      selector:
-        text: {}
-    tts:
-      name: Text-to-speech voice
-      selector:
-        entity:
-          domain: tts
-    language:
-      name: Language
-      selector:
-        text: {}
-    options:
-      name: Options
-      selector:
-        object: {}
-    media:
-      name: Media source
-      selector:
-        text: {}
-    audio:
-      name: Recorded audio
-      selector:
-        text: {}
-    card:
-      name: Card
-      selector:
-        object: {}
-    show:
-      name: Also show a TV card
-      selector:
-        boolean: {}
-    from:
-      name: From
-      selector:
-        text: {}
-    chime:
-      name: Play a chime first
-      selector:
-        boolean: {}
-      description: For a custom TV chime, use clip:<key> in YAML.
-    duck:
-      name: Lower other audio during playback
-      selector:
-        boolean: {}
-    audio_focus:
-      name: TV audio focus
-      description: Use none to mix audio. With duck or pause, Herald asks other apps to lower their volume or pause during the sound.
-      selector:
-        select:
-          options:
-          - none
-          - duck
-          - pause
     entity_id:
       name: TV notification entities
       description: Select TVs by entity name.
@@ -859,6 +925,111 @@ announce:
           integration: herald
           domain: notify
           multiple: true
+    speakers:
+      name: Cast speakers
+      selector:
+        entity:
+          domain: media_player
+          multiple: true
+    message:
+      name: Message
+      selector:
+        text: {}
+    speech:
+      name: Voice and language
+      collapsed: true
+      fields:
+        tts:
+          name: Text-to-speech voice
+          selector:
+            entity:
+              domain: tts
+        language:
+          name: Language
+          selector:
+            text: {}
+        options:
+          name: Options
+          selector:
+            object: {}
+    recording:
+      name: Recorded audio
+      collapsed: true
+      fields:
+        media:
+          name: Media source
+          selector:
+            text: {}
+        audio:
+          name: Recorded audio
+          selector:
+            text: {}
+    audio_output:
+      name: Sound and volume
+      collapsed: true
+      fields:
+        chime:
+          name: Play a chime first
+          selector:
+            boolean: {}
+          description: For a custom TV chime, use clip:<key> in YAML.
+        volume:
+          name: TV announcement volume
+          selector:
+            number:
+              min: 0
+              max: 100
+        output:
+          name: TV audio output
+          selector:
+            select:
+              options:
+              - auto
+              - tv
+              - speaker
+        audio_focus:
+          name: TV audio focus
+          description: Use none to mix audio. With duck or pause, Herald asks other apps to lower their volume or pause during the sound.
+          selector:
+            select:
+              options:
+              - none
+              - duck
+              - pause
+        duck:
+          name: Lower other audio during playback
+          selector:
+            boolean: {}
+        urgent:
+          name: Urgent
+          selector:
+            boolean: {}
+    on_screen:
+      name: On-screen card
+      collapsed: true
+      fields:
+        show:
+          name: Also show a TV card
+          selector:
+            boolean: {}
+        card:
+          name: Card
+          selector:
+            object: {}
+        from:
+          name: From
+          selector:
+            text: {}
+    delivery:
+      name: Retries
+      collapsed: true
+      fields:
+        request_id:
+          name: Request ID
+          selector:
+            text: {}
+          description: Reuse this ID if you retry the same announcement.
+
 play_sound:
   name: Play sound
   description: Play a sound from your media library or an allowed file.
@@ -870,52 +1041,6 @@ play_sound:
           integration: herald
           multiple: true
       description: Leave all targets empty to reach every connected TV and configured speaker.
-    speakers:
-      name: Cast speakers
-      selector:
-        entity:
-          domain: media_player
-          multiple: true
-    request_id:
-      name: Request ID
-      selector:
-        text: {}
-      description: Reuse this ID if you retry the same announcement.
-    volume:
-      name: TV announcement volume
-      selector:
-        number:
-          min: 0
-          max: 100
-    urgent:
-      name: Urgent
-      selector:
-        boolean: {}
-    output:
-      name: TV audio output
-      selector:
-        select:
-          options:
-          - auto
-          - tv
-          - speaker
-    media:
-      name: Media source
-      selector:
-        text: {}
-    path:
-      name: Path
-      selector:
-        text: {}
-    audio_focus:
-      name: TV audio focus
-      description: Use none to mix audio. With duck or pause, Herald asks other apps to lower their volume or pause during the sound.
-      selector:
-        select:
-          options:
-          - none
-          - duck
-          - pause
     entity_id:
       name: TV notification entities
       description: Select TVs by entity name.
@@ -924,6 +1049,57 @@ play_sound:
           integration: herald
           domain: notify
           multiple: true
+    speakers:
+      name: Cast speakers
+      selector:
+        entity:
+          domain: media_player
+          multiple: true
+    media:
+      name: Media source
+      selector:
+        text: {}
+    path:
+      name: Path
+      selector:
+        text: {}
+    audio_output:
+      name: Sound and volume
+      collapsed: true
+      fields:
+        volume:
+          name: TV announcement volume
+          selector:
+            number:
+              min: 0
+              max: 100
+        output:
+          name: TV audio output
+          selector:
+            select:
+              options:
+              - auto
+              - tv
+              - speaker
+        audio_focus:
+          name: TV audio focus
+          description: Use none to mix audio. With duck or pause, Herald asks other apps to lower their volume or pause during the sound.
+          selector:
+            select:
+              options:
+              - none
+              - duck
+              - pause
+        urgent:
+          name: Urgent
+          selector:
+            boolean: {}
+        request_id:
+          name: Request ID
+          selector:
+            text: {}
+          description: Reuse this ID if you retry the same announcement.
+
 stop:
   name: Stop
   description: Stop current and queued audio on the selected TVs.
@@ -943,6 +1119,7 @@ stop:
           integration: herald
           domain: notify
           multiple: true
+
 restore_settings:
   name: Restore settings
   description: Apply a saved settings snapshot to the selected TVs.
@@ -954,10 +1131,6 @@ restore_settings:
           integration: herald
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
-    snapshot:
-      name: Snapshot
-      selector:
-        text: {}
     entity_id:
       name: TV notification entities
       description: Select TVs by entity name.
@@ -966,6 +1139,11 @@ restore_settings:
           integration: herald
           domain: notify
           multiple: true
+    snapshot:
+      name: Snapshot
+      selector:
+        text: {}
+
 save_look:
   name: Save Look
   description: Create or replace a custom Look on the selected TVs.
@@ -977,6 +1155,14 @@ save_look:
           integration: herald
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
+    entity_id:
+      name: TV notification entities
+      description: Select TVs by entity name.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
     id:
       name: ID
       required: true
@@ -1030,6 +1216,26 @@ save_look:
             blur: *herald_blur
             surface: *herald_surface
             gradient_stops: *herald_gradient_stops
+            background_effect: *herald_background_effect
+            effect_color: *herald_effect_color
+            effect_highlight_color: *herald_effect_highlight_color
+            effect_motion: *herald_effect_motion
+            effect_strength: *herald_effect_strength
+            effect_scale: *herald_effect_scale
+            effect_x: *herald_effect_x
+            effect_y: *herald_effect_y
+            pattern: *herald_pattern
+            pattern_tile: *herald_pattern_tile
+            pattern_spacing: *herald_pattern_spacing
+            pattern_mode: *herald_pattern_mode
+            pattern_scale: *herald_pattern_scale
+            pattern_x: *herald_pattern_x
+            pattern_y: *herald_pattern_y
+            pattern_color: *herald_pattern_color
+            pattern_opacity: *herald_pattern_opacity
+            stripe: *herald_stripe
+            stripe_color: *herald_stripe_color
+            stripe_width: *herald_stripe_width
             frame_accent: *herald_frame_accent
             edge_glow: *herald_edge_glow
             accent_style: *herald_accent_style
@@ -1038,6 +1244,18 @@ save_look:
             title_weight: *herald_title_weight
             font: *herald_style_font
             font_weight: *herald_style_font_weight
+            title_font: *herald_title_font
+            title_font_weight: *herald_title_font_weight
+            title_text_scale: *herald_title_text_scale
+            body_font: *herald_body_font
+            body_font_weight: *herald_body_font_weight
+            body_text_scale: *herald_body_text_scale
+            button_font: *herald_button_font
+            button_font_weight: *herald_button_font_weight
+            button_text_scale: *herald_button_text_scale
+            chip_font: *herald_chip_font
+            chip_font_weight: *herald_chip_font_weight
+            chip_text_scale: *herald_chip_text_scale
             label: *herald_label
             padding: *herald_padding
             image_position: *herald_image_position
@@ -1070,14 +1288,7 @@ save_look:
       name: Name
       selector:
         text: {}
-    entity_id:
-      name: TV notification entities
-      description: Select TVs by entity name.
-      selector:
-        entity:
-          integration: herald
-          domain: notify
-          multiple: true
+
 delete_look:
   name: Delete Look
   description: Remove a custom Look from the selected TVs.
@@ -1089,11 +1300,6 @@ delete_look:
           integration: herald
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
-    id:
-      name: ID
-      required: true
-      selector:
-        text: {}
     entity_id:
       name: TV notification entities
       description: Select TVs by entity name.
@@ -1102,6 +1308,11 @@ delete_look:
           integration: herald
           domain: notify
           multiple: true
+    id:
+      name: ID
+      required: true
+      selector:
+        text: {}
 
 set_hud:
   name: TV status overlay
@@ -1120,7 +1331,7 @@ set_hud:
 
 set_display:
   name: Change TV display
-  description: Change the clock, screen tint, HUD, chips or video decoder on the selected TVs.
+  description: Change the clock, status overlay, night hours or camera playback. Empty targets apply to every connected TV.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
     entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
@@ -1134,171 +1345,198 @@ set_display:
           - {label: With cards, value: with_cards}
           - {label: On demand, value: on_demand}
     chip_visibility: {name: Status chip visibility, selector: *herald_status_visibility}
-    video_decoder:
-      name: Video decoder
-      description: Auto tries hardware first and switches to software if the decoder fails or stalls. You can also choose a decoder.
-      selector:
-        select:
-          options:
-          - {label: Auto, value: auto}
-          - {label: Hardware, value: hardware}
-          - {label: Software, value: software}
-    hud_close_visibility:
-      name: Close HUD hint
-      description: Choose Briefly for a 4-second hint or Never to hide it. Back still closes the HUD.
-      selector:
-        select:
-          options:
-          - {label: Always, value: always}
-          - {label: Briefly, value: briefly}
-          - {label: Never, value: never}
-    hud_on_card:
-      name: HUD when a card arrives
-      description: Pause and restore hides the HUD until the interactive card closes. Keep open shows both. Close HUD dismisses the HUD.
-      selector:
-        select:
-          options:
-          - {label: Pause and restore, value: pause}
-          - {label: Keep open, value: keep}
-          - {label: Close HUD, value: close}
-    hud_idle_timeout:
-      name: HUD idle auto-close
-      description: Close the HUD after this many idle seconds. Use 0 to keep it open.
-      selector: {number: {min: 0, max: 600, step: 5, unit_of_measurement: s, mode: box}}
-    chip_look:
-      name: Status chip Look
-      description: Enter a built-in or custom Look ID for status chips and Quick Controls. Pro Looks require Herald Pro.
-      selector: {text: {}}
-    chip_max_visible:
-      name: Visible chips per bar
-      description: Show 1–10 chips per bar on this TV. Extra chips appear as +N.
-      selector: {number: {min: 1, max: 10, step: 1, mode: box}}
-    chip_layout:
-      name: Chip bar layout
-      description: Set the layout for bars without an override in chip_layouts.
-      selector:
-        select:
-          options:
-          - {label: Horizontal row, value: row}
-          - {label: Vertical column, value: column}
-          - {label: Multi-row / 2-column grid, value: grid}
-    chip_layouts:
-      name: Chip layout by position
-      description: Choose row, column or grid for each position. For example, use grid at bottom_left and row at top_right. Set a position to null in YAML to clear it.
-      selector:
-        object:
-          fields:
-            top_left: {label: Top left, selector: {select: {options: [row, column, grid]}}}
-            top: {label: Top, selector: {select: {options: [row, column, grid]}}}
-            top_right: {label: Top right, selector: {select: {options: [row, column, grid]}}}
-            bottom_left: {label: Bottom left, selector: {select: {options: [row, column, grid]}}}
-            bottom: {label: Bottom, selector: {select: {options: [row, column, grid]}}}
-            bottom_right: {label: Bottom right, selector: {select: {options: [row, column, grid]}}}
-    chip_docks:
-      name: Dock background by position
-      description: Choose none, scrim or panel for each bar. Set a position to null in YAML to clear it.
-      selector:
-        object:
-          fields:
-            top_left: {label: Top left, selector: {select: {options: [none, scrim, panel]}}}
-            top: {label: Top, selector: {select: {options: [none, scrim, panel]}}}
-            top_right: {label: Top right, selector: {select: {options: [none, scrim, panel]}}}
-            bottom_left: {label: Bottom left, selector: {select: {options: [none, scrim, panel]}}}
-            bottom: {label: Bottom, selector: {select: {options: [none, scrim, panel]}}}
-            bottom_right: {label: Bottom right, selector: {select: {options: [none, scrim, panel]}}}
-    chip_dock_titles:
-      name: Panel title by position
-      description: Enter up to 40 characters. Set a position to null in YAML to clear it.
-      selector:
-        object:
-          fields:
-            top_left: {label: Top left, selector: {text: {}}}
-            top: {label: Top, selector: {text: {}}}
-            top_right: {label: Top right, selector: {text: {}}}
-            bottom_left: {label: Bottom left, selector: {text: {}}}
-            bottom: {label: Bottom, selector: {text: {}}}
-            bottom_right: {label: Bottom right, selector: {text: {}}}
-    chip_dock_clocks:
-      name: Panel clock by position
-      description: Show a clock at the top right of the panel. Set a position to null in YAML to clear it.
-      selector:
-        object:
-          fields:
-            top_left: {label: Top left, selector: {boolean: {}}}
-            top: {label: Top, selector: {boolean: {}}}
-            top_right: {label: Top right, selector: {boolean: {}}}
-            bottom_left: {label: Bottom left, selector: {boolean: {}}}
-            bottom: {label: Bottom, selector: {boolean: {}}}
-            bottom_right: {label: Bottom right, selector: {boolean: {}}}
-    chip_dock_colors:
-      name: Per-position panel color
-      description: "Use #RRGGBB or #AARRGGBB with alpha first. The defaults are #0F1416 for Quick Controls, #0E131D for standard panels and #0A0E16 for scrims. Set a position to null in YAML to clear it."
-      selector:
-        object:
-          fields:
-            top_left: {label: Top left, selector: {text: {}}}
-            top: {label: Top, selector: {text: {}}}
-            top_right: {label: Top right, selector: {text: {}}}
-            bottom_left: {label: Bottom left, selector: {text: {}}}
-            bottom: {label: Bottom, selector: {text: {}}}
-            bottom_right: {label: Bottom right, selector: {text: {}}}
-    chip_dock_opacities:
-      name: Panel opacity by position
-      description: Choose 0–100% in steps of 5. Set a position to null in YAML to clear it.
-      selector:
-        object:
-          fields:
-            top_left: {label: Top left, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
-            top: {label: Top, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
-            top_right: {label: Top right, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
-            bottom_left: {label: Bottom left, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
-            bottom: {label: Bottom, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
-            bottom_right: {label: Bottom right, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
-    chip_dock_transitions:
-      name: Panel animation by position
-      description: Choose none, slide or fade for each bar. Set a position to null in YAML to clear it.
-      selector:
-        object:
-          fields:
-            top_left: {label: Top left, selector: {select: {options: [none, slide, fade]}}}
-            top: {label: Top, selector: {select: {options: [none, slide, fade]}}}
-            top_right: {label: Top right, selector: {select: {options: [none, slide, fade]}}}
-            bottom_left: {label: Bottom left, selector: {select: {options: [none, slide, fade]}}}
-            bottom: {label: Bottom, selector: {select: {options: [none, slide, fade]}}}
-            bottom_right: {label: Bottom right, selector: {select: {options: [none, slide, fade]}}}
-    clock_format: {name: Time format, selector: {select: {options: [system, 12h, 24h]}}}
-    clock_pill: {name: Clock pill background, selector: {boolean: {}}}
-    clock_date:
-      name: Clock date
-      selector:
-        select:
-          options:
-          - {label: None, value: none}
-          - {label: "Short (Fri, Dec 4)", value: short}
-          - {label: "Full (Friday, December 4)", value: full}
-    clock_seconds: {name: Show seconds on clock, selector: {boolean: {}}}
-    clock_font:
-      name: Typeface
-      description: Enter a built-in name, system:<family> for a TV font or google:<Family>[:<weight>] for a Google Font. The TV downloads Google Fonts once.
-      selector: &herald_font {select: {custom_value: true, options: [sans, condensed, serif, mono, light, thin, "google:Rubik", "google:Outfit:200"]}}
-    clock_weight: {name: Weight, selector: &herald_font_weight {select: {options: [thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
-    clock_stroke: {name: Clock text outline, selector: {select: {options: [none, thin, thick]}}}
-    clock_shadow: {name: Clock text shadow, selector: {select: {options: [none, soft, strong]}}}
-    status_edge_inset: {name: Clock and chip edge inset, selector: {number: {min: 0, max: 96, step: 1, unit_of_measurement: px at 1080p}}}
-    clock_size: {name: Clock size, selector: {select: {options: [small, medium, large, xlarge, huge]}}}
-    clock_color: {name: Clock color, selector: {text: {}}}
-    clock_placement: {name: Clock position, selector: {select: {options: [top_left, top, top_right, bottom_left, bottom, bottom_right]}}}
-    tint_color: {name: Screen tint color, selector: {text: {}}}
-    tint_opacity: {name: Screen tint strength, selector: {number: {min: 0, max: 60, step: 5}}}
-    night_start:
-      name: Night starts
-      description: Enter local TV time in HH:MM (default 22:00). To turn off night mode, set both times to the same value, such as 00:00.
-      selector: {time: {}}
-    night_end:
-      name: Night ends
-      description: Enter local TV time in HH:MM (default 07:00). To turn off night mode, set both times to the same value, such as 00:00.
-      selector: {time: {}}
-    dnd: {name: Do not disturb (Movie mode), selector: {boolean: {}}}
+    clock:
+      name: Clock style and position
+      collapsed: true
+      fields:
+        clock_placement: {name: Clock position, selector: {select: {options: [top_left, top, top_right, bottom_left, bottom, bottom_right]}}}
+        clock_format: {name: Time format, selector: {select: {options: [system, 12h, 24h]}}}
+        clock_date:
+          name: Clock date
+          selector:
+            select:
+              options:
+              - {label: None, value: none}
+              - {label: "Short (Fri, Dec 4)", value: short}
+              - {label: "Full (Friday, December 4)", value: full}
+        clock_seconds: {name: Show seconds on clock, selector: {boolean: {}}}
+        clock_size: {name: Clock size, selector: {select: {options: [small, medium, large, xlarge, huge]}}}
+        clock_font:
+          name: Typeface
+          description: Enter a built-in name, system:<family> for a TV font or google:<Family>[:<weight>] for a Google Font. The TV downloads Google Fonts once.
+          selector: &herald_font {select: {custom_value: true, options: [sans, condensed, serif, mono, light, thin, "google:Rubik", "google:Outfit:200"]}}
+        clock_weight: {name: Weight, selector: &herald_font_weight {select: {options: [thin, extralight, light, normal, medium, semibold, bold, extrabold, black]}}}
+        clock_color: {name: Clock color, selector: {text: {}}}
+        clock_pill: {name: Clock pill background, selector: {boolean: {}}}
+        clock_stroke: {name: Clock text outline, selector: {select: {options: [none, thin, thick]}}}
+        clock_shadow: {name: Clock text shadow, selector: {select: {options: [none, soft, strong]}}}
+    overlay:
+      name: Status overlay
+      collapsed: true
+      fields:
+        hud_on_card:
+          name: HUD when a card arrives
+          description: Pause and restore hides the HUD until the interactive card closes. Keep open shows both. Close HUD dismisses the HUD.
+          selector:
+            select:
+              options:
+              - {label: Pause and restore, value: pause}
+              - {label: Keep open, value: keep}
+              - {label: Close HUD, value: close}
+        hud_idle_timeout:
+          name: HUD idle auto-close
+          description: Close the HUD after this many idle seconds. Use 0 to keep it open.
+          selector: {number: {min: 0, max: 600, step: 5, unit_of_measurement: s, mode: box}}
+        hud_close_visibility:
+          name: Close HUD hint
+          description: Choose Briefly for a 4-second hint or Never to hide it. Back still closes the HUD.
+          selector:
+            select:
+              options:
+              - {label: Always, value: always}
+              - {label: Briefly, value: briefly}
+              - {label: Never, value: never}
+        status_edge_inset: {name: Clock and chip edge inset, selector: {number: {min: 0, max: 96, step: 1, unit_of_measurement: px at 1080p}}}
+    chips:
+      name: Chip layout
+      collapsed: true
+      fields:
+        chip_look:
+          name: Status chip Look
+          description: Choose a preset or enter a saved Look’s exact name or ID for status chips and Quick Controls. Pro Looks require Herald Pro.
+          selector:
+            select:
+              options: *herald_looks
+              custom_value: true
+        chip_max_visible:
+          name: Visible chips per bar
+          description: Show 1–10 chips per bar on this TV. Extra chips appear as +N.
+          selector: {number: {min: 1, max: 10, step: 1, mode: box}}
+        chip_layout:
+          name: Chip bar layout
+          description: Set the layout for bars without an override in chip_layouts.
+          selector:
+            select:
+              options:
+              - {label: Horizontal row, value: row}
+              - {label: Vertical column, value: column}
+              - {label: Multi-row / 2-column grid, value: grid}
+        chip_layouts:
+          name: Chip layout by position
+          description: Choose row, column or grid for each position. For example, use grid at bottom_left and row at top_right. Set a position to null in YAML to clear it.
+          selector:
+            object:
+              fields:
+                top_left: {label: Top left, selector: {select: {options: [row, column, grid]}}}
+                top: {label: Top, selector: {select: {options: [row, column, grid]}}}
+                top_right: {label: Top right, selector: {select: {options: [row, column, grid]}}}
+                bottom_left: {label: Bottom left, selector: {select: {options: [row, column, grid]}}}
+                bottom: {label: Bottom, selector: {select: {options: [row, column, grid]}}}
+                bottom_right: {label: Bottom right, selector: {select: {options: [row, column, grid]}}}
+    panels:
+      name: Panels by position
+      collapsed: true
+      fields:
+        chip_docks:
+          name: Dock background by position
+          description: Choose none, scrim or panel for each bar. Set a position to null in YAML to clear it.
+          selector:
+            object:
+              fields:
+                top_left: {label: Top left, selector: {select: {options: [none, scrim, panel]}}}
+                top: {label: Top, selector: {select: {options: [none, scrim, panel]}}}
+                top_right: {label: Top right, selector: {select: {options: [none, scrim, panel]}}}
+                bottom_left: {label: Bottom left, selector: {select: {options: [none, scrim, panel]}}}
+                bottom: {label: Bottom, selector: {select: {options: [none, scrim, panel]}}}
+                bottom_right: {label: Bottom right, selector: {select: {options: [none, scrim, panel]}}}
+        chip_dock_titles:
+          name: Panel title by position
+          description: Enter up to 40 characters. Set a position to null in YAML to clear it.
+          selector:
+            object:
+              fields:
+                top_left: {label: Top left, selector: {text: {}}}
+                top: {label: Top, selector: {text: {}}}
+                top_right: {label: Top right, selector: {text: {}}}
+                bottom_left: {label: Bottom left, selector: {text: {}}}
+                bottom: {label: Bottom, selector: {text: {}}}
+                bottom_right: {label: Bottom right, selector: {text: {}}}
+        chip_dock_clocks:
+          name: Panel clock by position
+          description: Show a clock at the top right of the panel. Set a position to null in YAML to clear it.
+          selector:
+            object:
+              fields:
+                top_left: {label: Top left, selector: {boolean: {}}}
+                top: {label: Top, selector: {boolean: {}}}
+                top_right: {label: Top right, selector: {boolean: {}}}
+                bottom_left: {label: Bottom left, selector: {boolean: {}}}
+                bottom: {label: Bottom, selector: {boolean: {}}}
+                bottom_right: {label: Bottom right, selector: {boolean: {}}}
+        chip_dock_colors:
+          name: Per-position panel color
+          description: "Use #RRGGBB or #AARRGGBB with alpha first. The defaults are #0F1416 for Quick Controls, #0E131D for standard panels and #0A0E16 for scrims. Set a position to null in YAML to clear it."
+          selector:
+            object:
+              fields:
+                top_left: {label: Top left, selector: {text: {}}}
+                top: {label: Top, selector: {text: {}}}
+                top_right: {label: Top right, selector: {text: {}}}
+                bottom_left: {label: Bottom left, selector: {text: {}}}
+                bottom: {label: Bottom, selector: {text: {}}}
+                bottom_right: {label: Bottom right, selector: {text: {}}}
+        chip_dock_opacities:
+          name: Panel opacity by position
+          description: Choose 0–100% in steps of 5. Set a position to null in YAML to clear it.
+          selector:
+            object:
+              fields:
+                top_left: {label: Top left, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+                top: {label: Top, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+                top_right: {label: Top right, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+                bottom_left: {label: Bottom left, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+                bottom: {label: Bottom, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+                bottom_right: {label: Bottom right, selector: {number: {min: 0, max: 100, step: 5, mode: box}}}
+        chip_dock_transitions:
+          name: Panel animation by position
+          description: Choose none, slide or fade for each bar. Set a position to null in YAML to clear it.
+          selector:
+            object:
+              fields:
+                top_left: {label: Top left, selector: {select: {options: [none, slide, fade]}}}
+                top: {label: Top, selector: {select: {options: [none, slide, fade]}}}
+                top_right: {label: Top right, selector: {select: {options: [none, slide, fade]}}}
+                bottom_left: {label: Bottom left, selector: {select: {options: [none, slide, fade]}}}
+                bottom: {label: Bottom, selector: {select: {options: [none, slide, fade]}}}
+                bottom_right: {label: Bottom right, selector: {select: {options: [none, slide, fade]}}}
+    night:
+      name: Night hours and screen tint
+      collapsed: true
+      fields:
+        night_start:
+          name: Night starts
+          description: Enter local TV time in HH:MM (default 22:00). To turn off night mode, set both times to the same value, such as 00:00.
+          selector: {time: {}}
+        night_end:
+          name: Night ends
+          description: Enter local TV time in HH:MM (default 07:00). To turn off night mode, set both times to the same value, such as 00:00.
+          selector: {time: {}}
+        dnd: {name: Do not disturb (Movie mode), selector: {boolean: {}}}
+        tint_color: {name: Screen tint color, selector: {text: {}}}
+        tint_opacity: {name: Screen tint strength, selector: {number: {min: 0, max: 60, step: 5}}}
+    playback:
+      name: Camera playback
+      collapsed: true
+      fields:
+        video_decoder:
+          name: Video decoder
+          description: Auto tries hardware first and switches to software if the decoder fails or stalls. You can also choose a decoder.
+          selector:
+            select:
+              options:
+              - {label: Auto, value: auto}
+              - {label: Hardware, value: hardware}
+              - {label: Software, value: software}
 
 show_monitor:
   name: Show camera monitor
@@ -1320,112 +1558,10 @@ show_monitor:
           domain: notify
           multiple: true
     id:
-      name: ID
+      name: Monitor ID
       selector:
         text: {}
       description: Defaults to monitor. Use the same ID to replace or focus this monitor.
-    title:
-      name: Title
-      selector:
-        text: {}
-    category:
-      name: Category
-      selector:
-        select:
-          options:
-          - general
-          - doorbell
-          - camera
-          - alarm
-          - media
-          - announcement
-          - reminder
-          - system
-          custom_value: true
-    look:
-      name: Look
-      selector:
-        select:
-          options:
-          - classic
-          - glass
-          - minimal
-          - banner
-          - alert
-          - pill
-          - paper-note
-          - night-shift
-          - on-air
-          - viewport
-          - terminal
-          - daylight
-          - spotlight
-          - turntable
-          - ember
-          - editorial
-          - chyron
-          - ambient-glow
-          - blueprint
-          - swiss
-          - terracotta
-          - subtitle
-          - vfd
-          - quick-controls
-          custom_value: true
-    icon:
-      name: Icon
-      selector:
-        text: {}
-    visibility:
-      name: Visibility
-      description: Choose With HUD to show the monitor only when the HUD is open.
-      selector:
-        select:
-          options:
-          - {label: Independent, value: independent}
-          - {label: With HUD, value: hud}
-    preload:
-      name: Preload streams
-      description: Keep extra cameras connected while the monitor is visible.
-      selector:
-        select:
-          options:
-          - {label: On demand, value: on_demand}
-          - {label: Next camera, value: next}
-          - {label: All cameras, value: all}
-    mode:
-      name: Mode
-      description: Show one camera, rotate through cameras or show a camera wall.
-      selector:
-        select:
-          options:
-          - {label: One camera, value: single}
-          - {label: Rotate, value: rotate}
-          - {label: Wall, value: wall}
-    interval:
-      name: Rotate every
-      description: Seconds between cameras or wall pages. Leave blank to change wall pages only with the remote.
-      selector:
-        number: {min: 5, max: 600, unit_of_measurement: s}
-    max:
-      name: Cameras per screen
-      description: Show up to 9 cameras per wall page. Some TVs can play fewer streams at once.
-      selector:
-        number: {min: 1, max: 9}
-    start:
-      name: Start
-      description: Open in the corner or fill the screen.
-      selector:
-        select:
-          options:
-          - {label: Minimized, value: minimized}
-          - {label: Expanded, value: expanded}
-    camera_controls: *herald_camera_controls
-    buttons:
-      name: Buttons
-      description: Replace the default controls. Free fits 4 buttons, Pro fits 6 and older TVs fit 3. Include exactly one dismiss button. Event buttons report the press and monitor mode without closing the monitor.
-      selector:
-        object: {}
     streams:
       name: Streams
       description: Choose cameras in viewing order. For direct URLs in the visual editor,
@@ -1444,7 +1580,101 @@ show_monitor:
       selector:
         text:
           multiple: true
-    style: *herald_card_style
+    mode:
+      name: Mode
+      description: Show one camera, rotate through cameras or show a camera wall.
+      selector:
+        select:
+          options:
+          - {label: One camera, value: single}
+          - {label: Rotate, value: rotate}
+          - {label: Wall, value: wall}
+    playback:
+      name: Playback and rotation
+      collapsed: true
+      fields:
+        start:
+          name: Start
+          description: Open in the corner or fill the screen.
+          selector:
+            select:
+              options:
+              - {label: Minimized, value: minimized}
+              - {label: Expanded, value: expanded}
+        interval:
+          name: Rotate every
+          description: Seconds between cameras or wall pages. Leave blank to change wall pages only with the remote.
+          selector:
+            number: {min: 5, max: 600, unit_of_measurement: s}
+        max:
+          name: Cameras per screen
+          description: Show up to 9 cameras per wall page. Some TVs can play fewer streams at once.
+          selector:
+            number: {min: 1, max: 9}
+        preload:
+          name: Preload streams
+          description: Keep extra cameras connected while the monitor is visible.
+          selector:
+            select:
+              options:
+              - {label: On demand, value: on_demand}
+              - {label: Next camera, value: next}
+              - {label: All cameras, value: all}
+        visibility:
+          name: Visibility
+          description: Choose With HUD to show the monitor only when the HUD is open.
+          selector:
+            select:
+              options:
+              - {label: Independent, value: independent}
+              - {label: With HUD, value: hud}
+    controls:
+      name: Buttons and replies
+      collapsed: true
+      fields:
+        camera_controls: *herald_camera_controls
+        first_reply: *herald_first_reply
+        camera_navigation_first: *herald_camera_navigation_first
+        buttons:
+          name: Buttons
+          description: Replace the default controls. Free fits 4 buttons, Pro fits 6 and older TVs fit 3. Include exactly one dismiss button. Event buttons report the press and monitor mode without closing the monitor.
+          selector:
+            object: {}
+    appearance:
+      name: Look and layout
+      collapsed: true
+      fields:
+        title:
+          name: Title
+          selector:
+            text: {}
+        icon:
+          name: Icon
+          selector:
+            text: {}
+        look:
+          name: Look
+          description: Choose a preset or enter the exact name or ID of a Look saved on each TV. Use the ID if names repeat.
+          selector:
+            select:
+              options: *herald_looks
+              custom_value: true
+        style: *herald_card_style
+        category:
+          name: Category
+          selector:
+            select:
+              options:
+              - general
+              - doorbell
+              - camera
+              - alarm
+              - media
+              - announcement
+              - reminder
+              - system
+              custom_value: true
+
 focus_monitor:
   name: Focus camera monitor
   description: Use the remote with an open monitor again without restarting the stream.
@@ -1469,6 +1699,7 @@ focus_monitor:
       selector:
         text: {}
       description: Leave empty to focus the last used visible monitor on each selected TV.
+
 follow_motion:
   name: Follow motion
   description: Switch cameras with the Follow motion blueprint. Check the automation trace for each TV’s result. Requires Herald Pro.
@@ -1533,6 +1764,7 @@ follow_motion:
         entity:
           domain: camera
           multiple: true
+
 select_monitor_feed:
   name: Switch monitor feed
   description: Switch cameras on a monitor that’s visible or waiting in the HUD. Requires Herald Pro.
@@ -1567,6 +1799,7 @@ select_monitor_feed:
           min: 0
           max: 15
           mode: box
+
 launch_app:
   name: Launch TV app or deep link
   description: Open an installed app by package name or follow a deep link on the selected TVs. Requires Herald Pro.
@@ -1598,6 +1831,7 @@ launch_app:
       description: Open an http, https or app link. Enter package, uri or both.
       selector:
         text: {}
+
 media_command:
   name: Send TV media command
   description: Control playback, volume or navigation on the selected TVs with Herald Pro. Home and Back also need the Remote shortcut edition and Accessibility permission.

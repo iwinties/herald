@@ -17,8 +17,8 @@ from .camera_actions import validate_crop
 from .client import ApiError
 from .colors import without_alpha
 from .const import DOMAIN
-from .editor_fields import valid_stops
-from .pro import FREE_QUICK_CONTROLS, PRO_BUILTIN_LOOKS, is_pro_style_override
+from .editor_fields import CHIP_TYPOGRAPHY, DETAILS, valid_detail, valid_stops, valid_typography
+from .pro import DETAIL_LOOKS, FREE_QUICK_CONTROLS, PRO_BUILTIN_LOOKS, is_pro_style_override
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -93,8 +93,32 @@ BUILTIN_LOOKS = (
     "classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air",
     "viewport", "terminal", "daylight", "spotlight", "turntable", "ember", "editorial", "chyron", "ambient-glow",
     "blueprint", "swiss", "terracotta", "subtitle", "vfd", "quick-controls",
+    "pit-lane", "pink-press", "lunar-tide", "mint-grid",
+    "northern-lights", "marquee", "prism", "after-rain", "golden-hour",
+    "ridgeline", "soundcheck", "atlas", "orbit", "weave", "aurora-glass",
+    "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate",
 )
 BUILTIN_LOOK_LABELS = {
+    "pit-lane": "Pit Lane (graphite & lime, double stripe)",
+    "pink-press": "Pink Press (blush paper & raspberry dots)",
+    "lunar-tide": "Lunar Tide (blue violet & orbit rings)",
+    "mint-grid": "Mint Grid (mint & teal graph paper)",
+    "northern-lights": "Northern Lights (midnight blue & mint)",
+    "marquee": "Marquee (plum & amber)",
+    "prism": "Prism (violet & lavender)",
+    "after-rain": "After Rain (slate & apricot)",
+    "golden-hour": "Golden Hour (cream & copper)",
+    "ridgeline": "Ridgeline (sand & teal)",
+    "soundcheck": "Soundcheck (lime & violet)",
+    "atlas": "Atlas (pine & copper)",
+    "orbit": "Orbit (ice blue & gold)",
+    "weave": "Weave (clay & pink)",
+    "aurora-glass": "Aurora Glass (mint & violet)",
+    "tidal-glass": "Tidal Glass (navy & cyan)",
+    "fluted-glass": "Fluted Glass (champagne & bronze)",
+    "glass-orchid": "Glass Orchid (mulberry & rose)",
+    "liquid-pearl": "Liquid Pearl (pearl & blue)",
+    "levitate": "Levitate (jade & lime)",
     "quick-controls": "Quick Controls (dark slate & ice blue)",
     "viewport": "Cinema PiP (Apple TV dark)",
     "glass": "Glass (frosted slate)",
@@ -151,6 +175,7 @@ _FALLBACK_BUILTIN_ICON = {
     "binary_sensor": "info",
 }
 _CHIP_STYLE_KEYS = frozenset({
+    *CHIP_TYPOGRAPHY, *DETAILS,
     "icon_color", "text_color", "background", "opacity", "border", "border_color", "chip_shape",
     "chip_size", "chip_padding", "transition_in", "transition_out", "font", "font_weight", "blur", "surface", "gradient_stops",
     "chip_focus_background", "chip_focus_text_color", "chip_focus_border_color",
@@ -354,6 +379,12 @@ def normalize_style(raw) -> dict:
         if k in _CHIP_STYLE_KEYS:
             if k in ("opacity", "chip_tooltip_opacity"):
                 if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100 and v % 5 == 0:
+                    clean[k] = v
+            elif k in DETAILS:
+                if valid_detail(k, v):
+                    clean[k] = v
+            elif k in CHIP_TYPOGRAPHY:
+                if valid_typography(k, v):
                     clean[k] = v
             elif k == "gradient_stops":
                 if valid_stops(v):
@@ -1594,8 +1625,17 @@ class QuickControls:
         look = normalize_look_id(opts.get("quick_controls_look"), custom_looks)
         style = normalize_style(opts.get("quick_controls_style"))
         overrides = normalize_overrides(opts.get("quick_controls_overrides"), custom_looks)
-        for key in ("focus_ring", "gradient_stops"):
-            if (self.box.data or {}).get(f"{key}_v1") is not True:
+        if (self.box.data or {}).get("surface_detail_v1") is not True:
+            if look in DETAIL_LOOKS and look not in custom_looks:
+                look = None
+            for ov in overrides.values():
+                if ov.get("look") in DETAIL_LOOKS and ov["look"] not in custom_looks:
+                    ov.pop("look")
+        for flag, keys in (("surface_detail_v1", DETAILS), ("focus_ring_v1", ("focus_ring",)), ("gradient_stops_v1", ("gradient_stops",)),
+                           ("typography_v1", CHIP_TYPOGRAPHY)):
+            if (self.box.data or {}).get(flag) is True:
+                continue
+            for key in keys:
                 style.pop(key, None)
                 for ov in overrides.values():
                     if isinstance(ov, dict) and isinstance(ov.get("style"), dict):

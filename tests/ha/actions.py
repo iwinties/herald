@@ -16,12 +16,43 @@ async def exercise(hass, a, b, root):
     from pathlib import Path
     import yaml
     from homeassistant.helpers.selector import selector
-    from homeassistant.helpers.service import _SERVICES_SCHEMA
+    from homeassistant.helpers.service import _SERVICES_SCHEMA, async_get_all_descriptions
+    from custom_components.herald.quick_controls import BUILTIN_LOOK_LABELS
+    import voluptuous as vol
 
     services = yaml.safe_load((Path(__file__).parents[2] / "custom_components/herald/services.yaml").read_text())
     _SERVICES_SCHEMA(services)
+    icons = json.loads((Path(__file__).parents[2] / "custom_components/herald/icons.json").read_text())
+    registered = hass.services.async_services_for_domain("herald")
+    assert services.keys() == icons["services"].keys() == registered.keys()
+    editor = {}
+    for name, action_info in services.items():
+        visible, grouped, flat = [], set(), {}
+        for key, field in action_info["fields"].items():
+            if "fields" in field:
+                grouped.add(key)
+                assert field["collapsed"] and field["name"] and field["fields"]
+                assert not any(child.get("required") for child in field["fields"].values())
+                assert flat.keys().isdisjoint(field["fields"])
+                flat.update(field["fields"])
+            else:
+                assert key not in flat
+                visible.append(key)
+                flat[key] = field
+        assert len(visible) <= 6 or name == "follow_motion", name
+        if "entity_id" in flat:
+            assert visible[:2] == ["device_id", "entity_id"], name
+        assert icons["services"][name]["service"].startswith("mdi:")
+        assert grouped == set(icons["services"][name].get("sections", {}))
+        # Only the visual editor nests fields. Compare to the flat HA action schema.
+        schema_keys = registered[name].schema.schema
+        assert set(flat) == set(schema_keys), (name, set(flat) ^ set(schema_keys))
+        assert {k for k, v in flat.items() if v.get("required")} == {
+            str(k) for k in schema_keys if isinstance(k, vol.Required)
+        }, name
+        editor[name] = flat
     for name in ("show_card", "show_monitor", "save_look"):
-        schema = services[name]["fields"]["style"]["selector"]
+        schema = editor[name]["style"]["selector"]
         selector(schema)
         fields = schema["object"]["fields"]
         assert all(key in fields for key in ("transition_in","transition_out","attention_animation","text_animation","transition_expand","transition_minimize","edge_margin","camera_header","live_badge","live_badge_color","padding","camera_buttons","wall_labels","media_fit","image_position","max_lines","text_align","progress_bar"))
@@ -29,9 +60,37 @@ async def exercise(hass, a, b, root):
         speeds = fields["ticker_speed"]["selector"]["select"]["options"]
         assert [item["value"] for item in speeds] == ["slow", "normal", "fast"]
         assert ("duration" in fields) == (name != "save_look")
-    chip_fields = services["set_chip"]["fields"]["style"]["selector"]["object"]["fields"]
+    for service in ("show_card", "show_monitor", "save_look", "set_chip"):
+        fields = editor[service]["style"]["selector"]["object"]["fields"]
+        for role in ("title", "body", "button", "chip"):
+            applies = service == "save_look" or (service == "set_chip") == (role == "chip")
+            for kind in ("font", "font_weight", "text_scale"):
+                field = fields.get(f"{role}_{kind}")
+                assert bool(field) is applies, (service, role, kind)
+                if applies:
+                    assert "(Pro)" in field["label"]
+                    selector(field["selector"])
+                    if kind == "text_scale":
+                        limits = field["selector"]["number"]
+                        assert (limits["min"], limits["max"], limits["step"]) == (85, 125, 5)
+                    else:
+                        assert "inherit" in field["selector"]["select"]["options"]
+    chip_fields = editor["set_chip"]["style"]["selector"]["object"]["fields"]
     assert "chip_size" in chip_fields and "chip_padding" in chip_fields and "chip_gap" not in chip_fields
     x, y = [(await pair(hass, f)).runtime_data for f in (a, b)]
+    descriptions = (await async_get_all_descriptions(hass))["herald"]
+    for service in ("show_card", "set_chip", "show_monitor", "set_display"):
+        group, field = ("chips", "chip_look") if service == "set_display" else ("appearance", "look")
+        look = descriptions[service]["fields"][group]["fields"][field]["selector"]["select"]
+        assert look["custom_value"] is True, service  # Allow names saved on this TV.
+        options = look["options"]
+        assert len(options) == len(set(options)), service
+        assert set(options) == BUILTIN_LOOK_LABELS.keys(), (service, set(options) ^ BUILTIN_LOOK_LABELS.keys())
+    print("PASS all 44 presets and editable selectors in HA card, chip, monitor and display forms")
+    assert list(descriptions["restore_settings"]["fields"]) == ["device_id", "entity_id", "snapshot"]
+    assert descriptions["restore_settings"]["fields"]["snapshot"]["selector"]["select"]["options"]
+    assert descriptions["show_card"]["fields"]["controls"]["fields"]["buttons"]["name"] == "Buttons"
+    print("PASS editor sections, required fields, target order and icons match every registered action")
 
     async def east(service, **kwargs):
         return (await action(hass, service, device_id=x.device_id, **kwargs))[
@@ -1844,6 +1903,149 @@ async def exercise(hass, a, b, root):
                        style={"blur": "soft", "surface": "gradient", "frame_accent": "brackets", "edge_glow": "top"}))["ok"]
     assert (await east("set_chip", id="c_v3_ok", text="Hi", style={"blur": "soft", "surface": "tinted"}))["ok"]
     print("PASS style_v3 pre-check protects older TVs and forwards all 4 visual primitives on updated TVs")
+    card_type = {"title_font": "google:Rubik:300", "title_font_weight": "medium", "title_text_scale": 85,
+                 "body_font": "system:serif", "body_text_scale": 125, "body_font_weight": "inherit",
+                 "button_font": "mono", "button_font_weight": "black", "button_text_scale": 110}
+    chip_type = {"chip_font": "inherit", "chip_font_weight": "light", "chip_text_scale": 95}
+    for supported in (False, True):
+        b.flags["typography_v1"] = supported
+        await y.async_refresh()
+        for svc, args, style in (
+            ("show_card", {"title": "书籍", "message": "مكتبة"}, card_type),
+            ("show_monitor", {"streams": [stream]}, {"title_font": "inherit"}),
+            ("set_chip", {"id": "type", "text": "Café"}, chip_type),
+            ("save_look", {"id": "type", "name": "Type"}, {**card_type, **chip_type}),
+        ):
+            res = (await action(hass, svc, device_id=y.device_id, style=style, **args))[y.device_id]
+            assert res["ok"] is supported, (svc, res)
+            if not supported:
+                assert "individual typography" in res["error"], res
+    assert b.seen("POST", "cards")[-1]["style"] == card_type
+    assert b.seen("PUT", "chips/type")[-1]["style"] == chip_type
+    assert b.seen("PUT", "looks/type")[-1]["style"] == {**card_type, **chip_type}
+    for svc, args in (
+        ("show_card", {"style": {"body_text_scale": True}}),
+        ("show_monitor", {"streams": [stream], "style": {"button_text_scale": 124}}),
+        ("set_chip", {"id": "bad", "text": "Bad", "style": {"title_font": "mono"}}),
+        ("set_chip", {"id": "bad", "text": "Bad", "style": {"chip_font_weight": "heavy"}}),
+        ("save_look", {"id": "bad", "style": {"title_font": "https://fixture.invalid/raw"}}),
+        ("save_look", {"id": "bad", "style": {"button_text_scale": "110"}}),
+        ("announce", {"message": "Test", "card": {"style": {"title_text_scale": 130}}}),
+    ):
+        try:
+            await action(hass, svc, device_id=y.device_id, **args)
+        except vol.Invalid:
+            continue
+        raise AssertionError((svc, args))
+    print("PASS individual typography editors, strict validation and capability checks across actions")
+    mask = "pt1:" + "1b" * 144
+    details = {"pattern": "custom", "pattern_tile": mask, "pattern_color": "#FFFF92", "pattern_spacing": "wide",
+               "pattern_opacity": 15, "stripe": "bottom", "stripe_color": "auto", "stripe_width": "double"}
+    light = {"background_effect": "chase", "effect_motion": "slow", "effect_strength": 70, "button_style": "neon",
+             "effect_color": "#FF4488", "effect_highlight_color": "#FFF2AD"}
+    for supported in (False, True):
+        b.flags["surface_detail_v1"] = supported
+        await y.async_refresh()
+        for svc, args in (
+            ("show_card", {"title": "Visitor", "style": details}),
+            ("show_card", {"title": "Visitor", "look": "lunar-tide"}),
+            ("show_monitor", {"streams": [stream], "style": {"pattern": "grid"}}),
+            ("set_chip", {"id": "paper", "text": "Mail", "style": details}),
+            ("save_look", {"id": "paper", "name": "Paper", "style": details}),
+            ("set_display", {"chip_look": "mint-grid"}),
+            ("show_card", {"title": "Washer", "style": light}),
+            ("show_card", {"title": "Washer", "style": {"effect_motion": "still"}}),
+            ("show_monitor", {"streams": [stream], "style": {"button_style": "glass"}}),
+            ("save_look", {"id": "lit", "name": "Lit", "style": light}),
+            ("set_chip", {"id": "night", "text": "On", "look": "marquee"}),
+            ("set_display", {"chip_look": "northern-lights"}),
+            *(("show_card", {"title": "Light", "look": look})
+              for look in ("prism", "golden-hour", "after-rain", "ridgeline", "soundcheck", "atlas", "orbit", "weave", "aurora-glass",
+                           "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate")),
+            *(("show_card", {"title": "Color", "style": {"background_effect": effect, "effect_color": "#11AA77"}})
+              for effect in ("landscape", "equalizer", "contours", "orbit", "weave", "aurora_glass",
+                             "ripples", "fluted", "bloom", "liquid", "layers")),
+            *(("show_card", {"title": "Resize", "style": {"effect_scale": size}}) for size in (40, 110, 600)),
+            ("show_card", {"title": "Centered", "look": "glass-orchid",
+                           "style": {"effect_x": 50, "effect_y": 0, "effect_scale": 360}}),
+            ("set_chip", {"id": "stamp", "text": "On", "style": {"pattern": "custom", "pattern_mode": "single",
+                "pattern_scale": 600, "pattern_x": -1, "pattern_y": 100}}),
+            ("show_card", {"title": "Reset", "style": {"effect_highlight_color": "auto"}}),
+            ("show_card", {"title": "Tint", "style": {"effect_highlight_color": "#80FFF2AD"}}),
+            *(("show_card", {"title": "Light", "style": {"button_style": face}})
+              for face in ("glass", "neon", "cut", "keycap", "ticket")),
+        ):
+            res = (await action(hass, svc, device_id=y.device_id, **args))[y.device_id]
+            assert res["ok"] is supported, (svc, res)
+            if not supported:
+                assert "patterns and stripes" in res["error"], res
+        for face in ("solid", "raised", "outline", "underline"):
+            result = await action(hass, "show_card", device_id=y.device_id, title="Plain", style={"button_style": face})
+            assert result[y.device_id]["ok"], result
+    assert b.seen("PUT", "looks/lit")[-1]["style"] == light
+    print("PASS light and button capabilities, original Free styles on older receivers")
+    assert b.seen("PUT", "chips/paper")[-1]["style"] == details
+    assert b.seen("PUT", "looks/paper")[-1]["style"] == details
+    # Exercise the public examples as copied, replacing only the local notify target.
+    docs = (Path(__file__).parents[2] / "docs/EXAMPLES.md").read_text()
+    section = docs.split("## Try the new Looks\n", 1)[1].split("\n## ", 1)[0]
+    lights = docs.split("## Try moving light and buttons\n", 1)[1].split("\n## ", 1)[0]
+    snippets = [yaml.safe_load(s.split("\n```", 1)[0])
+                for group in (section, lights) for s in group.split("```yaml\n")[1:]]
+    assert [s["action"] for s in snippets] == ["herald.show_card", "herald.set_chip"] + ["herald.show_card"] * 3
+    notify = er.async_get(hass).async_get_entity_id("notify", "herald", f"{y.entry.unique_id}_notify")
+    assert notify
+    for sample in snippets:
+        data = sample["data"]
+        assert data.pop("entity_id") == "notify.living_room_tv"
+        result = await action(hass, sample["action"].split(".")[1], entity_id=notify, **data)
+        assert list(result) == [y.device_id] and result[y.device_id]["ok"], result
+    assert b.seen("PUT", "chips/laundry")[-1]["style"] == snippets[1]["data"]["style"]
+    example, aurora, panes = b.seen("POST", "cards")[-3:]
+    assert panes["look"] == "levitate" and panes["style"] == snippets[4]["data"]["style"]
+    assert panes["style"]["effect_scale"] == 110 and panes["style"]["effect_motion"] == "slow"
+    assert aurora["look"] == "aurora-glass" and aurora["style"] == snippets[3]["data"]["style"]
+    assert aurora["style"]["effect_highlight_color"] == "#AA98FF"
+    assert example["look"] == "northern-lights" and example["style"] == snippets[2]["data"]["style"]
+    assert [(btn["id"], btn["action"]) for btn in example["buttons"]] == [("done", "event"), ("dismiss", "dismiss")]
+    placement = docs.split("## Move the artwork\n", 1)[1].split("\n## ", 1)[0]
+    api = (Path(__file__).parents[2] / "docs/API.md").read_text()
+    api_section = api.split("### Position effects and patterns\n", 1)[1].split("\n### ", 1)[0]
+    bodies = [json.loads(block.split("\n```", 1)[0]) for block in api_section.split("```json\n")[1:]]
+    samples = [yaml.safe_load(block.split("\n```", 1)[0]) for block in placement.split("```yaml\n")[1:]]
+    assert len(samples) == 2 and [body["id"] for body in bodies] == ["movie", "ready", "parcel"]
+    for doc, request in zip(samples, bodies[1:], strict=True):
+        assert doc["action"] == "herald.show_card"
+        data = doc["data"]
+        assert data.pop("entity_id") == "notify.living_room_tv"
+        assert data == {**request, "style": {**request["style"], "sound": "none", "audio_focus": "none"}}
+        result = await action(hass, "show_card", entity_id=notify, **data)
+        assert list(result) == [y.device_id] and result[y.device_id]["ok"], result
+        assert b.seen("POST", "cards")[-1]["style"] == data["style"]
+    print("PASS documented Look, chip and moving light examples reach only the chosen TV")
+    print("PASS full-card light and single motif examples match the API and send the documented style")
+    await y.snapshot()
+    detail_snapshot = y.snapshots[-1]["id"]
+    b.flags["surface_detail_v1"] = False
+    await y.async_refresh()
+    denied = (await action(hass, "restore_settings", device_id=y.device_id, snapshot=detail_snapshot))[y.device_id]
+    assert not denied["ok"] and "patterns and stripes" in denied["error"], denied
+    b.flags["surface_detail_v1"] = True
+    await y.async_refresh()
+    for bad in ({"pattern_tile": mask + "\n"}, {"pattern_tile": "pt1:" + "5" * 288},
+                {"pattern_tile": True}, {"pattern_tile": mask[:-1]}, {"pattern": "zigzag"}, {"stripe_color": "bad"}, {"pattern_spacing": "narrow"},
+                {"stripe_width": "wide"}, {"pattern_opacity": 7}, {"pattern_opacity": False},
+                {"pattern_opacity": 10.2}, {"stripe": "center"}, {"effect_motion": "fast"},
+                {"pattern_x": -2}, {"pattern_y": 101}, {"pattern_mode": "tile"}, {"pattern_scale": 75},
+                {"effect_x": 0.5}, {"effect_y": False}, {"effect_scale": True}, {"effect_scale": 30}, {"effect_scale": 75}, {"effect_scale": 610},
+                {"effect_color": "#FCE"}, {"effect_highlight_color": "red"}, {"effect_strength": 74}, {"effect_strength": True}, {"background_effect": "moon"},
+                {"button_style": "other"}):
+        try:
+            await action(hass, "show_card", device_id=y.device_id, title="Invalid", style=bad)
+        except vol.Invalid:
+            continue
+        raise AssertionError(bad)
+    print("PASS patterns and stripes, named Look support, older TV guidance and strict validation")
     stops = {"surface": "radial", "gradient_stops": "#02456A@0,auto@42,#80211818@95"}
     for supported in (False, True):
         b.flags["gradient_stops_v1"] = supported
@@ -1886,6 +2088,27 @@ async def exercise(hass, a, b, root):
         except vol.Invalid:
             pass
     print("PASS style_v4 pre-check protects older TVs and forwards camera icon button options on updated TVs")
+    # A mixed group receives one request each. Older TVs keep focus-only icons.
+    b.flags.pop("floating_icons_v1")
+    await y.async_refresh()
+    floating = {"camera_buttons": "floating", "camera_icon_buttons": "bottom_start", "camera_icon_opacity": 0}
+    icons = [{"id": "expand", "action": "expand", "icon": "mdi:fullscreen"},
+             {"id": "dismiss", "action": "dismiss", "icon": "mdi:close"}]
+    for svc, path, source in (("show_card", "cards", {"video": {"url": stream}}),
+                              ("show_monitor", "monitors", {"streams": [stream]})):
+        before = [len(fake.seen("POST", path)) for fake in (a, b)]
+        replies = await action(hass, svc, id="mixed", style=floating, buttons=icons, **source)
+        assert replies[x.device_id]["ok"] and replies[y.device_id]["ok"], replies
+        for fake, visibility, old in zip((a, b), ("floating", "on_focus"), before):
+            assert len(fake.seen("POST", path)) == old + 1
+            assert fake.seen("POST", path)[-1]["style"] == dict(floating, camera_buttons=visibility)
+    assert floating["camera_buttons"] == "floating"
+    denied = (await action(hass, "save_look", device_id=y.device_id, style=floating,
+                           name="Float", id="test_float"))[y.device_id]
+    assert not denied["ok"] and "0.8.0" in denied["error"] and not b.seen("PUT", "looks/test_float")
+    b.flags["floating_icons_v1"] = True
+    await y.async_refresh()
+    print("PASS floating camera icons adapt per TV without downgrading saved Looks")
     # Colours with alpha (PLAN-20261209-button-color-alpha T03) need style_v5.
     b.flags["style_v5"] = False
     await y.async_refresh()
@@ -1894,6 +2117,7 @@ async def exercise(hass, a, b, root):
         ("show_card", {"title": "Hi", "buttons": [{"id": "x", "label": "X", "style": {"focus_background": "#4D000000"}}]}),
         ("show_card", {"title": "Hi", "metrics": [{"label": "Power", "value": 3, "color": "#CC00FF00"}]}),
         ("show_monitor", {"streams": [stream], "style": {"button_background": "#00000000"}}),
+        ("set_chip", {"id": "pattern_alpha", "text": "A", "style": {"pattern_color": "#ABFFFF92"}}),
         ("save_look", {"id": "old_tv_v5", "style": {"background": "#80112233"}}),
         ("set_chip", {"id": "c_alpha", "text": "A", "color": "#80FF0000"}),
         ("set_display", {"tint_color": "#4D000000"}),
@@ -1938,6 +2162,34 @@ async def exercise(hass, a, b, root):
     assert (await action(hass, "restore_settings", device_id=y.device_id, snapshot=alpha_snap["id"]))[y.device_id]["ok"]
     assert b.settings["display"]["tint_color"] == "#4D000000", b.settings["display"]
     print("PASS restore_settings refuses a snapshot with alpha colors on TVs without style_v5 and restores it on updated TVs")
+    # Stored styles must survive a round trip. Never send a partial downgrade to an old TV.
+    cases = (
+        ("typography_v1", card_type, "individual typography"),
+        ("floating_icons_v1", floating, "corner icons"),
+        ("gradient_stops_v1", {"gradient_stops": "#001122@0,#334455@100"}, "gradient stops"),
+        ("focus_ring_v1", {"focus_ring": "large"}, "focus_ring"),
+        ("focus_hold_v1", {"focus_while_shown": True}, "pause playback"),
+        ("style_v4", {"camera_icon_buttons": "top_end"}, "camera icon"),
+        ("style_v3", {"surface": "sweep"}, "surface"),
+        ("style_v2", {"chip_padding": "compact"}, "new style"),
+        ("chip_actions_v1", {"chip_tooltip_size": "large"}, "chip actions"),
+        ("surface_detail_v1", {"background_effect": "aurora_glass"}, "patterns"),
+    )
+    for group, (flag, style, reason) in (
+        (group, case) for group in ("looks", "categories") for case in cases
+    ):
+        parts = solid_snap["settings"][group]
+        parts.append({"id": "archived", "name": "Archived", "style": style})
+        b.flags[flag] = False
+        await y.async_refresh()
+        puts = len(b.seen("PUT", "settings"))
+        denied = (await action(hass, "restore_settings", device_id=y.device_id, snapshot=solid_snap["id"]))[y.device_id]
+        assert not denied["ok"] and reason in denied["error"], denied
+        assert len(b.seen("PUT", "settings")) == puts
+        assert parts.pop()["style"] == style
+        b.flags[flag] = True
+        await y.async_refresh()
+    print("PASS incompatible category and Look snapshots stop before writes for 10 TV capabilities")
     # Doorbell answer mode T03: focus_while_shown needs focus_hold_v1; select_monitor_feed needs monitor_select_v1.
     assert (await action(hass, "show_card", device_id=y.device_id, title="Door",
                          style={"audio_focus": "pause", "focus_while_shown": True}))[y.device_id]["ok"]
@@ -2893,10 +3145,10 @@ async def exercise(hass, a, b, root):
     answer_card = a.seen("POST", "cards")[-1]
     assert answer_card["id"] == side_id, answer_card
     assert answer_card["buttons"] == [
-        {"id": "reply_1", "label": "Be right there", "action": "event", "keep": True},
-        {"id": "reply_2", "label": "Please leave it at the d", "action": "event", "keep": True},
         {"id": "expand", "label": "Expand", "action": "expand"},
         {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
+        {"id": "reply_1", "label": "Be right there", "action": "event", "keep": True},
+        {"id": "reply_2", "label": "Please leave it at the d", "action": "event", "keep": True},
     ], answer_card
     assert answer_card["style"]["audio_focus"] == "pause" and answer_card["style"]["focus_while_shown"] is True, answer_card
     assert answer_card["video"]["muted"] is False and answer_card["video"]["url"] == stream, answer_card
@@ -2921,9 +3173,9 @@ async def exercise(hass, a, b, root):
     porch_card = a.seen("POST", "cards")[-1]
     assert porch_card["id"] == porch_id, porch_card
     assert porch_card["buttons"] == [
-        {"id": "reply_1", "label": "On my way", "action": "event", "keep": True},
         {"id": "expand", "label": "Expand", "action": "expand"},
         {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
+        {"id": "reply_1", "label": "On my way", "action": "event", "keep": True},
     ], porch_card
     await press(porch_id, "reply_2")
     await press(porch_id, "reply_1")
@@ -3003,6 +3255,10 @@ async def exercise(hass, a, b, root):
     with patch.object(x, "request", side_effect=ApiError(error="connection dropped")) as once:
         assert (await east("follow_motion", **inputs))["error"] == "connection dropped"
         assert once.await_count == 1 and once.await_args.args[0] == "POST"
+    with patch.object(x.health, "interrupted", True), patch.object(x, "request", wraps=x.request) as after_failure:
+        assert x.last_update_success
+        assert (await east("follow_motion", **inputs))["ok"]
+        assert [call.args[:2] for call in after_failure.await_args_list] == [("GET", "status"), ("POST", default_path)]
     with patch.object(x, "last_update_success", False), patch.object(x, "auth_failed", True), patch.object(x, "request") as no_request:
         assert (await east("follow_motion", **inputs))["error"] == "unauthorized"
         assert not no_request.called
@@ -3039,6 +3295,41 @@ async def exercise(hass, a, b, root):
         hass.services.async_remove("tts", "speak")
     print("PASS doorbell answer and follow-motion blueprints")
     assert (await east("delete_look", id="custom"))["ok"] and not a.settings["looks"]
+    # A saved name may have a different ID in each room. Use the ID on the wire.
+    original = [list(tv.settings["looks"]) for tv in (a, b)]
+    for tv, key in ((a, "movie_east"), (b, "movie_west")):
+        tv.settings["looks"] = [{"name": "Movie Night", "id": key, "style": {"padding": "compact"}}]
+    for service, method, path, data in (
+        ("show_card", "POST", "cards", {"title": "Hi"}),
+        ("set_chip", "PUT", "chips/check_look", {"id": "check_look", "text": "On"}),
+        ("show_monitor", "POST", "monitors", {"streams": ["rtsp://fixture.invalid/live"]}),
+        ("set_display", "PUT", "settings", {}),
+    ):
+        field = "chip_look" if service == "set_display" else "look"
+        result = await action(hass, service, device_id=[x.device_id, y.device_id], **data, **{field: "Movie Night"})
+        assert all(result[key]["ok"] for key in (x.device_id, y.device_id)), (service, result)
+        for tv, key in ((a, "movie_east"), (b, "movie_west")):
+            sent = tv.seen(method, path)[-1]
+            assert sent.get("display", sent)[field] == key, (service, sent)
+    a.settings["looks"].extend([
+        {"name": "Movie Night", "id": "second", "style": {}},
+        {"name": "movie_east", "id": "other", "style": {}},
+        {"name": "glass", "id": "third", "style": {}},
+    ])
+    for key in ("glass", "movie_east"):
+        assert (await east("show_card", title="ID", look=key))["ok"]
+        assert a.seen("POST", "cards")[-1]["look"] == key
+    posts = len(a.seen("POST", "cards"))
+    duplicate = await east("show_card", title="Ambiguous", look="Movie Night")
+    assert not duplicate["ok"] and "movie_east" in duplicate["error"] and "second" in duplicate["error"]
+    unknown = await east("show_card", title="Unknown", look="Not here")
+    assert not unknown["ok"] and unknown["stage"] == "prepare"
+    assert len(a.seen("POST", "cards")) == posts
+    for tv, old in zip((a, b), original, strict=True):
+        tv.settings["looks"] = old
+        tv.settings["display"]["chip_look"] = "glass"
+    print("PASS saved Look names resolve per TV, IDs win and ambiguous or unknown names cannot send")
+
     for service, fields in (("save_look", {"style": {}}), ("delete_look", {})):
         reply = await east(service, id="glass", **fields)
         assert reply["status"] == 409 and reply["error"] == "built-in look"

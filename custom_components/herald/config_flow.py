@@ -4,17 +4,19 @@ import re
 import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.media_player import MediaPlayerEntityFeature as Feature
-from homeassistant.core import callback
+from homeassistant.core import callback, valid_entity_id
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.data_entry_flow import section
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector
 from homeassistant.loader import async_get_integration
 
-from . import adb_updater, camera_test, layout_import, pro, studio
+from . import adb_updater, camera_test, layout_import, monitor_setup, pro, studio
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
+from .editor_fields import TYPOGRAPHY
 from .quick_controls import (
     AUTO_CLOSE_ELIGIBLE_DOMAINS,
     BUILTIN_LOOK_LABELS,
@@ -306,34 +308,158 @@ _EDITOR_URL = "https://herald.tbrkr.co/editor.html"
 
 
 class SpeakerOptions(config_entries.OptionsFlow):
+    def _tv_settings(self):
+        """Only offer features advertised by this receiver and edition."""
+        box = getattr(self.config_entry, "runtime_data", None)
+        data = box.data if box is not None and isinstance(box.data, dict) else {}
+        menu = []
+        if data.get("remote_keys_v1") is True:
+            menu.append("remote_keys")
+        if data.get("tv_control_v1") is True:
+            menu.append("tv_control")
+        if data.get("edition") != "play":
+            menu.append("adb_updates")
+        return menu
+
+    def _menu_name(self):
+        """Keep the entry name literal in Home Assistant's Markdown descriptions."""
+        name = " ".join(self.config_entry.title.splitlines())
+        return re.sub(r"([\\`*_<>\[\]])", r"\\\1", name)
+
     async def async_step_init(self, user_input=None):
-        if self.config_entry.unique_id != SPEAKERS:
-            box = getattr(self.config_entry, "runtime_data", None)
-            menu = ["quick_controls", "import_design", "themes", "connection_test", "camera_test"]
+        if self.config_entry.unique_id == SPEAKERS:
+            menu = ["speakers", "voice", "pro"]
+        else:
+            menu = ["connection_test", "camera_test", "quick_controls"]
             if self.config_entry.options.get("quick_controls"):
                 menu.append("quick_controls_labels")
-            if (
-                box is not None
-                and isinstance(box.data, dict)
-                and box.data.get("remote_keys_v1") is True
-            ):
-                menu.append("remote_keys")
-            if (
-                box is not None
-                and isinstance(box.data, dict)
-                and box.data.get("tv_control_v1") is True
-            ):
-                menu.append("tv_control")
-            if not (
-                box is not None
-                and isinstance(box.data, dict)
-                and box.data.get("edition") == "play"
-            ):
-                menu.append("adb_updates")
+            menu.append("studio")
+            if self._tv_settings():
+                menu.append("tv_settings")
             menu.append("pro")
-            return self.async_show_menu(step_id="init", menu_options=menu)
+        return self.async_show_menu(
+            step_id="init", menu_options=menu,
+            description_placeholders={"name": self._menu_name()},
+        )
 
-        return self.async_show_menu(step_id="init", menu_options=["speakers", "voice", "pro"])
+    async def async_step_tv_settings(self, user_input=None):
+        return self.async_show_menu(
+            step_id="tv_settings", menu_options=[*self._tv_settings(), "init"],
+            description_placeholders={"name": self._menu_name()},
+        )
+
+    async def async_step_studio(self, user_input=None):
+        # Leaving import review cancels the pending return from license activation.
+        self._design = None
+        menu = ["starter_yaml", "monitor_guide", "import_design"]
+        if pro.box_has_pro(getattr(self.config_entry, "runtime_data", None)):
+            menu.extend(["share_design", "remove_theme"])
+        return self.async_show_menu(
+            step_id="studio", menu_options=[*menu, "init"],
+            description_placeholders={
+                "editor_url": _EDITOR_URL,
+                "gallery_url": f"{pro.PRO_BASE_URL}/themes.html",
+                "recipes_url": f"{pro.PRO_BASE_URL}/recipes.html",
+            },
+        )
+
+    def _starter_target(self):
+        """An empty target broadcasts. Never fall back to a guessed or blank ID."""
+        entry = self.config_entry
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id("notify", DOMAIN, f"{entry.unique_id}_notify")
+        target = registry.async_get(entity_id) if entity_id else None
+        if (
+            target is None or target.config_entry_id != entry.entry_id
+            or target.disabled or self.hass.states.get(target.entity_id) is None
+        ):
+            return None
+        return target.entity_id
+
+    def _monitor_target(self):
+        entry = self.config_entry
+        box = getattr(entry, "runtime_data", None)
+        target = self._starter_target()
+        if not target or not box or not box.device_id or box.auth_failed:
+            return None
+        if (self.hass.data[DOMAIN]["boxes"].get(box.device_id) is not box or
+                er.async_get(self.hass).async_get(target).device_id != box.device_id):
+            return None
+        return box, target
+
+    async def async_step_monitor_guide(self, user_input=None):
+        if not (current := self._monitor_target()):
+            return self.async_show_form(step_id="starter_unavailable", data_schema=vol.Schema({}))
+        box, target = current
+        return self.async_show_menu(
+            step_id="monitor_guide", menu_options=["monitor_pairs", "connection_test", "studio"],
+            description_placeholders={
+                "target": target, "report": box.monitor_report.summary(),
+                "motion_url": f"{pro.PRO_BASE_URL}/recipes.html#motion",
+            },
+        )
+
+    async def async_step_monitor_pairs(self, user_input=None):
+        if not (current := self._monitor_target()):
+            return self.async_show_form(step_id="starter_unavailable", data_schema=vol.Schema({}))
+        box, target = current
+        errors = {}
+        if user_input is not None:
+            errors = monitor_setup.validate(self.hass, box.monitor_report, user_input)
+            if not errors:
+                return self.async_show_form(
+                    step_id="monitor_yaml", data_schema=vol.Schema({}),
+                    description_placeholders={
+                        "target": target, "examples": monitor_setup.examples(user_input, target, box.device_id),
+                        "guide": "https://github.com/iwinties/herald/blob/main/docs/STUDIO_RECIPES.md#motion",
+                    },
+                )
+        return self.async_show_form(
+            step_id="monitor_pairs", data_schema=self.add_suggested_values_to_schema(
+                monitor_setup.form(), user_input or {}
+            ), errors=errors,
+            description_placeholders={"target": target, "report": box.monitor_report.summary()},
+        )
+
+    async def async_step_monitor_yaml(self, user_input=None):
+        return await self.async_step_monitor_guide()
+
+    async def async_step_starter_yaml(self, user_input=None):
+        """Generate a local example without fetching a stream or sending an action."""
+        if user_input is not None and not user_input.get("camera"):
+            return await self.async_step_studio()
+        target = self._starter_target()
+        if not target:
+            return self.async_show_form(step_id="starter_unavailable", data_schema=vol.Schema({}))
+        errors = {}
+        if user_input is not None:
+            camera = user_input["camera"]
+            if (valid_entity_id(camera) and camera.startswith("camera.")
+                    and self.hass.states.get(camera) is not None):
+                return self.async_show_form(
+                    step_id="camera_yaml", data_schema=vol.Schema({}),
+                    description_placeholders={
+                        "target": target,
+                        "camera": camera,
+                        "yaml_url": f"{_EDITOR_URL}?mode=yaml",
+                        "examples_url": "https://github.com/iwinties/herald/blob/main/examples/automations.md",
+                    },
+                )
+            errors["camera"] = "starter_camera"
+        return self.async_show_form(
+            step_id="starter_yaml",
+            description_placeholders={"target": target},
+            data_schema=vol.Schema({
+                vol.Optional("camera"): selector.EntitySelector({"domain": "camera"}),
+            }),
+            errors=errors,
+        )
+
+    async def async_step_camera_yaml(self, user_input=None):
+        return await self.async_step_studio()
+
+    async def async_step_starter_unavailable(self, user_input=None):
+        return await self.async_step_studio()
 
     async def async_step_connection_test(self, user_input=None):
         if user_input is not None:
@@ -357,11 +483,14 @@ class SpeakerOptions(config_entries.OptionsFlow):
                         "connection timed out": "No reply in time. Check whether the TV is awake and online.",
                         "connection dropped": "The connection dropped before the full reply arrived. Check the network and try again.",
                     }.get(exc.error, "The status check failed. Check the TV and download its diagnostics for details.")
+                    if exc.error not in ("TV unloaded", "certificate changed", "not https"):
+                        message += camera_test.last_screen_summary(box)
             else:
                 retry = " after one retry" if attempts > 1 else ""
                 message = f"Connected and authenticated in {elapsed} ms{retry}."
                 integration = await async_get_integration(self.hass, DOMAIN)
                 message += "\n\n" + camera_test.setup_summary(box, integration.version)
+                message += "\n\n" + box.monitor_report.summary()
         return self.async_show_form(
             step_id="connection_test", data_schema=vol.Schema({}),
             description_placeholders={"tv": self.config_entry.title, "result": message},
@@ -424,7 +553,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
         menu = ["remote_keys_add"]
         if keys:
             menu.extend(["remote_keys_edit", "remote_keys_remove"])
-        return self.async_show_menu(step_id="remote_keys", menu_options=menu)
+        return self.async_show_menu(step_id="remote_keys", menu_options=[*menu, "tv_settings"])
 
     async def async_step_remote_keys_add(self, user_input=None):
         errors: dict[str, str] = {}
@@ -720,7 +849,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
             edition_note = (
                 "The Standard edition supports playback controls, app launch and deep links with Pro. "
                 "For remote keys, current app, media details, artwork and Pro Home and Back commands, "
-                "install the Remote shortcut APK over Herald or choose it in TV app updates (ADB)."
+                "install the Remote shortcut APK over Herald or choose it in TV settings → TV app updates (ADB)."
             )
         else:
             edition_note = ""
@@ -846,7 +975,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     return self.async_create_entry(data=dict(old))
             else:
                 raw_key = str(user_input.get("license_key") or "").strip()
-                if not raw_key:
+                # A blank standalone form is a no-op. During import, leave the
+                # design pending and let the normal key validator offer a retry.
+                if not raw_key and not getattr(self, "_design", None):
                     return self.async_create_entry(data=dict(old))
                 try:
                     token = await pro.async_exchange_key(self.hass, raw_key)
@@ -872,6 +1003,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
                             self._sync_settings_entry_pro_option(token)
                             if is_settings_entry:
                                 return self.async_create_entry(data={**old, "pro_license_token": token})
+                            if getattr(self, "_design", None):
+                                # The key may be valid while this particular TV is still offline.
+                                return await self.async_step_check_import()
                             return self.async_create_entry(data=dict(old))
         if boxes:
             parts = []
@@ -901,12 +1035,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
             errors=errors,
         )
 
-    async def async_step_themes(self, user_input=None):
+    async def async_step_share_design(self, user_input=None):
         if not pro.box_has_pro(getattr(self.config_entry, "runtime_data", None)):
             return self.async_abort(reason="theme_pro")
-        return self.async_show_menu(step_id="themes", menu_options=["share_design", "remove_theme"])
-
-    async def async_step_share_design(self, user_input=None):
         errors = {}
         if user_input is not None:
             try:
@@ -959,6 +1090,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
         )
 
     async def async_step_remove_theme(self, user_input=None):
+        if not pro.box_has_pro(getattr(self.config_entry, "runtime_data", None)):
+            return self.async_abort(reason="theme_pro")
         errors = {}
         if user_input is not None:
             if not user_input.get("confirm"):
@@ -982,7 +1115,15 @@ class SpeakerOptions(config_entries.OptionsFlow):
         box = getattr(self.config_entry, "runtime_data", None)
         status = getattr(box, "data", None) or {}
         design = layout_import.parse_design(raw, status.get("pro") is True)
-        if not sharing and status.get("gradient_stops_v1") is not True:
+        if sharing:
+            return design
+        if design["style"].get("camera_buttons") == "floating" and status.get("floating_icons_v1") is not True:
+            raise layout_import.UnsupportedIcons
+        if status.get("surface_detail_v1") is not True and layout_import.uses_details(design):
+            raise layout_import.UnsupportedDetails
+        if status.get("typography_v1") is not True and TYPOGRAPHY.keys() & design["style"].keys():
+            raise layout_import.UnsupportedTypography
+        if status.get("gradient_stops_v1") is not True:
             if "gradient_stops" in design["style"] or any(
                 t.get("gradient_stops", "inherit") != "inherit" for t in design.get("tiles", [])
             ):
@@ -1002,14 +1143,15 @@ class SpeakerOptions(config_entries.OptionsFlow):
         )
 
     async def async_step_import_design(self, user_input=None):
+        self._design = None
         errors = {}
         self._report_outcome = (user_input or {}).get("report_outcome") is True
         if user_input is not None:
             try:
                 raw = await studio.resolve(self.hass, user_input["design"])
                 self._read_design(raw)
-            except layout_import.UnsupportedStops:
-                errors["design"] = "design_update_stops"
+            except layout_import.UnsupportedDesign as exc:
+                errors["design"] = exc.error
             except studio.LookupFailed:
                 errors["design"] = "design_lookup"
             except PermissionError:
@@ -1029,11 +1171,32 @@ class SpeakerOptions(config_entries.OptionsFlow):
             }),
         )
 
-    async def async_step_review_design(self, user_input=None):
+    async def async_step_import_limit(self, user_input=None, *, status=""):
+        """Offer useful next steps without presenting a save that must fail."""
+        self._report_import("design_limit")
+        return self.async_show_menu(
+            step_id="import_limit",
+            menu_options=["pro", "check_import", "import_design", "studio"],
+            description_placeholders={"tv": self._menu_name(), "status": status},
+        )
+
+    async def async_step_check_import(self, user_input=None):
+        """Check the paired TV after activation without saving or resolving the code again."""
+        try:
+            active = await studio.live_pro(getattr(self.config_entry, "runtime_data", None))
+        except (HomeAssistantError, OSError):
+            return await self.async_step_import_limit(
+                status="Couldn’t reach the TV. Check the connection and try again."
+            )
+        if not active:
+            return await self.async_step_import_limit(status="The TV still reports Free.")
+        return await self.async_step_review_design(verified_pro=True)
+
+    async def async_step_review_design(self, user_input=None, *, verified_pro=None):
         # Check the current tier again on submit. Never accept a TV address from a preset.
         try:
             design = self._read_design(self._design)
-        except (PermissionError, layout_import.UnsupportedStops):
+        except (PermissionError, layout_import.UnsupportedDesign):
             return await self.async_step_import_design({
                 "design": self._design, "report_outcome": self._report_outcome,
             })
@@ -1057,8 +1220,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
         else:
             key = layout_import.look_id(design["name"])
             summary = (
-                f"This saves a custom Look ({key}) on this TV and replaces any design with the same name. "
-                "Choose it under Looks on the TV or use its ID in an automation."
+                "This replaces any Look with the same name. Choose it under **Looks** on the TV."
+                f"\n\nFor automations, use `{key}`."
             )
         fields[vol.Required("confirm", default=False)] = selector.BooleanSelector()
         counter = studio.allowance(self.hass)
@@ -1068,9 +1231,10 @@ class SpeakerOptions(config_entries.OptionsFlow):
 
         async def current_pro():
             # Query the TV inside the shared lock, even when the review showed Pro.
-            live = await studio.live_pro(box)
-            layout_import.parse_design(self._design, live)
-            return live
+            nonlocal verified_pro
+            verified_pro = await studio.live_pro(box)
+            layout_import.parse_design(self._design, verified_pro)
+            return verified_pro
 
         async def save():
             # Recheck the selected box and the design after waiting behind another import.
@@ -1090,6 +1254,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
 
         if user_input is not None:
             if not user_input.get("confirm"):
+                # Preserve the offer for this review while the coordinator catches up.
+                # Only the live check above can authorize a Pro save.
+                verified_pro = self._reviewed == "pro"
                 errors["confirm"] = "confirm_design"
             elif not getattr(box, "device_id", None) or entry.unique_id == SPEAKERS:
                 errors["base"] = "design_unavailable"
@@ -1098,8 +1265,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     error = await counter.apply(target, fingerprint, self._reviewed, current_pro, save)
                 except PermissionError:
                     errors["base"] = "design_pro"
-                except layout_import.UnsupportedStops:
-                    errors["base"] = "design_update_stops"
+                except layout_import.UnsupportedDesign as exc:
+                    errors["base"] = exc.error
                 except vol.Invalid:
                     errors["base"] = "design_unavailable"
                 except ValueError:
@@ -1111,17 +1278,21 @@ class SpeakerOptions(config_entries.OptionsFlow):
                         self._report_import()
                         return self.async_create_entry(data=dict(entry.options))
                     errors["base"] = error
+            if errors.get("base") == "design_limit":
+                return await self.async_step_import_limit()
             if errors.get("base"):
                 self._report_import(errors["base"])
-        if pro.box_has_pro(box):
+        if verified_pro is None:
+            verified_pro = pro.box_has_pro(box)
+        if verified_pro:
             self._reviewed, offer = "pro", "Herald Pro · Unlimited Studio imports."
         else:
             try:
-                self._reviewed, offer = await counter.review(target, fingerprint)
-                if labels and self._reviewed in ("new", "limit"):
-                    offer += " Saving again with the same design and entities won’t count twice."
+                self._reviewed, offer = await counter.review(target, fingerprint, needs_bindings=bool(labels))
+                if self._reviewed == "limit" and not errors:
+                    return await self.async_step_import_limit()
             except (HomeAssistantError, OSError):
-                self._reviewed, offer = "unavailable", "Could not check free imports. Try again later."
+                self._reviewed, offer = "unavailable", "Could not check the free import. Try again later."
                 errors["base"] = "design_unavailable"
         summary += "\n\n" + offer
         return self.async_show_form(

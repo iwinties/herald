@@ -11,7 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 final class CardSpec {
-    final String id, category, title, message, from, priority, requestedLook;
+    final String id, category, title, message, from, priority, requestedLook, replySession;
     final Map<String, Object> image, video, web, requestedStyle;
     final List<Map<String, Object>> buttons, metrics;
     final Style style;
@@ -301,6 +301,11 @@ final class CardSpec {
         image = stillImage;
         previewTimestamp = timestamp;
         buttons = buttons(doc.getOrDefault("buttons", java.util.Collections.emptyList()));
+        replySession = SharedReply.session(doc);
+        if (replySession != null)
+            for (Map<String,Object> button : buttons)
+                if ("event".equals(button.get("action")) && !Boolean.TRUE.equals(button.get("keep")))
+                    throw bad("buttons");
         Object p = doc.getOrDefault("priority", "normal");
         if (!(p instanceof String) || !((String) p).matches("low|normal|high|critical")) throw bad("priority");
         priority = (String) p;
@@ -347,6 +352,7 @@ final class CardSpec {
         previewTimestamp = wall != null ? 0 : source.previewTimestamp;
         image = wall != null ? null : source.image;
         buttons = source.buttons;
+        replySession = source.replySession;
     }
 
     CardSpec withId(String id) { return new CardSpec(this, id, style); }
@@ -361,6 +367,9 @@ final class CardSpec {
     CardSpec asWall(List<CardSpec> cells, String title) {
         return new CardSpec(this, id, style, title, null, java.util.Collections.unmodifiableList(new ArrayList<>(cells)));
     }
+
+    /** Only for the noninteractive, local Settings gallery. No request field enables a preview. */
+    CardSpec preview(Look sample) { return new CardSpec(this, id, style.merge(sample.style, "look")); }
 
     CardSpec silent() { return new CardSpec(this, id, style.merge(Json.fields("sound", "none"), "style")); }
 

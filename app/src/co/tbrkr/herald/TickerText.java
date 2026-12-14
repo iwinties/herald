@@ -17,8 +17,16 @@ final class TickerText extends TextView {
 
     private final double emPerSecond;
 
-    TickerText(Context context, String speed) {
+    private final boolean customType;
+
+    TickerText(Context context, String speed, boolean customType) {
         super(context);
+        this.customType = customType;
+        if (customType) {
+            // The non-animated path uses TextView's own layout.
+            setSingleLine();
+            setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
         emPerSecond = CardMotion.tickerEmPerSecond(speed);
     }
 
@@ -28,7 +36,7 @@ final class TickerText extends TextView {
         length = Layout.getDesiredWidth(message,getPaint());
         int width = Math.max(1,(int)Math.ceil(length));
         line = StaticLayout.Builder.obtain(message,0,message.length(),getPaint(),width)
-                .setIncludePad(false).setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).build();
+                .setIncludePad(customType).setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR).build();
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -44,6 +52,11 @@ final class TickerText extends TextView {
         super.onTextChanged(text,start,before,count);
         line = null;
         this.start = 0;
+    }
+    @Override public void setTypeface(android.graphics.Typeface face) {
+        super.setTypeface(face);
+        line = null;
+        start = 0;
     }
     @Override public void onVisibilityAggregated(boolean visible) {
         super.onVisibilityAggregated(visible);

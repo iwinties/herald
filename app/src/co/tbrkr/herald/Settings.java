@@ -155,6 +155,12 @@ final class Settings {
     }
 
     synchronized int revision() { return revision; }
+
+    // Saved chip text can change on activation or expiry without a settings write.
+    synchronized long chipVisualRevision() {
+        return 2L * revision + (entitlements.isPro() ? 1 : 0);
+    }
+
     synchronized int port() { return (int) object(groups.get("device"), "device").get("port"); }
     synchronized String name() { return (String) object(groups.get("device"), "device").get("name"); }
     synchronized boolean pairingAllowed() { return (boolean) object(groups.get("pairing"), "pairing").get("allowed"); }
@@ -236,14 +242,24 @@ final class Settings {
         return resolve(categoryId, null, requestStyle);
     }
 
+    private static Map<String, Object> renderedLook(Look look, boolean paid) {
+        if (paid || Entitlements.isFreeLook(look.id)) return look.style;
+        return Entitlements.isProBuiltinLook(look.id)
+                ? Look.builtin("classic").style : Entitlements.freeOverrides(look.style);
+    }
+
     synchronized Style resolve(String categoryId, String requestLook, Map<String, Object> requestStyle) {
         Category category = categories.get(categoryId(categoryId));
-        Style style = category.style.merge(look(category.look).style, "look").merge(category.overrides, "style");
+        boolean paid = entitlements.isPro();
+        Style style = category.style.merge(renderedLook(look(category.look), paid), "look")
+                .merge(paid ? category.overrides : Entitlements.freeOverrides(category.overrides), "style");
         if (requestLook != null) {
             Look look = look(requestLook);
             if (look == null) throw CardSpec.bad("look");
-            style = style.merge(look.style, "look");
+            style = style.merge(renderedLook(look, paid), "look");
         }
+        // Validate the full request. CardSpec retains it separately so an
+        // explicit paid change still gets a 402, even when already saved.
         return requestStyle == null ? style : style.merge(requestStyle, "style");
     }
 
@@ -266,10 +282,16 @@ final class Settings {
     synchronized boolean hasLook(String id) { return look(id) != null; }
 
     synchronized Map<String, Object> chipVisual(String lookOrNull) {
+        return chipVisual(lookOrNull, null);
+    }
+
+    synchronized Map<String, Object> chipVisual(String lookOrNull, Map<String, Object> overrides) {
         Look chosen = look(lookOrNull);
         if (chosen == null) chosen = look((String) display().get("chip_look"));
+        boolean paid = entitlements.isPro();
         Map<String, Object> result = new LinkedHashMap<>(Look.BASE);
-        result.putAll(chosen.style);
+        result.putAll(renderedLook(chosen, paid));
+        if (overrides != null) result.putAll(paid ? overrides : Entitlements.freeOverrides(overrides));
         return result;
     }
 
@@ -289,9 +311,7 @@ final class Settings {
         writableLookId(key);
         Look updated = Look.validate(key, patch, "look");
         Look existing = customLooks.get(key);
-        if (!entitlements.isPro() && Entitlements.hasNewProStyleOverride(existing == null ? null : existing.style, updated.style)) {
-            entitlements.requirePro("advanced visual effects");
-        }
+        entitlements.enforceStyle(existing == null ? null : existing.style, updated.style, "advanced visual effects");
         if (customLooks.size() == 32 && !customLooks.containsKey(key)) throw new Api.Failure(409, "too many looks");
         Map<String, Look> next = new TreeMap<>(customLooks);
         next.put(key, updated);
@@ -917,9 +937,7 @@ final class Settings {
                     && (existing == null || !updated.look.equals(existing.look))) {
                 entitlements.requirePro("the " + updated.look + " look");
             }
-            if (Entitlements.hasNewProStyleOverride(existing == null ? null : existing.overrides, updated.overrides)) {
-                entitlements.requirePro("advanced visual effects");
-            }
+            entitlements.enforceStyle(existing == null ? null : existing.overrides, updated.overrides, "advanced visual effects");
         }
         Map<String, Category> next = new LinkedHashMap<>(categories);
         next.put(id, updated);
@@ -941,9 +959,7 @@ final class Settings {
         if (patch.containsKey("looks")) {
             for (Look l : looks.values()) {
                 Look prev = customLooks.get(l.id);
-                if (Entitlements.hasNewProStyleOverride(prev == null ? null : prev.style, l.style)) {
-                    entitlements.requirePro("advanced visual effects");
-                }
+                entitlements.enforceStyle(prev == null ? null : prev.style, l.style, "advanced visual effects");
             }
         }
         if (patch.containsKey("categories")) {
@@ -952,9 +968,7 @@ final class Settings {
                 if (Entitlements.isProBuiltinLook(c.look) && (prev == null || !c.look.equals(prev.look))) {
                     entitlements.requirePro("the " + c.look + " look");
                 }
-                if (Entitlements.hasNewProStyleOverride(prev == null ? null : prev.overrides, c.overrides)) {
-                    entitlements.requirePro("advanced visual effects");
-                }
+                entitlements.enforceStyle(prev == null ? null : prev.overrides, c.overrides, "advanced visual effects");
             }
         }
         if (patch.get("ntfy") instanceof Map && ((Map<?, ?>) patch.get("ntfy")).containsKey("topics")) {

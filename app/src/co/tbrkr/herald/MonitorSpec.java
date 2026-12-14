@@ -62,7 +62,7 @@ final class MonitorSpec {
         initialIndex = index;
         for (String field : request.keySet())
             if (!Arrays.asList("streams", "preload", "visibility", "id", "title", "category", "look", "icon", "style",
-                    "mode", "interval", "max", "start", "buttons").contains(field))
+                    "mode", "interval", "max", "start", "buttons", "reply_session").contains(field))
                 throw CardSpec.bad("monitor");
         Object kind = request.getOrDefault("mode", "single");
         if (!Arrays.asList("single", "rotate", "wall").contains(kind)) throw CardSpec.bad("monitor");
@@ -98,6 +98,8 @@ final class MonitorSpec {
         if (request.containsKey("visibility") && !Arrays.asList("independent", "hud").contains(visibility))
             throw CardSpec.bad("monitor");
         withHud = "hud".equals(visibility);
+        if (card.containsKey("reply_session") && (!card.containsKey("id") || withHud || owner != null))
+            throw CardSpec.bad("reply_session");
         card.putIfAbsent("id", "monitor");
         Map<String,Object> style = Json.fields("duration", 0, "sticky_cap", 0, "stacking", "stack",
                 "sound", "none", "layout", "card", "corner", "small");

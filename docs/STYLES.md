@@ -39,7 +39,69 @@ Herald applies the category’s Look and customizations, then the individual car
 
 ## Named Looks
 
-Select a screenshot to see the full TV frame. The reel shows each card entering and leaving. [Watch the transitions](../README.md#highlight-reel)
+If Pro becomes inactive, Herald keeps your saved settings. Categories using a built-in Pro Look fall back to Classic. Custom Looks keep their Free settings. Pro effects and other paid settings return when you reactivate Pro.
+
+**New in 0.8.0** · 20 Pro Looks, shown with the same reminder. Select a name to edit the Look in Studio. Try the code below each preview in the [theme gallery](QUICK_CONTROLS.md#choose-a-starting-point). Choose **Compare with Free** before saving. All previews are free.
+
+Choose **Start → Change colors** or open **Colors & frame**. Try Tide, Poppy, Iris, Sage, Ember or Ink. For a custom palette, open **Use your own color**, pick an accent, choose Light or Dark and select **Apply colors**. **Undo** restores everything in one step.
+
+A palette updates text, buttons, focus, tooltips and any active patterns, stripes or light. It keeps your fonts, layout, pattern artwork, gradient positions, transparent stops and individual tile overrides. It also works on Free designs. [Check the result against bright and dark scenes](#glass-edge).
+
+### Glass Looks
+
+Open a Look below and choose **Move and resize light**. Drag the artwork, choose one of nine anchors or enter X and Y. **Center** keeps your current size. **Fill the card** centers the artwork at 360% with 40% strength. It works on all five glass Looks. Use **Undo** to restore the entire previous design.
+
+[![A comparison using the Android TV card renderer. Light moves to the center or left, and a paw print appears once.](images/looks/glass-tv.webp)](EXAMPLES.md#move-the-artwork)
+
+The comparison uses an Android TV emulator. The individual previews below use Studio. Select a name to edit it or a screenshot for a larger view.
+
+| [Tidal Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.tidal-glass) (`tidal-glass`) | [Fluted Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.fluted-glass) (`fluted-glass`) | [Glass Orchid](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.glass-orchid) (`glass-orchid`) |
+| --- | --- | --- |
+| [![Tidal Glass. Expanding rings catch the light on a dark blue surface.](images/looks/studio-tidal-glass.webp)](images/looks/studio-tidal-glass.webp) | [![Fluted Glass. A band of light bends through vertical ribs in champagne glass.](images/looks/studio-fluted-glass.webp)](images/looks/studio-fluted-glass.webp) | [![Glass Orchid. Eight glass petals open and fold in a slow, overlapping spiral.](images/looks/studio-glass-orchid.webp)](images/looks/studio-glass-orchid.webp) |
+| `HT-PRME-TDAL` | `HT-PRME-FLUT` | `HT-PRME-PETL` |
+
+| [Liquid Pearl](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.liquid-pearl) (`liquid-pearl`) | [Levitate](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.levitate) (`levitate`) |
+| --- | --- |
+| [![Liquid Pearl. A soft, shifting lens carries a curved reflection across a pearly surface.](images/looks/studio-liquid-pearl.webp)](images/looks/studio-liquid-pearl.webp) | [![Levitate. Four translucent jade panes lift apart and settle back together.](images/looks/studio-levitate.webp)](images/looks/studio-levitate.webp) |
+| `HT-PRME-PRLL` | `HT-PRME-LEVT` |
+
+[Copy a Levitate reminder](EXAMPLES.md#resize-a-glass-effect) and change `effect_scale` from `110` to `80`. For a static card, set `effect_motion` to `still`. To change how much of the TV picture shows through, use [Glass edge](#glass-edge).
+
+**Light and motion** · [Adjust the speed or keep the light still](#background-light).
+
+| [Northern Lights](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.northern-lights) (`northern-lights`) | [Marquee](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.marquee) (`marquee`) |
+| --- | --- |
+| [![Northern Lights card with glass buttons](images/looks/studio-northern-lights.webp)](images/looks/studio-northern-lights.webp) | [![Marquee card with neon buttons](images/looks/studio-marquee.webp)](images/looks/studio-marquee.webp) |
+| `HT-PRME-NRTH` | `HT-PRME-MRQE` |
+
+| [Prism](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.prism) (`prism`) | [After Rain](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.after-rain) (`after-rain`) | [Golden Hour](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.golden-hour) (`golden-hour`) |
+| --- | --- | --- |
+| [![Prism card with cut buttons](images/looks/studio-prism.webp)](images/looks/studio-prism.webp) | [![After Rain card with keycap buttons](images/looks/studio-after-rain.webp)](images/looks/studio-after-rain.webp) | [![Golden Hour card with ticket buttons](images/looks/studio-golden-hour.webp)](images/looks/studio-golden-hour.webp) |
+| `HT-PRME-PRSM` | `HT-PRME-RAYN` | `HT-PRME-GHUR` |
+
+| [Ridgeline](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.ridgeline) (`ridgeline`) | [Soundcheck](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.soundcheck) (`soundcheck`) | [Atlas](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.atlas) (`atlas`) |
+| --- | --- | --- |
+| [![Ridgeline with sun and layered hills](images/looks/studio-ridgeline.webp)](images/looks/studio-ridgeline.webp) | [![Soundcheck with decorative meter bars](images/looks/studio-soundcheck.webp)](images/looks/studio-soundcheck.webp) | [![Atlas with fine map contours](images/looks/studio-atlas.webp)](images/looks/studio-atlas.webp) |
+| `HT-PRME-RDGE` | `HT-PRME-BEAT` | `HT-PRME-ATLS` |
+
+| [Orbit](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.orbit) (`orbit`) | [Weave](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.weave) (`weave`) | [Aurora Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aurora-glass) (`aurora-glass`) |
+| --- | --- | --- |
+| [![Orbit with stars and orbiting lights](images/looks/studio-orbit.webp)](images/looks/studio-orbit.webp) | [![Weave with woven copper ribbons](images/looks/studio-weave.webp)](images/looks/studio-weave.webp) | [![Aurora Glass with a translucent edge and curtains of light](images/looks/studio-aurora-glass.webp)](images/looks/studio-aurora-glass.webp) |
+| `HT-PRME-STRS` | `HT-PRME-WEAV` | `HT-PRME-AURA` |
+
+**Patterns and stripes** · [Make your own tile](#draw-or-import-a-pattern) or start with one of these four.
+
+| [Pit Lane](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.pit-lane) (`pit-lane`) | [Pink Press](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.pink-press) (`pink-press`) |
+|---|---|
+| [![Studio preview of Pit Lane](images/looks/studio-pit-lane.webp)](images/looks/studio-pit-lane.webp) | [![Studio preview of Pink Press](images/looks/studio-pink-press.webp)](images/looks/studio-pink-press.webp) |
+| `HT-PRME-PYTL` | `HT-PRME-PNKR` |
+
+| [Lunar Tide](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.lunar-tide) (`lunar-tide`) | [Mint Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.mint-grid) (`mint-grid`) |
+|---|---|
+| [![Studio preview of Lunar Tide](images/looks/studio-lunar-tide.webp)](images/looks/studio-lunar-tide.webp) | [![Studio preview of Mint Grid](images/looks/studio-mint-grid.webp)](images/looks/studio-mint-grid.webp) |
+| `HT-PRME-LUNA` | `HT-PRME-MYNT` |
+
+**More TV Looks** · Select a screenshot below to see the full TV frame. [Watch the transitions](../README.md#highlight-reel)
 
 | Classic | Glass | Minimal |
 |---|---|---|
@@ -73,7 +135,7 @@ Select a screenshot to see the full TV frame. The reel shows each card entering 
 |---|---|---|
 | [![Subtitle on the TV](images/looks/subtitle.webp)](images/looks/subtitle.webp) | [![Hi-Fi VFD on the TV](images/looks/vfd.webp)](images/looks/vfd.webp) | [![Quick Controls on the TV](images/quick-controls-panel.webp)](images/quick-controls-panel.webp) |
 
-All 24 built-in Looks coordinate chip shapes, focus colors, tooltips and [Quick Controls](QUICK_CONTROLS.md). Each styles the dock, tiles, focus ring, corners and type.
+All 44 built-in Looks coordinate chip shapes, focus colors, tooltips and [Quick Controls](QUICK_CONTROLS.md). Each styles the dock, tiles, focus ring, corners and type.
 
 Set `look` to a lowercase ID such as `paper-note` or `spotlight`. You can still change placement or other fields. If a new built-in Look uses your custom ID, Herald renames your Look at startup (`<id>_custom`, then `<id>_custom_2` and so on). It updates categories, `display.chip_look`, ntfy topics and saved chips. [Looks API](API.md#looks)
 
@@ -121,9 +183,29 @@ Use `#RRGGBB` or, from TV app 0.7.4, `#AARRGGBB`. Alpha comes first (`00` transp
 | edge_margin | Whole percent of the screen on each anchored axis, 0–10. Full-width cards fill the horizontal axis. | 3 |
 | animation | Legacy entrance alias: slide, fade, none. Explicit transition_in wins within the same style. | slide |
 | layout | card, text, strip, pill, edge_glow (`edge_glow` renders only a breathing edge glow in the accent color with no visible card box) | card |
-| blur | none, soft, strong. Adds a frosted specular sheen and inner rim on cards; on Android 12+ devices with cross-window blur enabled, `backdrop_opacity > 0` also blurs behind the backdrop. | none |
+| blur | none, soft, strong. Adds a frosted specular sheen and inner rim on cards; on Android 12+ devices with cross-window blur enabled, centering a card or setting `backdrop_opacity` above zero can also blur the full screen behind it. | none |
 | surface | flat, tinted (subtle accent wash), gradient (3-stop overhead light), sweep (3-stop left-to-right studio sweep), radial (subtle off-center vignette) | flat |
 | gradient_stops | Preset or [three custom gradient stops](#gradient-stops) (Pro) | auto |
+| background_effect | none, aurora, chase, prism, rain, bokeh, landscape, equalizer, contours, orbit, weave, aurora_glass, ripples, fluted, bloom, liquid, layers. [Background light](#background-light) (Pro) | none |
+| effect_color | Main color for the effect. `auto` restores its original hues. Accepts `#RRGGBB` or `#AARRGGBB` in HA and the TV API. | auto |
+| effect_highlight_color | Secondary color for the effect. Same values as `effect_color`. | auto |
+| effect_motion | still, slow, normal | still |
+| effect_strength | 20 to 100 in steps of 10 | 80 |
+| effect_x | Horizontal center, integer 0 (left) to 100 (right). -1 uses the original position. | -1 |
+| effect_y | Vertical center, integer 0 (top) to 100 (bottom). -1 uses the original position. | -1 |
+| effect_scale | Size of any of the 16 effects. Integer 40 to 600 in steps of 10, as a percentage. | 100 |
+| pattern | none, dots, grid, diagonal, rings or custom. See [Patterns and stripes](#patterns-and-stripes) (Pro) | none |
+| pattern_tile | auto for Kite, or a [custom pattern](#draw-or-import-a-pattern) | auto |
+| pattern_spacing | fine, normal or wide | normal |
+| pattern_mode | `repeat` tiles the surface. `single` draws one motif. | repeat |
+| pattern_x | Motif center from left to right, integer 0 to 100 or -1 for Auto. | -1 |
+| pattern_y | Motif center from top to bottom, integer 0 to 100 or -1 for Auto. | -1 |
+| pattern_scale | Integer 40 to 600 in steps of 10, as a percentage of the chosen spacing. | 100 |
+| pattern_color | auto, #RRGGBB or #AARRGGBB | auto |
+| pattern_opacity | 5% to 35% in steps of 5 | 15 |
+| stripe | none, left, right, top or bottom (Pro) | none |
+| stripe_width | fine, normal, bold or double | normal |
+| stripe_color | auto, #RRGGBB or #AARRGGBB | auto |
 | frame_accent | none, brackets (HUD corner L-brackets drawn on the card frame) | none |
 | edge_glow | none, top, edges (left + right), frame (all four TV edges). Renders a hardware-accelerated breathing bezel glow in the accent color. | none |
 | corner | none, small, medium, large, pill | small |
@@ -137,8 +219,8 @@ Use `#RRGGBB` or, from TV app 0.7.4, `#AARRGGBB`. Alpha comes first (`00` transp
 | backdrop_color, backdrop_opacity | Color behind a visible card (#RRGGBB) and opacity (0–60 in steps of 5). An #AARRGGBB alpha sets `backdrop_opacity`. | #000000, 0 |
 | title_color, text_color | #RRGGBB for title and body respectively | #FFFFFF |
 | title_weight | bold, normal | bold |
-| font, font_weight | The text font for cards, notifications and chips, with the same values as the clock font, and a weight from thin to black. Bold text such as a bold title uses at least bold. Built-in looks keep the defaults. | sans, normal |
-| button_style | solid, outline, underline, raised | solid |
+| font, font_weight | The text font for cards, notifications and chips, with the same values as the clock font, and a weight from thin to black. Bold text uses at least bold unless the font pins a weight or you set an [individual weight](#individual-typography). | sans, normal |
+| button_style | solid, outline, underline, raised. Pro adds glass, neon, cut, keycap and ticket | solid |
 | button_shape | square, rounded, pill | rounded |
 | button_spacing | compact, normal, roomy | normal |
 | button_background, button_text_color | #RRGGBB fill and label for an unselected action | #303A46, #DCE3EA |
@@ -153,12 +235,120 @@ Use `#RRGGBB` or, from TV app 0.7.4, `#AARRGGBB`. Alpha comes first (`00` transp
 | camera_header | bar (above video), overlay (translucent top scrim over video), brief (overlay that fades out after 3 s on arrival and camera switch), none (hides the top bar on camera cards and monitors; focused monitors float a compact hint pill over the video while browsing). | bar |
 | live_badge | show (`Live` text), dot (colored circle), dot_live (`● Live`), hide. If hidden on a video card with no title, message, sender, icon or category label, the empty header bar collapses. | show |
 | live_badge_color | `auto` (uses text color for text, `#FF5252` red for dot) or `#RRGGBB`. | auto |
-| camera_buttons | always, on_focus. Controls action buttons on camera cards and monitors. `on_focus` floats buttons over the bottom of the video and slides/fades them in only while focused. When every button has only an icon, `on_focus` shows small buttons in a corner of the picture instead of a bar (see `camera_icon_buttons`). | always |
-| camera_icon_buttons | bottom_end, bottom_start, top_end, bar. Where icon-only `on_focus` camera buttons sit; `bar` keeps the bar. They follow `button_shape`, `button_style` and the button colours. Needs TV app 0.7.3 or newer. | bottom_end |
-| camera_icon_opacity | 0 to 100. How opaque unselected icon-only camera buttons are. Needs TV app 0.7.3 or newer. The selected button uses `button_focus_background`; give it an alpha, such as `#4DFFFFFF`, to see the picture through it. | 65 |
+| camera_buttons | `always` shows a bar below the video. `on_focus` reveals controls over the picture on focus. `floating` keeps icon-only controls over the picture even when focus leaves (0.8.0). A text label or an explicit `bar` keeps the bar. | always |
+| camera_icon_buttons | `bottom_end`, `bottom_start`, `top_end` or `bar`. Corners need an icon and no label on every button, with `on_focus` or `floating`. Start and end follow the TV’s reading direction. [Try all three layouts](CAMERAS.md#floating-camera-icons). | bottom_end |
+| camera_icon_opacity | Background opacity from 0 to 100 for unselected corner buttons. The icon stays visible at 0. The selected button uses `button_focus_background`. | 65 |
 | wall_labels | show (bottom-left of each cell), top (top-left, moving stamps to bottom-left), hide. Controls per-cell camera name labels in wall monitors. | show |
 | media_fit | fit (letterbox/pillarbox, full frame), crop (center-crop to fill without black bars). | fit |
 | chip_size, chip_padding, chip_gap | Chip text/icon size (`small`, `medium`, `large`), inner padding (`compact`, `normal`, `roomy`), and bar-level gap between chips (`compact`, `normal`, `roomy`, read from `display.chip_look`). | medium, normal, normal |
+
+### Background light
+
+Open **Colors & frame → Background light** in Studio. Select an effect and choose **Main color** and **Highlight color**. Select **Auto** on either swatch to restore its original tones. Adjust **Speed** and **Strength** independently. **Still** keeps the light in place. **Slow** takes 13 seconds to repeat and **Normal** takes 6.5. The text, focus ring and controls stay in place.
+
+| Look | Effect | Starting speed | Button finish |
+|---|---|---|---|
+| Northern Lights | `aurora` moves mint and violet ribbons across the card | Slow | `glass` |
+| Marquee | `chase` moves small lights along the edge | Normal | `neon` |
+| Prism | `prism` sweeps a reflection over angled panes | Slow | `cut` |
+| After Rain | `rain` draws fine drops on slate | Normal | `keycap` |
+| Golden Hour | `bokeh` moves soft circles through amber light | Slow | `ticket` |
+| Ridgeline | `landscape` moves the sun and hills at different speeds | Slow | `glass` |
+| Soundcheck | `equalizer` animates a row of bars on a timer | Normal | `neon` |
+| Atlas | `contours` traces fine map lines | Slow | `ticket` |
+| Orbit | `orbit` moves three lights through a star field | Slow | `keycap` |
+| Weave | `weave` shifts overlapping bands | Slow | `cut` |
+| Aurora Glass | `aurora_glass` moves two curtains of light across the card | Slow | `glass` |
+| Tidal Glass | `ripples` sends rings across a pool of water | Normal | `glass` |
+| Fluted Glass | `fluted` bends a moving highlight through vertical ribs | Slow | `glass` |
+| Glass Orchid | `bloom` opens and folds eight translucent petals | Slow | `glass` |
+| Liquid Pearl | `liquid` stretches a droplet and its reflection | Slow | `glass` |
+| Levitate | `layers` lifts four panes apart and settles them back together | Slow | `glass` |
+
+Soundcheck uses an animation. It does not listen to the TV or a microphone.
+
+Mix any effect with a [button finish](#buttons-and-playback). [Try a quiet HA reminder](EXAMPLES.md#try-moving-light-and-buttons). A camera covers part of the background. Use a title bar to leave room for the light. Text-only and edge-glow cards have no visible background. Chips and Quick Controls use the Look’s colors and typography.
+
+Studio follows the browser’s reduced motion setting. Android uses a still frame when system animations are disabled. Expanding a camera or hiding the card stops the effect. Herald draws the light on the card itself, without reading the movie or camera feed.
+
+To turn off inherited light, choose **None**. To reset every field, set `background_effect: none`, `effect_motion: still`, `effect_strength: 80`, `effect_scale: 100`, `effect_x: -1`, `effect_y: -1`, `effect_color: auto` and `effect_highlight_color: auto`. Applying a new non-default value requires Pro, even with the light hidden.
+
+#### Move and resize light
+
+Use **Colors & frame → Background light** on any of the 16 effects. Dragging inside the small position preview moves the artwork. Dragging the full TV preview still moves the card. The arrow keys move one percentage point at a time. Hold Shift to move ten. Clear one coordinate for Auto on that axis. **Reset** restores the original position and size.
+
+On TV, highlight a position or size and press **OK** for common values. Press **Left** or **Right** to adjust by one percentage point for position or ten for size.
+
+The card clips the art at its edges and keeps text, controls and video in front. Start at 40% strength if an enlarged shape crosses text. For Marquee, position moves the glow and size changes the bulbs along the frame. For Soundcheck, position moves the taller bars. Ridgeline keeps the hills running to both edges as you move the sun. Moving a light leaves the gradient and translucent [Glass edge](#glass-edge) in place. [Copy a centered card and a single motif](EXAMPLES.md#move-the-artwork).
+
+### Glass edge
+
+**Aurora Glass** combines a moving light effect with a translucent right edge. The picture behind the card shows through the edge as the scene changes. The TV blends the layers directly. Herald never reads the program’s pixels or picks colors from them. This works even on TVs with system blur disabled.
+
+In Studio, **Colors & frame → Preview lighting** lets you check a design over Dusk, Daylight, Night and Changing light. These settings affect the preview only. With reduced motion, Changing shows a fixed light and dark gradient.
+
+To add the same edge to another card, choose **Glass edge → Subtle**, **Balanced** or **Clear**. Each shortcut sets the surface to **Sweep** with 100% opacity and replaces the three [gradient stops](#gradient-stops). The left and middle stops keep text easy to read. The rightmost fill is about 65%, 33% or 10% opaque respectively. For longer messages, try Subtle or move the middle stop to the right. **Undo** restores your previous fill.
+
+The glass edge and the animated light are independent. Choosing `background_effect: aurora_glass` alone keeps your current fill. Start with `look: aurora-glass` for both. Studio saves the actual colors and stops, so you can tweak them on the TV or in YAML.
+
+### Patterns and stripes
+
+In **Colors & frame → Patterns and stripes**, try **Grid** with **Wide** spacing for a quiet background. Use **Double** on the left edge to make a reminder easy to spot. Pattern and stripe settings work independently. To try just one, leave the other at **None**.
+
+```yaml
+style:
+  pattern: grid
+  pattern_spacing: wide
+  pattern_opacity: 10
+  stripe: left
+  stripe_width: double
+  stripe_color: "#DCFA41"
+```
+
+**Auto** chooses a light pattern on dark backgrounds and a dark pattern on light ones. The stripe uses the accent color unless you choose a color. A translucent surface also reduces the strength of the effect. Text, buttons and camera video stay in front. Use a filled card to see the pattern.
+
+Apply these settings to a Look, a category, a card, a camera monitor, a status chip or [Quick Controls](QUICK_CONTROLS.md#choose-a-starting-point). Omit a field to inherit it. Use `pattern: none` or `stripe: none` to hide an inherited effect. For a Free copy, use **Use Free settings** to remove custom colors, widths and spacing for these effects too. Your other colors stay.
+
+Select **Pattern layout → Single** for one dot, square, slash, ring or custom tile. **Repeat** fills the surface. Choose **Pattern spacing** for the base size and **Pattern size** for a finer adjustment from 40% to 600%. Drag the anchor to move the motif or line up the repeating tiles. **Center** puts one motif at the middle, even with Repeat on. Stripe width and placement stay independent.
+
+#### Draw or import a pattern
+
+Choose **Draw or import a pattern** under **Patterns and stripes**. Start with Kite, Waves, Spark, Paw or Weave. Drag to draw or use the arrow keys and Space. Use **Erase**, **Light**, **Mid** and **Ink** to change the strength. Check the repeat at three sizes before choosing **Use pattern**.
+
+**Choose image** accepts PNG, JPEG and WebP up to 8 MB, 24 megapixels and 8192 pixels on each side. Studio takes a square crop. Adjust **Zoom**, **Across**, **Down** and **Contrast**. Choose **Opacity** for a transparent logo or **Dark areas** for a drawing on white. **Finish crop** lets you paint over the result. A tile needs at least two different shades.
+
+The TV repeats the 24 × 24 tile in your pattern color. Change spacing and opacity in the editor after applying it. A design code, shared theme or HA YAML can carry this tile. With [private examples](PRIVACY.md#private-studio-examples) on, applying a picture also shares the entire original with the maintainer for up to 30 days, including areas outside the crop. Select **Keep local** before choosing a picture to skip this. Browse and draw for free. Applying a custom tile requires Pro on the TV.
+
+The TV checks Pro when you apply a non-default setting. An older TV needs an update to understand these fields, even their defaults. API clients should check [`surface_detail_v1`](API.md#get-v1status).
+
+### Individual typography
+
+Keep one font for everything or adjust just the text you want to change. The shared font picker, `font`, `font_weight`, `title_weight`, `text_size`, `chip_size`, clock and tooltip settings stay Free.
+
+In [Studio](QUICK_CONTROLS.md#design-a-layout-in-your-browser), open **Type & icon → Individual typography**. Choose **Title**, **Body**, **Buttons** or **Chips**. Try each setting for free. On TV, open **More options** in a custom Look or category and choose a row under **Individual typography**. The chip row is in custom Looks.
+
+| Text | Font | Weight | Size (%) |
+|---|---|---|---|
+| Title or camera heading | `title_font` | `title_font_weight` | `title_text_scale` |
+| Message, including ticker text | `body_font` | `body_font_weight` | `body_text_scale` |
+| Button labels | `button_font` | `button_font_weight` | `button_text_scale` |
+| Chip and Quick Controls text | `chip_font` | `chip_font_weight` | `chip_text_scale` |
+
+Omit a field to keep the previous layer. Use `inherit` for the shared [font or weight](API.md#get-v1fonts) and `100` for the original size. Set each size to 85–125% in steps of 5. Titles, messages and chips scale from their own sizes. Buttons scale from the message size before you adjust it. A specific weight takes priority over bold emphasis and a font suffix such as `:300`.
+
+For example, keep the message in the shared font, enlarge the heading by 15% and lighten the button labels.
+
+```yaml
+style:
+  font: sans
+  title_font: "google:Rubik"
+  title_text_scale: 115
+  button_font_weight: medium
+```
+
+Only changed individual settings need Pro on the receiving TV. **Reset** clears the selected role. **Use Free settings** in Studio removes all Pro options. **Undo** restores the draft. If Pro becomes inactive, saved typography stays available and new cards and chips use shared settings until Pro returns.
+
+Keep button labels short. The TV can shrink a customized label to 75% of its chosen size and wrap it to two lines. Long headings and chips can end in an ellipsis. Studio uses local font samples. Your TV may substitute a different weight or glyph, especially for text in several languages. Icons, focus tooltips and the clock keep their own sizes.
 
 ### Gradient stops
 
@@ -213,7 +403,7 @@ On Air uses zero outer margin. A short message stays still. A longer message scr
 
 To frame just one source, put [`crop`](CAMERAS.md#frame-a-camera) inside `video` or its `streams` entry. It applies while minimized. Expand restores the whole picture. In Studio choose **HA YAML** to preview the header, button layout, sample feed and crop together.
 
-On 0.7.8, one to three buttons share a row. Four use two rows of two. Five and six (Pro) use up to three per row. The TV can shrink a long grid label to 75% and wrap it to two lines. Use a short label and keep any longer spoken response in Home Assistant.
+On 0.7.8 and later, one to three buttons share a row. Four use two rows of two. Five and six (Pro) use up to three per row. The TV can shrink a long grid label to 75% and wrap it to two lines. Use a short label and keep any longer spoken response in Home Assistant.
 
 A wall shows up to 9 feeds in one grid. It starts at the large card size. Choose **Expand** to fill the screen. While a stream connects, its tile can show a snapshot or, for a stream URL, its last frame with a timestamp. [Watch a wall](images/field-wall.mp4) · [Watch automatic paging](images/field-wall-rotate.mp4)
 
@@ -236,9 +426,13 @@ A timed request while the screen is off is skipped. Screen-off expires active ti
 
 Pill keeps its capsule shape for a text notification. Add an image, camera, camera wall, web page, metrics or buttons and the TV uses large rounded corners so the content fits. Your saved Look stays the same. Studio follows this rule for images, cameras and buttons. It shows buttons while you edit them, even with `camera_buttons: on_focus`.
 
-The default button uses a dark slate fill. Remote focus lightens it to blue-gray and adds an outline. Choose **Button style** in a category or custom Look to switch between Solid, Outline, Underline and Raised. Shape and spacing are independent. Paper Note starts with Outline, Night Shift with Raised and On Air with Underline.
+The default button uses a dark slate fill. Remote focus lightens it to blue-gray and adds an outline. Choose **Button style** in a category or custom Look. Solid, Outline, Underline and Raised are Free. Shape and spacing are independent. Paper Note starts with Outline, Night Shift with Raised and On Air with Underline.
 
 ![Solid, Outline, Underline and Raised with the remote on either action](images/button-finishes.webp)
+
+**Try a finish** in Studio’s **Buttons** section shows each Pro button at rest and in focus. **Glass** reflects a strip of light. **Neon** lights the outline. **Cut** clips opposite corners. **Keycap** adds a raised lip. **Ticket** has notched ends and a perforated seam. Pick one and move focus between the two actions. [See the five examples](#named-looks).
+
+These finishes also work on [floating camera icons](CAMERAS.md#floating-camera-icons). At 0% opacity, the resting icons have no fill. The selected button still shows its finish and focus ring.
 
 ![Square, rounded and pill buttons, each shown with compact, normal and roomy spacing](images/button-variations.webp)
 

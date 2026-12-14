@@ -3,6 +3,11 @@
   "config": {
     "step": {
       "user": {
+        "title": "Set up Herald",
+        "menu_option_descriptions": {
+          "box": "Pair a TV or streaming box by address.",
+          "speakers": "Set up shared options for this home."
+        },
         "menu_options": {
           "box": "Add a TV",
           "speakers": "Herald settings (speakers, voice and Pro)"
@@ -55,20 +60,119 @@
     },
     "step": {
       "init": {
+        "title": "Herald",
+        "description": "**{name}**",
         "menu_options": {
           "speakers": "Cast speakers",
           "voice": "Default voice",
-          "pro": "Herald Pro",
-          "quick_controls": "Quick Controls",
-          "import_design": "Import website design",
-          "themes": "Shared themes",
           "connection_test": "Test connection",
           "camera_test": "Test a camera",
+          "quick_controls": "Quick Controls",
           "quick_controls_labels": "Quick Controls labels",
-          "remote_keys": "Remote keys",
-          "tv_control": "TV control",
-          "adb_updates": "TV app updates (ADB)"
+          "studio": "Design Studio",
+          "tv_settings": "TV settings",
+          "pro": "Herald Pro"
+        },
+        "menu_option_descriptions": {
+          "speakers": "Set volume and night hours.",
+          "voice": "Set a voice and language.",
+          "connection_test": "Check versions and permissions.",
+          "camera_test": "Try a muted 12-second preview.",
+          "quick_controls": "Pick controls and set the layout.",
+          "quick_controls_labels": "Rename controls on this TV only.",
+          "studio": "Copy YAML or import a design.",
+          "tv_settings": "Manage controls for this TV.",
+          "pro": "Manage your household license."
         }
+      },
+      "tv_settings": {
+        "title": "TV settings",
+        "description": "Options for {name}",
+        "menu_options": {
+          "remote_keys": "Remote keys",
+          "tv_control": "Volume and mute",
+          "adb_updates": "TV app updates (ADB)",
+          "init": "Back to Herald"
+        },
+        "menu_option_descriptions": {
+          "remote_keys": "Assign a press or hold.",
+          "tv_control": "Allow control from Home Assistant.",
+          "adb_updates": "Set up updates and recovery."
+        }
+      },
+      "studio": {
+        "title": "Design Studio",
+        "description": "[Open Studio]({editor_url}) · [TV recipes]({recipes_url}) · [Theme gallery]({gallery_url})\n\nYAML is free to copy. Sharing a theme requires Pro on this TV.",
+        "menu_options": {
+          "starter_yaml": "Starter YAML",
+          "monitor_guide": "Camera monitor",
+          "import_design": "Import a design",
+          "share_design": "Share a design",
+          "remove_theme": "Remove a theme",
+          "init": "Back to Herald"
+        },
+        "menu_option_descriptions": {
+          "starter_yaml": "Try a card or camera toggle.",
+          "monitor_guide": "Pair cameras and motion sensors.",
+          "import_design": "Use a design or theme code.",
+          "share_design": "Create a code or list a theme.",
+          "remove_theme": "Withdraw a code you shared."
+        }
+      },
+      "monitor_guide": {
+        "title": "Camera monitor",
+        "description": "TV · `{target}`\n\n{report}\n\n[Try two sample cameras]({motion_url}) or build YAML here with your own entities. Nothing runs while you edit.",
+        "menu_options": {
+          "monitor_pairs": "Build monitor YAML",
+          "connection_test": "Test connection",
+          "studio": "Back to Design Studio"
+        },
+        "menu_option_descriptions": {
+          "monitor_pairs": "Show, Clear and optional Follow motion.",
+          "connection_test": "Refresh the status from this TV."
+        }
+      },
+      "monitor_pairs": {
+        "title": "Pair cameras",
+        "description": "TV · `{target}`\n\n{report}\n\nChoose two different cameras. Add both sensors for Follow motion (Pro). Leave them empty for Show and Clear (Free).",
+        "data": {
+          "monitor_id": "Monitor ID",
+          "camera_1": "Camera 1",
+          "sensor_1": "Motion sensor 1",
+          "camera_2": "Camera 2",
+          "sensor_2": "Motion sensor 2",
+          "motion_only": "Show only during motion",
+          "seconds": "Quiet time"
+        },
+        "data_description": {
+          "monitor_id": "Use a new ID or match an open monitor with the same camera order.",
+          "motion_only": "New motion can reopen a dismissed monitor. Leave this off to switch an open monitor only.",
+          "seconds": "After both sensors clear, return to camera 1 or close a motion-only monitor."
+        },
+        "submit": "Show YAML"
+      },
+      "monitor_yaml": {
+        "title": "Monitor YAML",
+        "description": "TV · `{target}`\n\nCopy Show or Clear into **Developer tools → Actions → YAML mode**. Check the ID before running it. [Setup guide]({guide})\n\n{examples}",
+        "submit": "Back to Camera monitor"
+      },
+      "starter_yaml": {
+        "title": "Starter YAML",
+        "description": "Copy this action into **Developer tools → Actions → YAML mode**. Run it there to show a quiet card on this TV.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  title: Laundry is ready\n  message: The washer has finished.\n  announce: false\n  style:\n    duration: 8\n    sound: none\n    audio_focus: none\n```\n\nFor a camera toggle, pick a camera and continue. Leave it empty to go back. Nothing runs here.",
+        "data": {
+          "camera": "Camera for the next example"
+        },
+        "submit": "Continue"
+      },
+      "camera_yaml": {
+        "title": "Toggle one camera",
+        "description": "Run this action in **Developer tools → Actions → YAML mode**. Run it again to close the camera. Give each toggle its own ID.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  id: herald_camera_toggle\n  category: camera\n  camera_toggle: true\n  camera_controls: []\n  announce: false\n  video:\n    camera: {camera}\n    muted: true\n  style:\n    duration: 30\n    sound: none\n    audio_focus: none\n```\n\n[Design buttons in Studio]({yaml_url}) · [More examples]({examples_url})",
+        "submit": "Back to Design Studio"
+      },
+      "starter_unavailable": {
+        "title": "TV notification entity unavailable",
+        "description": "Check that this TV’s Herald notification entity is enabled and the integration is loaded. Try again once it appears. An action with no target can reach every TV.",
+        "submit": "Back to Design Studio"
       },
       "volumes": {
         "title": "Announcement volumes"
@@ -97,10 +201,12 @@
       },
       "connection_test": {
         "title": "Test connection to {tv}",
-        "description": "{result}\n\nThis checks the paired connection without showing a card or opening a camera. Select Submit to return to the menu."
+        "description": "{result}\n\nThis check leaves cameras and permissions unchanged.",
+        "submit": "Back to Herald"
       },
       "camera_test": {
         "title": "Test a camera",
+        "submit": "Start camera test",
         "description": "Show a muted card on **{tv}** for 12 seconds. Start with Automatic. Repeat during playback to compare routes without changing saved settings. Direct streams require a camera URL the TV can reach. Closing the test leaves the card until its timer ends.",
         "data": {
           "camera": "Camera",
@@ -110,23 +216,27 @@
       },
       "camera_result": {
         "title": "Camera test result",
-        "description": "{outcome}\n\n**Preparation in Home Assistant** · {preparation}\n\n**From TV acceptance**\n\nStill · {still}  \nFirst video frame · {timing}\n\n**Primary stream** · {transport}\n\n**Backup view** · {backup}\n\n**Previous successful test on this TV** · {previous}\n\nCopy these results for support. Select Submit to return to the menu."
+        "description": "{outcome}\n\n**Preparation in Home Assistant** · {preparation}\n\n**From TV acceptance**\n\nStill · {still}  \nFirst video frame · {timing}\n\n**Primary stream** · {transport}\n\n**Backup view** · {backup}\n\n**Previous successful test on this TV** · {previous}\n\nCopy these results for support.",
+        "submit": "Back to Herald"
       },
       "camera_unavailable": {
         "title": "Camera test unavailable",
-        "description": "No confirmed result. Check that the TV is online, Herald can show cards over other apps and the camera plays in Home Assistant. If you chose a specific route, try Automatic. Select Submit to return to the menu."
+        "description": "No confirmed result. Check that the TV is online, Herald can show cards over other apps and the camera plays in Home Assistant. If you chose a specific route, try Automatic.",
+        "submit": "Back to Herald"
       },
       "remote_keys": {
         "title": "Remote keys",
         "menu_options": {
           "remote_keys_add": "Add key",
           "remote_keys_edit": "Edit key",
-          "remote_keys_remove": "Remove key"
+          "remote_keys_remove": "Remove key",
+          "tv_settings": "Back to TV settings"
         }
       },
       "remote_keys_add": {
         "title": "Add a remote key",
-        "description": "Select Submit, then press a remote button within 20 seconds."
+        "description": "Start listening, then press a remote button within 20 seconds.",
+        "submit": "Start listening"
       },
       "remote_keys_name": {
         "title": "Set up a remote key",
@@ -158,17 +268,19 @@
         }
       },
       "tv_control": {
-        "title": "TV control",
+        "title": "Volume and mute",
         "description": "{edition_note}",
         "data": {
           "tv_volume_enabled": "Allow volume and mute commands from Home Assistant"
         },
         "data_description": {
           "tv_volume_enabled": "Turn this on only if Home Assistant can change the TV volume. If your remote controls the TV directly and HDMI-CEC volume control is off, the box ignores these commands."
-        }
+        },
+        "submit": "Save settings"
       },
       "adb_updates": {
         "title": "TV app updates (ADB)",
+        "submit": "Save settings",
         "description": "Home Assistant can install signed GitHub releases over local ADB. It checks the SHA-256 hash and signing certificate first and keeps your Accessibility permissions. You can also switch between Standard and Remote shortcut.\n\nDetected edition · {detected_edition}\nADB key fingerprint (MD5) · {fingerprint}",
         "data": {
           "adb_update_enabled": "Allow one-click ADB updates on this TV",
@@ -189,20 +301,17 @@
           "clear_license": "Remove stored household license from Home Assistant"
         }
       },
-      "themes": {
-        "title": "Shared themes",
-        "menu_options": {
-          "share_design": "Share a design",
-          "remove_theme": "Remove a theme"
-        }
-      },
       "share_design": {
         "title": "Share a design",
+        "submit": "Review theme",
         "description": "Paste the full design code from [Design Studio]({editor_url}). You can review it before sharing. Sharing creates an online copy without changing your TV or using an import.",
-        "data": { "design": "Full design code" }
+        "data": {
+          "design": "Full design code"
+        }
       },
       "publish_theme": {
         "title": "Review your theme",
+        "submit": "Share theme",
         "description": "**{summary}**\n\nAnyone with the code can see the name, settings and labels. Leave out personal details. Devices and actions stay in Home Assistant. Confirming sends the theme and signed household license to Herald over HTTPS.",
         "data": {
           "listed": "List this theme in the public gallery",
@@ -211,10 +320,11 @@
       },
       "theme_created": {
         "title": "Theme shared",
-        "description": "**{visibility} · {code}**\n\n[Preview your theme]({url}). Save the code before closing. Anyone with it can open the theme. To remove it, choose Shared themes → Remove a theme."
+        "description": "**{visibility} · {code}**\n\n[Preview your theme]({url}). Save the code before closing. Anyone with it can open the theme. To remove it, choose Design Studio → Remove a theme."
       },
       "remove_theme": {
         "title": "Remove a shared theme",
+        "submit": "Remove theme",
         "description": "Enter a code you created. Confirming sends the code and signed household license to Herald over HTTPS. This permanently removes the code and listing. Saved copies still work.",
         "data": {
           "code": "Theme code",
@@ -222,8 +332,9 @@
         }
       },
       "import_design": {
-        "title": "Import website design",
-        "description": "Paste the full [Design Studio]({editor_url}) code to import locally. A theme code (HT-XXXX-XXXX) fetches the design online. Review before applying.\n\nEach Home Assistant installation includes two free imports. You have 24 hours to edit on the same TV under the same name and type. Pro TVs have unlimited imports.",
+        "title": "Import a design",
+        "submit": "Review design",
+        "description": "Paste the full [Design Studio]({editor_url}) code to import locally. A theme code (HT-XXXX-XXXX) fetches the design online. Review before applying.\n\nOne free import per Home Assistant installation, shared across TVs. Only a successful save counts. Adjust the same design on the same TV for 24 hours. Pro TVs have unlimited imports.",
         "data": {
           "design": "Design or theme code",
           "report_outcome": "Optional. Send only this attempt’s result (saved, restricted or failed) to herald.tbrkr.co. The service sees your network address."
@@ -231,6 +342,7 @@
       },
       "review_design": {
         "title": "Review {name} on {tv}",
+        "submit": "Apply to this TV",
         "description": "{summary}",
         "data": {
           "slot_1": "Control 1",
@@ -243,7 +355,7 @@
           "slot_8": "Control 8",
           "slot_9": "Control 9",
           "slot_10": "Control 10",
-          "confirm": "Apply to this TV"
+          "confirm": "I checked the TV and design"
         }
       },
       "quick_controls": {
@@ -257,7 +369,7 @@
           "quick_controls_look": "Look"
         },
         "data_description": {
-          "quick_controls": "Choose up to 3 entities per TV with Free or 10 with Pro. Controls, cameras and sensors appear in the order you select them.",
+          "quick_controls": "Choose entities in the order you want them on screen.",
           "quick_controls_look": "Set the panel, tiles, corners, font and tooltips together."
         },
         "sections": {
@@ -303,11 +415,27 @@
               "quick_controls_overrides": "Optional YAML map keyed by entity_id (supports name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, preview_camera, crop, style)."
             }
           }
-        }
+        },
+        "submit": "Save controls"
       },
       "quick_controls_labels": {
         "title": "Quick Controls labels",
-        "description": "Give each control a short name on this TV. Leave a field blank to use its Home Assistant name.\n\nCurrent names · {entities}"
+        "description": "Give each control a short name on this TV. Leave a field blank to use its Home Assistant name.\n\nCurrent names · {entities}",
+        "submit": "Save labels"
+      },
+      "import_limit": {
+        "title": "Free import already used",
+        "description": "You keep your saved designs. Herald Pro unlocks unlimited imports on **{tv}**.\n\nTo adjust a design within 24 hours, enter the updated code on the original TV. Keep the same name and type.\n\n{status}",
+        "menu_options": {
+          "pro": "Herald Pro",
+          "check_import": "Check this TV again",
+          "import_design": "Enter another code",
+          "studio": "Back to Design Studio"
+        },
+        "menu_option_descriptions": {
+          "pro": "Enter your key to return to this design after activation.",
+          "check_import": "Resume this import after activation."
+        }
       }
     },
     "abort": {
@@ -315,6 +443,7 @@
       "no_options": "This entry has no options"
     },
     "error": {
+      "starter_camera": "Choose a camera available in Home Assistant.",
       "unsupported_speaker": "Select players that support playback and volume control.",
       "invalid_design": "Paste the full design code exactly as you copied it from Design Studio.",
       "theme_pro": "To share, activate Pro on this TV and sync your household license. Check Herald Pro in Home Assistant.",
@@ -324,11 +453,13 @@
       "theme_missing": "That code is unavailable or belongs to a different license.",
       "theme_full": "This license has 20 shared themes or the public gallery is full. Remove an old theme or try unlisted sharing.",
       "design_lookup": "Can’t open this theme. Check the code and connection, or paste the full code from Design Studio.",
-      "design_limit": "You’ve used both free imports. Saved designs still work. Activate Pro for unlimited imports.",
-      "design_recheck": "Your adjustment period or Pro status changed. Check your remaining imports before confirming again.",
+      "design_recheck": "Your adjustment period or Pro status changed. Review the import before confirming again.",
+      "design_update_detail": "Update Herald on the TV to 0.8.0 or later for patterns, stripes, background effects or premium buttons. You can also use Free settings in Studio.",
+      "design_update_typography": "Update Herald on your TV for individual text settings, or use the Free version of this design in Studio.",
+      "design_update_icons": "Update Herald on your TV to 0.8.0 or later for always-visible corner icons, or choose When focused in Studio.",
       "design_update_stops": "Update Herald on your TV for custom gradient stops, or choose Reset stops in Studio.",
       "design_pro": "Activate Pro on this TV or choose Use Free settings in Design Studio.",
-      "confirm_design": "Check the TV name, then select Apply to this TV.",
+      "confirm_design": "Check the TV and design, then tick the confirmation box.",
       "design_entities": "Choose a different supported entity for each control.",
       "design_unavailable": "Couldn’t apply the design. Check the paired TV, Herald version and available Look slots.",
       "invalid_color": "Enter a hex color such as #87D1EB, or #800F1416 with the alpha first.",
@@ -350,7 +481,12 @@
       "revision_changed": "The remote keys changed on the TV. Reopen this step.",
       "invalid_key": "The TV did not accept this key.",
       "learning": "The TV is already waiting for a button. Try again in a moment.",
-      "tv_unreachable": "Can’t reach Herald. Check that your TV is on and Herald is receiving, then try again."
+      "tv_unreachable": "Can’t reach Herald. Check that your TV is on and Herald is receiving, then try again.",
+      "monitor_id": "Use 1–64 letters, numbers, underscores, periods or hyphens. Don’t start with a period.",
+      "monitor_sensor": "Choose a binary sensor for each camera.",
+      "monitor_duplicate": "Choose a different entity for the second camera or sensor.",
+      "monitor_conflict": "Choose an unused ID for a managed monitor.",
+      "monitor_seconds": "Use whole seconds from 10 to 3600."
     }
   },
   "issues": {
@@ -395,7 +531,7 @@
     },
     "overlay_missing": {
       "title": "Overlay permission is missing on {name}",
-      "description": "Herald needs overlay permission to show cards and cameras on {name}. On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, enable ADB Debugging and Configure → TV app updates (ADB), then use the fix here. Or run adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow from a computer."
+      "description": "Herald needs overlay permission to show cards and cameras on {name}. On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, enable ADB Debugging and Configure → TV settings → TV app updates (ADB), then use the fix here. Or run adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow from a computer."
     },
     "overlay_missing_fix": {
       "title": "Overlay permission is missing on {name}",

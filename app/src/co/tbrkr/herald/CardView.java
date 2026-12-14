@@ -37,7 +37,7 @@ final class CardView extends FrameLayout {
     java.util.function.Consumer<Boolean> onExpandedChanged;
     /** Grid of a camera wall page; null otherwise (PLAN-20261201-camera-wall). */
     final WallGrid wallGrid;
-    private TextView monitorHint;
+    private TextView monitorHint, replyHint;
     private boolean hintVisible;
     private final boolean steadyMonitor;
     private final CameraCrop framing;
@@ -60,6 +60,7 @@ final class CardView extends FrameLayout {
     private final View backHint;
     private final LinearLayout buttons, copy, column;
     private final java.util.List<TextView> buttonCells = new java.util.ArrayList<>();
+    private final java.util.List<Runnable> fontUpdates = new java.util.ArrayList<>();
     private final Runnable clearPressed = this::clearPressMark;
     private TextView pressedCell;
     private CharSequence pressedDescription;
@@ -78,9 +79,10 @@ final class CardView extends FrameLayout {
     private int compactWidth;
     final boolean cameraCard;
     private final boolean hasDismiss;
-    private final boolean headerHidden, overlayHeader, briefHeader, overlayButtons, compactIcons, floatingHint, cropMedia, sideImage, sideImageRight;
+    private final boolean headerHidden, overlayHeader, briefHeader, overlayButtons, compactIcons, persistentIcons, floatingHint, cropMedia, sideImage, sideImageRight;
     /** Where compact icon buttons sit: bottom_end, bottom_start or top_end (camera_icon_buttons). */
     private final String iconCorner;
+    private final boolean exposedIcons;
     private final String focusRing;
     private final int basePad, sideThumb;
     private final LinearLayout sideRow;
@@ -100,7 +102,7 @@ final class CardView extends FrameLayout {
     final int[] insets;
     final View decoration;
     final String layout;
-    private final GradientDrawable shape = new GradientDrawable();
+    private final SurfacePattern shape = new SurfacePattern();
     private final GradientDrawable stroke = new GradientDrawable();
     private final String corner, surfaceMode;
     private final int textColor;
@@ -277,6 +279,12 @@ final class CardView extends FrameLayout {
         int border = "none".equals(borderStyle) ? 0 : Math.max(1, Math.round(sh *
                 ("thin".equals(borderStyle) ? .001f : "medium".equals(borderStyle) ? .002f : .0035f)));
         boolean hasSurface = !"text".equals(layout) && !edgeGlowOnly;
+        // Long labels can extend into the illustration on the right.
+        String illustration = (String)s.get("background_effect");
+        boolean glassCaption = hasSurface && GlassLight.supports(illustration);
+        boolean shadeText = hasSurface && ("landscape".equals(illustration) || "orbit".equals(illustration)
+                || "equalizer".equals(illustration) || "weave".equals(illustration)
+                || "aurora_glass".equals(illustration) || glassCaption);
         frostSheenColors = hasSurface ? SurfaceStyle.frostSheen(baseRgb, opacityPct, blur) : null;
         if (frostSheenColors != null) {
             frostSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -328,6 +336,7 @@ final class CardView extends FrameLayout {
         };
         if (hasSurface) {
             applyFill(shape, fillColors, surface, width, sh * .28f);
+            shape.configureCard(s, sh, accent, baseRgb, Math.round(255 * opacityPct / 100f));
             if (border > 0) {
                 stroke.setColor(Color.TRANSPARENT);
                 stroke.setStroke(border, color(s, "border_color"));
@@ -362,10 +371,8 @@ final class CardView extends FrameLayout {
         sideThumb = sideImage ? Math.max(1, Math.round(compactWidth * .24f)) : 0;
         sideRow = sideImage ? new LinearLayout(context) : null;
         if (centered) copy.setGravity(Gravity.CENTER_HORIZONTAL);
-        String scale = (String) s.get("text_size");
-        int index = java.util.Arrays.asList("small","medium","large","xlarge").indexOf(scale);
-        float title = sh * new float[]{.024f,.030f,.038f,.046f}[index];
-        float body = sh * new float[]{.018f,.022f,.028f,.034f}[index];
+        float title = Typography.baseSize(s, "title", sh);
+        float body = Typography.baseSize(s, "body", sh);
         boolean single = "strip".equals(layout) || "pill".equals(layout);
         boolean ticker = "ticker".equals(s.get("text_animation"));
         String liveMode = (String) s.get("live_badge");
@@ -420,9 +427,11 @@ final class CardView extends FrameLayout {
             lines.addView(category);
         }
         boolean bold = "bold".equals(s.get("title_weight"));
+        Typography headingType = new Typography(s, "title", bold);
+        Typography messageType = new Typography(s, "body", false);
         if (ticker) {
             lines.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-            TextView fixed = label(spec.title,title,bold);
+            TextView fixed = label(new TextView(context), spec.title, title, headingType);
             fixed.setTextColor(color(s,"title_color"));
             fixed.setSingleLine(true);
             fixed.setEllipsize(TextUtils.TruncateAt.END);
@@ -439,20 +448,34 @@ final class CardView extends FrameLayout {
                 heading.setMarginEnd(pad);
                 tickerRow.addView(fixed,heading);
             }
-            TickerText message = new TickerText(context, (String)s.get("ticker_speed"));
-            message.setText(spec.message.isEmpty() ? spec.title : spec.message);
-            message.setTextSize(TypedValue.COMPLEX_UNIT_PX,body);
+            boolean titleOnly = spec.message.isEmpty();
+            Typography scrolling = titleOnly ? headingType : messageType;
+            TickerText message = new TickerText(context, (String)s.get("ticker_speed"), scrolling.custom);
+            message.setText(titleOnly ? spec.title : spec.message);
+            if (scrolling.custom) {
+                applyFace(message, scrolling);
+                message.setTextSize(TypedValue.COMPLEX_UNIT_PX, scrolling.size(titleOnly ? title : body));
+            } else message.setTextSize(TypedValue.COMPLEX_UNIT_PX, body);
             message.setTextColor(textColor);
             tickerRow.addView(message,new LinearLayout.LayoutParams(0,-2,1));
             lines.addView(tickerRow,new LinearLayout.LayoutParams(-1,-2));
         } else if (single) {
-            TextView line = label("", body, false);
+            TextView line = label(new TextView(context), "", body, messageType);
             SpannableStringBuilder value = new SpannableStringBuilder(spec.title);
             int end = value.length();
             if (end > 0) {
-                value.setSpan(new AbsoluteSizeSpan(titlePx), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                value.setSpan(new AbsoluteSizeSpan(Math.round(headingType.size(title))), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 value.setSpan(new ForegroundColorSpan(color(s, "title_color")), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                if (bold) value.setSpan(new StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                if (headingType.custom || messageType.custom) {
+                    Glyph titleSpan = new Glyph(Fonts.face(headingType.font, headingType.weight));
+                    value.setSpan(titleSpan, 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                    if (headingType.watchFont()) fontUpdates.add(() -> {
+                        Typeface ready = Fonts.face(headingType.font, headingType.weight);
+                        if (ready.equals(titleSpan.face)) return;
+                        titleSpan.face = ready;
+                        line.setText(value);
+                    });
+                } else if (bold) value.setSpan(new StyleSpan(Typeface.BOLD), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                 if (!spec.message.isEmpty()) value.append("pill".equals(layout) ? " · " : "  ");
             }
             line.setText(value.append(spec.message));
@@ -461,12 +484,18 @@ final class CardView extends FrameLayout {
             if (centered) line.setGravity(Gravity.CENTER_HORIZONTAL);
             lines.addView(line);
         } else if (!spec.title.isEmpty()) {
-            TextView heading = label(spec.title, title, bold);
+            TextView heading = label(glassCaption ? GlassLight.caption(context, baseRgb) : new TextView(context),
+                    spec.title, title, headingType);
+            if (headingType.custom) {
+                heading.setMaxLines(2);
+                heading.setEllipsize(TextUtils.TruncateAt.END);
+            }
             if (steadyMonitor) {
                 heading.setSingleLine();
                 heading.setEllipsize(TextUtils.TruncateAt.END);
             }
             heading.setTextColor(color(s, "title_color"));
+            if (shadeText) heading.setShadowLayer(title * .1f, 0, 0, 0xff000000 | baseRgb);
             if (centered) heading.setGravity(Gravity.CENTER_HORIZONTAL);
             lines.addView(heading);
         }
@@ -491,7 +520,9 @@ final class CardView extends FrameLayout {
         }
         copy.addView(header);
         if (!single && !ticker && !spec.message.isEmpty()) {
-            TextView msg = label(spec.message, body, false);
+            TextView msg = label(glassCaption ? GlassLight.caption(context, baseRgb) : new TextView(context),
+                    spec.message, body, messageType);
+            if (shadeText) msg.setShadowLayer(body * .1f, 0, 0, 0xff000000 | baseRgb);
             if (maxLines > 0) {
                 msg.setMaxLines(maxLines);
                 msg.setEllipsize(TextUtils.TruncateAt.END);
@@ -674,13 +705,13 @@ final class CardView extends FrameLayout {
             media.addView(backupBadge, backupPosition);
         } else backupBadge = null;
         boolean controls = cameraCard && !spec.buttons.isEmpty();
-        overlayButtons = controls && "on_focus".equals(s.get("camera_buttons"));
-        // Icon-only buttons over the picture float as small faces in a corner, not a strip across it,
-        // unless the style keeps the bar (camera_icon_buttons: bar).
+        String visibility = (String) s.get("camera_buttons");
         iconCorner = (String) s.get("camera_icon_buttons");
         focusRing = (String) s.get("focus_ring");
-        compactIcons = overlayButtons && !"bar".equals(iconCorner) && spec.buttons.stream()
-                .allMatch(button -> button.containsKey("icon") && !button.containsKey("label"));
+        compactIcons = controls && ButtonGrid.compactIcons(visibility, iconCorner, spec.buttons);
+        persistentIcons = compactIcons && "floating".equals(visibility);
+        exposedIcons = compactIcons && (int)s.get("camera_icon_opacity") < 70;
+        overlayButtons = persistentIcons || (controls && "on_focus".equals(visibility));
         cameraControls = controls ? new CameraControls(context, pad, compactIcons ? Color.TRANSPARENT : bg | 0xff000000,
                 Math.round(sw * .32f), spec.buttons) : null;
         buttons = new LinearLayout(context);
@@ -702,6 +733,8 @@ final class CardView extends FrameLayout {
             String buttonShape = (String) s.get("button_shape");
             float radius = "pill".equals(buttonShape) ? sh : "square".equals(buttonShape) ? 0 : pad / 2f;
             boolean grid = spec.buttons.size() > 3;
+            Typography buttonType = new Typography(s, "button", true);
+            Typography iconType = new Typography(s, true);
             LinearLayout buttonRow = buttons;
             if (grid) {
                 buttons.setOrientation(LinearLayout.VERTICAL);
@@ -717,14 +750,17 @@ final class CardView extends FrameLayout {
                     buttons.addView(buttonRow, row);
                 }
                 // Keep the same measured lines during feedback. A long or multi-line
-                // label must not peek out from behind the temporary check mark.
+                // label must not peek out from behind the temporary button feedback.
+                boolean styledLabel = buttonType.custom && button.containsKey("label");
                 TextView label = label(new TextView(context) {
                     @Override protected void onDraw(Canvas canvas) {
-                        if (!(getForeground() instanceof PressMark)) super.onDraw(canvas);
+                        if (getForeground() instanceof PressMark) return;
+                        if (exposedIcons && !isSelected()) traceIcon(canvas, this);
+                        super.onDraw(canvas);
                     }
-                }, "", body, true);
+                }, "", body, styledLabel ? buttonType : iconType);
                 label.setText(buttonText(button, (String) button.get("label")));
-                label.setContentDescription(button.containsKey("label") ? (String) button.get("label") : (String) button.get("id"));
+                label.setContentDescription(buttonDescription(button));
                 label.setGravity(Gravity.CENTER);
                 Map<String, Object> colors = button.containsKey("style")
                         ? Settings.object(button.get("style"), "buttons") : java.util.Collections.emptyMap();
@@ -753,6 +789,7 @@ final class CardView extends FrameLayout {
                     faces.addState(BUTTON_STATES[0], buttonSurface(finish, focusFill, focusText, iconRadius, line, focusLine, focusRing, true));
                     faces.addState(BUTTON_STATES[1], buttonSurface(finish, rest, normalText, iconRadius, line, focusLine, focusRing, false));
                     label.setBackground(faces);
+                    if (exposedIcons) iconContrast(label, false);
                     cell = new LinearLayout.LayoutParams(side, side);
                 } else if (cameraControls != null) {
                     label.setPadding(pad + extraPad, gap + extraPad, pad + extraPad, gap + extraPad);
@@ -768,13 +805,15 @@ final class CardView extends FrameLayout {
                     cell = new LinearLayout.LayoutParams(0, -1, 1f);
                 }
                 if (grid && !compactIcons) {
-                    // Keep both rows inside the picture even at small PiP widths.
                     label.setPadding(gap + extraPad, gap, gap + extraPad, gap);
+                    cell = new LinearLayout.LayoutParams(0, -1, 1f);
+                }
+                if (styledLabel || grid && !compactIcons) {
+                    // Keep two rows inside a small PiP, even with wide fonts and long labels.
                     label.setMaxLines(2);
                     label.setEllipsize(TextUtils.TruncateAt.END);
-                    int px = Math.max(2, Math.round(body));
+                    int px = Math.max(2, Math.round(label.getTextSize()));
                     label.setAutoSizeTextTypeUniformWithConfiguration(Math.max(1, px * 3 / 4), px, 1, TypedValue.COMPLEX_UNIT_PX);
-                    cell = new LinearLayout.LayoutParams(0, -1, 1f);
                 }
                 if (buttonRow.getChildCount() > 0) cell.setMarginStart(gap);
                 buttonRow.addView(label, cell);
@@ -797,8 +836,19 @@ final class CardView extends FrameLayout {
                 copy.addView(buttons, row);
                 LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
                 hintParams.topMargin = gap;
+                LinearLayout.LayoutParams pauseParams = new LinearLayout.LayoutParams(hintParams);
+                if (hasSurface && !"none".equals(illustration)) {
+                    // Keep the small remote hint legible over moving highlights.
+                    GradientDrawable backing = new GradientDrawable();
+                    backing.setColor(0xdc000000 | baseRgb);
+                    backing.setCornerRadius(pad * .4f);
+                    backHint.setBackground(backing);
+                    backHint.setPadding(pad / 3, gap / 3, pad / 3, gap / 3);
+                    hintParams.width = LayoutParams.WRAP_CONTENT;
+                    hintParams.gravity = Gravity.END;
+                }
                 copy.addView(backHint, hintParams);
-                copy.addView(pauseHint, new LinearLayout.LayoutParams(hintParams));
+                copy.addView(pauseHint, pauseParams);
             }
         } else {
             backHint = null;
@@ -931,11 +981,12 @@ final class CardView extends FrameLayout {
         addView(column, new LayoutParams(-1,-2));
         if (overlayHeader) addView(copy, new LayoutParams(-1, -2, Gravity.TOP));
         if (overlayButtons) {
-            controlsVisible = false;
+            controlsVisible = persistentIcons;
             cameraControls.getBackground().setAlpha(232);
-            cameraControls.setAlpha(0f);
-            cameraControls.setTranslationY(controlsSlide());
-            cameraControls.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            cameraControls.setAlpha(controlsVisible ? 1f : 0f);
+            cameraControls.setTranslationY(controlsVisible ? 0f : controlsSlide());
+            cameraControls.setImportantForAccessibility(controlsVisible
+                    ? IMPORTANT_FOR_ACCESSIBILITY_AUTO : IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             addView(cameraControls, new LayoutParams(-1, -2));
         }
         boolean showProgress = "bottom".equals(s.get("progress_bar")) && !spec.sticky();
@@ -1043,6 +1094,8 @@ final class CardView extends FrameLayout {
 
     private static Drawable buttonSurface(String finish, int fill, int text, float radius,
             int line, int focusLine, String focusRing, boolean selected) {
+        if (Style.proButton(finish))
+            return new ButtonFace(finish, fill, text, radius, line, focusLine, focusRing, selected);
         GradientDrawable face = buttonFace(fill, radius);
         Drawable base = face;
         int contrast = Color.luminance(fill) > .179f ? Color.BLACK : Color.WHITE;
@@ -1482,6 +1535,7 @@ final class CardView extends FrameLayout {
     void setExpanded(boolean expanded, int screenWidth) {
         if (full == expanded || "strip".equals(layout)) return;
         full = expanded;
+        syncLight();
         if (wallGrid != null) wallGrid.expanded(full);
         if (cameraCard) media.setBackgroundColor(full || steadyMonitor ? Color.BLACK : Color.TRANSPARENT);
         placement = full ? "fullscreen" : compactPlacement;
@@ -1532,8 +1586,10 @@ final class CardView extends FrameLayout {
         }
         for (int i = 0; i < spec.buttons.size(); i++) {
             Map<String, Object> button = spec.buttons.get(i);
-            if ("expand".equals(button.get("action")) && button.containsKey("label")) {
-                buttonCells.get(i).setText(buttonText(button, full ? "Minimize" : (String) button.get("label")));
+            if ("expand".equals(button.get("action"))) {
+                String label = (String) button.get("label");
+                buttonCells.get(i).setText(buttonText(button, full && label != null ? "Minimize" : label));
+                buttonCells.get(i).setContentDescription(buttonDescription(button));
             }
         }
         if (onExpandedChanged != null) onExpandedChanged.accept(full);
@@ -1725,7 +1781,7 @@ final class CardView extends FrameLayout {
         if (spec.buttons.isEmpty()) return;
         canSelect = owner && !browsing;
         setHintVisible(owner && browsing);
-        setControlsVisible((owner && !browsing) || paused);
+        setControlsVisible(persistentIcons || (owner && !browsing) || paused);
         backHint.setVisibility(owner && !paused && !(cameraCard && hasDismiss) ? VISIBLE : GONE);
         pauseHint.setVisibility(paused ? VISIBLE : GONE);
         buttons.setAlpha(paused ? .5f : 1f);
@@ -1848,16 +1904,43 @@ final class CardView extends FrameLayout {
         return selected >= 0 && selected < spec.buttons.size() && "event".equals(spec.buttons.get(selected).get("action"));
     }
 
-    /** A static, high-contrast check acknowledges a press without claiming the HA action succeeded.
-     * Draw over the same cell so neither text measurement nor focus changes. */
-    void markPressed(int index) {
+    // Draw on the same cell so feedback never changes measurement or selection.
+    void markPressed(int index) { markButton(index, false); }
+    void markConfirmed(int index) { markButton(index, true); }
+
+    void showReply(String status) {
+        if (status == null) return;
+        if (buttons != null) buttons.setVisibility(INVISIBLE);
+        if (cameraControls != null) cameraControls.setVisibility(INVISIBLE);
+        if (monitorHint != null) monitorHint.setVisibility(GONE);
+        if (replyHint == null) {
+            int pad = Math.max(6, screenHeight / 80);
+            replyHint = new TextView(getContext());
+            replyHint.setGravity(Gravity.CENTER);
+            replyHint.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(14, screenHeight * .024f));
+            replyHint.setMaxLines(2);
+            replyHint.setTextColor(Color.WHITE);
+            replyHint.setPadding(pad * 2, pad, pad * 2, pad);
+            replyHint.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+            GradientDrawable surface = new GradientDrawable();
+            surface.setColor(0xf21a222d);
+            surface.setCornerRadius(pad * 1.4f);
+            replyHint.setBackground(surface);
+            LayoutParams position = new LayoutParams(-2, -2, Gravity.CENTER);
+            position.setMargins(pad, 0, pad, 0);
+            addView(replyHint, position);
+        }
+        if (!status.contentEquals(replyHint.getText())) replyHint.setText(status);
+    }
+
+    private void markButton(int index, boolean confirmed) {
         clearPressMark();
         pressedCell = buttonCells.get(index);
         pressedDescription = pressedCell.getContentDescription();
         pressedCell.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        pressedCell.setContentDescription(pressedDescription + ", pressed");
-        pressedCell.setForeground(new PressMark());
-        postDelayed(clearPressed, 750);
+        pressedCell.setContentDescription(pressedDescription + (confirmed ? ", Home Assistant confirmed" : ", pressed"));
+        pressedCell.setForeground(new PressMark(confirmed));
+        postDelayed(clearPressed, confirmed ? 1500 : 750);
     }
 
     private void clearPressMark() {
@@ -1870,6 +1953,8 @@ final class CardView extends FrameLayout {
     }
 
     private static final class PressMark extends Drawable {
+        private final boolean confirmed;
+        PressMark(boolean confirmed) { this.confirmed = confirmed; }
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         @Override public void draw(Canvas canvas) {
             android.graphics.Rect box = getBounds();
@@ -1878,11 +1963,17 @@ final class CardView extends FrameLayout {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(Color.WHITE);
             canvas.drawCircle(x, y, radius, paint);
-            paint.setColor(0xff00604d);
+            paint.setColor(confirmed ? 0xff00604d : 0xff204674);
             canvas.drawCircle(x, y, radius * .88f, paint);
             paint.setColor(Color.WHITE);
             paint.setStrokeWidth(Math.max(2, radius * .16f));
             paint.setStrokeCap(Paint.Cap.ROUND);
+            if (!confirmed) {
+                canvas.drawLine(x-radius*.46f, y, x+radius*.44f, y, paint);
+                canvas.drawLine(x+radius*.06f, y-radius*.38f, x+radius*.44f, y, paint);
+                canvas.drawLine(x+radius*.06f, y+radius*.38f, x+radius*.44f, y, paint);
+                return;
+            }
             canvas.drawLine(x-radius*.47f, y, x-radius*.14f, y+radius*.34f, paint);
             canvas.drawLine(x-radius*.14f, y+radius*.34f, x+radius*.47f, y-radius*.33f, paint);
         }
@@ -1927,17 +2018,26 @@ final class CardView extends FrameLayout {
     }
 
     /** A button's text: its icon glyph (mdi or emoji) before its label; either part may be absent. */
+    private String buttonDescription(Map<String, Object> button) {
+        if ("expand".equals(button.get("action"))) {
+            if (full) return "Minimize";
+            return (String) button.getOrDefault("label", "Expand");
+        }
+        return (String) button.getOrDefault("label", "dismiss".equals(button.get("action")) ? "Dismiss" : button.get("id"));
+    }
+
     private CharSequence buttonText(Map<String, Object> button, String label) {
         android.text.SpannableStringBuilder text = new android.text.SpannableStringBuilder();
         Object icon = button.get("icon");
         if (icon instanceof String) {
-            String name = (String) icon;
+            String name = ButtonGrid.icon((String) icon, (String) button.get("action"), full);
             if (Mdi.known(name)) {
                 text.append(Mdi.glyph(name));
                 text.setSpan(new Glyph(getContext().getResources().getFont(R.font.mdi)), 0, text.length(),
                         android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else text.append(name.substring(6));
-            text.setSpan(new android.text.style.RelativeSizeSpan(1.25f), 0, text.length(),
+            float scale = Typography.buttonGlyphScale(spec.style.fields, label != null);
+            text.setSpan(new android.text.style.RelativeSizeSpan(scale), 0, text.length(),
                     android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             if (label != null) text.append("  ");
         }
@@ -1947,10 +2047,50 @@ final class CardView extends FrameLayout {
 
     /** Draws a span in another typeface; TypefaceSpan(Typeface) needs API 28. */
     private static final class Glyph extends android.text.style.MetricAffectingSpan {
-        private final Typeface face;
+        private Typeface face;
         Glyph(Typeface face) { this.face = face; }
         @Override public void updateDrawState(android.text.TextPaint paint) { paint.setTypeface(face); }
         @Override public void updateMeasureState(android.text.TextPaint paint) { paint.setTypeface(face); }
+    }
+
+    // Stroke only the glyph. A transparent icon must remain transparent
+    // around its edges, even over a moving scene with the same colors.
+    private void traceIcon(Canvas canvas, TextView button) {
+        android.text.Layout layout = button.getLayout();
+        if (layout == null) return;
+        android.text.TextPaint paint = layout.getPaint();
+        int color = paint.getColor();
+        Paint.Style style = paint.getStyle();
+        float width = paint.getStrokeWidth();
+        Paint.Join join = paint.getStrokeJoin();
+        int saved = canvas.save();
+        try {
+            int ink = button.getCurrentTextColor();
+            paint.setColor(Style.scaleAlpha(SurfaceStyle.isLight(ink) ? 0xe6000000 : 0xe6ffffff, Color.alpha(ink)));
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(Math.max(2, screenHeight*.003f));
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            canvas.translate(button.getCompoundPaddingLeft() - button.getScrollX(),
+                    button.getTotalPaddingTop() - button.getScrollY());
+            layout.draw(canvas);
+        } finally {
+            paint.setColor(color);
+            paint.setStyle(style);
+            paint.setStrokeWidth(width);
+            paint.setStrokeJoin(join);
+            canvas.restoreToCount(saved);
+        }
+    }
+
+    private void iconContrast(TextView button, boolean selected) {
+        if (selected) {
+            button.setShadowLayer(0, 0, 0, Color.TRANSPARENT);
+        } else {
+            int ink = button.getCurrentTextColor();
+            int shadow = SurfaceStyle.isLight(ink) ? Color.BLACK : Color.WHITE;
+            button.setShadowLayer(Math.max(2, screenHeight*.0037f), 0, 0,
+                    Style.scaleAlpha(shadow, Color.alpha(ink)));
+        }
     }
 
     private void highlight() {
@@ -1959,6 +2099,7 @@ final class CardView extends FrameLayout {
             boolean lit = canSelect && selected == i;
             if (button.isSelected() == lit) continue;
             button.setSelected(lit);
+            if (exposedIcons) iconContrast(button, lit);
             if (!compactIcons && !"normal".equals(focusRing)) {
                 float sc = lit ? SurfaceStyle.focusScale(focusRing, false) : 1f;
                 button.setScaleX(sc);
@@ -1968,6 +2109,7 @@ final class CardView extends FrameLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
+        shape.lightVisible(false);
         clearPressMark();
         removeCallbacks(expirePreview);
         removeCallbacks(hideBrief);
@@ -2048,7 +2190,18 @@ final class CardView extends FrameLayout {
         if (animatedPicture != null && animatedPicture.isRunning()) animatedPicture.stop();
     }
 
+    private void syncLight() {
+        // View may receive an early visibility callback in the superclass constructor.
+        if (shape == null) return;
+        // No exposed surface behind a full-bleed feed with floating controls.
+        boolean covered = cameraCard && (headerHidden || overlayHeader)
+                && (cameraControls == null || overlayButtons);
+        shape.lightVisible(!covered && !full && !animationPaused && isAttachedToWindow()
+                && getWindowVisibility() == VISIBLE && isShown());
+    }
+
     private void syncAnimation() {
+        syncLight();
         if (animatedPicture == null) return;
         boolean active = !animationPaused && isAttachedToWindow()
                 && getWindowVisibility() == VISIBLE && getVisibility() == VISIBLE
@@ -2062,6 +2215,7 @@ final class CardView extends FrameLayout {
 
     void pauseAnimation() {
         animationPaused = true;
+        syncLight();
         stopAnimation();
     }
 
@@ -2129,17 +2283,29 @@ final class CardView extends FrameLayout {
         }
     }
 
-    private TextView label(String value, float size, boolean bold) {
-        return label(new TextView(getContext()), value, size, bold);
+    // Update the existing views without restarting media, button feedback or timers.
+    void fontsReady() {
+        for (Runnable update : fontUpdates) update.run();
     }
 
-    private TextView label(TextView t, String value, float size, boolean bold) {
+    private void applyFace(TextView view, Typography type) {
+        view.setTypeface(Fonts.face(type.font, type.weight));
+        if (type.watchFont()) fontUpdates.add(() -> {
+            Typeface ready = Fonts.face(type.font, type.weight);
+            if (!ready.equals(view.getTypeface())) view.setTypeface(ready);
+        });
+    }
+
+    private TextView label(String value, float size, boolean bold) {
+        return label(new TextView(getContext()), value, size, new Typography(spec.style.fields, bold));
+    }
+
+    private TextView label(TextView t, String value, float size, Typography type) {
         t.setText(value);
         t.setTextColor(textColor);
         if ("text".equals(layout)) t.setShadowLayer(.004f * screenHeight, 0, .001f * screenHeight, 0xE6000000);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, size);
-        int weight = FontNames.weightValue(spec.style.fields.get("font_weight"));
-        t.setTypeface(Fonts.face((String) spec.style.fields.get("font"), bold ? Math.max(700, weight) : weight));
+        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, type.size(size));
+        applyFace(t, type);
         return t;
     }
 }

@@ -1,0 +1,113 @@
+{
+  "options": {
+    "step": {
+      "quick_controls": {
+        "sections": {
+          "panel_styling": "mdi:palette-outline",
+          "hud_behavior": "mdi:timer-outline",
+          "advanced_overrides": "mdi:code-braces"
+        }
+      }
+    }
+  },
+  "services": {
+    "claim_reply": {
+      "service": "mdi:account-check-outline"
+    },
+    "confirm_button": {
+      "service": "mdi:check-circle-outline"
+    },
+    "show_card": {
+      "service": "mdi:card-text-outline",
+      "sections": {
+        "media_content": "mdi:video-outline",
+        "controls": "mdi:gesture-tap-button",
+        "appearance": "mdi:palette-outline",
+        "speech": "mdi:bullhorn-outline",
+        "audio_output": "mdi:volume-high",
+        "delivery": "mdi:send-outline"
+      }
+    },
+    "clear_card": {
+      "service": "mdi:card-remove-outline"
+    },
+    "set_chip": {
+      "service": "mdi:label-outline",
+      "sections": {
+        "placement": "mdi:view-grid-outline",
+        "appearance": "mdi:palette-outline",
+        "interaction": "mdi:gesture-tap-button",
+        "countdown": "mdi:timer-outline",
+        "tile": "mdi:toggle-switch-outline"
+      }
+    },
+    "clear_chip": {
+      "service": "mdi:label-off-outline"
+    },
+    "announce": {
+      "service": "mdi:bullhorn-outline",
+      "sections": {
+        "speech": "mdi:microphone-outline",
+        "recording": "mdi:file-music-outline",
+        "audio_output": "mdi:volume-high",
+        "on_screen": "mdi:card-text-outline",
+        "delivery": "mdi:send-outline"
+      }
+    },
+    "play_sound": {
+      "service": "mdi:music-note-outline",
+      "sections": {
+        "audio_output": "mdi:volume-high"
+      }
+    },
+    "stop": {
+      "service": "mdi:stop-circle-outline"
+    },
+    "restore_settings": {
+      "service": "mdi:restore"
+    },
+    "save_look": {
+      "service": "mdi:palette-outline"
+    },
+    "delete_look": {
+      "service": "mdi:delete-outline"
+    },
+    "set_hud": {
+      "service": "mdi:television-guide"
+    },
+    "set_display": {
+      "service": "mdi:monitor-edit",
+      "sections": {
+        "clock": "mdi:clock-outline",
+        "overlay": "mdi:television-guide",
+        "chips": "mdi:label-multiple-outline",
+        "panels": "mdi:view-grid-outline",
+        "night": "mdi:weather-night",
+        "playback": "mdi:video-outline"
+      }
+    },
+    "show_monitor": {
+      "service": "mdi:cctv",
+      "sections": {
+        "playback": "mdi:play-circle-outline",
+        "controls": "mdi:gesture-tap-button",
+        "appearance": "mdi:palette-outline"
+      }
+    },
+    "focus_monitor": {
+      "service": "mdi:image-filter-center-focus"
+    },
+    "follow_motion": {
+      "service": "mdi:motion-sensor"
+    },
+    "select_monitor_feed": {
+      "service": "mdi:camera-switch"
+    },
+    "launch_app": {
+      "service": "mdi:apps"
+    },
+    "media_command": {
+      "service": "mdi:remote-tv"
+    }
+  }
+}

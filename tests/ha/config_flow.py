@@ -426,6 +426,7 @@ async def exercise(hass, a, b, root):
             legacy["status"]["last_card"] == {"reason": "other"}
             and len(legacy["snapshots"]) == 1
         )
+        box.snapshots = original  # Keep malformed fixtures out of later receiver setup.
         unloaded = SimpleNamespace(
             unique_id="private-box", data={"host": "private-host"}
         )
@@ -554,13 +555,16 @@ async def exercise(hass, a, b, root):
         import aiohttp
         from unittest.mock import AsyncMock
         receiver = entry.runtime_data
+        b.flags["screen_changed_s"] = 11
         cards_before = len(b.seen("POST", "cards"))
         probe_menu = await manager.async_init(entry.entry_id)
         probe_id = probe_menu["flow_id"]
         result = await manager.async_configure(probe_id, {"next_step_id": "connection_test"})
         description = result["description_placeholders"]["result"]
         assert "Connected and authenticated" in description, result
-        assert "Remote shortcut" in description and "0.7.8" in description
+        assert "Remote shortcut" in description and "0.8.0" in description
+        assert "Android screen" in description and "woke 11 s ago" in description
+        b.flags.pop("screen_changed_s")
         assert "Overlay" in description and "Now playing" in description
         assert "None since integration startup" in description
         assert "without MQTT" in description and "Connected. Play" in description
@@ -572,9 +576,10 @@ async def exercise(hass, a, b, root):
             }})
             assert "PRIVATE" not in str(clean) and "SECRET" not in str(clean)
             sample = SimpleNamespace(probe_report=clean, last_camera_test=None)
-            return camera_test.setup_summary(sample, "0.7.8")
+            return camera_test.setup_summary(sample, "0.8.0")
 
         for edition in ("standard", "play"):
+            assert "Requires the Remote shortcut APK" in access_summary(edition)
             report = access_summary(edition, usage_stats_supported=False, notification_listener_supported=False)
             assert "Requires the Remote shortcut APK" in report and "Check Usage" not in report
         flags = dict(usage_stats_supported=True, usage_stats_allowed=False,
@@ -583,6 +588,22 @@ async def exercise(hass, a, b, root):
         assert "Setup → Current app" in report and "Setup → Now playing" in report
         waiting = access_summary("remote_shortcut", **flags, notification_listener_allowed=True)
         assert "waiting for Android" in waiting and "Check Notification" not in waiting
+        reported = access_summary("remote_shortcut", usage_stats_supported=True, usage_stats_allowed=True,
+                                  notification_listener_supported=True, notification_listener_connected=True,
+                                  media={"state": "playing", "title": "PRIVATE"})
+        assert "Current app reported" in reported and "Playback session reported" in reported
+        assert "PRIVATE" not in reported and "SECRET" not in reported
+        assert "screen_changed_s" not in receiver_status({"screen_changed_s": 123})
+        assert "screen_changed_s" not in receiver_status({"screen_on": True, "screen_changed_s": True})
+        receiver.health.screen(False, 3)
+        with patch.object(receiver, "request", side_effect=ApiError(error="connection timed out")) as failed:
+            probe = await manager.async_init(entry.entry_id)
+            check = await manager.async_configure(probe["flow_id"], {"next_step_id": "connection_test"})
+            text = check["description_placeholders"]["result"]
+            assert "\n\n**Last screen report**" in text and "\\n" not in text, text
+            assert "off," in text and "Current state unknown" in text, text
+            assert failed.await_count == 2
+            manager.async_abort(probe["flow_id"])
         assert "Check Notification" in access_summary("remote_shortcut", **flags, notification_listener_allowed=False)
         assert len(b.seen("POST", "cards")) == cards_before
         assert (await manager.async_configure(probe_id, {}))["type"] == "menu"
@@ -749,9 +770,21 @@ async def exercise(hass, a, b, root):
             receiver.data["video_transports"] = old_transports
         print("PASS separate still and first-frame timings, temporary software decoding and safe previous result")
 
-        # TV entry options: menu includes Herald Pro + Quick Controls, collapsible sections, 10-entity validation + sticky selections, inline label step, and menu-driven label editing.
+        async def submenu(name):
+            start = await manager.async_init(entry.entry_id)
+            return await manager.async_configure(start["flow_id"], {"next_step_id": name})
+
         qc_init_menu = await manager.async_init(entry.entry_id)
-        assert qc_init_menu["type"] == "menu" and set(qc_init_menu["menu_options"]) == {"import_design", "themes", "connection_test", "camera_test", "quick_controls", "tv_control", "adb_updates", "pro"}, qc_init_menu
+        root_menu = ["connection_test", "camera_test", "quick_controls", "studio", "tv_settings", "pro"]
+        assert qc_init_menu["type"] == "menu" and qc_init_menu["menu_options"] == root_menu
+        assert qc_init_menu["description_placeholders"]["name"] == entry.title
+        for section in ("studio", "tv_settings"):
+            menu = await submenu(section)
+            assert menu["menu_options"][-1] == "init"
+            back = await manager.async_configure(menu["flow_id"], {"next_step_id": "init"})
+            assert back["menu_options"] == root_menu
+            manager.async_abort(menu["flow_id"])
+        print("PASS TV checks and Quick Controls are direct, Studio and TV settings return to this TV")
         qc_init = await manager.async_configure(qc_init_menu["flow_id"], {"next_step_id": "quick_controls"})
         assert qc_init["step_id"] == "quick_controls", qc_init
         editor_url = f"{herald_pro.PRO_BASE_URL}/editor.html"
@@ -818,7 +851,7 @@ async def exercise(hass, a, b, root):
             "light.qc_1": {"name": "Foyer"},
         }, qc_opts["quick_controls_overrides"]
         qc_menu = await manager.async_init(entry.entry_id)
-        assert set(qc_menu["menu_options"]) == {"import_design", "themes", "connection_test", "camera_test", "quick_controls", "quick_controls_labels", "tv_control", "adb_updates", "pro"}, qc_menu
+        assert qc_menu["menu_options"] == root_menu[:3] + ["quick_controls_labels"] + root_menu[3:]
         qc_labels2 = await manager.async_configure(
             qc_menu["flow_id"], {"next_step_id": "quick_controls_labels"}
         )
@@ -967,7 +1000,7 @@ async def exercise(hass, a, b, root):
         box_rt.data = {**(box_rt.data or {}), "pro": False, "pro_source": "free"}
         b.flags["pro"] = False
         async def import_design(data, report=False):
-            menu = await manager.async_init(entry.entry_id)
+            menu = await submenu("studio")
             page = await manager.async_configure(menu["flow_id"], {"next_step_id": "import_design"})
             assert page["description_placeholders"]["editor_url"] == editor_url
             raw = data if isinstance(data, str) else json.dumps(data)
@@ -976,6 +1009,100 @@ async def exercise(hass, a, b, root):
         design = {"v": 1, "kind": "controls", "name": "Den", "labels": ["Lamp", "Door"],
                   "panel": {}, "tiles": [{"chip_padding": "compact", "icon_on": "bell"}, {}],
                   "style": {"chip_padding": "roomy", "text_color": "#11ABFF"}}
+        type_look = {"v": 1, "kind": "look", "name": "Type",
+                     "style": {"title_font": "google:Rubik:500", "body_text_scale": 115, "button_font_weight": "medium"}}
+        type_style = {"chip_font": "system:serif", "chip_font_weight": "medium", "chip_text_scale": 85}
+        for bad_style in ({"title_font": "mono"}, {"chip_text_scale": 86}, {"chip_text_scale": 115.0},
+                          {"chip_font": "google:Family:450"}, {"chip_font_weight": "900"}, {"chip_text_scale": False}):
+            bad = await import_design({**design, "style": bad_style})
+            assert bad["errors"]["design"] == "invalid_design", bad
+            manager.async_abort(bad["flow_id"])
+        for paid_design in (type_look, *({**design, "style": {k: v}} for k, v in type_style.items())):
+            paid = await import_design(paid_design)
+            assert paid["errors"]["design"] == "design_pro", paid
+            manager.async_abort(paid["flow_id"])
+        neutral = await import_design({**type_look, "style": {
+            "title_font": "inherit", "body_text_scale": 100, "button_font_weight": "inherit", "font": "mono",
+        }})
+        assert neutral["step_id"] == "review_design", neutral
+        manager.async_abort(neutral["flow_id"])
+        tile_mask = "pt1:" + "1b" * 144
+        decorated = [
+            {**type_look, "style": {"pattern": "custom", "pattern_tile": tile_mask}},
+            {**design, "tiles": [{"pattern": "custom", "pattern_tile": tile_mask}, {"pattern_tile": "inherit"}]},
+            {**type_look, "style": {"pattern": "grid", "pattern_opacity": 5, "stripe": "right"}},
+            {**type_look, "style": {"background_effect": "rain", "effect_motion": "normal", "effect_strength": 100}},
+            *({**type_look, "style": {"background_effect": fx, "effect_color": "#EFA163", "effect_highlight_color": "auto"}}
+              for fx in ("landscape", "equalizer", "contours", "orbit", "weave", "aurora_glass",
+                         "ripples", "fluted", "bloom", "liquid", "layers")),
+            *({**type_look, "style": {"effect_scale": n}} for n in (40, 120, 600)),
+            {**type_look, "style": {"background_effect": "bloom", "effect_x": 0, "effect_y": 50}},
+            {**design, "tiles": [{"pattern": "custom", "pattern_x": 100, "pattern_y": -1,
+                                   "pattern_mode": "single", "pattern_scale": 600}, {}]},
+            *({**type_look, "style": {"button_style": face}}
+              for face in ("glass", "neon", "cut", "keycap", "ticket")),
+            {**design, "tiles": [{"stripe": "left", "stripe_width": "double"}, {"pattern": "rings"}]},
+        ]
+        for candidate in decorated:
+            paid = await import_design(candidate)
+            assert paid["errors"]["design"] == "design_pro", paid
+            manager.async_abort(paid["flow_id"])
+        for bad_style in ({"pattern_tile": tile_mask + "0"}, {"pattern_tile": "pt1:" + "0" * 288},
+                          {"pattern": "none!"}, {"stripe": "big"}, {"pattern_opacity": True},
+                          {"pattern_opacity": 28}, {"pattern_color": "#abcd"}):
+            bad = await import_design({**design, "style": bad_style})
+            assert bad["errors"]["design"] == "invalid_design", bad
+            manager.async_abort(bad["flow_id"])
+        for bad in ({"effect_color": "#XYZ"}, {"effect_highlight_color": 3}, {"button_style": "gradient"},
+                    {"effect_x": 101}, {"effect_y": -2}, {"pattern_scale": 610}, {"pattern_mode": "invalid"},
+                    {"pattern_x": True}, {"pattern_y": 50.5}, {"effect_scale": 68}, {"effect_scale": 115}, {"effect_scale": 610}, {"effect_scale": False},
+                    {"effect_strength": 35}, {"effect_motion": True}):
+            rejected = await import_design({**type_look, "style": bad})
+            assert rejected["errors"]["design"] == "invalid_design", rejected
+            manager.async_abort(rejected["flow_id"])
+        box_rt.data.update(pro=True, surface_detail_v1=False)
+        for candidate in decorated:
+            blocked = await import_design(candidate)
+            assert blocked["errors"]["design"] == "design_update_detail" and not entry.options, blocked
+            manager.async_abort(blocked["flow_id"])
+        box_rt.data["surface_detail_v1"] = True
+        for candidate in decorated:
+            offered = await import_design(candidate)
+            assert offered["step_id"] == "review_design", offered
+            manager.async_abort(offered["flow_id"])
+        print("PASS Studio Look and per-tile details check current TV support without counting a preview")
+        # Review pages can remain open across a receiver replacement or downgrade.
+        for flag, style, expected in (
+            ("floating_icons_v1", {"camera_buttons": "floating"}, "design_update_icons"),
+            ("typography_v1", type_look["style"], "design_update_typography"),
+            ("gradient_stops_v1", {"surface": "sweep", "gradient_stops": "auto@4,#90001122@64,auto@100"}, "design_update_stops"),
+            ("surface_detail_v1", {"background_effect": "aurora_glass"}, "design_update_detail"),
+        ):
+            previous = box_rt.data.copy()
+            box_rt.data[flag] = True
+            review = await import_design({**type_look, "style": style})
+            assert review["step_id"] == "review_design", review
+            box_rt.data[flag] = False
+            retry = await manager.async_configure(review["flow_id"], {"confirm": True})
+            assert retry["step_id"] == "import_design" and retry["errors"] == {"design": expected}, retry
+            assert not entry.options
+            manager.async_abort(retry["flow_id"])
+            box_rt.data = previous
+            print("PASS import review rechecks", flag, "before saving")
+        box_rt.data.update(pro=True, typography_v1=False)
+        for candidate in (type_look, {**design, "style": type_style}):
+            blocked = await import_design(candidate)
+            assert blocked["errors"]["design"] == "design_update_typography" and not entry.options, blocked
+            manager.async_abort(blocked["flow_id"])
+        box_rt.data["typography_v1"] = True
+        review_type = await import_design(type_look)
+        assert review_type["step_id"] == "review_design", review_type
+        # The cached Pro badge is stale. The live TV still reports Free.
+        denied = await manager.async_configure(review_type["flow_id"], {"confirm": True})
+        assert denied["errors"]["base"] == "design_pro" and not entry.options, denied
+        manager.async_abort(denied["flow_id"])
+        box_rt.data["pro"] = False
+        print("PASS individual text imports check the receiver, live tier and neutral defaults before accounting")
         stops = {"surface": "sweep", "gradient_stops": "auto@4,#90001122@64,auto@100"}
         for patch_data in ({"style": {"gradient_stops": "auto@9,auto@8,auto@100"}}, {"service": "x"}, {"tiles": [{"tap_service": "x"}, {}]}, {"style": {"tap_service": "x"}},
                            {"labels": ["x"*25]}, {"panel": {"dock_opacity": True}},
@@ -1013,13 +1140,37 @@ async def exercise(hass, a, b, root):
         manager.async_abort(lost["flow_id"])
         review = await import_design(design)
         assert review["step_id"] == "review_design", review
+        from custom_components.herald import studio
+
+        counter = studio.allowance(hass)
+        assert counter.rows == []
+
+        async def verify_old_tv_icons():
+            from custom_components.herald import layout_import
+            # A TV update is needed regardless of the household's remaining saves.
+            original = box_rt.data.copy()
+            box_rt.data = {**original, "pro": False, "floating_icons_v1": False}
+            rows, saved = deepcopy(counter.rows), deepcopy(dict(entry.options))
+            icon_design = {"v": 1, "kind": "look", "name": "Corners", "style": {"camera_buttons": "floating"}}
+            before_writes = len(b.seen("PUT", "looks/" + layout_import.look_id("Corners")))
+            blocked = await import_design(icon_design)
+            assert blocked["step_id"] == "import_design" and blocked["errors"] == {"design": "design_update_icons"}, blocked
+            assert len(b.seen("PUT", "looks/" + layout_import.look_id("Corners"))) == before_writes
+            assert counter.rows == rows and saved == entry.options
+            manager.async_abort(blocked["flow_id"])
+            box_rt.data = original
+
+        await verify_old_tv_icons()
+        assert "your one free import" in review["description_placeholders"]["summary"]
         binding = {"slot_1": "light.desk", "slot_2": "camera.front", "confirm": False}
         no = await manager.async_configure(review["flow_id"], binding)
         assert no["errors"]["confirm"] == "confirm_design" and not entry.options
         binding["confirm"] = True
         dup = await manager.async_configure(review["flow_id"], {**binding, "slot_2": "light.desk"})
         assert dup["errors"]["base"] == "design_entities" and not entry.options
-        await manager.async_configure(review["flow_id"], binding)
+        assert counter.rows == []
+        saved = await manager.async_configure(review["flow_id"], binding)
+        assert saved["type"] == "create_entry" and len(counter.rows) == 1
         assert entry.options["quick_controls"] == ["light.desk", "camera.front"]
         assert entry.options["quick_controls_overrides"]["light.desk"]["name"] == "Lamp"
         assert entry.options["quick_controls_style"]["chip_padding"] == "roomy"
@@ -1027,6 +1178,12 @@ async def exercise(hass, a, b, root):
         assert entry.options["quick_controls_overrides"]["light.desk"]["icon_on"] == "bell"
         from custom_components.herald.layout_import import bind_controls, parse_design
         from custom_components.herald.quick_controls import normalize_style
+        typed = parse_design(json.dumps({**design, "style": type_style}), True)
+        panel = bind_controls(typed, ["light.desk", "light.lamp"], {})["quick_controls_style"]
+        assert normalize_style({**panel, "title_font": "serif"}) == panel
+        assert all(panel[k] == v for k, v in type_style.items())
+        assert normalize_style({"chip_font": "ftp://example.invalid", "chip_font_weight": "bold!",
+                                "chip_text_scale": 101}) == {}
         gradient = parse_design(json.dumps({**design, "tiles": [stops, {"gradient_stops": "auto"}]}), True)
         applied = bind_controls(gradient, ["light.desk", "light.lamp"], {})["quick_controls_overrides"]
         assert normalize_style(applied["light.desk"]["style"]) == stops
@@ -1035,17 +1192,103 @@ async def exercise(hass, a, b, root):
                  "other": "keep"}
         mapped = bind_controls(parse_design(json.dumps(design), False), ["light.desk", "camera.front"], local)
         assert mapped["other"] == "keep"
+        stamp = {"pattern": "grid", "pattern_mode": "single", "pattern_x": 100, "pattern_y": 0, "pattern_scale": 600}
+        placed = bind_controls(parse_design(json.dumps({**design, "tiles": [stamp, {}]}), True),
+                               ["light.desk", "camera.front"], mapped)
+        assert normalize_style(placed["quick_controls_overrides"]["light.desk"]["style"]) == {
+            "chip_padding": "compact", **stamp
+        }
+        inherited = bind_controls(parse_design(json.dumps({**design, "tiles": [{"pattern": "inherit"}, {}]}), False),
+                                  ["light.desk", "camera.front"], placed)
+        first = inherited["quick_controls_overrides"]["light.desk"]
+        assert first["style"] == {"chip_padding": "compact"}
+        assert first["confirm"] and first["tap_service"] == "light.toggle"
+        previous = bind_controls(parse_design(json.dumps({**design, "tiles": [
+            {"pattern": "custom", "pattern_tile": tile_mask, "pattern_spacing": "wide", "text_color": "#AAFFBB"}, {}
+        ]}), True), ["light.desk", "camera.front"], local)
+        replaced = bind_controls(parse_design(json.dumps(design), False), ["light.desk", "camera.front"], previous)
+        tile = replaced["quick_controls_overrides"]["light.desk"]
+        assert tile["style"] == {"text_color": "#AAFFBB", "chip_padding": "compact"}, tile
+        assert tile["tap_service"] == "light.toggle" and tile["icon_on"] == "bell"
+        assert previous["quick_controls_overrides"]["light.desk"]["style"]["pattern_tile"] == tile_mask
         assert mapped["quick_controls_overrides"]["light.desk"]["confirm"]
         assert mapped["quick_controls_overrides"]["light.desk"]["tap_service"] == "light.toggle"
         assert not local["quick_controls_overrides"]["light.desk"].get("name")
         old_options = dict(entry.options)
-        review = await import_design({"v": 1, "kind": "look", "name": "Ink",
-                                      "style": {"padding": "compact", "background": "#112233"}})
-        assert review["step_id"] == "review_design", review
-        response = await manager.async_configure(review["flow_id"], {"confirm": True})
-        assert response["type"] == "create_entry" and entry.options == old_options, response
-        print("PASS website import validates, checks tier, confirms bindings and saves one TV Look")
-        from custom_components.herald import studio
+        ink = {"v": 1, "kind": "look", "name": "Ink",
+               "style": {"padding": "compact", "background": "#112233"}}
+        # A Free controls panel used this installation's only import.
+        await verify_old_tv_icons()
+        print("PASS unsupported floating icons prompt for a TV update before or after the Free limit")
+        review = await import_design(ink)
+        assert review["step_id"] == "import_limit" and review["type"] == "menu", review
+        assert review["menu_options"] == ["pro", "check_import", "import_design", "studio"]
+        assert set(review["data_schema"].schema) == {"next_step_id"} and entry.options == old_options
+        flow = review["flow_id"]
+        with patch.object(studio, "live_pro", side_effect=OSError):
+            offline = await manager.async_configure(flow, {"next_step_id": "check_import"})
+        assert "reach" in offline["description_placeholders"]["status"]
+        unpaid = await manager.async_configure(flow, {"next_step_id": "check_import"})
+        assert "Free" in unpaid["description_placeholders"]["status"]
+        again = await manager.async_configure(flow, {"next_step_id": "import_design"})
+        assert again["step_id"] == "import_design" and entry.options == old_options
+        manager.async_abort(flow)
+        # A key entered from the limit menu resumes only that pending design.
+        # Use the same synthetic household key as the normal Pro settings flow.
+        previous_rows = deepcopy(counter.rows)
+        with patch.object(herald_pro, "_PUBLIC_KEY_DER", test_pub_der), patch.object(
+            herald_pro, "async_push_license", return_value="ok"
+        ):
+            pending = await import_design(ink)
+            activate = await manager.async_configure(pending["flow_id"], {"next_step_id": "pro"})
+            blank = await manager.async_configure(activate["flow_id"], {"license_key": " "})
+            assert blank["step_id"] == "pro" and blank["errors"] == {"license_key": "invalid_license"}, blank
+            assert entry.options == old_options and counter.rows == previous_rows
+            with patch.object(herald_pro, "async_get_clientsession") as client:
+                response = client.return_value.post.return_value.__aenter__.return_value
+                response.status = 200
+                for failure in (json.JSONDecodeError("bad JSON", "<html>", 0),
+                                UnicodeDecodeError("utf-8", bytes([255]), 0, 1, "bad text")):
+                    response.json.side_effect = failure
+                    retry = await manager.async_configure(activate["flow_id"], {"license_key": "test-key"})
+                    assert retry["step_id"] == "pro" and retry["errors"] == {"license_key": "cannot_connect"}, retry
+                    assert "test-key" not in str(retry)
+                    assert entry.options == old_options and counter.rows == previous_rows
+            b.flags["pro"] = True
+            resumed = await manager.async_configure(activate["flow_id"], {"license_key": good_tv_token})
+            assert resumed["step_id"] == "review_design" and resumed["description_placeholders"]["name"] == "Ink", resumed
+            assert "Unlimited" in resumed["description_placeholders"]["summary"]
+            assert counter.rows == previous_rows and entry.options == old_options
+            assert good_tv_token not in str(resumed)
+            manager.async_abort(resumed["flow_id"])
+            b.flags["pro"] = False
+            # Back to Studio discards the pending import, even if the user then opens Pro.
+            pending = await import_design(ink)
+            back = await manager.async_configure(pending["flow_id"], {"next_step_id": "studio"})
+            home = await manager.async_configure(back["flow_id"], {"next_step_id": "init"})
+            activate = await manager.async_configure(home["flow_id"], {"next_step_id": "pro"})
+            finished = await manager.async_configure(activate["flow_id"], {"license_key": good_tv_token})
+            assert finished["type"] == "create_entry" and counter.rows == previous_rows
+        print("PASS activation from the import menu resumes review without saving or retaining canceled imports")
+        # A different installation can spend its first import on a Look instead.
+        other_install = studio.Allowance(hass)
+        other_install.rows, other_install.store = [], AsyncMock()
+        with patch.object(studio, "allowance", return_value=other_install):
+            review = await import_design(ink)
+            response = await manager.async_configure(review["flow_id"], {"confirm": True})
+            assert response["type"] == "create_entry" and entry.options == old_options, response
+            assert len(other_install.rows) == 1
+            deadline = other_install.rows[0]["until"]
+            review = await import_design({**ink, "style": {"background": "#333333"}})
+            assert "Free adjustments" in review["description_placeholders"]["summary"]
+            adjusted = await manager.async_configure(review["flow_id"], {"confirm": True})
+            assert adjusted["type"] == "create_entry" and other_install.rows[0]["until"] == deadline
+            review = await import_design({**design, "name": "Ink"})
+            assert review["step_id"] == "import_limit"
+            tier = await manager.async_configure(review["flow_id"], {"next_step_id": "pro"})
+            assert tier["step_id"] == "pro" and entry.options == old_options
+            manager.async_abort(review["flow_id"])
+        print("PASS first save works as a Look or panel, shared limit, same-name type change refused")
 
         with patch.object(studio, "async_get_clientsession") as session:
             post = session.return_value.post
@@ -1076,62 +1319,65 @@ async def exercise(hass, a, b, root):
             assert "report_outcome" not in entry.options
         print("PASS reporting is per attempt, off by default, outcome-only and optional on outages")
 
-        # A controls save and a Look share the two successful imports. Changed
-        # bindings and a new Look style within the original windows remain free.
-        counter = studio.allowance(hass)
-        assert len(counter.rows) == 2
+        # Reload the original installation from disk, adjust a panel and keep the deadline.
         original = [r["until"] for r in counter.rows]
-        for change, values in [
-            ({**design, "labels": ["Light", "Door"]}, binding),
-            ({"v": 1, "kind": "look", "name": "Ink", "style": {"background": "#333333"}}, {"confirm": True}),
-        ]:
-            review = await import_design(change)
-            assert "Free adjustments" in review["description_placeholders"]["summary"], review
-            result = await manager.async_configure(review["flow_id"], values)
-            assert result["type"] == "create_entry", result
-        assert [r["until"] for r in counter.rows] == original
-        third = {**design, "name": "Other"}
+        assert len(original) == 1
         counter.rows = None
-        review = await import_design(third)
-        response = await manager.async_configure(review["flow_id"], binding)
-        assert response["errors"]["base"] == "design_limit", response
+        review = await import_design({**design, "labels": ["Light", "Door"]})
+        assert "Free adjustments" in review["description_placeholders"]["summary"], review
+        result = await manager.async_configure(review["flow_id"], binding)
+        assert result["type"] == "create_entry", result
+        assert [r["until"] for r in counter.rows] == original
+        # An expired controls import can only be verified after the slots are filled.
+        with patch.object(studio, "time", SimpleNamespace(time=lambda: original[0])):
+            panel = {**design, "labels": ["Light", "Door"]}
+            review = await import_design(panel)
+            assert "same entities" in review["description_placeholders"]["summary"]
+            exact = await manager.async_configure(review["flow_id"], binding)
+            assert exact["type"] == "create_entry"
+            before = deepcopy(dict(entry.options))
+            review = await import_design(panel)
+            changed = await manager.async_configure(review["flow_id"], {**binding, "slot_1": "light.hall"})
+            assert changed["step_id"] == "import_limit" and entry.options == before
+            manager.async_abort(review["flow_id"])
+        another = {**design, "name": "Other"}
+        counter.rows = None
+        review = await import_design(another)
+        assert review["step_id"] == "import_limit"
+        back = await manager.async_configure(review["flow_id"], {"next_step_id": "studio"})
+        assert back["step_id"] == "studio"
         manager.async_abort(review["flow_id"])
         assert [r["until"] for r in counter.rows] == original
         box_rt.data["pro"] = True
-        review = await import_design(third)
+        review = await import_design(another)
         # The coordinator still says Pro, but the TV has already been deactivated.
         denied = await manager.async_configure(review["flow_id"], binding)
-        assert denied["errors"]["base"] == "design_limit", denied
+        assert denied["step_id"] == "import_limit", denied
+        before_pro = deepcopy(counter.rows)
+        # A freshly activated TV can resume the same code, even before a poll.
+        box_rt.data["pro"] = False
         b.flags["pro"] = True
+        resumed = await manager.async_configure(review["flow_id"], {"next_step_id": "check_import"})
+        assert resumed["step_id"] == "review_design" and "Unlimited" in resumed["description_placeholders"]["summary"]
+        assert counter.rows == before_pro
+        # The options form can be resubmitted several times before the coordinator polls.
+        for _ in range(2):
+            retry = await manager.async_configure(review["flow_id"], {**binding, "confirm": False})
+            assert retry["step_id"] == "review_design" and retry["errors"] == {"confirm": "confirm_design"}
+            assert "Unlimited" in retry["description_placeholders"]["summary"]
+            assert counter.rows == before_pro
+        b.flags["pro"] = False
+        lost = await manager.async_configure(review["flow_id"], binding)
+        assert lost["step_id"] == "import_limit" and counter.rows == before_pro
+        b.flags["pro"] = True
+        await manager.async_configure(review["flow_id"], {"next_step_id": "check_import"})
         result = await manager.async_configure(review["flow_id"], binding)
-        assert result["type"] == "create_entry" and len(counter.rows) == 2
+        assert result["type"] == "create_entry" and counter.rows == before_pro
         box_rt.data["pro"] = False
         print("PASS Studio shared allowance survives reload, adjustment and Pro bypass")
 
         b.flags["pro"] = False
-        ledger = studio.Allowance(hass)
-        free_tier = AsyncMock(return_value=False)
-        ledger.rows, ledger.store = [], AsyncMock()
-        async def failed_save():
-            raise ValueError
-        try:
-            await ledger.apply("A", "1", "new", free_tier, failed_save)
-        except ValueError:
-            pass
-        assert ledger.rows == []
-        save = AsyncMock()
-        async def put(target, edit, mode="new"):
-            return await ledger.apply(target, edit, mode, free_tier, save)
-        assert await put("A", "1") is None
-        deadline = ledger.rows[0]["until"]
-        with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline - 1)):
-            assert await put("A", "2", "adjust") is None and ledger.rows[0]["until"] == deadline
-        with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline)):
-            assert await put("A", "2") is None and len(ledger.rows) == 1
-            assert await put("A", "3", "adjust") == "design_recheck"
-            assert await asyncio.gather(put("B", "3"), put("C", "4")) == [None, "design_limit"]
-            assert len(ledger.rows) == 2 and save.await_count == 4
-        print("PASS Studio failed save, duplicate retry, fixed expiry and concurrent last import")
+        await studio_allowance_checks(hass)
 
         class ThemeResponse:
             status = 200
@@ -1144,24 +1390,23 @@ async def exercise(hass, a, b, root):
             reply.content = asyncio.StreamReader()
             reply.content.feed_data(json.dumps({"theme": {"code": code, "design": data}}).encode())
             reply.content.feed_eof()
-        mock_theme(third)
+        mock_theme(another)
         with patch.object(studio, "async_get_clientsession") as session:
             session.return_value.get.return_value = reply
             assert await studio.resolve(hass, "https://invalid.example") == "https://invalid.example"
             session.assert_not_called()
-            assert json.loads(await studio.resolve(hass, "ht 7kam r8qw")) == third
+            assert json.loads(await studio.resolve(hass, "ht 7kam r8qw")) == another
             session.return_value.get.assert_called_once_with(
                 f"{herald_pro.PRO_BASE_URL}/v1/themes/HT-7KAM-R8QW", allow_redirects=False)
             mock_theme(look)
             paid = await import_design("HT-7KAM-R8QW")
             assert paid["errors"]["design"] == "design_pro", paid
             manager.async_abort(paid["flow_id"])
-            mock_theme(third)
+            mock_theme(another)
             review = await import_design("HT-7KAM-R8QW")
-            result = await manager.async_configure(review["flow_id"], binding)
-            assert result["errors"]["base"] == "design_limit"
-            manager.async_abort(result["flow_id"])
-            for payload, code in [(third, "HT-BASE-CLAS"), ("x" * 17000, "HT-7KAM-R8QW")]:
+            assert review["step_id"] == "import_limit"
+            manager.async_abort(review["flow_id"])
+            for payload, code in [(another, "HT-BASE-CLAS"), ("x" * 17000, "HT-7KAM-R8QW")]:
                 mock_theme(payload, code)
                 failed = await import_design("HT-7KAM-R8QW")
                 assert failed["errors"]["design"] == "design_lookup", failed
@@ -1174,12 +1419,16 @@ async def exercise(hass, a, b, root):
                 pass
         print("PASS short code lookup is explicit, bounded to Herald and refuses redirects")
 
-        async def theme_menu():
-            page = await manager.async_init(entry.entry_id)
-            return await manager.async_configure(page["flow_id"], {"next_step_id": "themes"})
-
-        free = await theme_menu()
-        assert free["type"] == "abort" and free["reason"] == "theme_pro"
+        free = await submenu("studio")
+        assert free["menu_options"] == ["starter_yaml", "monitor_guide", "import_design", "init"]
+        manager.async_abort(free["flow_id"])
+        for gated in ("share_design", "remove_theme"):
+            box_rt.data["pro"] = True
+            licensed = await submenu("studio")
+            assert licensed["menu_options"] == ["starter_yaml", "monitor_guide", "import_design", "share_design", "remove_theme", "init"]
+            box_rt.data["pro"] = False
+            denied = await manager.async_configure(licensed["flow_id"], {"next_step_id": gated})
+            assert denied["type"] == "abort" and denied["reason"] == "theme_pro"
         box_rt.data["pro"] = True
         previous = deepcopy(dict(entry.options))
         with (patch.object(herald_pro, "_PUBLIC_KEY_DER", test_pub_der),
@@ -1190,7 +1439,7 @@ async def exercise(hass, a, b, root):
             service.post.return_value = reply
 
             async def theme_step(name):
-                menu = await theme_menu()
+                menu = await submenu("studio")
                 return await manager.async_configure(menu["flow_id"], {"next_step_id": name})
 
             first = await theme_step("share_design")
@@ -1263,6 +1512,12 @@ async def exercise(hass, a, b, root):
         box_rt.data = {**(box_rt.data or {}), "style_v3": True, "pro": True, "pro_source": "license"}
         herald_pro._PUBLIC_KEY_DER = test_pub_der
         try:
+            saved_settings = dict(settings.options)
+            standalone = await manager.async_init(settings.entry_id)
+            blank = await manager.async_configure(standalone["flow_id"], {"next_step_id": "pro"})
+            closed = await manager.async_configure(blank["flow_id"], {"license_key": " "})
+            assert closed["type"] == "create_entry" and settings.options == saved_settings
+            print("PASS blank keys preserve saved settings, pending imports and retries after malformed replies")
             pro_menu = await manager.async_init(settings.entry_id)
             assert "pro" in pro_menu["menu_options"], pro_menu
             pro_form = await manager.async_configure(pro_menu["flow_id"], {"next_step_id": "pro"})
@@ -1282,7 +1537,7 @@ async def exercise(hass, a, b, root):
         # T03: Per-TV ADB update options flow (auth error refusal, legacy edition_unknown refusal, enable & preserve QC)
         from custom_components.herald import adb_updater as _adb_upd
 
-        adb_menu = await manager.async_init(entry.entry_id)
+        adb_menu = await submenu("tv_settings")
         assert "adb_updates" in adb_menu["menu_options"], adb_menu
         adb_form = await manager.async_configure(adb_menu["flow_id"], {"next_step_id": "adb_updates"})
         # Opening the ADB updates form does NOT eagerly write a key to disk before the user enables it
@@ -1328,12 +1583,15 @@ async def exercise(hass, a, b, root):
         await box_rt.async_refresh()
         await until(lambda: box_rt.remote_keys is not None)
 
-        rk_init = await manager.async_init(entry.entry_id)
+        rk_init = await submenu("tv_settings")
         assert "remote_keys" in rk_init["menu_options"], rk_init
         assert rk_init["menu_options"].index("remote_keys") < rk_init["menu_options"].index("adb_updates")
         rk_menu = await manager.async_configure(rk_init["flow_id"], {"next_step_id": "remote_keys"})
-        assert rk_menu["menu_options"] == ["remote_keys_add"], rk_menu
+        assert rk_menu["menu_options"] == ["remote_keys_add", "tv_settings"], rk_menu
 
+        settings_menu = await manager.async_configure(rk_menu["flow_id"], {"next_step_id": "tv_settings"})
+        assert settings_menu["menu_options"] == rk_init["menu_options"]
+        rk_menu = await manager.async_configure(settings_menu["flow_id"], {"next_step_id": "remote_keys"})
         rk_add = await manager.async_configure(rk_menu["flow_id"], {"next_step_id": "remote_keys_add"})
         assert rk_add["step_id"] == "remote_keys_add"
         b.next["POST", "remote_keys/learn"] = (408, {"ok": False, "error": "no key"})
@@ -1438,9 +1696,9 @@ async def exercise(hass, a, b, root):
         }
         assert dict(entry.options) == opts_before_rk
 
-        rk_init2 = await manager.async_init(entry.entry_id)
+        rk_init2 = await submenu("tv_settings")
         rk_menu2 = await manager.async_configure(rk_init2["flow_id"], {"next_step_id": "remote_keys"})
-        assert rk_menu2["menu_options"] == ["remote_keys_add", "remote_keys_edit", "remote_keys_remove"], rk_menu2
+        assert rk_menu2["menu_options"] == ["remote_keys_add", "remote_keys_edit", "remote_keys_remove", "tv_settings"], rk_menu2
         rk_pick = await manager.async_configure(rk_menu2["flow_id"], {"next_step_id": "remote_keys_edit"})
         rk_edit = await manager.async_configure(rk_pick["flow_id"], {"key": "netflix"})
         assert rk_edit["step_id"] == "remote_keys_edit", rk_edit
@@ -1473,7 +1731,7 @@ async def exercise(hass, a, b, root):
             ],
         }
 
-        rk_init3 = await manager.async_init(entry.entry_id)
+        rk_init3 = await submenu("tv_settings")
         rk_menu3 = await manager.async_configure(rk_init3["flow_id"], {"next_step_id": "remote_keys"})
         rk_rem = await manager.async_configure(rk_menu3["flow_id"], {"next_step_id": "remote_keys_remove"})
         rk_removed = await manager.async_configure(rk_rem["flow_id"], {"key": "netflix"})
@@ -1486,11 +1744,11 @@ async def exercise(hass, a, b, root):
         # TV control options: menu entry appears only when tv_control_v1 is True and stores tv_volume_enabled.
         b.flags["tv_control_v1"] = False
         await box_rt.async_refresh()
-        no_tv_menu = await manager.async_init(entry.entry_id)
+        no_tv_menu = await submenu("tv_settings")
         assert "tv_control" not in no_tv_menu["menu_options"], no_tv_menu
         b.flags["tv_control_v1"] = True
         await box_rt.async_refresh()
-        tv_menu = await manager.async_init(entry.entry_id)
+        tv_menu = await submenu("tv_settings")
         assert "tv_control" in tv_menu["menu_options"], tv_menu
         assert tv_menu["menu_options"].index("tv_control") < tv_menu["menu_options"].index("adb_updates"), tv_menu
         tv_form = await manager.async_configure(tv_menu["flow_id"], {"next_step_id": "tv_control"})
@@ -1499,7 +1757,7 @@ async def exercise(hass, a, b, root):
         tv_saved = await manager.async_configure(tv_form["flow_id"], {"tv_volume_enabled": True})
         assert tv_saved["type"] == "create_entry", tv_saved
         assert entry.options.get("tv_volume_enabled") is True, entry.options
-        tv_menu2 = await manager.async_init(entry.entry_id)
+        tv_menu2 = await submenu("tv_settings")
         tv_form2 = await manager.async_configure(tv_menu2["flow_id"], {"next_step_id": "tv_control"})
         tv_saved2 = await manager.async_configure(tv_form2["flow_id"], {"tv_volume_enabled": False})
         assert tv_saved2["type"] == "create_entry", tv_saved2
@@ -1512,7 +1770,7 @@ async def exercise(hass, a, b, root):
             b.flags["edition"] = "standard"
             b.flags["tv_state_v1"] = False
             await box_rt.async_refresh()
-            std_menu = await manager.async_init(entry.entry_id)
+            std_menu = await submenu("tv_settings")
             assert "adb_updates" in std_menu["menu_options"], std_menu
             assert "tv_control" in std_menu["menu_options"], std_menu
             std_tv_form = await manager.async_configure(std_menu["flow_id"], {"next_step_id": "tv_control"})
@@ -1522,7 +1780,7 @@ async def exercise(hass, a, b, root):
             b.flags["edition"] = "play"
             b.flags["tv_state_v1"] = False
             await box_rt.async_refresh()
-            play_menu = await manager.async_init(entry.entry_id)
+            play_menu = await submenu("tv_settings")
             assert "adb_updates" not in play_menu["menu_options"], play_menu
             assert "tv_control" in play_menu["menu_options"], play_menu
             play_tv_form = await manager.async_configure(play_menu["flow_id"], {"next_step_id": "tv_control"})
@@ -1539,9 +1797,289 @@ async def exercise(hass, a, b, root):
                 b.flags["tv_state_v1"] = orig_state_tv
             await box_rt.async_refresh()
         print("PASS TV control options flow shows tv_control only with tv_control_v1 and saves tv_volume_enabled")
+        with patch.dict(box_rt.data, edition="play", tv_control_v1=False, remote_keys_v1=False):
+            no_settings = await manager.async_init(entry.entry_id)
+            assert "tv_settings" not in no_settings["menu_options"]
+            manager.async_abort(no_settings["flow_id"])
+        await starter_checks(hass, b, entry, await extra_box())
     finally:
         logging.getLogger().removeHandler(handler)
         await stack.aclose()
+
+
+async def studio_allowance_checks(hass):
+    """Exercise the storage boundary, including data written by older versions."""
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from homeassistant.exceptions import HomeAssistantError
+    from custom_components.herald import studio
+
+    def fixture(rows):
+        ledger = studio.Allowance(hass)
+        ledger.store = AsyncMock()
+        ledger.store.async_load.return_value = {"rows": deepcopy(rows)}
+        return ledger
+
+    free = AsyncMock(return_value=False)
+    pro = AsyncMock(return_value=True)
+    save = AsyncMock()
+    a, b, c = (studio.digest([tv, "look", "Ink"]) for tv in ("TV 1", "TV 2", "TV 3"))
+    first, edit, changed = (studio.digest(x) for x in ("original", "adjustment", "different bindings"))
+    ledger = fixture([])
+    try:
+        await ledger.apply(a, first, "new", free, AsyncMock(side_effect=ValueError))
+        assert False, "Unexpectedly saved an invalid design"
+    except ValueError:
+        pass
+    ledger.store.async_save.assert_not_called()
+    assert ledger.rows == []
+    assert await ledger.apply(b, edit, "pro", free, save) == "design_recheck"
+    save.assert_not_called()
+    assert await ledger.apply(c, first, "pro", pro, save) is None and ledger.rows == []
+    # Two TVs race after both reviews have promised the first save.
+    assert (await ledger.review(a, first))[0] == (await ledger.review(b, first))[0] == "new"
+    assert await asyncio.gather(
+        ledger.apply(a, first, "new", free, save),
+        ledger.apply(b, first, "new", free, save),
+    ) == [None, "design_limit"]
+    assert len(ledger.rows) == 1 and ledger.rows[0]["target"] == a
+    assert save.await_count == 2
+    deadline = ledger.rows[0]["until"]
+    with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline - 1)):
+        assert await ledger.apply(a, edit, "adjust", free, save) is None
+        assert ledger.rows[0]["until"] == deadline
+        assert await ledger.apply(b, edit, "new", free, save) == "design_limit"
+    with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline)):
+        assert (await ledger.review(a, edit))[0] == "retry"
+        assert await ledger.apply(a, edit, "retry", free, save) is None
+        assert await ledger.apply(a, changed, "adjust", free, save) == "design_limit"
+        assert await ledger.apply(a, first, "retry", free, save) == "design_limit"
+        assert len(ledger.rows) == 1 and save.await_count == 4
+    print("PASS one Free import across two TVs, failed save, stale Pro review, fixed expiry and retry")
+
+    # 0.7.7 / 0.7.8 could have two valid windows. Neither is a new credit.
+    rows = [{"target": target, "last": first, "until": deadline + offset}
+            for target, offset in ((a, 0), (b, 300))]
+    old = fixture(rows)
+    with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline - 10)):
+        for target in (a, b):
+            assert (await old.review(target, edit))[0] == "adjust"
+            assert await old.apply(target, edit, "adjust", free, save) is None
+        assert [r["until"] for r in old.rows] == [deadline, deadline + 300]
+        assert await old.apply(c, first, "new", free, save) == "design_limit"
+        old = fixture(old.store.async_save.await_args.args[0]["rows"])
+    with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline)):
+        assert (await old.review(a, edit))[0] == "retry"
+        assert (await old.review(a, changed))[0] == "limit"
+        assert (await old.review(b, changed))[0] == "adjust"
+        assert (await old.review(c, first))[0] == "limit"
+    with patch.object(studio, "time", SimpleNamespace(time=lambda: deadline + 300)):
+        for target in (a, b):
+            assert await old.apply(target, edit, "retry", free, save) is None
+            assert await old.apply(target, changed, "adjust", free, save) == "design_limit"
+        old.store.async_save.assert_not_called()
+    for malformed in (rows + rows[:1], [rows[0], None], [{"until": 0}]):
+        bad = fixture(malformed)
+        try:
+            await bad.review(a, first)
+            assert False, "Invalid import history was accepted"
+        except HomeAssistantError:
+            assert bad.rows is None
+        bad.store.async_save.assert_not_called()
+    failed = fixture([])
+    failed.store.async_save.side_effect = OSError
+    assert await failed.apply(a, first, "new", free, save) is None
+    assert await failed.apply(c, first, "new", free, save) == "design_limit"
+    print("PASS older two-row history keeps both deadlines, invalid history blocked, storage failure retained in memory")
+
+
+async def starter_checks(hass, tv, entry, other):
+    """Use the actual translated code blocks and the ordinary HA service path."""
+    import yaml
+    from homeassistant.helpers import entity_registry as er
+    from fake_herald import action, pair
+
+    await pair(hass, other)
+    registry = er.async_get(hass)
+    notify = registry.async_get_entity_id("notify", "herald", f"{entry.unique_id}_notify")
+    renamed = "notify.renamed_television"
+    registry.async_update_entity(notify, new_entity_id=renamed)
+    await hass.async_block_till_done()
+    manager = hass.config_entries.options
+    path = Path(__file__).parents[2] / "custom_components/herald"
+    assert (path / "translations/en.json").read_bytes() == (path / "strings.json").read_bytes()
+    steps = json.loads((path / "strings.json").read_text())["options"]["step"]
+
+    # HA substitutes values in menu descriptions but displays menu titles literally.
+    for step in steps.values():
+        if "menu_options" in step:
+            assert "{" not in step["title"]
+            assert r"\n" not in step.get("description", "")
+            assert step.get("menu_option_descriptions", {}).keys() <= step["menu_options"].keys()
+    assert "{name}" in steps["init"]["description"]
+
+    async def start():
+        menu = await manager.async_init(entry.entry_id)
+        flow = menu["flow_id"]
+        studio = await manager.async_configure(flow, {"next_step_id": "studio"})
+        assert not any(renamed in v for v in studio["description_placeholders"].values())
+        return await manager.async_configure(flow, {"next_step_id": "starter_yaml"})
+
+    def example(page):
+        text = steps[page["step_id"]]["description"].format(**page["description_placeholders"])
+        for line in text.splitlines():
+            if "https://" in line:
+                assert renamed not in line and "camera.porch" not in line
+        data = yaml.safe_load(text.split("```yaml\n")[1].split("```")[0])
+        assert data["action"] == "herald.show_card"
+        fields = data["data"]
+        assert fields["entity_id"] == renamed and fields["announce"] is False
+        assert fields["style"]["sound"] == fields["style"]["audio_focus"] == "none"
+        return fields
+
+    before = len(tv.seen("POST", "cards"))
+    page = await start()
+    assert page["step_id"] == "starter_yaml"
+    assert (await manager.async_configure(page["flow_id"], {}))["step_id"] == "studio"
+    manager.async_abort(page["flow_id"])
+    page = await start()
+    card = example(page)
+    flow = page["flow_id"]
+    bad = await manager.async_configure(flow, {"camera": "camera.no_such_camera"})
+    assert bad["errors"] == {"camera": "starter_camera"}
+    hass.states.async_set("camera.porch", "idle")
+    selected = await manager.async_configure(flow, {"camera": "camera.porch"})
+    assert selected["step_id"] == "camera_yaml"
+    toggle = example(selected)
+    assert toggle["video"] == {"camera": "camera.porch", "muted": True}
+    assert (await manager.async_configure(flow, {}))["step_id"] == "studio"
+    manager.async_abort(flow)
+    assert len(tv.seen("POST", "cards")) == before
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/live"):
+        for params in (card, toggle, toggle):
+            reply = await action(hass, "show_card", **params)
+            assert list(reply) == [entry.runtime_data.device_id] and next(iter(reply.values()))["ok"]
+    assert len(tv.seen("POST", "cards")) == before + 2
+    assert toggle["id"] not in tv.cards and not other.seen("POST", "cards")
+
+    async def guide():
+        start = await manager.async_init(entry.entry_id)
+        flow_id = start["flow_id"]
+        await manager.async_configure(flow_id, {"next_step_id": "studio"})
+        return await manager.async_configure(flow_id, {"next_step_id": "monitor_guide"})
+
+    async def form():
+        menu = await guide()
+        assert menu["menu_options"] == ["monitor_pairs", "connection_test", "studio"]
+        placeholders = menu["description_placeholders"]
+        assert placeholders["target"] == renamed
+        assert placeholders["motion_url"] == "https://herald.tbrkr.co/recipes.html#motion"
+        return await manager.async_configure(menu["flow_id"], {"next_step_id": "monitor_pairs"})
+
+    from custom_components.herald.monitor_setup import MonitorReport
+    from homeassistant.components.automation.config import async_validate_config_item
+    import re
+    import shutil
+
+    report = MonitorReport()
+    assert "yet" in report.summary()
+    report.observe({"active_monitors": [None, {}, {"id": "bad link](/)"}, {"id": ".unsafe"},
+                                       {"id": "-ok1"}, {"id": ""}, {"id": "x" * 65}]})
+    assert list(report.ids) == ["-ok1"] and "bad link" not in report.summary()
+    report.observe({"active_monitors": [{"id": str(i)} for i in range(20)]})
+    assert len(report.ids) == 16 and "Some entries" in report.summary()
+    report.observe({"active_monitors": []})
+    assert not report.ids and "No active" in report.summary()
+    report.observe({})
+    assert not report.ids and "didn’t report" in report.summary()
+    expected = {"active_monitors": [{"id": "yard", "managed": True}, {"id": "front_watch"}]}
+    with patch.dict(tv.flags, expected):
+        menu = await guide()
+        flow = menu["flow_id"]
+        check = await manager.async_configure(flow, {"next_step_id": "connection_test"})
+        result = check["description_placeholders"]["result"]
+        assert "Monitor report" in result and "`yard` (managed)" in result and "`front_watch`" in result
+        manager.async_abort(flow)
+        box = entry.runtime_data
+        with patch("custom_components.herald.monitor_setup.monotonic", return_value=box.monitor_report._at + 37):
+            assert "37 s ago" in box.monitor_report.summary()
+
+        for sensor in ("left", "right"):
+            hass.states.async_set("binary_sensor." + sensor, "off")
+        hass.states.async_set("camera.driveway", "idle")
+        data = {"monitor_id": "ON", "camera_1": "camera.porch", "camera_2": "camera.driveway"}
+        sensors = {"sensor_1": "binary_sensor.left", "sensor_2": "binary_sensor.right"}
+        initial = len(tv.seen("POST", "monitors"))
+        page = await form()
+        flow = page["flow_id"]
+        assert page["step_id"] == "monitor_pairs" and "`front_watch`" in page["description_placeholders"]["report"]
+        for fields, problem in [
+            ({"monitor_id": "../wrong"}, "monitor_id"),
+            ({"monitor_id": "yard"}, "monitor_conflict"),
+            ({"camera_2": "camera.porch"}, "monitor_duplicate"),
+            ({"camera_2": "camera.not_here"}, "starter_camera"),
+            ({"sensor_1": "binary_sensor.left"}, "monitor_sensor"),
+            ({"sensor_2": "binary_sensor.left"}, "monitor_sensor"),
+            ({**sensors, "sensor_1": sensors["sensor_2"]}, "monitor_duplicate"),
+            ({"motion_only": True}, "monitor_sensor"),
+            ({**sensors, "motion_only": True, "monitor_id": "front_watch"}, "monitor_conflict"),
+        ]:
+            page = await manager.async_configure(flow, {**data, **fields})
+            assert problem in page["errors"].values(), (page, fields)
+        manager.async_abort(flow)
+        root = Path(hass.config.config_dir) / "blueprints/automation/herald"
+        root.mkdir(parents=True, exist_ok=True)
+        source = path.parents[1] / "blueprints/automation/herald/monitor_follow_motion.yaml"
+        shutil.copy2(source, root / source.name)
+        for mode in ("free", "existing", "motion_only"):
+            page = await form()
+            flow = page["flow_id"]
+            fields = data if mode == "free" else {**data, **sensors, "seconds": 15, "motion_only": mode == "motion_only"}
+            page = await manager.async_configure(flow, fields)
+            assert page["step_id"] == "monitor_yaml", page
+            text = steps["monitor_yaml"]["description"].format(**page["description_placeholders"])
+            assert all(renamed not in line and box.device_id not in line for line in text.splitlines() if "https://" in line)
+            blocks = [yaml.safe_load(chunk) for chunk in re.findall(r"```yaml\n(.*?)\n```", text, re.S)]
+            clear = blocks.pop()
+            assert clear == {"action": "herald.clear_card", "data": {"id": "ON", "entity_id": renamed}}
+            if mode != "free":
+                auto = blocks.pop()
+                args = auto["use_blueprint"]["input"]
+                assert args["target_tvs"] == [box.device_id] and args["monitor_id"] == "ON"
+                assert args["behavior"] == mode and args["motion_sensors"] == list(sensors.values())
+                assert args["return_seconds"] == 15 and not args["restore_on_start"]
+                assert args.get("cameras", []) == (["camera.porch", "camera.driveway"] if mode == "motion_only" else [])
+                assert await async_validate_config_item(hass, "automation", auto), auto
+            if mode != "motion_only":
+                show = blocks.pop()
+                assert show["action"] == "herald.show_monitor"
+                assert [s["camera"] for s in show["data"]["streams"]] == ["camera.porch", "camera.driveway"]
+                assert show["data"]["entity_id"] == renamed and show["data"]["id"] == "ON"
+            assert not blocks
+            assert (await manager.async_configure(flow, {}))["step_id"] == "monitor_guide"
+            manager.async_abort(flow)
+        assert len(tv.seen("POST", "monitors")) == initial
+        with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/live"):
+            for step in (show, clear):
+                response = await action(hass, step["action"].split(".")[1], **step["data"])
+                assert list(response) == [box.device_id] and response[box.device_id]["ok"]
+        assert not other.seen("POST", "monitors") and "ON" not in tv.cards
+    page = await form()
+    registry.async_update_entity(renamed, disabled_by=er.RegistryEntryDisabler.USER)
+    blocked = await manager.async_configure(page["flow_id"], data)
+    assert blocked["step_id"] == "starter_unavailable" and not blocked.get("description_placeholders")
+    manager.async_abort(page["flow_id"])
+    print("PASS local monitor IDs, age, paired cameras, Free actions, optional scoped motion and missing targets")
+    for disabled in (True, False):
+        if not disabled:
+            registry.async_remove(renamed)
+        blocked = await start()
+        assert blocked["step_id"] == "starter_unavailable"
+        assert not blocked.get("description_placeholders")
+        assert (await manager.async_configure(blocked["flow_id"], {}))["step_id"] == "studio"
+        manager.async_abort(blocked["flow_id"])
+    print("PASS Starter YAML is local, targets only the renamed TV and never broadcasts without its notify entity")
 
 
 async def migration_checks(hass, entry, box, plain):

@@ -83,15 +83,17 @@ async def exercise(hass, a, b, root):
         assert len(cards("entry_doorbell")) == 2
         card = cards("entry_doorbell")[-1]
         assert card["video"]["crop"]["zoom"] == 130 and card["announce"] is False
-        assert [btn["id"] for btn in card["buttons"]] == ["coming", "expand", "dismiss"]
+        assert [btn["id"] for btn in card["buttons"]] == ["expand", "dismiss", "coming"]
         press = {"type": "card.button", "id": "entry_doorbell", "button": "coming",
-                 "time": int(time.time() * 1000), "seq": 101}
+                 "time": int(time.time() * 1000), "seq": 101, "receipt": "h_" + "c" * 32}
         await y.process_event({**press, "camera_control": True})
         await hass.async_block_till_done()
         assert not notices
         await x.process_event(press)
         await x.process_event(press)
         await hass.async_block_till_done()
+        assert a.seen("POST", "buttons/confirm") == [{"receipt": press["receipt"]}]
+        assert not b.seen("POST", "buttons/confirm")
         assert len(notices) == 1 and notices[0]["message"].startswith("Coming"), notices
         await set_state("binary_sensor.wall_doorbell", "on")
         wall = a.seen("POST", "monitors")[-1]

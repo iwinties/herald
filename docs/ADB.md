@@ -12,7 +12,7 @@ On your computer, install Android platform-tools (`adb` on PATH) and either `aap
 ```sh
 tools/install-adb.sh 192.0.2.10
 # Use this edition for physical remote shortcuts, learned keys, and TV foreground-app / now-playing state.
-tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-0.7.8-remote-shortcut.apk'
+tools/install-adb.sh '<box>:<connection-port>' --apk 'herald-0.8.0-remote-shortcut.apk'
 ```
 
 The helper defaults to TCP port 5555 for a bare host and to `out/herald.apk` (Standard). It installs or updates Herald, then checks the package path and installed version against the APK. Without `aapt2`, it compares the installed and source checksums before reporting the version. Both editions use the same app ID. Choose the edition you want to keep.
@@ -29,7 +29,7 @@ tools/install-adb.sh '<box>:<connection-port>' --start-receiving --port 8080
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.7.8
+version=0.8.0
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 (cd out && sha256sum -c "$apk.sha256")
 tools/adb.sh start
@@ -47,14 +47,14 @@ trap - EXIT
 
 The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<version>.apk`. After the checksum matches, open Herald and follow Setup on the TV.
 
-> **One-click updates.** Enable Network Debugging and **Configure → TV app updates (ADB)** on each paired TV. Install from `update.<tv>_herald_app`. Home Assistant checks the SHA-256 hash and pinned signing certificate first. You can reuse `/config/.storage/androidtv_adbkey`. [Setup and verification](HOME_ASSISTANT.md#what-the-integration-provides)
+> **One-click updates.** Enable Network Debugging and **Configure → TV settings → TV app updates (ADB)** on each paired TV. Install from `update.<tv>_herald_app`. Home Assistant checks the SHA-256 hash and pinned signing certificate first. You can reuse `/config/.storage/androidtv_adbkey`. [Setup and verification](HOME_ASSISTANT.md#what-the-integration-provides)
 
 **Manual setup.** Connect to the TV, install the verified APK and enable receiving. For container ADB, keep the container running, replace `adb` with `tools/adb.sh` and use the path under `/apk/`. Finish with `tools/adb.sh stop`.
 
 ```bash
 set -eo pipefail
 serial=192.0.2.10:5555
-version=0.7.8  # Set this to the release you downloaded.
+version=0.8.0  # Set this to the release you downloaded.
 apk="herald-$version.apk"  # Or herald-$version-remote-shortcut.apk
 sha256sum -c "$apk.sha256"
 adb connect "$serial"

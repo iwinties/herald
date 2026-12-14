@@ -186,7 +186,12 @@ final class Api {
                 status.put("style_v2", true);
                 status.put("style_v3", true);
                 status.put("gradient_stops_v1", true);
+                status.put("typography_v1", true);
+                status.put("surface_detail_v1", true);
                 status.put("style_v4", true);
+                status.put("floating_icons_v1", true);
+                status.put("button_receipts_v1", true);
+                status.put("shared_replies_v1", true);
                 status.put("style_v5", true);
                 status.put("focus_hold_v1", true);
                 status.put("monitor_select_v1", true);
@@ -272,6 +277,17 @@ final class Api {
             case "/v1/webrtc":
                 method(req, "GET");
                 return Json.fields("ok", true, "stream", events.stream, "tokens", WebRtcSessions.list(client));
+            case "/v1/buttons/reply":
+                method(req, "POST");
+                entitlements.requirePro("shared camera replies");
+                return Json.fields("ok", true, "applied", cards.reply(new SharedReply.Update(body(req, in))));
+            case "/v1/buttons/confirm":
+                method(req, "POST");
+                Map<String,Object> confirmation = body(req, in);
+                if (confirmation.size() != 1 || !(confirmation.get("receipt") instanceof String)
+                        || !((String) confirmation.get("receipt")).matches("h_[0-9a-f]{32}"))
+                    throw CardSpec.bad("receipt");
+                return Json.fields("ok", true, "applied", cards.confirmButton((String) confirmation.get("receipt")));
             case "/v1/monitors/focus":
                 method(req, "POST");
                 return cards.focusMonitor(null);
