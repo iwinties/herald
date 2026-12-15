@@ -1,6 +1,6 @@
 # Install and pair Herald
 
-Herald runs on Android TV and Google TV with Android 8 or later.
+Herald runs on Android TV and Google TV with Android 8 or later. [Watch the 2-minute setup video](https://youtu.be/w-hY7ra9Dtk).
 
 ### Sideload the TV app
 
@@ -11,7 +11,7 @@ Choose an APK from the [official release page](https://github.com/iwinties/heral
 | **Standard** · `herald-<version>.apk` | Alerts, announcements, cameras, clock, status chips, the HUD, Home Assistant controls and the app list. Pro adds app launch and `AudioManager` controls. Standard omits Accessibility, Usage Access and Notification Access. |
 | **Remote shortcut** · `herald-<version>-remote-shortcut.apk` | Everything in Standard, plus remote keys (Accessibility), the current app (Usage Access) and media details and artwork (Notification Access). You choose which permissions to allow. |
 
-1. Download the APK in your TV browser or transfer it to the TV and open it in a file manager.
+1. Enter **`7352769`** (**Standard**) or **`9414112`** (**Remote shortcut**) in Downloader, download the APK in your TV browser, or transfer it to the TV and open it in a file manager.
 2. Open the APK. If prompted, allow the browser or file manager under **Install unknown apps** or **Unknown sources**. Open the APK again.
 3. Choose **Install** or **Update**, then **Open**. You can turn off the installer permission afterward.
 
@@ -27,7 +27,7 @@ Choose an update method. Herald itself never needs **Install unknown apps**.
 
 - **Home Assistant over local ADB.** On the paired TV entry, open **Configure → TV settings → TV app updates (ADB)**. Use `update.<tv>_herald_app` for one-click updates. Home Assistant checks the SHA-256 hash and release signature and keeps Accessibility enabled. For 0.6.3 or earlier, choose **Standard** or **Remote shortcut** manually. From 0.7.0 on, choose **Match the TV** for automatic detection. [Home Assistant integration](HOME_ASSISTANT.md#what-the-integration-provides)
 - **Obtainium.** Track GitHub releases on your TV with the preset for [Standard](obtainium/herald-standard.json) or [Remote shortcut](obtainium/herald-remote-shortcut.json).
-- **Downloader or TV browser.** Open **About → Update Herald** for a QR code and the link for your edition (`herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut`). Select **Check for update** to check GitHub on demand.
+- **Downloader or TV browser.** Enter **`7352769`** (**Standard**) or **`9414112`** (**Remote shortcut**) in Downloader, or open **About → Update Herald** for a QR code and the link for your edition (`herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut`). Select **Check for update** to check GitHub on demand.
 
 ### Set up with the remote
 

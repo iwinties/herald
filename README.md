@@ -8,7 +8,9 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 **New in 0.9.0** · Richer [Quick Controls](docs/QUICK_CONTROLS.md#a-second-action-on-one-tile) for thermostats, media players and covers (with hold-**OK** secondary arrows and [`herald.set_quick_controls`](docs/QUICK_CONTROLS.md#change-the-panel-from-an-automation) on Pro), full-opacity cards on Android 12+, standalone [smart-home & MQTT guides](docs/WITHOUT_HOME_ASSISTANT.md), and the local TV Companion protocol.
 
-**Coming soon — Herald Companion for iOS & Android** · Dedicated local-only phone apps are on the way for sending cards, photos, voice notes, cameras, remote controls and Design Studio Looks directly to your TV with no Home Assistant required. **[Join the beta & launch waitlist at herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)**.
+**Companion apps for iPhone and Android are in beta** · Pair a phone with the TV by QR code to send cards, photos, voice notes and cameras, and get the TV remote’s reply back on the phone. No Home Assistant needed. Free to join at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta), and feedback from different TVs helps most.
+
+**New here?** Watch the [2-minute setup](https://youtu.be/w-hY7ra9Dtk) or the [90-second demo](https://youtu.be/QezYU7b5qIc). On the TV, the Downloader codes **`7352769`** (**Standard**) and **`9414112`** (**Remote shortcut**) fetch the latest APK.
 
 **Earlier highlight (0.8.0)** · [Try Glass Orchid in Design Studio](https://herald.tbrkr.co/editor.html?ref=github#look.glass-orchid). Choose **Move and resize light → Fill the card** to spread the petals behind the message. [Explore 44 Looks](docs/STYLES.md#named-looks) and compare any design with Free before you save. Previews and YAML are free. Applying the Pro Looks on your TV requires Pro.
 
@@ -20,11 +22,11 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 **[Studio privacy](docs/PRIVACY.md#private-studio-examples)** · When private review is available, Studio automatically saves valid drafts and exports for the maintainer for up to 30 days. These can include Home Assistant entity IDs, actions, messages, spoken replies and original pattern images. Choose **Keep local** before editing to keep your drafts on this device.
 
-**Companion protocol in 0.9.0** · [Pair a phone without Home Assistant](docs/COMPANION.md) over local HTTPS. Dedicated iOS and Android Companion apps are coming soon — [sign up at herald.tbrkr.co/beta](https://herald.tbrkr.co/beta) for beta access and launch updates.
+**Companion protocol in 0.9.0** · [Pair a phone without Home Assistant](docs/COMPANION.md) over local HTTPS. The iPhone and Android companion apps use it and are in beta now at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta).
 
 ## Get started
 
-1. **Install Herald.** Choose an APK from the [latest release](https://github.com/iwinties/herald/releases/latest). Both editions work with Free and Pro. [Install on your TV](docs/SETUP.md#sideload-the-tv-app) or [use ADB](docs/SETUP.md#install-with-adb).
+1. **Install Herald.** Choose an APK from the [latest release](https://github.com/iwinties/herald/releases/latest), or enter **`7352769`** (**Standard**) or **`9414112`** (**Remote shortcut**) in Downloader on your TV. Both editions work with Free and Pro. [Install on your TV](docs/SETUP.md#sideload-the-tv-app) or [use ADB](docs/SETUP.md#install-with-adb).
 2. **Try a card.** On your TV, open **Herald → Setup**. Turn on **Show cards over other apps**, choose **Test card**, then **Start receiving**.
 3. **Pair Home Assistant.** [Install Herald from Marketplace or HACS](docs/HOME_ASSISTANT.md#install) and add your TV. Check that the fingerprints match before you enter the code. To check the connection, choose [**Configure → Test connection**](docs/HOME_ASSISTANT.md#test-the-tv-connection).
 4. **Send your first action.** Open [**Configure → Design Studio → Starter YAML**](docs/HOME_ASSISTANT.md#starter-yaml) to copy a quiet card or a camera toggle with your TV already selected.
@@ -42,7 +44,7 @@ You can also send alerts from [Google Home and Apple Home](docs/GOOGLE_APPLE_HOM
 
 ## Highlights
 
-- **Answer the door.** Show a live camera over your program. [Use the remote](docs/CAMERAS.md) to run a Home Assistant action, play a reply on a speaker at the door or do both. The [doorbell blueprint](docs/HOME_ASSISTANT.md#blueprints) fits three replies and Dismiss on Free.
+- **Answer the door.** Show a live camera over your program. [Use the remote](docs/CAMERAS.md) to run a Home Assistant action, play a reply on a speaker at the door or do both. The [doorbell blueprint](docs/HOME_ASSISTANT.md#blueprints) fits two replies with Expand and Dismiss, or three with Dismiss, on Free.
 - **Use the remote.** Open [Quick Controls](docs/QUICK_CONTROLS.md) to control lights and see live sensors. With Pro, you can also press Red for a movie scene or double-press it to turn on the porch light.
 - **Design a card or panel.** Preview [all 44 Looks](docs/STYLES.md#named-looks) on TV. [Try Levitate](https://herald.tbrkr.co/editor.html?ref=github#look.levitate) in Studio. Change the colors, resize the panes or try one of the other [glass Looks](docs/STYLES.md#glass-looks). Choose from 128 popular Google Fonts. [Build a Home Assistant action](docs/CAMERAS.md#generate-the-yaml) with a preview, buttons and ready-to-copy YAML. [Apply your design in Home Assistant](docs/QUICK_CONTROLS.md#design-a-layout-in-your-browser). Editing is free.
 
@@ -63,7 +65,7 @@ You can also send alerts from [Google Home and Apple Home](docs/GOOGLE_APPLE_HOM
 
 Free includes unlimited local notifications, live cameras, animated GIFs and voice announcements on TVs and Cast speakers. [Herald Pro](https://herald.tbrkr.co/?ref=github#pro) continues to work as-is at **$5.99 once for your whole household** with no subscription. Where offered, the $19.99 Supporter purchase includes the same features.
 
-> **Heads-up on mobile apps & pricing:** When the iOS and Android Companion apps launch for local-only control outside Home Assistant, some mobile features may introduce an updated pricing model. **All existing Herald Pro and Supporter Edition purchasers are grandfathered in with full access** — so if you’re thinking about upgrading, now is a great time to jump in at the current **$5.99** price while you can! [Join the mobile beta waitlist →](https://herald.tbrkr.co/beta)
+> **Pricing note:** If the companion apps bring a different pricing model later, everyone who already bought Herald Pro or Supporter Edition keeps full access. [Join the open beta →](https://herald.tbrkr.co/beta)
 
 | Feature | Free | Herald Pro adds |
 |---|---|---|
@@ -85,6 +87,6 @@ To activate a GitHub edition, open **Herald Pro → Activate by phone** on the T
 - [Home Assistant features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
 - [Herald without Home Assistant](docs/WITHOUT_HOME_ASSISTANT.md) · [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md) · [MQTT topics](docs/MQTT.md) · [ntfy](docs/NTFY.md)
 - [Local HTTPS API and events](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [0.9.0 changes and upgrade notes](CHANGELOG.md#090) · [Mobile beta signup](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [0.9.0 changes and upgrade notes](CHANGELOG.md#090) · [iOS & Android beta](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

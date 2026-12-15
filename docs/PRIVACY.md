@@ -37,7 +37,7 @@ Herald Companion talks directly to the TVs you pair over your local network usin
 
 ### Private Studio examples
 
-When this feature is available, the Look, Quick Controls and HA YAML editors share examples with Herald’s maintainer by default. Choose **Keep local** before editing to stop sharing from this browser. You’ll find it above the editor, in the pattern dialog and at the bottom of the page. **Share examples** turns it back on. The browser remembers only the off setting. Studio skips examples when offline, embedded or using Do Not Track or Global Privacy Control.
+When this feature is available, the Look, Quick Controls and HA YAML editors share examples with Herald’s maintainer by default. Choose **Keep local** before editing to stop sharing from this browser. You’ll find it in the pattern dialog and at the bottom of the page. **Share examples** turns it back on. The browser remembers only the off setting. Studio skips examples when offline, embedded or using Do Not Track or Global Privacy Control.
 
 After four seconds without another edit, Studio can send an example even if you never export anything. It can also send one when you copy a design or YAML, or download YAML. Examples help the maintainer reproduce layout issues and see which features people use together.
 
@@ -135,7 +135,7 @@ If you choose a Google Font (`google:<Family>`) for a clock, card, chip or Look,
 
 On a GitHub edition, opening **About → Update Herald** makes no network request. Choosing **Check for update** sends one HTTPS `GET` request to `https://herald.tbrkr.co/v1/latest` for the latest GitHub release version. It sends no device ID, token or cookies.
 
-Scanning the QR code or opening `herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut` redirects your browser or Downloader to the matching APK on `github.com/iwinties/herald/releases`.
+Scanning the QR code or opening `herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut` redirects your browser or Downloader to the matching APK on `github.com/iwinties/herald/releases`. Downloader codes `7352769` and `9414112` resolve through `go.aftvnews.com` (operated by AFTVnews under its privacy policy) before redirecting to those links.
 
 If you enable **Configure → TV settings → TV app updates (ADB)** and choose **Install** on `update.<tv>_herald_app`, Home Assistant downloads the signed APK and `.sha256` file from `github.com/iwinties/herald/releases`. It verifies the APK and sends it to the TV over your local network.
 
