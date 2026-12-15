@@ -770,6 +770,8 @@ set_chip:
                 keep: {label: Keep chip after pressing OK, selector: {boolean: {}}}
                 step: {label: Adjust with remote arrows (requires keep), selector: {boolean: {}}}
                 step_hint: {label: "Step hint (e.g. Brightness, Volume)", selector: {text: {}}}
+                alt: {label: "Second pair of arrows while held (Pro, requires keep)", selector: {boolean: {}}}
+                alt_hint: {label: "Second arrows hint (e.g. Track, Mode)", selector: {text: {}}}
                 confirm: {label: Press OK twice to confirm, selector: {boolean: {}}}
                 confirm_label: {label: Confirmation message, selector: {text: {}}}
         occurrence:
@@ -1313,6 +1315,98 @@ delete_look:
       required: true
       selector:
         text: {}
+
+set_quick_controls:
+  name: Change Quick Controls panel
+  description: Change how Quick Controls look on the selected TVs with Herald Pro. Saves the same settings as Configure → Quick Controls. Leave targets empty for all paired TVs.
+  fields:
+    device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
+    entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
+    appearance:
+      name: Control appearance
+      description: Choose the tile shape. Only the settings you fill in change.
+      selector:
+        select:
+          options:
+          - {label: Quick Controls cards, value: quick_control}
+          - {label: Square tiles, value: square}
+          - {label: Control tiles, value: tile}
+          - {label: Icons only, value: icon}
+          - {label: Status chips, value: chip}
+          - {label: Compact dock, value: compact}
+    position:
+      name: HUD position
+      selector:
+        select:
+          options:
+          - {label: Top left, value: top_left}
+          - {label: Top, value: top}
+          - {label: Top right, value: top_right}
+          - {label: Bottom left, value: bottom_left}
+          - {label: Bottom, value: bottom}
+          - {label: Bottom right, value: bottom_right}
+    layout:
+      name: Bar layout
+      selector:
+        select:
+          options:
+          - {label: Match TV default, value: auto}
+          - {label: Horizontal row, value: row}
+          - {label: Vertical column, value: column}
+          - {label: Two-column grid, value: grid}
+    dock:
+      name: Dock backdrop
+      selector:
+        select:
+          options:
+          - {label: Floating (no background), value: none}
+          - {label: Subtle dark backdrop, value: scrim}
+          - {label: Panel, value: panel}
+    panel:
+      name: Panel details
+      collapsed: true
+      fields:
+        look:
+          name: Look
+          description: Enter a Look’s ID or exact name, or inherit to match the TV’s status chips.
+          example: quick-controls
+          selector:
+            text: {}
+        title:
+          name: Panel title
+          description: Enter up to 40 characters on one line. Leave empty in YAML to hide the title.
+          selector:
+            text: {}
+        show_clock:
+          name: Show clock in panel header
+          selector:
+            boolean: {}
+        on_color:
+          name: Color when on
+          description: "Use auto, sky, amber, lavender, coral, mint, #RRGGBB or #AARRGGBB."
+          example: amber
+          selector:
+            text: {}
+        dock_color:
+          name: Panel background color
+          description: "Use auto for the Look’s color, #RRGGBB or #AARRGGBB."
+          selector:
+            text: {}
+        dock_opacity:
+          name: Panel background opacity
+          description: Use auto, or 0–100. Herald rounds to the nearest 5.
+          example: "90"
+          selector:
+            text: {}
+        transition:
+          name: Open and close animation
+          selector:
+            select:
+              options:
+              - {label: Auto, value: auto}
+              - {label: Slide from the edge and fade, value: slide}
+              - {label: Fade in and out, value: fade}
+              - {label: None, value: none}
 
 set_hud:
   name: TV status overlay

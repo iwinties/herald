@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import sys
+import time
 
 from copy import deepcopy
 from pathlib import Path
@@ -13,6 +14,7 @@ from unittest.mock import patch
 
 from fake_herald import FakeHerald, begin, run, step, until
 from homeassistant import loader
+from homeassistant.core import callback
 from homeassistant.helpers import issue_registry
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
@@ -562,7 +564,7 @@ async def exercise(hass, a, b, root):
         result = await manager.async_configure(probe_id, {"next_step_id": "connection_test"})
         description = result["description_placeholders"]["result"]
         assert "Connected and authenticated" in description, result
-        assert "Remote shortcut" in description and "0.8.0" in description
+        assert "Remote shortcut" in description and "0.9.0" in description
         assert "Android screen" in description and "woke 11 s ago" in description
         b.flags.pop("screen_changed_s")
         assert "Overlay" in description and "Now playing" in description
@@ -1531,6 +1533,51 @@ async def exercise(hass, a, b, root):
             sp_diag = await async_get_config_entry_diagnostics(hass, settings)
             assert sp_diag["options"]["pro_license_configured"] is True
             assert good_token not in str(sp_diag)
+
+            # A subscription entered later doesn't replace the saved permanent license. Clearing it first does.
+            handled = {}
+            stop_listening = hass.bus.async_listen(
+                "herald_event", callback(lambda e: handled.update({e.data["device_id"]: e.data["seq"]}))
+            )
+            before = len(b.events)
+
+            async def enter(**form):
+                sent = len(b.seen("POST", "license"))
+                menu = await manager.async_init(settings.entry_id)
+                page = await manager.async_configure(menu["flow_id"], {"next_step_id": "pro"})
+                done = await manager.async_configure(page["flow_id"], form)
+                assert done["type"] == "create_entry", done
+                # The TV answers a push with license.changed. Home Assistant saves the TV's license when it
+                # handles that event, so let it finish before the next step clears the license.
+                # Handling one can push again, so look at the newest each time.
+                def echoes():
+                    return [e["seq"] for e in b.events[before:] if e["type"] == "license.changed"]
+
+                if len(b.seen("POST", "license")) > sent:
+                    await until(lambda: handled.get(box_rt.device_id, 0) >= echoes()[-1])
+                return settings.options.get("pro_license_token"), await herald_pro.async_stored_token(hass)
+
+            def pushed():
+                return [body["token"] for body in b.seen("POST", "license")]
+
+            def echoes():
+                return [e["seq"] for e in b.events[before:] if e["type"] == "license.changed"]
+
+            monthly = sign_test_pro_token(test_priv, "sub_cfg_flow_1", exp=int(time.time()) + 3600)
+            # The TV has the stored permanent license. A weaker key is never sent and keeps per-TV opt-outs.
+            b.install_license(good_token)
+            await until(lambda: handled.get(box_rt.device_id, 0) >= echoes()[-1] if echoes() else False)
+            await herald_pro.async_set_device_opt_out(hass, "tv-that-said-no", True)
+            assert await enter(license_key=monthly) == (good_token, good_token)
+            assert monthly not in pushed(), pushed()
+            assert b.license_token == good_token
+            assert "tv-that-said-no" in hass.data["herald"]["pro_opted_out"]
+            assert await enter(clear_license=True) == (None, None)
+            assert await enter(license_key=monthly) == (monthly, monthly)
+            assert await enter(license_key=good_token) == (good_token, good_token)
+            assert b.license_token == good_token and monthly not in pushed(), pushed()
+            stop_listening()
+            print("PASS a subscription key keeps a saved permanent license until it is cleared, and never reaches a TV")
         finally:
             herald_pro._PUBLIC_KEY_DER = orig_pub_der
         print("PASS TV quick-control options default to bottom_right grid/square/panel, validate & clear Quick Controls fields, and show entity names in labels")

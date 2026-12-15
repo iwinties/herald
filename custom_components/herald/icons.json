@@ -72,6 +72,12 @@
     "delete_look": {
       "service": "mdi:delete-outline"
     },
+    "set_quick_controls": {
+      "service": "mdi:view-dashboard-edit-outline",
+      "sections": {
+        "panel": "mdi:palette-outline"
+      }
+    },
     "set_hud": {
       "service": "mdi:television-guide"
     },

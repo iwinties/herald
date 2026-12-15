@@ -34,11 +34,13 @@ def make_test_pro_keypair():
     return priv, pub_der
 
 
-def sign_test_pro_token(priv, claim_id="ord_test_1", *, iat=1700000000, exp=None):
+def sign_test_pro_token(priv, claim_id="ord_test_1", *, iat=1700000000, exp=None, companion=None):
     """Sign a real HRLD1 ECDSA P-256 DER license token matching LicenseToken.java and pro.py."""
     claim = {"v": 1, "tier": "pro", "id": claim_id, "iat": iat}
     if exp is not None:
         claim["exp"] = exp
+    if companion is not None:
+        claim["companion"] = companion
     payload_b64 = base64.urlsafe_b64encode(json.dumps(claim, separators=(",", ":")).encode("utf-8")).rstrip(b"=").decode("ascii")
     sig_der = priv.sign(f"HRLD1.{payload_b64}".encode("utf-8"), ec.ECDSA(hashes.SHA256()))
     sig_b64 = base64.urlsafe_b64encode(sig_der).rstrip(b"=").decode("ascii")
@@ -131,6 +133,7 @@ class FakeHerald:
         self.calls = []
         self.public_auth_seen = False
         self.next = {}
+        self.broken = {}  # (method, path): (status, body), answered every time until removed
         self.drop_after_read = set()
         self.drops = set()
         self.delays = {}
@@ -221,6 +224,7 @@ class FakeHerald:
             "media_headers_v1": True,
             "animated_gif_v1": True,
             "focus_ring_v1": True,
+            "chip_alt_v1": True,
             "tv_state_v1": True,
             "tv_control_v1": True,
             "tv": {
@@ -236,6 +240,7 @@ class FakeHerald:
             },
             "pro": True,
             "pro_source": "license",
+            "companion_pro": True,
             "edition": "remote_shortcut",
             "screen_on": True,
             "sound_playing": False,
@@ -288,6 +293,37 @@ class FakeHerald:
         self.events.clear()
         self.wake.set()
         self.wake = asyncio.Event()
+
+    def license_report(self):
+        """The fields a 0.9 TV adds to its license replies and events."""
+        report = {"companion_pro": bool(self.flags["companion_pro"])} if "companion_pro" in self.flags else {}
+        if "pro_expires_at" in self.flags:
+            report["expires_at"] = self.flags["pro_expires_at"]
+        return report
+
+    def license_claims(self):
+        """What GET /v1/license adds for an installed license, on 0.8 and 0.9 alike."""
+        if not self.license_token or self.flags.get("pro") is False:
+            return {}
+        payload = self.license_token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        out = {"id": claims["id"], "issued_at": claims["iat"]}
+        if "exp" in claims:
+            out["expires_at"] = claims["exp"]
+        return out
+
+    def install_license(self, token):
+        """Activate a license and announce it. Like a TV before 0.9, this takes any license it is offered."""
+        payload = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        self.license_token = token
+        self.flags.update(pro=True, pro_source="license")
+        self.flags.pop("pro_expires_at", None)
+        if "companion_pro" in self.flags:
+            self.flags["companion_pro"] = claims.get("companion") is True or claims["iat"] < 1798761600
+            if "exp" in claims:
+                self.flags["pro_expires_at"] = claims["exp"]
+        self.emit("license.changed", pro=True, source="license", **self.license_report())
 
     def seen(self, method, path):
         return [body for m, p, body in self.calls if m == method and p == path]
@@ -401,7 +437,7 @@ class FakeHerald:
             return web.Response()
         if delay := self.delays.get((method, path)):
             await asyncio.sleep(delay)
-        if preset := self.next.pop((method, path), None):
+        if preset := self.next.pop((method, path), None) or self.broken.get((method, path)):
             return web.json_response(preset[1], status=preset[0])
         from custom_components.herald.quick_controls import BUILTIN_LOOKS as builtins
 
@@ -487,22 +523,23 @@ class FakeHerald:
             )
         if path == "license":
             if method == "GET":
-                return ok(pro=bool(self.flags.get("pro", True)), source=self.flags.get("pro_source", "license"))
+                return ok(**{"pro": bool(self.flags.get("pro", True)), "source": self.flags.get("pro_source", "license"),
+                             **self.license_claims(), **self.license_report()})
             if method == "DELETE":
                 self.license_token = None
                 self.flags["pro"] = False
                 self.flags["pro_source"] = "free"
-                self.emit("license.changed", pro=False, source="free")
-                return ok(pro=False, source="free")
+                self.flags.pop("pro_expires_at", None)
+                if "companion_pro" in self.flags:
+                    self.flags["companion_pro"] = False
+                self.emit("license.changed", pro=False, source="free", **self.license_report())
+                return ok(pro=False, source="free", **self.license_report())
             if method == "POST":
                 tok = (body or {}).get("token")
                 if not isinstance(tok, str) or not tok.startswith("HRLD1."):
                     return fail(400, "invalid license")
-                self.license_token = tok
-                self.flags["pro"] = True
-                self.flags["pro_source"] = "license"
-                self.emit("license.changed", pro=True, source="license")
-                return ok(pro=True, source="license")
+                self.install_license(tok)
+                return ok(pro=True, source="license", **self.license_report())
         if path == "license/export" and method == "GET":
             return ok(token=self.license_token)
         if path == "remote_keys":

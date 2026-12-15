@@ -115,6 +115,31 @@ final class ChipLayout {
         return move(groups, actions, index, key, vertical ? "column" : "row");
     }
 
+    /**
+     * What an arrow does to the focused chip: "step_up", "step_down", "alt_up", "alt_down", or null to move focus.
+     * Rows step with Up and Down, columns and grids with Left and Right. Holding OK keeps focus on the chip: a grid then
+     * steps, and the other pair of arrows reaches the chip's second action. A chip with one of the two uses every arrow.
+     */
+    static String arrow(int key, boolean grid, boolean vertical, boolean step, boolean alt, boolean adjusting) {
+        boolean stepAxis = (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT) == (grid || vertical);
+        String direction = key == KeyPolicy.UP || key == KeyPolicy.RIGHT ? "up" : "down";
+        if (!adjusting) return step && stepAxis && !grid ? "step_" + direction : null;
+        if (step && (stepAxis || grid && !alt)) return "step_" + direction;
+        return alt ? "alt_" + direction : null;
+    }
+
+    /** The key caps for stepping and for the second action in the focus tooltip; null hides one. */
+    static String[] arrowCaps(boolean grid, boolean vertical, boolean step, boolean alt, boolean adjustOnOk, boolean adjusting) {
+        boolean sideways = grid || vertical;
+        String stepCap = !step ? null
+                : grid && !adjusting ? (adjustOnOk ? null : "Hold OK")
+                : sideways ? "←→" : "↑↓";
+        String altCap = !alt ? null
+                : adjusting ? (step && sideways ? "↑↓" : "←→")
+                : adjustOnOk || grid && step ? null : "Hold OK";
+        return new String[]{stepCap, altCap};
+    }
+
     /** Stable identity for a pending confirmation: chip id + button id + displayed label + occurrence. */
     static String confirmKey(String id, Map<?, ?> button, Object occurrence) {
         String btnId = button != null && button.get("id") != null ? String.valueOf(button.get("id")) : "";

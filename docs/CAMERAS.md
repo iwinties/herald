@@ -2,13 +2,15 @@
 
 Show the front door over a movie. Choose **Coming**, **Leave it**, **Expand** or **Dismiss** with the TV remote. Home Assistant can play a sentence on a speaker, turn on a light or run an existing script. The visitor hears a reply only if you set up a speaker or an action that can play it outside.
 
-[Open the Studio YAML editor](https://herald.tbrkr.co/editor.html?mode=yaml) · [Install Herald](HOME_ASSISTANT.md#install) · [Compare camera playback](HOME_ASSISTANT.md#test-a-camera-on-one-tv)
+[Open the Studio YAML editor](https://herald.tbrkr.co/editor.html?mode=yaml) · [Install Herald](HOME_ASSISTANT.md#install) · [Compare camera playback](HOME_ASSISTANT.md#test-a-camera-on-one-tv) · [Google Home, Apple Home & local bridges](GOOGLE_APPLE_HOME.md)
 
 Prefer a regular automation? [Copy a doorbell trigger and a reply](../examples/automations.md#doorbell-and-a-reply) or [show both cameras](../examples/automations.md#doorbell-camera-wall). If a local go2rtc feed takes a while to appear, [check WebRTC startup](HOME_ASSISTANT.md#local-webrtc-startup).
 
+In the [0.9 phone preview](COMPANION.md#share-a-camera-on-the-tv), you can also save a source on the TV and open it from a household phone without Home Assistant. That view offers Expand and Dismiss. The speaker actions below use Home Assistant.
+
 ## Set up one camera
 
-1. Update the TV app and the Home Assistant integration to 0.8.0. Restart Home Assistant after the integration update. Reimport the [doorbell or motion camera blueprint](../blueprints/automation/herald/doorbell_camera_pip.yaml) and review your existing automation.
+1. Update the TV app and the Home Assistant integration to 0.9.0. Restart Home Assistant after the integration update. Reimport the [doorbell or motion camera blueprint](../blueprints/automation/herald/doorbell_camera_pip.yaml) and review your existing automation.
 2. Choose a doorbell or motion sensor, the camera and one paired TV for your first test. Leaving the TV list empty sends the card to all paired TVs.
 3. For a binary sensor, the card can stay open until motion clears. Set **Longest time on screen** to `0` for that behavior, subject to the TV’s sticky limit. An `event` entity fires on a fresh timestamp. Set **Event type** to a specific value such as `ding` if the same entity reports several events. A zero timeout becomes 30 seconds for events and shortcuts.
 4. Optionally choose a snapshot camera with a timestamp from the past two minutes. A still can fill the gap while live video starts. A missing, stale or inaccessible still does not establish whether the live stream works.

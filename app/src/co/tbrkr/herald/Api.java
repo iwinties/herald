@@ -25,6 +25,9 @@ final class Api {
     private final ImageStore images;
     private final Backend backend;
     private final Auth auth;
+    private final Companion companion;
+    final PhoneLooks phoneLooks;
+    final PhoneImages phoneImages;
     private final EventLog events;
     interface PortChange {
         void afterReply(int revision, int port);
@@ -55,6 +58,9 @@ final class Api {
         this.model = model;
         this.version = version;
         this.entitlements = entitlements == null ? Entitlements.memory(true) : entitlements;
+        this.phoneLooks = new PhoneLooks(auth, settings);
+        this.phoneImages = new PhoneImages(auth, images.phones);
+        this.companion = new Companion(backend, auth, settings, cards, id, this.entitlements, phoneLooks, phoneImages);
     }
 
     void handle(InputStream in, OutputStream out) throws IOException {
@@ -68,6 +74,11 @@ final class Api {
             boolean pairing = path.equals("/v1/pair/start") || path.equals("/v1/pair/finish");
             boolean open = pairing && req.method.equals("POST") || path.equals("/v1/info") && req.method.equals("GET");
             Auth.Client client = open ? null : auth.authorize(req.authorization);
+            // Check the client before any special streaming path, settings write or future route.
+            boolean phoneRoute = path.equals("/v1/companion") || path.startsWith("/v1/companion/");
+            if (client != null && !client.role.canManage() && !phoneRoute
+                    && !(path.equals("/v1/clients/self") && req.method.equals("DELETE")))
+                throw new Failure(403, "access denied");
             if (path.equals("/v1/settings") && req.method.equals("PUT")) {
                 putSettings(body(req, in), out);
                 return;
@@ -79,7 +90,8 @@ final class Api {
                 Http.writeBytes(out, 200, art.contentType, art.bytes);
                 return;
             }
-            result = dispatch(req, in, path, queryAt, client);
+            if (phoneRoute && queryAt >= 0) throw new Failure(400, "bad query");
+            result = phoneRoute ? companion.handle(req, in, path, client) : dispatch(req, in, path, queryAt, client);
         } catch (Http.BadRequest e) {
             status = 400;
             result = Json.fields("ok", false, "error", "bad request");
@@ -156,16 +168,20 @@ final class Api {
                 method(req, "GET");
                 return Json.fields("ok", true, "app", "herald", "version", version, "edition", backend.edition(),
                         "api", 2, "tls", true, "cert_sha256", backend.certSha256(), "pin_sha256", backend.pinSha256(),
-                        "id", id, "name", settings.name(), "model", model, "pairing", backend.pairingAllowed());
+                        "id", id, "name", settings.name(), "model", model, "pairing", backend.pairingAllowed(), "companion_v1", true);
             case "/v1/pair/start":
                 method(req, "POST");
-                auth.startNetwork(body(req, in).get("client"));
+                Map<String, Object> start = body(req, in);
+                auth.startNetwork(start.get("client"), Auth.Role.requested(start));
                 return Json.fields("ok", true, "expires_in", Auth.LIFETIME);
             case "/v1/pair/finish":
                 method(req, "POST");
                 Map<String, Object> fields = body(req, in);
-                String token = auth.finish(fields.get("client"), fields.get("code"));
-                return Json.fields("ok", true, "token", token, "id", id);
+                Auth.Role role = Auth.Role.requested(fields);
+                String token = auth.finish(fields.get("client"), fields.get("code"), role);
+                Map<String,Object> response = Json.fields("ok", true, "token", token, "id", id);
+                if (role != Auth.Role.ADMIN) response.put("role", role.key);
+                return response;
             case "/v1/clients":
                 method(req, "GET");
                 return Json.fields("ok", true, "clients", auth.clients());
@@ -205,12 +221,16 @@ final class Api {
                 status.put("media_headers_v1", true);
                 status.put("animated_gif_v1", backend.animatedGifSupported());
                 status.put("focus_ring_v1", true);
+                status.put("chip_alt_v1", true);
                 if ("remote_shortcut".equals(backend.edition())) status.put("remote_keys_v1", true);
                 status.put("tv_state_v1", backend.tvStateSupported());
                 status.put("tv_control_v1", true);
                 status.put("pro", entitlements.isPro());
                 status.put("pro_source", entitlements.status().get("source"));
                 status.put("pro_deactivated", entitlements.isDeactivated());
+                status.put("companion_pro", entitlements.isCompanionPro());
+                Object proExpires = entitlements.status().get("expires_at");
+                if (proExpires != null) status.put("pro_expires_at", proExpires); // A subscription. Permanent licenses have none.
                 status.put("edition", backend.edition());
                 // Video URL schemes this app plays; the integration sends rtsps only when listed (PLAN-20261204-rtsps-direct).
                 status.put("video_schemes", Arrays.asList("http", "https", "rtsp", "rtsps"));
@@ -501,7 +521,10 @@ final class Api {
     private static int limit(String method, String path) {
         if (method.equals("POST")) {
             if (path.equals("/v1/cards")) return 1572864;
-            if (path.equals("/v1/announce")) return 3145728;
+            if (path.equals("/v1/companion/looks")) return 24576;
+            if (path.equals(Companion.LOOK_CODE)) return 1024;
+            if (path.equals(Companion.IMAGES)) return PhoneImages.LIMIT;
+            if (path.equals("/v1/announce") || path.equals("/v1/companion/announce")) return 3145728;
         }
         if (method.equals("PUT")) {
             if (path.matches("/v1/clips/[^/]+")) return 4194304;

@@ -34,6 +34,7 @@ final class ChipTooltip extends FrameLayout {
     private final LinearLayout meterRow;
     private final MeterBar meterBar;
     private final TextView valueView;
+    private final TextView altHintView;
     private String baseLabel, stepHintText;
     private Map<?, ?> meterSpec;
     private int currentAccentRgb;
@@ -67,6 +68,12 @@ final class ChipTooltip extends FrameLayout {
 
     ChipTooltip(Context context, Map<String, Object> style, String label, int h, boolean dim,
             String stepArrows, String stepHint, Map<?, ?> meter, String fallbackColorHex, boolean showOk) {
+        this(context, style, label, h, dim, stepArrows, stepHint, meter, fallbackColorHex, showOk, null, null);
+    }
+
+    ChipTooltip(Context context, Map<String, Object> style, String label, int h, boolean dim,
+            String stepArrows, String stepHint, Map<?, ?> meter, String fallbackColorHex, boolean showOk,
+            String altArrows, String altHint) {
         super(context);
         this.dim = dim;
         this.baseLabel = label;
@@ -147,6 +154,31 @@ final class ChipTooltip extends FrameLayout {
                 hintParams.setMarginStart(Math.round(textSize * .26f));
                 topRow.addView(hint, hintParams);
             }
+        }
+
+        if (altArrows != null && !altArrows.isEmpty()) {
+            KeyCap altCap = new KeyCap(context, altArrows, typeface, textSize * .74f,
+                    Style.scaleAlpha((foreground & 0xffffff) | 0xd0000000, foreground >>> 24), keyX, keyY);
+            GradientDrawable altOutline = new GradientDrawable();
+            altOutline.setColor(Color.TRANSPARENT);
+            altOutline.setStroke(Math.max(1, Math.round(h * .001f)), Style.scaleAlpha((foreground & 0xffffff) | 0x73000000, foreground >>> 24));
+            altOutline.setCornerRadius(Math.max(2f, textSize * .22f));
+            altCap.setBackground(altOutline);
+            LinearLayout.LayoutParams altParams = new LinearLayout.LayoutParams(-2, -2);
+            altParams.setMarginStart(Math.round(textSize * .46f));
+            topRow.addView(altCap, altParams);
+            altHintView = new TextView(context);
+            altHintView.setIncludeFontPadding(false);
+            altHintView.setSingleLine(true);
+            altHintView.setTextColor(Style.scaleAlpha((foreground & 0xffffff) | 0xc8000000, foreground >>> 24));
+            altHintView.setTypeface(typeface);
+            altHintView.setTextSize(TypedValue.COMPLEX_UNIT_PX, textSize * .85f);
+            LinearLayout.LayoutParams altHintParams = new LinearLayout.LayoutParams(-2, -2);
+            altHintParams.setMarginStart(Math.round(textSize * .26f));
+            topRow.addView(altHintView, altHintParams);
+            setAltHint(altHint);
+        } else {
+            altHintView = null;
         }
 
         currentAccentRgb = resolveMeterAccent(meter, fallbackColorHex, foreground);
@@ -240,7 +272,16 @@ final class ChipTooltip extends FrameLayout {
         }
         face.setBackground(fill);
         addView(face, new FrameLayout.LayoutParams(-2, -2));
-        setContentDescription(stepHint != null ? label + ", OK, " + stepHint : label + ", OK");
+        setContentDescription(label + ", OK" + (stepHint != null ? ", " + stepHint : "") + (altHint != null ? ", " + altHint : ""));
+    }
+
+    /** Changes the second action's hint in place, such as the HVAC mode while you browse. */
+    void setAltHint(String hint) {
+        if (altHintView == null) return;
+        String next = hint == null ? "" : hint;
+        if (next.contentEquals(altHintView.getText())) return;
+        altHintView.setText(next);
+        altHintView.setVisibility(next.isEmpty() ? GONE : VISIBLE);
     }
 
     private int resolveMeterAccent(Map<?, ?> meter, String fallbackColorHex, int defaultInk) {

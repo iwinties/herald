@@ -1436,7 +1436,8 @@ final class ChipBar extends LinearLayout {
                 String mUnit = meter.get("unit") instanceof String ? (String) meter.get("unit") : "";
                 meterFraction = ChipSpec.meterFraction(meter, mVal);
                 serverMeterFraction = meterFraction;
-                serverLevelText = "off".equals(chipState) ? "Off" : ChipSpec.formatMeterValue(mVal, mUnit);
+                serverLevelText = ChipSpec.levelText(chipState,
+                        row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null, mVal, mUnit);
                 String mCol = meter.get("color") instanceof String ? (String) meter.get("color") : color;
                 boolean ownMeterColor = Style.validColor(mCol);
                 meterAccentRgb = ownMeterColor ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;
@@ -1892,8 +1893,6 @@ final class ChipBar extends LinearLayout {
                 dlp.setMarginStart(indMargin);
                 target.addView(statusDotBadge, dlp);
             } else if ("level".equals(indicator) && hasMeter) {
-                double mVal = meter.get("value") instanceof Number ? ((Number) meter.get("value")).doubleValue() : 0d;
-                String mUnit = meter.get("unit") instanceof String ? (String) meter.get("unit") : "";
                 levelBadge = new TextView(context);
                 levelBadge.setIncludeFontPadding(false);
                 levelBadge.setSingleLine(true);
@@ -1903,7 +1902,7 @@ final class ChipBar extends LinearLayout {
                 levelBadge.setTextColor("off".equals(chipState)
                         ? (Style.scaleAlpha((resolvedLabelColor & 0xffffff) | 0x80000000, resolvedLabelColor >>> 24))
                         : resolvedIconTint);
-                levelBadge.setText("off".equals(chipState) ? "Off" : ChipSpec.formatMeterValue(mVal, mUnit));
+                levelBadge.setText(serverLevelText);
                 LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
                 llp.setMarginStart(indMargin);
                 target.addView(levelBadge, llp);
@@ -2246,7 +2245,7 @@ final class ChipBar extends LinearLayout {
                 String mUnit = meter.get("unit") instanceof String ? (String) meter.get("unit") : "";
                 float nextFrac = ChipSpec.meterFraction(meter, mVal);
                 serverMeterFraction = nextFrac;
-                serverLevelText = "off".equals(chipState) ? "Off" : ChipSpec.formatMeterValue(mVal, mUnit);
+                serverLevelText = ChipSpec.levelText(chipState, sub, mVal, mUnit);
                 String mCol = meter.get("color") instanceof String ? (String) meter.get("color") : color;
                 boolean ownMeterColor = Style.validColor(mCol);
                 meterAccentRgb = ownMeterColor ? (Color.parseColor(mCol) & 0xffffff) : tintRgb;

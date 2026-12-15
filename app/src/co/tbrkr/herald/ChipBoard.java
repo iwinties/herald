@@ -168,6 +168,9 @@ final class ChipBoard {
         if (chip.button != null && Boolean.TRUE.equals(chip.button.get("step"))) {
             entitlements.requirePro("live dimmer and thermostat stepping");
         }
+        if (chip.button != null && Boolean.TRUE.equals(chip.button.get("alt"))) {
+            entitlements.requirePro("a second pair of remote arrows on one tile");
+        }
         if (Entitlements.isProBuiltinLook(chip.look)) {
             entitlements.requirePro("the " + chip.look + " look");
         }
@@ -272,6 +275,13 @@ final class ChipBoard {
         if (!entitlements.isPro()) return false;
         if (selected == null || selected.button == null || !Boolean.TRUE.equals(selected.button.get("step"))) return false;
         return pressAction(selected, up ? "step_up" : "step_down", true, events);
+    }
+
+    /** The second pair of arrows on a held tile, such as next track or HVAC mode. */
+    synchronized boolean alt(ChipSpec selected, boolean up, EventLog events) {
+        if (!entitlements.isPro()) return false;
+        if (selected == null || selected.button == null || !Boolean.TRUE.equals(selected.button.get("alt"))) return false;
+        return pressAction(selected, up ? "alt_up" : "alt_down", true, events);
     }
 
     private boolean pressAction(ChipSpec selected, String buttonId, boolean keep, EventLog events) {

@@ -1,8 +1,19 @@
 # Herald privacy policy
 
-Herald shows cards and plays announcements on your TV. You can use it without an account. The TV app has no ads or usage analytics. Herald’s website never receives your notifications.
+Herald shows cards and plays announcements on your TV. You can use it without an account. The TV app and the iOS and Android companion apps have no ads or usage analytics. Herald’s website never receives your notifications. A formatted web copy of this policy lives at [herald.tbrkr.co/privacy](https://herald.tbrkr.co/privacy).
+
+## Herald Companion apps (iOS and Android)
+
+Herald Companion talks directly to the TVs you pair over your local network using HTTPS pinned to each TV’s certificate. The companion apps have no accounts, no cloud relay, and no tracking or analytics (Apple App Privacy: **Data Not Collected**). They contact `herald.tbrkr.co` only to verify a [Google Play](#google-play-purchases) or [App Store](#apple-app-store-purchases) purchase of Herald Pro. Shared theme codes are looked up by the paired TV on demand, not by the phone.
+
+- **Local pairings & QR code camera:** Tokens and certificate pins are stored only in device-local iOS Keychain (never synced to iCloud or other-device backups) or Android Keystore (never backed up to cloud). Optional camera permission is used exclusively on-device to scan the pairing QR code displayed on your TV (which holds the TV’s local IPv4 address, port, certificate fingerprint prefix, requested role, and 6-digit code, expiring in two minutes). No camera video is recorded, stored, or uploaded.
+- **Messages, photos, timers, and voice notes:** Cards, live countdown timers, and announcements travel only between your phone and the paired TV. Remote replies return privately to the sending phone and stay out of Home Assistant, MQTT, and Studio. Photos selected from your library or Android Share Sheet are downscaled and EXIF/GPS-stripped on-device before uploading directly to your TV over pinned LAN HTTPS; the TV keeps up to four photos per phone in private cache for ten minutes, isolates them to the uploading phone, and deletes them on restart or phone removal. The microphone is on only while recording a voice note, and the clip is deleted from the phone once sent or discarded.
+- **Cameras and Manager access:** *Household* phones see only camera names chosen by the TV owner, never URLs or video frames. If you explicitly pair a phone as *Manager*, it can manage TV settings, remote/app playback, and timer chips; fetched TV secrets (MQTT password, ntfy token, camera source URLs, and exported Pro tokens) remain masked in screen memory only, are never written to phone disk or logs, and are cleared when leaving the screen or backgrounding the app.
+- **Optional phone alert forwarding & call pause:** Off by default. Android uses Android’s standard Notification Listener (never Accessibility) with a default-deny app list, plus an opt-in incoming-call rule that can pause a Manager-paired TV locally when your phone rings. iOS never reads notifications in the background; it only receives text passed by an iOS Shortcuts automation you configure. Filters run strictly on-device, sign-in codes and passwords are skipped automatically, and no message history is retained.
 
 ## Design Studio and the theme gallery
+
+**TV API.** The [standalone request editor](STANDALONE.md#design-a-tv-request) keeps its drafts in this tab. TV API drafts, exports and original pattern images from that workspace stay out of private Studio examples, even when sharing is enabled in another mode. General usage counts can still apply. The TV API editor does not connect to a TV or broker. Add real camera addresses and credentials only in your own client.
 
 **TV recipes.** [Remote Studio, Follow motion, Live Looks and I’ll get it](STUDIO_RECIPES.md) build examples in this browser tab. The page uses sample pictures. It doesn’t connect to your home, send usage events or submit edits to the Studio example service. Copied or downloaded YAML can include private entity names. Check it before sharing.
 
@@ -12,7 +23,7 @@ Herald shows cards and plays announcements on your TV. You can use it without an
 
 **Font previews.** Studio loads its own font samples. It never sends your sample text to a font provider. A full design code or shared theme includes the font names you chose. Previewing a Google Font on the TV can trigger the usual font download from Google.
 
-**Opening a theme.** The gallery fetches listed themes. Entering a short theme code on the website or in Home Assistant sends the code to `herald.tbrkr.co`. The service sees your network address.
+**Opening a theme.** The gallery fetches listed themes. Entering a short theme code on the website or in Home Assistant sends the code to `herald.tbrkr.co`. When you enter one in a paired phone app, [the TV looks it up](#phones). The service sees your network address.
 
 **Applying a design.** Studio and the gallery never ask for a license key or read your Pro status. When you confirm an import, Home Assistant checks the paired TV locally. The entity choices and actions you assign inside Home Assistant stay there. To track the one free import, it stores local hashes of the target, design and selections, plus the adjustment deadline. Older installations can retain two records so both existing designs keep their adjustment periods. Choosing a built-in Look on your TV needs no gallery access.
 
@@ -26,7 +37,7 @@ Herald shows cards and plays announcements on your TV. You can use it without an
 
 ### Private Studio examples
 
-When this feature is available, Studio shares examples with Herald’s maintainer by default. Choose **Keep local** before editing to stop sharing from this browser. You’ll find it above the editor, in the pattern dialog and at the bottom of the page. **Share examples** turns it back on. The browser remembers only the off setting. Studio skips examples when offline, embedded or using Do Not Track or Global Privacy Control.
+When this feature is available, the Look, Quick Controls and HA YAML editors share examples with Herald’s maintainer by default. Choose **Keep local** before editing to stop sharing from this browser. You’ll find it above the editor, in the pattern dialog and at the bottom of the page. **Share examples** turns it back on. The browser remembers only the off setting. Studio skips examples when offline, embedded or using Do Not Track or Global Privacy Control.
 
 After four seconds without another edit, Studio can send an example even if you never export anything. It can also send one when you copy a design or YAML, or download YAML. Examples help the maintainer reproduce layout issues and see which features people use together.
 
@@ -62,19 +73,49 @@ Home Assistant keeps the last 20 connection failures, recoveries and receiver re
 
 With **One reply across TVs** enabled, Home Assistant keeps the current visit in memory for up to 90 seconds and a pending press for up to 15 seconds. It uses a random value for each delivery. Your other selected TVs can display the answering TV’s Home Assistant area. If it has no area, they show “Another TV”. This coordination runs over your paired local connections. It sends no room names or replies to Herald’s website. As with other automations, your own Home Assistant traces may contain service inputs. Any speaker, script or cloud service you choose has its own data handling.
 
+## Phones
+
+The 0.9 companion preview sends messages, photos, answers and announcements directly between the phone and the paired TV over local HTTPS. Everyone watching or listening can see or hear what you send. A configured speech engine may have its own network policy. The TV temporarily queues a voice note for playback. A job record uses a scoped request ID and outcome. Replies stay in recent TV memory until expiry or eviction. Herald does not forward phone answers to Home Assistant, MQTT or Studio.
+
+The TV keeps the last four photos from each phone in its private cache for ten minutes. It also deletes them when Herald restarts and within 30 seconds after you remove the phone. A photo works only on cards from the phone that sent it. Everyone watching can see it while the card is up. Photos stay out of settings backups.
+
+The pairing QR code holds the TV’s local address, port, certificate fingerprint, requested access and six-digit code. It expires with the code after two minutes. Anyone who can see the TV can read it, like the digits.
+
+The TV stores a role-bound credential digest. Phones can see available Look names. A household phone can also see shared camera names and ask the TV to open one. The TV saves the source URLs, including any embedded credentials, in its private app storage, outside ordinary settings exports. Remove a camera under **Pairing & clients → Shared cameras**. Remove a phone under **Pairing & clients** to stop new requests. Already accepted cards and audio may finish. [Set up Companion](COMPANION.md).
+
+A phone with Household access can send the design code you paste to its selected TV for review. The code contains a Look name and visual settings. It can include a pattern. The phone never needs a TV administrator key or Pro key. On the TV, an unapproved request expires after two minutes or when the receiver restarts. A saved Look appears in TV settings and backups. This TV keeps its standalone free import time and Look ID privately, including after the Look is deleted. Home Assistant tracks its own allowance.
+
+A phone with Household or Manager access can also ask the TV to look up a short theme code. This is optional. The TV contacts `herald.tbrkr.co` only when someone enters a code on the phone. It sends the theme code and the app name `Herald`, with no device ID, TV name, license, phone details or cookies. As with any internet request, the service sees your network address. The TV returns the theme to the phone and doesn’t store it.
+
+### Camera search
+
+When a Manager phone searches for cameras, the TV sends a multicast question on your local network and contacts devices that answer. It also checks servers where your saved cameras already are. Other devices on the network can see that question. The TV contacts private addresses only and never follows a redirect to another one.
+
+A camera user name or password you enter goes from the phone to the TV over the paired HTTPS connection, then to the address you chose. Many cameras only support unencrypted HTTP, so the sign-in to the camera may not be encrypted on your network. Herald prefers a hashed sign-in where the camera offers one. It keeps the password only if you save the stream, and it logs no address, user name or password.
+
+### iPhone alerts over Bluetooth
+
+This feature is off by default and uses no Bluetooth until you turn it on. While it’s on, the TV advertises over Bluetooth, and nearby devices can see its Bluetooth name. An iPhone sends its alerts only after you pair it and allow notifications for the TV in iOS.
+
+The iPhone then sends Herald the app ID, title, subtitle and up to 240 bytes of text for each new alert. Herald checks them in memory on the TV, shows the ones you allowed and discards the rest. It never writes alert text to storage or logs, and never sends it to Home Assistant, MQTT, ntfy, the phone app or Herald’s servers. Paired full-access clients can see that a card appeared, its ID and category, like any other card. Everyone in the room can read a card on the screen.
+
+Herald tries to skip sign-in codes and alerts from password apps. It can’t recognize every code, so allow only the apps you want on a TV. A list of up to 20 recent app IDs, with a count, category and time, stays in memory for Manager phones and clears when you turn the feature off or restart Herald. Your choices, including app IDs, are part of TV settings and backups.
+
+On Android 12 or later, Herald asks for **Nearby devices** when you turn this on. You can revoke it in Android Settings. Remove the pairing in the Bluetooth settings of both devices.
+
 ## What others on the network can see
 
 While Herald is receiving, devices on your network can discover the service and port. Even before pairing, anyone who can reach `GET /v1/info` over HTTPS can read the TV’s name, identifier, model, version, pairing availability and public certificate fingerprints. This request needs no code or token.
 
-Compare the certificate fingerprint on the TV before pairing a client. The native API uses HTTPS. Paired clients can send cards and announcements, read status and settings, and receive events such as button presses.
+Compare the certificate fingerprint on the TV before pairing a client. The native API uses HTTPS. Full-access clients can send cards and announcements, read status and settings, and receive events such as button presses.
 
 ### TV apps and media
 
-Paired clients can list apps the TV can launch. Herald uses targeted Android `<queries>` intent filters and never requests `QUERY_ALL_PACKAGES`. With Pro, clients can open apps and deep links or send media and volume commands.
+Full-access clients can list apps the TV can launch. Herald uses targeted Android `<queries>` intent filters and never requests `QUERY_ALL_PACKAGES`. With Pro, clients can open apps and deep links or send media and volume commands.
 
 The Remote shortcut edition offers two optional permissions. Standard and Google Play omit both.
 
-- **Usage Access** (`GET_USAGE_STATS`) lets Herald read the current app’s package and label while the screen is on and share them with paired clients.
+- **Usage Access** (`GET_USAGE_STATS`) lets Herald read the current app’s package and label while the screen is on and share them with full-access clients.
 - **Notification Access** lets Herald use Android’s `MediaSessionManager` to report active `MediaSession` details and compressed artwork to paired clients. The TV app uses this permission only for media sessions. It never reads, stores or sends personal notification text.
 
 ### Servers you choose
@@ -84,7 +125,7 @@ Herald sends other data only to paired clients and the Home Assistant, MQTT, ntf
 - An MQTT broker can receive identifiers, state and events. You can use MQTT with or without TLS.
 - An ntfy server receives the requested topic names and any access token you set. Private addresses can use HTTP.
 - Servers for images, audio, video and dashboard cards see the TV’s requests and connection. This includes `web` URLs and resources a page loads in Android WebView. Media and web URLs may use unencrypted HTTP.
-- The optional TvOverlay input uses plain HTTP and a sender allowlist.
+- The optional TvOverlay input uses plain HTTP and a sender allowlist. Allowed senders can read this TV’s name, ID, Herald version, screen state and [a few display settings](COMPAT.md#status).
 
 Servers may be outside your network. Their operators control access and retention.
 
@@ -108,7 +149,7 @@ You can also enter a Polar license key in Home Assistant under **Herald settings
 
 ### Website data and retention
 
-The site keeps daily totals for visits, referrer domains, countries, downloads, update checks, activation and checkout steps, purchases and refunds. These counts use no cookies and store no IP addresses. The homepage may also use Cloudflare Web Analytics. It never runs on `/activate` or in the TV app.
+The site keeps daily totals for visits, referrer domains, countries, downloads, update checks, activation and checkout steps, purchases and refunds. These counts use no cookies and store no IP addresses. The homepage and `/beta` may also use Cloudflare Web Analytics. It never runs on `/activate`, `/privacy`, in the TV app, or in Herald Companion.
 
 Herald keeps temporary records to complete activation and prevent abuse. The service automatically removes expired records.
 
@@ -122,6 +163,12 @@ Herald keeps temporary records to complete activation and prevent abuse. The ser
 | Optional saved browser session | 90 days |
 | Daily site totals | Up to 180 days |
 
+### Companion beta sign-ups and feedback
+
+If you choose to submit the optional beta sign-up or feedback form on `herald.tbrkr.co/beta`, the site stores only what you enter (your email address for beta invites, chosen platform, optional setup notes or feature votes, and any feedback or optional reply email you submit) along with a UTC date and coarse country code. The service uses a temporary network address hash for hourly rate limiting.
+
+Beta sign-ups and feedback are used solely to send beta invites, review product feedback, and prioritize features. They are never sold or shared with third parties. Request removal anytime through the feedback form or [Herald issues](https://github.com/iwinties/herald/issues).
+
 After a purchase or activation with a Polar key in your browser, an optional `HttpOnly` cookie (`herald_pro_session`) lets you activate more TVs without retyping the key. It points to a revocable server record holding your Polar key or order token.
 
 ### Remove a saved license
@@ -132,13 +179,25 @@ After a purchase or activation with a Polar key in your browser, an optional `Ht
 
 ## Google Play purchases
 
-Only the Google Play edition uses this flow. It contacts `herald.tbrkr.co` when you choose **Buy Herald Pro** or **Restore purchase**, or when it checks an existing Google Play purchase.
+The Google Play edition of the TV app and Herald Companion for Android use this flow. The app contacts `herald.tbrkr.co` when you choose **Buy Herald Pro** or **Restore purchase**, or when it checks an existing Google Play purchase.
 
-The TV sends the Google Play purchase token, product ID (`herald_pro`) and package name (`co.tbrkr.herald`) over HTTPS to `https://herald.tbrkr.co/v1/play/verify`. The service checks the purchase with Google Play and returns the same signed offline token as a web purchase. Home Assistant can then share Pro with your paired TVs.
+The app sends the Google Play purchase token, product ID and package name over HTTPS to `https://herald.tbrkr.co/v1/play/verify`. The TV app sends `herald_pro` and `co.tbrkr.herald`. Herald Companion sends `herald_pro_lifetime`, `herald_pro_monthly` or `herald_pro_yearly` and `co.tbrkr.herald.companion`. The service checks the purchase with Google Play and returns the same signed offline token as a web purchase. Home Assistant can then share Pro with your paired TVs.
 
-To avoid counting an order twice, Herald stores only a SHA-256 hash of the purchase token and the time it first saw it. It never stores or logs the raw token, Google order ID or Google account details.
+To avoid counting an order twice, Herald stores only a SHA-256 hash of the purchase token and the time it first saw it. The hash is kept for 30 days and then deleted automatically. Herald never stores or logs the raw token, Google order ID or Google account details.
 
-Google processes payments under [Google’s privacy policy](https://policies.google.com/privacy). The Google Play Billing Library in this edition sends its own diagnostic telemetry to Google.
+Google processes payments under [Google’s privacy policy](https://policies.google.com/privacy). Herald Companion for Android removes the Google Play Billing Library’s diagnostic telemetry service (`TransportBackendDiscovery`). The Google Play edition of the TV app includes the Google Play Billing Library, which sends its own diagnostic telemetry to Google.
+
+## Apple App Store purchases
+
+Only Herald Companion for iPhone and iPad uses this flow. It contacts `herald.tbrkr.co` when you buy or restore Herald Pro, or when it checks an existing App Store purchase.
+
+The app sends the transaction that Apple signed over HTTPS to `https://herald.tbrkr.co/v1/apple/verify`. The service checks Apple’s signature and certificates itself, without contacting Apple, and returns the same signed offline token as a web purchase. The transaction includes the app, product, price, store region, purchase dates and Apple’s transaction numbers. It holds no Apple Account name, email or payment card.
+
+To avoid counting an order twice, Herald stores only a SHA-256 hash of the original transaction ID and deletes it after 30 days. It never stores or logs the transaction itself, and it creates no user account.
+
+A monthly or yearly license from either store expires seven days after the paid period ends, unless the app gets a new one after a renewal.
+
+Apple processes payments under [the App Store privacy notice](https://www.apple.com/legal/privacy/data/en/app-store/).
 
 ## What stays on the TV and how to remove it
 

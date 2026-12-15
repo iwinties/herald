@@ -194,6 +194,30 @@ final class SettingsModel {
         }
     }
 
+    /**
+     * The one thing to do next for iPhone alerts, or that they work. Names phones, never their alerts.
+     * listed: this Android version can advertise what an iPhone's Bluetooth settings look for.
+     */
+    static String ancsStatus(Map<String, Object> status, Map<String, Object> settings, boolean listed) {
+        if (!Boolean.TRUE.equals(status.get("supported"))) return "This TV cannot receive alerts over Bluetooth.";
+        if (!Boolean.TRUE.equals(status.get("permission_granted"))) return "Choose Allow nearby devices so Herald can reach an iPhone.";
+        if (!Boolean.TRUE.equals(status.get("bluetooth_on"))) return "Turn on Bluetooth in Android Settings.";
+        List<?> phones = (List<?>) status.get("connected_devices");
+        if (phones.isEmpty()) {
+            if (!Boolean.TRUE.equals(status.get("advertising"))) return "Starting Bluetooth…";
+            Object rawName = status.get("bluetooth_name");
+            String btName = rawName instanceof String ? ((String) rawName).trim() : "";
+            String target = btName.isEmpty() ? "this TV" : btName;
+            return listed ? "Ready. On the iPhone, open Settings → Bluetooth and choose " + target + ". Then allow notifications."
+                    : "Waiting for an iPhone app. An iPhone’s Bluetooth settings can list this TV only from Android 12.";
+        }
+        StringBuilder names = new StringBuilder("Connected to ");
+        for (Object phone : phones) names.append(names.length() > 13 ? ", " : "").append(phone);
+        if ("allowlist".equals(settings.get("mode")) && ((List<?>) settings.get("allow_apps")).isEmpty())
+            return names + ". No apps are allowed yet. Choose them in Herald Companion with Manager access.";
+        return names + ".";
+    }
+
     static String help(String key) {
         switch (key) {
             case "MQTT": return "Connect a broker for messages and device discovery.";

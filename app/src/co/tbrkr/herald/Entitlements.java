@@ -86,6 +86,14 @@ final class Entitlements {
         return claim != null && claim.isActive(System.currentTimeMillis() / 1000L);
     }
 
+    /**
+     * True while an active signed license also covers Herald Companion on phones. A Google Play purchase gets its
+     * own signed token from Herald's service, so Play ownership without that token doesn't answer this.
+     */
+    synchronized boolean isCompanionPro() {
+        return isPro() && claim != null && claim.isActive(System.currentTimeMillis() / 1000L) && claim.hasCompanionPro();
+    }
+
     synchronized void setPlayPro(boolean owned) {
         boolean before = isPro();
         playPro = owned;
@@ -97,6 +105,11 @@ final class Entitlements {
                 ? LicenseToken.verify(token)
                 : LicenseToken.verify(token, publicKey, System.currentTimeMillis() / 1000L);
         if (verified == null) throw new Api.Failure(400, "invalid license");
+        // Keep the better license already in use. This is a success for the caller, because Pro stays active.
+        // Deactivating on the TV clears the claim first, so any license can be installed after that.
+        if (claim != null && claim.isActive(System.currentTimeMillis() / 1000L) && !replaces(claim, verified)) {
+            return claim;
+        }
         boolean changed = claim == null || !verified.rawToken.equals(claim.rawToken);
         // Commit durable storage before mutating memory or notifying listeners.
         save(verified.rawToken);
@@ -107,6 +120,20 @@ final class Entitlements {
         deactivated = false;
         if (changed) notifyChanged();
         return verified;
+    }
+
+    /**
+     * Whether a newly verified license may replace the active one. A permanent license never gives way to a
+     * subscription or loses Companion Pro, and a renewed subscription never gives way to an older one.
+     * {@code _token_should_replace} in the integration's pro.py follows the same rule.
+     */
+    private static boolean replaces(LicenseToken.Claim current, LicenseToken.Claim next) {
+        if (current.expiresAt == null) {
+            return next.expiresAt == null && (next.hasCompanionPro() || !current.hasCompanionPro());
+        }
+        return next.expiresAt == null
+                || next.expiresAt >= current.expiresAt
+                || (next.hasCompanionPro() && !current.hasCompanionPro());
     }
 
     synchronized boolean clearLicense() {
@@ -144,6 +171,7 @@ final class Entitlements {
         String source = playPro ? "play" : (active ? "license" : "free");
         Map<String, Object> m = Json.fields(
                 "pro", active,
+                "companion_pro", isCompanionPro(),
                 "source", source,
                 "deactivated", !active && deactivated,
                 "play_build", isPlayBuild());

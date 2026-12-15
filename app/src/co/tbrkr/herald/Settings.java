@@ -28,6 +28,8 @@ final class Settings {
     private Map<String, String> lookAliases = Collections.emptyMap();
     private boolean discardedStored;
     private int revision;
+    // Persist alongside the Look in one write. Omit from GET, backup and restore documents.
+    private Map<String,Object> phoneImport = Collections.emptyMap();
 
     Settings(String name, String stored, Consumer<String> save, EventLog events) {
         this.save = save;
@@ -53,7 +55,10 @@ final class Settings {
                 "compat", Json.fields("tvoverlay", Json.fields("enabled", false, "port", 5001,
                         "allowed", Collections.emptyList(), "category", "general")),
                 "ntfy", Json.fields("enabled", false, "server", "https://ntfy.sh", "token", "", "token_server", "",
-                        "catch_up", 120, "topics", Collections.emptyList()));
+                        "catch_up", 120, "topics", Collections.emptyList()),
+                "ancs", Json.fields("enabled", false, "mode", "allowlist", "allow_apps", Collections.emptyList(),
+                        "blocked_apps", Collections.emptyList(), "app_categories", Collections.emptyMap(),
+                        "default_category", "general", "skip_otp", true, "quiet_hours", true, "auto_pause_calls", false));
         Map<String, Object> doc = Collections.emptyMap();
         boolean unreadable = false;
         if (stored != null) {
@@ -69,6 +74,11 @@ final class Settings {
             apply(Collections.emptyMap(), true);
         } else {
             apply(doc, true);
+            if (doc.containsKey("_phone_import")) {
+                Object record = doc.get("_phone_import");
+                phoneImport = record instanceof Map ? object(record, "_phone_import") : Json.fields("invalid", true);
+                if (phoneImport.isEmpty()) phoneImport = Json.fields("invalid", true);
+            }
             revision = integer(doc.get("revision"), "revision", 0, Integer.MAX_VALUE);
         }
     }
@@ -141,13 +151,23 @@ final class Settings {
     synchronized void persistMigration() {
         if (migratedLookIds.isEmpty()) return;
         int updated = Math.incrementExact(revision);
-        save.accept(Json.stringify(document(updated, groups, categories, customLooks, lookAliases)));
+        persist(document(updated, groups, categories, customLooks, lookAliases), phoneImport);
         revision = updated;
     }
 
     synchronized Map<String, Object> mqttPrivate() { return new LinkedHashMap<>(object(groups.get("mqtt"), "mqtt")); }
 
     synchronized Map<String,Object> ntfyPrivate() { return new LinkedHashMap<>(object(groups.get("ntfy"), "ntfy")); }
+
+    synchronized Map<String, Object> ancs() { return object(groups.get("ancs"), "ancs"); }
+
+    synchronized Map<String, Object> companionSecrets() {
+        Object mqttPass = mqttPrivate().get("password");
+        Object ntfyTok = ntfyPrivate().get("token");
+        return Json.fields(
+                "mqtt_password", mqttPass instanceof String ? mqttPass : "",
+                "ntfy_token", ntfyTok instanceof String ? ntfyTok : "");
+    }
 
     @SuppressWarnings("unchecked")
     static List<Map<String,Object>> topics(Map<String,Object> group) {
@@ -166,6 +186,7 @@ final class Settings {
     synchronized boolean pairingAllowed() { return (boolean) object(groups.get("pairing"), "pairing").get("allowed"); }
 
     synchronized String categoryId(String id) { return categories.containsKey(id) ? id : "general"; }
+    synchronized boolean hasCategory(String id) { return id != null && categories.containsKey(id); }
     synchronized Map<String, Object> display() { return object(groups.get("display"), "display"); }
     synchronized String videoDecoder() { return (String) display().get("video_decoder"); }
 
@@ -305,6 +326,45 @@ final class Settings {
     static void writableLookId(String key) {
         if (Look.builtin(key) != null) throw new Api.Failure(409, "built-in look");
         id(key, "id");
+    }
+
+    synchronized PhoneLooks.Review reviewPhoneLook(PhoneLooks.Offer offer, long now) {
+        Look look = offer.look;
+        Look existing = customLooks.get(look.id);
+        PhoneLooks.Rule rule;
+        if (existing != null && !existing.name.equals(look.name)) rule = PhoneLooks.Rule.CONFLICT;
+        else if (existing == null && customLooks.size() >= 32) rule = PhoneLooks.Rule.FULL;
+        else if (entitlements.isPro()) rule = PhoneLooks.Rule.PRO;
+        else {
+            try {
+                entitlements.enforceStyle(null, look.style, "this Look");
+            } catch (Api.Failure blocked) {
+                if (blocked.status != 402) throw blocked;
+                return new PhoneLooks.Review(offer, PhoneLooks.Rule.PAID_STYLE, existing);
+            }
+            Object at = phoneImport.get("saved_at");
+            long start = at instanceof Number ? ((Number)at).longValue() : -1;
+            if (phoneImport.isEmpty()) rule = PhoneLooks.Rule.FREE;
+            else if (look.id.equals(phoneImport.get("id")) && start >= 0 && now >= start
+                    && now - start < PhoneLooks.ADJUST_MS) rule = PhoneLooks.Rule.ADJUST;
+            else rule = PhoneLooks.Rule.SPENT;
+        }
+        return new PhoneLooks.Review(offer, rule, existing);
+    }
+
+    synchronized void savePhoneLook(PhoneLooks.Review shown, long now) {
+        PhoneLooks.Review current = reviewPhoneLook(shown.offer, now);
+        if (current.rule != shown.rule || current.existing != shown.existing)
+            throw new Api.Failure(409, "This Look or your access changed. Review it again.");
+        if (!current.rule.canSave()) throw new Api.Failure(409, current.rule.description);
+        Look look = current.offer.look;
+        writableLookId(look.id);
+        entitlements.enforceStyle(null, look.style, "this Look");
+        Map<String, Look> next = new TreeMap<>(customLooks);
+        next.put(look.id, look);
+        Map<String,Object> receipt = current.rule == PhoneLooks.Rule.FREE
+                ? Json.fields("saved_at", now, "id", look.id) : phoneImport;
+        commit(groups, categories, next, lookAliases, receipt);
     }
 
     synchronized Map<String, Object> putLook(String key, Map<String, Object> patch) {
@@ -553,6 +613,9 @@ final class Settings {
             } else if (field.equals("display.chip_dock_transitions")) {
                 Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
                 v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "slide fade none") : base;
+            } else if (field.equals("ancs.app_categories")) {
+                // Like a list, a supplied map replaces the saved one, so leaving an app out removes it.
+                v = validateAppCategories(object(old, field), object(v, field), field, rootPatch);
             } else if (old instanceof Map) {
                 Map<String, Object> nested = object(patch.getOrDefault(key, Collections.emptyMap()), field);
                 v = mergeGroup(field, object(old, field), nested, candidate, rootPatch, restoring, replaceFull);
@@ -615,6 +678,9 @@ final class Settings {
                             v = "general";
                         }
                         break;
+                    case "ancs.mode": v = choice(v, field, "allowlist all_except_blocked"); break;
+                    case "ancs.allow_apps": case "ancs.blocked_apps": v = appIds(v, field); break;
+                    case "ancs.default_category": v = appCategory(old, v, field, rootPatch); break;
                 }
             }
             next.put(key, v);
@@ -736,6 +802,37 @@ final class Settings {
             result.add(Collections.unmodifiableMap(row));
         }
         return Collections.unmodifiableList(result);
+    }
+
+    private static List<String> appIds(Object value, String field) {
+        if (!(value instanceof List) || ((List<?>) value).size() > AncsProtocol.MAX_APPS) throw new Invalid(field);
+        List<String> copy = new ArrayList<>();
+        for (Object item : (List<?>) value) {
+            if (!AncsProtocol.validApp(item)) throw new Invalid(field);
+            copy.add((String) item);
+        }
+        return Collections.unmodifiableList(copy);
+    }
+
+    /** A category an iPhone app's cards use. One whose category is being deleted moves to General. */
+    private String appCategory(Object old, Object value, String field, Map<String, Object> rootPatch) {
+        String category = id(value, field);
+        if (willExist(category, rootPatch)) return category;
+        if (!category.equals(old) || !categories.containsKey(category)) throw new Invalid(field);
+        return "general";
+    }
+
+    private Map<String, Object> validateAppCategories(Map<String, Object> old, Map<String, Object> value, String field,
+            Map<String, Object> rootPatch) {
+        if (value.size() > AncsProtocol.MAX_APPS) throw new Invalid(field);
+        Map<String, Object> next = new LinkedHashMap<>();
+        for (Map.Entry<String, Object> entry : value.entrySet()) {
+            String app = entry.getKey();
+            // Name the group, not the entry: an unvalidated key does not belong in an error.
+            if (!AncsProtocol.validApp(app)) throw new Invalid(field);
+            next.put(app, appCategory(old.get(app), entry.getValue(), field + "." + app, rootPatch));
+        }
+        return Collections.unmodifiableMap(next);
     }
 
     private static List<String> allowed(Object value, String field, boolean enabled) {
@@ -1072,11 +1169,22 @@ final class Settings {
     }
 
     private void commit(Map<String, Object> next, Map<String, Category> entries, Map<String, Look> looks, Map<String, String> nextAliases) {
+        commit(next, entries, looks, nextAliases, phoneImport);
+    }
+
+    private void persist(Map<String,Object> doc, Map<String,Object> receipt) {
+        if (!receipt.isEmpty()) doc.put("_phone_import", receipt);
+        save.accept(Json.stringify(doc));
+    }
+
+    private void commit(Map<String, Object> next, Map<String, Category> entries, Map<String, Look> looks,
+            Map<String, String> nextAliases, Map<String,Object> receipt) {
         if (groups.equals(next) && rows(categories).equals(rows(entries))
                 && lookDocuments(customLooks).equals(lookDocuments(looks))
                 && lookAliases.equals(nextAliases)) return;
         int updated = Math.incrementExact(revision);
-        save.accept(Json.stringify(document(updated, next, entries, looks, nextAliases)));
+        persist(document(updated, next, entries, looks, nextAliases), receipt);
+        phoneImport = receipt;
         groups = next;
         categories = entries;
         customLooks = looks;

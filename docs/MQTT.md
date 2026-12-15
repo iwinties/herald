@@ -1,5 +1,7 @@
 # Discovery and MQTT
 
+This page lists every topic and limit. For a first card, a doorbell with replies and steps for Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat, see [Herald without Home Assistant](WITHOUT_HOME_ASSISTANT.md).
+
 1. On your TV, open **Integrations → MQTT**. Enter your broker address and credentials, then enable MQTT.
 2. Subscribe to `herald/+/availability` in your MQTT client to find the TV’s topic.
 3. With commands enabled, publish `Dinner is ready` to `herald/<device UUID>/cmd/notify` with **retain off**. Look for a card on the TV.

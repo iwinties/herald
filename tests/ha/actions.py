@@ -3527,6 +3527,29 @@ async def exercise(hass, a, b, root):
     await y.async_refresh()
     print("PASS set_display chip_layouts/chip_docks and set_chip tile/meter/confirm buttons gate cleanly on style_v3")
 
+    # A second pair of arrows needs keep, a short hint and a TV that reports chip_alt_v1.
+    track = {"id": "toggle", "label": "Pause", "keep": True, "alt": True, "alt_hint": "Track"}
+    b.flags["chip_alt_v1"] = False
+    await y.async_refresh()
+    sent = len(b.seen("PUT", "chips/alt"))
+    alt_replies = await action(hass, "set_chip", id="alt", text="Speaker", button=track)
+    assert alt_replies[x.device_id]["ok"] and a.chips["alt"]["button"] == track, alt_replies
+    assert "second pair of arrows" in str(alt_replies[y.device_id]) and len(b.seen("PUT", "chips/alt")) == sent, alt_replies
+    plain = {"id": "toggle", "label": "Pause", "keep": True}
+    off_replies = await action(hass, "set_chip", id="alt", text="Speaker", button={**plain, "alt": False})
+    assert off_replies[y.device_id]["ok"] and b.chips["alt"]["button"] == plain, off_replies
+    b.flags["chip_alt_v1"] = True
+    await y.async_refresh()
+    assert (await action(hass, "set_chip", id="alt", text="Speaker", button=track))[y.device_id]["ok"]
+    for bad_hint in ("x" * 25, "two\nlines"):
+        try:
+            await east("set_chip", id="alt", text="Speaker", button={**track, "alt_hint": bad_hint})
+        except (vol.Invalid, ServiceValidationError):
+            continue
+        raise AssertionError(f"alt_hint {bad_hint!r} accepted")
+    await action(hass, "clear_chip", id="alt")
+    print("PASS set_chip alt and alt_hint gate on chip_alt_v1 and leave older TVs alone")
+
     # v0.7.1 camera transports (HLS, MJPEG, snapshot), capability gating, decoder/buffer_ms gating, and video_decoder select
     cam_entity = "camera.herald_fixture_camera"
     assert reach.transports_of([x]) == reach.BASE_TRANSPORTS

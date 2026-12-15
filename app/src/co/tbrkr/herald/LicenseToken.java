@@ -23,6 +23,13 @@ final class LicenseToken {
     static final String PUBLIC_KEY_B64 =
             "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEDAgu/EAef/gm11YMyorYBAPWqeLzyWVpQp+Na7n813mppKSiOgVOlgsOgriOieqKdTgvSIZe5DK1sYwVzsxzWA==";
 
+    /**
+     * 2027-01-01T00:00:00Z, the cutoff set before the public 0.9 launch. Every household token signed before it
+     * (one-time Pro and Supporter alike) includes Companion Pro, checked offline and forever. A token signed later
+     * includes it only with a signed {@code "companion": true} claim. Never move this: tokens are already issued.
+     */
+    static final long COMPANION_GRANDFATHER_CUTOFF = 1798761600L;
+
     private static final byte[] DEFAULT_PUBLIC_KEY = Base64.getDecoder().decode(PUBLIC_KEY_B64);
 
     static final class Claim {
@@ -30,18 +37,26 @@ final class LicenseToken {
         final String tier;
         final long issuedAt;
         final Long expiresAt;
+        /** The signed claim only. Use {@link #hasCompanionPro()} to decide. */
+        final boolean companion;
         final String rawToken;
 
-        Claim(String id, String tier, long issuedAt, Long expiresAt, String rawToken) {
+        Claim(String id, String tier, long issuedAt, Long expiresAt, boolean companion, String rawToken) {
             this.id = id;
             this.tier = tier;
             this.issuedAt = issuedAt;
             this.expiresAt = expiresAt;
+            this.companion = companion;
             this.rawToken = rawToken;
         }
 
         boolean isActive(long nowSeconds) {
             return expiresAt == null || nowSeconds < expiresAt;
+        }
+
+        /** Whether this license covers the phone app's Pro features as well as the TV and Home Assistant. */
+        boolean hasCompanionPro() {
+            return companion || issuedAt < COMPANION_GRANDFATHER_CUTOFF;
         }
     }
 
@@ -101,7 +116,9 @@ final class LicenseToken {
             expiresAt = ((Number) exp).longValue();
             if (nowSeconds >= expiresAt) return null;
         }
-        return new Claim(((String) id).trim(), "pro", issuedAt, expiresAt, token);
+        Object companion = claims.get("companion");
+        if (companion != null && !(companion instanceof Boolean)) return null;
+        return new Claim(((String) id).trim(), "pro", issuedAt, expiresAt, Boolean.TRUE.equals(companion), token);
     }
 
     private static boolean isCanonicalBase64Url(String s) {

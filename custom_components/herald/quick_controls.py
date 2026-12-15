@@ -189,6 +189,10 @@ _STEP_PENDING_TTL_SEC = 1.8
 _MAX_CHIP_WORKERS = 16
 _CHIP_QUEUE_MAX = 16
 _CHIP_WORKER_IDLE_SEC = 10.0
+# A browsed HVAC mode is sent once it stays picked this long, so passing "Off" or "Heat" on the way never switches equipment.
+_MODE_SETTLE_SEC = 1.2
+# How long the tile keeps showing a sent HVAC mode that the thermostat has not reported yet.
+_MODE_REPORT_SEC = 8.0
 
 _SENSOR_ICONS = {
     "temperature": ("mdi:thermometer", "#FFB74D"),
@@ -237,7 +241,11 @@ _COVER_ICONS = {
     "door": ("mdi:door-open", "mdi:door-closed"),
     "gate": ("mdi:gate-open", "mdi:gate"),
     "window": ("mdi:window-open", "mdi:window-closed"),
+    "awning": ("mdi:awning-outline", "mdi:awning"),
+    "damper": ("mdi:valve-open", "mdi:valve-closed"),
 }
+# Moving one of these needs a second press, and the arrows never move them.
+_GUARDED_COVERS = ("garage", "gate")
 
 _CLIMATE_COLORS = {
     "heat": "#FF7043",
@@ -256,6 +264,23 @@ _CLIMATE_LABELS = {
     "dry": "Dry",
     "fan_only": "Fan",
     "off": "Off",
+}
+
+_CLIMATE_ACTIONS = {
+    "heating": "Heating",
+    "preheating": "Preheating",
+    "cooling": "Cooling",
+    "drying": "Drying",
+    "fan": "Fan",
+    "defrosting": "Defrosting",
+    "idle": "Idle",
+}
+# The action a mode implies: "Heating" replaces "Heat", while "Auto · Heating" keeps both.
+_CLIMATE_OWN_ACTION = {
+    "heat": ("heating", "preheating"),
+    "cool": ("cooling",),
+    "dry": ("drying",),
+    "fan_only": ("fan",),
 }
 
 
@@ -719,6 +744,150 @@ def _meter_if_valid(value: float, min_v: float, max_v: float, step_v: float, uni
     return out
 
 
+def _features(attrs: dict) -> int:
+    """The entity's supported_features bits; 0 when it does not report any."""
+    value = attrs.get("supported_features", 0)
+    return int(value) if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _features_unknown(attrs: dict) -> bool:
+    """True when the entity has no supported_features at all. A reported 0 means it supports nothing."""
+    return attrs.get("supported_features") is None
+
+
+def _format_temp(value: float) -> str:
+    """One decimal at most: 70°, 21.5°."""
+    return _format_meter_num(round(float(value), 1), "°")
+
+
+def _climate_step(attrs: dict, custom_step: float | None) -> float:
+    if custom_step:
+        return custom_step
+    raw = attrs.get("target_temp_step")
+    return float(raw) if _is_number(raw) and raw > 0 else 1.0
+
+
+def _climate_limits(attrs: dict, temperature_unit: str | None) -> tuple[float, float]:
+    """The thermostat's own range, or a safe household range when it reports none."""
+    low, high = (7.0, 35.0) if temperature_unit == "°C" else (50.0, 90.0)
+    min_t = float(attrs["min_temp"]) if _is_number(attrs.get("min_temp")) else low
+    max_t = float(attrs["max_temp"]) if _is_number(attrs.get("max_temp")) else high
+    return (min_t, max_t) if max_t > min_t else (low, high)
+
+
+def _climate_label(mode: str, modes: list[str]) -> str:
+    if mode == "heat_cool" and "auto" in modes:
+        return "Heat/Cool"
+    return _CLIMATE_LABELS.get(mode, mode.replace("_", " ").title())
+
+
+def _climate_modes(attrs: dict) -> list[str]:
+    modes = attrs.get("hvac_modes")
+    if not isinstance(modes, (list, tuple)):
+        return []
+    return list(dict.fromkeys(str(m) for m in modes if isinstance(m, str) and m))
+
+
+def _climate_cycle(attrs: dict, raw_state: str, override: dict) -> list[str]:
+    """HVAC modes the arrows may pick. With `confirm: true` power changes stay on the confirmed OK press."""
+    modes = _climate_modes(attrs)
+    if override.get("confirm") is True:
+        if raw_state == "off":
+            return []
+        modes = [m for m in modes if m != "off"]
+    return modes if len(modes) > 1 else []
+
+
+def _climate_power_call(attrs: dict, raw_state: str, remembered: str | None) -> tuple[str, dict] | None:
+    """The service that switches this thermostat off, or back on in its last mode; None when it can do neither."""
+    modes = _climate_modes(attrs)
+    features = _features(attrs)
+    if raw_state != "off":
+        if features & 128 or not modes:
+            return "turn_off", {}
+        return ("set_hvac_mode", {"hvac_mode": "off"}) if "off" in modes else None
+    if remembered and (not modes or remembered in modes):
+        return "set_hvac_mode", {"hvac_mode": remembered}
+    if features & 256 or not modes:
+        return "turn_on", {}
+    running = [m for m in ("heat_cool", "heat", "cool") if m in modes] + [m for m in modes if m != "off"]
+    return ("set_hvac_mode", {"hvac_mode": running[0]}) if running else None
+
+
+def _media_tap(raw_state: str, attrs: dict) -> tuple[str, str] | None:
+    """What OK does to a media player, as (verb, service); None when it supports no such action."""
+    features = _features(attrs)
+    known = not _features_unknown(attrs)
+    if raw_state in ("off", "standby"):
+        return ("Turn on", "turn_on") if not known or features & 128 else None
+    if raw_state in ("playing", "buffering"):
+        if not known or features & 1:
+            return "Pause", "media_play_pause"
+        if features & 4096:
+            return "Stop", "media_stop"
+    elif raw_state == "paused":
+        if not known or features & (1 | 16384):
+            return "Play", "media_play_pause"
+    elif features & (1 | 16384):
+        return "Play", "media_play_pause"
+    return ("Turn off", "turn_off") if not known or features & 256 else None
+
+
+def _media_has_volume(attrs: dict) -> bool:
+    features = _features(attrs)
+    return bool(features & (4 | 1024)) or (_features_unknown(attrs) and _is_number(attrs.get("volume_level")))
+
+
+def _media_line(attrs: dict, prefix: str = "") -> str:
+    """Title and artist (or show) on one line, after an optional state such as Paused."""
+    def clean(key: str) -> str:
+        value = attrs.get(key)
+        return _clean_text(value) if isinstance(value, str) else ""
+
+    title = clean("media_title")
+    artist = clean("media_artist") or clean("media_album_artist") or clean("media_series_title")
+    parts = [prefix, title, artist if artist.casefold() != title.casefold() else ""]
+    return _trim(" · ".join(p for p in parts if p), 40)
+
+
+def _cover_guarded(attrs: dict, override: dict) -> bool:
+    confirm = override.get("confirm")
+    return confirm if isinstance(confirm, bool) else attrs.get("device_class") in _GUARDED_COVERS
+
+
+def _cover_position(attrs: dict) -> int | None:
+    pos = attrs.get("current_position")
+    return max(0, min(100, int(round(pos)))) if _is_number(pos) else None
+
+
+def _cover_call(action: str, attrs: dict) -> tuple[str, dict] | None:
+    """The service for open, close or stop; covers that only take a position get 100 or 0."""
+    features = _features(attrs)
+    if action == "stop":
+        return ("stop_cover", {}) if features & 8 else None
+    bit, service, position = (1, "open_cover", 100) if action == "open" else (2, "close_cover", 0)
+    if _features_unknown(attrs) or features & bit:
+        return service, {}
+    return ("set_cover_position", {"position": position}) if features & 4 else None
+
+
+def _cover_tap(raw_state: str, attrs: dict, last_closing: bool) -> str | None:
+    """The one action OK offers now. It matches Home Assistant's own toggle: stop while moving, then reverse."""
+    if raw_state in ("opening", "closing"):
+        if _cover_call("stop", attrs):
+            return "stop"
+        wanted = "close" if raw_state == "opening" else "open"
+    elif raw_state == "closed":
+        wanted = "open"
+    elif raw_state == "open":
+        wanted = "open" if last_closing and _cover_position(attrs) != 100 else "close"
+        if not _cover_call(wanted, attrs):
+            wanted = "close" if wanted == "open" else "open"
+    else:
+        return None
+    return wanted if _cover_call(wanted, attrs) else None
+
+
 def build_chip_payload(
     entity_id: str,
     state_obj,
@@ -735,6 +904,10 @@ def build_chip_payload(
     camera_open: bool = False,
     camera_state: str | None = None,
     allow_step: bool = True,
+    allow_alt: bool = False,
+    temperature_unit: str | None = None,
+    pending_mode: str | None = None,
+    cover_last_closing: bool = False,
 ) -> dict:
     domain = entity_id.split(".", 1)[0]
     is_missing = state_obj is None
@@ -766,13 +939,15 @@ def build_chip_payload(
     meter_style_pref = ov_meter_style or bar_meter_style
     meter_color_pref = ov_meter_color or bar_meter_color
 
-    features = attrs.get("supported_features", 0)
-    if not isinstance(features, int) or isinstance(features, bool):
-        features = 0
+    features = _features(attrs)
     is_on = raw_state in ("on", "open", "opening", "unlocked", "heat", "cool", "heat_cool", "auto", "dry", "fan_only")
 
     step = False
     step_hint = None
+    alt = False
+    alt_hint: str | None = None
+    can_alt = allow_alt and not step_disabled
+    never_confirm = False
     button_id: str | None = "toggle"
     chip_kind = "status" if domain in READONLY_DOMAINS else "control"
     chip_state: str | None = "off"
@@ -810,7 +985,7 @@ def build_chip_payload(
         button_id = "toggle"
         sublabel = "Unknown"
         tip = f"Toggle {name}"
-        if domain == "cover" and attrs.get("device_class") in ("garage", "gate"):
+        if domain == "cover" and attrs.get("device_class") in _GUARDED_COVERS:
             default_confirm = True
         text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, " · Unknown")
     elif domain == "light":
@@ -908,25 +1083,34 @@ def build_chip_payload(
     elif domain == "cover":
         opened = raw_state in ("open", "opening")
         closing = raw_state == "closing"
+        moving = raw_state in ("opening", "closing")
         device_class = attrs.get("device_class")
         open_icon, closed_icon = _COVER_ICONS.get(device_class, ("mdi:garage-open", "mdi:garage"))
         icon = open_icon if (opened or closing) else closed_icon
         color = "#FFB74D" if (opened or closing) else "#81C784"
-        tip = f"Close {name}" if opened else f"Open {name}"
-        if device_class in ("garage", "gate"):
-            default_confirm = True
-        confirm_opt_cover = ov.get("confirm")
-        cover_guarded = confirm_opt_cover if isinstance(confirm_opt_cover, bool) else default_confirm
-        pos = max(0, min(100, int(round(attrs["current_position"])))) if _is_number(attrs.get("current_position")) else None
-        suffix = f" {pos}%" if (pos is not None and 0 < pos < 100) else ""
-        text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, suffix)
+        if moving:
+            icon_anim = "pulse"
+        default_confirm = device_class in _GUARDED_COVERS
+        guarded = _cover_guarded(attrs, ov)
+        button_id = _cover_tap(raw_state, attrs, cover_last_closing)
+        # Stopping a moving door is the safe direction, so it never waits for a second press.
+        never_confirm = button_id == "stop"
+        tip = f"{(button_id or '').title()} {name}".strip()
+        pos = _cover_position(attrs)
         chip_state = "on" if (opened or closing) else "off"
         cover_sub = "Opening…" if raw_state == "opening" else "Closing…" if closing else ("Open" if raw_state == "open" else "Closed")
-        if (features & 4) and not cover_guarded:
-            default_tile_size = "medium"
+        partial = pos is not None and (moving or 0 < pos < 100)
+        suffix = f" {pos}%" if (partial and not moving) else f" · {cover_sub}"
+        text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, suffix)
+        default_tile_size = "medium"
+        indicator = "toggle"
+        # The slider already shows the position; without one the state line carries it.
+        sublabel = (f"{cover_sub} {pos}%" if moving else f"{cover_sub} · {pos}%") if partial else cover_sub
+        if (features & 4) and not guarded:
             indicator = "level"
-            sublabel = cover_sub
             if not step_disabled:
+                default_tile_size = "tall"
+                sublabel = cover_sub
                 step = True
                 step_hint = "Position"
                 m_step = int(round(custom_step)) if custom_step else 10
@@ -938,9 +1122,12 @@ def build_chip_payload(
                     "unit": "%",
                     "style": meter_style_pref or "bar",
                 }
-        else:
-            indicator = "toggle"
-            sublabel = cover_sub
+                alt = can_alt
+                alt_hint = "Open / close"
+        elif (features & 3) == 3 and not guarded and not step_disabled:
+            # No position control: the arrows open and close, so a blind stopped halfway can still go either way.
+            step = True
+            step_hint = "Open / close"
     elif domain == "camera":
         raw_lower = raw_state.lower()
         icon = "mdi:doorbell-video" if "doorbell" in entity_id.lower() else "mdi:cctv"
@@ -1006,109 +1193,124 @@ def build_chip_payload(
         target_high = attrs.get("target_temp_high") if _is_number(attrs.get("target_temp_high")) else None
         curr_temp = attrs.get("current_temperature") if _is_number(attrs.get("current_temperature")) else None
         if curr_temp is not None and ov.get("show_room_temp", True) and is_quick_control:
-            badge = f"{_format_meter_num(float(curr_temp), '°')}"
+            badge = _format_temp(curr_temp)
         dual_setpoint = target_temp is None and target_low is not None and target_high is not None
         icon = "mdi:air-conditioner" if (is_quick_control and raw_state == "cool") else "mdi:thermostat"
         color = _CLIMATE_COLORS.get(raw_state, "#FFB74D" if active else "#94A3B8")
         chip_state = "on" if active else "off"
-        mode_lbl = _CLIMATE_LABELS.get(raw_state, raw_state.replace("_", " ").title())
+        hvac_modes = _climate_modes(attrs)
+        mode_lbl = _climate_label(raw_state, hvac_modes)
+        action_lbl = _CLIMATE_ACTIONS.get(hvac_action) if active else None
+        if action_lbl and hvac_action in _CLIMATE_OWN_ACTION.get(raw_state, ()):
+            short_lbl = full_lbl = action_lbl
+        elif action_lbl:
+            full_lbl = f"{mode_lbl} · {action_lbl}"
+            short_lbl = mode_lbl if hvac_action == "idle" else action_lbl
+        else:
+            short_lbl = full_lbl = mode_lbl
+        target_txt = None
         if dual_setpoint:
+            target_txt = f"{_format_meter_num(round(float(target_low), 1), '')}–{_format_temp(target_high)}"
+        elif target_temp is not None:
+            target_txt = _format_temp(target_temp)
+        now_txt = _format_temp(curr_temp) if curr_temp is not None else None
+        if not active:
+            suffix = f" {now_txt or target_txt}" if (now_txt or target_txt) else ""
+        elif target_txt and now_txt and not dual_setpoint and now_txt != target_txt:
+            suffix = f" {now_txt[:-1]}→{target_txt}"
+        else:
+            suffix = f" {target_txt or now_txt}" if (target_txt or now_txt) else ""
+        text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, suffix)
+        indicator = "level" if (active and target_temp is not None) else "toggle"
+        if active and target_temp is not None and not step_disabled:
+            step = True
+            step_hint = "Temp"
+            button_id = "adjust"
+            tip = f"Adjust {name} temp"
+            min_t, max_t = _climate_limits(attrs, temperature_unit)
+            meter = _meter_if_valid(
+                float(target_temp),
+                min_t,
+                max_t,
+                _climate_step(attrs, custom_step),
+                temperature_unit or "°",
+                meter_style_pref or "ticks",
+            )
+        else:
             tip = f"Turn off {name}" if active else f"Turn on {name}"
             default_confirm = True
-            rng = f"{int(round(target_low))}–{int(round(target_high))}°"
-            text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, f" {rng}")
-            sublabel = mode_lbl if (is_quick_control and badge) else (f"{rng} · now {int(round(curr_temp))}°" if curr_temp is not None else f"{mode_lbl} · {rng}")
-            indicator = "toggle"
+        cycle = _climate_cycle(attrs, raw_state, ov) if can_alt else []
+        if cycle:
+            alt = True
+            alt_hint = f"Mode: {_climate_label(pending_mode or raw_state, hvac_modes)}"
+        if button_id == "toggle" and _climate_power_call(attrs, raw_state, None) is None:
+            # No way to switch this thermostat off: OK opens the mode arrows, or the tile only reports.
+            button_id = "adjust" if cycle else None
+            tip = f"Change {name} mode"
+            default_confirm = False
+        if pending_mode:
+            sublabel = f"{_climate_label(pending_mode, hvac_modes)}…"
+        elif meter is not None or not active or not target_txt:
+            # A slider or room badge already shows the other numbers.
+            sublabel = full_lbl
         else:
-            temp = target_temp if target_temp is not None else curr_temp
-            suffix = f" {int(round(temp))}°" if temp is not None else ""
-            text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, suffix)
-            if is_quick_control and badge:
-                sublabel = mode_lbl
-            elif curr_temp is not None and target_temp is not None and int(round(curr_temp)) != int(round(target_temp)):
-                sublabel = f"{mode_lbl} · now {int(round(curr_temp))}°"
-            elif curr_temp is not None and not active:
-                sublabel = f"Off · now {int(round(curr_temp))}°"
-            else:
-                sublabel = mode_lbl
-            indicator = "level" if (active and target_temp is not None) else "toggle"
-            if active and target_temp is not None and not step_disabled:
-                step = True
-                step_hint = "Temp"
-                button_id = "adjust"
-                tip = f"Adjust {name} temp"
-                raw_step = attrs.get("target_temp_step")
-                m_step = custom_step if custom_step else (
-                    float(raw_step) if (_is_number(raw_step) and raw_step > 0) else 1.0
-                )
-                min_t = float(attrs["min_temp"]) if _is_number(attrs.get("min_temp")) else 50.0
-                max_t = float(attrs["max_temp"]) if _is_number(attrs.get("max_temp")) else 90.0
-                if max_t <= min_t:
-                    min_t, max_t = 50.0, 90.0
-                meter = _meter_if_valid(
-                    float(target_temp),
-                    min_t,
-                    max_t,
-                    max(0.5, m_step),
-                    "°",
-                    meter_style_pref or "ticks",
-                )
-            else:
-                tip = f"Turn off {name}" if active else f"Turn on {name}"
-                default_confirm = True
+            sublabel = f"{short_lbl} · {target_txt}" if badge else f"{short_lbl} {target_txt}"
+        if not pending_mode and not badge and now_txt and (not active or now_txt != target_txt):
+            sublabel = f"{sublabel} · now {now_txt}"
     elif domain == "media_player":
         playing = raw_state in ("playing", "buffering")
         paused = raw_state == "paused"
         active = raw_state not in ("off", "standby")
+        muted = active and attrs.get("is_volume_muted") is True
         if playing:
-            icon, color, tip = "mdi:play-circle", "#4FC3F7", f"Pause {name}"
+            icon, color = "mdi:play-circle", "#4FC3F7"
         elif paused:
-            icon, color, tip = "mdi:pause-circle", "#FFB74D", f"Play {name}"
+            icon, color = "mdi:pause-circle", "#FFB74D"
         elif active:
-            icon = "mdi:speaker"
-            color = "#81C784"
-            tip = f"Play {name}" if (features & 1) else f"Turn off {name}"
+            icon, color = "mdi:speaker", "#81C784"
         else:
-            icon, color, tip = "mdi:speaker-off", "#94A3B8", f"Turn on {name}"
+            icon, color = "mdi:speaker-off", "#94A3B8"
+        if muted:
+            icon = "mdi:volume-off"
+        tap = _media_tap(raw_state, attrs)
+        tip = f"{tap[0]} {name}" if tap else f"Adjust {name}"
         chip_state = "on" if (playing or active) else "off"
         source_mode = step_override == "source"
-        sources = [s for s in (attrs.get("source_list") or []) if isinstance(s, str) and _clean_text(s)]
+        sources = [src for src in (attrs.get("source_list") or []) if isinstance(src, str) and _clean_text(src)]
         curr_src = _clean_text(str(attrs.get("source") or ""))
+        can_mute = active and bool(features & 8)
+        default_tile_size = "medium"
         if source_mode:
             suffix = f" · {curr_src}" if curr_src else ""
             text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, suffix)
             sublabel = _trim(curr_src, 26) if curr_src else ("Playing" if playing else "Paused" if paused else "Idle" if active else "Off")
             indicator = "action"
-            if len(sources) > 1:
+            if len(sources) > 1 and not step_disabled:
                 step = True
                 step_hint = "Source"
         else:
             vol = max(0, min(100, int(round(attrs["volume_level"] * 100)))) if (active and _is_number(attrs.get("volume_level"))) else None
-            muted = active and attrs.get("is_volume_muted") is True
             suffix = " Muted" if muted else (f" {vol}%" if vol is not None else "")
             text = _trim(name, 26) if is_card_variant else _trim_with_suffix(name, suffix)
-            track = attrs.get("media_title")
-            clean_track = _clean_text(track) if isinstance(track, str) else ""
-            if playing and clean_track:
-                sublabel = _trim(clean_track, 26)
+            if paused:
+                # Paused and muted: the line says Paused and the icon shows the mute.
+                sublabel = _media_line(attrs, "Paused")
             elif muted:
-                sublabel = "Muted"
+                sublabel = _media_line(attrs if playing else {}, "Muted")
             elif playing:
-                sublabel = "Playing"
-            elif paused:
-                sublabel = "Paused"
+                sublabel = _media_line(attrs) or "Playing"
             else:
                 sublabel = "Idle" if active else "Off"
-            has_vol = bool(features & (4 | 1024)) or (active and _is_number(attrs.get("volume_level")))
-            if has_vol:
-                default_tile_size = "medium"
+            if active and _media_has_volume(attrs):
                 indicator = "level"
                 if not step_disabled:
+                    default_tile_size = "tall"
                     step = True
                     step_hint = "Volume"
                     m_step = int(round(custom_step)) if custom_step else 5
                     meter = {
-                        "value": 0 if muted else (vol if vol is not None else 0),
+                        # A muted player keeps its level here, so one step up unmutes at a volume you can see.
+                        "value": vol if vol is not None else 0,
                         "min": 0,
                         "max": 100,
                         "step": max(1, min(25, m_step)),
@@ -1117,6 +1319,18 @@ def build_chip_payload(
                     }
             else:
                 indicator = "action"
+                if can_mute and not step_disabled:
+                    step = True
+                    step_hint = "Mute"
+        if active and can_alt:
+            if features & (16 | 32):
+                alt = True
+                alt_hint = "Track" if (features & 48) == 48 else ("Next track" if features & 32 else "Previous track")
+            elif can_mute and step_hint != "Mute":
+                alt = True
+                alt_hint = "Mute"
+        if tap is None:
+            button_id = "adjust" if (step or alt) else None
     elif domain in ("number", "input_number"):
         try:
             val_num = float(raw_state)
@@ -1229,6 +1443,7 @@ def build_chip_payload(
         if not is_unavail:
             chip_kind = "control"
             button_id = "tap"
+            never_confirm = False
             tip = ov.get("tap_label") or f"Run {name}"
             if domain in ("alarm_control_panel", "lock"):
                 default_confirm = True
@@ -1258,6 +1473,7 @@ def build_chip_payload(
         shows_sublabel = False
         meter = None
         step = False
+        alt = False
         if button_id == "adjust":
             button_id = None
         resolved_look = None
@@ -1327,8 +1543,14 @@ def build_chip_payload(
             button["step"] = True
             if step_hint:
                 button["step_hint"] = _trim(_clean_text(step_hint), 24)
+        if alt:
+            button["alt"] = True
+            if alt_hint:
+                button["alt_hint"] = _trim(_clean_text(alt_hint), 24)
         confirm_opt = ov.get("confirm")
         needs_confirm = confirm_opt if isinstance(confirm_opt, bool) else default_confirm
+        if button_id == "adjust" or never_confirm:
+            needs_confirm = False
         if needs_confirm:
             button["confirm"] = True
             if ov.get("confirm_label"):
@@ -1373,6 +1595,7 @@ class QuickControls:
         self._owned_idle: object = None
         self._reload_gen: int = 0
         self._reload_lock = asyncio.Lock()
+        self._apply_lock = asyncio.Lock()
         self._dirty_entities: set[str] = set()
         self._last_tv_chip_look: str | None = None
         self._chip_queues: dict[str, asyncio.Queue[tuple[float, dict]]] = {}
@@ -1390,6 +1613,8 @@ class QuickControls:
         self._step_pending: dict[str, dict] = {}
         self._step_gen: int = 0
         self._last_climate_mode: dict[str, str] = {}
+        self._mode_pending: dict[str, dict] = {}
+        self._cover_last_closing: dict[str, bool] = {}
         self._open_camera: str | None = None
         self._open_camera_state: str | None = None
         self._camera_lock = asyncio.Lock()
@@ -1572,14 +1797,18 @@ class QuickControls:
         if self._store_load_failed:
             await self.async_reload()
             return
-        await self._prune_orphan_chips()
-        if self._settings_dirty:
-            await self._sync_bar_settings(force=True)
-        for entity_id in list(self._dirty_entities):
-            if entity_id in self._entities:
-                await self._push_one(entity_id, force=True)
-            else:
-                self._dirty_entities.discard(entity_id)
+        async with self._reload_lock:
+            if self._store_load_failed:
+                await self._reload_locked()
+                return
+            await self._prune_orphan_chips()
+            if self._settings_dirty:
+                await self._sync_bar_settings(force=True)
+            for entity_id in list(self._dirty_entities):
+                if entity_id in self._entities:
+                    await self._push_one(entity_id, force=True)
+                else:
+                    self._dirty_entities.discard(entity_id)
 
     def _is_timestamp_entity(self, entity_id: str) -> bool:
         if not entity_id.startswith("sensor."):
@@ -1697,10 +1926,26 @@ class QuickControls:
             if entry and entry.get("timer") is not None:
                 entry["timer"].cancel()
 
+    def _cancel_pending_mode(self, entity_id: str | None = None):
+        for key in [entity_id] if entity_id else list(self._mode_pending):
+            entry = self._mode_pending.pop(key, None)
+            if entry and entry.get("timer") is not None:
+                entry["timer"].cancel()
+
+    def _temperature_unit(self) -> str | None:
+        """Home Assistant converts climate attributes to this unit."""
+        unit = getattr(getattr(getattr(self.hass, "config", None), "units", None), "temperature_unit", None)
+        return str(unit) if unit in ("°F", "°C") else None
+
     async def async_start(self):
         await self._ensure_store_loaded()
         self._last_tv_chip_look = (getattr(self.box, "display", None) or {}).get("chip_look")
         await self.async_reload()
+
+    async def async_wait_idle(self):
+        """Return once no panel reload is running."""
+        async with self._reload_lock:
+            return
 
     async def async_reload(self):
         self._reload_gen += 1
@@ -1756,6 +2001,23 @@ class QuickControls:
                     new_st = event.data.get("new_state")
                     old_val = str(getattr(old_st, "state", "")) if old_st is not None else ""
                     new_val = str(getattr(new_st, "state", "")) if new_st is not None else ""
+                    if entity_id.startswith("cover.") and new_val in ("opening", "closing"):
+                        self._cover_last_closing[entity_id] = new_val == "closing"
+                    if entity_id.startswith("climate."):
+                        picked = self._mode_pending.get(entity_id)
+                        if picked and (
+                            new_st is None
+                            or new_val in ("", "unavailable", "unknown")
+                            or (picked["sent"] and (new_val != old_val or new_val == picked["mode"]))
+                            # Another controller changed the mode while one was being browsed: drop the pick.
+                            or (not picked["sent"] and new_val != old_val and new_val not in picked["expected"])
+                        ):
+                            self._cancel_pending_mode(entity_id)
+                        elif picked and not picked["sent"] and new_val != old_val:
+                            # A mode sent from this panel arrived. The thermostat doesn't go back to the one it
+                            # left unless another controller sends it there, as in Heat, Cool sent, Off browsed,
+                            # Cool arrives, then Heat restored elsewhere.
+                            picked["expected"].discard(old_val)
                     if entity_id.startswith("climate.") and (
                         new_st is None or new_val in ("", "off", "unavailable", "unknown")
                     ):
@@ -2068,6 +2330,10 @@ class QuickControls:
                         camera_open=(self._open_camera == entity_id),
                         camera_state=self._open_camera_state if self._open_camera == entity_id else None,
                         allow_step=self._is_pro(),
+                        allow_alt=self._is_pro() and (self.box.data or {}).get("chip_alt_v1") is True,
+                        temperature_unit=self._temperature_unit(),
+                        pending_mode=(self._mode_pending.get(entity_id) or {}).get("mode"),
+                        cover_last_closing=self._cover_last_closing.get(entity_id, False),
                     )
                     if not self._is_pro():
                         if payload.get("variant") == "quick_control":
@@ -2088,17 +2354,21 @@ class QuickControls:
                             btn = dict(payload["button"])
                             btn.pop("step", None)
                             btn.pop("step_hint", None)
+                            btn.pop("alt", None)
+                            btn.pop("alt_hint", None)
                             if btn.get("id") == "adjust":
                                 btn["id"] = "toggle"
                             payload["button"] = btn
                     payload = self._tv_colors(payload)
                 except Exception:
+                    self._dirty_entities.add(entity_id)
                     _LOGGER.warning("Quick control failed to build payload for %s", entity_id, exc_info=True)
                     return
                 if prev_attempted is not None and payload == prev_attempted:
                     if level < 2:
                         level += 1
                         continue
+                    self._dirty_entities.add(entity_id)
                     return
                 if not force and self._last_payload.get(entity_id) == payload:
                     return
@@ -2130,6 +2400,7 @@ class QuickControls:
                     return
                 except ApiError as exc:
                     if exc.status in (409, 429) or "too many" in exc.error.lower():
+                        self._dirty_entities.add(entity_id)
                         _LOGGER.warning(
                             "Quick control chip limit reached while syncing %s (%s); the TV has no room for more chips",
                             entity_id,
@@ -2156,6 +2427,7 @@ class QuickControls:
                         if level < 2:
                             level += 1
                             continue
+                        self._dirty_entities.add(entity_id)
                         return
                     self._dirty_entities.add(entity_id)
                     _LOGGER.debug("Quick control sync skipped for %s: %s", entity_id, exc.error)
@@ -2310,13 +2582,31 @@ class QuickControls:
             return None
         return pending["target"]
 
-    async def _call_service(self, domain: str, service: str, data: dict) -> bool:
+    async def _call_service(self, domain: str, service: str, data: dict, *, quiet: bool = False) -> bool:
         try:
             await self.hass.services.async_call(domain, service, data, blocking=True, context=Context())
             return True
         except Exception as exc:
-            _LOGGER.warning("Quick control action %s.%s failed: %s", domain, service, exc)
+            _LOGGER.log(
+                logging.DEBUG if quiet else logging.WARNING,
+                "Quick control action %s.%s failed: %s", domain, service, exc,
+            )
             return False
+
+    async def _media_play_pause(self, entity_id: str, raw_state: str, features: int) -> bool:
+        data = {"entity_id": entity_id}
+        # Home Assistant only offers media_play_pause to players with both Play and Pause.
+        partial = features & (1 | 16384) not in (0, 1 | 16384)
+        if await self._call_service("media_player", "media_play_pause", data, quiet=partial):
+            return True
+        if not partial:
+            return False
+        service = "media_pause" if raw_state in ("playing", "buffering") else "media_play"
+        return await self._call_service("media_player", service, data)
+
+    async def _run_cover(self, entity_id: str, service: str, data: dict):
+        if await self._call_service("cover", service, {"entity_id": entity_id, **data}):
+            await self._maybe_auto_close("cover")
 
     async def _call_service_response(self, domain: str, service: str, data: dict) -> tuple[bool, dict | None]:
         try:
@@ -2355,7 +2645,8 @@ class QuickControls:
     async def async_handle_chip_button(self, event: dict) -> bool:
         cid = event.get("id")
         button = event.get("button")
-        if button not in ("toggle", "lock", "unlock", "show", "arm_home", "arm_away", "tap", "step_up", "step_down") or cid not in self._by_chip:
+        if button not in ("toggle", "lock", "unlock", "show", "arm_home", "arm_away", "tap",
+                          "open", "close", "stop", "step_up", "step_down", "alt_up", "alt_down") or cid not in self._by_chip:
             return False
         entity_id = self._by_chip[cid]
         domain = entity_id.split(".", 1)[0]
@@ -2382,6 +2673,11 @@ class QuickControls:
             if not self._is_pro():
                 return False
             return await self._handle_step(entity_id, domain, raw_state, attrs, button == "step_up")
+
+        if button in ("alt_up", "alt_down"):
+            if not self._is_pro():
+                return False
+            return await self._handle_alt(entity_id, domain, raw_state, attrs, button == "alt_up")
 
         if button == "tap" and has_custom_tap:
             tap_svc = ov.get("tap_service")
@@ -2520,34 +2816,35 @@ class QuickControls:
                     raw_state,
                 )
         elif domain == "cover":
-            ok = await self._call_service("cover", "toggle", {"entity_id": entity_id})
+            if button == "toggle":
+                # An assumed-state cover without a known position, or a press from a tile drawn before an update.
+                ok = await self._call_service("cover", "toggle", {"entity_id": entity_id})
+            elif button == _cover_tap(raw_state, attrs, self._cover_last_closing.get(entity_id, False)):
+                self._cancel_pending_steps(entity_id)
+                service, extra = _cover_call(button, attrs)
+                # Never hold the tile's queue on a slow open or close: the next press may be Stop.
+                self._spawn(self._run_cover(entity_id, service, extra))
+                return True
+            else:
+                _LOGGER.debug("Ignoring cover quick control action %s for %s in state %s", button, entity_id, raw_state)
         elif domain == "climate":
             if button == "adjust":
                 return False
+            self._cancel_pending_mode(entity_id)
             if raw_state != "off":
                 self._last_climate_mode[entity_id] = raw_state
-                ok = await self._call_service("climate", "turn_off", {"entity_id": entity_id})
-            else:
-                remembered = self._last_climate_mode.get(entity_id)
-                hvac_modes = attrs.get("hvac_modes") if isinstance(attrs.get("hvac_modes"), list) else []
-                if remembered and (not hvac_modes or remembered in hvac_modes):
-                    ok = await self._call_service(
-                        "climate", "set_hvac_mode", {"entity_id": entity_id, "hvac_mode": remembered}
-                    )
-                else:
-                    ok = await self._call_service("climate", "turn_on", {"entity_id": entity_id})
+            call = _climate_power_call(attrs, raw_state, self._last_climate_mode.get(entity_id))
+            if call is None:
+                return False
+            ok = await self._call_service("climate", call[0], {"entity_id": entity_id, **call[1]})
         elif domain == "media_player":
-            features = attrs.get("supported_features", 0)
-            if not isinstance(features, int) or isinstance(features, bool):
-                features = 0
-            if raw_state in ("playing", "paused", "buffering"):
-                ok = await self._call_service("media_player", "media_play_pause", {"entity_id": entity_id})
-            elif raw_state in ("off", "standby"):
-                ok = await self._call_service("media_player", "turn_on", {"entity_id": entity_id})
-            elif features & 1:
-                ok = await self._call_service("media_player", "media_play_pause", {"entity_id": entity_id})
+            tap = _media_tap(raw_state, attrs)
+            if tap is None:
+                return False
+            if tap[1] == "media_play_pause":
+                ok = await self._media_play_pause(entity_id, raw_state, _features(attrs))
             else:
-                ok = await self._call_service("media_player", "turn_off", {"entity_id": entity_id})
+                ok = await self._call_service("media_player", tap[1], {"entity_id": entity_id})
         if ok:
             await self._maybe_auto_close(domain)
         return ok
@@ -2581,8 +2878,10 @@ class QuickControls:
             )
             return True
         if domain == "cover":
-            if attrs.get("device_class") in ("garage", "gate") and ov.get("confirm") is not False:
+            if attrs.get("device_class") in _GUARDED_COVERS and ov.get("confirm") is not False:
                 return False
+            if not _features(attrs) & 4 and (_features(attrs) & 3) == 3:
+                return self._move_cover(entity_id, attrs, ov, up)
             delta = max(1, min(50, int(round(custom_step)))) if custom_step else 10
             if _is_number(pending_val):
                 current = int(round(pending_val))
@@ -2597,17 +2896,19 @@ class QuickControls:
             # Never step an off thermostat or a dual-setpoint (heat_cool) thermostat.
             if raw_state == "off" or not _is_number(attrs.get("temperature")):
                 return False
-            raw_step = attrs.get("target_temp_step")
-            step_temp = custom_step if custom_step else (
-                float(raw_step) if (_is_number(raw_step) and raw_step > 0) else 1.0
-            )
+            unit = self._temperature_unit()
+            step_temp = _climate_step(attrs, custom_step)
+            min_t, max_t = _climate_limits(attrs, unit)
             base = float(pending_val) if _is_number(pending_val) else float(attrs["temperature"])
-            target = base + (step_temp if up else -step_temp)
-            if _is_number(attrs.get("min_temp")):
-                target = max(float(attrs["min_temp"]), target)
-            if _is_number(attrs.get("max_temp")):
-                target = min(float(attrs["max_temp"]), target)
-            target = round(target, 1) if (step_temp % 1 != 0) else int(round(target))
+            target = max(min_t, min(max_t, base + (step_temp if up else -step_temp)))
+            # At a limit, or beyond it, a press never moves the target the other way.
+            if (target <= base) if up else (target >= base):
+                return True
+            if step_temp % 1 == 0 and target % 1 != 0 and target not in (min_t, max_t):
+                target = int(round(target))
+            else:
+                target = round(target, 1 if abs(step_temp * 10 - round(step_temp * 10)) < 1e-6 else 2)
+                target = int(target) if target == int(target) else target
             await self._dispatch_coalesced_step(
                 entity_id, target, "climate", "set_temperature", {"entity_id": entity_id, "temperature": target}
             )
@@ -2624,9 +2925,14 @@ class QuickControls:
                     entity_id, next_src, "media_player", "select_source", {"entity_id": entity_id, "source": next_src}
                 )
                 return True
-            features = attrs.get("supported_features", 0)
-            if not isinstance(features, int) or isinstance(features, bool):
-                features = 0
+            features = _features(attrs)
+            muted = attrs.get("is_volume_muted") is True
+            if raw_state in ("off", "standby"):
+                return False
+            if not _media_has_volume(attrs):
+                return self._mute_media(entity_id, attrs, not up) if features & 8 else False
+            if muted and up and features & 8:
+                self._mute_media(entity_id, attrs, False)
             delta = (max(1.0, min(25.0, custom_step)) / 100.0) if custom_step else 0.05
             if (features & 4) and (_is_number(pending_val) or _is_number(attrs.get("volume_level"))):
                 base_vol = float(pending_val) if _is_number(pending_val) else float(attrs["volume_level"])
@@ -2674,6 +2980,112 @@ class QuickControls:
             return True
         return False
 
+    def _move_cover(self, entity_id: str, attrs: dict, ov: dict, opening: bool) -> bool:
+        """Fully open or close an unguarded cover with the arrows."""
+        call = None if _cover_guarded(attrs, ov) else _cover_call("open" if opening else "close", attrs)
+        if call is None:
+            return False
+        self._cancel_pending_steps(entity_id)
+        self._spawn(self._call_service("cover", call[0], {"entity_id": entity_id, **call[1]}))
+        return True
+
+    def _mute_media(self, entity_id: str, attrs: dict, mute: bool) -> bool:
+        if (attrs.get("is_volume_muted") is True) != mute:
+            self._spawn(self._call_service(
+                "media_player", "volume_mute", {"entity_id": entity_id, "is_volume_muted": mute}
+            ))
+        return True
+
+    async def _handle_alt(self, entity_id: str, domain: str, raw_state: str, attrs: dict, up: bool) -> bool:
+        """The second pair of arrows on a held tile: HVAC mode, track, mute, or fully open and close."""
+        ov = self._overrides.get(entity_id) or {}
+        if ov.get("step") is False:
+            return False
+        if domain == "climate":
+            return await self._browse_climate_mode(entity_id, raw_state, attrs, ov, up)
+        if domain == "cover":
+            return self._move_cover(entity_id, attrs, ov, up)
+        if domain == "media_player" and raw_state not in ("off", "standby"):
+            features = _features(attrs)
+            if features & (16 | 32):
+                if not features & (32 if up else 16):
+                    return False
+                service = "media_next_track" if up else "media_previous_track"
+                self._spawn(self._call_service("media_player", service, {"entity_id": entity_id}))
+                return True
+            if features & 8:
+                return self._mute_media(entity_id, attrs, not up)
+        return False
+
+    async def _browse_climate_mode(self, entity_id: str, raw_state: str, attrs: dict, ov: dict, up: bool) -> bool:
+        """Show the next HVAC mode at once, and send only the one you stop on."""
+        modes = _climate_cycle(attrs, raw_state, ov)
+        if not modes:
+            return False
+        picked = self._mode_pending.get(entity_id)
+        sent = bool(picked and picked["sent"])
+        shown = picked["mode"] if picked else raw_state
+        index = modes.index(shown) if shown in modes else (-1 if up else 0)
+        mode = modes[(index + (1 if up else -1)) % len(modes)]
+        # The modes this thermostat may still report without anyone else touching it: the running one,
+        # and one already sent from this panel.
+        expected = set(picked["expected"]) if picked else set()
+        expected.add(raw_state)
+        if sent:
+            expected.add(picked["mode"])
+        self._cancel_pending_mode(entity_id)
+        # Back on the running mode there is nothing to send, unless another mode is already on its way.
+        if mode != raw_state or sent:
+            self._mode_pending[entity_id] = {
+                "mode": mode,
+                "sent": False,
+                "expected": expected,
+                "timer": asyncio.get_running_loop().call_later(_MODE_SETTLE_SEC, self._send_climate_mode, entity_id),
+            }
+        await self._push_one(entity_id)
+        return True
+
+    def _mode_still_wanted(self, entity_id: str, picked: dict) -> bool:
+        """Check a browsed mode again right before it is sent: the thermostat, its modes, the
+        panel and Herald Pro can all change while the arrows settle."""
+        if not self._is_pro() or entity_id not in self._entities:
+            return False
+        ov = self._overrides.get(entity_id) or {}
+        if ov.get("step") is False:
+            return False
+        state = self.hass.states.get(entity_id)
+        raw = str(getattr(state, "state", "")) if state is not None else ""
+        if raw not in picked["expected"]:
+            return False
+        return picked["mode"] in _climate_cycle(dict(state.attributes), raw, ov)
+
+    @callback
+    def _send_climate_mode(self, entity_id: str):
+        picked = self._mode_pending.get(entity_id)
+        if picked is None:
+            return
+        if not self._mode_still_wanted(entity_id, picked):
+            self._cancel_pending_mode(entity_id)
+            self._spawn(self._push_one(entity_id))
+            return
+        # A temperature picked for the old mode must not land on the new one.
+        self._cancel_pending_steps(entity_id)
+        picked["sent"] = True
+        picked["timer"] = asyncio.get_running_loop().call_later(_MODE_REPORT_SEC, self._forget_climate_mode, entity_id, picked)
+
+        async def _send():
+            data = {"entity_id": entity_id, "hvac_mode": picked["mode"]}
+            if not await self._call_service("climate", "set_hvac_mode", data):
+                self._forget_climate_mode(entity_id, picked)
+
+        self._spawn(_send())
+
+    @callback
+    def _forget_climate_mode(self, entity_id: str, picked: dict):
+        if self._mode_pending.get(entity_id) is picked:
+            self._cancel_pending_mode(entity_id)
+            self._spawn(self._push_one(entity_id))
+
     def async_stop_listeners(self):
         if self._unsub:
             self._unsub()
@@ -2682,6 +3094,7 @@ class QuickControls:
             self._unsub_ts()
             self._unsub_ts = None
         self._cancel_pending_steps()
+        self._cancel_pending_mode()
 
     def async_stop(self):
         self.async_stop_listeners()

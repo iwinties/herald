@@ -15,6 +15,11 @@ import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.media.MediaPlayer;
 import android.media.VolumeShaper;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -41,6 +46,7 @@ import java.io.InputStream;
 import java.io.ByteArrayOutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
@@ -71,7 +77,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.8.0";
+    static final String VERSION = "0.9.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -211,10 +217,13 @@ public class HeraldService extends Service implements Backend {
     private PairingWindow pairingWindow;
     private Overlay overlay;
     private Auth auth;
+    private CameraProfiles cameraProfiles;
+    private CameraDiscovery cameraDiscovery;
     private Discovery discovery;
     private volatile String advertisedName;
     private MqttLink mqtt;
     private NtfyLink ntfy;
+    private AncsBridge ancs;
 
     String ntfyStatus() { return ntfy.status(); }
     private ChipBoard chips;
@@ -336,6 +345,7 @@ public class HeraldService extends Service implements Backend {
     }
 
     Auth auth() { return auth; }
+    PhoneLooks phoneLooks() { return api.phoneLooks; }
     Settings settings() { return settings; }
     Entitlements entitlements() { return entitlements; }
     @Override public EventLog events() { return events; }
@@ -479,6 +489,10 @@ public class HeraldService extends Service implements Backend {
         String name = android.provider.Settings.Global.getString(getContentResolver(), android.provider.Settings.Global.DEVICE_NAME);
         SecureRandom random = new SecureRandom();
         events = new EventLog(System::currentTimeMillis, random);
+        cameraProfiles = new CameraProfiles(prefs.getString("companion_cameras", null), json -> {
+            if (!prefs.edit().putString("companion_cameras", json).commit()) throw new Api.Failure(500, "camera storage failed");
+        });
+        cameraDiscovery = new CameraDiscovery(new CameraNet(this), cameraProfiles::hosts);
         auth = Auth.fromJson(prefs.getString("auth", null), this, events, System::currentTimeMillis, random);
         pairingWindow = new PairingWindow(this);
         String rawStoredSettings = prefs.getString("settings", null);
@@ -489,6 +503,7 @@ public class HeraldService extends Service implements Backend {
             configureCompat(doc);
             if (ntfy != null) ntfy.configure(Settings.object(doc.get("ntfy"), "ntfy"));
             if (mqtt != null) mqtt.configure(Settings.object(doc.get("mqtt"), "mqtt"));
+            if (ancs != null) ancs.configure(Boolean.TRUE.equals(Settings.object(doc.get("ancs"), "ancs").get("enabled")));
             advertisedName = (String)Settings.object(doc.get("device"), "device").get("name");
             refreshDiscovery();
         };
@@ -543,7 +558,7 @@ public class HeraldService extends Service implements Backend {
             }
             SpokenCards.post(spec, true, doc.get("announce"), settings, this, overlay.cards, requestIds);
         });
-        compat = new Compat(settings, overlay.cards, chips, System::currentTimeMillis, this, requestIds);
+        compat = new Compat(settings, overlay.cards, chips, System::currentTimeMillis, this, requestIds, id, VERSION);
         configureCompat(settings.document());
         new Thread(this::listenCompat, "herald-compat").start();
         instance = this;
@@ -555,8 +570,11 @@ public class HeraldService extends Service implements Backend {
         soundThread.start();
         soundHandler = new Handler(soundThread.getLooper());
         soundHandler.post(sampleSound);
+        soundHandler.post(expirePhotos);
         tvState = new TvState(this, events, detectEdition(this), this::overlayAllowed, this::screenOn);
         ntfy.configure(settings.ntfyPrivate());
+        ancs = new AncsBridge(this, new AncsProtocol(ancsHost, System::currentTimeMillis));
+        ancs.configure(Boolean.TRUE.equals(settings.ancs().get("enabled")));
         new Thread(this::listen, "herald-http").start();
     }
 
@@ -588,9 +606,13 @@ public class HeraldService extends Service implements Backend {
         MonitorShortcut.refresh();
         running = false;
         if (ntfy != null) ntfy.close();
+        if (ancs != null) ancs.close();
         if (mqtt != null) mqtt.close();
         if (discovery != null) discovery.close();
-        if (soundHandler != null) soundHandler.removeCallbacks(sampleSound);
+        if (soundHandler != null) {
+            soundHandler.removeCallbacks(sampleSound);
+            soundHandler.removeCallbacks(expirePhotos);
+        }
         if (soundThread != null) soundThread.quitSafely();
         if (tvState != null) tvState.close();
         if (screenRegistered) unregisterReceiver(screenReceiver);
@@ -642,13 +664,10 @@ public class HeraldService extends Service implements Backend {
     // ---- Backend (called on request threads) ----
 
     @Override public Map<String, Object> statusFields() {
-        List<String> outputs = new ArrayList<>();
-        if (device("speaker") != null) outputs.add("speaker");
-        if (device("tv") != null) outputs.add("tv");
         String[] speech = speechDir.list();
         String[] notes = getCacheDir().list((dir, name) -> name.startsWith(VOICE_PREFIX));
         Map<String, Object> fields = Json.fields("battery_exempt", power.isIgnoringBatteryOptimizations(getPackageName()),
-                "tts_ready", ttsReady, "outputs", outputs, "audio_busy", audioBusy(),
+                "tts_ready", ttsReady, "outputs", availableOutputs(), "audio_busy", audioBusy(),
                 "last_audio", last, "clips", clips.count(),
                 "temp_files", (speech == null ? 0 : speech.length) + (notes == null ? 0 : notes.length));
         synchronized (sound) {
@@ -675,6 +694,13 @@ public class HeraldService extends Service implements Backend {
         fields.put("compat", compatStatus);
         if (tvState != null) fields.put("tv", tvState.status());
         return fields;
+    }
+
+    @Override public List<String> availableOutputs() {
+        List<String> outputs = new ArrayList<>();
+        if (device("speaker") != null) outputs.add("speaker");
+        if (device("tv") != null) outputs.add("tv");
+        return outputs;
     }
 
     Map<String, Object> tvAccessStatus() {
@@ -777,6 +803,15 @@ public class HeraldService extends Service implements Backend {
     @Override public Map<String, Object> learnRemoteKey(int timeoutSeconds) {
         return MonitorShortcut.learn(this, timeoutSeconds * 1000L);
     }
+
+    /** A photo must leave the TV on time even when no phone calls again. */
+    private final Runnable expirePhotos = new Runnable() {
+        @Override public void run() {
+            if (!running) return;
+            api.phoneImages.expire();
+            soundHandler.postDelayed(this, 30000);
+        }
+    };
 
     private final Runnable sampleSound = new Runnable() {
         @Override public void run() {
@@ -889,8 +924,71 @@ public class HeraldService extends Service implements Backend {
     @Override public boolean overlayAllowed() { return android.provider.Settings.canDrawOverlays(this); }
     @Override public boolean pairingAllowed() { return settings.pairingAllowed(); }
 
-    @Override public boolean showPairingCode(String client, String code, int seconds) {
-        return pairingWindow.showCode(client, code, advertisedName, seconds, certSha256());
+    @Override public CameraProfiles cameraProfiles() { return cameraProfiles; }
+
+    @Override public CameraDiscovery cameraDiscovery() { return cameraDiscovery; }
+
+    private final LookGallery lookGallery = new LookGallery();
+    @Override public LookGallery lookGallery() { return lookGallery; }
+
+    @Override public Map<String, Object> ancsStatus() {
+        if (ancs == null) throw new Api.Failure(503, "not available");
+        return ancs.status();
+    }
+
+    /** Settings calls this after the owner answers Android's permission question. */
+    void refreshAncs() { if (ancs != null) ancs.refresh(); }
+
+    private final AncsProtocol.Host ancsHost = new AncsProtocol.Host() {
+        @Override public Map<String, Object> settings() { return settings.ancs(); }
+        @Override public boolean pro() { return entitlements.isPro(); }
+
+        @Override public boolean quiet() {
+            Map<String, Object> display = settings.display();
+            return Boolean.TRUE.equals(display.get("dnd")) || CardBoard.night(display, System.currentTimeMillis());
+        }
+
+        @Override public void card(Map<String, Object> card) {
+            try {
+                CardSpec spec = Ntfy.prepareCard(card, settings);
+                if (spec != null) overlay.cards.post(spec); // Shown, never read aloud.
+            } catch (RuntimeException refused) {
+                Log.w(TAG, "ancs: card refused"); // The reason could quote the alert.
+            }
+        }
+
+        @Override public void pauseMedia() {
+            try { tvMedia(new TvControl.MediaRequest("pause", null)); }
+            catch (RuntimeException nothing) { Log.i(TAG, "ancs: nothing to pause"); }
+        }
+    };
+
+    @Override public boolean showPairingCode(String client, String code, int seconds, Auth.Role role) {
+        String fingerprint = certSha256();
+        String uri = role == Auth.Role.ADMIN ? null : PairingUri.offer(lanHost(), listenerPort, fingerprint, role, code);
+        return pairingWindow.showCode(client, code, advertisedName, seconds, fingerprint, role, uri);
+    }
+
+    /** This TV's IPv4 address on Wi-Fi or Ethernet, or null. A phone can't reach a VPN address. */
+    @SuppressWarnings("deprecation") // The network callback that replaces getAllNetworks gives no answer right away.
+    private String lanHost() {
+        try {
+            ConnectivityManager connections = getSystemService(ConnectivityManager.class);
+            Network active = connections.getActiveNetwork();
+            List<InetAddress> found = new ArrayList<>();
+            for (Network network : connections.getAllNetworks()) {
+                NetworkCapabilities can = connections.getNetworkCapabilities(network);
+                LinkProperties link = connections.getLinkProperties(network);
+                if (can == null || link == null || can.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                        || !can.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        && !can.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) continue;
+                int at = network.equals(active) ? 0 : found.size();
+                for (LinkAddress each : link.getLinkAddresses()) found.add(at++, each.getAddress());
+            }
+            return PairingUri.lanHost(found);
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
     }
 
     @Override public void hidePairingCode() { pairingWindow.hide(); }

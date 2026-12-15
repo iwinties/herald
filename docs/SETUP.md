@@ -21,7 +21,7 @@ Keep **Google Play Protect** on. It checks APKs separately from **Install unknow
 
 ### Updating Herald
 
-On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. A normal upgrade from 0.7.8 to 0.8.0 keeps your pairing. [See what changed](../CHANGELOG.md#080). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
+On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. A normal upgrade from 0.8.0 to 0.9.0 keeps your pairing. [See what changed](../CHANGELOG.md#090). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
 
 Choose an update method. Herald itself never needs **Install unknown apps**.
 
@@ -52,6 +52,10 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 | MQTT, ntfy or TvOverlay | **Integrations**, then select the sender. |
 | Current app and Now playing | Start receiving on **Remote shortcut** and open **Setup → Current app** or **Setup → Now playing**. Each explains its optional access before opening TV settings. [Check the readings in Home Assistant](HOME_ASSISTANT.md#check-app-and-playback-access). |
 | Connection or permission problems | **Status**. **Setup** shows overlay permission and receiving status. |
+
+## Connect a phone
+
+On Herald 0.9.0 or later, open **Pairing & clients → Connect a phone** to pair [Herald Companion](COMPANION.md). Choose this TV in Herald Companion and compare its fingerprint and requested permissions before entering the code. A phone app that can scan may read the QR code beside it instead. Choose **Shared cameras** to add a source for household phones. A **Pair an app or script** code grants full access to an administrator.
 
 ## Remote keys
 

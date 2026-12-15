@@ -8,6 +8,8 @@ interface Backend {
     String pinSha256();
     int tlsFailures();
     Map<String, Object> statusFields();
+    /** Announcement outputs this TV can play to right now: "speaker", "tv", both or neither. */
+    default java.util.List<String> availableOutputs() { return java.util.Collections.emptyList(); }
     EventLog events();
     boolean soundPlaying();
     void ownVideoAudio(long generation, boolean playing);
@@ -48,7 +50,14 @@ interface Backend {
     default Map<String, Object> tvLaunch(TvControl.LaunchRequest req) { throw new Api.Failure(404, "not available"); }
     /** Send a media, volume, or navigation command on the TV (Pro-gated by Api). */
     default Map<String, Object> tvMedia(TvControl.MediaRequest req) { throw new Api.Failure(404, "not available"); }
-    boolean showPairingCode(String client, String code, int seconds);
+    boolean showPairingCode(String client, String code, int seconds, Auth.Role role);
+    default CameraProfiles cameraProfiles() { throw new Api.Failure(503, "cameras unavailable"); }
+    /** Finds and checks cameras on this TV's own network. */
+    default CameraDiscovery cameraDiscovery() { throw new Api.Failure(503, "cameras unavailable"); }
+    /** Herald's public theme gallery, for a phone that sends a short code. */
+    default LookGallery lookGallery() { throw new Api.Failure(503, "not available"); }
+    /** iPhone alerts over Bluetooth: radio state, connected names and recent app IDs, never alert text. */
+    default Map<String, Object> ancsStatus() { throw new Api.Failure(503, "not available"); }
     void hidePairingCode();
     void showPaired(String client);
     void persistAuth(String json);

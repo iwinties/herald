@@ -18,7 +18,7 @@ You’ll need Home Assistant 2026.10 or later. Use the same Herald version on ea
 
 **Manual installation.** Copy `custom_components/herald` from the matching release tag into `<config>/custom_components/`. Check for `<config>/custom_components/herald/manifest.json` before restarting.
 
-[Upgrade instructions for 0.8.0](../CHANGELOG.md#080).
+[Upgrade instructions for 0.9.0](../CHANGELOG.md#090).
 
 <a id="add-a-box"></a>
 
@@ -76,7 +76,7 @@ To add buttons, [build an action in Studio](CAMERAS.md#generate-the-yaml). For t
 
 In **Settings → Devices & services → Herald**, select the TV and choose **Configure → Test connection**. Home Assistant reads the TV’s status over the paired connection. You’ll see the response time or a troubleshooting tip. A successful check shows the app and integration versions, edition, permissions and last successful camera test since the integration started. The test sends no notification, opens no camera and skips ADB recovery.
 
-On 0.8.0, check **Android screen** and **Last connection issue**. Herald shows the time since wake or sleep if it saw the change. A streaming box can be awake while the TV panel is off. If the test fails, the last screen report is historical and can be missing.
+From 0.8.0, check **Android screen** and **Last connection issue**. Herald shows the time since wake or sleep if it saw the change. A streaming box can be awake while the TV panel is off. If the test fails, the last screen report is historical and can be missing.
 
 For a problem after sleep, try once with the TV awake and again with Herald open. Note which step restores contact. A successful check confirms the connection at that moment. It can’t tell you whether a monitor is open. After a connection loss, Follow motion checks status before changing feeds. A temporary read failure can trigger one retry, with three seconds per attempt. Herald never repeats a button action or feed switch as part of that check.
 
@@ -162,7 +162,7 @@ On the Remote shortcut edition, `binary_sensor.<tv>_remote_shortcut` turns on wh
 Open **Configure → Quick Controls** on a paired TV. Select entities in the order you want them in the HUD. Choose lights, switches, fans, thermostats, cameras, locks, covers, alarm panels, media players, numbers, selects, scenes, scripts, buttons or read-only sensors.
 
 - **Free** supports up to 3 entities in a row or column. Choose `square`, `tile`, `icon`, `chip` or `compact` with a `scrim` or floating dock.
-- **[Herald Pro](https://herald.tbrkr.co/#pro)** supports up to 10 entities. It adds filled `quick_control` cards, a two-column `grid`, custom `panel` docks, room titles, a clock, slide animations and 34 more Looks. Hold **OK** in a grid to adjust brightness, fan speed, temperature, volume, position or source.
+- **[Herald Pro](https://herald.tbrkr.co/#pro)** supports up to 10 entities. It adds filled `quick_control` cards, a two-column `grid`, custom `panel` docks, room titles, a clock, slide animations and 34 more Looks. Hold **OK** in a grid to adjust brightness, fan speed, temperature, volume, position or source, and [on any layout](QUICK_CONTROLS.md#a-second-action-on-one-tile) to change the HVAC mode or skip tracks.
 - A `camera` tile opens a live `viewport` monitor on that TV with `herald.show_monitor`. Edit names in **Configure → Quick Controls labels**. Use `quick_controls_overrides` for icons (`icon_on`, `icon_off`), actions (`tap_service`, `tap_target`, `tap_label`), adjustment sizes and confirmations.
 - By default, unlocking, operating a garage door or gate and arming a code-free alarm take two presses of **OK**.
 
@@ -219,6 +219,7 @@ If you need help, share the TV model, Android version, both Herald versions and 
 | Acknowledge a reminder or show a countdown | `herald.set_chip` with `button`, `countdown_until` or `timer_entity` for a Home Assistant `timer.*`. [Actionable reminder](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud) |
 | Show a status until it changes | `herald.set_chip` and `herald.clear_chip` · [Garage door example](../examples/home-assistant.md#keep-a-garage-status-chip-visible-until-the-door-closes) |
 | Open or close the TV status overlay | `herald.set_hud` · [On-demand clock and cameras](../examples/home-assistant.md#open-the-tv-status-overlay) |
+| Change a TV’s Quick Controls panel (Pro) | `herald.set_quick_controls` with `appearance`, `position`, `layout`, `dock` or [panel details](QUICK_CONTROLS.md#change-the-panel-from-an-automation) |
 | Show a clock, adjust night hours, or tint the program | `herald.set_display` · [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip) |
 | Speak text or play a recording | `herald.announce` · [Dinner button](../examples/home-assistant.md#call-everyone-to-dinner-from-a-dashboard) · [Voice note](../examples/home-assistant.md#play-a-recorded-voice-note) |
 | Play a sound or stop TV audio from Herald | `herald.play_sound` or `herald.stop` |

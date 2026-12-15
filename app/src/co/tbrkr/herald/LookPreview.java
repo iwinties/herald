@@ -36,11 +36,11 @@ final class LookPreview extends FrameLayout {
         }
         String glowMode = SurfaceStyle.edgeGlowMode((String) spec.style.fields.get("layout"),
                 (String) spec.style.fields.get("edge_glow"));
+        EdgeGlowOverlay.GlowView glow = null;
         if (!"none".equals(glowMode)) {
-            EdgeGlowOverlay.GlowView edge = new EdgeGlowOverlay.GlowView(context);
-            edge.configure(glowMode, android.graphics.Color.parseColor((String) spec.style.fields.get("accent")));
-            edge.setAlpha(0.35f);
-            stage.addView(edge, new LayoutParams(-1, -1));
+            glow = new EdgeGlowOverlay.GlowView(context);
+            glow.setAlpha(EdgeGlowOverlay.MAX_WINDOW_ALPHA);
+            stage.addView(glow, new LayoutParams(-1, -1));
         }
         addView(stage, new LayoutParams(screenWidth, screenHeight, Gravity.TOP | Gravity.LEFT));
 
@@ -58,6 +58,9 @@ final class LookPreview extends FrameLayout {
         CardFrame.place(card.placement, screenWidth, screenHeight, new int[][]{{w,h}},
                 new boolean[]{w == screenWidth}, 0, new int[][]{edge}, origin, new int[]{(int)spec.style.fields.get("edge_margin")});
         int x = origin[0][0], y = origin[0][1];
+        if (glow != null) glow.configure(PassiveOverlay.glowDepths(glowMode, screenWidth, screenHeight,
+                        java.util.List.of(new int[]{x, y, x + w, y + h})), screenWidth, screenHeight, 0, 0,
+                android.graphics.Color.parseColor((String) spec.style.fields.get("accent")));
         place(card.decoration, x - edge[0], y - edge[1], w + edge[0] + edge[2], h + edge[1] + edge[3]);
         place(card, x, y, w, h);
         compact = new CardMotion.Frame(x,y,w,h,1,0);

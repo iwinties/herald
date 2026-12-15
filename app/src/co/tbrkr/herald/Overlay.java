@@ -53,7 +53,6 @@ final class Overlay implements CardBoard.Display {
     private final WindowManager wm;
     private final AmbientDisplay ambient;
     private final EdgeGlowOverlay edgeGlow;
-    private float passiveAlpha = 1f;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(64));
     private final File spool;
@@ -84,7 +83,7 @@ final class Overlay implements CardBoard.Display {
     private View chipOwner;
     private ChipTooltip tooltip;
     private Map<String,Object> tipRow;
-    private String tipChipId, tipMeterStyle, tipStepHint, tipStepArrows, tipConfirmChipId, tipConfirmSig, optimisticChipId, adjustingChipId;
+    private String tipChipId, tipMeterStyle, tipStepHint, tipStepArrows, tipAltArrows, tipConfirmChipId, tipConfirmSig, optimisticChipId, adjustingChipId;
     private Map<String,Object> tipStyleSig;
     private boolean tipVertical, tipHasMeter, tipAdjusting, tipShowOk = true, hudWasOpen, hudHadMonitor;
     private int lastHudIdleSec;
@@ -203,6 +202,7 @@ final class Overlay implements CardBoard.Display {
         tipChipId = null;
         tipStyleSig = null;
         tipStepArrows = null;
+        tipAltArrows = null;
         tipAdjusting = false;
     }
 
@@ -310,7 +310,10 @@ final class Overlay implements CardBoard.Display {
             boolean vertical = currentBar != null && currentBar.isVertical();
             Map<?, ?> btn = (Map<?, ?>) selectedChip.get("button");
             boolean steppable = btn != null && Boolean.TRUE.equals(btn.get("step"));
-            boolean adjustOnOk = steppable && btn != null && "adjust".equals(btn.get("id"));
+            boolean hasAlt = btn != null && Boolean.TRUE.equals(btn.get("alt"));
+            boolean adjustOnOk = (steppable || hasAlt) && "adjust".equals(btn.get("id"));
+            // A grid always needs a held chip to step. Elsewhere only a second pair of arrows needs the focus to stay put.
+            boolean holdToAdjust = inGrid && steppable || hasAlt;
             if (ok) {
                 if (down) {
                     if (event.getRepeatCount() == 0) {
@@ -323,7 +326,7 @@ final class Overlay implements CardBoard.Display {
                         }
                         armedChip = chips.capture(selectedChip);
                         armedChipKey = key;
-                        if (inGrid && steppable && armedChip != null) {
+                        if (holdToAdjust && armedChip != null) {
                             main.removeCallbacks(longPressAdjust);
                             main.postDelayed(longPressAdjust, 380);
                         }
@@ -336,7 +339,7 @@ final class Overlay implements CardBoard.Display {
                             && event.getEventTime()-event.getDownTime() < android.view.ViewConfiguration.getLongPressTimeout()) {
                         if (adjustOnOk) {
                             resetConfirm();
-                            if (inGrid) adjustingChipId = press.id;
+                            if (holdToAdjust) adjustingChipId = press.id;
                             for (ChipBar bar : bars.values()) bar.animatePress(press.id);
                             changed();
                             return true;
@@ -376,17 +379,22 @@ final class Overlay implements CardBoard.Display {
             if (!down) return true;
             main.removeCallbacks(longPressAdjust);
             armedChip = null;
-            boolean adjusting = inGrid && adjustingChipId != null && adjustingChipId.equals(selectedChip.get("id"));
-            boolean stepKey = steppable && (inGrid
-                    ? adjusting
-                    : ((!vertical && (key == KeyPolicy.UP || key == KeyPolicy.DOWN))
-                            || (vertical && (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT))));
-            if (stepKey) {
+            boolean adjusting = holdToAdjust && adjustingChipId != null && adjustingChipId.equals(selectedChip.get("id"));
+            String arrow = ChipLayout.arrow(key, inGrid, vertical, steppable, hasAlt, adjusting);
+            if (arrow != null && arrow.startsWith("alt_")) {
+                // One action per press: a held arrow must not skip through tracks or HVAC modes.
+                if (event.getRepeatCount() == 0) {
+                    resetConfirm();
+                    ChipSpec target = chips.capture(selectedChip);
+                    if (target != null && chips.alt(target, arrow.equals("alt_up"), service.events()) && currentBar != null)
+                        currentBar.animatePress(target.id);
+                }
+                return true;
+            }
+            if (arrow != null) {
                 if (event.getRepeatCount() % 3 == 0) {
                     resetConfirm();
-                    boolean up = inGrid
-                            ? (key == KeyPolicy.RIGHT || key == KeyPolicy.UP)
-                            : (vertical ? key == KeyPolicy.RIGHT : key == KeyPolicy.UP);
+                    boolean up = arrow.equals("step_up");
                     ChipSpec target = chips.capture(selectedChip);
                     if (target != null && chips.step(target, up, service.events())) {
                         if (currentBar != null) currentBar.animatePress(target.id);
@@ -578,6 +586,7 @@ final class Overlay implements CardBoard.Display {
             Map<?, ?> displayMeter = resolveDisplayMeter(chipId, meter);
             if (tipRow != selectedChip) {
                 tipRow = selectedChip;
+                tooltip.setAltHint(btn == null ? null : (String) btn.get("alt_hint"));
                 tooltip.updateInPlace(label, displayMeter, colorHex, displayMeter == meter);
             }
             main.removeCallbacks(refreshTip);
@@ -591,13 +600,14 @@ final class Overlay implements CardBoard.Display {
         Map<?, ?> btn = (Map<?, ?>) selectedChip.get("button");
         String label = (String) btn.get("label");
         boolean steppable = Boolean.TRUE.equals(btn.get("step"));
-        boolean adjustOnOk = steppable && "adjust".equals(btn.get("id"));
-        boolean adjusting = inGrid && steppable && chipId != null && chipId.equals(adjustingChipId);
-        boolean showOk = inGrid || !adjustOnOk;
-        String stepArrows = !steppable ? null
-                : inGrid ? (adjusting ? "←→" : (adjustOnOk ? null : "Hold OK"))
-                : (verticalBar ? "←→" : "↑↓");
+        boolean hasAlt = Boolean.TRUE.equals(btn.get("alt"));
+        boolean adjustOnOk = (steppable || hasAlt) && "adjust".equals(btn.get("id"));
+        boolean adjusting = (inGrid && steppable || hasAlt) && chipId != null && chipId.equals(adjustingChipId);
+        boolean showOk = inGrid || !adjustOnOk || hasAlt;
+        String[] caps = ChipLayout.arrowCaps(inGrid, verticalBar, steppable, hasAlt, adjustOnOk, adjusting);
+        String stepArrows = caps[0], altArrows = caps[1];
         String stepHint = steppable ? (String) btn.get("step_hint") : null;
+        String altHint = hasAlt ? (String) btn.get("alt_hint") : null;
         Map<?, ?> meter = selectedChip.get("meter") instanceof Map ? (Map<?, ?>) selectedChip.get("meter") : null;
         boolean hasMeter = meter != null;
         String meterStyle = hasMeter && meter.get("style") instanceof String ? (String) meter.get("style") : "bar";
@@ -606,13 +616,14 @@ final class Overlay implements CardBoard.Display {
                 && tooltip.dim == dim && tipVertical == verticalBar && tipHasMeter == hasMeter
                 && tipAdjusting == adjusting && tipShowOk == showOk
                 && java.util.Objects.equals(tipStepArrows, stepArrows)
+                && java.util.Objects.equals(tipAltArrows, altArrows)
                 && java.util.Objects.equals(tipMeterStyle, meterStyle)
                 && java.util.Objects.equals(tipStepHint, stepHint)
                 && java.util.Objects.equals(tipStyleSig, style);
         Map<?, ?> displayMeter = resolveDisplayMeter(chipId, meter);
         if (!sameStructure) {
             hideTip();
-            tooltip = new ChipTooltip(service,style,label,size.y,dim,stepArrows,stepHint,displayMeter,colorHex,showOk);
+            tooltip = new ChipTooltip(service,style,label,size.y,dim,stepArrows,stepHint,displayMeter,colorHex,showOk,altArrows,altHint);
             tipRow = selectedChip;
             tipChipId = chipId;
             tipVertical = verticalBar;
@@ -620,11 +631,13 @@ final class Overlay implements CardBoard.Display {
             tipAdjusting = adjusting;
             tipShowOk = showOk;
             tipStepArrows = stepArrows;
+            tipAltArrows = altArrows;
             tipMeterStyle = meterStyle;
             tipStepHint = stepHint;
             tipStyleSig = style;
         } else if (tipRow != selectedChip) {
             tipRow = selectedChip;
+            tooltip.setAltHint(altHint);
             tooltip.updateInPlace(label, displayMeter, colorHex, displayMeter == meter);
         }
         tooltip.setAdjusting(adjusting);
@@ -943,6 +956,8 @@ final class Overlay implements CardBoard.Display {
         WindowManager.LayoutParams layout, nextLayout;
         boolean loading, pictured, owner, gainedOwner;
         CardMotion.Frame nextFrame, target, presented;
+        /** The area a leaving card still crosses. */
+        int[] leaving;
         ValueAnimator animator;
         int screenW, screenH;
         String slot;
@@ -983,6 +998,17 @@ final class Overlay implements CardBoard.Display {
             run.start();
         }
 
+        /** A card that lets touches through, so Android limits its opacity. */
+        boolean passive() { return view != null && !view.edgeGlowOnly && !isTouchableCard(view.spec); }
+
+        /** Takes effect at once, also in the middle of a motion. */
+        void passiveAlpha(float alpha) {
+            nextLayout.alpha = alpha;
+            if (layout == null || layout.alpha == alpha || getParent() == null) return;
+            layout.alpha = alpha;
+            wm.updateViewLayout(this, layout);
+        }
+
         void drawFrame(CardMotion.Frame frame) { drawFrame(frame, frame); }
 
         /** Lays the card out at frame inside a window covering cover (the same frame outside a motion). */
@@ -1003,8 +1029,6 @@ final class Overlay implements CardBoard.Display {
             int y = Math.max(0,Math.min(screenH-1,coverTop-edge[1]));
             WindowManager.LayoutParams next = new WindowManager.LayoutParams();
             next.copyFrom(nextLayout);
-            if ((next.flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0)
-                next.alpha = Math.min(next.alpha, passiveAlpha);
             if (resizeSurface) { x = 0; y = 0; }
             next.x = x; next.y = y;
             next.width = Math.max(1,Math.min(screenW,coverRight+edge[2])-x);
@@ -1665,7 +1689,7 @@ final class Overlay implements CardBoard.Display {
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(width, height,
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                 | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT);
-        p.alpha = passiveAlpha;
+        p.alpha = ambient.passiveAlpha(1, 0f);
         p.gravity = gravity(placement);
         if (placement.endsWith("left") || placement.endsWith("right")) p.x = Math.round(.03f * size.x);
         if (placement.startsWith("top") || placement.startsWith("bottom")) p.y = Math.round(.03f * size.y);
@@ -1705,32 +1729,6 @@ final class Overlay implements CardBoard.Display {
             chipRows = cards.visibleChips(chipRows, (String)display.get("chip_visibility"), attachedCard);
             boolean clock = Boolean.TRUE.equals(display.get("clock_enabled"))
                     && cards.showIndicator((String)display.get("clock_visibility"), attachedCard);
-            edgeGlow.prepare(visible, enabled, service.pairingVisible());
-            ambient.prepare(display, visible, enabled, !chipRows.isEmpty() || clock || !retiring.isEmpty()
-                    || !windows.isEmpty(), service.pairingVisible(), edgeGlow.windowAlpha());
-            java.util.Set<String> positions = new java.util.HashSet<>(bars.keySet());
-            for (Map<String,Object> chip : chipRows) positions.add((String)(chip.get("position") == null
-                    ? display.get("chip_placement") : chip.get("position")));
-            if (clock) positions.add((String)display.get("clock_placement"));
-            // A replaced window can still be fading out beside the new window with the same ID.
-            int passiveLayers = retiring.size() + retiringBars.size() + positions.size();
-            for (CardBoard.Entry entry : visible) {
-                boolean glowOnly = "edge_glow".equals(entry.appearance.fields.get("layout"))
-                        && entry.spec.image == null && entry.spec.video == null && entry.spec.wall == null
-                        && entry.spec.web == null && entry.spec.metrics.isEmpty() && entry.spec.buttons.isEmpty();
-                if (!glowOnly && !isTouchableCard(entry.spec)) passiveLayers++;
-            }
-            for (Map.Entry<String,Window> old : windows.entrySet()) {
-                boolean reused = false;
-                for (CardBoard.Entry entry : visible) {
-                    if (old.getKey().equals(entry.spec.id) && old.getValue().position == entry.position) {
-                        reused = true;
-                        break;
-                    }
-                }
-                if (!reused) passiveLayers++;
-            }
-            passiveAlpha = ambient.passiveAlpha(passiveLayers, edgeGlow.windowAlpha());
             windows.entrySet().removeIf(pair -> {
                 for (CardBoard.Entry e : visible) if (pair.getKey().equals(e.spec.id) && pair.getValue().position == e.position) return false;
                 retire(pair.getValue());
@@ -1829,6 +1827,17 @@ final class Overlay implements CardBoard.Display {
                 stacks.computeIfAbsent(w.view.placement, key -> new ArrayList<>()).add(w);
             }
             for (List<Window> stack : stacks.values()) position(stack, size, gap);
+            List<Window> passive = new ArrayList<>();
+            List<int[]> faces = new ArrayList<>();
+            for (Window w : windows.values()) {
+                if (!w.passive()) continue;
+                passive.add(w);
+                faces.add(bounds(w.nextFrame, w.nextFrame));
+            }
+            edgeGlow.prepare(visible, enabled, service.pairingVisible(), size, faces);
+            ambient.prepare(display, visible, enabled, !chipRows.isEmpty() || clock || !retiring.isEmpty()
+                    || !windows.isEmpty(), service.pairingVisible(), edgeGlow.windowAlpha());
+            shareOpacity(passive, faces);
             for (CardBoard.Entry e : visible) {
                 Window w = windows.get(e.spec.id);
                 if (w.view.edgeGlowOnly) {
@@ -1914,6 +1923,34 @@ final class Overlay implements CardBoard.Display {
                     (String) display.get("hud_close_visibility"), size);
             MonitorShortcut.refresh();
         }
+    }
+
+    /**
+     * Gives each click-through card the most opacity Android still passes touches through. Stacked cards sit side by
+     * side, so a card counts another one only where their faces meet: usually a leaving card under its replacement.
+     * Soft shadows, and a clock or chip row in the same corner as a card, are left out. Counting those would fade
+     * the whole card, so a tap in that thin overlap may not reach the app below.
+     */
+    private void shareOpacity(List<Window> passive, List<int[]> faces) {
+        for (Window w : retiring.values()) {
+            passive.add(w);
+            faces.add(w.leaving);
+        }
+        for (int i = 0; i < faces.size(); i++)
+            passive.get(i).passiveAlpha(ambient.passiveAlpha(PassiveOverlay.layers(faces, i),
+                    edgeGlow.windowAlpha(faces.get(i))));
+    }
+
+    /** Clock and chip rows span the screen at its top or bottom edge, so they share their opacity with the glow there. */
+    private float rowOpacity(String position, Point size) {
+        int y = position.startsWith("top") ? 0 : size.y - 1;
+        return ambient.passiveAlpha(1, edgeGlow.windowAlpha(new int[]{0, y, size.x, y + 1}));
+    }
+
+    /** The screen area that covers both frames. */
+    private static int[] bounds(CardMotion.Frame a, CardMotion.Frame b) {
+        return new int[]{Math.round(Math.min(a.x, b.x)), Math.round(Math.min(a.y, b.y)),
+                Math.round(Math.max(a.x + a.width, b.x + b.width)), Math.round(Math.max(a.y + a.height, b.y + b.height))};
     }
 
     /** Saves the leaving wall page's live frames: they cover its closing players and return with the page. */
@@ -2050,15 +2087,18 @@ final class Overlay implements CardBoard.Display {
         Window old = retiring.put(w.slot,w);
         if (old != null) { old.cancelMotion(); remove(old); }
         w.nextLayout.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-        if (isTouchableCard(w.view.spec)) w.nextLayout.alpha = Math.min(w.nextLayout.alpha, Math.min(passiveAlpha, .8f));
+        // A card with buttons or video was fully opaque. It lets touches through from here on.
+        if (isTouchableCard(w.view.spec)) w.nextLayout.alpha = ambient.passiveAlpha(1, 0f);
         CardMotion.Frame from = w.presented;
         CardMotion.Frame to = CardMotion.edge(from,kind,false,w.view.placement.startsWith("bottom"));
+        w.leaving = bounds(from, to);
         boolean resized = ValueAnimator.areAnimatorsEnabled() && w.startMorph(from, to, from);
         Runnable go = () -> w.play(CARD_LEAVE_MS, CARD_OUT, t -> w.morph(from.toward(to,t)), () -> {
             w.endMorph();
             retiring.remove(w.slot,w);
             remove(w);
-            if (w.view.coversStatus()) changed();
+            // Cards that shared their opacity with this one get it back now rather than at the next tick.
+            if (w.view.coversStatus() || ambient.windowAlpha() > 0f || edgeGlow.windowAlpha() > 0f) changed();
         });
         if (resized) w.afterLayout(go);
         else go.run();
@@ -2143,7 +2183,8 @@ final class Overlay implements CardBoard.Display {
                             resetConfirm();
                         }
                         if (adjustingChipId != null && (!adjustingChipId.equals(nextId)
-                                || nextBtn == null || !Boolean.TRUE.equals(nextBtn.get("step")))) {
+                                || nextBtn == null || !Boolean.TRUE.equals(nextBtn.get("step"))
+                                && !Boolean.TRUE.equals(nextBtn.get("alt")))) {
                             adjustingChipId = null;
                         }
                         String position = ChipLayout.positionOf(updated,selectedChip);
@@ -2195,6 +2236,7 @@ final class Overlay implements CardBoard.Display {
                 // so nothing is cut at its edge while chips move and pill faces stay pinned at `status_edge_inset`.
                 int winWidth = bar.isVertical() ? -2 : (bar.outsetX < 0 ? size.x - bar.outsetX : -1);
                 WindowManager.LayoutParams p = params(winWidth, -2, position, size);
+                p.alpha = rowOpacity(position, size);
                 // While the HUD is open, interactive bars do not need pass-through touches; lifting
                 // FLAG_NOT_TOUCHABLE keeps Android 12+ from clamping tile/dock opacity at ~80%.
                 boolean hudInteractiveBar = cards.hudOpen() && entry.getValue().all.stream().anyMatch(r -> r.get("button") != null);

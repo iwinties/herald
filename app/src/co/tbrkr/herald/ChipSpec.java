@@ -103,16 +103,23 @@ final class ChipSpec {
 
     private static Map<String,Object> parseButton(Object raw) {
         Map<String,Object> fields = CardSpec.object(raw, "chip");
-        if (!java.util.Arrays.asList("id", "label", "keep", "step", "step_hint", "confirm", "confirm_label").containsAll(fields.keySet())
+        if (!java.util.Arrays.asList("id", "label", "keep", "step", "step_hint", "alt", "alt_hint", "confirm", "confirm_label").containsAll(fields.keySet())
                 || !CardSpec.key(fields.get("id")) || !(fields.get("label") instanceof String)
                 || !(fields.getOrDefault("keep", false) instanceof Boolean)
                 || !(fields.getOrDefault("step", false) instanceof Boolean)
+                || !(fields.getOrDefault("alt", false) instanceof Boolean)
                 || !(fields.getOrDefault("confirm", false) instanceof Boolean)) throw CardSpec.bad("chip");
         boolean step = Boolean.TRUE.equals(fields.get("step"));
         if (step && !Boolean.TRUE.equals(fields.get("keep"))) throw CardSpec.bad("chip");
         if (fields.containsKey("step_hint")) {
             if (!step) throw CardSpec.bad("chip");
             singleLine(fields.get("step_hint"), 24);
+        }
+        boolean alt = Boolean.TRUE.equals(fields.get("alt"));
+        if (alt && !Boolean.TRUE.equals(fields.get("keep"))) throw CardSpec.bad("chip");
+        if (fields.containsKey("alt_hint")) {
+            if (!alt) throw CardSpec.bad("chip");
+            singleLine(fields.get("alt_hint"), 24);
         }
         boolean confirm = Boolean.TRUE.equals(fields.get("confirm"));
         if (fields.containsKey("confirm_label")) {
@@ -198,6 +205,12 @@ final class ChipSpec {
         if (unit == null || unit.isEmpty()) return num;
         if (unit.startsWith("%") || unit.startsWith("°")) return num + unit;
         return num + " " + unit;
+    }
+
+    /** The value beside a tile's slider. An off tile reads "Off", except a closed cover, which keeps its position. */
+    static String levelText(String state, String sublabel, double value, String unit) {
+        boolean closed = sublabel != null && sublabel.startsWith("Closed");
+        return "off".equals(state) && !closed ? "Off" : formatMeterValue(value, unit);
     }
 
     private static long unixSeconds(Object value) {

@@ -149,7 +149,9 @@ final class Http {
             case 413: return "Content Too Large";
             case 429: return "Too Many Requests";
             case 500: return "Internal Server Error";
+            case 502: return "Bad Gateway";
             case 503: return "Service Unavailable";
+            case 504: return "Gateway Timeout";
             default: return "Status";
         }
     }

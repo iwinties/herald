@@ -20,6 +20,27 @@ final class Auth {
     private final LongSupplier clock;
     private final List<Client> clients = new ArrayList<>();
     private String code, boundName;
+    private Role boundRole;
+
+    enum Role {
+        ADMIN("admin", "Full access"), SENDER("sender", "Sender · Messages and speech"),
+        HOUSEHOLD("household", "Household · Messages, speech, cameras and Look review"),
+        MANAGER("manager", "Manager · Full TV settings, cameras, Looks and integrations");
+
+        final String key, label;
+        Role(String key, String label) { this.key = key; this.label = label; }
+
+        boolean canManage() { return this == ADMIN || this == MANAGER; }
+
+        // Existing Home Assistant and script clients omit role. Never coerce untrusted input to admin.
+        static Role requested(Map<?,?> doc) {
+            if (!doc.containsKey("role")) return ADMIN;
+            if (SENDER.key.equals(doc.get("role"))) return SENDER;
+            if (HOUSEHOLD.key.equals(doc.get("role"))) return HOUSEHOLD;
+            if (MANAGER.key.equals(doc.get("role"))) return MANAGER;
+            throw new Api.Failure(400, "bad role");
+        }
+    }
     private long expires, lockedUntil;
     private boolean expired, closed;
     private int wrong;
@@ -29,10 +50,12 @@ final class Auth {
     static final class Client {
         private final byte[] hash;
         final String name;
+        final Role role;
         final long created;
         private long lastUsed;
 
-        Client(byte[] hash, String name, long created, long lastUsed) {
+        Client(byte[] hash, String name, long created, long lastUsed, Role role) {
+            this.role = role;
             this.hash = hash;
             this.name = name;
             this.created = created;
@@ -40,7 +63,39 @@ final class Auth {
         }
 
         Map<String, Object> fields() {
-            return Json.fields("client", name, "created", created, "last_used", lastUsed);
+            Map<String,Object> fields = Json.fields("client", name, "created", created, "last_used", lastUsed);
+            if (role != Role.ADMIN) fields.put("role", role.key);
+            return fields;
+        }
+
+        // A client never supplies an internal card ID. Scope operations to this pairing,
+        // including after a receiver restart, without exposing the stored credential digest.
+        String scopedId(String kind, String key) {
+            try {
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                digest.update(hash);
+                byte[] bytes = digest.digest((kind + "/" + key).getBytes(StandardCharsets.UTF_8));
+                return "phone_" + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+            } catch (NoSuchAlgorithmException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        // Stable opaque ID for Manager client listing and revocation without exposing token hashes.
+        String opaqueId() {
+            try {
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                digest.update("client_id/".getBytes(StandardCharsets.UTF_8));
+                byte[] bytes = digest.digest(hash);
+                StringBuilder hex = new StringBuilder(16);
+                for (int i = 0; i < 8; i++) {
+                    hex.append(Character.forDigit((bytes[i] & 255) >>> 4, 16))
+                            .append(Character.forDigit(bytes[i] & 15, 16));
+                }
+                return hex.toString();
+            } catch (NoSuchAlgorithmException e) {
+                throw new AssertionError(e);
+            }
         }
     }
 
@@ -56,21 +111,36 @@ final class Auth {
         if (json == null) return auth;
         Map<String, Object> saved = Json.parse(json);
         auth.lockedUntil = ((Number) saved.get("locked_until")).longValue();
-        for (Object item : (List<?>) saved.get("clients")) {
-            Map<?, ?> row = (Map<?, ?>) item;
-            String hex = (String) row.get("hash");
-            if (!hex.matches("[0-9a-f]{64}") || auth.clients.size() == 16)
-                throw new IllegalArgumentException("invalid credential store");
-            byte[] hash = new byte[32];
-            for (int i = 0; i < 32; i++) hash[i] = (byte) Integer.parseInt(hex.substring(2 * i, 2 * i + 2), 16);
-            auth.clients.add(new Client(hash, clientName(row.get("client")),
-                    ((Number) row.get("created")).longValue(), ((Number) row.get("last_used")).longValue()));
+        auth.restore((List<?>) saved.get("clients"), false);
+        if (saved.containsKey("companions")) {
+            // A broken phone section must neither promote its tokens nor lock out legacy clients.
+            int legacy = auth.clients.size();
+            try {
+                auth.restore((List<?>) saved.get("companions"), true);
+            } catch (IllegalArgumentException | ClassCastException | NullPointerException | Api.Failure invalid) {
+                auth.clients.subList(legacy, auth.clients.size()).clear();
+            }
         }
         return auth;
     }
 
+    private void restore(List<?> rows, boolean phone) {
+        for (Object item : rows) {
+            Map<?, ?> row = (Map<?, ?>) item;
+            Role role = Role.requested(row);
+            if (phone != (role != Role.ADMIN)) throw new IllegalArgumentException("invalid credential role");
+            String hex = (String) row.get("hash");
+            if (!hex.matches("[0-9a-f]{64}") || clients.size() == 16)
+                throw new IllegalArgumentException("invalid credential store");
+            byte[] hash = new byte[32];
+            for (int i = 0; i < 32; i++) hash[i] = (byte) Integer.parseInt(hex.substring(2 * i, 2 * i + 2), 16);
+            clients.add(new Client(hash, clientName(row.get("client")),
+                    ((Number) row.get("created")).longValue(), ((Number) row.get("last_used")).longValue(), role));
+        }
+    }
+
     synchronized String toJson() {
-        List<Object> rows = new ArrayList<>();
+        List<Object> rows = new ArrayList<>(), phones = new ArrayList<>();
         for (Client client : clients) {
             Map<String, Object> row = client.fields();
             StringBuilder hex = new StringBuilder(64);
@@ -78,9 +148,12 @@ final class Auth {
                 hex.append(Character.forDigit((b & 255) >>> 4, 16)).append(Character.forDigit(b & 15, 16));
             }
             row.put("hash", hex.toString());
-            rows.add(row);
+            (client.role == Role.ADMIN ? rows : phones).add(row);
         }
-        return Json.stringify(Json.fields("clients", rows, "locked_until", lockedUntil));
+        // Pre-0.9 builds read "clients" as all-powerful. They must never see a phone credential.
+        Map<String,Object> saved = Json.fields("clients", rows, "locked_until", lockedUntil);
+        if (!phones.isEmpty()) saved.put("companions", phones);
+        return Json.stringify(saved);
     }
 
     private static String clientName(Object input) {
@@ -90,15 +163,19 @@ final class Auth {
     }
 
     synchronized void startNetwork(Object client) {
-        start(clientName(client));
+        startNetwork(client, Role.ADMIN);
+    }
+
+    synchronized void startNetwork(Object client, Role role) {
+        start(clientName(client), role);
     }
 
     synchronized String startTv() {
-        start(null);
+        start(null, Role.ADMIN);
         return code; // Only for the settings activity in this process.
     }
 
-    private void start(String name) {
+    private void start(String name, Role role) {
         checkOpen();
         expire();
         if (!backend.pairingAllowed()) throw new Api.Failure(403, "pairing disabled");
@@ -109,17 +186,22 @@ final class Auth {
         if (name != null && !backend.overlayAllowed()) throw new Api.Failure(409, "overlay not allowed");
         if (clock.getAsLong() < lockedUntil) throw new Api.Failure(429, "try later");
         String next = String.format(Locale.ROOT, "%06d", random.nextInt(1000000));
-        if (name != null && !backend.showPairingCode(name, next, LIFETIME))
+        if (name != null && !backend.showPairingCode(name, next, LIFETIME, role))
             throw new Api.Failure(409, "overlay not allowed");
         pairedName = null;
         code = next;
         boundName = name;
+        boundRole = role;
         expires = clock.getAsLong() + LIFETIME * 1000L;
         wrong = 0;
         expired = false;
     }
 
     synchronized String finish(Object client, Object submitted) {
+        return finish(client, submitted, Role.ADMIN);
+    }
+
+    synchronized String finish(Object client, Object submitted, Role role) {
         checkOpen();
         String name = clientName(client);
         expire();
@@ -129,7 +211,7 @@ final class Auth {
         }
         if (code == null) throw new Api.Failure(404, "no pairing");
         checkCapacity();
-        if (!code.equals(submitted) || boundName != null && !boundName.equals(name)) {
+        if (boundRole != role || !code.equals(submitted) || boundName != null && !boundName.equals(name)) {
             if (++wrong >= 5) cancel();
             throw new Api.Failure(403, "wrong code");
         }
@@ -137,7 +219,7 @@ final class Auth {
         random.nextBytes(bytes);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
         long seconds = clock.getAsLong() / 1000;
-        Client entry = new Client(hash(token), name, seconds, seconds);
+        Client entry = new Client(hash(token, role), name, seconds, seconds, role);
         clients.add(entry);
         try {
             backend.persistAuth(toJson());
@@ -164,6 +246,7 @@ final class Auth {
     private void clear() {
         if (boundName != null) backend.hidePairingCode();
         code = boundName = null;
+        boundRole = null;
     }
 
     synchronized void expire() {
@@ -184,6 +267,7 @@ final class Auth {
     }
 
     synchronized List<Client> localClients() { return new ArrayList<>(clients); }
+    synchronized boolean active(Client client) { return !closed && clients.contains(client); }
 
     synchronized void cancel() {
         expire();
@@ -198,7 +282,8 @@ final class Auth {
         clear();
     }
 
-    private static byte[] hash(String token) {
+    private static byte[] hash(String token, Role role) {
+        if (role != Role.ADMIN) token = role.key + "\0" + token;
         try {
             return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.UTF_8));
         } catch (NoSuchAlgorithmException e) {
@@ -209,9 +294,13 @@ final class Auth {
     synchronized Client authorize(String header) {
         checkOpen();
         if (header != null && header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            byte[] supplied = hash(header.substring(7));
+            // Bind the role in the digest, including during storage migration.
+            byte[][] hashes = new byte[Role.values().length][];
+            String token = header.substring(7);
             for (Client entry : clients) {
-                if (MessageDigest.isEqual(entry.hash, supplied)) {
+                int index = entry.role.ordinal();
+                if (hashes[index] == null) hashes[index] = hash(token, entry.role);
+                if (MessageDigest.isEqual(entry.hash, hashes[index])) {
                     long now = clock.getAsLong() / 1000;
                     if (now - entry.lastUsed >= 60) {
                         long previous = entry.lastUsed;
@@ -234,6 +323,31 @@ final class Auth {
         List<Map<String, Object>> result = new ArrayList<>();
         for (Client entry : clients) result.add(entry.fields());
         return result;
+    }
+
+    synchronized List<Map<String, Object>> managedClients(Client requester) {
+        List<Map<String, Object>> result = new ArrayList<>();
+        for (Client entry : clients) {
+            result.add(Json.fields(
+                    "id", entry.opaqueId(),
+                    "client", entry.name,
+                    "role", entry.role.key,
+                    "created", entry.created,
+                    "last_used", entry.lastUsed,
+                    "self", entry == requester));
+        }
+        return result;
+    }
+
+    synchronized boolean removeById(String opaqueId) {
+        checkOpen();
+        for (Client entry : clients) {
+            if (entry.opaqueId().equals(opaqueId)) {
+                remove(entry);
+                return true;
+            }
+        }
+        return false;
     }
 
     synchronized void remove(Client entry) {

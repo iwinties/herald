@@ -4,7 +4,7 @@ Pair a client with the commands below. Then [send a card or open a camera monito
 
 Use the TV’s local address and configured port (default 7979). The native API requires HTTPS (TLS 1.2 or 1.3) and keeps the `/v1` prefix. Only the optional TvOverlay-compatible listener uses plain HTTP.
 
-All paired clients have the same access. Send UTF-8 JSON objects for requests and raw bytes for image or clip uploads. Each connection serves one request.
+Home Assistant and script clients pair with full access. The [0.9 companion preview](COMPANION.md) offers three phone roles. Sender and Household are narrow. [Manager](COMPANION.md#tv-management-manager-role) also reaches the TV settings routes. The general routes in this guide require full access unless marked public or listed for phones. Send UTF-8 JSON objects for requests and raw bytes for image or clip uploads. Each connection serves one request.
 
 Pair on a trusted network with Bash, OpenSSL, curl and jq. Keep shell tracing off.
 
@@ -46,7 +46,7 @@ auth() { printf 'Authorization: Bearer %s\n' "$HERALD_TOKEN"; }
 ## Shared checks, in order
 
 1. Read the request line and headers (8192 bytes total). Malformed requests, duplicate Authorization headers and unsupported transfer framing return 400 `bad request`. Use Content-Length for uploads.
-2. Check Content-Length before authentication or body parsing. The limit is 65536 bytes except for POST cards (1572864), POST announce (3145728), PUT clips (4194304) and PUT images (2097152). Overflow returns 413 `body too large`, even for an invalid key.
+2. Check Content-Length before authentication or body parsing. The limit is 65536 bytes except for POST cards (1572864), POST announce (3145728), PUT clips (4194304) and PUT images (2097152). Phone uploads to [`POST /v1/companion/images`](COMPANION.md#photos) stop at 1048576, and [theme code lookups](COMPANION.md#theme-codes) at 1024. Overflow returns 413 `body too large`, even for an invalid key.
 3. Authorize the client, except on the three public routes below. Missing or unknown credentials return 401 `unauthorized`. Match the Bearer scheme case-insensitively followed by one space. During shutdown authentication can return 503 `service stopped`. If refreshing the last-use timestamp fails it returns 500 `credential store failed`.
 4. Resolve the route (404 `unknown path`) and method (405 `method not allowed`), then validate the request as described for that operation. A malformed JSON object returns 400 `bad json`. A short body can return 400 `bad request`. Errors use `{"ok":false,"error":"…"}` except for the separate compatibility listener. Success is HTTP 200. The two listeners share 16 connections.
 
@@ -169,7 +169,7 @@ Read `GET /v1/status` before using new camera features. Check `camera_crop_v1` f
 
 **Buttons.** Four actions use two rows of two. Five use three above two. Six use three above three. When the receiver accepts a new button layout on the board, its response can include `event_seq`. An announcement waiting for speech (`pending_voice`) or a duplicate request may omit it. Read the status stream and cursor before posting. Use the returned `event_seq` when present, otherwise start from that pre-request cursor. Match a fresh `card.button` to the same stream, card ID and button ID. With monitors, check `mode` and zero-based `stream_index` too. A wall index identifies a page. Discard the old cursor on a restart, reset or gap. [Event delivery](#get-v1events)
 
-The TV handles Expand and Dismiss locally. Only an event button emits `card.button`. For an ordinary card, set `keep: true` to leave it open. Monitor event buttons stay open by default. On 0.8.0 the TV displays a blue arrow for a kept press. A client can [confirm that press](#post-v1buttonsconfirm) to show a green check. Older TVs show a check for the local press.
+The TV handles Expand and Dismiss locally. Only an event button emits `card.button`. For an ordinary card, set `keep: true` to leave it open. Monitor event buttons stay open by default. From 0.8.0 the TV displays a blue arrow for a kept press. A client can [confirm that press](#post-v1buttonsconfirm) to show a green check. Older TVs show a check for the local press.
 
 **Home Assistant only.** [`camera_controls`, `camera_navigation_first`, `first_reply` and `camera_toggle`](HA_ACTIONS.md#camera-buttons-in-home-assistant) belong in Home Assistant service calls. Send ordinary `buttons` to the TV. Home Assistant adds `device_id` and `entry_id` to its `herald_event`. For fresh matched controls it also adds `camera_control: true` and `camera_offered_at` (offer time in epoch seconds). A listener for hand-written `buttons` should match the device, card and button without requiring this marker.
 
@@ -247,15 +247,17 @@ A TV older than this API answers 404 to GET /v1/webrtc; clients skip reconciling
 
 ## Pairing and device identity
 
+From 0.9.0, check for `companion_v1: true` in the public identity before using the [phone endpoints](COMPANION.md#local-api). Include `role` with the exact value `sender`, `household` or `manager` on both pairing calls. The finish response echoes it. A malformed role returns 400. Changing it between steps counts as a wrong code. Omitting the role on both requests retains the original full-access behavior. A Sender or Household token works only under `/v1/companion` and on `DELETE /v1/clients/self`. A Manager token also works on the [management routes](COMPANION.md#tv-management-manager-role), including [camera search](COMPANION.md#camera-discovery-and-probe) and [iPhone alert status](COMPANION.md#iphone-alerts). A request outside that scope returns 403. Companion voice uploads have the same 3 MiB body limit as `POST /v1/announce`.
+
 The box generates its UUID at first start. Discovery names can change. Pairing uses a six-digit on-screen code valid for 120 seconds. One code may be active at a time. Cancelling it or entering a fifth wrong code starts a 60-second lockout. Restarting the service discards the code. A successful pairing removes it and displays the client name for five seconds.
 
-A network-started code appears in its own non-focusable overlay and binds to the trimmed client name. A code started under **Pairing & clients → Pair an app or script** takes its client name at finish. A TV-started code stays valid until it times out, also after you leave the pairing screen, and shows again when you come back. The code stays out of card history, events, backups and MQTT. Save the token returned at finish on the client. The box stores its SHA-256 digest, name and timestamps. Tokens contain 32 random bytes encoded as unpadded base64url. Up to 16 clients may pair; use the TV to remove a named client.
+A network-started code appears in its own non-focusable overlay and binds to the trimmed client name and requested permissions. A code started under **Pairing & clients → Pair an app or script** takes its client name at finish. A TV-started code stays valid until it times out, also after you leave the pairing screen, and shows again when you come back. The code stays out of card history, events, backups and MQTT. Save the token returned at finish on the client. The box stores its SHA-256 digest, name and timestamps. Tokens contain 32 random bytes encoded as unpadded base64url. Up to 16 clients may pair; use the TV to remove a named client.
 
 ### `GET /v1/info`
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Public. No fields. | `ok`, `app` (`herald`), `version`, `edition` (`standard`, `remote_shortcut`, or `play`), `api` (2), `tls` (true), `cert_sha256` (64 lowercase hex digits, SHA-256 of the DER certificate), `pin_sha256` (44-character standard base64 SHA-256 of its DER SubjectPublicKeyInfo), `id` (UUID), `name`, `model`, `pairing` (allowed). | Shared checks. |
+| Public. No fields. | `ok`, `app` (`herald`), `version`, `edition` (`standard`, `remote_shortcut`, or `play`), `api` (2), `tls` (true), `cert_sha256` (64 lowercase hex digits, SHA-256 of the DER certificate), `pin_sha256` (44-character standard base64 SHA-256 of its DER SubjectPublicKeyInfo), `id` (UUID), `name`, `model`, `pairing` (allowed), `companion_v1` (phone support in the preview). | Shared checks. |
 
 ```bash
 herald -sS "$box/v1/info"
@@ -288,7 +290,7 @@ unset code
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Paired client. | `clients` contains `client`, `created` and `last_used` (epoch seconds). Last use is persisted at most once per 60 seconds. | Shared checks. |
+| Paired client. | `clients` contains `client`, `created` and `last_used` (epoch seconds). Phone entries also include `role`. Last use is persisted at most once per 60 seconds. | Shared checks. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/clients"
@@ -340,11 +342,13 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `typography_v1` | Accepts [individual typography](STYLES.md#individual-typography) in Look, category, card, monitor and chip styles. Omit all twelve keys when absent. |
 | `gradient_stops_v1` | True when the receiver accepts `gradient_stops` in a Look, category, card, monitor or chip style. |
 | `focus_ring_v1` | True when the receiver accepts the `focus_ring` style key. |
+| `chip_alt_v1` | True when the receiver accepts `alt` and `alt_hint` on a chip `button`. Omit both when absent, or the chip returns 400. |
 | `shortcut_status_v1` | True when the Remote shortcut edition reports `remote_shortcut`. |
 | `remote_keys_v1` | True when the Remote shortcut edition offers the [remote keys](#remote-keys) routes. |
 | `tv_state_v1` | True on Remote shortcut (`remote_shortcut`) for current app and media tracking. False on Standard and Google Play. |
 | `tv_control_v1` | True when the receiver supports TV app listing, app launch, deep links, and media/volume/navigation routes. |
 | `pro`, `pro_source`, `pro_deactivated` | Whether Herald Pro is active on this TV, its source (`free`, `license`, or `play`), and whether Pro was explicitly deactivated locally on the TV (tells Home Assistant not to auto-repush a household license). |
+| `companion_pro`, `pro_expires_at` | Whether the active license also covers Pro features in the [phone app](COMPANION.md#commands), and when a license with an end date stops, in Unix seconds. `pro_expires_at` is absent for a permanent license. TVs before 0.9 report neither. |
 | `edition` | Installed Herald build edition: `standard`, `remote_shortcut`, or `play`. Used by Home Assistant's opt-in LAN ADB updater to download the exact matching APK edition and skip Play builds. |
 | `hud_open` | True while the TV's status overlay (HUD) is currently open. |
 | `video_schemes` | URL schemes a card `video` or monitor source may use: `http`, `https`, `rtsp` and, from 0.6.2, `rtsps`. |
@@ -387,7 +391,7 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `card.ended` | `id`, `reason` = expired, cleared, replaced, dismissed, button, capped, stopped or failed |
 | `card.skipped` | `id`, `reason` = screen_off, dnd, hidden, night or over_playback (disabled is reserved) |
 | `hud` | `open` (boolean), emitted when the TV HUD opens or closes |
-| `chip.button` | `id` (chip), `button` (action ID, or `step_up` / `step_down` for remote step presses on chips with `button.step: true`), optional `occurrence` from the publisher |
+| `chip.button` | `id` (chip), `button` (action ID, `step_up` / `step_down` for remote step presses on chips with `button.step: true`, or `alt_up` / `alt_down` on chips with `button.alt: true`), optional `occurrence` from the publisher |
 | `card.button` | `id`, `button` (selected button ID), plus `mode` and `stream_index` for a monitor. Shared camera presses include `reply_session`. Kept presses can include a [single-use `receipt`](#post-v1buttonsconfirm). |
 | `remote.key` | `key` (learned key ID), `name`, `gesture` = single_press, multi_press, long_press_start or long_press_end, and `count` (2) on multi_press. Sent only for gestures set to `event`, which needs Herald Pro. |
 | `remote_keys.changed` | `revision` of the saved remote key list |
@@ -645,7 +649,7 @@ Card validation runs first, followed by the speech wrapper, announcement member 
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, >3 `kind: control` chips, >3 `source: quick_controls` chips, Pro Look, individual typography or v3 style override), 409 `too many chips` (more than 12 chips without `source`, or more than 10 with `source: quick_controls`), 500 `store failed`. |
+| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, `button.alt`, >3 `kind: control` chips, >3 `source: quick_controls` chips, Pro Look, individual typography or v3 style override), 409 `too many chips` (more than 12 chips without `source`, or more than 10 with `source: quick_controls`), 500 `store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","color":"#FFFFFF"}'
@@ -661,7 +665,7 @@ Use a built-in family (`sans`, `condensed`, `serif`, `mono`, `light`, `thin`), `
 
 ### Position effects and patterns
 
-On 0.8.0, check `surface_detail_v1` before sending any of these fields, including explicit resets. Use integer percentages. The receiver validates each axis from 0 to 100 inclusive. `-1` resets one axis to Auto. Omitting a field inherits the previous layer.
+From 0.8.0, check `surface_detail_v1` before sending any of these fields, including explicit resets. Use integer percentages. The receiver validates each axis from 0 to 100 inclusive. `-1` resets one axis to Auto. Omitting a field inherits the previous layer.
 
 Card, monitor, Look and category styles can set `background_effect`, `effect_motion`, `effect_strength`, `effect_color`, `effect_highlight_color`, `effect_x`, `effect_y`, `effect_scale` and `button_style`. Keep these fields out of direct chip and Quick Controls styles. A named Look can still supply their colors and type. For a static light use `effect_motion: still`. Clear inherited light with `background_effect: none`. New non-default lighting values and the five new button finishes require Pro. The existing four button styles are Free. [HA example](EXAMPLES.md#try-moving-light-and-buttons)
 
@@ -765,6 +769,7 @@ Chips persist across restarts. Delete them explicitly or set an expiry.
 - Add `"confirm":true` to require a second press within 3.5 seconds. An optional `"confirm_label"` takes 1–40 characters on one line.
 - Set `"step":true` with `"keep":true` to adjust without dismissing. Use `Up` and `Down` in a row or `Left` and `Right` in a column. Each press emits `chip.button` with `button` set to `"step_up"` or `"step_down"`.
 - The optional `"step_hint"` (1–24 characters on one line, such as `"Brightness"`) appears beside the arrow symbol and optional `meter` slider. The tooltip animates the slider immediately on each press.
+- Check `chip_alt_v1`, then set `"alt":true` with `"keep":true` for a second pair of arrows, such as tracks on a volume tile. Hold `OK` on the chip, or press it if the button ID is `adjust`. Focus stays on the chip: the arrows that step keep stepping and the other two emit `"alt_up"` (`Up` or `Right`) and `"alt_down"` (`Down` or `Left`). Without `step`, all four arrows do. Each press emits one event, with no repeats while the key is held. `OK` or `Back` finishes. The optional `"alt_hint"` (1–24 characters on one line, such as `"Track"`) names the action in the tooltip. Requires Pro.
 
 Use the optional `occurrence` with a button to distinguish successive reminders. Both occurrence and button ID use the API key format (up to 64 characters). For example, compare `load-204` with the current cycle before clearing the reminder on another TV. For a chip whose effective visibility is `on_demand`, `outside_until` also shows it while the TV's clock is before that Unix timestamp in seconds. Its normal expiry still wins. The authenticated status response advertises `chip_actions_v1: true` on receivers supporting these fields.
 
@@ -998,7 +1003,7 @@ herald -sS -H @<(auth) "$box/v1/settings"
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Partial document. Objects merge by key. Supplied `looks`, `categories` and `ntfy.topics` each replace their whole list. Pass `"replace": true` for a full-snapshot restore: all seven per-position display maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`) start from empty (clearing omitted maps) and colliding custom Look IDs are migrated. | Same as GET after saving. A changed port takes effect after the reply, then discovery registers again. | 400 `bad json`, 400 `bad settings` with a dotted `field` identifying the validation failure, 402 Herald Pro required, 500 `settings store failed`. |
+| Partial document. Objects merge by key. Supplied `looks`, `categories`, `ntfy.topics`, `ancs.allow_apps`, `ancs.blocked_apps` and `ancs.app_categories` each replace their whole list or map. Pass `"replace": true` for a full-snapshot restore: all seven per-position display maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`) start from empty (clearing omitted maps) and colliding custom Look IDs are migrated. | Same as GET after saving. A changed port takes effect after the reply, then discovery registers again. | 400 `bad json`, 400 `bad settings` with a dotted `field` identifying the validation failure, 402 Herald Pro required, 500 `settings store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/settings" --json '{"display":{"max_visible":3}}'
@@ -1008,7 +1013,15 @@ herald -sS -H @<(auth) -X PUT "$box/v1/settings" --json '{"display":{"max_visibl
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| `GET`: no fields. `POST`: `{"token": "HRLD1.<payload>.<sig>"}` offline ECDSA P-256 household license. `DELETE`: removes stored license. | `ok`, `pro` (`true`/`false`), `source` (`free`, `license`, or `play`), `play_build`, and optional `id`/`issued_at`. Raw tokens are never returned here (paired household clients use `GET /v1/license/export`). Emits a `license.changed` event on state change. | Shared checks; `POST` returns 400 `bad token` or `invalid license`, 500 `license store failed`. Pro-only API calls on a Free TV return HTTP 402 (`herald.tbrkr.co`). |
+| `GET`: no fields. `POST`: `{"token": "HRLD1.<payload>.<sig>"}` offline ECDSA P-256 household license. `DELETE`: removes stored license. | `ok`, `pro` (`true`/`false`), `companion_pro` (`true`/`false`), `source` (`free`, `license`, or `play`), `play_build`, and optional `id`/`issued_at`/`expires_at`. `expires_at` is absent for a permanent license. Raw tokens are never returned here (paired household clients use `GET /v1/license/export`). Emits a `license.changed` event with the same fields on state change. | Shared checks; `POST` returns 400 `bad token` or `invalid license`, 500 `license store failed`. Pro-only API calls on a Free TV return HTTP 402 (`herald.tbrkr.co`). |
+
+When a TV already has Pro, it keeps the better license. A valid token still returns 200, so check `id` in the reply to see which license is active.
+
+- A permanent license stays when the new one has an end date, or when the new one would remove Companion Pro.
+- A license with an end date gives way to a permanent one, to one that ends at the same time or later, and to one that adds Companion Pro.
+- `DELETE` clears the license, so the next `POST` can install any valid one.
+
+Home Assistant follows the same rule for the household license. It also sends a renewed or permanent license to paired TVs that still have Pro.
 
 ### `GET /v1/categories`
 
@@ -1068,27 +1081,42 @@ A changed document increments `revision` and emits one settings.changed event. A
 | `mqtt` | `enabled` false, `host` empty, `port` 1–65535 (1883), `tls` false, `username` empty, `password` write-only (empty or absent keeps it), `base_topic` herald (matches `[A-Za-z0-9_-][A-Za-z0-9_/-]{0,63}`), `discovery` true, `discovery_prefix` homeassistant, `commands` true. |
 | `ntfy` | `enabled` false, `server` https://ntfy.sh, `catch_up` 0–600 seconds (120), `topics` up to four unique rows (default `[]`). Each row has `topic`, `label` (empty), `category` (general), `look` (null or an existing ID) and `speak` (false). |
 | `ntfy.token` | Write-only, 1–256 characters without whitespace. Null clears, empty or absent keeps it on the same server. Changing the canonical server clears it unless the same PUT supplies a replacement. GET returns `token_set`, ignored on write. |
+| `ancs` | Alerts from a paired iPhone over Bluetooth, from 0.9.0. `enabled` false, `mode` allowlist (default) or all_except_blocked, `allow_apps` and `blocked_apps` up to 64 iOS app IDs each (default `[]`, each `[A-Za-z0-9._-]{1,128}`), `app_categories` map of up to 64 app IDs to a category ID (default `{}`), `default_category` general, `skip_otp` true, `quiet_hours` true, `auto_pause_calls` false (pausing needs Pro). A supplied list or `app_categories` map replaces the saved one. Deleting a category moves its apps to `general`. See [iPhone alerts](COMPANION.md#iphone-alerts-over-bluetooth). |
 | `compat.tvoverlay` | `enabled` false, `port` 1024–65535 (5001, must differ from device.port), `allowed` empty list of up to 16 numeric IPv4/IPv6 addresses or CIDRs (at least one when enabled), `category` general (must exist). |
 
 ## TvOverlay-compatible listener
 
-On this listener the numeric peer address is checked before any headers (403 `sender not allowed`), followed by the HTTP head (400 `bad request`), Content-Length (413 `body too large`), path (404 `unknown path`), then method (405 `method not allowed`). Both notify routes allow 1572864 bytes and recheck the sender after reading JSON. Other routes allow 65536. Every reply uses `success` (boolean) and `message` (string). See all field mappings in [Compatibility](COMPAT.md).
+On this listener the numeric peer address is checked before any headers (403 `sender not allowed`), followed by the HTTP head (400 `bad request`), Content-Length (413 `body too large`), path (404 `unknown path`), then method (405 `method not allowed`). Both notify routes allow 1572864 bytes and recheck the sender after reading JSON. Other routes allow 65536. Replies use `success` (boolean) and `message` (string). A successful GET has `result` (object) instead of `message`. See all field mappings in [Compatibility](COMPAT.md).
+
+### `GET /get`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| No body needed. | `{"success":true,"result":{...}}` with `status`, `settings`, `notifications` and `overlay`. [Every field](COMPAT.md#status) | Listener checks only. |
+
+```bash
+curl -sS "$compat/get"
+```
+
+`GET /get/status`, `/get/settings`, `/get/notifications` and `/get/overlay` return one of those objects as `result`. `GET /notifications` returns the same as `/get/notifications`. `status.id` is the ID from `GET /v1/info`. The reply holds no tokens, paired clients, broker details, cards, chips or camera addresses.
 
 ### `POST /notify`
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| TvOverlay card fields including id, title, message, source, image, largeIcon, video, corner and duration. | `{"success":true,"message":"Notification received"}` | 400 `bad json`, then peer recheck, then 400 for mapping (`bad image`, `bad style` for corner) or native card validation/admission error. |
+| TvOverlay card fields including id, title, message, source, image, largeIcon, video, corner and duration. Also `appTitle`, `seconds`, `color` and PiPup’s `position` and `media`. | `{"success":true,"message":"Notification received"}` | 400 `bad json`, then peer recheck, then 400 for mapping (`bad id`, `bad json` for `media`, `bad image`, `bad video`, `bad style` for corner, position or duration) or native card validation/admission error. |
 
 ```bash
 curl -sS -X POST "$compat/notify" --json '{"title":"Update ready","corner":"top_end"}'
 ```
 
+A `duration` of 1 or 2 with the `id` of a card that is showing, queued or waiting for its voice clears that card. Otherwise the card shows for 3 seconds.
+
 ### `POST /notify_fixed`
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| `id`, `visible`, `expiration`, `message`, `iconColor`, `icon`. | `{"success":true,"message":"Notification received"}` for upsert or idempotent delete. | 400 `bad json`, then peer recheck, 400 `bad id`, `bad chip` (visible, expiration or chip fields), `too many chips`, `store failed`. |
+| `id`, `visible`, `expiration`, `message` or `text`, `iconColor`, `icon`. | `{"success":true,"message":"Notification received"}` for upsert or idempotent delete. | 400 `bad json`, then peer recheck, 400 `bad id`, `bad chip` (visible, expiration or chip fields), `too many chips`, `store failed`. |
 
 ```bash
 curl -sS -X POST "$compat/notify_fixed" --json '{"id":"status","message":"Ready"}'
@@ -1133,3 +1161,5 @@ curl -sS -X POST "$compat/set/settings" --json '{}'
 ```bash
 curl -sS -X POST "$compat/set/mqtt" --json '{}'
 ```
+
+`POST /set/screen_on`, `/add_notification_layout` and `/delete_notification_layout` answer the same way and change nothing.

@@ -97,17 +97,11 @@ final class AmbientDisplay {
 
     float windowAlpha() { return attached ? windowAlpha : 0f; }
 
-    float passiveAlpha(int layers) { return passiveAlpha(layers, 0f); }
-
+    /** Opacity for a click-through window that shares its busiest pixel with this many windows, itself included. */
     float passiveAlpha(int layers, float extraObscuringAlpha) {
         if (Build.VERSION.SDK_INT < 31) return 1f;
-        double a = attached ? Math.min(windowAlpha, maxOpacity) : 0d;
-        double b = Math.max(0d, Math.min(extraObscuringAlpha, maxOpacity));
-        double base = 1d - (1d - a) * (1d - b);
-        if (base <= 0d) return 1f;
-        // Android combines overlapping click-through window alpha as 1 - product(1 - alpha).
-        return (float)Math.max(0, 1 - Math.pow((1 - maxOpacity) / Math.max(.001, 1 - base),
-                1d / Math.max(1, layers)) - .001);
+        return PassiveOverlay.alpha(maxOpacity, PassiveOverlay.combined(Math.min(windowAlpha(), maxOpacity),
+                Math.max(0f, Math.min(extraObscuringAlpha, maxOpacity))), layers);
     }
 
     void close() {

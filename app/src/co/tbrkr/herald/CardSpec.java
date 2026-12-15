@@ -15,7 +15,7 @@ final class CardSpec {
     final Map<String, Object> image, video, web, requestedStyle;
     final List<Map<String, Object>> buttons, metrics;
     final Style style;
-    final boolean idGiven;
+    final boolean idGiven, phoneReply;
     final long previewTimestamp;
     /** Cells of a camera wall page (PLAN-20261201-camera-wall); null for every other card. */
     final List<CardSpec> wall;
@@ -48,9 +48,11 @@ final class CardSpec {
         } catch (IllegalArgumentException invalid) { return false; }
     }
 
-    private static Map<String, Object> image(Object value) {
+    private static Map<String, Object> image(Object value, boolean phone) {
         Map<String, Object> m = object(value, "image");
         if (m.size() == 1) {
+            // Companion resolves a phone's own photo to this name. No request can send one.
+            if (phone && key(m.get("photo"))) return m;
             if (Mdi.known(m.get("icon"))) return m;
             if (key(m.get("key")) || url(m.get("url"), false)) return m;
             if (m.get("data") instanceof String) {
@@ -260,6 +262,11 @@ final class CardSpec {
     }
 
     CardSpec(Map<String, Object> doc, Settings settings) {
+        this(doc, settings, false);
+    }
+
+    CardSpec(Map<String, Object> doc, Settings settings, boolean phoneReply) {
+        this.phoneReply = phoneReply;
         wall = null;
         title = text(doc, "title", 120);
         message = text(doc, "message", 1000);
@@ -273,7 +280,7 @@ final class CardSpec {
         if (title.trim().isEmpty() && message.trim().isEmpty() && !doc.containsKey("image")
                 && !doc.containsKey("video") && !doc.containsKey("metrics") && !doc.containsKey("web"))
             throw new Api.Failure(400, "empty card");
-        Map<String, Object> stillImage = doc.containsKey("image") ? image(doc.get("image")) : null;
+        Map<String, Object> stillImage = doc.containsKey("image") ? image(doc.get("image"), phoneReply) : null;
         Map<String, Object> videoFields = doc.containsKey("video") ? object(doc.get("video"), "video") : null;
         video = videoFields == null ? null : video(videoFields);
         web = doc.containsKey("web") ? webSpec(doc.get("web")) : null;
@@ -343,6 +350,7 @@ final class CardSpec {
         this.web = wall != null ? null : source.web;
         this.metrics = source.metrics;
         idGiven = source.idGiven;
+        phoneReply = source.phoneReply;
         category = source.category;
         message = source.message;
         from = source.from;

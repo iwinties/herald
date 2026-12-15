@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.9.0
+
+<!-- release:v0.9.0 -->
+### Richer Quick Controls for thermostats, media players and covers
+
+- **Second action on a tile.** Thermostat tiles now show equipment state, respect your °F or °C setting and show the full range in `heat_cool`. Media player tiles show title, artist and paused/muted state. Cover tiles show position and stop moving blinds, doors or gates in one press (garage doors and gates still confirm open/close). With Pro, hold **OK** to use the second pair of arrows for HVAC mode, previous/next track or open/close. Update both the TV app and the Home Assistant integration for the second pair of arrows. [Quick Controls guide](https://github.com/iwinties/herald/blob/v0.9.0/docs/QUICK_CONTROLS.md#a-second-action-on-one-tile)
+- **Automate your Quick Controls panel.** With Pro, [`herald.set_quick_controls`](https://github.com/iwinties/herald/blob/v0.9.0/docs/QUICK_CONTROLS.md#change-the-panel-from-an-automation) switches a TV between cards, tiles and an icon dock, moves the panel or changes its Look, title and backdrop from any Home Assistant automation.
+
+### Clearer cards on Android 12+ and standalone smart-home support
+
+- **Fixed: faded cards on Android 12 and later.** With an edge glow or dimmed background on screen, cards and chips could drop to ~30% opacity. The edge glow now renders as four thin edge strips so cards stay close to the highest opacity Android allows over other apps, and apps under the center keep receiving taps.
+- **Use Herald without Home Assistant.** Design Studio’s **TV API** workspace produces JSON, Bash and MQTT examples, and new guides cover [standalone smart-home hubs over MQTT](https://github.com/iwinties/herald/blob/v0.9.0/docs/WITHOUT_HOME_ASSISTANT.md) (Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat — written from each hub’s docs and not yet tested on live hubs), [Google Home, Apple Home and local cameras](https://github.com/iwinties/herald/blob/v0.9.0/docs/GOOGLE_APPLE_HOME.md), and expanded [TvOverlay and PiPup compatibility](https://github.com/iwinties/herald/blob/v0.9.0/docs/COMPAT.md).
+
+### Herald Companion apps for iOS & Android — coming soon
+
+Dedicated iOS and Android Companion apps are on the way for **local-only TV control outside the Home Assistant ecosystem** — QR pairing, cards with remote replies, Photo Throw, voice notes with audio options, network camera discovery, remote/app control, timers and 1-tap Design Studio Look imports. Herald TV 0.9.0 ships the local TV-side Companion protocol, QR pairing, photo inbox, announcement audio controls, network camera search, theme short-code resolver and optional experimental iPhone Bluetooth alerts (ANCS, off by default; untested on a real TV + iPhone).
+
+- **Join the beta & launch waitlist:** **[Sign up at herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)** to get notified when the iOS and Android apps launch fully.
+- **Herald Pro & early-buyer grandfathering:** Herald Pro continues to work exactly as-is today at **$5.99 once for your whole household** (and $19.99 Supporter Edition). When the mobile apps launch, some mobile features may introduce a slight pricing model change — **all existing Herald Pro and Supporter Edition purchasers are grandfathered in with full access across TV and mobile**, so jump in at the current **$5.99** price while you can!
+<!-- /release -->
+
+### Full 0.9.0 changes
+
+- **Change Quick Controls from an automation.** With Pro, [`herald.set_quick_controls`](docs/QUICK_CONTROLS.md#change-the-panel-from-an-automation) switches a TV’s panel between cards, tiles and an icon dock, moves it, or changes its Look, title and backdrop. It saves the same settings as **Configure → Quick Controls**.
+- **Better thermostats, players and covers in [Quick Controls](docs/QUICK_CONTROLS.md#a-second-action-on-one-tile).** Thermostat tiles show what the equipment is doing, use your °F or °C setting and display the full range in `heat_cool`. Player tiles show the title and artist and mark paused or muted playback. Cover tiles show the position, and one press stops a moving blind, door or gate. With Pro, hold **OK** to use the other two arrows for HVAC mode, previous and next track, or open and close. Garage doors and gates still ask before they open or close. Controls an entity doesn’t support no longer appear. Update both the TV app and the integration for the second pair of arrows.
+- **Use Herald without Home Assistant.** [Standalone setup](docs/STANDALONE.md) and Design Studio’s **TV API** workspace produce JSON, Bash and MQTT examples for your own controller. New guides cover [Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat over MQTT](docs/WITHOUT_HOME_ASSISTANT.md) (following each project’s docs; not yet tested on a real hub) and [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md).
+- **TvOverlay and PiPup add-ons.** Herald now answers the status requests that the Homey app, openHAB binding and Jeedom plugin use to find the TV. It also reads the field names, short durations, colors and empty values they send, and PiPup’s `position` and `media`. The listener stays off until you turn it on and allow a sender. [Every field](docs/COMPAT.md)
+- **Fixed: faded cards on Android 12 and later.** With an edge glow or a dimmed background on screen, every other card and chip could drop to about 30% opacity. Cards now stay close to the most Android allows over other apps. The glow stays at the edges of the screen, so apps under the middle keep receiving taps.
+- **TV-side [Herald Companion protocol](docs/COMPANION.md) (iOS & Android apps coming soon — [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)).**
+  - Restricted phone pairing (`sender`, `household` and opt-in `manager` roles) with a [pairing QR code](docs/COMPANION.md#pairing-qr-code) alongside the six-digit code.
+  - [Photo cards](docs/COMPANION.md#photos) uploaded directly to the TV and deleted automatically after ten minutes.
+  - [Announcement audio options](docs/COMPANION.md#announcement-audio-options) for output, volume, chime, audio focus/ducking and urgency.
+  - [Local network camera search](docs/COMPANION.md#find-a-camera-from-a-manager-phone) (ONVIF, go2rtc, Frigate and MediaMTX on private IPv4 addresses only) and stream testing for Manager phones.
+  - [Studio Look review](docs/COMPANION.md#send-a-studio-look-to-a-tv) (one free phone import per TV with a 24-hour adjustment window, separate from Home Assistant) and [theme short codes](docs/COMPANION.md#theme-codes) resolved on demand.
+  - **iPhone alerts over Bluetooth (ANCS), off by default.** Opt-in experimental receiver for [iPhone alerts](docs/COMPANION.md#iphone-alerts-over-bluetooth) on Android 12+ TVs with app filtering, sign-in code skipping and optional Pro call-pause. Untested on a real TV and iPhone yet. Adds Android’s Bluetooth permissions to every edition.
+  - **License order and Companion grandfathering.** Permanent licenses never give way to expiring subscriptions, Home Assistant syncs renewed or upgraded household licenses across paired TVs, and every Herald Pro or Supporter license issued before January 1, 2027 automatically includes full Companion Pro access.
+- **Household licenses in Home Assistant.** A key you enter that is weaker than the saved household license no longer reaches any TV. No key you enter reaches a TV where Pro was deactivated on purpose or clears its opt-out: that TV stays Free until Pro is activated on it. A TV with a better license, for example one bought on the TV, now becomes the household license. TVs before 0.9 get renewals for an expiring license and keep a permanent one, even when their last status still said Free, because Home Assistant asks them first. A Companion Pro claim on such a TV’s license is read from its signed token. Removing the stored household license now stays removed when a TV reports its own license, also while Home Assistant is reading that license.
+- **Thermostat modes and panel automations.** A mode you were browsing with the arrows is dropped when another controller changes the thermostat first, also after a mode you sent earlier has arrived, and Herald checks Pro and the supported modes again before sending it. `herald.set_quick_controls` needs a TV that reports Pro and answers `ok: false` when the TV could not take the new panel. Repeating the same call sends the panel again and answers `ok: false` until the TV has it.
+- **Camera search and iPhone alerts.** A camera user name and password go only to the camera you searched, never to another address its answer names. The iPhone alert bridge keeps a bounded repeat memory and recovers when Android loses a Bluetooth write report. A late report of a write it gave up on no longer lets the next request out while another write is in flight.
+
 ## 0.8.0
 
 <!-- release:v0.8.0 -->

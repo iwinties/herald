@@ -1,0 +1,79 @@
+[
+  {
+    "id": "f54e724bef09aaa1",
+    "type": "tab",
+    "label": "Herald · front door",
+    "disabled": true,
+    "info": "Import disabled. Choose a local MQTT broker on both nodes, change the camera map and replace REPLACE_TV_UUID with your TV ID. Keep retain off. Enable the flow after review."
+  },
+  {
+    "id": "f54e724bef09aaa3",
+    "type": "mqtt in",
+    "z": "f54e724bef09aaa1",
+    "name": "Frigate reviews",
+    "topic": "frigate/reviews",
+    "qos": "1",
+    "datatype": "json",
+    "broker": "f54e724bef09aaa2",
+    "nl": false,
+    "rap": true,
+    "rh": 2,
+    "inputs": 0,
+    "x": 155,
+    "y": 110,
+    "wires": [
+      [
+        "f54e724bef09aaa4"
+      ]
+    ]
+  },
+  {
+    "id": "f54e724bef09aaa4",
+    "type": "function",
+    "z": "f54e724bef09aaa1",
+    "name": "One person alert per review",
+    "func": "// Map trusted Frigate camera IDs to URLs reachable by the TV.\n// Pick a read-only feed. Never copy a URL or command from the incoming MQTT payload.\nconst feeds = {\n    front_door: {key:\"front\", name:\"Front door\", url:\"rtsp://nvr.example:8554/front_door\"},\n    driveway: {key:\"drive\", name:\"Driveway\", url:\"rtsp://nvr.example:8554/driveway\"}\n};\nif (msg.retain || msg.topic !== \"frigate/reviews\") return null;\nlet review = msg.payload;\nif (typeof review === \"string\") {\n    try { review = JSON.parse(review); } catch { return null; }\n}\nif (!review || ![\"new\",\"update\"].includes(review.type)) return null;\nconst event = review.after;\nif (!event || event.severity !== \"alert\" || event.end_time != null ||\n    typeof event.id !== \"string\" || !/^[A-Za-z0-9._-]{1,96}$/.test(event.id) ||\n    typeof event.camera !== \"string\" || !Object.prototype.hasOwnProperty.call(feeds,event.camera) ||\n    !event.data || !Array.isArray(event.data.objects) || !event.data.objects.includes(\"person\")) return null;\nconst now = Date.now() / 1000;\nif (!Number.isFinite(event.start_time) || now - event.start_time > 120 || event.start_time - now > 10) return null;\nconst recent = (context.get(\"reviews\") || []).filter(r => r.until > now);\nif (recent.some(r => r.id === event.id)) return null;\nrecent.push({id:event.id,until:now+180});\ncontext.set(\"reviews\",recent.slice(-256));\nconst feed = feeds[event.camera];\nreturn {qos:1,retain:false,payload:JSON.stringify({\n    id:\"frigate_\" + feed.key, title:\"Person · \" + feed.name, category:\"camera\",\n    announce:false, style:{duration:20,sound:\"none\",placement:\"top_right\"},\n    video:{url:feed.url,muted:true},\n    buttons:[{id:\"expand\",label:\"Expand\",action:\"expand\"},{id:\"dismiss\",label:\"Dismiss\",action:\"dismiss\"}]\n})};",
+    "outputs": 1,
+    "timeout": 0,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 420,
+    "y": 110,
+    "wires": [
+      [
+        "f54e724bef09aaa5"
+      ]
+    ]
+  },
+  {
+    "id": "f54e724bef09aaa5",
+    "type": "mqtt out",
+    "z": "f54e724bef09aaa1",
+    "name": "Herald · set TV ID",
+    "topic": "herald/REPLACE_TV_UUID/cmd/card",
+    "qos": "1",
+    "retain": "false",
+    "broker": "f54e724bef09aaa2",
+    "x": 695,
+    "y": 110,
+    "wires": []
+  },
+  {
+    "id": "f54e724bef09aaa2",
+    "type": "mqtt-broker",
+    "name": "Choose your local broker",
+    "broker": "broker.example",
+    "port": "1883",
+    "clientid": "",
+    "autoConnect": true,
+    "usetls": false,
+    "protocolVersion": "4",
+    "keepalive": "60",
+    "cleansession": true,
+    "birthTopic": "",
+    "closeTopic": "",
+    "willTopic": ""
+  }
+]

@@ -365,6 +365,102 @@ public final class PureTest {
         pass("camera performance stages, privacy, interval bounds, joins, retries and closure");
     }
 
+    /** A click-through card keeps a solid opacity while other windows are elsewhere on the screen. */
+    static void passiveOverlays() {
+        float max = .80f;
+        int[] general = {58, 32, 672, 212}, alarm = {538, 420, 1382, 660}, laundry = {58, 228, 672, 408};
+        List<int[]> apart = List.of(general, alarm, laundry);
+        for (int i = 0; i < 3; i++) eq(1, PassiveOverlay.layers(apart, i), "cards side by side never add up");
+        eq(1, PassiveOverlay.layers(List.of(new int[]{0, 0, 10, 10}, new int[]{10, 0, 20, 10}), 0), "shared edge");
+        int[] leaving = {58, -148, 672, 212};
+        List<int[]> replaced = List.of(general, alarm, laundry, leaving);
+        eq(2, PassiveOverlay.layers(replaced, 0), "a leaving card crosses its replacement");
+        eq(2, PassiveOverlay.layers(replaced, 3), "and shares the limit");
+        eq(1, PassiveOverlay.layers(replaced, 1), "the alarm keeps its opacity");
+        eq(1, PassiveOverlay.layers(replaced, 2), "so does the next card in the stack");
+        // Two windows that each meet a third one, but not each other.
+        List<int[]> chain = List.of(new int[]{0, 0, 10, 10}, new int[]{8, 0, 20, 10}, new int[]{18, 0, 30, 10});
+        eq(2, PassiveOverlay.layers(chain, 1), "counted per pixel, not per neighbor");
+        // The deepest pixel starts at one window's left edge and another's top edge.
+        List<int[]> corner = List.of(new int[]{0, 0, 30, 30}, new int[]{20, -5, 40, 25}, new int[]{-5, 20, 25, 40});
+        for (int i = 0; i < 3; i++) eq(3, PassiveOverlay.layers(corner, i), "three windows over one pixel");
+
+        // The reported case: the Alarm Look (15% backdrop and a screen edge glow), General and a chip.
+        Map<String, Object> look = Look.builtin("alert").style;
+        double backdrop = (int) look.get("backdrop_opacity") / 100d;
+        eq("0.15 frame", backdrop + " " + look.get("edge_glow"), "the Alarm Look");
+        int[][] strips = PassiveOverlay.glowStrips(PassiveOverlay.glowDepths("frame", 1920, 1080, apart), 1920, 1080);
+        for (int i = 0; i < 3; i++) {
+            for (int[] strip : strips) check(!PassiveOverlay.overlap(strip, apart.get(i)), "card clear of the glow");
+            float card = PassiveOverlay.alpha(max, backdrop, PassiveOverlay.layers(apart, i));
+            check(card >= .75f && card <= max, "solid card, got " + card);
+            check(PassiveOverlay.combined(backdrop, card) <= max, "touches still pass");
+        }
+        double glow = .35;
+        check(PassiveOverlay.alpha(max, PassiveOverlay.combined(backdrop, glow), 3) < .29f, "what the old sum gave");
+        float row = PassiveOverlay.alpha(max, PassiveOverlay.combined(backdrop, glow), 1);
+        check(row > .63f && PassiveOverlay.combined(backdrop, glow, row) <= max, "a row across the glow, got " + row);
+
+        for (float limit : new float[]{.80f, .5f, .3f}) {
+            eq(limit, PassiveOverlay.alpha(limit, 0, 1), "nothing underneath: exactly the limit, so nothing is clamped");
+            eq(limit, PassiveOverlay.alpha(limit, 0, 2), "no dip while a card is replaced");
+            for (int percent = 1; percent <= 100; percent++) for (int layers = 1; layers <= 6; layers++) {
+                double base = percent / 100d;
+                float one = PassiveOverlay.alpha(limit, base, layers);
+                check(one >= 0 && one <= limit, "window within the limit");
+                double[] all = new double[layers + 1];
+                Arrays.fill(all, one);
+                all[0] = base;
+                if (base < limit) check(PassiveOverlay.combined(all) <= limit, layers + " layers over " + base + " stay under " + limit);
+                else check(one < .0001f, "nothing left to share over " + base);
+            }
+        }
+        pass("click-through windows: opacity counts only windows that share a pixel and never passes the touch limit");
+    }
+
+    /** The screen edge glow is four thin strips that leave the middle of the TV open. */
+    static void edgeGlowStrips() {
+        List<int[]> none = List.of();
+        for (int[] screen : new int[][]{{1920, 1080}, {3840, 2160}, {1280, 720}, {960, 540}}) {
+            int w = screen[0], h = screen[1];
+            for (String mode : List.of("top", "edges", "frame")) {
+                int[] depths = PassiveOverlay.glowDepths(mode, w, h, none);
+                int[][] strips = PassiveOverlay.glowStrips(depths, w, h);
+                boolean[] wanted = {!mode.equals("top"), !mode.equals("edges"), !mode.equals("top"), mode.equals("frame")};
+                int[] open = {Math.round(.06f * h), Math.round(.06f * h), w - Math.round(.06f * h), h - Math.round(.06f * h)};
+                for (int i = 0; i < 4; i++) {
+                    eq(wanted[i], strips[i] != null, mode + " side " + i);
+                    if (strips[i] == null) continue;
+                    int[] s = strips[i];
+                    check(s[0] >= 0 && s[1] >= 0 && s[2] <= w && s[3] <= h && s[0] < s[2] && s[1] < s[3], "on the screen");
+                    int thin = Math.min(s[2] - s[0], s[3] - s[1]);
+                    check(thin >= .05f * h && thin <= .06f * h, "about 5.5% deep, got " + thin);
+                    check(!PassiveOverlay.overlap(s, open), "nothing over the middle");
+                    for (int j = 0; j < i; j++) check(strips[j] == null || !PassiveOverlay.overlap(s, strips[j]), "strips never overlap");
+                }
+            }
+            eq("[0, 0, 0, 0]", Arrays.toString(PassiveOverlay.glowDepths("none", w, h, none)), "no glow");
+        }
+        // A card at its normal 3% margin: the glow gets thinner beside it. One at the very edge shares its opacity.
+        int[] size = {614, 180};
+        for (int margin : new int[]{0, 1, 2, 3, 5, 10}) {
+            int[][] at = new int[1][2];
+            CardFrame.place("top_left", 1920, 1080, new int[][]{size}, new boolean[]{false}, 16, new int[][]{{32, 20, 32, 32}},
+                    at, new int[]{margin});
+            int[] face = {at[0][0], at[0][1], at[0][0] + size[0], at[0][1] + size[1]};
+            int[] depths = PassiveOverlay.glowDepths("frame", 1920, 1080, List.of(face));
+            boolean meets = false;
+            for (int[] strip : PassiveOverlay.glowStrips(depths, 1920, 1080)) {
+                check(strip != null, "every side keeps its glow");
+                meets |= PassiveOverlay.overlap(strip, face);
+            }
+            eq(margin < 2, meets, "margin " + margin);
+            if (margin == 3) eq("[58, 32, 59, 59]", Arrays.toString(depths), "only the two near sides get thinner");
+        }
+        check(PassiveOverlay.combined(.60, .35) <= .80, "the strongest backdrop and the glow still let touches through");
+        pass("screen edge glow: separate strips, an open middle, and room for cards at their normal margin");
+    }
+
     static void runTests() throws Exception {
         for (String edition : Arrays.asList("standard", "remote_shortcut", "play")) {
             SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(edition);
@@ -386,6 +482,8 @@ public final class PureTest {
         shortcutStatus();
         volumeRepeat();
         remoteKeys();
+        passiveOverlays();
+        edgeGlowStrips();
         httpNoBody();
         pass("http reads a request with no body");
         httpBodyInPieces();
@@ -438,6 +536,9 @@ public final class PureTest {
         pass("api answers 404 and 405");
         apiHeaders();
         pass("api keeps one authorization header and refuses a duplicate");
+        CompanionTest.run();
+        CameraDiscoveryTest.run();
+        AncsProtocolTest.run();
         authStart();
         pass("auth pairing start shows a code and refuses a second pairing");
         authStartErrors();
@@ -533,6 +634,8 @@ public final class PureTest {
         chipFocusLayout();
         chipActions();
         pass("chips validate (empty text needs an icon), cap at 12, expire, delete expired, and order high priority first");
+        chipArrows();
+        pass("chips: a second pair of arrows acts only while a Pro tile is held, and steps, hints and closed covers stay put");
         chipBulk();
         pass("chips delete only explicitly and the whole set is replaced with PUT /v1/chips");
         imageCache();
@@ -665,6 +768,8 @@ public final class PureTest {
         mqttTests();
         ntfyTests();
         compatTests();
+        compatSenderTests();
+        guideTests();
         int frames = chime.length;
         eq(1270L, AudioTiming.remainingMs(5000, frames, 22050, 200, 5000), "whole chime and pause");
         eq(150L, AudioTiming.remainingMs(5000, frames, 22050, 200, 6120), "account for elapsed setup and release");
@@ -796,6 +901,9 @@ public final class PureTest {
                 new int[]{785,843,901,972,1030,1088});
         pairingLayout(1280, 720, new int[]{423,234,435,253}, 374, 32, 43,
                 new int[]{526,564,602,648,686,724});
+        pairingWithQr(1920, 1080, 315);
+        pairingWithQr(1280, 720, 210);
+        pairingWithQr(3840, 2160, 631);
         pass("pairing window: six digits in two groups, an m:ss countdown and the pixel layout at 1920x1080 and 1280x720");
         eq(Arrays.asList("Setup", "Pairing & clients", "Looks", "Categories", "Display", "Sound & voice",
                 "Integrations", "Status", "Herald Pro", "About"), SettingsModel.SECTIONS, "sections");
@@ -989,7 +1097,7 @@ public final class PureTest {
         pass("chips: Quick Controls chips have their own budget (10 Pro, 3 Free) beside 12 status chips; unmarked chips keep one limit of 12; Free and Pro rules unchanged, including after a downgrade");
     }
 
-    private static String signTestLicense(java.security.PrivateKey priv, Map<String, Object> claim) throws Exception {
+    static String signTestLicense(java.security.PrivateKey priv, Map<String, Object> claim) throws Exception {
         String payloadB64 = java.util.Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(Json.stringify(claim).getBytes(StandardCharsets.UTF_8));
         String input = "HRLD1." + payloadB64;
@@ -998,6 +1106,133 @@ public final class PureTest {
         sig.update(input.getBytes(StandardCharsets.UTF_8));
         String sigB64 = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(sig.sign());
         return input + "." + sigB64;
+    }
+
+    /** Which signed licenses also cover the phone app, decided offline from the token alone. */
+    private static void companionClaim(java.security.KeyPair kp, byte[] pubDer) throws Exception {
+        long cutoff = LicenseToken.COMPANION_GRANDFATHER_CUTOFF;
+        eq("2027-01-01T00:00:00Z", java.time.Instant.ofEpochSecond(cutoff).toString(), "launch cutoff");
+        File dir = Files.createTempDirectory("herald-companion-pro").toFile();
+        int file = 0;
+        for (Object[] row : new Object[][]{
+                // issued, companion claim, TV and Home Assistant Pro, phone Pro
+                {cutoff - 1, "absent", true}, {cutoff - 1, false, true}, {cutoff - 1, null, true}, {cutoff - 1, true, true},
+                {cutoff, "absent", false}, {cutoff, false, false}, {cutoff, null, false}, {cutoff, true, true},
+                {cutoff + 86400, "absent", false}, {cutoff + 86400, true, true}}) {
+            Map<String, Object> claims = Json.fields("v", 1, "tier", "pro", "id", "ord_c", "iat", row[0]);
+            if (!"absent".equals(row[1])) claims.put("companion", row[1]);
+            String token = signTestLicense(kp.getPrivate(), claims);
+            LicenseToken.Claim claim = LicenseToken.verify(token, pubDer, cutoff + 100000);
+            eq(Boolean.TRUE.equals(row[1]), claim.companion, "signed claim");
+            eq(row[2], claim.hasCompanionPro(), "phone Pro for " + claims);
+            File saved = new File(dir, "license" + file++);
+            Entitlements tv = new Entitlements(saved, pubDer);
+            eq(false, tv.isCompanionPro(), "no license");
+            tv.activate(token);
+            for (Entitlements live : List.of(tv, new Entitlements(saved, pubDer))) {
+                eq(true, live.isPro(), "TV Pro for " + claims);
+                eq(row[2], live.isCompanionPro(), "offline and after a restart");
+            }
+            tv.clearLicense();
+            eq(false, tv.isPro() || tv.isCompanionPro(), "deactivated");
+        }
+        for (Object wrong : new Object[]{"true", 1, 0, List.of(true), Json.fields("pro", true)})
+            eq(null, LicenseToken.verify(signTestLicense(kp.getPrivate(), Json.fields("v", 1, "tier", "pro", "id", "ord_c",
+                    "iat", cutoff - 1, "companion", wrong)), pubDer, cutoff), "claim must be true or false");
+
+        // A subscription ends for the TV and the phone together, also while the app keeps running.
+        long now = System.currentTimeMillis() / 1000L;
+        for (long issued : new long[]{cutoff - 1, cutoff + 1}) {
+            String over = signTestLicense(kp.getPrivate(), Json.fields("v", 1, "tier", "pro", "id", "sub_c", "iat", issued,
+                    "companion", true, "exp", now - 1));
+            File saved = new File(dir, "expired" + issued);
+            Files.write(saved.toPath(), bytes(over));
+            Entitlements ended = new Entitlements(saved, pubDer);
+            eq(false, ended.isPro() || ended.isCompanionPro(), "expired subscription");
+        }
+        Entitlements ending = new Entitlements(new File(dir, "ending"), pubDer);
+        ending.activate(signTestLicense(kp.getPrivate(), Json.fields("v", 1, "tier", "pro", "id", "sub_c", "iat", now,
+                "companion", true, "exp", now + 2)));
+        eq(true, ending.isPro() && ending.isCompanionPro(), "active subscription");
+        while (System.currentTimeMillis() / 1000L < now + 2) Thread.sleep(50);
+        eq(false, ending.isPro() || ending.isCompanionPro(), "ends without a restart");
+        // Play ownership alone carries no signed license.
+        Entitlements play = Entitlements.memory(true);
+        eq("true false", play.isPro() + " " + play.isCompanionPro(), "Play without a token");
+        deleteTree(dir);
+        pass("license: companion claim, the 2027 cutoff, wrong types and expiry decide phone Pro offline");
+    }
+
+    /** Which license stays when a second one reaches a TV that already has Pro, over HTTP and after a restart. */
+    private static void licenseReplacement(java.security.KeyPair kp, byte[] pubDer) throws Exception {
+        long now = System.currentTimeMillis() / 1000L, cutoff = LicenseToken.COMPANION_GRANDFATHER_CUTOFF;
+        // Household licenses: "full" covers the phone app, "tv" covers the TV and Home Assistant only.
+        Map<String, Map<String, Object>> sold = new LinkedHashMap<>();
+        sold.put("full", Json.fields("iat", cutoff - 1));
+        sold.put("full again", Json.fields("iat", cutoff, "companion", true));
+        sold.put("tv", Json.fields("iat", cutoff));
+        sold.put("tv again", Json.fields("iat", cutoff + 1));
+        sold.put("monthly", Json.fields("iat", cutoff, "companion", true, "exp", now + 1000));
+        sold.put("monthly twin", Json.fields("iat", cutoff + 1, "companion", true, "exp", now + 1000));
+        sold.put("renewed", Json.fields("iat", cutoff, "companion", true, "exp", now + 2000));
+        sold.put("tv subscription", Json.fields("iat", cutoff, "exp", now + 3000));
+        Map<String, String> tokens = new LinkedHashMap<>();
+        for (Map.Entry<String, Map<String, Object>> e : sold.entrySet()) {
+            Map<String, Object> claims = Json.fields("v", 1, "tier", "pro", "id", e.getKey());
+            claims.putAll(e.getValue());
+            tokens.put(e.getKey(), signTestLicense(kp.getPrivate(), claims));
+        }
+        File dir = Files.createTempDirectory("herald-license-order").toFile();
+        int file = 0;
+        for (String[] row : new String[][]{
+                // installed, offered, kept
+                {"full", "monthly", "full"}, {"full", "tv", "full"}, {"full", "full again", "full again"},
+                {"tv", "renewed", "tv"}, {"tv", "full again", "full again"}, {"tv", "tv again", "tv again"},
+                {"monthly", "renewed", "renewed"}, {"renewed", "monthly", "renewed"},
+                {"monthly", "monthly twin", "monthly twin"}, {"monthly", "monthly", "monthly"},
+                {"monthly", "full", "full"}, {"renewed", "tv", "tv"},
+                {"tv subscription", "monthly", "monthly"}, {"renewed", "tv subscription", "tv subscription"}}) {
+            String label = row[1] + " offered to " + row[0];
+            File saved = new File(dir, "license" + file++);
+            Entitlements ent = new Entitlements(saved, pubDer);
+            Fake tv = new Fake();
+            ent.setOnChange(() -> tv.events.add("license.changed", ent.status()));
+            tv.api = new Api(tv, tv.auth, tv.events, tv.settings, (r, p) -> {},
+                    "box-order", "Fixture", "0.9.0", tv.cards, tv.chips, tv.images, tv.requestIds, ent);
+            eq("false false", ok(tv.route("GET", "license", Json.fields())).get("companion_pro") + " "
+                    + ok(tv.route("GET", "status", Json.fields())).get("companion_pro"), "no license");
+            ok(tv.route("POST", "license", Json.fields("token", tokens.get(row[0]))));
+            long cursor = tv.events.latest();
+            Map<String, Object> reply = ok(tv.route("POST", "license", Json.fields("token", tokens.get(row[1]))));
+            eq(row[2], reply.get("id"), label);
+            eq(tokens.get(row[2]), Files.readString(saved.toPath()), label + ", on disk");
+            eq(tokens.get(row[2]), new Entitlements(saved, pubDer).rawToken(), label + ", after a restart");
+            Map<String, Object> kept = sold.get(row[2]);
+            boolean companion = ((Number) kept.get("iat")).longValue() < cutoff || Boolean.TRUE.equals(kept.get("companion"));
+            Double expires = kept.containsKey("exp") ? ((Number) kept.get("exp")).doubleValue() : null;
+            Map<String, Object> license = ok(tv.route("GET", "license", Json.fields()));
+            Map<String, Object> status = ok(tv.route("GET", "status", Json.fields()));
+            for (Map<String, Object> seen : List.of(reply, license)) {
+                eq("true " + companion, seen.get("pro") + " " + seen.get("companion_pro"), label);
+                eq(expires, seen.get("expires_at"), label + ", license expiry");
+                eq(expires != null, seen.containsKey("expires_at"), "permanent licenses report no expiry");
+            }
+            eq("true " + companion, status.get("pro") + " " + status.get("companion_pro"), label + ", status");
+            eq(expires, status.get("pro_expires_at"), label + ", status expiry");
+            eq(expires != null, status.containsKey("pro_expires_at"), "status omits the expiry of a permanent license");
+            List<?> changes = tv.since(cursor);
+            eq(row[0].equals(row[2]) ? 0 : 1, changes.size(), label + ", only a replacement is announced");
+            for (Object change : changes) {
+                Map<?, ?> event = (Map<?, ?>) change;
+                eq("license.changed " + companion, event.get("type") + " " + event.get("companion_pro"), label);
+                eq(expires, event.get("expires_at") == null ? null : ((Number) event.get("expires_at")).doubleValue(), label);
+            }
+            // Removing the license on purpose lets the one that was turned down in.
+            ok(tv.route("DELETE", "license", Json.fields()));
+            eq(row[1], ok(tv.route("POST", "license", Json.fields("token", tokens.get(row[1])))).get("id"), label + " after removal");
+        }
+        deleteTree(dir);
+        pass("license: permanent beats a subscription, Companion Pro is never lost, renewals replace and older copies don't");
     }
 
     private static void proEntitlements() throws Exception {
@@ -1027,6 +1262,9 @@ public final class PureTest {
         check(LicenseToken.verify(expTok, pubDer, now - 1) != null, "valid before exp");
         eq(null, LicenseToken.verify(expTok, pubDer, now), "expired at now == exp");
         eq(null, LicenseToken.verify(goodTok + "=", pubDer, now), "padded base64url rejected");
+
+        companionClaim(kp, pubDer);
+        licenseReplacement(kp, pubDer);
 
         // Verify ProClient start response validation (origin, poll_token, QR capacity).
         String dummyPoll = "a".repeat(24);
@@ -1244,6 +1482,27 @@ public final class PureTest {
         eq(xs.length, layout.boxes.length, "pairing box count");
         for (int i = 0; i < xs.length; i++)
             eq(Arrays.toString(new int[]{xs[i], y, w, h}), Arrays.toString(layout.boxes[i]), "pairing box " + i);
+    }
+
+    /** The QR code adds a column on the right and moves nothing in the text column. */
+    private static void pairingWithQr(int sw, int sh, int side) {
+        PairingText.Layout plain = PairingText.layout(sw, sh), both = PairingText.layout(sw, sh, true);
+        eq(null, plain.qr, "no QR column by default");
+        eq(plain.body[2], both.column, "text column width");
+        eq(side, both.qr[2], "QR size");
+        check(both.qr[2] / (37 + 8) >= 4, "at least 4 pixels for each module with its quiet zone");
+        check(both.body[0] >= 0 && both.body[1] >= 0 && both.body[0] + both.body[2] <= sw
+                && both.body[1] + both.body[3] <= sh, "inside the screen");
+        check(both.qr[0] >= both.column && both.qr[0] + both.qr[2] < both.body[2] && both.qr[1] > 0
+                && both.qr[3] >= both.qr[1] + both.qr[2]
+                && both.qr[3] + PairingText.px(sh, 25) < both.body[3], "QR code and caption inside the window");
+        int down = both.badgeY - plain.badgeY;
+        for (int i = 0; i < 6; i++) {
+            eq(plain.boxes[i][0] - plain.body[0], both.boxes[i][0] - both.body[0], "digit stays in its column");
+            eq(plain.boxes[i][1] - plain.body[1] + down, both.boxes[i][1] - both.body[1], "digits move with the text");
+            check(both.boxes[i][0] + both.boxes[i][2] < both.body[0] + both.qr[0], "digits clear of the QR code");
+        }
+        eq(plain.footerY + down, both.footerY, "footer moves with the text");
     }
 
     static Map<String,Object> speech(String request, String timing) {
@@ -1559,7 +1818,7 @@ public final class PureTest {
         MqttTopics topics = new MqttTopics("root", "id", true, () -> f.now);
         eq(null, topics.commandName(topics.root + "cmd/card", true), "retained refused");
         f.settings.put(at("compat.tvoverlay", Json.fields("enabled", true, "allowed", List.of("192.0.2.0/28"))));
-        Compat compat = new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds);
+        Compat compat = new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds, "device", "0.1.0");
         compatPost(compat, "/notify", Json.fields("title", "legacy", "announce", false), 200, "Notification received");
         eq("legacy", f.accepted.text, "compat inherits even if sender included false");
         for (String command : List.of("notify", "card"))
@@ -3436,7 +3695,7 @@ public final class PureTest {
         f.settings.putCategory("compat_test", Json.fields("style", Json.fields("video_sound", "on")));
         f.settings.put(at("compat.tvoverlay", Json.fields("enabled", true,
                 "allowed", List.of("192.0.2.0/28","2001:db8::/64"), "category", "compat_test")));
-        Compat compat = new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds);
+        Compat compat = new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds, "device", "0.1.0");
         for (String peer : List.of("192.0.2.16", "2001:db8:0:1::1")) {
             Counting unread = new Counting(bytes("POST /notify HTTP/1.1\r\nContent-Length: 9999999\r\n\r\n"));
             compatReply(compat, peer, unread, 403, "sender not allowed");
@@ -3528,6 +3787,240 @@ public final class PureTest {
         for (String path : List.of("/set/other","/v1/status","/"))
             compatPost(compat, path, Json.fields(), 404, "unknown path");
         pass("compat answers unknown paths with 404 in TvOverlay shape");
+    }
+
+    static Compat compatFor(Fake f, String device) {
+        f.settings.put(at("compat.tvoverlay", Json.fields("enabled", true, "allowed", List.of("192.0.2.0/28"))));
+        return new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds, device, "0.1.0");
+    }
+
+    /** The result of one GET, after checking the exact start openHAB looks for. */
+    static Map<String,Object> compatGet(Compat compat, String path) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        compat.handle("192.0.2.1", 5001, stream("GET " + path + " HTTP/1.1\r\ncontent-length: 0\r\n\r\n"), out);
+        Reply reply = parseResponse(out);
+        eq(200, reply.code, path);
+        check(reply.body.startsWith("{\"success\":true"), "openHAB compares the start of the body");
+        Map<String,Object> body = Json.parse(reply.body);
+        eq(Set.of("success", "result"), body.keySet(), "status shape");
+        return Settings.object(body.get("result"), "result");
+    }
+
+    /** The way a map reads after a trip over the wire, with every number a double. */
+    static Map<String,Object> wire(Object... fields) { return Json.parse(Json.stringify(Json.fields(fields))); }
+
+    /** Posts a message the sender way, as text, and returns the card on an otherwise empty screen. */
+    static CardSpec compatCard(String json) throws IOException {
+        Fake f = new Fake();
+        compatText(compatFor(f, "device"), "/notify", json, 200, "Notification received");
+        return f.cards.showing().get(0).spec;
+    }
+
+    static Map<String,Object> compatChip(String json) throws IOException {
+        Fake f = new Fake();
+        compatText(compatFor(f, "device"), "/notify_fixed", json, 200, "Notification received");
+        return f.chips.rows().get(0);
+    }
+
+    static void compatText(Compat compat, String path, String json, int code, String message) throws IOException {
+        compatReply(compat, "192.0.2.1", stream("POST " + path + " HTTP/1.1\r\nContent-Length: "
+                + bytes(json).length + "\r\n\r\n" + json), code, message);
+    }
+
+    // Messages in the shape each add-on or recipe sends, written for this test (PLAN-20261214-other-smart-homes).
+    static void compatSenderTests() throws Exception {
+        String received = "Notification received";
+        Fake f = new Fake();
+        Compat den = compatFor(f, "3f6f5d0e-0000-4000-8000-000000000001");
+        Map<String,Object> all = compatGet(den, "/get");
+        eq(wire(
+                "status", Json.fields("id", "3f6f5d0e-0000-4000-8000-000000000001", "version", "0.1.0",
+                        "isScreenOn", true, "permissionState", "GRANTED"),
+                "settings", Json.fields("deviceName", "Living Room", "remotePort", 5001, "pixelShift", true),
+                "notifications", Json.fields("displayNotifications", true, "displayFixedNotifications", true,
+                        "notificationDuration", 10),
+                "overlay", Json.fields("overlayVisibility", 0, "clockOverlayVisibility", 0, "hotCorner", "top_end")),
+                all, "the whole status reply");
+        for (String section : all.keySet()) eq(all.get(section), compatGet(den, "/get/" + section), section);
+        eq(all.get("notifications"), compatGet(den, "/notifications?x=1"), "openHAB discovery");
+        Map<String,Object> other = compatGet(compatFor(new Fake(), "3f6f5d0e-0000-4000-8000-000000000002"), "/get/status");
+        check(!other.get("id").equals(Settings.object(all.get("status"), "status").get("id")), "two TVs, two ids");
+        pass("compat answers GET /get and its sections with this TV's own id, so two TVs stay apart");
+
+        f.screen = f.overlay = false;
+        f.settings.put(Json.fields("display", Json.fields("dnd", true, "tint_opacity", 30, "pixel_shift", false,
+                "clock_enabled", true, "clock_color", "#80FFFFFF")));
+        f.settings.putCategory("general", Json.fields("style", Json.fields("placement", "center", "duration", 25)));
+        all = compatGet(den, "/get");
+        eq(false, Settings.object(all.get("status"), "status").get("isScreenOn"), "screen off");
+        eq("DENIED", Settings.object(all.get("status"), "status").get("permissionState"), "no overlay permission");
+        eq(wire("displayNotifications", false, "displayFixedNotifications", false, "notificationDuration", 25),
+                all.get("notifications"), "do not disturb hides both");
+        eq(wire("overlayVisibility", 30, "clockOverlayVisibility", 50), all.get("overlay"),
+                "tint and clock strength; center has no TvOverlay corner");
+        f.settings.put(Json.fields("display", Json.fields("dnd", false, "chip_visibility", "on_demand", "clock_color", "#FFFFFF")));
+        f.settings.putCategory("general", Json.fields("style", Json.fields("show_here", false)));
+        eq(wire("displayNotifications", false, "displayFixedNotifications", false, "notificationDuration", 25),
+                compatGet(den, "/get/notifications"), "hidden category and chips on demand");
+        eq(95.0, compatGet(den, "/get/overlay").get("clockOverlayVisibility"), "TvOverlay's range ends at 95");
+        pass("compat status reports the real screen, permission, display and category values");
+
+        f = new Fake();
+        Compat compat = compatFor(f, "device");
+        f.settings.put(Json.fields("mqtt", Json.fields("host", "broker.example.invalid", "username", "mqtt-user", "password", "mqtt-pass"),
+                "ntfy", Json.fields("token", "ntfy-token")));
+        String token = f.issue("Paired phone");
+        f.card("id", "cam", "title", "Private title", "video", Json.fields("url", "rtsp://user:pass@camera.example.invalid/a"));
+        f.chips.put("secret-chip", Json.fields("text", "Private chip"));
+        String status = Json.stringify(compatGet(compat, "/get"));
+        for (String secret : List.of(token, "Paired phone", "broker", "mqtt-", "ntfy", "camera", "rtsp", "Private", "secret-chip", "192.0.2"))
+            check(!status.contains(secret), "status must not show " + secret);
+        for (String path : List.of("/get/mqtt", "/get/fixed_notifications", "/get/", "/get/other", "/getx"))
+            compatReply(compat, "192.0.2.1", stream("GET " + path + " HTTP/1.1\r\n\r\n"), 404, "unknown path");
+        for (String path : List.of("/get", "/get/overlay", "/notifications"))
+            compatText(compat, path, "{}", 405, "method not allowed");
+        for (String path : List.of("/notify", "/notify_fixed", "/set/screen_on"))
+            compatReply(compat, "192.0.2.1", stream("GET " + path + " HTTP/1.1\r\n\r\n"), 405, "method not allowed");
+        Counting unread = new Counting(bytes("GET /get HTTP/1.1\r\n\r\n"));
+        compatReply(compat, "192.0.2.16", unread, 403, "sender not allowed");
+        eq(0, unread.calls, "status is denied before the first byte");
+        compatReply(compat, "192.0.2.1", stream("GET /get HTTP/1.1\r\nContent-Length: 65537\r\n\r\n"), 413, "body too large");
+        f.settings.put(at("compat.tvoverlay", Json.fields("enabled", false)));
+        compatReply(compat, "192.0.2.1", stream("GET /get HTTP/1.1\r\n\r\n"), 403, "sender not allowed");
+        pass("compat status shows no token, pairing, broker, camera or other sender, and keeps the allowlist, size and method checks");
+
+        CardSpec card = compatCard("{\"appTitle\":\"Homey\",\"title\":\"Washer\",\"message\":\"Done\",\"corner\":\"top_start\",\"seconds\":20}");
+        eq("Homey", card.from, "appTitle");
+        eq(20, card.style.fields.get("duration"), "seconds");
+        eq("top_left", card.style.fields.get("placement"), "corner");
+        card = compatCard("{\"appTitle\":\"Homey\",\"title\":\"Gate\",\"color\":\"#12AB34\",\"smallIcon\":\"mdi:bell\","
+                + "\"largeIcon\":\"mdi:gate\",\"video\":\"rtsp://192.0.2.9/gate\",\"corner\":\"bottom_end\",\"seconds\":45}");
+        eq("#12AB34", card.style.fields.get("icon_color"), "color tints the small icon");
+        eq("mdi:gate", card.image.get("icon"), "large icon");
+        eq("rtsp://192.0.2.9/gate", card.video.get("url"), "video");
+        eq(45, card.style.fields.get("duration"), "video duration");
+        card = compatCard("{\"title\":\"x\",\"source\":\"Main\",\"appTitle\":\"Second\",\"duration\":8,\"seconds\":90,"
+                + "\"smallIconColor\":\"#111111\",\"color\":\"#222222\"}");
+        eq("Main", card.from, "the documented name wins");
+        eq(8, card.style.fields.get("duration"), "duration wins");
+        eq("#111111", card.style.fields.get("icon_color"), "smallIconColor wins");
+        for (String path : List.of("/set/screen_on", "/add_notification_layout", "/delete_notification_layout"))
+            compatText(compatFor(new Fake(), "device"), path, "not json", 200, "ignored by Herald");
+        pass("compat shows Homey's cards with their app name, time and color, and acknowledges its other requests");
+
+        card = compatCard("{\"id\":\"9999\",\"title\":\"Porch\",\"message\":\"Motion\",\"source\":\"openHAB\",\"corner\":\"top_end\","
+                + "\"duration\":12,\"smallIcon\":\"mdi:cctv\",\"smallIconColor\":\"#FFFFFF\",\"image\":\"http://192.0.2.9/a.jpg?time=1\"}");
+        eq("9999", card.id, "number-like id");
+        eq("http://192.0.2.9/a.jpg?time=1", card.image.get("url"), "image URL");
+        Map<String,Object> chip = compatChip("{\"id\":\"0\",\"message\":\"19 C\",\"icon\":\"mdi:thermometer\",\"iconColor\":\"A1B2C3\","
+                + "\"messageColor\":\"#FFFFFF\",\"backgroundColor\":\"66102030\",\"borderColor\":\"\",\"shape\":\"rounded\",\"expiration\":600}");
+        eq("#A1B2C3", chip.get("color"), "a color without #");
+        Map<String,Object> chipStyle = Settings.object(chip.get("style"), "style");
+        eq("#FFFFFF", chipStyle.get("text_color"), "text color");
+        eq("#102030", chipStyle.get("background"), "background");
+        eq(40, chipStyle.get("opacity"), "8 digits start with the opacity");
+        check(!chipStyle.containsKey("border_color"), "an empty color is not set");
+        pass("compat shows openHAB's cards and chips, with or without # in a color");
+
+        for (String icon : List.of("http://192.0.2.9/i.png?time=1", "HTTPS://192.0.2.9/i.png", "iVBORw0KGgo".repeat(12) + "AA==")) {
+            chip = compatChip("{\"id\":\"d\",\"message\":\"19 C\",\"icon\":\"" + icon + "\"}");
+            eq("none", chip.get("icon"), "a picture icon is left out");
+            eq("19 C", chip.get("text"), "its text stays");
+            compatText(compatFor(new Fake(), "device"), "/notify_fixed", "{\"id\":\"d\",\"icon\":\"" + icon + "\"}", 400, "bad chip");
+        }
+        chip = compatChip("{\"id\":7,\"text\":\"On\",\"textColor\":\"00FF00\",\"icon\":\"\",\"visible\":null,\"expiration\":null}");
+        eq("7", chip.get("id"), "numeric chip id");
+        eq("On", chip.get("text"), "text is a second name for message");
+        eq("#00FF00", Settings.object(chip.get("style"), "style").get("text_color"), "textColor");
+        eq(null, chip.get("expires_at"), "null means not sent");
+        f = new Fake();
+        compat = compatFor(f, "device");
+        compatText(compat, "/notify_fixed", "{\"id\":7,\"message\":\"On\"}", 200, received);
+        compatText(compat, "/notify_fixed", "{\"id\":\"7\",\"visible\":false}", 200, received);
+        eq(0, f.chips.rows().size(), "a number and its text are the same chip");
+        pass("compat keeps a chip's text when its icon is a picture, and reads the second field names");
+
+        f = new Fake();
+        compat = compatFor(f, "device");
+        f.settings.putCategory("general", Json.fields("announce", true));
+        String ring = "{\"id\":\"Sonnette d'entr\u00e9e\",\"title\":\"On sonne\",\"duration\":";
+        compatText(compat, "/notify", ring + "30}", 200, received);
+        f.playSpoken(0, 1000, false);
+        eq(1, f.cards.showing().size(), "a name with spaces and accents is a valid id");
+        String id = f.cards.showing().get(0).spec.id;
+        check(CardSpec.key(id), "stored under an id Herald can clear");
+        compatText(compat, "/notify", ring + "40}", 200, received);
+        f.playSpoken(1, 1000, false);
+        eq(1, f.cards.showing().size(), "the same name updates the same card");
+        eq(2, f.admissions, "shown and spoken twice");
+        compatText(compat, "/notify", ring + "1}", 200, received);
+        eq(0, f.cards.showing().size(), "sent again for one second, the card goes away");
+        eq(2, f.admissions, "without speaking again");
+        check(Json.stringify(f.since(0)).contains("\"cleared\""), "recorded as cleared");
+        compatText(compat, "/notify", ring + "30}", 200, received);
+        compatText(compat, "/notify", ring + "2}", 200, received);
+        f.playSpoken(2, 1000, false);
+        eq(0, f.cards.showing().size(), "a card still waiting for its voice is dropped too");
+        f.settings.putCategory("general", Json.fields("announce", false));
+        compatText(compat, "/notify", ring + "30}", 200, received);
+        compatText(compat, "/notify", ring.replace("sonne\"", "sonne\",\"corner\":\"middle\"") + "1}", 400, "bad style");
+        eq(1, f.cards.showing().size(), "a refused message changes nothing");
+        for (String brief : List.of("1", "2", "\"1\""))
+            eq(3, compatCard("{\"id\":\"new\",\"title\":\"x\",\"duration\":" + brief + "}").style.fields.get("duration"), "shortest card");
+        pass("compat lets Jeedom take a card away with a one-second update, without a second announcement");
+
+        card = compatCard("{\"id\":5,\"title\":\"x\",\"message\":null,\"source\":null,\"image\":\"\",\"video\":\"\",\"corner\":\"\","
+                + "\"duration\":null,\"smallIconColor\":\"#\"}");
+        eq("5", card.id, "numeric id");
+        eq("top_right", card.style.fields.get("placement"), "the category decides the corner");
+        eq(10, card.style.fields.get("duration"), "and the time");
+        check(card.video == null && card.image == null, "empty media is not set");
+        check(CardSpec.key(compatCard("{\"id\":\"\",\"title\":\"x\"}").id), "an empty id gets a new one");
+        eq(0, compatCard("{\"title\":\"x\",\"duration\":\"0\"}").style.fields.get("duration"), "0 stays until cleared");
+        pass("compat treats null and empty fields as not sent");
+
+        String[] places = {"top_right", "top_left", "bottom_right", "bottom_left", "center"};
+        for (int i = 0; i < places.length; i++) {
+            card = compatCard("{\"title\":\"Gate\",\"duration\":30,\"position\":" + i
+                    + ",\"media\":{\"video\":{\"uri\":\"rtsp://192.0.2.9:7447/gate\",\"width\":640}}}");
+            eq(places[i], card.style.fields.get("placement"), "PiPup position " + i);
+            eq("rtsp://192.0.2.9:7447/gate", card.video.get("url"), "PiPup video");
+        }
+        card = compatCard("{\"duration\":\"30\",\"position\":\"3\",\"title\":\"Hub\",\"titleColor\":\"#\",\"titleSize\":20,"
+                + "\"message\":\"Laundry\",\"messageColor\":\"#\",\"messageSize\":20,\"backgroundColor\":\"#\","
+                + "\"media\":{\"image\":{\"uri\":\"http://192.0.2.9/a.jpg\",\"width\":480}}}");
+        eq(30, card.style.fields.get("duration"), "duration as text");
+        eq("bottom_left", card.style.fields.get("placement"), "position as text");
+        eq("http://192.0.2.9/a.jpg", card.image.get("url"), "PiPup image");
+        card = compatCard("{\"title\":\"Both\",\"corner\":\"top_start\",\"position\":4,\"video\":\"rtsp://192.0.2.9/own\","
+                + "\"media\":{\"video\":{\"uri\":\"rtsp://192.0.2.9/nested\"}}}");
+        eq("top_left", card.style.fields.get("placement"), "corner wins");
+        eq("rtsp://192.0.2.9/own", card.video.get("url"), "the TvOverlay field wins");
+        card = compatCard("{\"title\":\"Page\",\"media\":{\"web\":{\"uri\":\"http://192.0.2.9/page\",\"width\":640}}}");
+        check(card.web == null && card.video == null && card.image == null, "a web page stays a Pro feature of the native API");
+        pass("compat reads the PiPup fields Hubitat recipes send: position, media and duration as text");
+
+        f = new Fake();
+        compat = compatFor(f, "device");
+        for (String bad : List.of("\"corner\":\"middle\"", "\"corner\":5", "\"duration\":\"soon\"", "\"duration\":\"30 s\"",
+                "\"duration\":-1", "\"duration\":1.5", "\"duration\":3601", "\"duration\":\"99999\"", "\"duration\":true",
+                "\"position\":5", "\"position\":-1", "\"position\":1.5", "\"position\":\"top\""))
+            compatText(compat, "/notify", "{\"id\":\"e\",\"title\":\"x\"," + bad + "}", 400, "bad style");
+        for (String bad : List.of("1.5", "true", "{}"))
+            for (String path : List.of("/notify", "/notify_fixed"))
+                compatText(compat, path, "{\"id\":" + bad + ",\"title\":\"x\",\"message\":\"x\"}", 400, "bad id");
+        for (String bad : List.of("\"video\":\"file:///a\"", "\"media\":{\"video\":{\"uri\":\"file:///a\"}}", "\"media\":{\"video\":\"x\"}"))
+            compatText(compat, "/notify", "{\"title\":\"x\"," + bad + "}", 400, "bad video");
+        compatText(compat, "/notify", "{\"title\":\"x\",\"media\":\"x\"}", 400, "bad json");
+        compatText(compat, "/notify", "{\"title\":\"x\",\"image\":5}", 400, "bad image");
+        compatText(compat, "/notify", "[]", 400, "bad json");
+        for (String bad : List.of("\"iconColor\":\"red\"", "\"iconColor\":\"12345\"", "\"iconColor\":5", "\"icon\":\"mdi:not-an-icon\"",
+                "\"icon\":\"file:///a.png\"", "\"visible\":\"True\"", "\"expiration\":\"\""))
+            compatText(compat, "/notify_fixed", "{\"id\":\"c\",\"message\":\"x\"," + bad + "}", 400, "bad chip");
+        for (String missing : List.of("{\"message\":\"x\"}", "{\"id\":\"\",\"message\":\"x\"}", "{\"id\":null,\"message\":\"x\"}"))
+            compatText(compat, "/notify_fixed", missing, 400, "bad id");
+        eq(0, f.cards.showing().size() + f.chips.rows().size(), "no refused message shows anything");
+        pass("compat still refuses an unknown corner, position, duration, color, icon, id or video");
     }
 
     static void soundTransitions() {
@@ -3835,6 +4328,101 @@ public final class PureTest {
         check(lastSample < 0.02 * 32767, "last sample " + lastSample);
     }
 
+    /** Runs every example in docs/WITHOUT_HOME_ASSISTANT.md, so the page can't promise what the app refuses. */
+    static void guideTests() throws Exception {
+        String guide = Files.readString(java.nio.file.Path.of(System.getProperty("herald.docs"), "WITHOUT_HOME_ASSISTANT.md"));
+        String tv = "3f6f5d0e-0000-4000-8000-000000000001";
+        MqttTopics topics = new MqttTopics("herald", tv, true, () -> 0);
+        Map<String,Integer> commands = new LinkedHashMap<>();
+        List<String> replies = new ArrayList<>();
+        Fake f = null;
+        CardSpec doorbell = null;
+        java.util.regex.Matcher fence = java.util.regex.Pattern.compile("(?ms)^```(\\S+) ?(\\S*)\\n(.*?)^```$").matcher(guide);
+        while (fence.find()) {
+            String language = fence.group(1), use = fence.group(2), text = fence.group(3);
+            if (use.startsWith("cmd/")) {
+                String command = topics.commandName("herald/" + tv + "/" + use, false);
+                check(command != null, "a topic the TV listens on: " + use);
+                if (f == null || !command.equals("clear")) f = freeTv();
+                else check(!f.cards.showing().isEmpty(), "a card to clear");
+                eq(Json.fields("cmd", command, "ok", true, "error", null), MqttTopics.run(command, bytes(text.strip()),
+                        f, f.settings, f.cards, f.chips, f.requestIds), "accepted on Free: " + text);
+                if (command.equals("clear")) check(f.cards.showing().isEmpty(), "cleared");
+                else {
+                    CardSpec card = f.cards.showing().get(0).spec;
+                    if (card.id.equals("doorbell")) doorbell = card;
+                    if (command.equals("notify")) eq(text.strip(), card.message, "plain text");
+                }
+                commands.merge(command, 1, Integer::sum);
+            } else if (use.equals("button")) {
+                replies.add(text.strip());
+            } else {
+                check(List.of("java", "js").contains(language), "an example nobody runs: " + language);
+                java.util.regex.Matcher card = java.util.regex.Pattern.compile("(?m)va?l card = '(\\{.*})'$|const card = (\\{.*});$").matcher(text);
+                int found = 0;
+                for (; card.find(); found++) {
+                    f = freeTv();
+                    command(f, "card", card.group(1) != null ? card.group(1) : card.group(2));
+                    CardSpec shown = f.cards.showing().get(0).spec;
+                    eq("doorbell/coming", shown.id + "/" + shown.buttons.get(0).get("id"), "the reply the script waits for");
+                }
+                eq(text.contains("cmd/card") ? 1 : 0, found, "a script that sends a card holds one we can read");
+                commands.merge("script", found, Integer::sum);
+            }
+        }
+        eq(Map.of("card", 2, "notify", 1, "clear", 1, "script", 2), commands, "every example ran");
+        pass("guide: every card, text and clear example runs on a Free TV as written");
+
+        eq(List.of("rtsp://192.0.2.20:554/front", 60, 4), List.of(doorbell.video.get("url"), doorbell.style.fields.get("duration"),
+                doorbell.buttons.size()), "the doorbell card");
+        List<String> sent = new ArrayList<>();
+        for (int button : new int[]{0, 3}) {
+            f = freeTv();
+            f.cards.post(doorbell);
+            f.attach();
+            long cursor = f.events.latest();
+            f.cards.press(doorbell, 2);
+            eq(1, f.cards.showing().size(), "Expand keeps the card");
+            f.cards.press(doorbell, button);
+            check(f.cards.showing().isEmpty(), "a reply closes the card");
+            for (Object event : f.since(cursor)) {
+                Map<String,Object> reply = MqttTopics.button(Settings.object(event, "event"));
+                if (reply != null) sent.add(Json.stringify(reply));
+            }
+        }
+        eq(sent, replies, "the replies on the page are what the TV sends, and Expand sends none");
+        check(guide.contains("is exactly `" + sent.get(0) + "`"), "Hubitat compares the whole text");
+        for (String key : List.of("card", "button"))
+            check(sent.get(0).contains(Json.stringify(Json.fields(key, key.equals("card") ? "doorbell" : "coming"))
+                    .replaceAll("[{}]", "")), "openHAB and Homey look for this text");
+        List<Map<String,Object>> five = new ArrayList<>(doorbell.buttons);
+        five.add(Json.fields("id", "fifth", "label", "Fifth"));
+        Fake free = freeTv();
+        String tooMany = Json.stringify(Json.fields("title", "Front door", "buttons", five));
+        try {
+            command(free, "card", tooMany);
+            throw new AssertionError("five buttons on Free");
+        } catch (Api.Failure limit) { eq(402, limit.status, "Free stops at four buttons"); }
+        pass("guide: pressing the doorbell's buttons sends exactly the replies on the page, and Free stops at four buttons");
+
+        Set<String> published = Set.of("availability", "result", "button");
+        java.util.regex.Matcher topic = java.util.regex.Pattern.compile("herald/(?:<TV ID>|\\$\\{tv})/([a-z/]+)").matcher(guide);
+        int count = 0;
+        for (; topic.find(); count++) {
+            String name = topic.group(1), full = "herald/" + tv + "/" + name;
+            check(published.contains(name) || topics.commandName(full, false) != null, "unknown topic " + name);
+            eq(null, topics.commandName(full, true), "a retained command is ignored");
+        }
+        check(count > 10, "topics found");
+        pass("guide: every topic on the page exists, and a retained command is ignored");
+    }
+
+    static Fake freeTv() {
+        Fake f = new Fake();
+        f.settings.setEntitlements(Entitlements.memory(false));
+        return f;
+    }
+
     static TlsIdentity fixtureIdentity;
 
     // Serve exactly one connection. Surface exceptions from the server thread to the test.
@@ -3846,7 +4434,7 @@ public final class PureTest {
                     if (TlsIdentity.handshake((SSLSocket) socket, f.failures))
                         f.api.handle(socket.getInputStream(), socket.getOutputStream());
                 } else {
-                    Compat compat = new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds);
+                    Compat compat = new Compat(f.settings, f.cards, f.chips, () -> f.now, f, f.requestIds, "device", "0.1.0");
                     compat.handle(socket.getInetAddress().getHostAddress(), socket.getLocalPort(),
                             socket.getInputStream(), socket.getOutputStream());
                 }
@@ -3951,6 +4539,16 @@ public final class PureTest {
             lastTvMedia = req;
             return Json.fields("command", req.command, "method", "transport", "package", req.pkg);
         }
+        List<String> outputs = List.of("speaker");
+        @Override public List<String> availableOutputs() { return outputs; }
+        LookGallery gallery;
+        @Override public LookGallery lookGallery() { return gallery == null ? Backend.super.lookGallery() : gallery; }
+        CameraDiscovery discovery;
+        @Override public CameraDiscovery cameraDiscovery() {
+            return discovery == null ? Backend.super.cameraDiscovery() : discovery;
+        }
+        Map<String, Object> ancs;
+        @Override public Map<String, Object> ancsStatus() { return ancs == null ? Backend.super.ancsStatus() : ancs; }
         boolean enabled = true, screen = true, overlay = true, show = true;
         int paintedConfirmations;
         long now = 1800000000123L;
@@ -4065,20 +4663,14 @@ public final class PureTest {
             requestIds = new RequestIds(new File(directory, "request-ids.json"), () -> now);
             clips = new ClipStore(new File(directory, "clips"), 200);
             chips = new ChipBoard(new File(directory, "chips.json"), () -> now, settings::hasLook);
-            images = new ImageStore(new File(directory, "images"), data -> {
-                try { return javax.imageio.ImageIO.read(new ByteArrayInputStream(data)) != null; }
-                catch (IOException invalid) { return false; }
-            });
+            images = new ImageStore(new File(directory, "images"), data -> decoded(data) != null);
             cards = new CardBoard(settings, events, this, new CardBoard.Display() {
                 public void changed() {}
                 public void buttonConfirmed(CardSpec spec, int index, String receipt) { paintedConfirmations++; }
                 public void loadImage(CardSpec spec) {
                     imageAttempts.add(spec);
                     try {
-                        images.load(spec, url -> { throw new IOException("fixture offline"); }, bytes -> {
-                            try { return javax.imageio.ImageIO.read(new ByteArrayInputStream(bytes)); }
-                            catch (IOException invalid) { return null; }
-                        });
+                        images.load(spec, url -> { throw new IOException("fixture offline"); }, PureTest::decoded);
                     } catch (IOException | Api.Failure e) { cards.media(spec, "failed"); }
                 }
             }, () -> now);
@@ -4122,7 +4714,11 @@ public final class PureTest {
         public boolean screenOn() { return screen; }
         public boolean overlayAllowed() { return overlay; }
         public boolean pairingAllowed() { return enabled && settings.pairingAllowed(); }
-        public boolean showPairingCode(String client, String code, int seconds) {
+        final CameraProfiles cameraProfiles = new CameraProfiles(null, json -> {});
+        public CameraProfiles cameraProfiles() { return cameraProfiles; }
+        Auth.Role shownRole;
+        public boolean showPairingCode(String client, String code, int seconds, Auth.Role role) {
+            shownRole = role;
             if (!show) return false;
             eq(120, seconds, "overlay lifetime");
             displayed = code;
@@ -4199,7 +4795,7 @@ public final class PureTest {
         Fake f = new Fake();
         eq(Json.fields("ok", true, "app", "herald", "version", "0.1.0", "edition", "standard", "api", 2.0,
                 "tls", true, "cert_sha256", f.certSha256(), "pin_sha256", f.pinSha256(),
-                "id", "device", "name", "Living Room", "model", "model", "pairing", true),
+                "id", "device", "name", "Living Room", "model", "model", "pairing", true, "companion_v1", true),
                 ok(f.request("GET", "/v1/info", "", "")), "public info");
     }
 
@@ -4495,7 +5091,7 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 chip_alt_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
         eq(true, status.get("monitor_buttons_v1"), "per-feed button support");
@@ -5298,6 +5894,23 @@ public final class PureTest {
         eq("step_up",((Map<?,?>)stepEvents.get(0)).get("button"),"step_up button event");
         eq("step_down",((Map<?,?>)stepEvents.get(1)).get("button"),"step_down button event");
         eq(1,f.chips.rows().size(),"stepped chip stays on board");
+        check(!f.chips.alt(stepSpec,true,f.events),"a chip without alt has no second pair of arrows");
+        Map<String,Object> altBtn = Json.fields("id","toggle","label","Pause Speaker","keep",true,"step",true,"step_hint","Volume",
+                "alt",true,"alt_hint","Track");
+        f.chips.put("speaker",Json.fields("text","Speaker","button",altBtn,"kind","control","state","on"));
+        f.restart();
+        Map<String,Object> altRow = f.chips.rows().stream().filter(r -> "speaker".equals(r.get("id"))).findFirst().get();
+        eq(altBtn,altRow.get("button"),"restored second pair of arrows");
+        ChipSpec altSpec = f.chips.capture(altRow);
+        long altCursor = f.events.latest();
+        check(f.chips.alt(altSpec,true,f.events) && f.chips.alt(altSpec,false,f.events),"alt up and down retain chip");
+        List<?> altEvents = f.since(altCursor);
+        eq(2,altEvents.size(),"two alt events");
+        eq("alt_up",((Map<?,?>)altEvents.get(0)).get("button"),"alt_up button event");
+        eq("alt_down",((Map<?,?>)altEvents.get(1)).get("button"),"alt_down button event");
+        eq("speaker",((Map<?,?>)altEvents.get(0)).get("id"),"alt event names its chip");
+        f.chips.delete("speaker");
+        check(!f.chips.alt(altSpec,true,f.events),"a removed chip cannot fire alt");
         // Vertical ChipLayout navigation: UP/DOWN moves within column, LEFT/RIGHT crosses groups.
         List<Map<String,Object>> vRows = List.of(
                 Json.fields("id","a","position","bottom_left","button",stepBtn),
@@ -5467,6 +6080,11 @@ public final class PureTest {
                 Json.fields("button",Json.fields("id","a","label","X","keep",true,"step_hint","Bright")),
                 Json.fields("button",Json.fields("id","a","label","X","keep",true,"step",true,"step_hint","a\nb")),
                 Json.fields("button",Json.fields("id","a","label","X","keep",true,"step",true,"step_hint","x".repeat(25))),
+                Json.fields("button",Json.fields("id","a","label","X","alt",true)),
+                Json.fields("button",Json.fields("id","a","label","X","keep",true,"alt","yes")),
+                Json.fields("button",Json.fields("id","a","label","X","keep",true,"alt_hint","Track")),
+                Json.fields("button",Json.fields("id","a","label","X","keep",true,"alt",true,"alt_hint","a\nb")),
+                Json.fields("button",Json.fields("id","a","label","X","keep",true,"alt",true,"alt_hint","x".repeat(25))),
                 Json.fields("button",Json.fields("id","a","label","X","confirm_label","Sure?")),
                 Json.fields("variant","card"),
                 Json.fields("indicator","slider"),
@@ -5485,6 +6103,67 @@ public final class PureTest {
         failure(() -> f.chips.press(failing,f.events),500,"store failed");
         eq(cursor,f.events.latest(),"no action event on failed removal");
         check(store.delete(),"remove failure");
+    }
+
+    /** Which arrows step a tile, reach its second action or move focus, and the hints that say so. */
+    static void chipArrows() throws Exception {
+        int up = KeyPolicy.UP, down = KeyPolicy.DOWN, left = KeyPolicy.LEFT, right = KeyPolicy.RIGHT;
+        // Not held: rows and columns step directly, as before; grids and second actions only move focus.
+        for (boolean alt : new boolean[]{false, true}) {
+            eq("step_up", ChipLayout.arrow(up, false, false, true, alt, false), "row UP steps");
+            eq("step_down", ChipLayout.arrow(down, false, false, true, alt, false), "row DOWN steps");
+            eq(null, ChipLayout.arrow(right, false, false, true, alt, false), "row RIGHT moves focus");
+            eq("step_up", ChipLayout.arrow(right, false, true, true, alt, false), "column RIGHT steps");
+            eq("step_down", ChipLayout.arrow(left, false, true, true, alt, false), "column LEFT steps");
+            eq(null, ChipLayout.arrow(down, false, true, true, alt, false), "column DOWN moves focus");
+            for (int key : new int[]{up, down, left, right}) {
+                eq(null, ChipLayout.arrow(key, true, true, true, alt, false), "grid arrows move focus");
+                eq(null, ChipLayout.arrow(key, false, false, false, alt, false), "a tile without steps moves focus");
+            }
+        }
+        // Held with both pairs: the step axis of the layout keeps stepping, the other one does the second action.
+        eq("step_up", ChipLayout.arrow(up, false, false, true, true, true), "held row UP steps");
+        eq("alt_up", ChipLayout.arrow(right, false, false, true, true, true), "held row RIGHT is alt");
+        eq("alt_down", ChipLayout.arrow(left, false, false, true, true, true), "held row LEFT is alt");
+        for (boolean grid : new boolean[]{false, true}) {
+            eq("step_up", ChipLayout.arrow(right, grid, true, true, true, true), "held column or grid RIGHT steps");
+            eq("step_down", ChipLayout.arrow(left, grid, true, true, true, true), "held column or grid LEFT steps");
+            eq("alt_up", ChipLayout.arrow(up, grid, true, true, true, true), "held column or grid UP is alt");
+            eq("alt_down", ChipLayout.arrow(down, grid, true, true, true, true), "held column or grid DOWN is alt");
+        }
+        // Held with only one of the two: every arrow does it. A held grid tile without alt is the 0.8 behavior.
+        eq("step_up", ChipLayout.arrow(up, true, true, true, false, true), "held grid UP still steps");
+        eq("step_down", ChipLayout.arrow(left, true, true, true, false, true), "held grid LEFT still steps");
+        eq("alt_up", ChipLayout.arrow(up, false, false, false, true, true), "alt only UP");
+        eq("alt_down", ChipLayout.arrow(left, true, true, false, true, true), "alt only LEFT");
+
+        eq(List.of("↑↓", "Hold OK"), java.util.Arrays.asList(ChipLayout.arrowCaps(false, false, true, true, false, false)), "row hints");
+        eq(List.of("↑↓", "←→"), java.util.Arrays.asList(ChipLayout.arrowCaps(false, false, true, true, false, true)), "held row hints");
+        eq(List.of("←→", "↑↓"), java.util.Arrays.asList(ChipLayout.arrowCaps(false, true, true, true, true, true)), "held column hints");
+        eq(List.of("←→", "↑↓"), java.util.Arrays.asList(ChipLayout.arrowCaps(true, true, true, true, false, true)), "held grid hints");
+        eq(java.util.Arrays.asList("Hold OK", null), java.util.Arrays.asList(ChipLayout.arrowCaps(true, true, true, true, false, false)), "grid says Hold OK once");
+        eq(java.util.Arrays.asList(null, null), java.util.Arrays.asList(ChipLayout.arrowCaps(true, true, true, true, true, false)), "grid tile whose OK adjusts");
+        eq(java.util.Arrays.asList(null, "Hold OK"), java.util.Arrays.asList(ChipLayout.arrowCaps(true, true, false, true, false, false)), "alt only hint");
+        eq(java.util.Arrays.asList("↑↓", null), java.util.Arrays.asList(ChipLayout.arrowCaps(false, false, true, false, false, false)), "step only hint is unchanged");
+        eq(java.util.Arrays.asList("Hold OK", null), java.util.Arrays.asList(ChipLayout.arrowCaps(true, true, true, false, false, false)), "step only grid hint is unchanged");
+
+        eq("Off", ChipSpec.levelText("off", "Off", 65, "%"), "an off light reads Off");
+        eq("Off", ChipSpec.levelText("off", null, 65, "%"), "an off tile without a sublabel reads Off");
+        eq("0%", ChipSpec.levelText("off", "Closed", 0, "%"), "a closed cover keeps its position");
+        eq("70°F", ChipSpec.levelText("on", "Heating", 70, "°F"), "Fahrenheit target");
+        eq("21.5°C", ChipSpec.levelText("on", "Heating", 21.5, "°C"), "Celsius target");
+
+        Fake f = new Fake();
+        f.chips.setEntitlements(Entitlements.memory(false));
+        Map<String,Object> button = Json.fields("id","toggle","label","Pause","keep",true,"alt",true,"alt_hint","Track");
+        error(f.route("PUT","chips/media",Json.fields("text","Media","button",button)), 402,
+                "Herald Pro required for a second pair of remote arrows on one tile (" + Entitlements.PRO_BASE_URL + ")");
+        f.chips.setEntitlements(Entitlements.memory(true));
+        ok(f.route("PUT","chips/media",Json.fields("text","Media","button",button)));
+        ChipSpec held = f.chips.capture(f.chips.rows().get(0));
+        f.chips.setEntitlements(Entitlements.memory(false));
+        long cursor = f.events.latest();
+        check(!f.chips.alt(held,true,f.events) && cursor == f.events.latest(), "the second pair of arrows stops with Pro");
     }
 
     static void chipBulk() throws Exception {
@@ -5512,10 +6191,20 @@ public final class PureTest {
         eq(true,ok(f.route("DELETE","chips/new",Json.fields())).get("found"),"explicit delete");
     }
 
-    static byte[] bitmap() throws IOException {
+    static byte[] bitmap() throws IOException { return bitmap("png"); }
+
+    static byte[] bitmap(String format) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2,2,java.awt.image.BufferedImage.TYPE_INT_RGB),"png",out);
+        check(javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2,2,java.awt.image.BufferedImage.TYPE_INT_RGB),format,out),
+                "the JDK writes " + format);
         return out.toByteArray();
+    }
+
+    /** Stands in for Android's decoder. The JDK can't read WebP, so a lossy WebP header counts as a picture. */
+    static Object decoded(byte[] data) {
+        if (data.length > 16 && new String(data, 8, 8, StandardCharsets.ISO_8859_1).equals("WEBPVP8 ")) return "webp";
+        try { return javax.imageio.ImageIO.read(new ByteArrayInputStream(data)); }
+        catch (IOException invalid) { return null; }
     }
 
     static void imageCache() throws IOException {

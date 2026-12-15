@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -15,10 +16,16 @@ final class ImageStore {
     private final File dir;
     private final Predicate<byte[]> decodes;
     private final LinkedHashMap<String, File> files = new LinkedHashMap<>(64, .75f, true);
+    /** Photos from paired phones (PhoneImages), kept apart so neither store can evict or name the other's files. */
+    final ImageStore phones;
 
-    ImageStore(File dir, Predicate<byte[]> decodes) {
+    ImageStore(File dir, Predicate<byte[]> decodes) { this(dir, decodes, true); }
+
+    private ImageStore(File dir, Predicate<byte[]> decodes, boolean withPhones) {
         this.dir = dir;
         this.decodes = decodes;
+        // A key can't start with a dot, so no client can name this directory.
+        phones = withPhones ? new ImageStore(new File(dir, ".phones"), decodes, false) : null;
         File[] saved = dir.listFiles(f -> f.isFile() && CardSpec.key(f.getName()));
         if (saved != null) {
             Arrays.sort(saved, Comparator.comparingLong(File::lastModified).thenComparing(File::getName));
@@ -46,6 +53,14 @@ final class ImageStore {
         if (file.length() > LIMIT) throw new IOException("oversized cached image");
         return Files.readAllBytes(file.toPath());
     }
+
+    synchronized void remove(String key) {
+        checkKey(key);
+        files.remove(key);
+        new File(dir, key).delete();
+    }
+
+    synchronized void clear() { for (String key : new ArrayList<>(files.keySet())) remove(key); }
 
     synchronized int count() { files.values().removeIf(f -> !f.isFile()); return files.size(); }
 
@@ -85,6 +100,7 @@ final class ImageStore {
         byte[] bytes;
         if (spec.image.containsKey("url")) bytes = fetch.read((String) spec.image.get("url"));
         else if (spec.image.containsKey("key")) bytes = read((String) spec.image.get("key"));
+        else if (spec.image.containsKey("photo")) bytes = phones.read((String) spec.image.get("photo"));
         else bytes = (byte[]) spec.image.get("data");
         T bitmap = decode.apply(bytes);
         if (bitmap == null) throw new IOException("invalid bitmap");

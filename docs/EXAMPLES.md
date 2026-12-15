@@ -6,6 +6,12 @@
 
 [Watch the one-minute demo](../README.md#highlight-reel) · [Download the 13-second GIF](images/herald-demo.gif) · [Download the full 720p video](images/highlights.mp4)
 
+## Try Herald 0.9.0
+
+[Hold OK on a thermostat, player or cover tile](QUICK_CONTROLS.md#a-second-action-on-one-tile) for its second pair of arrows · [Restyle the panel from an automation](QUICK_CONTROLS.md#change-the-panel-from-an-automation) with `herald.set_quick_controls` · [Use Herald without Home Assistant](WITHOUT_HOME_ASSISTANT.md) · [Pair a phone over the local Companion protocol](COMPANION.md)
+
+The earlier examples below still work in 0.9.0.
+
 ## Try Herald 0.8.0
 
 [Center the light or place a single motif](#move-the-artwork) · [Preview all 20 new Looks](STYLES.md#named-looks) · [Try one doorbell reply across rooms](STUDIO_RECIPES.md)

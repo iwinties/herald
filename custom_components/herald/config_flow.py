@@ -984,22 +984,39 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 except ValueError as exc:
                     errors["license_key"] = str(exc)
                 else:
-                    if capable_boxes:
+                    # Pick the household license before any TV sees one. A license that loses to the
+                    # stored one is never sent. A TV deactivated on purpose stays Free, and keeps its
+                    # opt-out, until it is activated on that TV.
+                    stored = await pro.async_stored_token(self.hass)
+                    wins = pro._token_should_replace(
+                        pro.verify_license_token(stored), pro.verify_license_token(token)
+                    )
+                    winner = token if wins else stored
+                    winner_claims = pro.verify_license_token(winner)
+                    if capable_boxes and winner_claims is not None:
                         rejected = False
                         for b in capable_boxes:
-                            res = await pro.async_push_license(b, token)
-                            if res == "invalid":
+                            if (
+                                pro._is_device_opted_out(self.hass, b.device_id)
+                                or b.data.get("pro_deactivated") is True
+                            ):
+                                continue
+                            # A TV before 0.9 is asked for its license first: it takes any license.
+                            if not await pro._async_box_needs_license(b, winner_claims):
+                                continue
+                            res = await pro.async_push_license(b, winner)
+                            if res == "invalid" and wins:
                                 rejected = True
                         if rejected:
                             errors["license_key"] = "invalid_license"
                     if not errors:
                         try:
-                            await pro.async_save_stored_token(
-                                self.hass, token, raise_on_error=True
-                            )
+                            await pro.async_save_stored_token(self.hass, token, raise_on_error=True)
                         except Exception:
                             errors["base"] = "storage_failed"
                         else:
+                            # A better license that was already saved stays until it is cleared.
+                            token = await pro.async_stored_token(self.hass) or token
                             self._sync_settings_entry_pro_option(token)
                             if is_settings_entry:
                                 return self.async_create_entry(data={**old, "pro_license_token": token})

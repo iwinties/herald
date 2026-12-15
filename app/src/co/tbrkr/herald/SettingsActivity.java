@@ -64,7 +64,9 @@ public final class SettingsActivity extends Activity {
     private View brandProBadge;
     private View proTabBadge, proTabActiveDot;
     private TextView ntfyStatus;
-    private TextView pairingStatus, pairingFingerprint;
+    private TextView pairingStatus, pairingFingerprint, ancsNote;
+    private long nextAncs;
+    private static final int ANCS_PERMISSIONS = 1;
     private final List<TextView> statusViews = new ArrayList<>();
     private int statusStart;
     private long nextStatus;
@@ -83,6 +85,11 @@ public final class SettingsActivity extends Activity {
     private int shownSuggestion;
     private int section;
     private boolean rendering;
+    private Runnable pendingSection;
+    private Runnable pendingLookBatch;
+    private int lookGridGen;
+    private Object pendingRowFocusTag;
+    private static final int LOOK_GRID_BATCH = 6;
     private String category, lastPairing;
     private String editingLook, integration;
     private boolean pickingLook;
@@ -260,12 +267,22 @@ public final class SettingsActivity extends Activity {
             tabs.add(tab);
             tab.setOnFocusChangeListener((v, focus) -> {
                 scale(v, focus);
-                if (focus && !rendering && section != index) openSection(index, -1);
+                if (!focus || rendering) return;
+                pendingRowFocusTag = null;
+                cancelPendingSection();
+                if (section != index) {
+                    pendingSection = () -> {
+                        pendingSection = null;
+                        if (started && !isFinishing() && tabs.get(index).hasFocus() && section != index)
+                            openSection(index, -1);
+                    };
+                    main.postDelayed(pendingSection, 110);
+                }
             });
             tab.setOnClickListener(v -> openSection(index, 0));
             tab.setOnKeyListener((v, key, event) -> {
                 if (key != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
-                if (event.getAction() == KeyEvent.ACTION_DOWN) render(0);
+                if (event.getAction() == KeyEvent.ACTION_DOWN) openSection(index, 0);
                 return true;
             });
         }
@@ -428,6 +445,8 @@ public final class SettingsActivity extends Activity {
         proSessionGen++;
         if (proCode == null) proBusy = false;
         secureCode(false);
+        cancelPendingSection();
+        cancelPendingLooks();
         main.removeCallbacks(poll);
         super.onStop();
     }
@@ -463,6 +482,7 @@ public final class SettingsActivity extends Activity {
                 if (!java.util.Objects.equals(paired, lastPairing)) render(rows.hasFocus() ? 1 : -1);
                 else updatePairing();
             }
+            if (service != null && ancsNote != null && android.os.SystemClock.uptimeMillis() >= nextAncs) updateAncs();
             if (service != null && ntfyStatus != null) ntfyStatus.setText("Status    " + service.ntfyStatus());
             if (!statusViews.isEmpty() && android.os.SystemClock.uptimeMillis() >= nextStatus) refreshStatus();
             main.postDelayed(this, 250);
@@ -482,6 +502,7 @@ public final class SettingsActivity extends Activity {
             render(0);
             View tile = rows.findViewWithTag(id);
             if (tile != null) tile.requestFocus();
+            else pendingRowFocusTag = id;
         } else if (category != null || selectedClient != null) {
             String previous = category == null ? selectedClient.name : category;
             category = null;
@@ -499,6 +520,7 @@ public final class SettingsActivity extends Activity {
             stopProPoll();
             render(0);
         } else if (rows.hasFocus()) {
+            pendingRowFocusTag = null;
             tabs.get(section).requestFocus();
         } else finish();
     }
@@ -991,7 +1013,24 @@ public final class SettingsActivity extends Activity {
         text.post(text::requestFocus);
     }
 
+    private void cancelPendingSection() {
+        if (pendingSection != null) {
+            main.removeCallbacks(pendingSection);
+            pendingSection = null;
+        }
+    }
+
+    private void cancelPendingLooks() {
+        lookGridGen++;
+        pendingRowFocusTag = null;
+        if (pendingLookBatch != null) {
+            main.removeCallbacks(pendingLookBatch);
+            pendingLookBatch = null;
+        }
+    }
+
     private void openSection(int index, int focus) {
+        cancelPendingSection();
         if (index != section) {
             section = index;
             category = editingLook = integration = null;
@@ -1102,6 +1141,7 @@ public final class SettingsActivity extends Activity {
             render(-1);
             View replacement = rows.findViewWithTag(OPTIONS_TAG);
             if (replacement != null) replacement.requestFocus();
+            else pendingRowFocusTag = OPTIONS_TAG;
         });
         toggle.setFocusableInTouchMode(true);
         toggle.setTag(OPTIONS_TAG);
@@ -1116,10 +1156,12 @@ public final class SettingsActivity extends Activity {
     }
 
     private void populate(int focus) {
+        cancelPendingLooks();
         rows.removeAllViews();
         setupListenerConnected = null;
         ntfyStatus = null;
         pairingStatus = null;
+        ancsNote = null;
         statusViews.clear();
         String name = SettingsModel.SECTIONS.get(section);
         refreshChrome();
@@ -1237,10 +1279,16 @@ public final class SettingsActivity extends Activity {
 
     private LookPreview preview(Look look, boolean thumbnail) {
         Map<String,Object> body = lookCard(look);
-        body.put("title", "Front door");
-        body.put("message", "A package has arrived.");
-        if (!look.style.containsKey("icon")) body.put("icon", "info");
-        return new LookPreview(this, new CardSpec(body, service.settings()).preview(look), thumbnail);
+        Settings settings = service.settings();
+        CardSpec spec;
+        synchronized (settings) {
+            if (!settings.hasLook(look.id)) body.remove("look");
+            body.put("title", "Front door");
+            body.put("message", "A package has arrived.");
+            if (!look.style.containsKey("icon")) body.put("icon", "info");
+            spec = new CardSpec(body, settings).preview(look);
+        }
+        return new LookPreview(this, spec, thumbnail);
     }
 
     private void showLookPreview(Look look, View tile) {
@@ -1310,113 +1358,160 @@ public final class SettingsActivity extends Activity {
         }
         Settings settings = service.settings();
         int gap = Math.round(.012f * getResources().getDisplayMetrics().widthPixels);
+        List<Map.Entry<Look, List<String>>> entries;
         synchronized (settings) {
-            Map<Look,List<String>> tiles = SettingsModel.lookTiles(settings);
-            LinearLayout strip = null;
-            int column = 0;
-            for (Map.Entry<Look,List<String>> entry : tiles.entrySet()) {
-                if (column == 0) {
-                    strip = new LinearLayout(this);
-                    strip.setClipChildren(false);
-                    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-                    params.topMargin = gap;
-                    rows.addView(strip, params);
-                }
-                Look look = entry.getKey();
-                final int colIdx = column;
-                LinearLayout tile = new LinearLayout(this);
-                tile.setOrientation(LinearLayout.VERTICAL);
-                tile.setDescendantFocusability(LinearLayout.FOCUS_BLOCK_DESCENDANTS);
-                tile.setFocusable(true);
-                tile.setTag(look.id);
-                boolean proLocked = !isPro && Entitlements.isProBuiltinLook(look.id);
-                StateListDrawable states = new StateListDrawable();
-                states.addState(new int[]{android.R.attr.state_focused},
-                        proLocked ? shapeStroke(0xff2c2414, GOLD_MID) : shape(0x2e3ba3e0, true));
-                states.addState(new int[0], shapeStroke(0xff19212c, 0x14ffffff));
-                tile.setBackground(states);
-                int inset = sh(.007f);
-                tile.setPadding(inset, inset, inset, sh(.009f));
-                tile.setOnFocusChangeListener(this::scale);
-                String categories = String.join(", ", entry.getValue());
-                String cleanName = label(look.name);
-                tile.setContentDescription(cleanName + (proLocked ? ", Pro" : "")
-                        + (categories.isEmpty() ? "" : " · " + categories));
+            entries = new ArrayList<>(SettingsModel.lookTiles(settings).entrySet());
+        }
+        appendLookBatch(settings, entries, 0, isPro, gap, lookGridGen);
+    }
 
-                FrameLayout thumbWrap = new FrameLayout(this);
-                GradientDrawable clip = new GradientDrawable();
-                clip.setColor(0xff101620);
-                clip.setCornerRadius(sh(.009f));
-                thumbWrap.setBackground(clip);
-                thumbWrap.setClipToOutline(true);
-                thumbWrap.addView(preview(look, true), new FrameLayout.LayoutParams(-1, -2));
-                tile.addView(thumbWrap, new LinearLayout.LayoutParams(-1, -2));
+    private boolean sidebarHasFocus() {
+        for (View tab : tabs) if (tab.hasFocus()) return true;
+        return false;
+    }
 
-                LinearLayout titleRow = new LinearLayout(this);
-                titleRow.setOrientation(LinearLayout.HORIZONTAL);
-                titleRow.setGravity(Gravity.CENTER_VERTICAL);
-                titleRow.setPadding(sh(.010f), sh(.008f), sh(.010f), 0);
-                TextView titleView = heading(titleRow, cleanName, .022f, TEXT, true);
-                titleView.setSingleLine();
-                titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                titleView.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
-                if (proLocked) {
-                    TextView pb = proBadge(true);
-                    LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
-                    blp.leftMargin = sh(.008f);
-                    titleRow.addView(pb, blp);
-                }
-                tile.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
-
-                TextView catView = heading(tile, categories.isEmpty() ? " " : categories, .016f,
-                        categories.isEmpty() ? SUBTLE : 0xff7ec4ec, false);
-                catView.setSingleLine();
-                catView.setPadding(sh(.010f), sh(.001f), sh(.010f), 0);
-                catView.setEllipsize(android.text.TextUtils.TruncateAt.END);
-
-                tile.setOnClickListener(v -> act(() -> {
-                    if (pickingLook) {
-                        settings.putCategory(category, Json.fields("look", look.id));
-                        pickingLook = false;
-                        render(0);
-                    } else showLookPreview(look, tile);
-                }));
-                if (!pickingLook) {
-                    tile.setOnLongClickListener(v -> { assignLook(look); return true; });
-                }
-                tile.setOnKeyListener(new View.OnKeyListener() {
-                    boolean held;
-                    public boolean onKey(View view, int key, KeyEvent event) {
-                        if (key == KeyEvent.KEYCODE_DPAD_LEFT && colIdx == 0) {
-                            if (event.getAction() == KeyEvent.ACTION_DOWN) tabs.get(section).requestFocus();
-                            return true;
-                        }
-                        if (pickingLook) return false;
-                        if (key != KeyEvent.KEYCODE_DPAD_CENTER && key != KeyEvent.KEYCODE_ENTER
-                                && key != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
-                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                            if (event.getRepeatCount() == 0) held = false;
-                            if (event.isLongPress() && !held) {
-                                held = true;
-                                view.performLongClick();
-                            }
-                        } else if (event.getAction() == KeyEvent.ACTION_UP && !held && !event.isCanceled())
-                            view.performClick();
-                        return true;
-                    }
-                });
-                addGridCell(strip, tile, column, gap);
-                column = (column + 1) % 3;
+    private void appendLookBatch(Settings settings, List<Map.Entry<Look, List<String>>> entries,
+            int start, boolean isPro, int gap, int gen) {
+        if (gen != lookGridGen || isFinishing() || service == null) return;
+        int end = Math.min(start + LOOK_GRID_BATCH, entries.size());
+        LinearLayout strip = null;
+        int column = 0;
+        for (int idx = start; idx < end; idx++) {
+            if (column == 0) {
+                strip = new LinearLayout(this);
+                strip.setClipChildren(false);
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+                params.topMargin = gap;
+                rows.addView(strip, params);
             }
-            while (column != 0) {
-                addGridCell(strip, new View(this), column, gap);
-                column = (column + 1) % 3;
+            Map.Entry<Look, List<String>> entry = entries.get(idx);
+            View tile = buildLookTile(settings, entry.getKey(), entry.getValue(), column, isPro);
+            addGridCell(strip, tile, column, gap);
+            if (pendingRowFocusTag != null && !sidebarHasFocus() && pendingRowFocusTag.equals(tile.getTag())) {
+                pendingRowFocusTag = null;
+                tile.requestFocus();
             }
-            if (pickingLook || !moreOptions()) return;
-            action("New Look", this::newLook);
-            for (Look look : tiles.keySet()) if (Look.builtin(look.id) == null)
+            column = (column + 1) % 3;
+        }
+        if (end < entries.size()) {
+            pendingLookBatch = () -> {
+                pendingLookBatch = null;
+                if (gen == lookGridGen && !isFinishing())
+                    appendLookBatch(settings, entries, end, isPro, gap, gen);
+            };
+            main.post(pendingLookBatch);
+            return;
+        }
+        while (column != 0) {
+            addGridCell(strip, new View(this), column, gap);
+            column = (column + 1) % 3;
+        }
+        if (pickingLook) return;
+        boolean open = moreOptions();
+        if (pendingRowFocusTag == OPTIONS_TAG && !sidebarHasFocus()) {
+            pendingRowFocusTag = null;
+            View toggle = rows.findViewWithTag(OPTIONS_TAG);
+            if (toggle != null) toggle.requestFocus();
+        }
+        if (!open) return;
+        action("New Look", this::newLook);
+        for (Map.Entry<Look, List<String>> entry : entries) {
+            Look look = entry.getKey();
+            if (Look.builtin(look.id) == null)
                 action("Edit " + look.name, () -> { editingLook = look.id; render(0); });
         }
+    }
+
+    private LinearLayout buildLookTile(Settings settings, Look look, List<String> assignedCategories,
+            int colIdx, boolean isPro) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        tile.setDescendantFocusability(LinearLayout.FOCUS_BLOCK_DESCENDANTS);
+        tile.setFocusable(true);
+        tile.setTag(look.id);
+        boolean proLocked = !isPro && Entitlements.isProBuiltinLook(look.id);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused},
+                proLocked ? shapeStroke(0xff2c2414, GOLD_MID) : shape(0x2e3ba3e0, true));
+        states.addState(new int[0], shapeStroke(0xff19212c, 0x14ffffff));
+        tile.setBackground(states);
+        int inset = sh(.007f);
+        tile.setPadding(inset, inset, inset, sh(.009f));
+        tile.setOnFocusChangeListener((v, focus) -> {
+            scale(v, focus);
+            if (focus && !rendering) pendingRowFocusTag = null;
+        });
+        String categories = String.join(", ", assignedCategories);
+        String cleanName = label(look.name);
+        tile.setContentDescription(cleanName + (proLocked ? ", Pro" : "")
+                + (categories.isEmpty() ? "" : " · " + categories));
+
+        FrameLayout thumbWrap = new FrameLayout(this);
+        GradientDrawable clip = new GradientDrawable();
+        clip.setColor(0xff101620);
+        clip.setCornerRadius(sh(.009f));
+        thumbWrap.setBackground(clip);
+        thumbWrap.setClipToOutline(true);
+        thumbWrap.addView(preview(look, true), new FrameLayout.LayoutParams(-1, -2));
+        tile.addView(thumbWrap, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        titleRow.setPadding(sh(.010f), sh(.008f), sh(.010f), 0);
+        TextView titleView = heading(titleRow, cleanName, .022f, TEXT, true);
+        titleView.setSingleLine();
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleView.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+        if (proLocked) {
+            TextView pb = proBadge(true);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+            blp.leftMargin = sh(.008f);
+            titleRow.addView(pb, blp);
+        }
+        tile.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView catView = heading(tile, categories.isEmpty() ? " " : categories, .016f,
+                categories.isEmpty() ? SUBTLE : 0xff7ec4ec, false);
+        catView.setSingleLine();
+        catView.setPadding(sh(.010f), sh(.001f), sh(.010f), 0);
+        catView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+
+        tile.setOnClickListener(v -> act(() -> {
+            if (pickingLook) {
+                settings.putCategory(category, Json.fields("look", look.id));
+                pickingLook = false;
+                render(0);
+            } else showLookPreview(look, tile);
+        }));
+        if (!pickingLook) {
+            tile.setOnLongClickListener(v -> { assignLook(look); return true; });
+        }
+        tile.setOnKeyListener(new View.OnKeyListener() {
+            boolean held;
+            public boolean onKey(View view, int key, KeyEvent event) {
+                if (key == KeyEvent.KEYCODE_DPAD_LEFT && colIdx == 0) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                        pendingRowFocusTag = null;
+                        tabs.get(section).requestFocus();
+                    }
+                    return true;
+                }
+                if (pickingLook) return false;
+                if (key != KeyEvent.KEYCODE_DPAD_CENTER && key != KeyEvent.KEYCODE_ENTER
+                        && key != KeyEvent.KEYCODE_NUMPAD_ENTER) return false;
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    if (event.getRepeatCount() == 0) held = false;
+                    if (event.isLongPress() && !held) {
+                        held = true;
+                        view.performLongClick();
+                    }
+                } else if (event.getAction() == KeyEvent.ACTION_UP && !held && !event.isCanceled())
+                    view.performClick();
+                return true;
+            }
+        });
+        return tile;
     }
 
     private void addGridCell(LinearLayout strip, View cell, int column, int gap) {
@@ -1439,6 +1534,7 @@ public final class SettingsActivity extends Activity {
             render(0);
             View tile = rows.findViewWithTag(look.id);
             if (tile != null) tile.requestFocus();
+            else pendingRowFocusTag = look.id;
         });
     }
 
@@ -1922,12 +2018,14 @@ public final class SettingsActivity extends Activity {
         Auth auth = service.auth();
         if (selectedClient != null) {
             line(selectedClient.name);
+            line(selectedClient.role.label);
             Auth.Client client = selectedClient;
             action("Remove client", () -> confirm("Remove " + client.name + "?", "This client will lose access until you pair it again.",
                     "Remove", () -> { auth.remove(client); selectedClient = null; render(0); }));
             return;
         }
         if (!service.settings().pairingAllowed()) group("pairing", "allowed");
+        action("Connect a phone", this::phoneInstructions);
         action("Pair an app or script", () -> { auth.startTv(); updatePairing(); });
         pairingStatus = line("");
         pairingStatus.setSaveEnabled(false);
@@ -1936,10 +2034,136 @@ public final class SettingsActivity extends Activity {
         pairingFingerprint.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         lastPairing = auth.pairedName();
         updatePairing();
+        action("Shared cameras · " + service.cameraProfiles().summaries().size(), this::phoneCameras);
+        action("Review phone Look", this::reviewPhoneLook);
+        iphoneAlerts();
         for (Auth.Client c : auth.localClients())
-            action(c.name, () -> { selectedClient = c; render(0); }).setTag(c.name);
+            action(c.name + " · " + c.role.label, () -> { selectedClient = c; render(0); }).setTag(c.name);
         if (service.settings().pairingAllowed() && moreOptions()) group("pairing", "allowed");
     }
+
+    /** Off until the owner turns it on here or from a Manager phone. Android 12 and later also ask for Nearby devices. */
+    private void iphoneAlerts() {
+        boolean on = Boolean.TRUE.equals(service.settings().ancs().get("enabled"));
+        boolean permitted = AncsBridge.permitted(this);
+        int index = rows.getChildCount();
+        LinearLayout row = valueRow("iPhone Bluetooth Alerts (ANCS)", on ? "On" : "Off",
+                "Show alerts from a paired iPhone without an app on the phone.");
+        row.removeView(row.getChildAt(row.getChildCount() - 1));
+        row.addView(toggleSwitch(on));
+        bindLeftToRail(row);
+        row.setOnClickListener(v -> act(() -> {
+            if (!on && !permitted) requestPermissions(AncsBridge.permissions(), ANCS_PERMISSIONS);
+            else setAncs(!on, index);
+        }));
+        if (!on) return;
+        if (!permitted) action("Allow nearby devices", () -> requestPermissions(AncsBridge.permissions(), ANCS_PERMISSIONS));
+        ancsNote = note("");
+        updateAncs();
+    }
+
+    private void setAncs(boolean on, int focus) {
+        service.changeSettings(Json.fields("ancs", Json.fields("enabled", on)));
+        render(focus);
+    }
+
+    private void updateAncs() {
+        nextAncs = android.os.SystemClock.uptimeMillis() + 1000;
+        String status = SettingsModel.ancsStatus(service.ancsStatus(), service.settings().ancs(), Build.VERSION.SDK_INT >= 31);
+        if (!status.contentEquals(ancsNote.getText())) ancsNote.setText(status);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request != ANCS_PERMISSIONS || service == null) return;
+        if (!AncsBridge.permitted(this)) {
+            feedback("Herald needs Nearby devices to reach an iPhone. Allow it under Android Settings → Apps → Herald → Permissions.");
+            return;
+        }
+        act(() -> {
+            service.refreshAncs();
+            setAncs(true, rows.indexOfChild(rows.getFocusedChild()));
+        });
+    }
+
+    private void reviewPhoneLook() {
+        PhoneLooks queue = service.phoneLooks();
+        PhoneLooks.Offer offer = queue.current();
+        if (offer == null) {
+            feedback("In Herald Companion, choose TVs → Import a Look. Review it here within two minutes.");
+            return;
+        }
+        PhoneLooks.Review shown = queue.review(offer);
+        String[] choices = { "Preview on this TV", shown.rule.canSave() ? shown.action() : "Why can’t I save?",
+                "Discard this request" };
+        showStyledListDialog(offer.look.name, choices, null, 0, which -> {
+            if (service == null || service.phoneLooks() != queue) return;
+            PhoneLooks.Review review = queue.review(offer);
+            if (which == 0) {
+                showLookPreview(offer.look, rows.findFocus());
+            } else if (which == 2) {
+                queue.discard(offer);
+                feedback("Request discarded.");
+            } else if (!review.rule.canSave()) {
+                feedback(review.rule.description);
+            } else {
+                String sender = offer.from.name.replaceAll("[\\p{C}\\p{Zl}\\p{Zp}]", " ");
+                confirm(review.action() + "?", "From " + sender + "\nLook  " + offer.look.name
+                        + "\n\n" + review.rule.description, review.action(), () -> act(() -> {
+                    if (service == null || service.phoneLooks() != queue) return;
+                    queue.approve(review);
+                    feedback("Look saved. Choose it under Looks or refresh your phone.");
+                }));
+            }
+        });
+    }
+
+    private void phoneInstructions() {
+        TextView msg = new TextView(this);
+        msg.setTextColor(TEXT);
+        msg.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0215f));
+        msg.setLineSpacing(0f, 1.25f);
+        List<String> hosts = addresses();
+        String fingerprint = service.certSha256();
+        if (fingerprint.isEmpty()) { feedback("Wait for Herald to connect, then try again."); return; }
+        String address = hosts.isEmpty() ? "" : "\n\nManual address  " + hosts.get(0);
+        msg.setText("On the same Wi-Fi, open Herald Companion. Under TVs, choose " + service.settings().name()
+                + ". Household lets a phone show shared cameras and offer Looks for review. Manager grants full TV settings, cameras, Looks and integrations control."
+                + "\n\nWhen the code appears, check the permissions and fingerprint. Then scan the QR code in Herald Companion or enter the six digits."
+                + address + "\nFingerprint  " + TlsIdentity.grouped(fingerprint));
+        showStyledDialog("Connect a phone", false, msg, null, "Close", false, true, null);
+    }
+
+    private void phoneCameras() {
+        CameraProfiles store = service.cameraProfiles();
+        List<Map<String,Object>> cameras = store.summaries();
+        List<String> options = new ArrayList<>();
+        for (Map<String,Object> row : cameras) options.add((String)row.get("name"));
+        if (cameras.size() < CameraProfiles.LIMIT) options.add("Add camera");
+        showStyledListDialog("Shared with household phones", options.toArray(new String[0]), null, -1, i -> {
+            if (i == cameras.size()) {
+                String id = "cam_" + java.util.UUID.randomUUID().toString().substring(0,8);
+                edit("Camera name", "", false, name -> phoneCameraSource(id, name));
+                return;
+            }
+            String id = (String)cameras.get(i).get("id"), name = options.get(i);
+            showStyledListDialog(name, new String[]{"Replace source", "Remove camera"}, null, -1, pick -> {
+                if (pick == 0) phoneCameraSource(id, name);
+                else confirm("Remove " + name + "?", "Household phones will lose access to this camera.",
+                        "Remove", () -> act(() -> { store.remove(id); render(0); }));
+            });
+        });
+    }
+
+    private void phoneCameraSource(String id, String name) {
+        String[] formats = {"url", "whep", "mjpeg", "snapshot"};
+        showStyledListDialog("Camera source", new String[]{"RTSP or HTTP video", "WebRTC (WHEP)", "MJPEG", "Snapshot"},
+                null, -1, i -> edit("Camera URL", "", true, url -> act(() -> {
+                    service.cameraProfiles().put(id, Json.fields("name", name, formats[i], url.trim()));
+                    render(0);
+                    feedback("Camera shared with household phones");
+                })));
+    }
+
     private void updatePairing() {
         Auth auth = service.auth();
         String code = started ? auth.tvCode() : null, paired = auth.pairedName();
@@ -1947,7 +2171,7 @@ public final class SettingsActivity extends Activity {
         if (code != null) secureCode(true);
         String fingerprint = service.certSha256();
         String identity = fingerprint.isEmpty() ? "" : "Fingerprint " + TlsIdentity.grouped(fingerprint);
-        String state = code != null ? "Pairing code  " + code : paired == null ? "" : "Paired with " + paired;
+        String state = code != null ? "Full access · Pairing code  " + code : paired == null ? "" : "Paired with " + paired;
         pairingStatus.setVisibility(state.isEmpty() ? View.GONE : View.VISIBLE);
         pairingFingerprint.setVisibility(identity.isEmpty() ? View.GONE : View.VISIBLE);
         if (!state.contentEquals(pairingStatus.getText())) pairingStatus.setText(state);
@@ -3177,7 +3401,7 @@ public final class SettingsActivity extends Activity {
         }, delayMs);
     }
 
-    private static android.graphics.Bitmap renderQrBitmap(String text, int targetPx) {
+    static android.graphics.Bitmap renderQrBitmap(String text, int targetPx) {
         QrCode qr = QrCode.encodeText(text);
         int border = 4;
         int dim = qr.size + border * 2;

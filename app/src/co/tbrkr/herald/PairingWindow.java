@@ -1,6 +1,7 @@
 package co.tbrkr.herald;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Point;
 import android.graphics.Typeface;
@@ -9,6 +10,7 @@ import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 
 import static co.tbrkr.herald.PairingText.px;
 import android.hardware.display.DisplayManager;
@@ -72,25 +74,26 @@ final class PairingWindow {
         View progress;
         long end;
 
-        Panel(PairingText.Layout layout, int sh, String client, String code, String deviceName, int seconds, String fingerprint) {
+        Panel(PairingText.Layout layout, int sh, String client, String code, String deviceName, int seconds, String fingerprint, Auth.Role role,
+                Bitmap qr) {
             super(context);
             this.sh = sh;
             this.seconds = seconds;
             this.deviceName = deviceName;
             int[] bounds = layout.body, window = layout.window;
-            width = bounds[2];
-            int height = bounds[3];
+            width = layout.column;
+            int full = bounds[2], height = bounds[3];
             int x = bounds[0] - window[0], y = bounds[1] - window[1];
             int spread = px(sh, 16), radius = px(sh, 30);
             View shadow = new View(context);
             shadow.setBackground(shape(0x8c000000, radius + spread));
             place(this, shadow, x - spread, y - spread + px(sh, 4),
-                    width + 2 * spread, height + 2 * spread);
+                    full + 2 * spread, height + 2 * spread);
             body = new FrameLayout(context);
             GradientDrawable background = shape(0xdb161a22, radius);
             background.setStroke(1, 0xff3a404c);
             body.setBackground(background);
-            place(this, body, x, y, width, height);
+            place(this, body, x, y, full, height);
 
             boolean paired = code == null;
             int badgeSize = px(sh, 40);
@@ -103,7 +106,8 @@ final class PairingWindow {
             line(label((paired ? "Paired with " : "Pair with ") + client, 30, Color.WHITE,
                     Typeface.DEFAULT_BOLD), layout.titleY, 45);
             if (paired) return;
-            line(label("Enter this code in " + client, 18, 0xbfffffff, Typeface.DEFAULT), layout.subtitleY, 30);
+            line(label(role.label, 18, role == Auth.Role.MANAGER ? 0xffffd166 : 0xbfffffff, Typeface.DEFAULT_BOLD),
+                    layout.subtitleY, 30);
             line(label("Fingerprint " + TlsIdentity.grouped(fingerprint), 15, Color.WHITE, Typeface.MONOSPACE),
                     layout.subtitleY + px(sh, 30), 23);
             String groups = PairingText.groups(code);
@@ -116,6 +120,17 @@ final class PairingWindow {
                 tile.setStroke(1, 0x33ffffff);
                 digit.setBackground(tile);
                 place(body, digit, box[0] - bounds[0], box[1] - bounds[1], box[2], box[3]);
+            }
+            if (qr != null) {
+                int[] square = layout.qr;
+                ImageView picture = new ImageView(context);
+                picture.setBackground(shape(Color.WHITE, px(sh, 6)));
+                picture.setScaleType(ImageView.ScaleType.CENTER_INSIDE); // Whole modules stay sharp.
+                picture.setImageBitmap(qr);
+                picture.setContentDescription("Pairing QR code");
+                place(body, picture, square[0], square[1], square[2], square[2]);
+                place(body, label("Scan with Herald Companion", 14, 0xbfffffff, Typeface.DEFAULT),
+                        square[0], square[3], square[2], px(sh, 25));
             }
             View track = new View(context);
             track.setBackgroundColor(0x1fffffff);
@@ -156,20 +171,29 @@ final class PairingWindow {
         }
     }
 
-    boolean showCode(String client, String code, String deviceName, int seconds, String fingerprint) {
-        return show(client, code, deviceName, seconds, fingerprint);
+    /** The uri is the QR code's text, or null to show the digits alone. */
+    boolean showCode(String client, String code, String deviceName, int seconds, String fingerprint, Auth.Role role, String uri) {
+        return show(client, code, deviceName, seconds, fingerprint, role, uri);
     }
 
-    void showPaired(String client) { show(client, null, null, 5, null); }
+    void showPaired(String client) { show(client, null, null, 5, null, null, null); }
 
-    private boolean show(String client, String code, String deviceName, int seconds, String fingerprint) {
+    private boolean show(String client, String code, String deviceName, int seconds, String fingerprint, Auth.Role role, String uri) {
         FutureTask<Boolean> task = new FutureTask<>(() -> {
             remove();
             Point size = new Point();
             windows.getDefaultDisplay().getRealSize(size);
-            PairingText.Layout layout = PairingText.layout(size.x, size.y);
+            PairingText.Layout layout = PairingText.layout(size.x, size.y, uri != null);
+            Bitmap qr = null;
+            if (uri != null) {
+                try {
+                    qr = SettingsActivity.renderQrBitmap(uri, layout.qr[2]);
+                } catch (RuntimeException | OutOfMemoryError unavailable) { // Pairing works without the picture.
+                    layout = PairingText.layout(size.x, size.y);
+                }
+            }
             int[] window = layout.window;
-            Panel panel = new Panel(layout, size.y, client, code, deviceName, seconds, fingerprint);
+            Panel panel = new Panel(layout, size.y, client, code, deviceName, seconds, fingerprint, role, qr);
             WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                     window[2] - window[0], window[3] - window[1],
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,

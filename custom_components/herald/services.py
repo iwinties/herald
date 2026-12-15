@@ -26,7 +26,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import camera_actions, camera_health, pro, webrtc
+from . import camera_actions, camera_health, panel_action, pro, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
@@ -179,6 +179,7 @@ def _clock_hhmm(value):
 
 button_label = _single_line(40, "chip action label")
 step_hint = _single_line(24, "step hint")
+alt_hint = _single_line(24, "second arrows hint")
 sublabel_text = _single_line(40, "sublabel")
 confirm_label_text = _single_line(40, "confirmation prompt")
 
@@ -251,6 +252,7 @@ FIELDS = {
         "style": vol.Schema(CARD_STYLE, extra=vol.ALLOW_EXTRA),
     },
     "set_hud": {"state": vol.In(["open", "closed"])},
+    "set_quick_controls": panel_action.FIELDS,
     "focus_monitor": {"id": KEY},
     "select_monitor_feed": {"id": KEY, "index": vol.All(int, vol.Range(min=0, max=15))},
     "launch_app": {
@@ -329,6 +331,8 @@ FIELDS = {
             "keep": bool,
             "step": bool,
             "step_hint": step_hint,
+            "alt": bool,
+            "alt_hint": alt_hint,
             "confirm": bool,
             "confirm_label": confirm_label_text,
         }),
@@ -759,6 +763,7 @@ MEDIA_HEADERS_MESSAGE = "update the TV app to send custom headers with image or 
 DETAIL_MESSAGE = "Update the TV app to 0.8.0 or later to use patterns and stripes, background effects or premium buttons"
 STOPS_MESSAGE = "Update the TV app to use custom gradient stops"
 TYPOGRAPHY_MESSAGE = "update the TV app to use individual typography"
+CHIP_ALT_MESSAGE = "update the TV app to use a second pair of arrows on a chip"
 FOCUS_RING_MESSAGE = "update the TV app to use the focus_ring style option"
 
 
@@ -942,6 +947,8 @@ async def simple(hass, box, name, data, preview):
         current = await request(box, "prepare", "GET", "settings")
         if "video_decoder" not in current.get("display", {}):
             raise Failure("prepare", "update the TV app to change the Video decoder setting")
+    if name == "set_quick_controls":
+        return await panel_action.apply(hass, box, data)
     if name == "set_hud":
         return await request(box, "request", "PUT", "hud", {"open": data["state"] == "open"})
     if name == "show_card":
@@ -1097,6 +1104,8 @@ async def simple(hass, box, name, data, preview):
         btn = dict(data["button"])
         if btn.get("step") is False and "step_hint" not in btn:
             btn.pop("step", None)
+        if btn.get("alt") is False and "alt_hint" not in btn:
+            btn.pop("alt", None)
         if btn.get("confirm") is False and "confirm_label" not in btn:
             btn.pop("confirm", None)
         data["button"] = btn
@@ -1107,6 +1116,8 @@ async def simple(hass, box, name, data, preview):
         and bool({"step", "step_hint", "confirm", "confirm_label"} & data["button"].keys())
     ):
         await require_style_v3(box, "stateful Quick Controls chip options")
+    if isinstance(data.get("button"), dict) and {"alt", "alt_hint"} & data["button"].keys():
+        await require_flag(box, "chip_alt_v1", CHIP_ALT_MESSAGE)
     return await request(box, "request", "PUT", path, data)
 
 

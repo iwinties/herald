@@ -309,7 +309,7 @@ For full styling options, see [Card styles and display policy](STYLES.md) and [H
 
 ## Free vs Herald Pro
 
-The feature list assumes 0.8.0 on the TV and in Home Assistant. [Check upgrade notes](../CHANGELOG.md#080) for mixed versions.
+The feature list assumes 0.9.0 on the TV and in Home Assistant. [Check upgrade notes](../CHANGELOG.md#090) for mixed versions.
 
 ### Included free (Apache 2.0)
 

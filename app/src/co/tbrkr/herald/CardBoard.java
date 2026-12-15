@@ -258,7 +258,13 @@ final class CardBoard {
     private static final class Detail {
         final long until;
         final Map<String, Object> row;
-        Detail(Entry e) { until = e.deadline; row = e.answer(); row.put("button", e.button); }
+        final boolean phone;
+        Detail(Entry e) {
+            until = e.deadline;
+            phone = e.spec.phoneReply;
+            row = e.answer();
+            row.put("button", e.button);
+        }
     }
     private final Map<String, Detail> details = new LinkedHashMap<>();
     private void remember(Entry e) {
@@ -1024,7 +1030,8 @@ final class CardBoard {
                         changed();
                     }
                 }
-                events.add("card.button", pressed);
+                // A phone reply is a receipt for its sender, never a hub or MQTT action.
+                if (!spec.phoneReply) events.add("card.button", pressed);
                 if (keep) return true;
                 finish(e, "ended", "button");
                 break;
@@ -1197,14 +1204,18 @@ final class CardBoard {
         return cleared.size();
     }
 
-    synchronized Map<String, Object> detail(String id) {
+    Map<String, Object> detail(String id) { return detail(id, false); }
+
+    // A legacy client may know an internal card ID from status. It never receives a phone answer.
+    synchronized Map<String, Object> detail(String id, boolean phone) {
         tick();
         Entry e = active.get(id);
         if (e == null) {
             Detail d = details.get(id);
-            if (d == null) throw new Api.Failure(404, "unknown card");
+            if (d == null || d.phone != phone) throw new Api.Failure(404, "unknown card");
             return d.row;
         }
+        if (e.spec.phoneReply != phone) throw new Api.Failure(404, "unknown card");
         Map<String, Object> row = e.answer();
         row.put("button", e.button);
         if (e.monitor != null) {

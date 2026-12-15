@@ -1,5 +1,7 @@
 # TV recipes
 
+Using a script or MQTT without Home Assistant? From Herald 0.9.0, choose **Design Studio → TV API** to [generate a TV request](STANDALONE.md#design-a-tv-request). The recipes on this page are for Home Assistant.
+
 [Open TV recipes in Design Studio](https://herald.tbrkr.co/recipes.html) or choose **Configure → Design Studio → TV recipes** on a paired Herald device in Home Assistant. Try the sample TV, change the example entities, then choose **Get setup & YAML**. You can copy a recipe or save a YAML file. Zoom in for a closer look.
 
 Previews and YAML are free. Using YAML doesn’t spend your [Studio import](HOME_ASSISTANT.md#starter-yaml). Your edits stay in this tab until you reload or leave. Nothing runs on the TV while you edit. Always check the target and actions before enabling an automation.

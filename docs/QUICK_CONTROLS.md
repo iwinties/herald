@@ -7,7 +7,7 @@ Dim the lights, check the garage or open a live camera with your TV remote. Quic
 ![Two columns of Quick Controls with room temperature, fan, dimmer and a live porch camera](images/quick-controls-panel.webp)
 
 - **Free** supports up to **3 entities per TV**. Use square tiles, control tiles, icons, status chips or compact badges in a row or column. Add a subtle backdrop or let them float.
-- **[Herald Pro](https://herald.tbrkr.co/#pro)** supports up to **10 entities per TV**. It adds filled cards, a staggered grid, custom panels and live adjustments. Pro costs $5.99 once for the household.
+- **[Herald Pro](https://herald.tbrkr.co/#pro)** supports up to **10 entities per TV**. It adds filled cards, a staggered grid, custom panels, live adjustments and [panel changes from automations](#change-the-panel-from-an-automation). Pro costs $5.99 once for the household.
 
 [Set up controls in Home Assistant](#quick-start) or design a panel in your browser.
 
@@ -123,7 +123,7 @@ With a Quick Controls drawer or `hud_close_visibility: never`, the HUD focuses t
 
 Select **Quick Controls cards** (`quick_control`) for filled cards with high-contrast text, focus rings, animated icons and immediate feedback when you toggle a control.
 
-- A side grid (`bottom_right`, `bottom_left`, `top_right` or `top_left`) staggers cards in two columns. Tall climate cards show room temperature. Dimmers, fans, covers, media players and numbers use medium cards. Toggles, cameras and locks use compact cards.
+- A side grid (`bottom_right`, `bottom_left`, `top_right` or `top_left`) staggers cards in two columns. Tall climate cards show room temperature. Media players and covers with a slider are tall too, so the title or state fits above it. Dimmers, fans, numbers and other covers and players use medium cards. Toggles, cameras and locks use compact cards.
 - A horizontal row (`bottom` or `top`) uses equal-sized cards below the optional title and clock.
 
 ![Quick Controls horizontal bottom drawer with Quick Controls title, live clock, and six uniform rounded cards](images/quick-controls-bottom.webp)
@@ -170,10 +170,22 @@ These settings apply to Quick Controls separately from your other status chips.
 |---|---|---|
 | **Arrows** | Move along the bar. Use the other two arrows to adjust dimmers, fans, temperature, volume or sources. | Move in all four directions. |
 | **OK** | Toggle, run an action, open a camera or confirm. | Same actions. On active thermostats, adjust the temperature. |
-| **Hold OK (about 380 ms)** | No extra action | On an adjustable tile, use the arrows to change the value. Press **OK** or **Back** to finish. |
+| **Hold OK (about 380 ms)** | On a thermostat, media player or cover with [a second action](#a-second-action-on-one-tile), use the other two arrows for it. Press **OK** or **Back** to finish. | On an adjustable tile, use the arrows to change the value. Press **OK** or **Back** to finish. |
 | **Back** | Cancel confirmation, return to a camera or close the HUD. With Quick Controls cards or `never` for the hint, one press closes the HUD if there’s no monitor. | Finish adjusting or cancel confirmation first. Then return to a camera or close the HUD. |
 
 Hold an arrow for smooth adjustments. The TV moves the slider immediately while Home Assistant combines rapid presses into fewer calls.
+
+### A second action on one tile
+
+With Pro and a TV app that reports `chip_alt_v1`, thermostats, media players and covers have two things to adjust. Hold **OK** on the tile, or just press it on an active thermostat. Focus stays on the tile and the tooltip names both pairs of arrows.
+
+| Tile | In a row | In a column or grid |
+|---|---|---|
+| Thermostat | ↑↓ temperature, ←→ mode | ←→ temperature, ↑↓ mode |
+| Media player | ↑↓ volume, ←→ previous or next track | ←→ volume, ↑↓ previous or next track |
+| Cover with a position | ↑↓ position, ←→ close or open | ←→ position, ↑↓ close or open |
+
+Each press of the second pair counts once, so holding an arrow can’t skip through an album. If a tile has only one thing to adjust, every arrow does it. On Free or an older TV app, the tiles work without the second pair.
 
 To focus a corner camera, move to the edge chip and press toward the monitor. This selects the Expand or Dismiss controls, even on a parked or frameless `camera_buttons: on_focus` monitor. Press **OK** on a camera tile again to close that camera.
 
@@ -186,12 +198,12 @@ To focus a corner camera, move to the edge chip and press toward the monitor. Th
 | `light` | Live RGB or Kelvin color tint + brightness % | None | Toggle | Brightness (`±10%`, bar) | No |
 | `switch`, `input_boolean` | On / Off | None | Toggle | None | No |
 | `fan` | Running / Off + speed % | Speed-scaled `spin` while on | Toggle | Speed (`percentage_step` or `25%`, ticks) | No |
-| `climate` | Mode, target and room temperature (corner badge on filled cards) | `pulse` while heating or cooling | Adjust an active single target with ←→. Confirm to turn power back on in the last HVAC mode or toggle dual targets or `step: false`. | `target_temp_step` or `1°` ticks. `heat_cool` shows a range without adjustment. | **Yes** for power |
+| `climate` | Mode and what it’s doing (`Heating`, `Heat · Idle`), target and room temperature in your Home Assistant unit (corner badge on filled cards) | `pulse` while heating or cooling | Adjust an active single target with ←→. Confirm to turn power back on in the last HVAC mode or toggle dual targets or `step: false`. | `target_temp_step` or `1°` ticks between `min_temp` and `max_temp`. `heat_cool` shows its range, such as `68–74°`, without adjustment. Second pair: **mode**, including Off. | **Yes** for power |
 | `camera` | `Live` / `Recording` / `Showing` / `View` (`mdi:doorbell-video` or `mdi:cctv`) | Breathing `pulse` while recording or showing | Opens live `viewport` monitor on this TV (`id: qc_camera`, Expand/Dismiss). Tap again to close | None | No |
 | `lock` | `Locked` / `Unlocked` / `Jammed` / `Code needed` | None | Lock immediately and confirm to unlock (read-only when `code_format` is set) | None | **Yes** (on unlock) |
-| `cover` | `Open` / `Opening…` / `Closing…` / `Closed` + position % | None | Toggle | Position (`±10%`, bar) when not confirm-guarded | **Yes** (`garage` / `gate`) |
+| `cover` | `Open` / `Opening…` / `Closing…` / `Closed` + position %, with icons for each `device_class` | `pulse` while moving | Open or close. While it moves, **Stop** if the cover supports it. | Position (`±10%`, bar) or open and close when not confirm-guarded. Second pair: **open / close**. | **Yes** to open or close a `garage` / `gate`. Never to stop. |
 | `alarm_control_panel` | `Disarmed` / `Armed Home` / `Armed Away` / `Pending…` / `Triggered` | `pulse` while triggered, arming or pending | Arm Home (Away if unsupported) only when disarmed and `code_arm_required: false`. The TV can’t disarm it. | None | **Yes** |
-| `media_player` | Track title or `Playing`/`Paused`/`Muted` + volume % (or active source) | None | Play/Pause or Power on/off | Volume (`±5%`, segmented) or input source (`step: source`) | No |
+| `media_player` | `Title · Artist`, marked `Paused ·` or `Muted ·` (with a mute icon), or the playback state + volume % (or active source) | None | Play/Pause, Stop or Power on/off | Volume (`±5%`, segmented), mute when there’s no volume or input source (`step: source`). Second pair: **previous / next track**, or mute without tracks. | No |
 | `number`, `input_number` | Value + range | None | Steps up (wrapping at max) | Value (`step` attribute, bar) | No |
 | `select`, `input_select` | Current option | None | Cycles to next option | Previous / Next option | No |
 | `scene`, `script` | `Scene` / `Script` | None | Activates scene / runs script | None | No |
@@ -199,14 +211,18 @@ To focus a corner camera, move to the edge chip and press toward the monitor. Th
 | `sensor` | Formatted value + unit (live relative timestamps for `timestamp` sensors) | None | Read-only (or custom `tap_service` / `tap_target`) | None | No |
 | `binary_sensor` | Device-class icon + friendly state (`Open`/`Closed`, `Motion`/`Clear`, etc.) | None | Read-only (or custom `tap_service` / `tap_target`) | None | No |
 
+Thermostats, media players and covers only show controls that the entity lists in `supported_features`. A player without track skipping has no track arrows, and a cover without a stop command has no Stop. If nothing is supported, the tile just shows the state.
+
 Herald uses the entity’s Home Assistant `icon`. If the TV doesn’t have that icon, Herald uses the domain icon.
 
 ---
 
 ## Safety, confirmations & custom tap actions
 
-- **Confirm with OK.** Press **OK** twice within 3.5 seconds to unlock a `lock`, toggle a `garage` or `gate` cover, switch `climate` power or arm an `alarm_control_panel`. Look for “Press OK again”. Press **Back** to cancel. Set `confirm: true` or `confirm: false` to change a tile’s confirmation rule.
+- **Confirm with OK.** Press **OK** twice within 3.5 seconds to unlock a `lock`, open or close a `garage` or `gate` cover, switch `climate` power or arm an `alarm_control_panel`. Look for “Press OK again”. Press **Back** to cancel. Set `confirm: true` or `confirm: false` to change a tile’s confirmation rule.
 - **Thermostats.** An active single target opens temperature adjustment (←→) on **OK**. Power toggles apply when off, with dual targets or with `step: false`. Herald restores the last HVAC mode with `climate.set_hvac_mode` so a thermostat that defaults to heat with `climate.turn_on` can resume cooling.
+- **Thermostat modes.** The tile shows each mode as you browse. Herald only sends the one you stop on, about a second after your last press, so passing **Off** or **Heat** doesn’t start or stop the equipment. With `confirm: true` the arrows leave out **Off** and wait until the thermostat is on. `step: false` removes them.
+- **Garage doors and gates.** The arrows never move them, and a press only does what the tile said when you pressed it. While the door moves, one press on **OK** stops it. With `confirm: false` they work like any other cover, arrows included.
 - **PINs.** A lock with `code_format` shows **Code needed** and has no unlock button. The TV can’t disarm alarm panels. It offers arming only with an explicit `code_arm_required: false`.
 - **Custom actions.** For any entity, including read-only `sensor` and `binary_sensor` tiles, set `tap_service`, optional `tap_data`, `tap_target` and `tap_label` to run a service or toggle another entity with **OK**. Custom taps on locks and alarm panels require confirmation by default unless you set `confirm: false`.
 - **Failed actions.** Herald waits for Home Assistant to accept the service call. If it fails, Herald logs the error and leaves the HUD open.
@@ -242,10 +258,10 @@ Enter a YAML map keyed by `entity_id`. Home Assistant flags unknown keys so you 
 | `color` | `#RRGGBB` or `#AARRGGBB` | Custom accent/icon color |
 | `look` | look ID | Per-tile Herald Look override |
 | `variant` | `quick_control`, `square`, `tile`, `icon`, `chip`, `compact` | Per-tile presentation override |
-| `step` | number (`0.1–50`), `false`, or `"source"` | Custom step size, disable stepping, or step `media_player` input sources |
+| `step` | number (`0.1–50`), `false`, or `"source"` | Custom step size, disable stepping (including thermostat modes), or step `media_player` input sources |
 | `meter_style` | `bar`, `ticks`, `segmented` | Slider style in the focus tooltip |
 | `meter_color` | `#RRGGBB` or `#AARRGGBB` | Custom slider color |
-| `confirm` | boolean | Force or disable double-press confirmation |
+| `confirm` | boolean | Force or disable double-press confirmation. `true` also removes the arrows from a cover and **Off** from a thermostat’s mode arrows. |
 | `confirm_label` | string (≤ 40 chars) | Custom confirmation tooltip prompt |
 | `muted` | boolean (default `true`) | Initial audio mute state when tapping a `camera` tile |
 | `expanded` | boolean (default `false`) | Open a tapped `camera` tile fullscreen immediately |
@@ -296,6 +312,60 @@ cover.side_gate:
 
 ---
 
+## Change the panel from an automation
+
+With Pro, `herald.set_quick_controls` changes how a TV’s panel looks. It saves the same settings as **Configure → Quick Controls**, so the options screen shows what your automation chose. Only the fields you send change. Your entities, labels and per-entity overrides stay as they are, and the TV shows the new panel before the action finishes.
+
+| Field | Values |
+|---|---|
+| `appearance` | `quick_control`, `square`, `tile`, `icon`, `chip`, `compact` |
+| `position` | `top_left`, `top`, `top_right`, `bottom_left`, `bottom`, `bottom_right` |
+| `layout` | `auto`, `row`, `column`, `grid` |
+| `dock` | `none`, `scrim`, `panel` |
+| `look` | A Look ID or exact name. Use `inherit` to match the TV’s status chips. |
+| `title` | Up to 40 characters on one line. An empty value hides the title. |
+| `show_clock` | `true` or `false` |
+| `on_color` | `auto`, `sky`, `amber`, `lavender`, `coral`, `mint`, `#RRGGBB` or `#AARRGGBB` |
+| `dock_color` | `auto`, `#RRGGBB` or `#AARRGGBB` |
+| `dock_opacity` | `auto` or 0–100. Herald rounds to the nearest 5. |
+| `transition` | `auto`, `slide`, `fade`, `none` |
+
+Choose the TV with `device_id` or `entity_id`. Leave both out to change every paired TV. A TV without Pro, or one that hasn’t reported its Pro status yet, answers with status 402 and keeps its panel. When a TV can’t take the new panel, for example because it went offline, the reply has `ok: false` and status 503. Home Assistant keeps the new settings and sends them again when the TV is back. Repeating the same call sends them again at once, and it answers 503 until the TV has the panel.
+
+This script switches to a small icon dock for a movie and back to cards afterwards:
+
+```yaml
+movie_panel:
+  alias: Movie panel
+  fields:
+    movie:
+      selector:
+        boolean: {}
+  sequence:
+    - if: "{{ movie }}"
+      then:
+        - action: herald.set_quick_controls
+          data:
+            entity_id: notify.living_room_tv
+            appearance: icon
+            position: bottom
+            layout: row
+            dock: none
+      else:
+        - action: herald.set_quick_controls
+          data:
+            entity_id: notify.living_room_tv
+            appearance: quick_control
+            position: bottom_right
+            layout: grid
+            dock: panel
+            title: Living Room
+```
+
+To change one chip bar without saving it in the integration, use `herald.set_display` as shown below. The integration applies its own saved settings again the next time it syncs the panel.
+
+---
+
 ## Direct API / automation recipe
 
 Control a panel from Home Assistant with `herald.set_display` and `herald.set_chip`. For scripts, use `PUT /v1/settings` and `PUT /v1/chips/<id>`.
@@ -342,5 +412,6 @@ sequence:
 | No controls in the HUD | Update the TV app and integration to matching versions with `style_v3`. Try **Hold Back** or `herald.set_hud`. |
 | A dimmed tile won’t take focus | Check for `unavailable` or `unknown`. Sensors, PIN-protected locks and alarm panels can be read-only. |
 | A lock or garage door doesn’t respond | Press **OK** again within 3.5 seconds while the confirmation appears. |
+| No mode or track arrows | Hold **OK** on the tile. They need Pro, a TV app that reports `chip_alt_v1` and an entity with two or more modes or track skipping. |
 | Only a few controls appear | Check **Display → Visible chips per bar** (`chip_max_visible`). On older versions, look for a 12-chip limit warning in the Home Assistant logs. |
 | A title or color stayed on the TV | Open **Configure → Quick Controls**, clear the field or choose **Auto** for opacity, then select **Save controls**. Herald checks the live settings and clears removed fields even after a restart. |

@@ -3,27 +3,42 @@ package co.tbrkr.herald;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.LongSupplier;
 
 /** The optional TvOverlay protocol. Only this listener accepts allowlisted, unpaired senders. */
 final class Compat {
     private static final int WEEK = 604800;
+    /** The shortest card Herald draws, in seconds. */
+    private static final int SHORTEST = 3;
+    /** TvOverlay corner names, each followed by Herald's placement. */
+    private static final String[] CORNERS = {"top_start", "top_left", "top_end", "top_right",
+            "bottom_start", "bottom_left", "bottom_end", "bottom_right"};
+    /** PiPup sends a number: its Position enum in order, from github.com/rogro82/PiPup PopupProps.kt. */
+    private static final String[] PIPUP = {"top_right", "top_left", "bottom_right", "bottom_left", "center"};
     private final Settings settings;
     private final Backend backend;
     private final RequestIds ids;
     private final CardBoard cards;
     private final ChipBoard chips;
     private final LongSupplier clock;
+    private final String device, version;
 
-    Compat(Settings settings, CardBoard cards, ChipBoard chips, LongSupplier clock, Backend backend, RequestIds ids) {
+    /** The device is this TV's stable id, the same one mDNS, the native API and MQTT give. */
+    Compat(Settings settings, CardBoard cards, ChipBoard chips, LongSupplier clock, Backend backend, RequestIds ids,
+            String device, String version) {
         this.backend = backend;
         this.ids = ids;
         this.settings = settings;
         this.cards = cards;
         this.chips = chips;
         this.clock = clock;
+        this.device = device;
+        this.version = version;
     }
 
     static Map<String,Object> config(Map<String,Object> document) {
@@ -43,6 +58,7 @@ final class Compat {
     void handle(String peer, int port, InputStream in, OutputStream out) throws IOException {
         int status = 200;
         String message;
+        Map<String,Object> result = null;
         try {
             authorize(peer, port);
             Http.Request request = Http.readHead(in);
@@ -52,18 +68,20 @@ final class Compat {
             boolean fixed = path.equals("/notify_fixed");
             if (request.contentLength > (card || fixed ? 1572864 : 65536))
                 throw new Api.Failure(413, "body too large");
-            if (!card && !fixed && !path.equals("/set/overlay") && !path.equals("/set/notifications")
-                    && !path.equals("/set/settings") && !path.equals("/set/mqtt"))
-                throw new Api.Failure(404, "unknown path");
-            if (!request.method.equals("POST")) throw new Api.Failure(405, "method not allowed");
-            if (card || fixed) {
+            boolean read = reads(path);
+            if (!card && !fixed && !read && !ignored(path)) throw new Api.Failure(404, "unknown path");
+            if (!request.method.equals(read ? "GET" : "POST")) throw new Api.Failure(405, "method not allowed");
+            if (read) {
+                Http.readBody(in, (int)request.contentLength);
+                result = report(path, port);
+                message = null;
+            } else if (card || fixed) {
                 Map<String,Object> doc = Api.body(request, in);
                 // A sender may have lost permission while uploading.
                 Map<String,Object> cfg = authorize(peer, port);
                 try {
-                    if (card) SpokenCards.post(card(doc, (String)cfg.get("category")), false, null,
-                            settings, backend, cards, ids);
-                    else fixed(doc);
+                    if (card) show(clean(doc, true), (String)cfg.get("category"));
+                    else fixed(clean(doc, false));
                 } catch (Api.Failure failure) {
                     throw new Api.Failure(400, failure.getMessage());
                 }
@@ -79,7 +97,116 @@ final class Compat {
             status = failure.status;
             message = failure.getMessage();
         }
-        Http.write(out, status, Json.stringify(Json.fields("success", status == 200, "message", message)));
+        Http.write(out, status, Json.stringify(result != null ? Json.fields("success", true, "result", result)
+                : Json.fields("success", status == 200, "message", message)));
+    }
+
+    /** TvOverlay settings that senders write and Herald keeps in its own settings. */
+    private static boolean ignored(String path) {
+        switch (path) {
+            case "/set/overlay": case "/set/notifications": case "/set/settings": case "/set/mqtt":
+            case "/set/screen_on": case "/add_notification_layout": case "/delete_notification_layout":
+                return true;
+            default: return false;
+        }
+    }
+
+    // TvOverlay's /get/mqtt and /get/fixed_notifications stay unknown: they would show the broker
+    // and the chips of other senders.
+    private static boolean reads(String path) {
+        switch (path) {
+            case "/get": case "/get/status": case "/get/settings": case "/get/notifications": case "/get/overlay":
+            case "/notifications":
+                return true;
+            default: return false;
+        }
+    }
+
+    /**
+     * What a sender may read: this TV's id and name, and the settings TvOverlay has a name for.
+     * It never holds tokens, paired devices, broker details, card contents or camera addresses.
+     */
+    private Map<String,Object> report(String path, int port) {
+        Map<String,Object> display = settings.display();
+        Map<String,Object> style = settings.resolve((String)config(settings.document()).get("category"), null).fields;
+        boolean dnd = (boolean)display.get("dnd");
+        Map<String,Object> overlay = Json.fields("overlayVisibility", display.get("tint_opacity"),
+                "clockOverlayVisibility", (boolean)display.get("clock_enabled")
+                        ? Math.min(95, Style.alpha((String)display.get("clock_color")) * 100 / 255) : 0);
+        // TvOverlay has no name for Herald's other places, such as center.
+        for (int i = 0; i < CORNERS.length; i += 2)
+            if (CORNERS[i + 1].equals(style.get("placement"))) overlay.put("hotCorner", CORNERS[i]);
+        Map<String,Object> all = Json.fields(
+                "status", Json.fields("id", device, "version", version, "isScreenOn", backend.screenOn(),
+                        "permissionState", backend.overlayAllowed() ? "GRANTED" : "DENIED"),
+                "settings", Json.fields("deviceName", settings.name(), "remotePort", port,
+                        "pixelShift", display.get("pixel_shift")),
+                "notifications", Json.fields("displayNotifications", !dnd && (boolean)style.get("show_here"),
+                        "displayFixedNotifications", !dnd && !"on_demand".equals(display.get("chip_visibility")),
+                        "notificationDuration", style.get("duration")),
+                "overlay", overlay);
+        return path.equals("/get") ? all
+                : Settings.object(all.get(path.substring(path.lastIndexOf('/') + 1)), "section");
+    }
+
+    /**
+     * One message in the form the mappings below read. Senders write the same value in several ways:
+     * null, "" or a color of "#" for not set, a number as text, and second names for some fields.
+     */
+    private static Map<String,Object> clean(Map<String,Object> src, boolean card) {
+        Map<String,Object> doc = new LinkedHashMap<>();
+        src.forEach((key, value) -> { if (value != null) doc.put(key, value); });
+        Object id = doc.get("id");
+        if (id instanceof Number && ((Number)id).doubleValue() == ((Number)id).longValue())
+            id = Long.toString(((Number)id).longValue());
+        // TvOverlay takes any text. The same text gives the same id, so updates and deletes still match.
+        if (id instanceof String && !((String)id).isEmpty() && !CardSpec.key(id))
+            id = UUID.nameUUIDFromBytes(((String)id).getBytes(StandardCharsets.UTF_8)).toString();
+        if (id != null) doc.put("id", id);
+        if (card) {
+            unset(doc, "id", "corner", "video", "duration", "seconds", "position");
+            second(doc, "source", "appTitle");
+            second(doc, "duration", "seconds");
+            second(doc, "smallIconColor", "color");
+            color(doc, "smallIconColor");
+            for (String key : new String[]{"duration", "position"}) {
+                Object value = doc.get(key);
+                if (value instanceof String && ((String)value).matches("[0-9]{1,4}"))
+                    doc.put(key, Integer.valueOf((String)value));
+            }
+        } else {
+            unset(doc, "icon");
+            second(doc, "message", "text");
+            second(doc, "messageColor", "textColor");
+            for (String key : new String[]{"messageColor", "iconColor", "backgroundColor", "borderColor"}) color(doc, key);
+        }
+        return doc;
+    }
+
+    private static void unset(Map<String,Object> doc, String... keys) {
+        for (String key : keys) if ("".equals(doc.get(key))) doc.remove(key);
+    }
+
+    private static void second(Map<String,Object> doc, String key, String other) {
+        if (!doc.containsKey(key)) copy(doc, other, doc, key);
+    }
+
+    private static void color(Map<String,Object> doc, String key) {
+        Object value = doc.get(key);
+        if ("".equals(value) || "#".equals(value)) doc.remove(key);
+        else if (value instanceof String && Style.validColor("#" + value)) doc.put(key, "#" + value);
+    }
+
+    private void show(Map<String,Object> doc, String category) {
+        Object seconds = doc.get("duration");
+        boolean brief = seconds instanceof Number
+                && (((Number)seconds).doubleValue() == 1 || ((Number)seconds).doubleValue() == 2);
+        if (brief) doc.put("duration", SHORTEST);
+        CardSpec spec = card(doc, category);
+        // Senders take a card away by sending it again for a second. Drawing it again would repeat its
+        // sound and speech, so a card that is still here just ends.
+        if (brief && doc.containsKey("id") && cards.delete(spec.id)) return;
+        SpokenCards.post(spec, false, null, settings, backend, cards, ids);
     }
 
     private static void copy(Map<String,Object> src, String key, Map<String,Object> dest, String target) {
@@ -105,22 +232,38 @@ final class Compat {
             break;
         }
         if (src.containsKey("video")) doc.put("video", Json.fields("url", src.get("video")));
+        pipupMedia(src, doc);
         Map<String,Object> style = Json.fields();
         if (Mdi.known(src.get("smallIcon"))) doc.put("icon", src.get("smallIcon"));
         if (Style.validColor(src.get("smallIconColor"))) style.put("icon_color", src.get("smallIconColor"));
         copy(src, "duration", style, "duration");
         if (src.containsKey("corner")) {
-            Object corner = src.get("corner");
-            String placement;
-            if ("top_start".equals(corner)) placement = "top_left";
-            else if ("top_end".equals(corner)) placement = "top_right";
-            else if ("bottom_start".equals(corner)) placement = "bottom_left";
-            else if ("bottom_end".equals(corner)) placement = "bottom_right";
-            else throw CardSpec.bad("style");
-            style.put("placement", placement);
+            for (int i = 0; i < CORNERS.length; i += 2)
+                if (CORNERS[i].equals(src.get("corner"))) style.put("placement", CORNERS[i + 1]);
+            if (!style.containsKey("placement")) throw CardSpec.bad("style");
+        } else if (src.containsKey("position")) {
+            try {
+                style.put("placement", PIPUP[Settings.integer(src.get("position"), "position", 0, PIPUP.length - 1)]);
+            } catch (Settings.Invalid invalid) { throw CardSpec.bad("style"); }
         }
         doc.put("style", style);
         return new CardSpec(doc, settings);
+    }
+
+    /** PiPup nests its picture or video. Its web pages are left out: a web card needs the native API and Pro. */
+    private static void pipupMedia(Map<String,Object> src, Map<String,Object> doc) {
+        if (!src.containsKey("media")) return;
+        Map<String,Object> media = CardSpec.object(src.get("media"), "json");
+        for (String kind : new String[]{"video", "image"}) {
+            if (media.get(kind) == null || doc.containsKey(kind)) continue;
+            Object uri = CardSpec.object(media.get(kind), kind).get("uri");
+            if (uri != null && !"".equals(uri)) doc.put(kind, Json.fields("url", uri));
+        }
+    }
+
+    /** A chip draws built-in icons only, not a picture from a URL or sent as base64. */
+    private static boolean picture(Object icon) {
+        return icon instanceof String && ((String)icon).matches("(?i)https?://.*|[a-z0-9+/=\\s]{64,}");
     }
 
     private void fixed(Map<String,Object> src) {
@@ -140,7 +283,8 @@ final class Compat {
         Map<String,Object> doc = Json.fields("expires", ttl);
         copy(src, "message", doc, "text");
         copy(src, "iconColor", doc, "color");
-        copy(src, "icon", doc, "icon");
+        // The chip keeps its text. Without text it would be empty, and ChipSpec refuses that.
+        if (!picture(src.get("icon"))) copy(src, "icon", doc, "icon");
         Map<String,Object> style = Json.fields();
         if (Style.validColor(src.get("messageColor"))) copy(src, "messageColor", style, "text_color");
         if (Style.validColor(src.get("backgroundColor"))) copy(src, "backgroundColor", style, "background");
