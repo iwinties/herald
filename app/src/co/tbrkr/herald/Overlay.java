@@ -1921,9 +1921,15 @@ final class Overlay implements CardBoard.Display {
             }
             syncHudClose(hudOpenNow && cards.focusOwner() == null && !service.pairingVisible(),
                     (String) display.get("hud_close_visibility"), size);
-            MonitorShortcut.refresh();
         }
+        // After the cards lock: the shortcut and the add-on's config read the board themselves.
+        main.removeCallbacks(refreshShortcut);
+        main.post(refreshShortcut);
     }
+
+    private final Runnable refreshShortcut = this::refreshShortcutNow;
+
+    private void refreshShortcutNow() { RemoteShortcutHost.refresh(service); }
 
     /**
      * Gives each click-through card the most opacity Android still passes touches through. Stacked cards sit side by

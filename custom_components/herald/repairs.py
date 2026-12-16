@@ -1,12 +1,20 @@
 import asyncio
+import time
+
 import voluptuous as vol
 from homeassistant.components.repairs import RepairsFlow
 
 from . import adb_updater
 from .client import ApiError, HeraldClient
 from .const import PORT
+from .coordinator import SHORTCUT_PROVIDERS, shortcut_provider
 
 RESTART_SETTLE_S = 5.0
+# After turning the remote shortcut on, check the TV's status up to 8 times, 1 s apart, all within 8 s
+# of monotonic time including the reads themselves.
+SHORTCUT_VERIFY_ATTEMPTS = 8
+SHORTCUT_VERIFY_DELAY_S = 1.0
+SHORTCUT_VERIFY_TIMEOUT_S = 8.0
 
 
 async def _note_adb(entry, exc=None):
@@ -49,8 +57,42 @@ class AddressRepair(RepairsFlow):
         )
 
 
+def _shortcut_on(box, provider):
+    """The last refresh reached the TV and it reports this provider's shortcut enabled and bound.
+
+    A shortcut that names no provider is on only for a builtin repair on a Remote shortcut edition receiver
+    from before the add-on (see shortcut_provider); it never confirms the add-on.
+    """
+    data = box.data if box.last_update_success and isinstance(box.data, dict) else None
+    shortcut = data.get("remote_shortcut") if data is not None else None
+    return (
+        isinstance(shortcut, dict)
+        and shortcut_provider(data) == provider
+        and shortcut.get("enabled") is True
+        and shortcut.get("bound") is True
+    )
+
+
+async def _refresh_by(hass, box, deadline):
+    """Refresh the box, waiting no later than deadline (monotonic). True when the refresh finished in time.
+
+    A refresh still running at the deadline is left to finish on its own: cancelling one would stop the
+    coordinator's regular polling.
+    """
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return False
+    refresh = hass.async_create_task(box.async_refresh(), "herald shortcut repair check")
+    done, _ = await asyncio.wait({refresh}, timeout=remaining)
+    return bool(done)
+
+
 class ShortcutRepair(RepairsFlow):
-    """Turn Herald's remote shortcut back on over ADB (PLAN-20261209-reliability-pack T02)."""
+    """Turn the remote shortcut back on over ADB and confirm it (PLAN-20261209-reliability-pack T02).
+
+    The service is Herald's own MonitorShortcut or the Herald Remote Keys add-on: the one the issue was
+    raised for, and only while the TV still reports that one (PLAN-20261215-remote-keys-addon T06).
+    """
 
     def __init__(self, data):
         self.shortcut_data = data or {}
@@ -59,25 +101,74 @@ class ShortcutRepair(RepairsFlow):
         errors = {}
         if user_input is not None:
             entry = self.hass.config_entries.async_get_entry(self.shortcut_data.get("entry_id"))
-            if entry is None:
+            box = getattr(entry, "runtime_data", None) if entry is not None else None
+            if entry is None or box is None:
                 return self.async_abort(reason="unknown_entry")
+            provider = self.shortcut_data.get("provider")
+            if provider not in SHORTCUT_PROVIDERS:
+                return self.async_abort(reason="unknown_provider")
+            # Act on what the TV says now, not on the status that raised this repair.
+            await box.async_refresh()
+            if not box.last_update_success:
+                return self.async_show_form(
+                    step_id="init", data_schema=vol.Schema({}), errors={"base": "no_status"}
+                )
+            refusal = box.shortcut_repair_refusal(provider)
+            if refusal in ("unknown_provider", "provider_changed"):
+                return self.async_abort(reason=refusal)
+            if _shortcut_on(box, provider):
+                return self.async_create_entry(data={})
+            if refusal is not None:
+                return self.async_abort(reason=refusal)
             options = entry.options or {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
                     self.hass, options.get("adb_key_path") or None
                 )
+                # Options and the TV's status can change while the key loads: check once more, right before ADB.
+                refusal = box.shortcut_repair_refusal(provider)
+                if refusal in ("unknown_provider", "provider_changed"):
+                    return self.async_abort(reason=refusal)
+                if _shortcut_on(box, provider):
+                    return self.async_create_entry(data={})
+                if refusal == "no_status":
+                    return self.async_show_form(
+                        step_id="init", data_schema=vol.Schema({}), errors={"base": "no_status"}
+                    )
+                if refusal is not None:
+                    return self.async_abort(reason=refusal)
+                options = entry.options or {}
                 await adb_updater.enable_shortcut_over_adb(
-                    self.hass, entry.data["host"], int(options.get("adb_port") or 5555), key_path
+                    self.hass,
+                    entry.data["host"],
+                    int(options.get("adb_port") or 5555),
+                    key_path,
+                    provider=provider,
                 )
             except adb_updater.AdbUpdateError as exc:
                 errors["base"] = "cannot_connect"
                 await _note_adb(entry, exc)
             else:
                 await _note_adb(entry)
-                box = getattr(entry, "runtime_data", None)
-                if box is not None:
-                    await box.async_request_refresh()
-                return self.async_create_entry(data={})
+                # Android binds the service a moment after the setting changes. Every check, reads included,
+                # ends by the deadline.
+                deadline = time.monotonic() + SHORTCUT_VERIFY_TIMEOUT_S
+                for _ in range(SHORTCUT_VERIFY_ATTEMPTS):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    await asyncio.sleep(min(SHORTCUT_VERIFY_DELAY_S, remaining))
+                    if not await _refresh_by(self.hass, box, deadline):
+                        break
+                    if not box.last_update_success:
+                        continue
+                    if (live := shortcut_provider(box.data)) != provider:
+                        return self.async_abort(
+                            reason="unknown_provider" if live is None else "provider_changed"
+                        )
+                    if _shortcut_on(box, provider):
+                        return self.async_create_entry(data={})
+                errors["base"] = "still_off"
         return self.async_show_form(
             step_id="init", data_schema=vol.Schema({}), errors=errors
         )

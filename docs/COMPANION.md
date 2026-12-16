@@ -1,6 +1,6 @@
 # Herald Companion preview
 
-Use your phone to put a message or photo on the TV, ask for a quick reply, announce dinner or show a saved camera. The phone and TV communicate on your home network. You can leave Home Assistant out of the setup.
+Use your phone to put a message or photo on the TV, ask for a quick reply, announce dinner or show a saved camera. The phone talks directly to the TV at home or through a private route you set up. You can leave Home Assistant out of the setup.
 
 Herald Companion needs Herald 0.9.0 or later on the TV. Herald 0.8 and earlier lack the phone permission model, so keep those TVs paired with your existing automations until you update them. The iOS and Android apps are in a private beta: [join the beta](https://herald.tbrkr.co/beta) to hear when they launch.
 
@@ -13,6 +13,23 @@ Herald Companion needs Herald 0.9.0 or later on the TV. Herald 0.8 and earlier l
 5. Send a test message with **On my way** as a reply. Select it with the remote and check the answer on the sending phone.
 
 Use **Pair an app or script** for Home Assistant or an administrator. It creates a full-access code without a QR code and cannot complete a phone pairing. If a code is already visible, wait for it to expire. After five incorrect attempts, wait another minute. If the certificate changes, check the receiver and pair again. On a lost phone, remove its entry under **Pairing & clients** on each TV.
+
+## Send from away and check replies
+
+1. Pair at home. **Sender** is enough for messages and replies. Leave the receiver online.
+2. Connect the phone to your private network. For Tailscale on both devices, use the TV’s Tailscale IPv4 address. With a subnet router or a home VPN, use the TV’s reachable private LAN IPv4 address. Allow your phone to reach that TV’s HTTPS port, usually 7979. A VPN used only for internet browsing won’t provide a route home. Never forward this port to the internet.
+3. In **TVs**, open the paired TV’s **Private VPN** settings (**Private VPN and replies** on Android). Enter that numeric address and port. Enable **Allow cellular for this address** only if you want to use mobile data. Choose **Test and save**. The phone checks the pinned certificate, TV identity and pairing role. Remove the private address here to stop trying it.
+4. Try a question with a reply button while away. Keep the app open. The phone tries the home address first when available. A changed certificate stops the request. If the outcome is uncertain, check the TV before sending again.
+
+The setting covers the whole pairing, including any Manager permissions and configured phone automations. It doesn’t install or configure a VPN. Android checks for an active VPN for the alternate address. iOS uses system routing and cannot confirm which VPN carried a request.
+
+**Send** shows results by TV. Acceptance means the TV took the request. **Shown** means Herald attached the card to the display. Neither proves someone read it. Older receivers may omit display confirmation. Checks pause in the background. Return while the card is still tracked and the TV still holds the result. There’s no background push or offline delivery queue.
+
+With Pro multi-TV sending, **Everyone** collects each TV’s answer. **First answer** keeps the first valid choice the phone observes and tries to clear the other active cards from that send. Two people can press before the phone checks, and an unreachable TV may keep its card. The order is the one the phone observes.
+
+Free includes private addresses, delivery status and the reply to your current message. **Reply inbox** requires Herald Pro. It lets you look back at earlier replies and optionally keep up to 20 answers per TV with a short preview and time. **Save replies on this phone** is off by default. If Pro ends, saved replies stay on the phone but remain hidden and saving pauses. You can still turn saving off to delete them. Restoring Pro restores access and resumes saving if it’s still enabled.
+
+Prefer to send through the Home Assistant app? [Set up Message my TV](HOME_ASSISTANT.md#message-my-tv). Those messages use Home Assistant’s own permissions and phone notifications.
 
 ## Share a camera on the TV
 
@@ -79,7 +96,7 @@ In this preview each TV gets one free phone import, separate from the Home Assis
 
 ## Connect
 
-Discover `_herald._tcp.` over Bonjour or mDNS, or accept a host and port (default 7979). Stay on the local network. Use HTTPS with TLS 1.2 or newer and bounded Content-Length requests. No redirects, HTTP fallback, cookies, proxies or analytics. Never log request bodies, credentials, media or device identifiers.
+Discover `_herald._tcp.` over Bonjour or mDNS, or accept a host and port (default 7979). Discover and pair locally. Keep alternate addresses limited to already paired, pinned TVs. Use HTTPS with TLS 1.2 or newer and bounded Content-Length requests. No redirects, HTTP fallback, cookies, proxies or analytics. Never log request bodies, credentials, media or device identifiers.
 
 1. Fetch `GET /v1/info` without credentials. Compare SHA-256 of the actual TLS leaf certificate DER with cert_sha256 (64 lowercase hex). The JSON also contains ok true, app "herald", api 2, tls true, companion_v1 true, id (UUID string), name and version. Only this bootstrap may use an initially unknown self-signed certificate. Show the user the first 16 hex characters in four uppercase groups. Compare with the TV before submitting its code. Pin the full certificate digest on the handshake before every subsequent request. Require a fresh pairing on identity change.
 2. `POST /v1/pair/start` with `{"client":"Herald phone","role":"sender"}` to display a code for 120 seconds. Offer **Sender** by default. **Household** (`household`) adds access to saved camera names, showing those cameras on the TV and submitting a Look for review. **Manager** (`manager`) is an explicit TV-owner choice granting full TV settings, cameras, categories, Looks, integrations and paired-client management. Never send `role: "admin"` from the phone app. Use a nonempty trimmed name up to 64 Unicode code points.
@@ -92,7 +109,7 @@ All routes below require the paired bearer. Do not include optional fields when 
 
 - `GET /v1/companion` returns `{"ok":true,"id":"<TV UUID>","name":"Living room","role":"household","pro":false,"companion_pro":false,"manager_v1":false,"images_v1":true,"announce_options_v1":true,"outputs":["speaker","tv"],"camera_discovery_v1":false,"ancs_v1":false,"look_resolve_v1":true,"cameras":[{"id":"porch","name":"Porch"}],"looks":[{"id":"glass","name":"Glass"}],"categories":[{"id":"doorbell","name":"Doorbell","look":"classic","builtin":true}]}`. A sender always sees an empty camera list. `manager_v1` is true only for Manager/Admin pairings. `images_v1` is true for every role on receivers that accept [photos](#photos). `announce_options_v1` is true for every role on receivers that accept [announcement audio options](#announcement-audio-options), and `outputs` lists the sound outputs that work right now, from `tv` and `speaker`. It can be empty. `camera_discovery_v1` and `ancs_v1` are true only for Manager/Admin pairings. `look_resolve_v1` is true for Household, Manager and Admin pairings on receivers that look up [theme codes](#theme-codes). `pro` covers the TV. `companion_pro` is true when the TV’s active license also covers Pro features in the phone app. Every license issued before January 1, 2027 (UTC) includes it. `GET /v1/license` and `GET /v1/status` report the same `companion_pro` to Manager phones. Older receivers omit all of these except `pro`.
 - `POST /v1/companion/cards` accepts `{"id":"<key>","title":"Dinner","message":"Ready in five","category":"doorbell","look":"glass","duration":20,"buttons":[{"id":"coming","label":"On my way"}]}`. Only id is mandatory if camera is present. Otherwise send a nonblank title (max 80 UTF-16 units), a nonblank message (max 500) or an `image_key`. Optional `image_key` is a key from [`POST /v1/companion/images`](#photos). Optional `category` is an existing TV category id (applying its Look, icon, accent, stacking and default duration when `duration` is omitted). Optional `duration` is 3 through 120 integer seconds. Optional buttons are 1 to 4 distinct event choices with key id and nonblank label up to 24 UTF-16 units. A camera card uses camera set to a saved camera id, no buttons or `image_key`, and requires household or manager access. Optional `look` is the exact available Look id. The TV enforces Pro. No raw URL, HTML or action fields. Card, button, announcement and camera keys match `[a-z0-9_-]{1,32}`. Use a fresh lowercase UUID without hyphens per card or utterance. Repeat the same card key to update it. Success includes id and state. A skipped card did not display.
-- `GET /v1/companion/cards/<key>` returns `{"ok":true,"id":"<key>","state":"ended","reason":"button","button":"coming"}`. Nullable reason and button. Active states include showing, queued and waiting. Ended and skipped are terminal. Read only the current phone's own cards. Missing or expired results return 404. Keep polling bounded and foreground only. DELETE the same path to clear that card.
+- `GET /v1/companion/cards/<key>` returns `{"ok":true,"id":"<key>","state":"ended","reason":"button","button":"coming"}`. Nullable reason and button. Optional boolean `shown` records whether the TV attached the card to its display. An absent field means unknown. This is never a read receipt. Match the returned card key to the request. Count an answer only for an ended card with reason `button` and a button ID submitted on that card. A DELETE with `found: false` means the card was already absent. Active states include showing, queued and waiting. Ended and skipped are terminal. Read only the current phone's own cards. Missing or expired results return 404. Keep polling bounded and foreground only. DELETE the same path to clear that card.
 - `POST /v1/companion/announce` accepts `{"request_id":"<key>","text":"Dinner is ready"}` or replace text with audio (unwrapped standard base64 of temporary AAC in M4A, up to 2097152 decoded bytes). Text is nonblank up to 500 UTF-16 units. Never attach a URL. Response contains job (string). A job ID confirms queue admission. It does not confirm the TV played the audio. Reuse the request_id only for the same logical retry. Use a new key for the next announcement. No always-on microphone.
 
 ### Announcement audio options
@@ -175,7 +192,7 @@ Success returns `{"ok":true,"state":"review","expires_in":120,"access":"free","r
 
 ### Theme codes
 
-Check `look_resolve_v1` in `GET /v1/companion`. Household, Manager and Admin pairings can send a short theme code, and the TV fetches that theme from Herald’s gallery. The phone stays on the local network. Nothing is saved or shown on the TV.
+Check `look_resolve_v1` in `GET /v1/companion`. Household, Manager and Admin pairings can send a short theme code, and the TV fetches that theme from Herald’s gallery. The phone only contacts the paired TV for this lookup. Nothing is saved or shown on the TV.
 
 ```json
 {"code":"HT-N7KA-4QPW"}
@@ -208,7 +225,7 @@ Check `manager_v1` in `GET /v1/companion` and `role == "manager"`. Manager phone
 - `GET /v1/categories`, `PUT`/`DELETE /v1/categories/<id>` — manage built-in and custom categories.
 - `GET /v1/looks`, `PUT`/`DELETE /v1/looks/<id>` — manage custom Looks directly (TV enforces Pro).
 - `GET /v1/companion/clients` — list all paired clients with opaque 16-hex `id`, `client`, `role`, `created`, `last_used`, and `self`; `DELETE /v1/companion/clients/<id>` revokes a client.
-- `GET/PUT /v1/remote_keys`, `POST /v1/remote_keys/learn` (on `remote_shortcut` builds), `GET`/`POST /v1/license`, `GET /v1/license/export`. The TV never swaps a permanent license for one that ends, or a renewed license for an older copy. It still answers 200 and reports [the license it kept](API.md#get-v1license-post-v1license-delete-v1license).
+- `GET/PUT /v1/remote_keys`, `POST /v1/remote_keys/learn` (when `GET /v1/status` reports `remote_keys_v1`: the Remote shortcut edition, or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on)), `GET`/`POST /v1/license`, `GET /v1/license/export`. The TV never swaps a permanent license for one that ends, or a renewed license for an older copy. It still answers 200 and reports [the license it kept](API.md#get-v1license-post-v1license-delete-v1license).
 
 ### Camera discovery and probe
 

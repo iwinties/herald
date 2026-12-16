@@ -7,7 +7,7 @@ DOCKER=${DOCKER:-sudo docker}
 image="ghcr.io/home-assistant/home-assistant:${1:-${HERALD_HA_VERSION:-2026.10.1}}"
 echo "IMAGE $image"
 python3 tools/make_chime.py --check
-for name in config_flow actions camera_actions shared_replies events license_sync quick_control_tiles quick_controls_action speakers update_adb recipes; do
+for name in message_my_tv config_flow actions camera_actions shared_replies events license_sync quick_control_tiles quick_controls_action speakers update_adb recipes; do
     echo "MODULE $name"
     $DOCKER run --rm --network none --entrypoint python -v "$repo:/fixture:ro" "$image" "/fixture/tests/ha/$name.py"
 done

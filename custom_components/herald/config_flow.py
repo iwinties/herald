@@ -319,6 +319,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
             menu.append("tv_control")
         if data.get("edition") != "play":
             menu.append("adb_updates")
+        elif data.get("remote_keys_v1") is True:
+            # Play TVs never take APK updates over ADB; with Herald Remote Keys they can allow repair-only recovery.
+            menu.append("adb_recovery")
         return menu
 
     def _menu_name(self):
@@ -834,16 +837,28 @@ class SpeakerOptions(config_entries.OptionsFlow):
         box = getattr(self.config_entry, "runtime_data", None)
         data = box.data if box is not None and isinstance(box.data, dict) else {}
         tv_edition = data.get("edition")
+        remote_keys = data.get("remote_keys_v1") is True
         if tv_edition == "play":
             edition_note = (
                 "This TV runs the Google Play edition. With Pro, you can control playback, "
                 "open apps and use deep links from Home Assistant."
             )
+            if remote_keys:
+                edition_note += (
+                    " The Herald Remote Keys add-on adds remote keys and, with Pro, Home and Back."
+                )
         elif tv_edition == "remote_shortcut" or data.get("tv_state_v1") is True:
             edition_note = (
                 "The Remote shortcut edition can show the current app, what’s playing and artwork. "
                 "You can also set up remote keys. With Pro, you can control playback, open apps "
                 "and use deep links, Home and Back."
+            )
+        elif tv_edition == "standard" and remote_keys:
+            edition_note = (
+                "The Standard edition supports playback controls, app launch and deep links with Pro. "
+                "The Herald Remote Keys add-on adds remote keys and, with Pro, Home and Back. "
+                "For the current app, media details and artwork, install the Remote shortcut APK over Herald "
+                "or choose it in TV settings → TV app updates (ADB)."
             )
         elif tv_edition == "standard":
             edition_note = (
@@ -948,6 +963,63 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 "fingerprint": fingerprint,
                 "detected_edition": tv_edition or "unknown (pre-0.7.0 TV)",
             },
+        )
+
+    async def async_step_adb_recovery(self, user_input=None):
+        """Repair-only ADB on Play TVs with Herald Remote Keys: turns the remote shortcut back on, never installs an APK."""
+        old = self.config_entry.options or {}
+        errors: dict[str, str] = {}
+        fingerprint = "generated automatically when enabled"
+        try:
+            existing_fp = await adb_updater.read_existing_key_fingerprint(
+                self.hass, (old.get("adb_key_path") or "").strip() or None
+            )
+            if existing_fp:
+                fingerprint = existing_fp
+        except adb_updater.AdbUpdateError:
+            fingerprint = "invalid key path"
+
+        if user_input is not None:
+            enabled = bool(user_input.get("adb_recovery_enabled", False))
+            port = int(user_input.get("adb_port", old.get("adb_port", 5555)))
+            key_path_input = str(user_input.get("adb_key_path", "")).strip()
+            if enabled:
+                try:
+                    key_path, fingerprint = await adb_updater.ensure_adb_key(
+                        self.hass, key_path_input or None
+                    )
+                    host = (self.config_entry.data or {}).get("host", "")
+                    await adb_updater.test_adb_connection(self.hass, host, port, key_path)
+                except adb_updater.AdbUpdateError as exc:
+                    errors["base"] = exc.code
+            if not errors:
+                return self.async_create_entry(
+                    title="",
+                    data={
+                        **old,
+                        "adb_recovery_enabled": enabled,
+                        "adb_port": port,
+                        "adb_key_path": key_path_input,
+                    },
+                )
+
+        cur_enabled = bool((user_input or old).get("adb_recovery_enabled", False))
+        cur_port = int((user_input or old).get("adb_port", 5555))
+        cur_key = str((user_input or old).get("adb_key_path", ""))
+        schema = vol.Schema(
+            {
+                vol.Optional("adb_recovery_enabled", default=cur_enabled): selector.BooleanSelector(),
+                vol.Optional("adb_port", default=cur_port): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=65535)
+                ),
+                vol.Optional("adb_key_path", default=cur_key): selector.TextSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="adb_recovery",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"fingerprint": fingerprint},
         )
 
     async def async_step_pro(self, user_input=None):

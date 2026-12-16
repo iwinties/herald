@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.1
+
+<!-- release:v0.9.1 -->
+### Herald Remote Keys add-on & zero-permission shortcut intents
+
+- **Herald Remote Keys add-on (`co.tbrkr.herald.remote`).** Standard and Google Play TVs can now use **Hold Back**, **Hold OK**, **Mute**, up to 16 learned remote buttons (Pro) and Home/Back commands without switching to the Remote shortcut edition. The add-on is a separate zero-`INTERNET` APK signed with Herald’s release key that talks only to `co.tbrkr.herald` over a signature-checked bound service, stays dormant until you accept its in-app Accessibility disclosure, and survives Google Play auto-updates to Herald. [Set up the add-on](https://github.com/iwinties/herald/blob/v0.9.1/docs/SETUP.md#herald-remote-keys-add-on)
+- **Zero-permission remote mapper intents & shortcuts.** Every edition of Herald now exposes exported `ShortcutActivity` intents (`co.tbrkr.herald.action.OPEN_HUD`, `TOGGLE_HUD`, `FOCUS_MONITOR`) and three static launcher shortcuts (**Open HUD**, **Toggle HUD**, **Camera**) so third-party Android TV mappers such as *tvQuickActions*, *Button Mapper* or *Projectivy* (and ADB `am start`) can open Quick Controls or focus a parked camera monitor with zero Accessibility services. [Mapper setup](https://github.com/iwinties/herald/blob/v0.9.1/docs/SETUP.md#open-the-hud-from-a-remote-mapper)
+- **Home Assistant parity for Play & Standard TVs.** Home Assistant dynamically detects `remote_shortcut.provider` (`builtin` or `addon`), manages learned-key entities as the add-on comes and goes without reloading, adds an explicit repair-only **Remote shortcut recovery (ADB)** option for Google Play TVs (while keeping Play APK updates blocked), and adds the **Message my TV** blueprint. [Home Assistant guide](https://github.com/iwinties/herald/blob/v0.9.1/docs/HOME_ASSISTANT.md)
+<!-- /release -->
+
+### Full 0.9.1 changes
+
+- **Herald Remote Keys add-on (`herald-0.9.1-remote-keys.apk`, package `co.tbrkr.herald.remote`).**
+  - Gives **Standard** and **Google Play** Herald TVs Hold Back, Hold OK, Mute, learned remote keys and Pro Home/Back commands while keeping `BIND_ACCESSIBILITY_SERVICE`, `PACKAGE_USAGE_STATS`, `BIND_NOTIFICATION_LISTENER_SERVICE` and `QUERY_ALL_PACKAGES` out of `herald.apk` and `herald.aab`.
+  - Declares zero `INTERNET`, Usage Access, Notification Listener, overlay or Play Billing permissions; communicates only with `co.tbrkr.herald` on the same TV via the `protectionLevel="signature"` `co.tbrkr.herald.permission.REMOTE_BRIDGE` bound service, checking peer UID and `SIGNATURE_MATCH` on every message.
+  - Enforces affirmative in-app consent (`consent_accepted`) inside `RemoteKeysService` itself: even if enabled over ADB, the service remains dormant (no key filtering, no bridge binding) until accepted in **Herald Remote Keys → Setup**.
+  - Built-in `MonitorShortcut` on **Remote shortcut** always takes precedence (`builtin_active`) so having both installed never fires a key twice.
+  - Authoritative host-side re-validation on Herald’s main thread for session, provider, config generation, key revision, Pro tier and monotonic deadlines (`409 navigation failed`, `504 navigation timeout`).
+- **Zero-permission `ShortcutActivity` intents and static launcher shortcuts (all editions).**
+  - Exported `co.tbrkr.herald.action.OPEN_HUD`, `co.tbrkr.herald.action.TOGGLE_HUD` (backed by atomic `CardBoard.toggleHud()`), and `co.tbrkr.herald.action.FOCUS_MONITOR`, plus three static launcher shortcuts attached to `SettingsActivity`. Never starts `HeraldService` when receiving is off and ignores extras.
+- **Home Assistant integration.**
+  - Live-verified, provider-aware `shortcut_off` repair (`builtin` vs `addon`) with monotonic 8-second bound verification, strict separation between informational learned-key prompts and observed-bind ADB consent, and repair-only **Remote shortcut recovery (ADB)** for Google Play TVs (APK updates on Play stay blocked).
+  - Dynamic `binary_sensor.<tv>_remote_shortcut` creation, `provider` state attribute when reported, sequence-ordered status reconciliation across polling and `probe_connection()`, and clean cache/entity invalidation when capability or provider changes.
+  - Added the **Message my TV** automation blueprint (`blueprints/automation/herald/message_my_tv.yaml`) and TV display receipts (`shown`) for Companion phone reply cards.
+- **Setup & docs.**
+  - Added TV Downloader codes **`7352769`** (**Standard**) and **`9414112`** (**Remote shortcut**) across setup, homepage and in-app updater; refreshed Companion beta links, setup videos and Pro inbox documentation.
+
 ## 0.9.0
 
 <!-- release:v0.9.0 -->

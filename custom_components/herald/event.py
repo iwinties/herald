@@ -4,7 +4,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN
-from .coordinator import BoxEntity
+from .coordinator import BoxEntity, remote_keys_signal
 
 
 def _remote_key_event_types(mapping):
@@ -54,6 +54,12 @@ class RemoteKey(BoxEntity, EventEntity):
         self._attr_name = mapping["name"]
         self._attr_event_types = _remote_key_event_types(mapping)
 
+    @property
+    def available(self):
+        # A TV that stops offering remote keys (add-on removed, app downgraded) keeps the entity but can't fire it.
+        # After a provider switch or the capability coming back, it waits until that provider's keys are in.
+        return super().available and self.coordinator.remote_keys_ready
+
     def update_mapping(self, mapping):
         self._attr_name = mapping["name"]
         self._attr_event_types = _remote_key_event_types(mapping)
@@ -95,6 +101,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
     def sync_remote_keys():
         doc = box.remote_keys
         if not isinstance(doc, dict):
+            # Capability gone, provider switched or keys not fetched yet: keep the entities (unavailable until
+            # the current provider's keys are in, see RemoteKey.available) and reconcile them when they come.
+            for entity in entities.values():
+                if entity.hass is not None and entity.entity_id is not None:
+                    entity.async_write_ha_state()
             return
         raw_keys = doc.get("keys")
         if not isinstance(raw_keys, list):
@@ -136,7 +147,5 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     sync_remote_keys()
     entry.async_on_unload(
-        async_dispatcher_connect(
-            hass, f"herald_remote_keys_{entry.entry_id}", sync_remote_keys
-        )
+        async_dispatcher_connect(hass, remote_keys_signal(entry.entry_id), sync_remote_keys)
     )

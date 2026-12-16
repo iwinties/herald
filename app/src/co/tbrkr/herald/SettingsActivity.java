@@ -2405,55 +2405,66 @@ public final class SettingsActivity extends Activity {
     }
 
     private void monitorShortcut() {
-        try {
-            getPackageManager().getServiceInfo(new ComponentName(this, MonitorShortcut.class),
-                    PackageManager.MATCH_DISABLED_COMPONENTS);
-        } catch (PackageManager.NameNotFoundException standardEdition) {
+        // The Remote shortcut edition's MonitorShortcut, or the Herald Remote Keys add-on (PLAN-20261215-remote-keys-addon T03).
+        String provider = RemoteShortcutHost.provider(this);
+        if (provider == null) {
             if ("standard".equals(HeraldService.detectEdition(this))) {
-                line("To test or assign buttons, install the Remote shortcut APK. See About → Update Herald.");
+                line("To test or assign buttons, install the Herald Remote Keys add-on or the Remote shortcut APK. See About → Update Herald.");
             }
             return;
         }
-        boolean authorized = MonitorShortcut.available();
-        int selected = authorized ? MonitorShortcut.mode(this) : 0;
-        String label = !authorized ? "Accessibility required" : MonitorShortcut.supported(selected)
-                ? MonitorShortcut.MODES[selected] : "Unavailable · use Home Assistant";
-        boolean hud = MonitorShortcut.targetsHud(this);
+        boolean authorized = RemoteShortcutHost.available(this);
+        int selected = authorized ? RemoteShortcutHost.mode(this) : 0;
+        String label = !authorized ? ("addon".equals(provider) ? "Turn on Herald Remote Keys" : "Accessibility required")
+                : RemoteShortcutHost.supported(this, selected)
+                ? RemoteShortcutHost.MODES[selected] : "Unavailable · use Home Assistant";
+        boolean hud = RemoteShortcutHost.targetsHud(this);
         LinearLayout targetRow = valueRow("Shortcut opens", hud ? "HUD" : "Parked monitor", null);
         bindLeftToRail(targetRow);
         targetRow.setOnClickListener(v -> act(() -> {
-            MonitorShortcut.targetHud(this, !hud);
+            RemoteShortcutHost.targetHud(this, !hud);
             render(rows.indexOfChild(rows.getFocusedChild()));
         }));
         LinearLayout keyRow = valueRow("Remote shortcut", label, null);
         bindLeftToRail(keyRow);
         keyRow.setOnClickListener(v -> act(() -> {
-            if (!MonitorShortcut.available()) {
-                askForAccessibility();
+            if (!RemoteShortcutHost.available(this)) {
+                turnOnShortcut(provider);
                 return;
             }
             java.util.List<Integer> modes = new java.util.ArrayList<>();
             java.util.List<String> labels = new java.util.ArrayList<>();
-            for (int i = 0; i < MonitorShortcut.MODES.length; i++) if (MonitorShortcut.supported(i)) {
+            for (int i = 0; i < RemoteShortcutHost.MODES.length; i++) if (RemoteShortcutHost.supported(this, i)) {
                 modes.add(i);
-                labels.add(MonitorShortcut.MODES[i]);
+                labels.add(RemoteShortcutHost.MODES[i]);
             }
             showStyledListDialog(hud ? "Open HUD" : "Focus a parked monitor",
                     labels.toArray(new String[0]), null, modes.indexOf(selected), item -> {
                         int mode = modes.get(item);
-                        List<RemoteKeys.Mapping> learned = service == null ? new ArrayList<>() : service.storedRemoteKeys();
+                        HeraldService herald = service;
+                        HeraldService.RemoteKeySet seen = herald == null ? null : herald.remoteKeySet();
+                        List<RemoteKeys.Mapping> learned = seen == null ? new ArrayList<>() : seen.keys;
                         // Herald Free has one remote shortcut: a classic mode or a learned key (remote key triggers T03).
                         if (mode != 0 && !learned.isEmpty() && !activeEntitlements().isPro()) {
-                            confirm("Use " + MonitorShortcut.MODES[mode] + " instead of " + learned.get(0).name + "?",
+                            int expectedRevision = seen.revision;
+                            confirm("Use " + RemoteShortcutHost.MODES[mode] + " instead of " + learned.get(0).name + "?",
                                     "Free supports one shortcut. This removes your learned keys. Pro lets you keep both.",
                                     "Yes", () -> act(() -> {
-                                        putRemoteKeyList(new ArrayList<>());
-                                        MonitorShortcut.select(this, mode);
+                                        // One step, bound to the keys this dialog showed (ShortcutSwap): the keys
+                                        // stay unless the provider still runs the mode and nothing changed them.
+                                        try {
+                                            herald.replaceRemoteKeysWithShortcut(expectedRevision, mode);
+                                        } catch (Api.Failure refused) {
+                                            if (refused.status != 409) throw refused;
+                                            feedback(ShortcutSwap.REVISION_CHANGED.equals(refused.getMessage())
+                                                    ? "Your remote keys changed meanwhile. Nothing was removed."
+                                                    : shortcutName(provider) + " is disconnected. Nothing was removed.");
+                                        }
                                         rerender();
                                     }));
                             return;
                         }
-                        MonitorShortcut.select(this, mode);
+                        RemoteShortcutHost.select(this, mode);
                         rerender();
                     });
         }));
@@ -2461,6 +2472,29 @@ public final class SettingsActivity extends Activity {
     }
 
     private void rerender() { render(rows.indexOfChild(rows.getFocusedChild())); }
+
+    private static String shortcutName(String provider) {
+        return "addon".equals(provider) ? "Herald Remote Keys" : "Remote shortcut";
+    }
+
+    /**
+     * The shortcut is off. The add-on asks for Accessibility in its own setup screen; only the
+     * built-in shortcut uses Herald's disclosure dialog.
+     */
+    private void turnOnShortcut(String provider) {
+        if ("addon".equals(provider)) openRemoteKeysSetup();
+        else if ("builtin".equals(provider)) askForAccessibility();
+        else feedback("Remote keys aren’t available on this TV.");
+    }
+
+    private void openRemoteKeysSetup() {
+        try {
+            startActivity(new Intent().setComponent(new ComponentName(RemoteBridgeContract.ADDON_PACKAGE,
+                    RemoteBridgeContract.ADDON_SETUP_ACTIVITY)));
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            feedback("Open Herald Remote Keys from your apps to turn it on.");
+        }
+    }
 
     private void askForAccessibility() {
         ScrollView scroll = new ScrollView(this);
@@ -2483,9 +2517,16 @@ public final class SettingsActivity extends Activity {
         TextView notHead = heading(body, "What it does not do", .0195f, BLUE, true);
         notHead.setPadding(0, sh(.014f), 0, sh(.003f));
         TextView notBody = heading(body,
-                "This service never reads the screen, inspects apps or passwords, logs keystrokes or sends data to the cloud or third parties. Button events go only to your paired Home Assistant server on your local network.",
+                "This service never reads the screen, inspects apps or passwords, or keeps a record of the keys you press.",
                 .0185f, MUTED, false);
         notBody.setLineSpacing(0f, 1.25f);
+
+        TextView sharesHead = heading(body, "What it shares", .0195f, BLUE, true);
+        sharesHead.setPadding(0, sh(.014f), 0, sh(.003f));
+        TextView sharesBody = heading(body,
+                "If you assign a button to send an event, Herald shares its configured ID, name and gesture with your full-access paired clients, including Home Assistant, and with your MQTT broker if you have enabled MQTT. Buttons assigned to open the HUD or focus a monitor do not send those events.",
+                .0185f, MUTED, false);
+        sharesBody.setLineSpacing(0f, 1.25f);
 
         TextView opt = heading(body,
                 "This permission is optional. Notifications, cameras, announcements and Home Assistant controls work without it. Turn it off anytime in Android Accessibility settings.",
@@ -2535,16 +2576,18 @@ public final class SettingsActivity extends Activity {
 
     private void testRemoteButton(HeraldService herald) {
         // Stay out of the permission and editing flows, even with a full Free mapping list.
-        if (!MonitorShortcut.available()) {
-            feedback("Turn on Remote shortcut in Android Accessibility to test a button.");
+        String provider = RemoteShortcutHost.provider(this);
+        if (!RemoteShortcutHost.available(this)) {
+            if ("addon".equals(provider)) openRemoteKeysSetup();
+            else feedback("Turn on Remote shortcut in Android Accessibility to test a button.");
             return;
         }
         java.util.concurrent.CompletableFuture<Map<String, Object>> capture;
         try {
-            capture = MonitorShortcut.beginCapture(true);
+            capture = RemoteShortcutHost.beginCapture(this, true);
         } catch (Api.Failure error) {
             feedback("learning".equals(error.getMessage()) ? "Already waiting for another button."
-                    : "Remote shortcut is disconnected.");
+                    : shortcutName(provider) + " is disconnected.");
             return;
         }
         TextView message = keyTestMessage("Press a spare button within 20 seconds. "
@@ -2562,7 +2605,8 @@ public final class SettingsActivity extends Activity {
             if (keyTest != wait || !wait.isShowing() || !started || isFinishing() || isDestroyed()) return;
             wait.dismiss();
             String summary;
-            if (error != null) summary = "Remote shortcut disconnected. Check Android Accessibility.";
+            if (error != null) summary = "addon".equals(provider) ? "Herald Remote Keys disconnected. Open it to check."
+                    : "Remote shortcut disconnected. Check Android Accessibility.";
             else if (result == null) summary = "Herald didn’t detect a supported button. Try another. "
                     + "Some buttons go directly to the TV or soundbar.";
             else summary = RemoteKeys.testResult(herald.storedRemoteKeys(),
@@ -2616,8 +2660,8 @@ public final class SettingsActivity extends Activity {
             feedback("Herald keeps up to " + RemoteKeys.MAX_KEYS + " remote keys.");
             return;
         }
-        if (!MonitorShortcut.available()) {
-            askForAccessibility();
+        if (!RemoteShortcutHost.available(this)) {
+            turnOnShortcut(RemoteShortcutHost.provider(this));
             return;
         }
         confirm("Add a remote key", "Press the button you want to use within 20 seconds.", "Start", () -> {
@@ -2644,7 +2688,7 @@ public final class SettingsActivity extends Activity {
                 return;
             }
             if (failure.status == 409 && "shortcut off".equals(failure.getMessage())) {
-                askForAccessibility();
+                turnOnShortcut(RemoteShortcutHost.provider(this));
                 return;
             }
             if (failure.status == 409 && "learning".equals(failure.getMessage())) {
@@ -2680,11 +2724,11 @@ public final class SettingsActivity extends Activity {
         key.put("keep_normal", false);
         List<Object> next = RemoteKeys.toJson(keys);
         next.add(key);
-        int classic = MonitorShortcut.mode(this);
+        int classic = RemoteShortcutHost.mode(this);
         putRemoteKeyList(next);
         // Saving a Free key turns the classic mode off (HeraldService.putRemoteKeys); say so.
-        if (!pro && classic != 0 && MonitorShortcut.mode(this) == 0)
-            feedback(MonitorShortcut.MODES[classic] + " is off now. Herald Free has one remote shortcut.");
+        if (!pro && classic != 0 && RemoteShortcutHost.mode(this) == 0)
+            feedback(RemoteShortcutHost.MODES[classic] + " is off now. Herald Free has one remote shortcut.");
         rerender();
         remoteKeyEditor(id, device);
     }
@@ -2853,7 +2897,8 @@ public final class SettingsActivity extends Activity {
     }
 
     private void demoRoom() {
-        SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(HeraldService.detectEdition(this));
+        SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(HeraldService.detectEdition(this),
+                RemoteShortcutHost.supportedByBuildOrAddon(this));
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         heading(body, "Press OK to try a tile. Your devices won’t change.",
@@ -2882,7 +2927,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private void addProFeatureGrid(boolean unlocked) {
-        boolean remote = "remote_shortcut".equals(HeraldService.detectEdition(this));
+        boolean remote = RemoteShortcutHost.supportedByBuildOrAddon(this);
         if (!unlocked) action("Try a sample room · no changes to your devices", this::demoRoom);
         String[][] features = new String[][]{
                 {"mdi:monitor-dashboard", "Dashboards & Metrics", "See dashboards, web cards and live readings over your show."},
@@ -3226,8 +3271,9 @@ public final class SettingsActivity extends Activity {
         heading(hero, "No subscription. Home Assistant shares Pro with your other paired TVs.",
                 .0195f, MUTED, false);
 
-        if ("standard".equals(HeraldService.detectEdition(this))) {
-            heading(hero, "Remote keys need the Remote shortcut APK, even with Pro.", .019f, MUTED, false);
+        if ("standard".equals(HeraldService.detectEdition(this)) && !RemoteShortcutHost.supportedByBuildOrAddon(this)) {
+            heading(hero, "Remote keys need the Herald Remote Keys add-on or the Remote shortcut APK, even with Pro.",
+                    .019f, MUTED, false);
         }
         if (proError != null) {
             TextView err = heading(hero, proError, .0195f, RED, false);
@@ -3425,6 +3471,7 @@ public final class SettingsActivity extends Activity {
 
     private void showUpdateDialog(String edition, String editionLabel) {
         String shortPath = "remote_shortcut".equals(edition) ? "/dl/remote-shortcut" : "/dl/standard";
+        String downloaderCode = "remote_shortcut".equals(edition) ? "9414112" : "7352769";
         String shortUrl = Entitlements.PRO_BASE_URL + shortPath;
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.HORIZONTAL);
@@ -3457,7 +3504,7 @@ public final class SettingsActivity extends Activity {
         info.addView(link);
 
         TextView note = new TextView(this);
-        note.setText("Use Downloader, Obtainium or Home Assistant with ADB. Herald never asks for Install unknown apps.");
+        note.setText("Use Downloader (code " + downloaderCode + "), Obtainium or Home Assistant with ADB. Herald never asks for Install unknown apps.");
         note.setTextColor(MUTED);
         note.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.018f));
         note.setLineSpacing(0f, 1.25f);
@@ -3466,7 +3513,9 @@ public final class SettingsActivity extends Activity {
 
         if ("standard".equals(edition)) {
             TextView switchNote = new TextView(this);
-            switchNote.setText("For remote keys, Home and Back commands or current app and media details, install the Remote shortcut APK over Herald from herald.tbrkr.co/dl/remote-shortcut.");
+            switchNote.setText(RemoteShortcutHost.supportedByBuildOrAddon(this)
+                    ? "Herald Remote Keys runs your remote keys and Home and Back commands. For current app and media details, install the Remote shortcut APK over Herald from herald.tbrkr.co/dl/remote-shortcut (Downloader code 9414112)."
+                    : "For remote keys and Home and Back commands, install the Herald Remote Keys add-on. For current app and media details too, install the Remote shortcut APK over Herald from herald.tbrkr.co/dl/remote-shortcut (Downloader code 9414112).");
             switchNote.setTextColor(MUTED);
             switchNote.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
             switchNote.setLineSpacing(0f, 1.25f);
@@ -3536,8 +3585,11 @@ public final class SettingsActivity extends Activity {
                 : "remote_shortcut".equals(edition) ? "Remote shortcut" : "Standard";
         line("Herald " + HeraldService.VERSION);
         line("Edition  " + editionLabel);
+        boolean addon = "addon".equals(RemoteShortcutHost.provider(this));
+        if (addon) line("Remote keys  Herald Remote Keys add-on");
         if ("standard".equals(edition)) {
-            line("For remote keys, current app and media details, see Update Herald for the Remote shortcut APK.");
+            line(addon ? "For current app and media details, see Update Herald for the Remote shortcut APK."
+                    : "For remote keys, install the Herald Remote Keys add-on. For current app and media details, see Update Herald for the Remote shortcut APK.");
         }
         privacyRow();
         if (!Entitlements.isPlayBuild()) {

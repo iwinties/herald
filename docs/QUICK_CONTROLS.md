@@ -111,7 +111,7 @@ Short codes need an online lookup. Full design codes work locally. Gallery count
 2. Under **Entities to show**, choose up to 3 entities with Free or 10 with [Herald Pro](https://herald.tbrkr.co/#pro). The TV keeps your order.
 3. Choose **Control appearance**, **HUD position** (default **Bottom right**), **Bar layout** and **Look**. Open **Panel and dock**, **HUD behavior and labels** or **Advanced YAML overrides** for more options.
 4. Choose **Save controls**. To shorten names, select **Customize entity labels next** before saving, then edit the names and choose **Save labels**.
-5. Open the HUD. In the Remote shortcut edition, enable **Hold Back** and set **Display → More options → Shortcut opens → HUD**, then hold Back. On either edition, call `herald.set_hud` with `state: open` or toggle `switch.<tv>_hud`.
+5. Open the HUD. With the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), enable **Hold Back** and set **Display → More options → Shortcut opens → HUD**, then hold Back. On every edition, call `herald.set_hud` with `state: open`, toggle `switch.<tv>_hud` or [map a remote button](SETUP.md#open-the-hud-from-a-remote-mapper) to Herald’s **Open HUD** shortcut.
 
 With a Quick Controls drawer or `hud_close_visibility: never`, the HUD focuses the first control. Press **OK** to use it.
 

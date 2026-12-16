@@ -72,7 +72,7 @@ Use the [doorbell camera wall blueprint](../blueprints/automation/herald/doorbel
 
 ## Toggle from a remote
 
-On the Remote shortcut edition with Pro, assign a supported key to a Home Assistant trigger. Select the resulting Herald remote event entity in the one-camera blueprint. Use `single_press` (default), `multi_press` or `long_press_start` to match the assignment. The first press opens the camera on the originating TV. The next closes that shortcut’s card. A TV selection can restrict which TVs respond. The shortcut does not clear a motion card for the same camera. [Set up a remote key](SETUP.md#remote-keys)
+With Pro, on the Remote shortcut edition or with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), assign a supported key to a Home Assistant trigger. Select the resulting Herald remote event entity in the one-camera blueprint. Use `single_press` (default), `multi_press` or `long_press_start` to match the assignment. The first press opens the camera on the originating TV. The next closes that shortcut’s card. A TV selection can restrict which TVs respond. The shortcut does not clear a motion card for the same camera. [Set up a remote key](SETUP.md#remote-keys)
 
 ## Frame a camera
 

@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp" android:height="96dp"
+    android:viewportWidth="128" android:viewportHeight="128">
+    <!-- A TV remote whose centre key sends Herald's signal: the Herald Remote Keys mark. -->
+    <path android:fillColor="#D98408"
+        android:pathData="M56,12H72A16,16 0,0 1,88 28V104A16,16 0,0 1,72 120H56A16,16 0,0 1,40 104V28A16,16 0,0 1,56 12Z"/>
+    <path android:fillColor="#FFE9BC"
+        android:pathData="M56,8H72A16,16 0,0 1,88 24V100A16,16 0,0 1,72 116H56A16,16 0,0 1,40 100V24A16,16 0,0 1,56 8Z"/>
+    <path android:fillColor="#102D51"
+        android:pathData="M49,40a15,15 0,1 0,30 0a15,15 0,1 0,-30 0Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M57,40a7,7 0,1 0,14 0a7,7 0,1 0,-14 0Z"/>
+    <path android:fillColor="#102D51"
+        android:pathData="M51,70a5,5 0,1 0,10 0a5,5 0,1 0,-10 0Z M67,70a5,5 0,1 0,10 0a5,5 0,1 0,-10 0Z M51,86a5,5 0,1 0,10 0a5,5 0,1 0,-10 0Z M67,86a5,5 0,1 0,10 0a5,5 0,1 0,-10 0Z"/>
+    <path android:fillColor="#FF6556"
+        android:pathData="M56,99H72V105H56Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M92,30 L110,13 L114,21 L95,34 Z M97,43 L119,38 L116,49 L97,47 Z"/>
+</vector>

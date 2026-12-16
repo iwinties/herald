@@ -1,0 +1,8 @@
+<resources>
+    <!-- Herald's ink, with a teal key accent so the add-on reads as its own app on the home screen. -->
+    <color name="remote_ink">#1E2A38</color>
+    <color name="remote_panel">#263546</color>
+    <color name="remote_accent">#2EC4B6</color>
+    <color name="remote_text">#FFFFFF</color>
+    <color name="remote_muted">#B8C4D2</color>
+</resources>

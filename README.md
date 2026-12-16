@@ -6,7 +6,7 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 [![Four Herald overlays on one TV. A package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
-**New in 0.9.0** · Richer [Quick Controls](docs/QUICK_CONTROLS.md#a-second-action-on-one-tile) for thermostats, media players and covers (with hold-**OK** secondary arrows and [`herald.set_quick_controls`](docs/QUICK_CONTROLS.md#change-the-panel-from-an-automation) on Pro), full-opacity cards on Android 12+, standalone [smart-home & MQTT guides](docs/WITHOUT_HOME_ASSISTANT.md), and the local TV Companion protocol.
+**New in 0.9.1** · Standalone zero-network **[Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on)** (`co.tbrkr.herald.remote`) for Standard & Google Play TVs, zero-permission [remote mapper intents & launcher shortcuts](docs/SETUP.md#open-the-hud-from-a-remote-mapper), Home Assistant Play repair-only ADB recovery, and the **Message my TV** blueprint. Builds on 0.9.0’s [Quick Controls](docs/QUICK_CONTROLS.md#a-second-action-on-one-tile), full-opacity Android 12+ cards, [MQTT guides](docs/WITHOUT_HOME_ASSISTANT.md), and Companion protocol.
 
 **Companion apps for iPhone and Android are in beta** · Pair a phone with the TV by QR code to send cards, photos, voice notes and cameras, and get the TV remote’s reply back on the phone. No Home Assistant needed. Free to join at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta), and feedback from different TVs helps most.
 
@@ -37,6 +37,7 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 |---|---|
 | **Standard** · `herald-<version>.apk` | Start here for cards, cameras and controls. This edition omits Accessibility, Usage Access and Notification Access. |
 | **Remote shortcut** · `herald-<version>-remote-shortcut.apk` | Choose this for remote keys or Home and Back commands (Accessibility), the current app (Usage Access) or media details and artwork (Notification Access). Each permission is optional. |
+| **Herald Remote Keys add-on** · `herald-<version>-remote-keys.apk` | Add remote keys and Home and Back commands to **Standard** or Herald from **Google Play**. This separate app holds the Accessibility permission, has no internet access and talks only to Herald on the TV. You don’t need it with Remote shortcut. [Set up the add-on](docs/SETUP.md#herald-remote-keys-add-on) |
 
 You can [use Herald without Home Assistant](docs/STANDALONE.md). Build a TV request in [Design Studio](https://herald.tbrkr.co/editor.html?mode=direct&ref=github) or try a Frigate person alert with Node-RED. [Send cards and get button presses over MQTT](docs/WITHOUT_HOME_ASSISTANT.md) with Homey, openHAB, ioBroker, Node-RED, Jeedom or Hubitat. The hub recipes follow each project’s docs and haven’t been tested on a real hub.
 
@@ -78,7 +79,7 @@ Free includes unlimited local notifications, live cameras, animated GIFs and voi
 | [Typography](docs/STYLES.md#individual-typography) | Shared font, weight and size, the Google Fonts picker and tooltip settings | Separate fonts, weights and sizes for titles, messages, button labels and chip text |
 | Design Studio | Unlimited previews and YAML copies. One free import per Home Assistant installation, shared across TVs | Unlimited imports on Pro TVs and theme sharing |
 
-Remote keys and the Home and Back commands require the Remote shortcut edition and Accessibility. Your first successful import of a Free design includes 24 hours of adjustments on the same TV. Keep its name and type the same. [How imports work after an update](docs/QUICK_CONTROLS.md#apply-to-one-tv).
+Remote keys and the Home and Back commands need Android Accessibility, either in the Remote shortcut edition or in the [Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on) next to Standard or Google Play. Every edition can [open the HUD or focus a camera from a remote mapper](docs/SETUP.md#open-the-hud-from-a-remote-mapper) without Accessibility. Your first successful import of a Free design includes 24 hours of adjustments on the same TV. Keep its name and type the same. [How imports work after an update](docs/QUICK_CONTROLS.md#apply-to-one-tv).
 
 To activate a GitHub edition, open **Herald Pro → Activate by phone** on the TV and scan the QR code. Home Assistant can sync the household license to your other paired TVs. Herald verifies the signed license offline.
 
@@ -87,6 +88,6 @@ To activate a GitHub edition, open **Herald Pro → Activate by phone** on the T
 - [Home Assistant features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
 - [Herald without Home Assistant](docs/WITHOUT_HOME_ASSISTANT.md) · [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md) · [MQTT topics](docs/MQTT.md) · [ntfy](docs/NTFY.md)
 - [Local HTTPS API and events](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [0.9.0 changes and upgrade notes](CHANGELOG.md#090) · [iOS & Android beta](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [0.9.1 changes and upgrade notes](CHANGELOG.md#091) · [iOS & Android beta](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

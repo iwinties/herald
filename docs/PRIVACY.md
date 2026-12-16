@@ -4,10 +4,11 @@ Herald shows cards and plays announcements on your TV. You can use it without an
 
 ## Herald Companion apps (iOS and Android)
 
-Herald Companion talks directly to the TVs you pair over your local network using HTTPS pinned to each TV’s certificate. The companion apps have no accounts, no cloud relay, and no tracking or analytics (Apple App Privacy: **Data Not Collected**). They contact `herald.tbrkr.co` only to verify a [Google Play](#google-play-purchases) or [App Store](#apple-app-store-purchases) purchase of Herald Pro. Shared theme codes are looked up by the paired TV on demand, not by the phone.
+Herald Companion talks directly to the TVs you pair over your local network or an optional private route using HTTPS pinned to each TV’s certificate. The companion apps have no accounts, no cloud relay, and no tracking or analytics (Apple App Privacy: **Data Not Collected**). They contact `herald.tbrkr.co` only to verify a [Google Play](#google-play-purchases) or [App Store](#apple-app-store-purchases) purchase of Herald Pro. Shared theme codes are looked up by the paired TV on demand, not by the phone.
 
 - **Local pairings & QR code camera:** Tokens and certificate pins are stored only in device-local iOS Keychain (never synced to iCloud or other-device backups) or Android Keystore (never backed up to cloud). Optional camera permission is used exclusively on-device to scan the pairing QR code displayed on your TV (which holds the TV’s local IPv4 address, port, certificate fingerprint prefix, requested role, and 6-digit code, expiring in two minutes). No camera video is recorded, stored, or uploaded.
-- **Messages, photos, timers, and voice notes:** Cards, live countdown timers, and announcements travel only between your phone and the paired TV. Remote replies return privately to the sending phone and stay out of Home Assistant, MQTT, and Studio. Photos selected from your library or Android Share Sheet are downscaled and EXIF/GPS-stripped on-device before uploading directly to your TV over pinned LAN HTTPS; the TV keeps up to four photos per phone in private cache for ten minutes, isolates them to the uploading phone, and deletes them on restart or phone removal. The microphone is on only while recording a voice note, and the clip is deleted from the phone once sent or discarded.
+- **Private connections and replies** — A saved private address and mobile data preference stay with the pairing. Any paired action can use that route. Your network or VPN provider may see connection metadata. A display receipt means the card reached the display. Only a reply button records a choice. By default the phone holds results in memory. The reply inbox and optional saving require Herald Pro. If Pro ends, saving pauses and the phone hides earlier replies. You can still erase them by turning saving off. With saving enabled, up to 20 answers per TV with a short preview and receipt time stay in the device-protected pairing store. Clear them in the TV’s settings on the phone, switch saving off or forget the TV.
+- **Messages, photos, timers, and voice notes:** Cards, live countdown timers, and announcements travel only between your phone and the paired TV. Remote replies return privately to the sending phone and stay out of Home Assistant, MQTT, and Studio. Photos selected from your library or Android Share Sheet are downscaled and EXIF/GPS-stripped on-device before uploading directly to your TV over pinned HTTPS; the TV keeps up to four photos per phone in private cache for ten minutes, isolates them to the uploading phone, and deletes them on restart or phone removal. The microphone is on only while recording a voice note, and the clip is deleted from the phone once sent or discarded.
 - **Cameras and Manager access:** *Household* phones see only camera names chosen by the TV owner, never URLs or video frames. If you explicitly pair a phone as *Manager*, it can manage TV settings, remote/app playback, and timer chips; fetched TV secrets (MQTT password, ntfy token, camera source URLs, and exported Pro tokens) remain masked in screen memory only, are never written to phone disk or logs, and are cleared when leaving the screen or backgrounding the app.
 - **Optional phone alert forwarding & call pause:** Off by default. Android uses Android’s standard Notification Listener (never Accessibility) with a default-deny app list, plus an opt-in incoming-call rule that can pause a Manager-paired TV locally when your phone rings. iOS never reads notifications in the background; it only receives text passed by an iOS Shortcuts automation you configure. Filters run strictly on-device, sign-in codes and passwords are skipped automatically, and no message history is retained.
 
@@ -75,7 +76,9 @@ With **One reply across TVs** enabled, Home Assistant keeps the current visit in
 
 ## Phones
 
-The 0.9 companion preview sends messages, photos, answers and announcements directly between the phone and the paired TV over local HTTPS. Everyone watching or listening can see or hear what you send. A configured speech engine may have its own network policy. The TV temporarily queues a voice note for playback. A job record uses a scoped request ID and outcome. Replies stay in recent TV memory until expiry or eviction. Herald does not forward phone answers to Home Assistant, MQTT or Studio.
+The optional [Message my TV blueprint](HOME_ASSISTANT.md#message-my-tv) sends a separate Home Assistant card. Its draft, activity and reply can be visible in Home Assistant and history. The selected answer travels through your configured mobile notification service and may appear on a lock screen. The blueprint has no access to private Companion replies.
+
+The 0.9 companion preview sends messages, photos, answers and announcements directly between the phone and the paired TV over pinned HTTPS. Everyone watching or listening can see or hear what you send. A configured speech engine may have its own network policy. The TV temporarily queues a voice note for playback. A job record uses a scoped request ID and outcome. The TV holds up to 64 recent card details in memory for up to ten minutes after closure. Restarting clears them. Herald does not forward phone answers to Home Assistant, MQTT or Studio.
 
 The TV keeps the last four photos from each phone in its private cache for ten minutes. It also deletes them when Herald restarts and within 30 seconds after you remove the phone. A photo works only on cards from the phone that sent it. Everyone watching can see it while the card is up. Photos stay out of settings backups.
 
@@ -122,7 +125,7 @@ The Remote shortcut edition offers two optional permissions. Standard and Google
 
 Herald sends other data only to paired clients and the Home Assistant, MQTT, ntfy, media and dashboard servers you configure, with the optional Studio, font, update and activation services described here.
 
-- An MQTT broker can receive identifiers, state and events. You can use MQTT with or without TLS.
+- An MQTT broker can receive identifiers, state and events, including remote button events (`remote.key`). You can use MQTT with or without TLS.
 - An ntfy server receives the requested topic names and any access token you set. Private addresses can use HTTP.
 - Servers for images, audio, video and dashboard cards see the TV’s requests and connection. This includes `web` URLs and resources a page loads in Android WebView. Media and web URLs may use unencrypted HTTP.
 - The optional TvOverlay input uses plain HTTP and a sender allowlist. Allowed senders can read this TV’s name, ID, Herald version, screen state and [a few display settings](COMPAT.md#status).
@@ -207,12 +210,23 @@ The TV stores its identity, settings, paired client names and token hashes. Opti
 
 Standard and Google Play declare no Android Accessibility service, Usage Access or Notification Access.
 
-The Remote shortcut edition uses Android’s **AccessibilityService API** only if you enable Remote shortcut or Remote keys. The same limits apply to any future build that declares the optional service.
+The Remote shortcut edition, and the separate [Herald Remote Keys add-on](#herald-remote-keys-add-on) for Standard and Google Play, use Android’s **AccessibilityService API** only if you turn it on for them. The same limits apply to any future build that declares the optional service.
 
-- Herald detects the physical remote buttons you choose while other apps are open. It can also run Home and Back commands from a paired local client.
-- Screen reading is disabled. Herald requests no accessibility events, reads no screen content or text and keeps no key history.
-- The TV processes presses locally. Only configured button events go to the local Home Assistant server you paired.
+- They detect the physical remote buttons you choose while other apps are open. They can also run Home and Back commands from a paired local client.
+- Screen reading is disabled. They request no accessibility events, read no screen content or text and keep no key history.
+- The TV processes presses locally. A shortcut that opens the HUD or focuses a camera stays on the TV. A learned key set to send a Home Assistant event (Pro) makes Herald send a `remote.key` event with the key’s ID, name and gesture (press, double press or hold). Herald sends it to every full-access client you paired, such as Home Assistant, and publishes it to your MQTT broker if you set up MQTT.
 - This permission starts off. Turn off the feature in Herald or revoke permission anytime in Android Accessibility settings.
+
+#### Herald Remote Keys add-on
+
+Herald Remote Keys (`co.tbrkr.herald.remote`, `herald-<version>-remote-keys.apk`) is a separate app with its own permissions.
+
+- It declares no `INTERNET` permission, so it can’t send anything off the TV. It has no Usage Access, Notification Access or overlay permission, and no purchases.
+- It talks only to Herald (`co.tbrkr.herald`) on the same TV, through an Android bound service guarded by Herald’s signature permission `co.tbrkr.herald.permission.REMOTE_BRIDGE`. Android grants that permission only to apps signed with Herald’s key. Each app also checks every message: it must come from the other app’s Android user ID with a matching signature.
+- It stays idle until you agree to its AccessibilityService API disclosure in the app, even if Accessibility was turned on another way (over ADB, for example). Until then it filters no keys and doesn’t connect to Herald.
+- It tells Herald which shortcut or learned key you pressed and the gesture. Herald then acts as described above. When Herald learns or tests a button, it sends Herald that button’s key code and name and the remote’s device name and identifier. It runs Home or Back only when Herald asks for a paired client.
+- It stores three settings on the TV: your answer to its AccessibilityService API disclosure, whether it sent you to Accessibility settings (cleared once the service is on) and whether the TV has no Accessibility settings screen. It keeps no record of key presses.
+- To stop it, turn it off in Android Accessibility settings or uninstall it. Herald reports the shortcut as off right away.
 
 ### Camera diagnostics
 

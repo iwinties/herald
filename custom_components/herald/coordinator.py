@@ -35,6 +35,39 @@ def shortcut_in_use(shortcut):
     return shortcut.get("mode") not in (None, "off") or (isinstance(active, int) and active > 0)
 
 
+def shortcut_signal(entry_id):
+    """Dispatcher signal sent when a TV starts reporting remote_shortcut after setup."""
+    return f"herald_shortcut_{entry_id}"
+
+
+def remote_keys_signal(entry_id):
+    return f"herald_remote_keys_{entry_id}"
+
+
+SHORTCUT_PROVIDERS = ("builtin", "addon")
+
+
+def shortcut_provider(data):
+    """The service a status says runs the remote shortcut: builtin, addon, or None when it names neither.
+
+    A shortcut without a provider is Herald's own only on a Remote shortcut edition receiver from before
+    the add-on; it never counts as the add-on.
+    """
+    data = data if isinstance(data, dict) else {}
+    shortcut = data.get("remote_shortcut")
+    if not isinstance(shortcut, dict):
+        return None
+    provider = shortcut.get("provider")
+    if provider is None and data.get("edition") == "remote_shortcut":
+        return "builtin"
+    return provider if provider in SHORTCUT_PROVIDERS else None
+
+
+def _stored_keys(shortcut):
+    keys = shortcut.get("keys")
+    return isinstance(keys, int) and not isinstance(keys, bool) and keys > 0
+
+
 def writable(value, parent=None):
     if isinstance(value, dict):
         return {
@@ -96,6 +129,30 @@ class Box(DataUpdateCoordinator):
         self.quick_controls = None
         self.remote_keys = None
         self._remote_keys_task = None
+        # What the last status said about remote keys and the shortcut (PLAN-20261215-remote-keys-addon T06).
+        # None until the first status, so setup's own first look is not a change.
+        self._remote_keys_capable = None
+        self._shortcut_reported = None
+        self._last_shortcut_provider = None
+        self._shortcut_provider_seq = 0
+        # True once this provider's shortcut was seen enabled and bound since it last appeared.
+        self._shortcut_seen_bound = False
+        self._shortcut_seen_bound_seq = 0
+        # The provider whose time off shortcut_off_since counts and whose repair the issue offers.
+        self._shortcut_off_provider = None
+        # Remote keys belong to one (provider, generation). The generation moves on whenever the capability
+        # or the provider changes; every fetch is numbered, so a reply from an older generation, or one older
+        # than the reply already kept, is dropped. Entities stay unavailable until the current generation's
+        # keys are in.
+        self._remote_keys_owner = None
+        self._remote_keys_owner_seq = 0
+        self._remote_keys_generation = 0
+        self._remote_keys_fetches = 0
+        self._remote_keys_kept_fetch = 0
+        self._remote_keys_reconciled = None
+        # Monotonic status read ordering: a slower concurrent status fetch never regresses a newer one.
+        self._status_seq = 0
+        self._applied_status_seq = 0
         self.tv_apps = []
         self._tv_apps_at = 0.0
         self._tv_apps_task = None
@@ -205,11 +262,186 @@ class Box(DataUpdateCoordinator):
     def shortcut_issue_id(self):
         return f"shortcut_off_{self.entry.entry_id}"
 
+    def _begin_status_read(self):
+        self._status_seq += 1
+        return self._status_seq
+
+    def _apply_status(self, seq, data):
+        if seq > self._applied_status_seq:
+            self._applied_status_seq = seq
+            self._track_remote_capability(data, seq)
+            self._check_shortcut(data)
+            return True
+        # An older concurrent status read finished after a newer one: keep self.data on the newer status,
+        # but honor any intervening removal, provider switch or capability drop that occurred after the
+        # positive bind or key-generation evidence the newer status inherited.
+        shortcut = data.get("remote_shortcut")
+        reported = isinstance(shortcut, dict)
+        provider = shortcut.get("provider") if reported else None
+        capable = data.get("remote_keys_v1") is True
+        coherent_shortcut = reported and (provider != "addon" or capable)
+        effective_provider = provider if coherent_shortcut else None
+        if (
+            (not coherent_shortcut or effective_provider != self._last_shortcut_provider)
+            and seq > self._shortcut_seen_bound_seq
+            and seq > self._shortcut_provider_seq
+        ):
+            self._shortcut_seen_bound = False
+            self._shortcut_seen_bound_seq = 0
+            self._shortcut_provider_seq = self._applied_status_seq
+            self.shortcut_off_since = None
+            ir.async_delete_issue(self.hass, DOMAIN, self.shortcut_issue_id())
+            if isinstance(self.data, dict):
+                self._check_shortcut(self.data)
+        if (capable, provider) != self._remote_keys_owner and seq > self._remote_keys_owner_seq:
+            self._remote_keys_owner_seq = self._applied_status_seq
+            self._remote_keys_generation += 1
+            self.remote_keys = None
+            async_dispatcher_send(self.hass, remote_keys_signal(self.entry.entry_id))
+            if self._remote_keys_capable:
+                self._remote_keys_task = self.hass.async_create_task(
+                    self.async_refresh_remote_keys(force=True)
+                )
+        return False
+
+    def _track_remote_capability(self, data, seq=None):
+        """Follow remote keys and the remote shortcut appearing, going away and changing provider.
+
+        Runs once per fresh status, before _check_shortcut (which reads _shortcut_seen_bound) and
+        before self.data holds the new status (PLAN-20261215-remote-keys-addon T06).
+        """
+        shortcut = data.get("remote_shortcut")
+        reported = isinstance(shortcut, dict)
+        provider = shortcut.get("provider") if reported else None
+        capable = data.get("remote_keys_v1") is True
+        coherent_shortcut = reported and (provider != "addon" or capable)
+        effective_provider = provider if coherent_shortcut else None
+        was_reported = self._shortcut_reported
+        if not coherent_shortcut or effective_provider != self._last_shortcut_provider:
+            # A new, returning, capability-dropped or different provider must be seen bound again
+            # before its default mode or ADB repair counts.
+            self._shortcut_seen_bound = False
+            self._shortcut_seen_bound_seq = 0
+            if seq is not None:
+                self._shortcut_provider_seq = seq
+            self.shortcut_off_since = None
+            ir.async_delete_issue(self.hass, DOMAIN, self.shortcut_issue_id())
+        if coherent_shortcut and shortcut.get("enabled") is True and shortcut.get("bound") is True:
+            self._shortcut_seen_bound = True
+            if seq is not None and seq > self._shortcut_seen_bound_seq:
+                self._shortcut_seen_bound_seq = seq
+        self._shortcut_reported = reported
+        self._last_shortcut_provider = effective_provider
+        self._remote_keys_capable = capable
+        owner = (capable, provider)
+        if owner != self._remote_keys_owner:
+            # Capability lost or back, or another provider: a new generation. Replies still on their way
+            # belong to the old one and are dropped; entities wait for this generation's keys.
+            self._remote_keys_owner = owner
+            if seq is not None:
+                self._remote_keys_owner_seq = seq
+            self._remote_keys_generation += 1
+            self.remote_keys = None
+            async_dispatcher_send(self.hass, remote_keys_signal(self.entry.entry_id))
+            if capable:
+                self._remote_keys_task = self.hass.async_create_task(
+                    self.async_refresh_remote_keys(force=True)
+                )
+        elif (
+            capable
+            and self._remote_keys_reconciled != self._remote_keys_generation
+            and (self._remote_keys_task is None or self._remote_keys_task.done())
+        ):
+            # The generation's fetch failed: try again with this status.
+            self._remote_keys_task = self.hass.async_create_task(
+                self.async_refresh_remote_keys(force=True)
+            )
+        if reported and was_reported is not True:
+            async_dispatcher_send(self.hass, shortcut_signal(self.entry.entry_id))
+
+    @property
+    def remote_keys_ready(self):
+        """The TV offers remote keys and the keys of the current provider and generation are in."""
+        return (
+            (self.data or {}).get("remote_keys_v1") is True
+            and self._remote_keys_capable is True
+            and self._remote_keys_reconciled == self._remote_keys_generation
+        )
+
+    def _shortcut_needs_service(self, shortcut):
+        """A set-up shortcut mode or learned key needs the service (for raising an alert)."""
+        in_use = shortcut_in_use(shortcut)
+        if (
+            in_use
+            and shortcut.get("provider") == "addon"
+            and not self._shortcut_seen_bound
+            and not _stored_keys(shortcut)
+        ):
+            # A Herald Remote Keys add-on never seen on, with no learned keys, still waits for the person to turn
+            # it on in Accessibility (its consent screen). Its default mode alone raises no alert.
+            return False
+        return in_use
+
+    def _shortcut_may_enable_over_adb(self, shortcut, data=None):
+        """Whether Home Assistant may enable this shortcut provider over ADB.
+
+        Saved keys belong to Herald and can survive a provider switch or add-on reinstall, so they may raise
+        an informational shortcut_off prompt but never authorize first-time ADB enablement of an add-on that
+        has not been observed coherently capable and bound (affirmative consent in Herald Remote Keys Setup).
+        """
+        if not self._shortcut_needs_service(shortcut):
+            return False
+        if shortcut.get("provider") == "addon":
+            if not self._shortcut_seen_bound:
+                return False
+            if data is not None and data.get("remote_keys_v1") is not True:
+                return False
+        return True
+
+    def shortcut_fixable(self, data):
+        """Whether this TV's options allow Home Assistant to turn the shortcut on over ADB."""
+        options = self.entry.options or {}
+        # Play TVs never take APK updates over ADB; their repair-only ADB recovery option allows just this fix.
+        return bool(
+            (options.get("adb_update_enabled") and options.get("adb_restart_enabled", True))
+            if (data or {}).get("edition") != "play"
+            else options.get("adb_recovery_enabled")
+        )
+
+    def shortcut_repair_refusal(self, provider):
+        """Why the shortcut_off repair for provider must not use ADB now, or None when it may.
+
+        Judged on the status this coordinator holds now, so call it right after a refresh and again just
+        before ADB: the TV can switch provider, and the person can turn recovery off, while a repair is open.
+        """
+        data = self.data if self.last_update_success and isinstance(self.data, dict) else None
+        if data is None:
+            return "no_status"
+        live = shortcut_provider(data)
+        if live is None:
+            return "unknown_provider"
+        if live != provider:
+            return "provider_changed"
+        if not self.shortcut_fixable(data):
+            return "recovery_off"
+        if not self._shortcut_may_enable_over_adb(data.get("remote_shortcut"), data):
+            return "not_needed"
+        return None
+
     def _check_shortcut(self, data):
         """Raise shortcut_off after SHORTCUT_OFF_AFTER s of a set-up shortcut or learned key being off while the TV is on."""
         shortcut = data.get("remote_shortcut")
-        healthy = not shortcut_in_use(shortcut) or (
-            shortcut.get("enabled") is True and shortcut.get("bound") is True
+        provider = shortcut_provider(data)
+        if provider != self._shortcut_off_provider:
+            # Time off and an open repair belong to one service: start over for another one.
+            self._shortcut_off_provider = provider
+            self.shortcut_off_since = None
+            ir.async_delete_issue(self.hass, DOMAIN, self.shortcut_issue_id())
+        addon_missing_capability = provider == "addon" and data.get("remote_keys_v1") is not True
+        healthy = (
+            addon_missing_capability
+            or not self._shortcut_needs_service(shortcut)
+            or (shortcut.get("enabled") is True and shortcut.get("bound") is True)
         )
         if healthy:
             self.shortcut_off_since = None
@@ -222,8 +454,12 @@ class Box(DataUpdateCoordinator):
             self.shortcut_off_since = now
         if now - self.shortcut_off_since < const.SHORTCUT_OFF_AFTER:
             return
-        options = self.entry.options or {}
-        fixable = bool(options.get("adb_update_enabled") and options.get("adb_restart_enabled", True))
+        # A repair turns on exactly the service named here; without a known one (or add-on consent) it stays informational.
+        fixable = (
+            provider is not None
+            and self.shortcut_fixable(data)
+            and self._shortcut_may_enable_over_adb(shortcut, data)
+        )
         ir.async_create_issue(
             self.hass,
             DOMAIN,
@@ -234,7 +470,7 @@ class Box(DataUpdateCoordinator):
             # hassfest allows a description or a fix flow per translation key, not both.
             translation_key="shortcut_off_fix" if fixable else "shortcut_off",
             translation_placeholders={"name": self.entry.title},
-            data={"entry_id": self.entry.entry_id},
+            data={"entry_id": self.entry.entry_id, "provider": provider},
         )
 
     def overlay_issue_id(self):
@@ -322,6 +558,7 @@ class Box(DataUpdateCoordinator):
             if self.hass.data[DOMAIN]["boxes"].get(self.device_id) is not self:
                 raise ApiError(error="TV unloaded")
             attempt_start = time.monotonic()
+            seq = self._begin_status_read()
             try:
                 async with asyncio.timeout(3):
                     data = await self.request("GET", "status")
@@ -337,7 +574,9 @@ class Box(DataUpdateCoordinator):
                     raise ApiError(401, "unauthorized")
                 self.health.status_at = time.monotonic()
                 self.probe_report = receiver_status(data)
-                if not self.last_update_success:
+                # Reconcile capability, consent and shortcut state on every fresh probe status (whether
+                # the previous refresh failed or succeeded), preserving ordering against concurrent reads.
+                if self._apply_status(seq, data):
                     self.async_set_updated_data(data)
                 self.unreachable_since = None
                 ir.async_delete_issue(self.hass, DOMAIN, self.issue_id())
@@ -373,12 +612,16 @@ class Box(DataUpdateCoordinator):
             raise
 
     async def _async_update_data(self):
+        seq = self._begin_status_read()
         try:
             data = await self.request("GET", "status")
             self.health.status_at = time.monotonic()
             self.unreachable_since = None
             ir.async_delete_issue(self.hass, DOMAIN, self.issue_id())
-            self._check_shortcut(data)
+            if not self._apply_status(seq, data):
+                # A newer concurrent status read (such as probe_connection) already applied: keep it.
+                if isinstance(self.data, dict):
+                    return self.data
             self._check_overlay(data)
             self._check_tv_grants(data)
             if not (self.entry.options or {}).get("adb_update_enabled"):
@@ -391,14 +634,6 @@ class Box(DataUpdateCoordinator):
                 else:
                     self._last_pro = observed_pro
             if (
-                data.get("remote_keys_v1") is True
-                and self.remote_keys is None
-                and (self._remote_keys_task is None or self._remote_keys_task.done())
-            ):
-                self._remote_keys_task = self.hass.async_create_task(
-                    self.async_refresh_remote_keys(force=True)
-                )
-            if (
                 data.get("tv_control_v1") is True
                 and (not self.tv_apps or (time.monotonic() - self._tv_apps_at) >= 300.0)
                 and (self._tv_apps_task is None or self._tv_apps_task.done())
@@ -410,6 +645,10 @@ class Box(DataUpdateCoordinator):
         except ApiError as exc:
             if exc.requires_reauth and self.event_task is None:
                 raise ConfigEntryAuthFailed("Pairing required") from None
+            if not exc.requires_reauth and seq < self._applied_status_seq and isinstance(self.data, dict):
+                # A newer concurrent status read (such as probe_connection) already succeeded after this
+                # request started: keep the newer status and do not mark the TV unreachable.
+                return self.data
             now = time.monotonic()
             if self.unreachable_since is None:
                 self.unreachable_since = now
@@ -433,16 +672,31 @@ class Box(DataUpdateCoordinator):
 
     async def async_refresh_remote_keys(self, *, force: bool = False):
         if force or (self.data or {}).get("remote_keys_v1") is True:
+            self._remote_keys_fetches += 1
+            fetch = (self._last_shortcut_provider, self._remote_keys_generation, self._remote_keys_fetches)
             try:
-                self.remote_keys = await self.request("GET", "remote_keys")
+                keys = await self.request("GET", "remote_keys")
             except ApiError as exc:
                 _LOGGER.debug(
                     "Herald on %s: remote keys fetch failed (%s)",
                     self.entry.title,
                     exc.error,
                 )
-        async_dispatcher_send(
-            self.hass, f"herald_remote_keys_{self.entry.entry_id}"
+            else:
+                if not self._remote_keys_current(*fetch):
+                    _LOGGER.debug("Herald on %s: dropped an out-of-date remote keys reply", self.entry.title)
+                    return
+                self.remote_keys = keys
+                self._remote_keys_reconciled = fetch[1]
+                self._remote_keys_kept_fetch = fetch[2]
+        async_dispatcher_send(self.hass, remote_keys_signal(self.entry.entry_id))
+
+    def _remote_keys_current(self, provider, generation, number):
+        """A reply may be kept: same provider and generation as now, and newer than the reply already kept."""
+        return (
+            self._remote_keys_capable is not False
+            and (provider, generation) == (self._last_shortcut_provider, self._remote_keys_generation)
+            and (self._remote_keys_reconciled != generation or number > self._remote_keys_kept_fetch)
         )
 
     async def async_refresh_tv_apps(self, *, force: bool = False):

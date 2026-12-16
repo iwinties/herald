@@ -60,7 +60,136 @@ public final class PureTest {
         eq(true, KeyPolicy.shortcutListed("com.other/.Svc:co.tbrkr.herald/.MonitorShortcut", pkg), "after another service");
         eq(false, KeyPolicy.shortcutListed("com.other/.MonitorShortcut", pkg), "another package");
         eq(false, KeyPolicy.shortcutListed("co.tbrkr.herald/.MonitorShortcutX", pkg), "longer name");
+        // PLAN-20261215-remote-keys-addon T01: the same match for any package and service name.
+        String addon = RemoteBridgeContract.ADDON_PACKAGE;
+        eq(true, KeyPolicy.shortcutListed("co.tbrkr.herald/.MonitorShortcut", pkg, "MonitorShortcut"), "3-arg built-in");
+        eq(true, KeyPolicy.shortcutListed("co.tbrkr.herald.remote/.RemoteKeysService", addon, "RemoteKeysService"), "add-on short form");
+        eq(true, KeyPolicy.shortcutListed("co.tbrkr.herald.remote/co.tbrkr.herald.remote.RemoteKeysService", addon,
+                "RemoteKeysService"), "add-on full form");
+        eq(false, KeyPolicy.shortcutListed("co.tbrkr.herald/.MonitorShortcut", addon, "RemoteKeysService"), "built-in is not the add-on");
+        eq(false, KeyPolicy.shortcutListed("co.tbrkr.herald.remote/.RemoteKeysService", pkg), "add-on is not the built-in");
+        eq(false, KeyPolicy.shortcutListed("co.tbrkr.herald.remote/.RemoteKeysService", addon, null), "no service name");
+        eq(false, KeyPolicy.shortcutListed("co.tbrkr.herald.remote/.", addon, ""), "empty service name");
+        eq(false, KeyPolicy.shortcutListed(null, addon, "RemoteKeysService"), "3-arg no setting");
         pass("remote shortcut status: mode names and the enabled-services match");
+    }
+
+    /** PLAN-20261215-remote-keys-addon T02: CardBoard.toggleHud opens or closes under one lock and keeps setHud(true)'s guards. */
+    static void shortcutToggleHud() {
+        Fake f = new Fake();
+        failure(() -> f.cards.toggleHud(), 409, "HUD is empty");
+        eq(false, f.cards.hudOpen(), "an empty HUD stays closed");
+        f.settings.put(at("display.clock_enabled", true));
+        long seq = f.events.latest();
+        eq(true, f.cards.toggleHud(), "toggle opens");
+        eq(true, f.cards.hudOpen(), "open after the first toggle");
+        eq(false, f.cards.toggleHud(), "toggle closes");
+        eq(false, f.cards.hudOpen(), "closed after the second toggle");
+        java.util.function.LongFunction<String> hudEvents = since -> {
+            List<String> open = new ArrayList<>();
+            for (Object ev : f.since(since))
+                if ("hud".equals(((Map<?, ?>) ev).get("type"))) open.add(String.valueOf(((Map<?, ?>) ev).get("open")));
+            return open.toString();
+        };
+        eq("[true, false]", hudEvents.apply(seq), "one hud open event, then one close event");
+        seq = f.events.latest();
+        f.pairingShown = true;
+        failure(() -> f.cards.toggleHud(), 409, "HUD focus unavailable");
+        f.pairingShown = false;
+        f.screen = false;
+        failure(() -> f.cards.toggleHud(), 409, "screen off");
+        f.screen = true;
+        f.overlay = false;
+        failure(() -> f.cards.toggleHud(), 409, "overlay not allowed");
+        f.overlay = true;
+        f.cards.post(new CardSpec(Json.fields("id", "door", "title", "Door",
+                "buttons", List.of(Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), f.settings));
+        failure(() -> f.cards.toggleHud(), 409, "another card has focus");
+        eq(false, f.cards.hudOpen(), "blocked toggles leave the HUD closed");
+        eq("[]", hudEvents.apply(seq), "blocked toggles emit no hud event");
+        f.cards.delete("door");
+        eq(true, f.cards.toggleHud(), "opens once the focused card is gone");
+        f.overlay = false;
+        failure(() -> f.cards.toggleHud(), 409, "overlay not allowed");
+        eq(false, f.cards.hudOpen(), "an overlay loss closes the HUD before the toggle decides");
+        f.overlay = true;
+        pass("shortcutToggleHud: toggle opens and closes with symmetric hud events and answers 409 for pairing, screen off, "
+                + "a denied overlay and a focused card");
+    }
+
+    /** PLAN-20261215-remote-keys-addon T01: ShortcutActivity's action allowlist. */
+    static void shortcutIntents() {
+        eq(ShortcutIntents.Action.OPEN_HUD, ShortcutIntents.resolve("co.tbrkr.herald.action.OPEN_HUD"), "open");
+        eq(ShortcutIntents.Action.TOGGLE_HUD, ShortcutIntents.resolve("co.tbrkr.herald.action.TOGGLE_HUD"), "toggle");
+        eq(ShortcutIntents.Action.FOCUS_MONITOR, ShortcutIntents.resolve("co.tbrkr.herald.action.FOCUS_MONITOR"), "focus");
+        eq(ShortcutIntents.ACTION_OPEN_HUD, "co.tbrkr.herald.action.OPEN_HUD", "open action string");
+        for (String other : Arrays.asList(null, "", "  ", "co.tbrkr.herald.action.DISMISS_CARD", "android.intent.action.MAIN",
+                "co.tbrkr.herald.action.open_hud", " co.tbrkr.herald.action.OPEN_HUD", "co.tbrkr.herald.action.ENABLE_RECEIVING"))
+            eq(null, ShortcutIntents.resolve(other), "not allowlisted: " + other);
+        pass("shortcutIntents: OPEN_HUD, TOGGLE_HUD and FOCUS_MONITOR resolve; null, blank and every other action do not");
+    }
+
+    /** PLAN-20261215-remote-keys-addon T01: the bridge protocol constants and validators. */
+    static void remoteBridgeContract() {
+        eq(1, RemoteBridgeContract.PROTOCOL_VERSION, "protocol");
+        eq("co.tbrkr.herald", RemoteBridgeContract.HERALD_PACKAGE, "herald package");
+        eq("co.tbrkr.herald.remote", RemoteBridgeContract.ADDON_PACKAGE, "add-on package");
+        eq("co.tbrkr.herald.remote.RemoteKeysService", RemoteBridgeContract.ADDON_SERVICE_CLASS, "add-on service");
+        eq("co.tbrkr.herald.remote.SetupActivity", RemoteBridgeContract.ADDON_SETUP_ACTIVITY, "add-on setup");
+        eq("co.tbrkr.herald.RemoteBridgeService", RemoteBridgeContract.BRIDGE_SERVICE_CLASS, "bridge service");
+        eq("co.tbrkr.herald.permission.REMOTE_BRIDGE", RemoteBridgeContract.PERMISSION_BRIDGE, "permission");
+        eq("co.tbrkr.herald.action.BRIDGE_WAKE", RemoteBridgeContract.ACTION_BRIDGE_WAKE, "wake action");
+        eq(16384, RemoteBridgeContract.MAX_KEYS_JSON_BYTES, "keys limit");
+        eq(2000L, RemoteBridgeContract.NAV_TIMEOUT_MS, "nav timeout");
+        eq(300L, RemoteBridgeContract.CLASSIC_ACK_TIMEOUT_MS, "classic ack timeout");
+        eq("[1, 2, 3, 4, 5, 6, 7, 8]", Arrays.toString(new int[]{RemoteBridgeContract.MSG_HELLO, RemoteBridgeContract.MSG_STATE,
+                RemoteBridgeContract.MSG_TRIGGER_CLASSIC, RemoteBridgeContract.MSG_TRIGGER_KEY, RemoteBridgeContract.MSG_LEARN_RESULT,
+                RemoteBridgeContract.MSG_NAV_RESULT, RemoteBridgeContract.MSG_BYE, RemoteBridgeContract.MSG_LEARN_REFUSED}),
+                "add-on codes");
+        eq("[101, 102, 103, 104, 105]", Arrays.toString(new int[]{RemoteBridgeContract.MSG_CONFIG,
+                RemoteBridgeContract.MSG_LEARN_START, RemoteBridgeContract.MSG_LEARN_CANCEL, RemoteBridgeContract.MSG_NAVIGATE,
+                RemoteBridgeContract.MSG_TRIGGER_CLASSIC_RESULT}), "herald codes");
+        eq("none|stopped|builtin_active|consent_required", RemoteBridgeContract.REASON_NONE + "|" + RemoteBridgeContract.REASON_STOPPED
+                + "|" + RemoteBridgeContract.REASON_BUILTIN_ACTIVE + "|" + RemoteBridgeContract.REASON_CONSENT_REQUIRED, "reasons");
+        for (String reason : Arrays.asList("none", "stopped", "builtin_active", "consent_required"))
+            eq(true, RemoteBridgeContract.isValidInactiveReason(reason), "reason " + reason);
+        for (String reason : Arrays.asList(null, "", "NONE", "paused"))
+            eq(false, RemoteBridgeContract.isValidInactiveReason(reason), "bad reason " + reason);
+        eq("protocol_version|session_id|keys_json|took_focus|global_action", RemoteBridgeContract.KEY_PROTOCOL + "|"
+                + RemoteBridgeContract.KEY_SESSION_ID + "|" + RemoteBridgeContract.KEY_KEYS_JSON + "|"
+                + RemoteBridgeContract.KEY_TOOK_FOCUS + "|" + RemoteBridgeContract.KEY_GLOBAL_ACTION, "bundle keys");
+        eq("keys_revision|deadline_elapsed_ms", RemoteBridgeContract.KEY_KEYS_REVISION + "|" + RemoteBridgeContract.KEY_DEADLINE,
+                "revision and deadline keys");
+        eq(true, RemoteBridgeContract.isAllowedGlobalAction(1), "Back");
+        eq(true, RemoteBridgeContract.isAllowedGlobalAction(2), "Home");
+        for (int action : new int[]{0, 3, 4, 5, 6, 7, 8, 16, -1})
+            eq(false, RemoteBridgeContract.isAllowedGlobalAction(action), "global action " + action);
+        for (String gesture : Arrays.asList("single_press", "multi_press", "long_press_start", "long_press_end"))
+            eq(true, RemoteBridgeContract.isValidTriggerGesture(gesture), gesture);
+        for (String gesture : Arrays.asList(null, "", "press", "hold", "double"))
+            eq(false, RemoteBridgeContract.isValidTriggerGesture(gesture), "bad gesture " + gesture);
+        for (String action : Arrays.asList("hud", "monitor", "event"))
+            eq(true, RemoteBridgeContract.isValidTriggerAction(action), action);
+        for (String action : Arrays.asList(null, "none", "launch", "HUD"))
+            eq(false, RemoteBridgeContract.isValidTriggerAction(action), "bad action " + action);
+        eq("[1, 2, 4, 8, 0, 0]", Arrays.toString(new int[]{RemoteBridgeContract.modeBit(0), RemoteBridgeContract.modeBit(1),
+                RemoteBridgeContract.modeBit(2), RemoteBridgeContract.modeBit(3), RemoteBridgeContract.modeBit(4),
+                RemoteBridgeContract.modeBit(-1)}), "mode bits");
+        eq(true, RemoteBridgeContract.modeSupported(0b0101, 2), "Hold Back in mask");
+        eq(false, RemoteBridgeContract.modeSupported(0b0101, 3), "Hold OK not in mask");
+        eq(false, RemoteBridgeContract.modeSupported(-1, 4), "unknown mode never supported");
+        eq(true, RemoteBridgeContract.isValidKeysJson("[]"), "empty list");
+        eq(true, RemoteBridgeContract.isValidKeysJson("[{\"id\":\"red\",\"name\":\"Red\",\"key_code\":183,\"press\":\"hud\"}]"), "one key");
+        for (String bad : Arrays.asList(null, "", "{", "{}", "[1]", "[{\"id\":\"red\",\"name\":\"Red\",\"key_code\":3,\"press\":\"hud\"}]"))
+            eq(false, RemoteBridgeContract.isValidKeysJson(bad), "bad keys " + bad);
+        // Multibyte names: the limit counts UTF-8 bytes, not chars.
+        String head = "[{\"id\":\"k\",\"name\":\"\u00e9\u20ac\u20ac\",\"key_code\":183,\"press\":\"hud\"}]";
+        StringBuilder exact = new StringBuilder(head);
+        while (exact.toString().getBytes(StandardCharsets.UTF_8).length < 16384) exact.append('\n');
+        eq(16384, exact.toString().getBytes(StandardCharsets.UTF_8).length, "exactly 16384 bytes");
+        eq(true, RemoteBridgeContract.isValidKeysJson(exact.toString()), "16384 bytes accepted");
+        eq(false, RemoteBridgeContract.isValidKeysJson(exact + "\n"), "16385 bytes refused though under 16384 chars");
+        pass("remoteBridgeContract: protocol v1 codes, keys, reasons, Back/Home allowlist and the 16384-byte UTF-8 key list limit");
     }
 
     /** PLAN-20261209-remote-key-triggers T09: synthesized volume steps for a held key. */
@@ -70,6 +199,51 @@ public final class PureTest {
         eq(3L, KeyPolicy.volumeRepeat(1000, 1500, 400, 50, false), "two delays later");
         eq(0L, KeyPolicy.volumeRepeat(1000, 3000, 400, 50, true), "real repeats arrived");
         pass("volume repeat: steps only after the repeat timeout and only without real repeats");
+    }
+
+    /**
+     * PLAN-20261215-remote-keys-addon review finding 10: Herald Free's swap from learned keys to a classic
+     * shortcut removes nothing unless the provider still runs the mode and the keys are at the revision
+     * the user confirmed; then it clears the keys and stores the mode in one step.
+     */
+    static void shortcutSwap() {
+        final class Store implements ShortcutSwap.Keys {
+            int revision = 4;
+            boolean cleared;
+
+            @Override public int revision() { return revision; }
+
+            @Override public void clear() {
+                cleared = true;
+                revision++;
+            }
+        }
+        final class Provider implements ShortcutSwap.Shortcut {
+            boolean available = true, supported = true;
+            int stored = -1;
+
+            @Override public boolean available() { return available; }
+
+            @Override public boolean supported(int mode) { return supported; }
+
+            @Override public void storeMode(int mode) { stored = mode; }
+        }
+        Store keys = new Store();
+        Provider off = new Provider();
+        off.available = false;
+        eq(ShortcutSwap.PROVIDER_OFF, ShortcutSwap.apply(keys, off, 4, 2), "provider off");
+        eq("false|4|-1", keys.cleared + "|" + keys.revision + "|" + off.stored, "provider off: keys and mode intact");
+        Provider unsupported = new Provider();
+        unsupported.supported = false;
+        eq(ShortcutSwap.PROVIDER_OFF, ShortcutSwap.apply(keys, unsupported, 4, 3), "mode not offered");
+        eq("false|4|-1", keys.cleared + "|" + keys.revision + "|" + unsupported.stored, "mode not offered: intact");
+        Provider on = new Provider();
+        eq(ShortcutSwap.PROVIDER_OFF, ShortcutSwap.apply(keys, on, 4, 0), "Off is not a replacement");
+        eq(ShortcutSwap.REVISION_CHANGED, ShortcutSwap.apply(keys, on, 3, 2), "keys changed since the dialog");
+        eq("false|4|-1", keys.cleared + "|" + keys.revision + "|" + on.stored, "revision mismatch: keys and mode intact");
+        eq(null, ShortcutSwap.apply(keys, on, 4, 2), "confirmed swap");
+        eq("true|5|2", keys.cleared + "|" + keys.revision + "|" + on.stored, "swap: keys cleared at the next revision, mode stored");
+        pass("remote shortcut swap: a disconnected provider or a changed key revision removes nothing; a confirmed swap clears and stores");
     }
 
     /** PLAN-20261209-remote-key-triggers T01: the remote key model, free rule, ids and gestures. */
@@ -463,13 +637,17 @@ public final class PureTest {
 
     static void runTests() throws Exception {
         for (String edition : Arrays.asList("standard", "remote_shortcut", "play")) {
-            SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(edition);
-            eq("remote_shortcut".equals(edition), room.label(3).contains("Red key"), "edition demo");
-            room.press(3);
-            eq("Lamp · 10%", room.label(0), "sample scene");
-            room.press(1);
-            eq("Motion · Driveway", room.label(1), "sample motion");
-            eq("Lamp · 75%", new SettingsModel.DemoRoom(edition).label(0), "fresh demo");
+            for (boolean remoteKeys : new boolean[]{false, true}) {
+                // PLAN-20261215-remote-keys-addon T03: the Herald Remote Keys add-on brings the Red key to any edition.
+                SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(edition, remoteKeys);
+                eq(remoteKeys || "remote_shortcut".equals(edition), room.label(3).contains("Red key"),
+                        "demo " + edition + " remote keys " + remoteKeys);
+                room.press(3);
+                eq("Lamp · 10%", room.label(0), "sample scene");
+                room.press(1);
+                eq("Motion · Driveway", room.label(1), "sample motion");
+                eq("Lamp · 75%", new SettingsModel.DemoRoom(edition, remoteKeys).label(0), "fresh demo");
+            }
         }
         tvControl();
         mediaHeaders();
@@ -480,8 +658,13 @@ public final class PureTest {
         cameraTls();
         setupTests();
         shortcutStatus();
+        shortcutIntents();
+        remoteBridgeContract();
+        shortcutToggleHud();
+        co.tbrkr.herald.remote.BridgeContractImportTest.run();
         volumeRepeat();
         remoteKeys();
+        shortcutSwap();
         passiveOverlays();
         edgeGlowStrips();
         httpNoBody();
@@ -4520,6 +4703,11 @@ public final class PureTest {
         public EventLog events() { return events; }
         String fakeEdition = "standard";
         @Override public String edition() { return fakeEdition; }
+        /** null: the edition decides (Backend default); true/false: the Herald Remote Keys add-on is or is not installed. */
+        Boolean fakeRemoteKeysSupported;
+        @Override public boolean remoteKeysSupported() {
+            return fakeRemoteKeysSupported == null ? Backend.super.remoteKeysSupported() : fakeRemoteKeysSupported;
+        }
         boolean fakeAnimatedGif = true;
         @Override public boolean animatedGifSupported() { return fakeAnimatedGif; }
         boolean fakeTvState = false;
@@ -4549,7 +4737,8 @@ public final class PureTest {
         }
         Map<String, Object> ancs;
         @Override public Map<String, Object> ancsStatus() { return ancs == null ? Backend.super.ancsStatus() : ancs; }
-        boolean enabled = true, screen = true, overlay = true, show = true;
+        boolean enabled = true, screen = true, overlay = true, show = true, pairingShown;
+        @Override public boolean pairingVisible() { return pairingShown; }
         int paintedConfirmations;
         long now = 1800000000123L;
         String saved, displayed, shownName, paired;
@@ -5111,6 +5300,18 @@ public final class PureTest {
             eq(expected, edStatus.keySet(), "all documented keys (" + ed + ")");
             if (ed.equals("remote_shortcut")) eq(true, edStatus.get("remote_keys_v1"), "remote keys capability");
         }
+        // PLAN-20261215-remote-keys-addon T03: Play (or Standard) with the Herald Remote Keys add-on offers remote keys.
+        f.fakeEdition = "play";
+        for (boolean addon : new boolean[]{true, false}) {
+            f.fakeRemoteKeysSupported = addon;
+            Map<String, Object> addonStatus = ok(f.request("GET", "/v1/status", bearer(f.issue("addon-" + addon)), ""));
+            eq("play", addonStatus.get("edition"), "add-on keeps the play edition");
+            java.util.Set<String> expected = new java.util.HashSet<>(java.util.Set.of(keys.split(" ")));
+            if (addon) expected.add("remote_keys_v1");
+            eq(expected, addonStatus.keySet(), "all documented keys (play, add-on " + addon + ")");
+            eq(addon ? Boolean.TRUE : null, addonStatus.get("remote_keys_v1"), "remote keys capability with add-on " + addon);
+        }
+        f.fakeRemoteKeysSupported = null;
         f.fakeEdition = "standard";
         eq(true, status.get("chip_actions_v1"), "actionable chip capability");
         eq(true, status.get("style_v2"), "style v2 capability");
@@ -5152,7 +5353,22 @@ public final class PureTest {
         Reply extra = f.request("POST", "/v1/remote_keys/learn", auth, "{\"wait\":5}");
         error(extra, 400, "bad remote key");
         eq("wait", Json.parse(extra.body).get("field"), "unknown learn field");
-        pass("remote keys API: edition gate, document, PUT validation and learn timeout");
+        // PLAN-20261215-remote-keys-addon T03: Play with the add-on answers like the Remote shortcut edition.
+        f.fakeEdition = "play";
+        f.fakeRemoteKeysSupported = true;
+        eq(Json.fields("ok", true, "revision", 0.0, "keys", List.of(), "learning", false, "pro_required", false),
+                ok(f.request("GET", "/v1/remote_keys", auth, "")), "play + add-on GET");
+        ok(f.request("PUT", "/v1/remote_keys", auth, "{\"revision\":0,\"keys\":[" + key + "]}"));
+        eq(2, f.remoteKeyPuts.size(), "play + add-on PUT reaches the backend");
+        error(f.request("POST", "/v1/remote_keys/learn", auth, "{}"), 408, "no key");
+        f.fakeRemoteKeysSupported = false;
+        for (String[] route : new String[][]{{"GET", "/v1/remote_keys", ""}, {"PUT", "/v1/remote_keys", "{}"},
+                {"POST", "/v1/remote_keys/learn", "{}"}}) {
+            error(f.request(route[0], route[1], auth, route[2]), 404, "not available");
+        }
+        eq(2, f.remoteKeyPuts.size(), "play without the add-on never reaches the backend");
+        pass("remote keys API: edition gate, document, PUT validation and learn timeout; Play answers 200 with the "
+                + "Herald Remote Keys add-on and 404 without it");
     }
 
     static void settingsDefaults() {

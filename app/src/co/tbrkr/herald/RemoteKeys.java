@@ -11,9 +11,11 @@ import java.util.Set;
 
 /**
  * Learned remote keys: the stored mapping list, the free rule and the press/hold/double gesture
- * machine. Pure Java: no Android classes. PLAN-20261209-remote-key-triggers T01.
+ * machine. Pure Java: no Android classes. PLAN-20261209-remote-key-triggers T01. Public so the
+ * Herald Remote Keys add-on (co.tbrkr.herald.remote) runs the same parser and gesture machine
+ * (PLAN-20261215-remote-keys-addon T01).
  */
-final class RemoteKeys {
+public final class RemoteKeys {
     static final int MAX_KEYS = 16;
     /** Unknown, Home, Power, Assist, Sleep, Wakeup and Voice assist: never learned or mapped. */
     static final Set<Integer> RESERVED = new HashSet<>(Arrays.asList(0, 3, 26, 219, 223, 224, 231));
@@ -23,15 +25,15 @@ final class RemoteKeys {
 
     private RemoteKeys() {}
 
-    static final class Invalid extends RuntimeException {
-        final String field;
+    public static final class Invalid extends RuntimeException {
+        public final String field;
         Invalid(String field) { super("bad remote key"); this.field = field; }
     }
 
-    static final class Mapping {
-        final String id, name, device, deviceName, press, hold, dbl;
-        final int keyCode;
-        final boolean keepNormal;
+    public static final class Mapping {
+        public final String id, name, device, deviceName, press, hold, dbl;
+        public final int keyCode;
+        public final boolean keepNormal;
 
         Mapping(String id, String name, int keyCode, String device, String deviceName,
                 String press, String hold, String dbl, boolean keepNormal) {
@@ -54,7 +56,7 @@ final class RemoteKeys {
         }
 
         /** The action for a gesture output (single_press, multi_press, long_press_start, long_press_end). */
-        String actionFor(String type) {
+        public String actionFor(String type) {
             switch (type) {
                 case "single_press": return press;
                 case "multi_press": return dbl;
@@ -64,17 +66,17 @@ final class RemoteKeys {
             }
         }
 
-        int actions() {
+        public int actions() {
             int n = 0;
             for (String a : new String[]{press, hold, dbl}) if (!a.equals("none")) n++;
             return n;
         }
 
-        boolean has(String action) { return press.equals(action) || hold.equals(action) || dbl.equals(action); }
+        public boolean has(String action) { return press.equals(action) || hold.equals(action) || dbl.equals(action); }
     }
 
     @SuppressWarnings("unchecked")
-    static List<Mapping> parse(Object json) {
+    public static List<Mapping> parse(Object json) {
         if (!(json instanceof List)) throw new Invalid("keys");
         List<Object> items = (List<Object>) json;
         if (items.size() > MAX_KEYS) throw new Invalid("keys");
@@ -126,7 +128,7 @@ final class RemoteKeys {
         return (String) value;
     }
 
-    static List<Object> toJson(List<Mapping> keys) {
+    public static List<Object> toJson(List<Mapping> keys) {
         List<Object> out = new ArrayList<>();
         for (Mapping m : keys) {
             Map<String, Object> item = new LinkedHashMap<>();
@@ -171,12 +173,12 @@ final class RemoteKeys {
     }
 
     /** Back, D-pad directions/center, Enter, Escape and numpad Enter operate the test dialog. */
-    static boolean testNavigation(int code) {
+    public static boolean testNavigation(int code) {
         return code == 4 || (code >= 19 && code <= 23) || code == 66 || code == 111 || code == 160;
     }
 
     /** A key code a mapping may use: 1..400 and not reserved for the system. */
-    static boolean learnable(int code) {
+    public static boolean learnable(int code) {
         return code >= 1 && code <= 400 && !RESERVED.contains(code);
     }
 
@@ -192,7 +194,7 @@ final class RemoteKeys {
     }
 
     /** The mapping for a key from a device: a device-bound mapping wins over an any-remote one. */
-    static Mapping match(List<Mapping> keys, int keyCode, String device) {
+    public static Mapping match(List<Mapping> keys, int keyCode, String device) {
         Mapping any = null;
         for (Mapping m : keys) {
             if (m.keyCode != keyCode) continue;
@@ -220,7 +222,7 @@ final class RemoteKeys {
     }
 
     /** "KEYCODE_BUTTON_4" becomes "Button 4"; an unnamed code becomes "Key 191". */
-    static String keyName(int keyCode, String androidName) {
+    public static String keyName(int keyCode, String androidName) {
         if (androidName == null || androidName.matches("-?[0-9]+")) return "Key " + keyCode;
         String raw = androidName.startsWith("KEYCODE_") ? androidName.substring("KEYCODE_".length()) : androidName;
         StringBuilder out = new StringBuilder();
@@ -237,20 +239,20 @@ final class RemoteKeys {
      * long_press_start and long_press_end. Times are monotonic milliseconds. The caller drops
      * repeats and calls timer(t) at nextTimer().
      */
-    static final class KeyGesture {
+    public static final class KeyGesture {
         private final boolean hasHold, hasDouble;
         private final long longPressMs, doubleTapMs;
         private long downAt = -1, upAt = -1, timerAt = -1;
         private boolean holdFired, pendingSingle, secondPress;
 
-        KeyGesture(boolean hasHold, boolean hasDouble, long longPressMs, long doubleTapMs) {
+        public KeyGesture(boolean hasHold, boolean hasDouble, long longPressMs, long doubleTapMs) {
             this.hasHold = hasHold;
             this.hasDouble = hasDouble;
             this.longPressMs = longPressMs;
             this.doubleTapMs = doubleTapMs;
         }
 
-        String down(long t) {
+        public String down(long t) {
             if (pendingSingle && hasDouble && t - upAt <= doubleTapMs) {
                 pendingSingle = false;
                 secondPress = true;
@@ -268,7 +270,7 @@ final class RemoteKeys {
             return stale;
         }
 
-        String up(long t) {
+        public String up(long t) {
             if (downAt < 0) return null;
             downAt = -1;
             if (secondPress) {
@@ -291,7 +293,7 @@ final class RemoteKeys {
             return "single_press";
         }
 
-        String timer(long t) {
+        public String timer(long t) {
             if (timerAt < 0 || t < timerAt) return null;
             timerAt = -1;
             if (downAt >= 0 && hasHold && !holdFired && !secondPress) {
@@ -305,8 +307,8 @@ final class RemoteKeys {
             return null;
         }
 
-        long nextTimer() { return timerAt; }
+        public long nextTimer() { return timerAt; }
 
-        boolean held() { return downAt >= 0; }
+        public boolean held() { return downAt >= 0; }
     }
 }

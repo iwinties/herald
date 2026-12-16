@@ -28,6 +28,8 @@ interface Backend {
     default boolean hasHudChips() { return false; }
     /** Installed build edition: "standard", "remote_shortcut", or "play". */
     default String edition() { return "standard"; }
+    /** Learned remote keys and Home/Back: the Remote shortcut edition, or any edition with the Herald Remote Keys add-on. */
+    default boolean remoteKeysSupported() { return "remote_shortcut".equals(edition()); }
     /** True on Android 9+ (API 28+) where ImageDecoder + AnimatedImageDrawable animate GIF image cards. */
     default boolean animatedGifSupported() { return true; }
     /** Preferred video decoder policy from TV display settings: "auto", "hardware", or "software". */

@@ -18,7 +18,7 @@ You’ll need Home Assistant 2026.10 or later. Use the same Herald version on ea
 
 **Manual installation.** Copy `custom_components/herald` from the matching release tag into `<config>/custom_components/`. Check for `<config>/custom_components/herald/manifest.json` before restarting.
 
-[Upgrade instructions for 0.9.0](../CHANGELOG.md#090).
+[Upgrade instructions for 0.9.1](../CHANGELOG.md#091).
 
 <a id="add-a-box"></a>
 
@@ -155,7 +155,19 @@ The update entity shows when the TV app is older than the integration. By defaul
 
 **Restart Herald over ADB if it stops answering** defaults to on with ADB updates. After 2 minutes without a reply from a TV that was on, Home Assistant can request a restart, at most once every 15 minutes. Device diagnostics show the last attempt and result. If ADB fails while the TV is online, use the **Home Assistant cannot use ADB** repair to reconnect. Check the TV for **Allow USB debugging?**.
 
-On the Remote shortcut edition, `binary_sensor.<tv>_remote_shortcut` turns on when Android enables and connects the shortcut. It’s unavailable when the shortcut is off and there are no learned keys in use. If a configured shortcut or key stays disconnected for 2 minutes while the TV is on, Home Assistant offers a **Remote shortcut is off** repair. With ADB recovery enabled, the repair can turn it back on. Each key assigned to Home Assistant gets its own named button event entity.
+**Google Play TVs with the Herald Remote Keys add-on** get **Configure → TV settings → Remote shortcut recovery (ADB)** instead of ADB updates. It only lets the **Remote shortcut is off** repair turn the add-on back on over local ADB. Home Assistant never installs or updates apps on that TV. Google Play keeps Herald up to date, and you update the [add-on](SETUP.md#herald-remote-keys-add-on) yourself. Turn on network debugging on the TV first. Leave the key path blank to create `/config/.storage/herald_adbkey` and compare its MD5 fingerprint with the TV prompt. Home Assistant tests the ADB connection when you turn recovery on and uses ADB only when you run the repair.
+
+On the Remote shortcut edition, or on Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), `binary_sensor.<tv>_remote_shortcut` turns on when Android enables and connects the shortcut. Home Assistant adds it when the TV first reports a shortcut, for example after you install the add-on. When the TV reports it, the `provider` attribute is `builtin` (Remote shortcut) or `addon` (Herald Remote Keys). The sensor is unavailable when the shortcut is off and there are no learned keys in use.
+
+If a configured shortcut or key stays disconnected for 2 minutes while the TV is on, Home Assistant raises a **Remote shortcut is off** issue. For the add-on, an informational issue is raised only once Home Assistant has seen the add-on connected or Herald retains learned keys (so a newly installed add-on with no learned keys isn’t flagged before you turn it on). Turning the service back on over ADB (when ADB updates on sideloaded TVs or **Remote shortcut recovery (ADB)** on Google Play TVs is enabled) is offered only after Home Assistant has observed the current add-on connected (confirming someone agreed to its disclosure on the TV; provider changes or add-on reinstalls keep any learned-key issue informational until the add-on connects again). When fixable:
+
+1. It reads the TV’s current status and uses the provider the TV reports. If the shortcut is already on, it finishes without ADB.
+2. It turns on that provider’s Accessibility service over local ADB: **Herald** on Remote shortcut, **Herald Remote Keys** with the add-on. Other Accessibility services stay on.
+3. It checks the TV for up to 8 seconds. The repair succeeds only when the TV reports the shortcut both enabled and connected. Otherwise it says the shortcut is still off. Turn it on in the TV’s Accessibility settings, then try again. The add-on also stays idle until someone has agreed to its disclosure on the TV. If it never was, open **Herald Remote Keys** on the TV and choose **Agree**; ADB can’t do that for you.
+
+If ADB can’t connect, the repair shows **Cannot reach the TV over ADB**. On sideloaded TVs with ADB updates, Home Assistant can also offer the **Home Assistant cannot use ADB** repair. A Google Play TV with only Remote shortcut recovery on doesn’t get that repair. Check network debugging and the **Allow USB debugging?** prompt on the TV, then run the shortcut repair again.
+
+Each key assigned to Home Assistant gets its own named button event entity. If the TV stops offering remote keys, for example after you uninstall the add-on, those entities become unavailable until it offers them again.
 
 #### Quick Controls
 
@@ -226,7 +238,7 @@ If you need help, share the TV model, Android version, both Herald versions and 
 | Reuse a card style | `herald.save_look` and `herald.delete_look` · [Looks and buttons](STYLES.md#named-looks) |
 | Restore a TV’s settings | `herald.restore_settings`. Choose one of the last three saved snapshots. If it uses individual fonts or always-visible corner icons, update the TV to 0.8.0 or later before restoring. |
 | Launch a TV app or open a deep link (Pro) | `herald.launch_app` with `package`, `uri` or both |
-| Control playback, volume or navigation (Pro) | `herald.media_command` with `command` (`play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`) and optional `package`. Home and Back also need Remote shortcut and Accessibility. |
+| Control playback, volume or navigation (Pro) | `herald.media_command` with `command` (`play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`) and optional `package`. Home and Back also need Remote shortcut or the Herald Remote Keys add-on, with its Accessibility service on. |
 
 **Choose a target.** Use the TV’s Herald notify entity or device. For audio, select Cast speakers in `speakers`. With no targets, visual actions go to every paired TV. Announcements, sounds and explicitly spoken cards go to every paired TV and configured speaker.
 
@@ -401,9 +413,9 @@ Check that the user running the action has read access to each camera.
 | Back | Shrink a full-screen camera. From the corner, return to your program. Independent feeds stay visible. **With HUD** feeds hide. |
 | Focus camera monitor (Home Assistant action) | Return to the same camera. Give a monitor ID or leave it blank for the last visible monitor you used. |
 
-Both editions support `herald.focus_monitor` and `herald.set_hud` without Accessibility. With the Remote shortcut edition, you can also use **Hold Back** to return to a parked monitor on supported TVs. [Remote shortcut settings](SETUP.md#focus-a-camera-monitor-with-the-remote)
+Every edition supports `herald.focus_monitor` and `herald.set_hud` without Accessibility. With the Remote shortcut edition or the Herald Remote Keys add-on, you can also use **Hold Back** to return to a parked monitor on supported TVs. [Remote shortcut settings](SETUP.md#focus-a-camera-monitor-with-the-remote)
 
-To hide and recall a monitor, select **Visibility → With HUD**. Use **TV status overlay → Open** or set the Remote shortcut edition’s **Shortcut opens** to **HUD**. **Back** hides the corner monitor and disconnects its cameras. Open the HUD to return to the same feed. **Dismiss monitor** or a receiver restart removes it.
+To hide and recall a monitor, select **Visibility → With HUD**. Use **TV status overlay → Open** or set **Shortcut opens** to **HUD** on Remote shortcut or with the add-on. **Back** hides the corner monitor and disconnects its cameras. Open the HUD to return to the same feed. **Dismiss monitor** or a receiver restart removes it.
 
 **Preload streams** defaults to **On demand**. **Next camera** warms one feed in the direction you’re browsing. **All cameras** tries to open every feed on each selected TV. Parking keeps those connections open, which can use bandwidth and camera battery. Dismissing the monitor or putting the receiver to sleep releases them.
 
@@ -456,13 +468,26 @@ A busy speaker skips ordinary announcements. The night policy can allow all, urg
 
 Select **On Air** and leave the title blank for a full-width scrolling message. In **Style**, choose how cards enter, leave or change camera. [Ticker recipe](../examples/home-assistant.md#run-a-full-width-ticker-along-the-bottom) · [Motion settings](STYLES.md#card-motion-and-the-on-air-ticker)
 
+### Message my TV
+
+Use your existing secure remote access to Home Assistant to ask one TV a question from the Home Assistant app. Home Assistant must be able to reach the TV at home. Keep the TV port private.
+
+1. Pair the TV with the Herald integration. Confirm your phone has a working `notify.mobile_app_…` action in Developer tools. Copy your Home Assistant user ID from **Settings → People → Users**.
+2. Under **Settings → Devices & services → Helpers**, create a Text helper named **TV message** and a Button helper named **Send to TV**. Use a separate pair for each sender.
+3. Copy [the automation blueprint](../blueprints/automation/herald/message_my_tv.yaml) into `config/blueprints/automation/herald/` as `message_my_tv.yaml`. Reload automations. Create an automation from **Message my TV**, select both helpers and the TV, and enter the sender’s user ID and the full phone notification action.
+4. Add a Manual card on the dashboard and paste [the dashboard YAML](../examples/message-my-tv.yaml). Match the two helper IDs to yours. Enter a question, finish editing the text, then press **Send to TV** and confirm. Test from your own account.
+
+Only that user’s button press sends a nonblank draft. The TV shows **Yes**, **No** and **Call me** for 90 seconds. The automation waits up to two minutes for one matching TV, card and button, and sends only the answer to the chosen phone. Other presses during this wait are ignored. A timeout sends no notification.
+
+The helper keeps the draft until edited. Other Home Assistant users with access can read or edit it. Review the draft before sending and avoid sensitive text. The automation disables stored traces, but Home Assistant history, events and mobile notifications can still be visible. [Companion replies](COMPANION.md#send-from-away-and-check-replies) stay separate.
+
 ### Events
 
 Use the TV’s **Button** event entity to act on a remote reply or dismissal. Match the card ID and button ID so another reminder cannot trigger the automation. [Mark laundry collected](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
 
 To handle a **chip** press, listen for `herald_event` with `type: chip.button`. It carries the chip `id`, chosen `button`, optional `occurrence`, and the originating `device_id` and `entry_id`. The Button entity is for card replies and dismissals. Home Assistant drops presses older than 30 seconds. [Acknowledge a reminder in the HUD](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)
 
-**Remote keys** require Pro and the Remote shortcut edition for Home Assistant events. Assign **Home Assistant** to **Press**, **Hold** or **Double press**. The key gets an event entity with device class `button` and only the gestures you assigned.
+**Remote keys** send Home Assistant events with Pro, on the Remote shortcut edition or on Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). Assign **Home Assistant** to **Press**, **Hold** or **Double press**. The key gets an event entity with device class `button` and only the gestures you assigned.
 
 - A press sends `single_press`. A double press sends `multi_press` with `multi_press_count: 2`.
 - A hold sends `long_press_start` and `long_press_end`.

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="co.tbrkr.herald" android:versionCode="30" android:versionName="0.9.0">
+    package="co.tbrkr.herald" android:versionCode="31" android:versionName="0.9.1">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
   <uses-permission android:name="android.permission.INTERNET"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -15,6 +15,9 @@
   <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
   <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
   <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
+  <!-- The Herald Remote Keys add-on bridge: only apps signed with Herald's key get this. -->
+  <permission android:name="co.tbrkr.herald.permission.REMOTE_BRIDGE" android:protectionLevel="signature"/>
+  <uses-permission android:name="co.tbrkr.herald.permission.REMOTE_BRIDGE"/>
   <uses-feature android:name="android.software.leanback" android:required="true"/>
   <uses-feature android:name="android.hardware.wifi" android:required="false"/>
   <!-- The Bluetooth permissions would otherwise hide Herald from TVs without it. -->
@@ -22,6 +25,7 @@
   <uses-feature android:name="android.hardware.bluetooth_le" android:required="false"/>
   <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
   <queries>
+    <package android:name="co.tbrkr.herald.remote"/>
     <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     <intent><action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION"/></intent>
     <intent><action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION"/><data android:scheme="package"/></intent>
@@ -57,6 +61,17 @@
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
+      <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts"/>
+    </activity>
+    <!-- Remote mappers and ADB open, toggle or focus Quick Controls; no permission, no extras read. -->
+    <activity android:name=".ShortcutActivity" android:exported="true" android:excludeFromRecents="true"
+        android:noHistory="true" android:taskAffinity="" android:theme="@android:style/Theme.NoDisplay">
+      <intent-filter>
+        <action android:name="co.tbrkr.herald.action.OPEN_HUD"/>
+        <action android:name="co.tbrkr.herald.action.TOGGLE_HUD"/>
+        <action android:name="co.tbrkr.herald.action.FOCUS_MONITOR"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+      </intent-filter>
     </activity>
     <service android:name=".HeraldService" android:exported="false"
         android:foregroundServiceType="specialUse">
@@ -73,5 +88,7 @@
     <receiver android:name=".ShellReceiver" android:exported="true" android:permission="android.permission.DUMP">
       <intent-filter><action android:name="co.tbrkr.herald.action.ENABLE_RECEIVING"/></intent-filter>
     </receiver>
+    <service android:name=".RemoteBridgeService" android:exported="true"
+        android:permission="co.tbrkr.herald.permission.REMOTE_BRIDGE"/>
   </application>
 </manifest>

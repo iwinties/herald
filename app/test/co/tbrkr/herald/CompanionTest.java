@@ -130,7 +130,9 @@ final class CompanionTest {
         String path = CARDS + "/dinner";
         eq("dinner",ok(call(a,"POST",CARDS,"id","dinner","message","Ready","duration",20,
                 "buttons",List.of(choice))).get("id"),"opaque card id");
+        eq(false,ok(call(a,"GET",path)).get("shown"),"admission is not display");
         f.attach();
+        eq(true,ok(call(a,"GET",path)).get("shown"),"attached phone card");
         CardSpec card = f.cards.focusOwner();
         check(card != null && card.phoneReply && !card.id.equals("dinner"),"local reply focus");
         eq(404,call(b,"GET",path).code,"no cross-client status");
@@ -143,6 +145,7 @@ final class CompanionTest {
         eq("ended",receipt.get("state"),"terminal status");
         eq("button",receipt.get("reason"),"terminal reason");
         eq("yes",receipt.get("button"),"private choice");
+        eq(true,receipt.get("shown"),"preserve display evidence through answer");
         eq(404,call(admin,"GET","/v1/cards/"+card.id).code,"no hub lookup of a phone reply");
         check(!Json.stringify(f.since(cursor)).contains("card.button"),"no phone button automation");
         ok(call(b,"POST",CARDS,"id","dinner","title","Other"));

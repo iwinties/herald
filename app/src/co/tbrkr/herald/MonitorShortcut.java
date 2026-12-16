@@ -54,10 +54,8 @@ public final class MonitorShortcut extends AccessibilityService {
         return context.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).getBoolean("hud", false);
     }
 
-    static void targetHud(Context context, boolean enabled) {
-        context.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).edit().putBoolean("hud", enabled).apply();
-        refresh();
-    }
+    /** The preference is shared with the Herald Remote Keys add-on: RemoteShortcutHost owns the write. */
+    static void targetHud(Context context, boolean enabled) { RemoteShortcutHost.targetHud(context, enabled); }
 
     private static boolean hudReady() {
         HeraldService service = HeraldService.instance();
@@ -111,7 +109,7 @@ public final class MonitorShortcut extends AccessibilityService {
                 "target", targetsHud(c) ? "hud" : "monitor",
                 "filtering", service != null && Boolean.TRUE.equals(service.listening),
                 "keys", herald == null ? 0 : herald.storedRemoteKeys().size(),
-                "active", herald == null ? 0 : herald.activeRemoteKeys().size());
+                "active", herald == null ? 0 : herald.activeRemoteKeys().size(), "provider", "builtin");
     }
 
     static boolean supported(int mode) {
@@ -122,11 +120,8 @@ public final class MonitorShortcut extends AccessibilityService {
                 .anyMatch(item -> item.getId() == (m == 2 ? GLOBAL_ACTION_BACK : GLOBAL_ACTION_DPAD_CENTER)));
     }
 
-    static void select(Context context, int mode) {
-        if (mode < 0 || mode >= MODES.length || !supported(mode)) return;
-        context.getSharedPreferences("monitor_shortcut", MODE_PRIVATE).edit().putInt("mode",mode).apply();
-        refresh();
-    }
+    /** The preference is shared with the Herald Remote Keys add-on: RemoteShortcutHost owns the write. */
+    static void select(Context context, int mode) { RemoteShortcutHost.select(context, mode); }
 
     static void refresh() {
         // Request threads (remote key saves, learn) hand this to the main thread, where key events run.
@@ -390,14 +385,14 @@ public final class MonitorShortcut extends AccessibilityService {
     }
 
     /** A descriptor the mapping list accepts (1-64 printable ASCII), else null for any remote. */
-    private static String descriptor(String raw) {
+    static String descriptor(String raw) {
         if (raw == null || raw.isEmpty() || raw.length() > 64) return null;
         for (int i = 0; i < raw.length(); i++) if (raw.charAt(i) < 0x21 || raw.charAt(i) > 0x7e) return null;
         return raw;
     }
 
     /** A device name for display: control characters dropped, at most 64 characters, null when blank. */
-    private static String shown(String raw) {
+    static String shown(String raw) {
         if (raw == null) return null;
         String name = raw.replaceAll("\\p{Cntrl}", " ").trim();
         if (name.length() > 64) name = name.substring(0, 64).trim();

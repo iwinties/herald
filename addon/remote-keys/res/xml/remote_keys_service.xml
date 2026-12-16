@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Key filtering only: no accessibility events, no window content, not an accessibility tool. -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/remote_keys_service_description"
+    android:summary="@string/remote_keys_service_summary"
+    android:settingsActivity="co.tbrkr.herald.remote.SetupActivity"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:canRequestFilterKeyEvents="true"
+    android:canRetrieveWindowContent="false" />

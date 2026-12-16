@@ -67,8 +67,16 @@ def build_axml_manifest(
     has_tv_state_listener: bool = False,
     usage_stats: bool = False,
     service_permission: str | None = None,
+    declared_permissions: tuple[str, ...] = (),
+    uses_permissions: tuple[str, ...] = (),
+    activities: tuple[str, ...] = (),
+    services: tuple[tuple[str, str | None], ...] = (),
 ) -> bytes:
-    """Build a minimal valid Android binary XML (AXML) AndroidManifest.xml."""
+    """Build a minimal valid Android binary XML (AXML) AndroidManifest.xml.
+
+    declared_permissions are <permission> elements, uses_permissions extra <uses-permission> elements,
+    activities extra <activity> elements and services extra (name, permission or None) <service> elements.
+    """
     android_ns = "http://schemas.android.com/apk/res/android"
     # First 3 strings map to Android resource IDs (name, versionName, permission).
     strings = ["name", "versionName", "permission", android_ns, "manifest", "package", package, version_name, "application", "service", ".HeraldService"]
@@ -93,6 +101,19 @@ def build_axml_manifest(
     if usage_stats:
         idx("uses-permission")
         idx("android.permission.PACKAGE_USAGE_STATS")
+    for name in declared_permissions:
+        idx("permission")
+        idx(name)
+    for name in uses_permissions:
+        idx("uses-permission")
+        idx(name)
+    for name in activities:
+        idx("activity")
+        idx(name)
+    for name, permission in services:
+        idx(name)
+        if permission:
+            idx(permission)
 
     # Build UTF-16LE string pool
     encoded = []
@@ -143,7 +164,16 @@ def build_axml_manifest(
     if usage_stats:
         body += start_el("uses-permission", [(ns_i, idx("name"), idx("android.permission.PACKAGE_USAGE_STATS"))])
         body += end_el("uses-permission")
+    for name in declared_permissions:
+        body += start_el("permission", [(ns_i, idx("name"), idx(name))])
+        body += end_el("permission")
+    for name in uses_permissions:
+        body += start_el("uses-permission", [(ns_i, idx("name"), idx(name))])
+        body += end_el("uses-permission")
     body += start_el("application", [])
+    for name in activities:
+        body += start_el("activity", [(ns_i, idx("name"), idx(name))])
+        body += end_el("activity")
     body += start_el("service", [(ns_i, idx("name"), idx(".HeraldService"))])
     body += end_el("service")
     if has_shortcut:
@@ -157,6 +187,12 @@ def build_axml_manifest(
         body += end_el("service")
     elif service_permission:
         body += start_el("service", [(ns_i, idx("name"), idx(".ExtraService")), (ns_i, idx("permission"), idx(service_permission))])
+        body += end_el("service")
+    for name, permission in services:
+        svc_attrs = [(ns_i, idx("name"), idx(name))]
+        if permission:
+            svc_attrs.append((ns_i, idx("permission"), idx(permission)))
+        body += start_el("service", svc_attrs)
         body += end_el("service")
     body += end_el("application")
     body += end_el("manifest")
@@ -215,6 +251,10 @@ def build_signed_apk(
     has_tv_state_listener: bool = False,
     usage_stats: bool = False,
     service_permission: str | None = None,
+    declared_permissions: tuple[str, ...] = (),
+    uses_permissions: tuple[str, ...] = (),
+    activities: tuple[str, ...] = (),
+    services: tuple[tuple[str, str | None], ...] = (),
     schemes: tuple[str, ...] = ("v2", "v3"),
     alg_ids: tuple[int, ...] | None = None,
     digest_alg_ids: tuple[int, ...] | None = None,
@@ -236,6 +276,10 @@ def build_signed_apk(
         has_tv_state_listener=has_tv_state_listener,
         usage_stats=usage_stats,
         service_permission=service_permission,
+        declared_permissions=declared_permissions,
+        uses_permissions=uses_permissions,
+        activities=activities,
+        services=services,
     )
     with zipfile.ZipFile(raw_zip, "w", compression=zipfile.ZIP_STORED) as zf:
         zf.writestr("AndroidManifest.xml", manifest_bytes)
@@ -448,6 +492,41 @@ async def exercise(hass, a, b, root):
             )
             == good_sha
         )
+
+        # PLAN-20261215-remote-keys-addon T06: Herald with the Remote Keys bridge is still a Herald update;
+        # the Herald Remote Keys add-on (co.tbrkr.herald.remote) is never accepted as one.
+        bridge = "co.tbrkr.herald.permission.REMOTE_BRIDGE"
+        host_bridge = {
+            "declared_permissions": (bridge,),
+            "uses_permissions": (bridge,),
+            "activities": (".SettingsActivity", ".ShortcutActivity"),
+            "services": ((".RemoteBridgeService", bridge),),
+        }
+        for has_shortcut, edition in ((False, "standard"), (True, "remote_shortcut")):
+            bridged_apk = td_path / f"bridged-{edition}.apk"
+            bridged_sha = build_signed_apk(bridged_apk, key_a, cert_a, has_shortcut=has_shortcut, **host_bridge)
+            for want in (None, edition):
+                assert adb_updater.verify_apk_file(
+                    bridged_apk, bridged_sha, cert_a_sha, expected_version="0.8.0", expected_edition=want
+                ) == bridged_sha
+        addon_apk = td_path / "herald-0.8.0-remote-keys.apk"
+        addon_sha = build_signed_apk(
+            addon_apk, key_a, cert_a,
+            package="co.tbrkr.herald.remote",
+            has_shortcut=False,
+            uses_permissions=(bridge,),
+            activities=(".SetupActivity",),
+            services=((".RemoteKeysService", "android.permission.BIND_ACCESSIBILITY_SERVICE"),),
+        )
+        for want in (None, "standard", "remote_shortcut"):
+            try:
+                adb_updater.verify_apk_file(
+                    addon_apk, addon_sha, cert_a_sha, expected_version="0.8.0", expected_edition=want
+                )
+                assert False, f"expected manifest_mismatch for the add-on APK as a Herald update ({want})"
+            except adb_updater.AdbUpdateError as exc:
+                assert exc.code == "manifest_mismatch" and "co.tbrkr.herald.remote" in exc.message, exc.message
+        print("PASS a Herald APK with the Remote Keys bridge verifies; the add-on APK is refused as a Herald update")
 
         # Positive RSA-PSS and ECDSA P-256 v2+v3 builds
         pss_apk = td_path / "pss.apk"
@@ -977,6 +1056,47 @@ async def exercise(hass, a, b, root):
                 assert commands[1:] == [("shell", f"{first}; sleep 1; settings put secure enabled_accessibility_services "
                                                   f"{full} && settings put secure accessibility_enabled 1")], commands
             print("PASS ADB helpers re-enable only Herald's shortcut and restart the receiver (temp allowlist, -f 32)")
+
+            # PLAN-20261215-remote-keys-addon T06: the add-on's service, fresh and stale, and unknown providers.
+            addon = "co.tbrkr.herald.remote/co.tbrkr.herald.remote.RemoteKeysService"
+            builtin = "co.tbrkr.herald/co.tbrkr.herald.MonitorShortcut"
+            StaleAdb.listed = f"com.other/.Svc:{builtin}"
+            commands.clear()
+            await adb_updater.enable_shortcut_over_adb(
+                hass, "127.0.0.1", 5555, key_path, provider="addon", device_factory=lambda h, p: StaleAdb(h, p))
+            # Fresh: other services (Herald's own included) stay and the add-on is appended without a drop.
+            assert commands[1:] == [("shell", "settings put secure enabled_accessibility_services "
+                                              f"com.other/.Svc:{builtin}:{addon}"
+                                              " && settings put secure accessibility_enabled 1")], commands
+            for listed, first, kept in (
+                (f"com.other/.Svc:co.tbrkr.herald.remote/.RemoteKeysService:{builtin}",
+                 f"settings put secure enabled_accessibility_services com.other/.Svc:{builtin}",
+                 f"com.other/.Svc:{builtin}:"),
+                (addon, "settings delete secure enabled_accessibility_services", ""),
+            ):
+                StaleAdb.listed = listed
+                commands.clear()
+                await adb_updater.enable_shortcut_over_adb(
+                    hass, "127.0.0.1", 5555, key_path, provider="addon", device_factory=lambda h, p: StaleAdb(h, p))
+                assert commands[1:] == [("shell", f"{first}; sleep 1; settings put secure enabled_accessibility_services "
+                                                  f"{kept}{addon} && settings put secure accessibility_enabled 1")], commands
+            # The builtin provider leaves a listed add-on alone.
+            StaleAdb.listed = addon
+            commands.clear()
+            await adb_updater.enable_shortcut_over_adb(
+                hass, "127.0.0.1", 5555, key_path, provider="builtin", device_factory=lambda h, p: StaleAdb(h, p))
+            assert commands[1:] == [("shell", "settings put secure enabled_accessibility_services "
+                                              f"{addon}:{builtin} && settings put secure accessibility_enabled 1")], commands
+            for bad in ("", "Addon", "co.tbrkr.herald.remote", None, 1):
+                commands.clear()
+                try:
+                    await adb_updater.enable_shortcut_over_adb(
+                        hass, "127.0.0.1", 5555, key_path, provider=bad, device_factory=lambda h, p: StaleAdb(h, p))
+                    assert False, f"expected invalid_provider for {bad!r}"
+                except adb_updater.AdbUpdateError as exc:
+                    assert exc.code == "invalid_provider", exc.code
+                assert commands == [], "an unknown provider never opens ADB"
+            print("PASS the shortcut repair re-enables the Herald Remote Keys add-on (fresh and stale) and refuses unknown providers")
 
             # PLAN-20261209-fire-tv-support T03: overlay grant over ADB (Fire OS has no setting for it).
             class OverlayAdb(FakeAdbDevice):

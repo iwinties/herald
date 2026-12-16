@@ -1928,7 +1928,7 @@ launch_app:
 
 media_command:
   name: Send TV media command
-  description: Control playback, volume or navigation on the selected TVs with Herald Pro. Home and Back also need the Remote shortcut edition and Accessibility permission.
+  description: Control playback, volume or navigation on the selected TVs with Herald Pro. Home and Back also need the Remote shortcut edition or the Herald Remote Keys add-on, turned on in Android Accessibility.
   fields:
     device_id:
       name: TVs

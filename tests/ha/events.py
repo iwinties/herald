@@ -1710,6 +1710,242 @@ async def exercise(hass, a, b, root):
     await until(lambda: state("event", "netflix") is None)
     assert er.async_get(hass).async_get("event.east_netflix") is None
     print("PASS remote keys appear as button event entities and follow remote_keys.changed")
+
+    # PLAN-20261215-remote-keys-addon T06: the add-on arrives after setup, goes away and comes back.
+    assert state("binary_sensor", "remote_shortcut") is None
+    addon_on = {"enabled": True, "bound": True, "mode": "hold_back", "target": "hud", "filtering": True,
+                "keys": 2, "active": 2, "provider": "addon"}
+    rk_guide = {**rk_netflix, "id": "guide", "name": "Guide", "key_code": 172, "hold": "none"}
+    a.flags["remote_shortcut"] = dict(addon_on)
+    # The add-on naming itself as the provider starts a new generation: its keys are fetched again.
+    a.next["GET", "remote_keys"] = (
+        200,
+        {"ok": True, "revision": 4, "keys": [rk_netflix, rk_hud], "learning": False, "pro_required": True},
+    )
+    await box.async_refresh()
+    await until(lambda: state("binary_sensor", "remote_shortcut") is not None)
+    shortcut_state = state("binary_sensor", "remote_shortcut")
+    assert shortcut_state.state == "on" and shortcut_state.attributes["provider"] == "addon", shortcut_state
+    await until(lambda: state("event", "netflix") is not None and state("event", "netflix").state != "unavailable")
+    assert box.remote_keys["revision"] == 4
+    # Gone (add-on uninstalled): the cache is dropped and the entities stay, unavailable.
+    fetches = len(a.seen("GET", "remote_keys"))
+    a.flags["remote_keys_v1"] = False
+    del a.flags["remote_shortcut"]
+    await box.async_refresh()
+    await until(lambda: state("event", "netflix").state == "unavailable")
+    assert box.remote_keys is None
+    assert state("binary_sensor", "remote_shortcut").state == "unavailable"
+    assert er.async_get(hass).async_get("event.east_netflix") is not None, "automations keep their entity"
+    await box.async_refresh()
+    assert len(a.seen("GET", "remote_keys")) == fetches, "no key fetches while the TV has no remote keys"
+    # Back with other keys: fetched again without a reload, renamed, added and removed to match.
+    a.flags["remote_keys_v1"] = True
+    a.flags["remote_shortcut"] = dict(addon_on)
+    a.next["GET", "remote_keys"] = (
+        200,
+        {"ok": True, "revision": 5, "keys": [{**rk_netflix, "name": "Films"}, rk_guide], "learning": False,
+         "pro_required": True},
+    )
+    await box.async_refresh()
+    await until(lambda: state("event", "guide") is not None)
+    await until(lambda: state("event", "netflix").state != "unavailable")
+    assert state("event", "netflix").attributes["friendly_name"].endswith("Films"), state("event", "netflix")
+    assert state("binary_sensor", "remote_shortcut").state == "on"
+    assert [e for e in hass.states.async_entity_ids("binary_sensor") if "remote_shortcut" in e] == [
+        "binary_sensor.east_remote_shortcut"
+    ], "the sensor is added once"
+    a.emit("remote.key", key="guide", name="Guide", gesture="single_press")
+    await until(lambda: state("event", "guide").attributes.get("event_type") == "single_press")
+    # A provider switch refetches the keys too.
+    fetches = len(a.seen("GET", "remote_keys"))
+    a.next["GET", "remote_keys"] = (
+        200,
+        {"ok": True, "revision": 6, "keys": [{**rk_netflix, "name": "Films"}, rk_guide], "learning": False,
+         "pro_required": True},
+    )
+    a.flags["remote_shortcut"] = {**addon_on, "provider": "builtin"}
+    await box.async_refresh()
+    await until(lambda: len(a.seen("GET", "remote_keys")) > fetches)
+    await until(lambda: isinstance(box.remote_keys, dict))
+    assert box.remote_keys["revision"] == 6
+    assert state("binary_sensor", "remote_shortcut").attributes["provider"] == "builtin"
+    a.emit("remote.key", key="netflix", name="Films", gesture="long_press_start")
+    await until(lambda: state("event", "netflix").attributes.get("event_type") == "long_press_start")
+    print("PASS remote keys and the shortcut sensor follow the add-on arriving, leaving and returning without a reload")
+
+    # Review finding #8: remote keys replies belong to one (provider, generation). An older reply never
+    # overwrites a newer one, and key entities stay unavailable until the current provider's keys are in.
+    from unittest.mock import patch
+
+    gates = []
+    plain_request = box.request
+
+    async def gated_request(method, path, *args, **kwargs):
+        if (method, path) == ("GET", "remote_keys"):
+            gate = hass.loop.create_future()
+            gates.append(gate)
+            return await gate
+        return await plain_request(method, path, *args, **kwargs)
+
+    def keys_doc(revision, *keys):
+        return {"ok": True, "revision": revision, "keys": list(keys), "learning": False, "pro_required": True}
+
+    def unavailable(name):
+        return state("event", name) is not None and state("event", name).state == "unavailable"
+
+    with patch.object(box, "request", gated_request):
+        # (a) A fetch for the built-in shortcut is still out when the TV switches to the add-on.
+        old = hass.async_create_task(box.async_refresh_remote_keys())
+        await until(lambda: len(gates) == 1)
+        a.flags["remote_shortcut"] = dict(addon_on)
+        await box.async_refresh()
+        await until(lambda: len(gates) == 2)
+        assert unavailable("netflix") and unavailable("guide"), "the add-on's keys are not in yet"
+        assert box.remote_keys is None and box.remote_keys_ready is False
+        gates[1].set_result(keys_doc(8, {**rk_netflix, "name": "Add-on Netflix"}, rk_guide))
+        await until(lambda: not unavailable("netflix"))
+        assert box.remote_keys_ready is True and not unavailable("guide")
+        assert box.remote_keys["revision"] == 8
+        gates[0].set_result(keys_doc(7, {**rk_netflix, "name": "Built-in Netflix"}))  # arrives last, out of date
+        await old
+        await hass.async_block_till_done()
+        assert box.remote_keys["revision"] == 8, "the previous provider's late reply is dropped"
+        assert state("event", "netflix").attributes["friendly_name"].endswith("Add-on Netflix")
+        assert state("event", "guide") is not None and not unavailable("guide")
+        print("PASS a late remote keys reply from the previous provider never overwrites the new provider's keys")
+        # (b) Capability lost and back while a fetch is out; the fetch for the return lands first.
+        gates.clear()
+        old = hass.async_create_task(box.async_refresh_remote_keys())
+        await until(lambda: len(gates) == 1)
+        a.flags["remote_keys_v1"] = False
+        await box.async_refresh()
+        assert unavailable("netflix") and box.remote_keys is None
+        a.flags["remote_keys_v1"] = True
+        await box.async_refresh()
+        await until(lambda: len(gates) == 2)
+        assert unavailable("netflix"), "back, but this generation's keys are not in yet"
+        gates[1].set_result(keys_doc(10, {**rk_netflix, "name": "Returned"}, rk_guide))
+        await until(lambda: not unavailable("netflix"))
+        gates[0].set_result(keys_doc(9, {**rk_netflix, "name": "Before loss"}))
+        await old
+        await hass.async_block_till_done()
+        assert box.remote_keys["revision"] == 10, "the reply from before the loss is dropped"
+        assert state("event", "netflix").attributes["friendly_name"].endswith("Returned")
+        assert not unavailable("guide")
+        print("PASS a remote keys reply from before the capability went away and came back is dropped")
+        # (c) Same provider: two overlapping refreshes, the newer answers first. Entities stay available.
+        gates.clear()
+        first = hass.async_create_task(box.async_refresh_remote_keys())
+        second = hass.async_create_task(box.async_refresh_remote_keys())
+        await until(lambda: len(gates) == 2)
+        assert not unavailable("netflix"), "a routine refetch keeps the entities available"
+        gates[1].set_result(keys_doc(12, {**rk_netflix, "name": "Newer"}, rk_guide))
+        await second
+        gates[0].set_result(keys_doc(11, {**rk_netflix, "name": "Older"}, rk_guide))
+        await first
+        await hass.async_block_till_done()
+        assert box.remote_keys["revision"] == 12
+        assert state("event", "netflix").attributes["friendly_name"].endswith("Newer")
+        # In order, both are kept and the later one wins.
+        gates.clear()
+        first = hass.async_create_task(box.async_refresh_remote_keys())
+        second = hass.async_create_task(box.async_refresh_remote_keys())
+        await until(lambda: len(gates) == 2)
+        gates[0].set_result(keys_doc(13, {**rk_netflix, "name": "Thirteen"}, rk_guide))
+        await first
+        assert box.remote_keys["revision"] == 13
+        gates[1].set_result(keys_doc(14, {**rk_netflix, "name": "Films"}, rk_guide))
+        await second
+        await hass.async_block_till_done()
+        assert box.remote_keys["revision"] == 14 and not unavailable("netflix")
+        # (d) Connection probe recovery after a failed refresh reconciles a provider switch before exposing entities.
+        gates.clear()
+        a.flags["remote_shortcut"] = {**addon_on, "provider": "builtin"}
+        await box.async_refresh()
+        await until(lambda: len(gates) == 1)
+        gates[0].set_result(keys_doc(15, {**rk_netflix, "name": "Built-in Before Drop"}, rk_guide))
+        await until(lambda: box.remote_keys_ready is True and not unavailable("netflix"))
+        gates.clear()
+        a.next["GET", "status"] = (503, {"ok": False, "error": "offline"})
+        await box.async_refresh()
+        assert box.last_update_success is False and unavailable("netflix")
+        a.flags["remote_shortcut"] = dict(addon_on)
+        await box.probe_connection()
+        await until(lambda: len(gates) == 1)
+        assert box.last_update_success is True
+        assert box.remote_keys is None and box.remote_keys_ready is False
+        assert unavailable("netflix"), "probe recovery must not expose stale builtin keys while addon fetch is pending"
+        gates[0].set_result(keys_doc(16, {**rk_netflix, "name": "Add-on Recovered"}, rk_guide))
+        await until(lambda: box.remote_keys_ready is True and not unavailable("netflix"))
+        assert box.remote_keys["revision"] == 16
+        assert state("event", "netflix").attributes["friendly_name"].endswith("Add-on Recovered")
+        # (e) A healthy probe (last_update_success True) observing capability loss reconciles immediately too.
+        gates.clear()
+        assert box.last_update_success is True
+        a.flags["remote_keys_v1"] = False
+        a.flags.pop("remote_shortcut", None)
+        await box.probe_connection()
+        assert box.remote_keys is None and box.remote_keys_ready is False and unavailable("netflix")
+        a.flags["remote_keys_v1"] = True
+        a.flags["remote_shortcut"] = dict(addon_on)
+        await box.probe_connection()
+        await until(lambda: len(gates) == 1)
+        assert unavailable("netflix") and box.remote_keys_ready is False
+        gates[0].set_result(keys_doc(17, {**rk_netflix, "name": "Probe Returned"}, rk_guide))
+        await until(lambda: box.remote_keys_ready is True and not unavailable("netflix"))
+        assert box.remote_keys["revision"] == 17
+        assert state("event", "netflix").attributes["friendly_name"].endswith("Probe Returned")
+        # (f) Out-of-order intervening removal (started earlier, completes after newer returned status)
+        #     invalidates cached rev 17 and advances generation to fetch rev 18.
+        gates.clear()
+        status_gate = hass.loop.create_future()
+        status_started = False
+
+        async def gated_status_and_keys(method, path, *args, **kwargs):
+            nonlocal status_started
+            if (method, path) == ("GET", "status") and not status_started:
+                status_started = True
+                return await status_gate
+            return await gated_request(method, path, *args, **kwargs)
+
+        with patch.object(box, "request", gated_status_and_keys):
+            removed = {k: v for k, v in (box.data or {}).items() if k not in ("remote_shortcut", "remote_keys_v1")}
+            removed["remote_keys_v1"] = False
+            early_removal = hass.async_create_task(box.async_refresh())
+            await until(lambda: status_started)
+            await box.probe_connection()
+            assert box.remote_keys["revision"] == 17
+            status_gate.set_result(removed)
+            await early_removal
+            await until(lambda: len(gates) == 1)
+            assert box.remote_keys is None and box.remote_keys_ready is False and unavailable("netflix")
+            gates[0].set_result(keys_doc(18, {**rk_netflix, "name": "Reconciled After Out-of-Order Removal"}, rk_guide))
+            await until(lambda: box.remote_keys_ready is True and not unavailable("netflix"))
+            assert box.remote_keys["revision"] == 18
+        # (g) Out-of-order capability-only drop (provider="addon" kept, remote_keys_v1=False) also
+        #     invalidates cached rev 18 and reconciles rev 19.
+        gates.clear()
+        status_gate = hass.loop.create_future()
+        status_started = False
+        with patch.object(box, "request", gated_status_and_keys):
+            cap_drop = dict(box.data or {})
+            cap_drop["remote_keys_v1"] = False
+            early_drop = hass.async_create_task(box.async_refresh())
+            await until(lambda: status_started)
+            await box.probe_connection()
+            assert box.remote_keys["revision"] == 18
+            status_gate.set_result(cap_drop)
+            await early_drop
+            await until(lambda: len(gates) == 1)
+            assert box.remote_keys is None and box.remote_keys_ready is False and unavailable("netflix")
+            gates[0].set_result(keys_doc(19, {**rk_netflix, "name": "Reconciled After Cap Drop"}, rk_guide))
+            await until(lambda: box.remote_keys_ready is True and not unavailable("netflix"))
+            assert box.remote_keys["revision"] == 19
+        print("PASS connection probe reconciles provider switches, out-of-order removals, capability drops and capability loss")
+    a.emit("remote.key", key="netflix", name="Films", gesture="single_press")
+    await until(lambda: state("event", "netflix").attributes.get("event_type") == "single_press")
+    print("PASS overlapping remote keys refreshes keep the newest reply and key entities wait for reconciliation")
     a.next["GET", "events"] = (500, {"ok": False})
     a.emit("screen", on=True)
     await until(lambda: ("GET", "events") not in a.next)

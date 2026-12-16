@@ -59,6 +59,17 @@ _VERSION_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _REMOTE_APK_PATH_RE = re.compile(r"^/[A-Za-z0-9._/+=~-]+$")
 _PACKAGE_ID = "co.tbrkr.herald"
+# Herald Remote Keys: the Accessibility add-on for Play and Standard Herald (PLAN-20261215-remote-keys-addon T06).
+# Home Assistant only turns its service back on; it never installs or updates this package.
+_ADDON_PACKAGE_ID = "co.tbrkr.herald.remote"
+# provider (remote_shortcut.provider in /v1/status) -> (full component, short component) in enabled_accessibility_services.
+_SHORTCUT_COMPONENTS = {
+    "builtin": (f"{_PACKAGE_ID}/{_PACKAGE_ID}.MonitorShortcut", f"{_PACKAGE_ID}/.MonitorShortcut"),
+    "addon": (
+        f"{_ADDON_PACKAGE_ID}/{_ADDON_PACKAGE_ID}.RemoteKeysService",
+        f"{_ADDON_PACKAGE_ID}/.RemoteKeysService",
+    ),
+}
 _SHORTCUT_SERVICE_NAMES = frozenset({".MonitorShortcut", "MonitorShortcut", f"{_PACKAGE_ID}.MonitorShortcut"})
 _FORBIDDEN_INSTALL_PERMISSION = "android.permission.REQUEST_INSTALL_PACKAGES"
 _TV_STATE_SERVICE_NAMES = frozenset({
@@ -1079,15 +1090,22 @@ async def enable_shortcut_over_adb(
     port: int,
     key_path: str,
     *,
+    provider: str = "builtin",
     device_factory=None,
 ) -> None:
-    """Add Herald's own MonitorShortcut to Android's enabled accessibility services (shortcut_off repair)."""
+    """Add the remote shortcut's service to Android's enabled accessibility services (shortcut_off repair).
+
+    provider "builtin" is Herald's own MonitorShortcut (Remote shortcut edition); "addon" is the
+    Herald Remote Keys add-on's RemoteKeysService. Any other provider is refused before connecting.
+    """
+    if not isinstance(provider, str) or provider not in _SHORTCUT_COMPONENTS:
+        raise AdbUpdateError("invalid_provider", f"Unknown remote shortcut provider: {provider!r}")
+    component, short = _SHORTCUT_COMPONENTS[provider]
     dev = await _connect_adb(hass, host, port, key_path, device_factory=device_factory)
     try:
         out = await dev.shell("settings get secure enabled_accessibility_services", read_timeout_s=10.0)
-        component = f"{_PACKAGE_ID}/{_PACKAGE_ID}.MonitorShortcut"
         entries = [e for e in (out or "").strip().split(":") if e and e != "null"]
-        others = [e for e in entries if e not in (component, f"{_PACKAGE_ID}/.MonitorShortcut")]
+        others = [e for e in entries if e not in (component, short)]
         command = (
             f"settings put secure enabled_accessibility_services {shlex.quote(':'.join([*others, component]))}"
             " && settings put secure accessibility_enabled 1"

@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Herald Remote Keys (co.tbrkr.herald.remote): remote shortcuts and learned keys for Herald
+     editions without the built-in shortcut. No network access; it talks only to co.tbrkr.herald
+     over a signature-checked bound service. tools/build.sh stamps versionCode and versionName from
+     app/AndroidManifest.xml, so both apps always share one version. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="co.tbrkr.herald.remote" android:versionCode="0" android:versionName="0.0.0-unstamped">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36"/>
+  <!-- Defined by Herald with protectionLevel="signature": only apps signed with Herald's key get it. -->
+  <uses-permission android:name="co.tbrkr.herald.permission.REMOTE_BRIDGE"/>
+  <uses-feature android:name="android.software.leanback" android:required="true"/>
+  <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+  <queries>
+    <package android:name="co.tbrkr.herald"/>
+  </queries>
+  <application android:label="@string/app_name" android:icon="@drawable/icon"
+      android:banner="@drawable/banner" android:allowBackup="false">
+    <activity android:name=".SetupActivity" android:exported="true"
+        android:banner="@drawable/banner" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+      </intent-filter>
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+    <service android:name=".RemoteKeysService" android:label="@string/remote_keys_service_name"
+        android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/remote_keys_service"/>
+    </service>
+    <!-- Herald asks a running add-on to reconnect now; only Herald-signed apps can send it. -->
+    <receiver android:name=".WakeReceiver" android:exported="true"
+        android:permission="co.tbrkr.herald.permission.REMOTE_BRIDGE">
+      <intent-filter><action android:name="co.tbrkr.herald.action.BRIDGE_WAKE"/></intent-filter>
+      <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter>
+    </receiver>
+  </application>
+</manifest>

@@ -130,7 +130,7 @@ Success returns `ok`, `id`, `category`, `state`, `reason` and `stream_index`.
 | 404 `unknown monitor` | No monitor with that ID |
 | 409 `wall monitor` | This monitor shows a wall |
 
-Both APK editions support focus and HUD requests without Android Accessibility. In the Remote shortcut edition, enable **Hold Back** to focus the last parked monitor on supported TVs. [Remote shortcut defaults](SETUP.md#focus-a-camera-monitor-with-the-remote)
+Every edition supports focus and HUD requests without Android Accessibility, and so do the [shortcut intents](#shortcut-intents) for remote mappers. With the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), enable **Hold Back** to focus the last parked monitor on supported TVs. [Remote shortcut defaults](SETUP.md#focus-a-camera-monitor-with-the-remote)
 
 #### `POST /v1/monitors/{id}/motion`
 
@@ -343,8 +343,8 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `gradient_stops_v1` | True when the receiver accepts `gradient_stops` in a Look, category, card, monitor or chip style. |
 | `focus_ring_v1` | True when the receiver accepts the `focus_ring` style key. |
 | `chip_alt_v1` | True when the receiver accepts `alt` and `alt_hint` on a chip `button`. Omit both when absent, or the chip returns 400. |
-| `shortcut_status_v1` | True when the Remote shortcut edition reports `remote_shortcut`. |
-| `remote_keys_v1` | True when the Remote shortcut edition offers the [remote keys](#remote-keys) routes. |
+| `shortcut_status_v1` | True when the receiver reports `remote_shortcut` whenever this TV has a shortcut provider. |
+| `remote_keys_v1` | True when a shortcut provider offers the [remote keys](#remote-keys) routes: the Remote shortcut edition, or Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on) installed. Absent otherwise. |
 | `tv_state_v1` | True on Remote shortcut (`remote_shortcut`) for current app and media tracking. False on Standard and Google Play. |
 | `tv_control_v1` | True when the receiver supports TV app listing, app launch, deep links, and media/volume/navigation routes. |
 | `pro`, `pro_source`, `pro_deactivated` | Whether Herald Pro is active on this TV, its source (`free`, `license`, or `play`), and whether Pro was explicitly deactivated locally on the TV (tells Home Assistant not to auto-repush a household license). |
@@ -357,7 +357,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `stream`, `event_seq` | Random 16-hex service-start ID and latest event sequence. Use together as a cursor. |
 | `screen_changed_s` | Whole seconds since the last Android screen transition observed by Herald. Absent until the TV reports a change. An external display may have separate power. |
 | `screen_on`, `overlay_allowed`, `battery_exempt`, `tts_ready` | Screen interactive, permission to draw, exemption from battery optimization and speech engine readiness. |
-| `remote_shortcut` | Remote shortcut edition only. `mode` (`off`, `mute`, `hold_back` or `hold_ok`), `target` (`hud` or `monitor`), `enabled` (Android lists Herald's Accessibility service as on), `bound` (Android has connected it), `filtering` (it is asking Android for remote keys right now), `keys` (learned remote keys stored) and `active` (learned keys that run now: all of them with Herald Pro, otherwise the one free HUD or monitor action). |
+| `remote_shortcut` | Present when this TV has a shortcut provider, absent otherwise. `provider` is `builtin` (the Remote shortcut edition's own service) or `addon` (the Herald Remote Keys add-on, `co.tbrkr.herald.remote`). With both installed, `builtin` runs the keys and the add-on stays idle. Older TVs omit `provider`; there it means `builtin`. `mode` (`off`, `mute`, `hold_back` or `hold_ok`), `target` (`hud` or `monitor`), `enabled` (Android lists the provider's Accessibility service as on), `bound` (Android has connected it and, for the add-on, its connection to Herald is up), `filtering` (it is asking Android for remote keys right now), `keys` (learned remote keys stored) and `active` (learned keys that run now: all of them with Herald Pro, otherwise the one free HUD or monitor action). |
 | `outputs`, `audio_busy`, `last_audio` | Available `speaker` and/or `tv`, audio worker busy flag, and latest audio status string (initially `none`, e.g. `said`, `played <key>`, `played voice`, `error voice`). |
 | `temp_files`, `clips`, `images`, `chips` | Temporary speech/voice files and counts of cached clips, cached pictures and unexpired chips. |
 | `sound_playing`, `quiet_seconds` | Advisory external sound and whole seconds since the latest eligible true sample (initially since startup). |
@@ -892,7 +892,7 @@ herald -sS -H @<(auth) -X DELETE "$box/v1/looks/notice"
 
 ## Remote keys
 
-In the Remote shortcut edition, assign actions to a press, hold or double press. Other editions return 404 `not available` for these routes. [Set up remote keys on the TV](SETUP.md#remote-keys)
+With the Remote shortcut edition, or Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), assign actions to a press, hold or double press. Without a shortcut provider, `/v1/status` omits `remote_keys_v1` and `remote_shortcut`, and these routes return 404 `not available`. [Set up remote keys on the TV](SETUP.md#remote-keys)
 
 A learned key is an object:
 
@@ -935,11 +935,26 @@ herald -sS -H @<(auth) -X PUT "$box/v1/remote_keys" \
 herald -sS -H @<(auth) -X POST "$box/v1/remote_keys/learn" --json '{"timeout":20}'
 ```
 
+### Shortcut intents
+
+Remote mappers and ADB can open the HUD or focus the parked monitor on every edition, without Accessibility. `co.tbrkr.herald.ShortcutActivity` is exported, needs no permission and reads only the intent action. It ignores extras, does nothing while Herald isn’t receiving and never starts Herald. Herald also offers each action as a static launcher shortcut (**Open HUD**, **Toggle HUD**, **Camera**). [Mapper setup](SETUP.md#open-the-hud-from-a-remote-mapper)
+
+| Intent action | Effect |
+|---|---|
+| `co.tbrkr.herald.action.OPEN_HUD` | Opens the HUD when it has something to show. An open HUD stays open. |
+| `co.tbrkr.herald.action.TOGGLE_HUD` | Opens the HUD, or closes it if it’s open. |
+| `co.tbrkr.herald.action.FOCUS_MONITOR` | Focuses the parked camera monitor, if there is one. |
+
+```bash
+adb shell am start -a co.tbrkr.herald.action.OPEN_HUD
+```
+
 ## TV state and control
 
 - **Free** covers `GET /v1/tv/apps`, `GET /v1/tv/artwork`, the `tv` status object and `tv.app` and `tv.media` events where available.
 - **Herald Pro** is required for `POST /v1/tv/launch` and `POST /v1/tv/media`. Without it, these routes return HTTP `402`.
 - **Standard** (`edition: standard`) and **Google Play** (`edition: play`) omit `PACKAGE_USAGE_STATS` and `BIND_NOTIFICATION_LISTENER_SERVICE`. They report `tv_state_v1: false` and always return `404 no artwork` for `GET /v1/tv/artwork`. They retain `<queries>` app listing and launch, plus `AudioManager` media and volume commands.
+- **Home and Back** need a shortcut provider: the Remote shortcut edition, or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on) on Standard or Google Play. `tv.navigation_supported` is true when one is installed, even while its Accessibility service is off.
 
 **Reading availability.** Use `GET /v1/status` to check the edition and the flags under `tv`. A supported feature can still be missing access. `usage_stats_allowed` permits app tracking. The foreground app can be null until the next app switch.
 
@@ -979,7 +994,7 @@ herald -sS -H @<(auth) -X POST "$box/v1/tv/launch" --json '{"package":"com.googl
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| `{"command": "...", "package"?: "..."}` where `command` is one of `play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`. Requires Herald Pro. | `ok`, `command`, `method` (`transport`, `audio_manager`, or `accessibility`), plus `package` for playback commands or `volume_fixed` for volume/mute commands. With `package`, playback commands require a controllable media session for that app. Omit `package` to allow a global media key if transport controls are unavailable. Standard and Google Play editions use global playback keys for untargeted playback. Omit `package` on these editions. To target a particular session, use Remote shortcut with Notification Access and an active controllable session. Volume, Home and Back are device commands. `home` and `back` require the `remote_shortcut` edition with the Accessibility service bound. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request`, 400 `bad command`, 400 `bad package`; 402 `Herald Pro required for TV media control`; 404 `not available` (`home`/`back` on non-`remote_shortcut` editions); 409 `shortcut off` (`home`/`back` while unbound), 409 `media session unavailable` for a targeted playback command without a matching controllable session. |
+| `{"command": "...", "package"?: "..."}` where `command` is one of `play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`. Requires Herald Pro. | `ok`, `command`, `method` (`transport`, `audio_manager`, or `accessibility`), plus `package` for playback commands or `volume_fixed` for volume/mute commands. With `package`, playback commands require a controllable media session for that app. Omit `package` to allow a global media key if transport controls are unavailable. Standard and Google Play editions use global playback keys for untargeted playback. Omit `package` on these editions. To target a particular session, use Remote shortcut with Notification Access and an active controllable session. Volume, Home and Back are device commands. `home` and `back` need a shortcut provider (`tv.navigation_supported`) with its Accessibility service bound: the Remote shortcut edition, or the Herald Remote Keys add-on. | Shared checks; 405 `method not allowed`; 400 `bad json`; 400 `bad request`, 400 `bad command`, 400 `bad package`; 402 `Herald Pro required for TV media control`; 404 `not available` (`home`/`back` without a shortcut provider); 409 `shortcut off` (`home`/`back` while unbound), 409 `navigation failed` (Android refused the Home or Back action), 504 `navigation timeout` (the add-on didn’t answer within 2 seconds), 409 `media session unavailable` for a targeted playback command without a matching controllable session. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/tv/media" --json '{"command":"play_pause"}'

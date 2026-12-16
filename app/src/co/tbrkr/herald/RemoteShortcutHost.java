@@ -1,0 +1,127 @@
+package co.tbrkr.herald;
+
+import android.content.Context;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+
+/**
+ * One entry point for the remote shortcut, learned keys and Home/Back, whichever app provides
+ * them: "builtin" (MonitorShortcut, the Remote shortcut edition) or "addon" (the Herald Remote Keys
+ * app, co.tbrkr.herald.remote, over RemoteBridgeHost). The built-in shortcut always wins, so a key
+ * never fires twice. Owns the shortcut preferences, which work with either provider.
+ * PLAN-20261215-remote-keys-addon T03.
+ */
+final class RemoteShortcutHost {
+    static final String[] MODES = MonitorShortcut.MODES;
+    private static final String PREFS = "monitor_shortcut";
+    /** The manifest cannot change while this process runs, so the built-in check is read once. */
+    private static volatile Boolean builtin;
+
+    private RemoteShortcutHost() {}
+
+    static boolean builtinDeclared(Context c) {
+        Boolean known = builtin;
+        if (known == null) builtin = known = HeraldService.isShortcutDeclared(c);
+        return known;
+    }
+
+    /** "builtin", "addon", or null when this TV has neither. */
+    static String provider(Context c) {
+        if (builtinDeclared(c)) return "builtin";
+        return RemoteBridgeHost.isAddonInstalled(c) ? "addon" : null;
+    }
+
+    static boolean supportedByBuildOrAddon(Context c) { return provider(c) != null; }
+
+    /** The provider is connected: Accessibility is on and, for the add-on, the bridge is up. */
+    static boolean available(Context c) {
+        String p = provider(c);
+        if ("builtin".equals(p)) return MonitorShortcut.available();
+        return "addon".equals(p) && RemoteBridgeHost.available();
+    }
+
+    static boolean supported(Context c, int mode) {
+        String p = provider(c);
+        if ("builtin".equals(p)) return MonitorShortcut.supported(mode);
+        if ("addon".equals(p)) return RemoteBridgeHost.supported(mode);
+        return mode == 0;
+    }
+
+    static int mode(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("mode", 2);
+    }
+
+    static void select(Context c, int mode) {
+        if (mode < 0 || mode >= MODES.length || !supported(c, mode)) return;
+        storeMode(c, mode);
+        refresh(c);
+    }
+
+    /** Stores a mode without the provider check or refresh: ShortcutSwap has checked it, the caller refreshes. */
+    static void storeMode(Context c, int mode) {
+        if (mode < 0 || mode >= MODES.length) return;
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putInt("mode", mode).apply();
+    }
+
+    static boolean targetsHud(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("hud", false);
+    }
+
+    static void targetHud(Context c, boolean enabled) {
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("hud", enabled).apply();
+        refresh(c);
+    }
+
+    /** The remote_shortcut object in /v1/status, with its provider; null when this TV has none. */
+    static Map<String, Object> status(Context c) {
+        String p = provider(c);
+        if ("builtin".equals(p)) return MonitorShortcut.status(c);
+        return "addon".equals(p) ? RemoteBridgeHost.status(c) : null;
+    }
+
+    /** Re-evaluates key filtering and sends the add-on its config when it changed. Any thread, no locks held. */
+    static void refresh(Context c) {
+        MonitorShortcut.refresh();
+        RemoteBridgeHost.pushConfig(c, false);
+    }
+
+    /** The stored keys or Pro changed. */
+    static void keysChanged(Context c) {
+        MonitorShortcut.keysChanged();
+        RemoteBridgeHost.pushConfig(c, false);
+    }
+
+    static boolean learning(Context c) {
+        String p = provider(c);
+        if ("builtin".equals(p)) return MonitorShortcut.learning();
+        return "addon".equals(p) && RemoteBridgeHost.learning();
+    }
+
+    /** POST /v1/remote_keys/learn: {ok, key_code, key_name, device, device_name}, 408 no key, 409 shortcut off or learning. */
+    static Map<String, Object> learn(Context c, long timeoutMs) {
+        String p = provider(c);
+        if ("builtin".equals(p)) return MonitorShortcut.learn(c, timeoutMs);
+        if ("addon".equals(p)) return RemoteBridgeHost.learn(c, timeoutMs);
+        throw new Api.Failure(409, "shortcut off");
+    }
+
+    /** One capture for Settings' Add key or Test a button; 409 when off or already waiting. */
+    static CompletableFuture<Map<String, Object>> beginCapture(Context c, boolean test) {
+        String p = provider(c);
+        if ("builtin".equals(p)) return MonitorShortcut.beginCapture(test);
+        if ("addon".equals(p)) return RemoteBridgeHost.beginCapture(c, test, 20000);
+        throw new Api.Failure(409, "shortcut off");
+    }
+
+    /** Home or Back (AccessibilityService.GLOBAL_ACTION_*). Request threads only. */
+    static RemoteBridgeHost.NavOutcome performNavigation(Context c, int globalAction) {
+        String p = provider(c);
+        if ("builtin".equals(p)) {
+            if (!MonitorShortcut.available()) return RemoteBridgeHost.NavOutcome.DISCONNECTED;
+            return MonitorShortcut.performNavigation(globalAction)
+                    ? RemoteBridgeHost.NavOutcome.OK : RemoteBridgeHost.NavOutcome.REFUSED;
+        }
+        if ("addon".equals(p)) return RemoteBridgeHost.performNavigation(globalAction);
+        return RemoteBridgeHost.NavOutcome.DISCONNECTED;
+    }
+}

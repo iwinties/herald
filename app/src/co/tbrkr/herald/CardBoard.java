@@ -71,7 +71,10 @@ final class CardBoard {
         }
 
         Map<String, Object> answer() {
-            return Json.fields("ok", true, "id", spec.id, "category", spec.category, "state", state, "reason", reason);
+            Map<String, Object> row = Json.fields("ok", true, "id", spec.id, "category", spec.category, "state", state, "reason", reason);
+            // Admission can precede window attachment. Preserve that distinction in the private receipt.
+            if (spec.phoneReply) row.put("shown", attached);
+            return row;
         }
     }
 
@@ -669,6 +672,27 @@ final class CardBoard {
     }
 
     synchronized boolean canOpenHud() { return !hudOpen && hudBlocker(hudMonitor()) == null; }
+
+    /**
+     * Closes an open HUD (false) or opens a closed one (true) under one board lock, so a racing
+     * PUT /v1/hud never sees a half-applied toggle. Opening keeps every setHud(true) guard and
+     * throws the same 409. PLAN-20261215-remote-keys-addon T02.
+     */
+    synchronized boolean toggleHud() {
+        tick();
+        if (hudOpen) {
+            closeHud();
+            return false;
+        }
+        String blocked = hudBlocker(hudMonitor());
+        if (blocked != null) throw new Api.Failure(409, blocked);
+        hudOpen = true;
+        hudPaused = false;
+        hudPausedExpanded = false;
+        events.add("hud", Json.fields("open", true));
+        changed();
+        return true;
+    }
 
     synchronized Map<String,Object> hudStatus() {
         tick();

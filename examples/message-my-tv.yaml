@@ -1,0 +1,19 @@
+type: vertical-stack
+cards:
+  - type: entities
+    title: Message my TV
+    show_header_toggle: false
+    entities:
+      - entity: input_text.tv_message
+        name: Message
+  - type: button
+    name: Send to TV
+    icon: mdi:message-arrow-right
+    show_state: false
+    tap_action:
+      action: perform-action
+      perform_action: input_button.press
+      target:
+        entity_id: input_button.send_to_tv
+      confirmation:
+        text: Send this message to the TV?

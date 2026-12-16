@@ -222,7 +222,7 @@ final class Api {
                 status.put("animated_gif_v1", backend.animatedGifSupported());
                 status.put("focus_ring_v1", true);
                 status.put("chip_alt_v1", true);
-                if ("remote_shortcut".equals(backend.edition())) status.put("remote_keys_v1", true);
+                if (backend.remoteKeysSupported()) status.put("remote_keys_v1", true);
                 status.put("tv_state_v1", backend.tvStateSupported());
                 status.put("tv_control_v1", true);
                 status.put("pro", entitlements.isPro());
@@ -457,9 +457,9 @@ final class Api {
         }
     }
 
-    /** Remote keys live in MonitorShortcut, which only the remote-shortcut edition declares. */
+    /** Remote keys need MonitorShortcut (Remote shortcut edition) or the Herald Remote Keys add-on. */
     private void remoteKeysAvailable() {
-        if (!"remote_shortcut".equals(backend.edition())) throw new Failure(404, "not available");
+        if (!backend.remoteKeysSupported()) throw new Failure(404, "not available");
     }
 
     private static Map<String, Object> withOk(Map<String, Object> document) {

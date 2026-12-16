@@ -173,7 +173,7 @@ final class Companion {
 
     private Map<String,Object> result(String key, Map<String,Object> answer) {
         return Json.fields("ok", true, "id", key, "state", answer.get("state"),
-                "reason", answer.get("reason"), "button", answer.get("button"));
+                "reason", answer.get("reason"), "button", answer.get("button"), "shown", answer.get("shown"));
     }
 
     private Map<String,Object> send(Map<String,Object> doc, Auth.Client client) {

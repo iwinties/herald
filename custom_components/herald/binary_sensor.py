@@ -1,7 +1,9 @@
 from homeassistant.components.binary_sensor import BinarySensorEntity
 from homeassistant.const import EntityCategory
+from homeassistant.core import callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .coordinator import BoxEntity, shortcut_in_use
+from .coordinator import BoxEntity, shortcut_in_use, shortcut_signal
 
 
 class Flag(BoxEntity, BinarySensorEntity):
@@ -50,7 +52,11 @@ class ShortcutFlag(BoxEntity, BinarySensorEntity):
     @property
     def extra_state_attributes(self):
         shortcut = self._shortcut
-        return {k: shortcut.get(k) for k in ("mode", "target", "enabled", "bound", "filtering")}
+        attributes = {k: shortcut.get(k) for k in ("mode", "target", "enabled", "bound", "filtering")}
+        # builtin (Herald's own) or addon (Herald Remote Keys); TVs before the add-on don't report it.
+        if "provider" in shortcut:
+            attributes["provider"] = shortcut["provider"]
+        return attributes
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
@@ -60,6 +66,20 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for k in ("screen_on", "sound_playing", "overlay_allowed")
     ]
     entities[-1]._attr_entity_category = EntityCategory.DIAGNOSTIC
-    if isinstance((box.data or {}).get("remote_shortcut"), dict):
+    shortcut_added = isinstance((box.data or {}).get("remote_shortcut"), dict)
+    if shortcut_added:
         entities.append(ShortcutFlag(box))
     async_add_entities(entities)
+
+    @callback
+    def shortcut_appeared():
+        # The TV started reporting remote_shortcut after setup (an add-on installed, an app update).
+        nonlocal shortcut_added
+        if shortcut_added:
+            return
+        shortcut_added = True
+        async_add_entities([ShortcutFlag(box)])
+
+    entry.async_on_unload(
+        async_dispatcher_connect(hass, shortcut_signal(entry.entry_id), shortcut_appeared)
+    )

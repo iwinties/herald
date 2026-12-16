@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">Herald Remote Keys</string>
+    <string name="remote_keys_service_name">Herald Remote Keys</string>
+    <string name="remote_keys_service_summary">Remote shortcuts and learned keys for Herald</string>
+    <string name="remote_keys_service_description">Herald Remote Keys uses Android\'s AccessibilityService API to notice the remote buttons you set up in Herald while other apps are open: Hold Back, Hold OK, Mute or a learned key. It tells the Herald app on this TV, which opens Quick Controls, focuses a camera monitor or sends that button event to your Home Assistant, and it lets Home Assistant send Home and Back through Herald. Every other button works as usual. It has no internet access, never reads the screen or what you type, and keeps no record of keys.</string>
+</resources>

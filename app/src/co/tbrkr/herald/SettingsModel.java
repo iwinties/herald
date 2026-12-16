@@ -39,7 +39,8 @@ final class SettingsModel {
         private int camera;
         private boolean fan, movie;
 
-        DemoRoom(String edition) { keys = "remote_shortcut".equals(edition); }
+        /** remoteKeys: this TV runs learned keys (Remote shortcut edition or the Herald Remote Keys add-on). */
+        DemoRoom(String edition, boolean remoteKeys) { keys = remoteKeys || "remote_shortcut".equals(edition); }
 
         String label(int tile) {
             switch (tile) {

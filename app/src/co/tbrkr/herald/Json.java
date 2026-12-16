@@ -7,9 +7,10 @@ import java.util.ArrayList;
 
 /**
  * Reads and writes JSON with up to 16 levels of containers. Malformed values throw
- * IllegalArgumentException. Pure Java: no Android classes. PLAN-20261125-herald-v1.
+ * IllegalArgumentException. Pure Java: no Android classes. PLAN-20261125-herald-v1. Public so the
+ * Herald Remote Keys add-on reads the same key list (PLAN-20261215-remote-keys-addon T01).
  */
-final class Json {
+public final class Json {
     private static final String HEX = "0123456789abcdef";
 
     private Json() {}
@@ -21,7 +22,7 @@ final class Json {
         return (Map<String, Object>) value;
     }
 
-    static Object parseValue(String text) {
+    public static Object parseValue(String text) {
         if (text == null) throw new IllegalArgumentException("no input");
         Reader r = new Reader(text);
         r.space();
@@ -31,13 +32,13 @@ final class Json {
         return value;
     }
 
-    static Map<String, Object> fields(Object... pairs) {
+    public static Map<String, Object> fields(Object... pairs) {
         Map<String, Object> result = new LinkedHashMap<>();
         for (int i = 0; i < pairs.length; i += 2) result.put((String) pairs[i], pairs[i + 1]);
         return result;
     }
 
-    static String stringify(Object value) {
+    public static String stringify(Object value) {
         StringBuilder out = new StringBuilder();
         write(out, value, 0);
         return out.toString();

@@ -2272,7 +2272,8 @@ async def exercise(hass, a, b, root):
         assert flag.is_on is False
         issue = ir.async_get(hass).async_get_issue("herald", issue_id)
         assert issue is not None and issue.translation_key == "shortcut_off" and issue.is_fixable is False
-        assert issue.data == {"entry_id": x.entry.entry_id}
+        # A provider-less shortcut on a Remote shortcut edition receiver is Herald's own service.
+        assert issue.data == {"entry_id": x.entry.entry_id, "provider": "builtin"}
         a.flags["screen_on"] = False
         x.shortcut_off_since = None
         ir.async_delete_issue(hass, "herald", issue_id)
@@ -2304,6 +2305,554 @@ async def exercise(hass, a, b, root):
         a.flags["screen_on"] = True
     print("PASS remote shortcut sensor and shortcut_off repair")
     print("PASS shortcut_off repair and sensor also cover learned remote keys with the classic mode off")
+    # PLAN-20261215-remote-keys-addon T06: provider attribute, add-on consent gating, Play repair-only recovery
+    # and a shortcut repair that reads the TV first and confirms the service is bound before it succeeds.
+    from custom_components.herald import adb_updater as shortcut_adb, repairs as herald_repairs
+    from custom_components.herald.repairs import async_create_fix_flow as shortcut_fix_flow
+
+    def shortcut_issue():
+        return ir.async_get(hass).async_get_issue("herald", issue_id)
+
+    addon_off = {"enabled": False, "bound": False, "mode": "hold_back", "target": "hud", "filtering": False,
+                 "keys": 0, "active": 0, "provider": "addon"}
+    addon_on = {**addon_off, "enabled": True, "bound": True, "filtering": True}
+    saved_options = dict(x.entry.options or {})
+    saved_edition = a.flags.get("edition")
+    verify_delay = herald_repairs.SHORTCUT_VERIFY_DELAY_S
+    assert (herald_repairs.SHORTCUT_VERIFY_ATTEMPTS, verify_delay) == (8, 1.0), "8 checks, 1 s apart"
+    herald_const.SHORTCUT_OFF_AFTER = 0
+    herald_repairs.SHORTCUT_VERIFY_DELAY_S = 0
+    try:
+        # Receivers from before the add-on report no provider: the attributes keep their exact shape.
+        a.flags["remote_shortcut"] = dict(shortcut)
+        await x.async_refresh()
+        (flag,) = await flags_for()
+        assert flag.extra_state_attributes == {"mode": "hold_back", "target": "hud", "enabled": True,
+                                               "bound": True, "filtering": True}
+        # A Play TV with a freshly installed add-on: provider shows, and its default mode raises nothing.
+        a.flags["edition"] = "play"
+        a.flags["remote_keys_v1"] = True
+        a.flags["remote_shortcut"] = dict(addon_off)
+        await x.async_refresh()
+        assert flag.extra_state_attributes == {"mode": "hold_back", "target": "hud", "enabled": False,
+                                               "bound": False, "filtering": False, "provider": "addon"}
+        assert flag.available and flag.is_on is False
+        await x.async_refresh()
+        assert shortcut_issue() is None, "an add-on never turned on waits for the person's consent"
+        # Seen on once, then off: due. Play ignores ADB update options, so it is not fixable yet.
+        a.flags["remote_shortcut"] = dict(addon_on)
+        await x.async_refresh()
+        assert flag.is_on is True and shortcut_issue() is None
+        hass.config_entries.async_update_entry(
+            x.entry, options={**saved_options, "adb_update_enabled": True, "adb_restart_enabled": True}
+        )
+        await hass.async_block_till_done()
+        a.flags["remote_shortcut"] = dict(addon_off)
+        await x.async_refresh()
+        issue = shortcut_issue()
+        assert issue is not None and issue.translation_key == "shortcut_off" and issue.is_fixable is False
+        # Repair-only recovery makes it fixable at once, without any APK update option.
+        hass.config_entries.async_update_entry(
+            x.entry, options={**saved_options, "adb_recovery_enabled": True, "adb_port": 5557}
+        )
+        await hass.async_block_till_done()
+        issue = shortcut_issue()
+        assert issue.is_fixable is True and issue.translation_key == "shortcut_off_fix"
+        assert issue.data == {"entry_id": x.entry.entry_id, "provider": "addon"}, issue.data
+        addon_issue_data = dict(issue.data)
+
+        enabled, refreshed, bind_at = [], [], {"n": None, "to": addon_on}
+        plain_refresh = x.async_refresh
+
+        async def tracked_refresh():
+            refreshed.append(len(enabled))
+            if bind_at["n"] is not None and len(refreshed) == bind_at["n"]:
+                a.flags["remote_shortcut"] = dict(bind_at["to"])  # Android binds the service a moment later
+            await plain_refresh()
+
+        async def enable_shortcut(*args, **kwargs):
+            enabled.append((args[1:], kwargs))
+
+        async def run_fix(data=None):
+            enabled.clear()
+            refreshed.clear()
+            # Home Assistant hands the flow the issue's data as it was when the repair was opened.
+            repair = await shortcut_fix_flow(hass, issue_id, dict(data or addon_issue_data))
+            repair.hass = hass
+            return await repair.async_step_init({})
+
+        with patch.object(shortcut_adb, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))), \
+                patch.object(shortcut_adb, "enable_shortcut_over_adb", AsyncMock(side_effect=enable_shortcut)), \
+                patch.object(x, "async_refresh", tracked_refresh):
+            # Live read first, then the add-on's service over ADB, then one poll still off, then bound.
+            bind_at["n"] = 3
+            result = await run_fix()
+            assert result["type"] == "create_entry", result
+            assert refreshed == [0, 1, 1], refreshed
+            assert enabled == [(("127.0.0.1", 5557, "/tmp/adbkey"), {"provider": "addon"})], enabled
+            assert shortcut_issue() is None, "the bound status clears the repair"
+            # Android never binds it: 8 more reads, then still_off.
+            a.flags["remote_shortcut"] = dict(addon_off)
+            await plain_refresh()
+            assert shortcut_issue() is not None
+            bind_at["n"] = None
+            result = await run_fix()
+            assert result["type"] == "form" and result["errors"] == {"base": "still_off"}, result
+            assert refreshed == [0] + [1] * 8, refreshed
+            assert [kw for _, kw in enabled] == [{"provider": "addon"}]
+            # Unknown, or missing on a Play TV: refuse before any ADB.
+            for unknown in ({**addon_off, "provider": "other"},
+                            {k: v for k, v in addon_off.items() if k != "provider"}):
+                a.flags["remote_shortcut"] = unknown
+                result = await run_fix()
+                assert result["type"] == "abort" and result["reason"] == "unknown_provider", result
+                assert enabled == [] and refreshed == [0], (enabled, refreshed)
+            # Remote shortcut edition receivers from before the add-on name none: Herald's own shortcut,
+            # repaired under that edition's own ADB permission (updates with restarts).
+            a.flags["edition"] = "remote_shortcut"
+            hass.config_entries.async_update_entry(
+                x.entry, options={**saved_options, "adb_update_enabled": True, "adb_restart_enabled": True,
+                                  "adb_port": 5557}
+            )
+            await hass.async_block_till_done()
+            builtin_issue_data = {"entry_id": x.entry.entry_id, "provider": "builtin"}
+            bind_at.update(n=2, to=shortcut)
+            result = await run_fix(builtin_issue_data)
+            assert result["type"] == "create_entry", result
+            assert [kw for _, kw in enabled] == [{"provider": "builtin"}], enabled
+            hass.config_entries.async_update_entry(
+                x.entry, options={**saved_options, "adb_recovery_enabled": True, "adb_port": 5557}
+            )
+            await hass.async_block_till_done()
+            # Already back on when the repair runs: nothing to do over ADB.
+            a.flags["edition"] = "play"
+            a.flags["remote_shortcut"] = dict(addon_on)
+            bind_at["n"] = None
+            result = await run_fix()
+            assert result["type"] == "create_entry" and enabled == [] and refreshed == [0], (result, enabled)
+            # The TV doesn't answer: no stale provider is trusted.
+            a.flags["remote_shortcut"] = dict(addon_off)
+            a.next["GET", "status"] = (503, {"ok": False, "error": "busy"})
+            result = await run_fix()
+            assert result["type"] == "form" and result["errors"] == {"base": "no_status"}, result
+            assert enabled == []
+
+            # Review finding #1: an open repair acts only for the provider it was raised for, and only under the
+            # recovery permission and consent rules that hold when it is submitted. Otherwise no ADB at all.
+            ensure_key = shortcut_adb.ensure_adb_key
+            updates_on = {**saved_options, "adb_update_enabled": True, "adb_restart_enabled": True, "adb_port": 5557}
+            recovery_on = {**saved_options, "adb_recovery_enabled": True, "adb_port": 5557}
+
+            async def set_options(options):
+                hass.config_entries.async_update_entry(x.entry, options=options)
+                await hass.async_block_till_done()
+
+            async def open_repair(edition, on, off, options):
+                """Raise shortcut_off for on/off and return the issue data a repair dialog opened with."""
+                a.flags["edition"] = edition
+                await set_options(options)
+                a.flags["remote_shortcut"] = dict(on)
+                await plain_refresh()
+                a.flags["remote_shortcut"] = dict(off)
+                await plain_refresh()
+                issue = shortcut_issue()
+                assert issue is not None and issue.is_fixable is True, issue
+                return dict(issue.data)
+
+            async def refused(data, reason):
+                ensure_key.reset_mock()
+                result = await run_fix(data)
+                assert result["type"] == "abort" and result["reason"] == reason, result
+                assert enabled == [], enabled
+                ensure_key.assert_not_called()
+
+            builtin_off = {**shortcut, "enabled": False, "bound": False, "filtering": False}
+            # 1. A built-in repair; the TV then becomes a Play TV with a never-bound add-on, no learned keys and
+            #    repair-only recovery off. Submitting the open repair must not touch ADB.
+            opened = await open_repair("remote_shortcut", shortcut, builtin_off, updates_on)
+            assert opened == {"entry_id": x.entry.entry_id, "provider": "builtin"}, opened
+            a.flags["edition"] = "play"
+            a.flags["remote_shortcut"] = dict(addon_off)
+            await set_options({**updates_on, "adb_recovery_enabled": False})
+            await refused(opened, "provider_changed")
+            assert refreshed == [0], refreshed
+            assert shortcut_issue() is None, "the never-enabled add-on still waits for the person's consent"
+            print("PASS an open built-in shortcut repair refuses a TV now on a never-enabled Play add-on, no ADB")
+            # 2. The reverse: an add-on repair, and the TV now reports Herald's own shortcut (ADB updates allowed).
+            opened = await open_repair("play", addon_on, addon_off, recovery_on)
+            assert opened == {"entry_id": x.entry.entry_id, "provider": "addon"}, opened
+            a.flags["edition"] = "remote_shortcut"
+            a.flags["remote_shortcut"] = dict(builtin_off)
+            await set_options({**updates_on, "adb_recovery_enabled": True})
+            await refused(opened, "provider_changed")
+            print("PASS an open add-on shortcut repair refuses a TV now on the built-in shortcut, no ADB")
+            # Same provider, but recovery was turned off while the dialog was open.
+            opened = await open_repair("play", addon_on, addon_off, recovery_on)
+            await set_options({**recovery_on, "adb_recovery_enabled": False})
+            await refused(opened, "recovery_off")
+            # Same provider, but the add-on was reinstalled and never turned on again: consent first.
+            opened = await open_repair("play", addon_on, addon_off, recovery_on)
+            a.flags.pop("remote_shortcut")
+            await plain_refresh()
+            a.flags["remote_shortcut"] = dict(addon_off)
+            await refused(opened, "not_needed")
+            # Recovery turned off while the ADB key loads: checked again right before ADB.
+            opened = await open_repair("play", addon_on, addon_off, recovery_on)
+
+            async def key_then_revoke(*args, **kwargs):
+                hass.config_entries.async_update_entry(x.entry, options={**recovery_on, "adb_recovery_enabled": False})
+                return ("/tmp/adbkey", None)
+
+            with patch.object(shortcut_adb, "ensure_adb_key", AsyncMock(side_effect=key_then_revoke)) as slow_key:
+                result = await run_fix(opened)
+            assert result["type"] == "abort" and result["reason"] == "recovery_off", result
+            assert enabled == [] and slow_key.await_count == 1, enabled
+            # An issue raised without a known provider never runs ADB either.
+            ensure_key.reset_mock()
+            result = await run_fix({"entry_id": x.entry.entry_id})
+            assert result["type"] == "abort" and result["reason"] == "unknown_provider" and enabled == [], result
+            assert refreshed == [], "refused before reading the TV"
+            print("PASS an open shortcut repair re-checks recovery permission and add-on consent before ADB")
+
+            # The issue keeps the provider it offers and follows a switch. Saved keys from a prior provider
+            # raise an informational prompt for the never-bound add-on, never a fixable ADB repair.
+            await open_repair("standard", {**addon_on, "provider": "builtin"},
+                              {**addon_off, "provider": "builtin"}, updates_on)
+            assert shortcut_issue().data["provider"] == "builtin"
+            a.flags["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+            await plain_refresh()
+            issue = shortcut_issue()
+            assert issue is not None and issue.data == {"entry_id": x.entry.entry_id, "provider": "addon"}, issue
+            assert issue.is_fixable is False and issue.translation_key == "shortcut_off", issue
+            await refused({"entry_id": x.entry.entry_id, "provider": "addon"}, "not_needed")
+            # Reinstalling the add-on while Herald retains saved keys also drops ADB authorization until bound again.
+            opened = await open_repair("play", addon_on, {**addon_off, "keys": 1, "active": 1}, recovery_on)
+            a.flags.pop("remote_shortcut")
+            await plain_refresh()
+            a.flags["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+            await plain_refresh()
+            issue = shortcut_issue()
+            assert issue is not None and issue.is_fixable is False and issue.translation_key == "shortcut_off", issue
+            await refused(opened, "not_needed")
+            # A healthy connection probe observing removal must also clear consent evidence before return.
+            opened = await open_repair("play", addon_on, {**addon_off, "keys": 1, "active": 1}, recovery_on)
+            assert x.last_update_success is True
+            a.flags.pop("remote_shortcut")
+            a.flags["remote_keys_v1"] = False
+            await x.probe_connection()
+            assert x._shortcut_seen_bound is False
+            a.flags["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+            a.flags["remote_keys_v1"] = True
+            await plain_refresh()
+            issue = shortcut_issue()
+            assert issue is not None and issue.is_fixable is False and issue.translation_key == "shortcut_off", issue
+            await refused(opened, "not_needed")
+            # If the shortcut reconnects while the ADB key is loading, finish cleanly without calling ADB.
+            opened = await open_repair("play", addon_on, addon_off, recovery_on)
+
+            async def key_then_reconnect(*args, **kwargs):
+                a.flags["remote_shortcut"] = dict(addon_on)
+                await plain_refresh()
+                return ("/tmp/adbkey", None)
+
+            with patch.object(shortcut_adb, "ensure_adb_key", AsyncMock(side_effect=key_then_reconnect)) as slow_key:
+                result = await run_fix(opened)
+            assert result["type"] == "create_entry" and enabled == [] and slow_key.await_count == 1, (result, enabled)
+            # Reversed-completion concurrent removal + unbound return (both poll/probe orders) must still
+            # clear earlier bind consent, downgrade the open issue, and refuse ADB; a newer positive bind wins.
+            plain_request = x.request
+            for first_is_probe in (False, True):
+                opened = await open_repair("play", addon_on, {**addon_off, "keys": 1, "active": 1}, recovery_on)
+                a.flags["remote_keys_v1"] = True
+                status_gates = []
+
+                async def delayed_status(method, path, *args, **kwargs):
+                    if (method, path) == ("GET", "status") and len(status_gates) < 2:
+                        idx = len(status_gates)
+                        gate = hass.loop.create_future()
+                        status_gates.append(gate)
+                        if idx == 0:
+                            return await gate
+                    return await plain_request(method, path, *args, **kwargs)
+
+                with patch.object(x, "request", delayed_status):
+                    # First status read (delayed) observes add-on removed.
+                    removed_payload = {
+                        k: v for k, v in (x.data or {}).items() if k not in ("remote_shortcut", "remote_keys_v1")
+                    }
+                    removed_payload["remote_keys_v1"] = False
+                    first_task = hass.async_create_task(
+                        x.probe_connection() if first_is_probe else plain_refresh()
+                    )
+                    await until(lambda: len(status_gates) == 1)
+                    # Second status read completes FIRST with the returned, unbound add-on and saved keys.
+                    a.flags["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+                    a.flags["remote_keys_v1"] = True
+                    if first_is_probe:
+                        await plain_refresh()
+                    else:
+                        await x.probe_connection()
+                    # Now release the earlier removal response.
+                    status_gates[0].set_result(removed_payload)
+                    await first_task
+                assert x._shortcut_seen_bound is False, f"order={first_is_probe}: consent must clear on intervening removal"
+                issue = shortcut_issue()
+                assert issue is not None and issue.is_fixable is False and issue.translation_key == "shortcut_off", issue
+                await refused(opened, "not_needed")
+
+                # Same reversed-completion removal when the returned TV has screen_on=False: stale fixable issue must vanish.
+                opened_off = await open_repair("play", addon_on, {**addon_off, "keys": 1, "active": 1}, recovery_on)
+                status_gates.clear()
+                with patch.object(x, "request", delayed_status):
+                    removed_payload = {
+                        k: v for k, v in (x.data or {}).items() if k not in ("remote_shortcut", "remote_keys_v1")
+                    }
+                    removed_payload["remote_keys_v1"] = False
+                    first_task = hass.async_create_task(
+                        x.probe_connection() if first_is_probe else plain_refresh()
+                    )
+                    await until(lambda: len(status_gates) == 1)
+                    a.flags["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+                    a.flags["remote_keys_v1"] = True
+                    a.flags["screen_on"] = False
+                    if first_is_probe:
+                        await plain_refresh()
+                    else:
+                        await x.probe_connection()
+                    status_gates[0].set_result(removed_payload)
+                    await first_task
+                a.flags["screen_on"] = True
+                assert x._shortcut_seen_bound is False and shortcut_issue() is None
+                await refused(opened_off, "not_needed")
+
+                # Control: genuinely newer positive bind (second read observed bound) survives the earlier removal.
+                await open_repair("play", addon_on, {**addon_off, "keys": 1, "active": 1}, recovery_on)
+                status_gates.clear()
+                with patch.object(x, "request", delayed_status):
+                    removed_payload = {
+                        k: v for k, v in (x.data or {}).items() if k not in ("remote_shortcut", "remote_keys_v1")
+                    }
+                    removed_payload["remote_keys_v1"] = False
+                    first_task = hass.async_create_task(
+                        x.probe_connection() if first_is_probe else plain_refresh()
+                    )
+                    await until(lambda: len(status_gates) == 1)
+                    a.flags["remote_shortcut"] = dict(addon_on)
+                    a.flags["remote_keys_v1"] = True
+                    if first_is_probe:
+                        await plain_refresh()
+                    else:
+                        await x.probe_connection()
+                    status_gates[0].set_result(removed_payload)
+                    await first_task
+                assert x._shortcut_seen_bound is True, f"order={first_is_probe}: genuinely newer bind must survive"
+
+            # Capability-only discontinuity (remote_keys_v1 omitted or False while remote_shortcut.provider stays
+            # "addon"): both sequential and reversed-completion orders must clear consent, reset shortcut_off_since,
+            # clear any stale fixable repair, and refuse ADB; incoherent bound status never restores consent.
+            for cap_mode in ("false", "omit"):
+                for screen_on in (True, False):
+                    # Sequential capability loss with realistic 120s threshold: aged timer & fixable repair reset.
+                    opened = await open_repair("play", addon_on, {**addon_off, "keys": 1, "active": 1}, recovery_on)
+                    a.flags["remote_keys_v1"] = True
+                    orig_after = herald_const.SHORTCUT_OFF_AFTER
+                    herald_const.SHORTCUT_OFF_AFTER = 120
+                    try:
+                        aged = time.monotonic() - 180
+                        x.shortcut_off_since = aged
+                        if cap_mode == "false":
+                            a.flags["remote_keys_v1"] = False
+                        else:
+                            a.flags.pop("remote_keys_v1", None)
+                        a.flags["screen_on"] = screen_on
+                        await plain_refresh()
+                        assert x._shortcut_seen_bound is False and shortcut_issue() is None
+                        assert x.shortcut_off_since is None
+                        # Incoherent bound=True while remote_keys_v1 is still missing never restores consent.
+                        a.flags["remote_shortcut"] = dict(addon_on)
+                        await plain_refresh()
+                        assert x._shortcut_seen_bound is False
+                        # Capability returns, add-on unbound with saved key: fresh timer, no fixable repair, no ADB.
+                        a.flags["remote_keys_v1"] = True
+                        a.flags["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+                        await plain_refresh()
+                        assert x._shortcut_seen_bound is False and shortcut_issue() is None
+                        if screen_on:
+                            assert x.shortcut_off_since is not None and x.shortcut_off_since > aged + 100
+                        else:
+                            assert x.shortcut_off_since is None
+                        assert x.shortcut_repair_refusal("addon") == "not_needed"
+                        await refused(opened, "not_needed")
+                    finally:
+                        herald_const.SHORTCUT_OFF_AFTER = orig_after
+                        a.flags["screen_on"] = True
+                        a.flags["remote_keys_v1"] = True
+
+                    # Reversed-completion concurrent capability-only loss (both poll/probe orders).
+                    for first_is_probe in (False, True):
+                        opened = await open_repair("play", addon_on, {**addon_off, "keys": 1, "active": 1}, recovery_on)
+                        a.flags["remote_keys_v1"] = True
+                        orig_after = herald_const.SHORTCUT_OFF_AFTER
+                        herald_const.SHORTCUT_OFF_AFTER = 120
+                        status_gates = []
+                        try:
+                            aged = time.monotonic() - 180
+                            x.shortcut_off_since = aged
+                            with patch.object(x, "request", delayed_status):
+                                drop_payload = dict(x.data or {})
+                                drop_payload["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+                                if cap_mode == "false":
+                                    drop_payload["remote_keys_v1"] = False
+                                else:
+                                    drop_payload.pop("remote_keys_v1", None)
+                                first_task = hass.async_create_task(
+                                    x.probe_connection() if first_is_probe else plain_refresh()
+                                )
+                                await until(lambda: len(status_gates) == 1)
+                                a.flags["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+                                a.flags["remote_keys_v1"] = True
+                                a.flags["screen_on"] = screen_on
+                                if first_is_probe:
+                                    await plain_refresh()
+                                else:
+                                    await x.probe_connection()
+                                status_gates[0].set_result(drop_payload)
+                                await first_task
+                            assert x._shortcut_seen_bound is False and shortcut_issue() is None
+                            if screen_on:
+                                assert x.shortcut_off_since is not None and x.shortcut_off_since > aged + 100
+                            else:
+                                assert x.shortcut_off_since is None
+                            assert x.shortcut_repair_refusal("addon") == "not_needed"
+                            await refused(opened, "not_needed")
+                        finally:
+                            herald_const.SHORTCUT_OFF_AFTER = orig_after
+                            a.flags["screen_on"] = True
+                            a.flags["remote_keys_v1"] = True
+
+                # Control: genuinely newer coherent bind survives an earlier delayed capability-only drop.
+                await open_repair("play", addon_on, {**addon_off, "keys": 1, "active": 1}, recovery_on)
+                a.flags["remote_keys_v1"] = True
+                status_gates = []
+                with patch.object(x, "request", delayed_status):
+                    drop_payload = dict(x.data or {})
+                    drop_payload["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+                    if cap_mode == "false":
+                        drop_payload["remote_keys_v1"] = False
+                    else:
+                        drop_payload.pop("remote_keys_v1", None)
+                    first_task = hass.async_create_task(plain_refresh())
+                    await until(lambda: len(status_gates) == 1)
+                    a.flags["remote_shortcut"] = dict(addon_on)
+                    a.flags["remote_keys_v1"] = True
+                    await x.probe_connection()
+                    status_gates[0].set_result(drop_payload)
+                    await first_task
+                assert x._shortcut_seen_bound is True, f"cap_mode={cap_mode}: newer coherent bind must survive"
+
+            # Older failed polling refresh completing after a newer successful probe must not clobber availability.
+            status_gates = []
+
+            async def fail_first_status(method, path, *args, **kwargs):
+                if (method, path) == ("GET", "status") and not status_gates:
+                    gate = hass.loop.create_future()
+                    status_gates.append(gate)
+                    return await gate
+                return await plain_request(method, path, *args, **kwargs)
+
+            with patch.object(x, "request", fail_first_status):
+                old_poll = hass.async_create_task(plain_refresh())
+                await until(lambda: len(status_gates) == 1)
+                await x.probe_connection()
+                status_gates[0].set_exception(ApiError(503, "busy"))
+                await old_poll
+            assert x.last_update_success is True and x.unreachable_since is None
+            print("PASS the shortcut_off issue stores the provider it was raised for and requires observed add-on bind before ADB even with saved keys")
+
+            # 3. A confirmation that names no provider never confirms an add-on repair.
+            unnamed_on = {k: v for k, v in addon_on.items() if k != "provider"}
+            opened = await open_repair("play", addon_on, addon_off, recovery_on)
+            bind_at.update(n=2, to=unnamed_on)
+            result = await run_fix(opened)
+            assert result["type"] == "abort" and result["reason"] == "unknown_provider", result
+            assert [kw for _, kw in enabled] == [{"provider": "addon"}] and refreshed == [0, 1], (enabled, refreshed)
+            # Not on a Remote shortcut edition receiver either, where such a payload means Herald's own shortcut.
+            opened = await open_repair("remote_shortcut", addon_on, addon_off, {**updates_on, **recovery_on})
+            bind_at.update(n=2, to=unnamed_on)
+            result = await run_fix(opened)
+            assert result["type"] == "abort" and result["reason"] == "provider_changed", result
+            assert herald_repairs._shortcut_on(x, "addon") is False
+            assert herald_repairs._shortcut_on(x, "builtin") is True, "the legacy built-in payload still confirms"
+            bind_at["n"] = None
+            print("PASS a confirmation without a provider never counts as the add-on bound; legacy built-in still does")
+
+            # 4. Confirmation ends by a monotonic 8 s deadline (shortened here), reads included.
+            verify_timeout = herald_repairs.SHORTCUT_VERIFY_TIMEOUT_S
+            assert verify_timeout == 8.0
+            herald_repairs.SHORTCUT_VERIFY_TIMEOUT_S = 0.7
+            herald_repairs.SHORTCUT_VERIFY_DELAY_S = 0.05
+            try:
+                for read_s, most_polls in ((0.2, 3), (1.5, 1)):
+                    opened = await open_repair("play", addon_on, addon_off, recovery_on)
+                    timing = {}
+
+                    async def enable_then_slow(*args, **kwargs):
+                        enabled.append((args[1:], kwargs))
+                        timing["adb"] = time.monotonic()
+                        a.delays[("GET", "status")] = read_s  # every status read is slow from here on
+
+                    with patch.object(shortcut_adb, "enable_shortcut_over_adb", AsyncMock(side_effect=enable_then_slow)):
+                        result = await run_fix(opened)
+                    elapsed = time.monotonic() - timing["adb"]
+                    a.delays.pop(("GET", "status"), None)
+                    await hass.async_block_till_done()  # a read still running at the deadline finishes on its own
+                    assert result["type"] == "form" and result["errors"] == {"base": "still_off"}, result
+                    polls = refreshed.count(1)
+                    # Without the deadline: 8 x (0.05 s + read) = 2.0 s and 12.4 s.
+                    assert 0.65 <= elapsed < 0.95, (read_s, elapsed)
+                    assert 1 <= polls <= most_polls, (read_s, refreshed)
+            finally:
+                herald_repairs.SHORTCUT_VERIFY_TIMEOUT_S = verify_timeout
+                herald_repairs.SHORTCUT_VERIFY_DELAY_S = 0
+                a.delays.pop(("GET", "status"), None)
+            print("PASS shortcut repair confirmation stops at a monotonic deadline that includes slow status reads")
+        await x.async_refresh()
+
+        # The consent gate resets when the add-on goes away or the provider changes.
+        a.flags.pop("remote_shortcut")
+        a.flags["remote_keys_v1"] = False
+        await x.async_refresh()
+        assert shortcut_issue() is None
+        a.flags["remote_keys_v1"] = True
+        a.flags["remote_shortcut"] = dict(addon_off)
+        await x.async_refresh()
+        assert shortcut_issue() is None, "a reinstalled add-on waits for consent again"
+        # Learned keys mean the person set it up: due even though this Home Assistant never saw it on.
+        a.flags["remote_shortcut"] = {**addon_off, "keys": 1, "active": 1}
+        await x.async_refresh()
+        assert shortcut_issue() is not None
+        a.flags["edition"] = "standard"
+        a.flags["remote_shortcut"] = {**addon_on, "provider": "builtin"}
+        await x.async_refresh()
+        assert shortcut_issue() is None
+        a.flags["remote_shortcut"] = dict(addon_off)
+        await x.async_refresh()
+        assert shortcut_issue() is None, "a switch to the add-on waits for it to be turned on"
+    finally:
+        herald_const.SHORTCUT_OFF_AFTER = 120
+        herald_repairs.SHORTCUT_VERIFY_DELAY_S = verify_delay
+        a.flags.pop("remote_shortcut", None)
+        a.flags.pop("remote_keys_v1", None)
+        if saved_edition is None:
+            a.flags.pop("edition", None)
+        else:
+            a.flags["edition"] = saved_edition
+        hass.config_entries.async_update_entry(x.entry, options=saved_options)
+        await hass.async_block_till_done()
+        await x.async_refresh()
+    assert shortcut_issue() is None
+    print("PASS remote_shortcut reports provider only when the TV does; a never-enabled add-on raises no shortcut_off")
+    print("PASS Play repair-only ADB recovery fixes shortcut_off with a live read, the add-on provider and a bound check")
     # PLAN-20261209-fire-tv-support T03: overlay_missing repair, fixed over ADB.
     from custom_components.herald import adb_updater
     from custom_components.herald.repairs import async_create_fix_flow

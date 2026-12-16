@@ -77,7 +77,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.9.0";
+    static final String VERSION = "0.9.1";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -235,12 +235,32 @@ public class HeraldService extends Service implements Backend {
 
     void openHud() { overlay.cards.setHud(true); }
 
+    /** Opens or closes the HUD atomically: true when it opened. Throws Api.Failure(409) when blocked. */
+    boolean toggleHud() { return overlay != null && overlay.cards.toggleHud(); }
+
     CardSpec parkedMonitor() { return overlay.cards.parkedMonitor(); }
+
+    /** The parked monitor's card id, or null (PLAN-20261215-remote-keys-addon T02). */
+    String parkedMonitorKey() {
+        CardSpec parked = overlay == null ? null : overlay.cards.parkedMonitor();
+        return parked == null ? null : parked.id;
+    }
 
     boolean focusParkedMonitor(CardSpec expected) {
         synchronized (overlay.cards) {
             if (expected == null || !overlayAllowed() || overlay.cards.parkedMonitor() != expected) return false;
             try { overlay.cards.focusMonitor(expected.id); return true; }
+            catch (Api.Failure unavailable) { return false; }
+        }
+    }
+
+    /** Focuses the parked monitor only when it is still the card the add-on saw (PLAN-20261215-remote-keys-addon T03). */
+    boolean focusParkedMonitorById(String id) {
+        if (id == null || overlay == null) return false;
+        synchronized (overlay.cards) {
+            CardSpec parked = overlay.cards.parkedMonitor();
+            if (parked == null || !id.equals(parked.id) || !overlayAllowed()) return false;
+            try { overlay.cards.focusMonitor(parked.id); return true; }
             catch (Api.Failure unavailable) { return false; }
         }
     }
@@ -304,6 +324,22 @@ public class HeraldService extends Service implements Backend {
 
     @Override public String edition() {
         return detectEdition(this);
+    }
+
+    /** The Remote shortcut edition, or any edition with the Herald Remote Keys add-on installed. */
+    @Override public boolean remoteKeysSupported() {
+        return RemoteShortcutHost.supportedByBuildOrAddon(this);
+    }
+
+    /** Lets a running Herald Remote Keys add-on reconnect now instead of at its next retry. */
+    private void wakeRemoteKeys() {
+        if (!RemoteBridgeHost.isAddonInstalled(this)) return;
+        try {
+            sendBroadcast(new Intent(RemoteBridgeContract.ACTION_BRIDGE_WAKE).setPackage(RemoteBridgeContract.ADDON_PACKAGE),
+                    RemoteBridgeContract.PERMISSION_BRIDGE);
+        } catch (RuntimeException unavailable) {
+            Log.w(TAG, "remote keys: could not wake the add-on", unavailable);
+        }
     }
 
     @Override public boolean animatedGifSupported() {
@@ -527,7 +563,8 @@ public class HeraldService extends Service implements Backend {
         entitlements = new Entitlements(new File(getFilesDir(), "license.token"));
         entitlements.setOnChange(() -> {
             events.add("license.changed", entitlements.status());
-            MonitorShortcut.keysChanged(); // Pro decides which learned keys run.
+            // Pro decides which learned keys run. Posted: the change may fire under the entitlements lock.
+            main.post(() -> RemoteShortcutHost.keysChanged(this));
         });
         PlayActivation.reconcile(this, entitlements, o -> {});
         loadRemoteKeys();
@@ -562,7 +599,8 @@ public class HeraldService extends Service implements Backend {
         configureCompat(settings.document());
         new Thread(this::listenCompat, "herald-compat").start();
         instance = this;
-        MonitorShortcut.keysChanged();
+        RemoteShortcutHost.keysChanged(this); // The add-on, if bound, now gets an active config.
+        wakeRemoteKeys();
         newEngine();
         worker = new Thread(this::work, "herald-worker");
         worker.start();
@@ -603,7 +641,7 @@ public class HeraldService extends Service implements Backend {
     @Override public void onDestroy() {
         instance = null;
         if (prefs != null) prefs.edit().putBoolean("service_running", false).commit();
-        MonitorShortcut.refresh();
+        RemoteShortcutHost.refresh(this); // The add-on, if bound, now gets inactive_reason "stopped".
         running = false;
         if (ntfy != null) ntfy.close();
         if (ancs != null) ancs.close();
@@ -687,9 +725,11 @@ public class HeraldService extends Service implements Backend {
             try { lastStop = Json.parse(stop); } catch (RuntimeException malformed) { lastStop = null; }
         }
         fields.put("last_stop", lastStop);
-        if ("remote_shortcut".equals(detectEdition(this))) {
-            try { fields.put("remote_shortcut", MonitorShortcut.status(this)); }
-            catch (RuntimeException e) { Log.w(TAG, "remote shortcut status unavailable", e); }
+        if (remoteKeysSupported()) {
+            try {
+                Map<String, Object> shortcut = RemoteShortcutHost.status(this);
+                if (shortcut != null) fields.put("remote_shortcut", shortcut);
+            } catch (RuntimeException e) { Log.w(TAG, "remote shortcut status unavailable", e); }
         }
         fields.put("compat", compatStatus);
         if (tvState != null) fields.put("tv", tvState.status());
@@ -733,29 +773,54 @@ public class HeraldService extends Service implements Backend {
 
     private final Object remoteKeyLock = new Object();
     private SharedPreferences remoteKeyPrefs;
-    private volatile List<RemoteKeys.Mapping> remoteKeyList = new ArrayList<>();
+
+    /**
+     * The stored keys and the revision they were saved under, replaced together so a reader never pairs a
+     * list with another revision (the add-on's learned triggers echo the revision; PLAN-20261215-remote-keys-addon).
+     */
+    static final class RemoteKeySet {
+        final int revision;
+        final List<RemoteKeys.Mapping> keys;
+
+        RemoteKeySet(int revision, List<RemoteKeys.Mapping> keys) {
+            this.revision = revision;
+            this.keys = keys;
+        }
+    }
+
+    private volatile RemoteKeySet remoteKeySet = new RemoteKeySet(0, new ArrayList<>());
 
     private void loadRemoteKeys() {
         remoteKeyPrefs = getSharedPreferences("remote_keys", MODE_PRIVATE);
+        int revision = remoteKeyPrefs.getInt("revision", 0);
         String stored = remoteKeyPrefs.getString("keys", null);
-        if (stored == null) return;
-        try { remoteKeyList = RemoteKeys.parse(Json.parseValue(stored)); }
-        catch (RuntimeException unreadable) { Log.w(TAG, "remote keys: ignoring an unreadable stored list"); }
+        List<RemoteKeys.Mapping> keys = new ArrayList<>();
+        if (stored != null) {
+            try { keys = RemoteKeys.parse(Json.parseValue(stored)); }
+            catch (RuntimeException unreadable) { Log.w(TAG, "remote keys: ignoring an unreadable stored list"); }
+        }
+        remoteKeySet = new RemoteKeySet(revision, keys);
     }
 
-    List<RemoteKeys.Mapping> storedRemoteKeys() { return remoteKeyList; }
+    List<RemoteKeys.Mapping> storedRemoteKeys() { return remoteKeySet.keys; }
+
+    /** The stored keys with their revision, read at once. */
+    RemoteKeySet remoteKeySet() { return remoteKeySet; }
 
     /** The learned keys that run now: all of them with Pro, otherwise the one free hud or monitor action. */
-    List<RemoteKeys.Mapping> activeRemoteKeys() {
+    List<RemoteKeys.Mapping> activeRemoteKeys() { return activeRemoteKeys(remoteKeySet); }
+
+    /** set's keys that run now, with Pro checked at this moment. */
+    List<RemoteKeys.Mapping> activeRemoteKeys(RemoteKeySet set) {
         Entitlements e = entitlements;
-        return RemoteKeys.active(remoteKeyList, e != null && e.isPro());
+        return RemoteKeys.active(set.keys, e != null && e.isPro());
     }
 
     Map<String, Object> remoteKeysDocument() {
         synchronized (remoteKeyLock) {
-            List<RemoteKeys.Mapping> keys = remoteKeyList;
-            return Json.fields("revision", remoteKeyPrefs.getInt("revision", 0), "keys", RemoteKeys.toJson(keys),
-                    "learning", MonitorShortcut.learning(), "pro_required", RemoteKeys.needsPro(keys));
+            RemoteKeySet set = remoteKeySet;
+            return Json.fields("revision", set.revision, "keys", RemoteKeys.toJson(set.keys),
+                    "learning", RemoteShortcutHost.learning(this), "pro_required", RemoteKeys.needsPro(set.keys));
         }
     }
 
@@ -772,27 +837,50 @@ public class HeraldService extends Service implements Backend {
         List<RemoteKeys.Mapping> next = RemoteKeys.parse(body.get("keys"));
         boolean pro;
         synchronized (remoteKeyLock) {
-            int revision = remoteKeyPrefs.getInt("revision", 0);
+            int revision = remoteKeySet.revision;
             if (asked != revision) throw new Api.Failure(409, "revision changed");
-            List<RemoteKeys.Mapping> old = remoteKeyList;
+            List<RemoteKeys.Mapping> old = remoteKeySet.keys;
             pro = entitlements.isPro();
             // A list stored under Pro stays editable after a downgrade as long as it does not grow.
             if (RemoteKeys.needsPro(next) && !pro && !(RemoteKeys.needsPro(old) && next.size() <= old.size()))
                 entitlements.requirePro("remote key triggers");
             saveRemoteKeys(next, revision + 1);
-            events.add("remote_keys.changed", Json.fields("revision", revision + 1));
         }
         // One free shortcut: a learned hud or monitor key replaces the classic Hold mode.
-        if (!pro && hasShortcutAction(next)) MonitorShortcut.select(this, 0);
-        MonitorShortcut.keysChanged();
+        if (!pro && hasShortcutAction(next)) RemoteShortcutHost.select(this, 0);
+        RemoteShortcutHost.keysChanged(this);
         return remoteKeysDocument();
     }
 
+    /**
+     * Settings' Herald Free "Use <mode> instead of <key>?": replaces the learned keys with a classic mode in
+     * one step under the key lock, only while the provider can run the mode and the keys are still at the
+     * revision the user confirmed (ShortcutSwap). 409 with ShortcutSwap's reason when nothing changed.
+     */
+    void replaceRemoteKeysWithShortcut(int expectedRevision, int mode) {
+        String refused;
+        synchronized (remoteKeyLock) {
+            refused = ShortcutSwap.apply(new ShortcutSwap.Keys() {
+                @Override public int revision() { return remoteKeySet.revision; }
+                @Override public void clear() { saveRemoteKeys(new ArrayList<>(), remoteKeySet.revision + 1); }
+            }, new ShortcutSwap.Shortcut() {
+                @Override public boolean available() { return RemoteShortcutHost.available(HeraldService.this); }
+                @Override public boolean supported(int m) { return RemoteShortcutHost.supported(HeraldService.this, m); }
+                @Override public void storeMode(int m) { RemoteShortcutHost.storeMode(HeraldService.this, m); }
+            }, expectedRevision, mode);
+        }
+        if (refused != null) throw new Api.Failure(409, refused);
+        RemoteShortcutHost.refresh(this);
+        RemoteShortcutHost.keysChanged(this);
+    }
+
+    /** Caller holds remoteKeyLock. */
     private void saveRemoteKeys(List<RemoteKeys.Mapping> keys, int revision) {
         boolean saved = remoteKeyPrefs.edit().putString("keys", Json.stringify(RemoteKeys.toJson(keys)))
                 .putInt("revision", revision).commit();
         if (!saved) throw new Api.Failure(500, "store failed");
-        remoteKeyList = keys;
+        remoteKeySet = new RemoteKeySet(revision, keys);
+        events.add("remote_keys.changed", Json.fields("revision", revision));
     }
 
     private static boolean hasShortcutAction(List<RemoteKeys.Mapping> keys) {
@@ -801,7 +889,7 @@ public class HeraldService extends Service implements Backend {
     }
 
     @Override public Map<String, Object> learnRemoteKey(int timeoutSeconds) {
-        return MonitorShortcut.learn(this, timeoutSeconds * 1000L);
+        return RemoteShortcutHost.learn(this, timeoutSeconds * 1000L);
     }
 
     /** A photo must leave the TV on time even when no phone calls again. */

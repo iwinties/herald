@@ -169,8 +169,46 @@ trap 'exit 143' TERM
 
 if [[ $cmd == checks ]]; then
     # Replace an older passing result even when setup fails before the first reading.
-    printf '# Herald Android TV emulator check\n\nAPK SHA-256: %s\n\n## Readings\n\n' \
-        "$(sha256sum "$apk" | cut -d' ' -f1)" > "$evidence"
+    mkdir -p "$(dirname "$evidence")"
+    printf '# Herald Android TV emulator check\n\nAPK SHA-256: %s\n\n' "$(sha256sum "$apk" | cut -d' ' -f1)" > "$evidence"
+    # E31 and E32 install the Herald Remote Keys add-on from the same out/ (PLAN-20261215-remote-keys-addon T07).
+    printf 'Herald Remote Keys add-on APK SHA-256 (out/herald-remote-keys.apk, installed by E31 and E32): %s\n\n' \
+        "$(sha256sum "$root/out/herald-remote-keys.apk" | cut -d' ' -f1)" >> "$evidence"
+    printf '## Readings\n\n' >> "$evidence"
+    # E32's disposable Pro fixture (PLAN-20261215-remote-keys-addon T07): a temporary copy of this tree whose only
+    # change is LicenseToken's public key, replaced by an ephemeral P-256 key that signs one test license. The copy
+    # builds with tools/build.sh, so it is release-signed like out/: it updates the installed Herald and keeps the
+    # add-on's signature match. Nothing in the repository accepts a test license. Key, token and copy stay in $tmp.
+    pro=$tmp/pro
+    mkdir -p "$pro/src"
+    tar -C "$root" --exclude=./out --exclude=./.git --exclude=./.ai -cf - . | tar -C "$pro/src" -xf -
+    openssl ecparam -name prime256v1 -genkey -noout -out "$pro/key.pem"
+    spki=$(openssl ec -in "$pro/key.pem" -pubout -outform DER 2>/dev/null | base64 -w0)
+    python3 - "$pro/src/app/src/co/tbrkr/herald/LicenseToken.java" "$spki" <<'PY'
+import re
+import sys
+path, key = sys.argv[1], sys.argv[2]
+with open(path) as source:
+    text = source.read()
+text, count = re.subn(r'(PUBLIC_KEY_B64 =\s*")[A-Za-z0-9+/]+=*(")', lambda m: m.group(1) + key + m.group(2), text)
+if count != 1:
+    sys.exit("LicenseToken.PUBLIC_KEY_B64 not found once")
+with open(path, "w") as source:
+    source.write(text)
+PY
+    payload=$(printf '{"v":1,"tier":"pro","id":"emulator_fixture","iat":%s}' "$(date +%s)" | basenc --base64url -w0 | tr -d '=')
+    signature=$(printf 'HRLD1.%s' "$payload" | openssl dgst -sha256 -sign "$pro/key.pem" | basenc --base64url -w0 | tr -d '=')
+    printf 'HRLD1.%s.%s\n' "$payload" "$signature" > "$pro/token"
+    rm -f "$pro/key.pem"
+    if ! DOCKER="${docker[*]}" "$pro/src/tools/build.sh" > "$pro/build.log" 2>&1; then
+        tail -20 "$pro/build.log" >&2
+        echo 'Pro fixture build failed' >&2
+        exit 1
+    fi
+    printf 'Pro fixture for E32: a temporary copy with an ephemeral license public key, universal APK SHA-256 %s, ' \
+        "$(sha256sum "$pro/src/out/herald-universal.apk" | cut -d' ' -f1)" >> "$evidence"
+    printf 'remote-shortcut APK SHA-256 %s.\n\n' \
+        "$(sha256sum "$pro/src/out/herald-remote-shortcut.apk" | cut -d' ' -f1)" >> "$evidence"
 fi
 quiet
 if ! d image inspect "$image" >/dev/null 2>&1; then
@@ -219,6 +257,19 @@ printf 'Emulator revision %s, android-36 android-tv x86_64 revision %s, renderer
 d cp "$root/tools/emulator/testsrc.h264" "$cid:/tmp/herald-testsrc.h264"
 # E26 registers this uinput Bluetooth remote (tools/emulator/uinput-remote.json).
 d cp "$root/tools/emulator/uinput-remote.json" "$cid:/tmp/herald-uinput-remote.json"
+# E32 installs the Pro fixture over the Play universal APK, then its Remote shortcut edition, with its license.
+d cp "$pro/src/out/herald-universal.apk" "$cid:/tmp/herald-pro-universal.apk"
+d cp "$pro/src/out/herald-remote-shortcut.apk" "$cid:/tmp/herald-pro-remote-shortcut.apk"
+d cp "$pro/token" "$cid:/tmp/herald-pro-token"
+# E31 and E32 read each bound Accessibility service's live flags with this probe (tools/emulator/A11yFlags.java),
+# compiled here against android.jar and run on the guest with app_process; it never enters a Herald build.
+d cp "$root/tools/emulator/A11yFlags.java" "$cid:/tmp/A11yFlags.java"
+inside sh -c 'set -e
+jar=$ANDROID_SDK_ROOT/platforms/android-36/android.jar
+mkdir -p /tmp/a11y/classes /tmp/a11y/dex
+javac --release 17 -nowarn -cp "$jar" -d /tmp/a11y/classes /tmp/A11yFlags.java
+"$ANDROID_SDK_ROOT/build-tools/36.1.0/d8" --lib "$jar" --min-api 26 --output /tmp/a11y/dex /tmp/a11y/classes/*.class
+adb -s emulator-5554 push /tmp/a11y/dex/classes.dex /data/local/tmp/herald-a11y.dex >/dev/null'
 readings_rc=0
 { printf '%s\n' "$reader_py"; cat <<'PY'; } | d exec -i "$cid" python3 - "/apk/${apk#"$root/out/"}" >>"$evidence" || readings_rc=$?
 import base64
@@ -244,6 +295,11 @@ from PIL import Image, ImageChops, ImageFilter
 
 pkg = "co.tbrkr.herald"
 activity = pkg + "/.SettingsActivity"
+# Remote shortcut providers (PLAN-20261215-remote-keys-addon): the Remote shortcut edition's own service and
+# the Herald Remote Keys add-on's.
+ADDON = "co.tbrkr.herald.remote"
+ADDON_SERVICE = ADDON + "/" + ADDON + ".RemoteKeysService"
+BUILTIN_SERVICE = pkg + "/" + pkg + ".MonitorShortcut"
 adb = ["adb", "-s", "emulator-5554"]
 os.umask(0o077)
 private = tempfile.TemporaryDirectory()
@@ -1639,17 +1695,21 @@ def camera_fallback():
         server.shutdown()
 
 def shortcut_health():
-    # PLAN-20261209-reliability-pack T07: /v1/status reports the remote shortcut's Accessibility state on the
-    # remote-shortcut edition and omits it on the standard edition, and a force-stopped Herald starts again from
-    # the ADB broadcast Home Assistant sends (T03) without its activity being opened.
+    # PLAN-20261209-reliability-pack T07: /v1/status reports the remote shortcut's Accessibility state whenever a
+    # provider exists (the Remote shortcut edition's MonitorShortcut, or the Herald Remote Keys add-on since
+    # PLAN-20261215-remote-keys-addon) and omits it otherwise, and a force-stopped Herald starts again from the
+    # ADB broadcast Home Assistant sends (T03) without its activity being opened.
     status = request("status")
     require(status.get("shortcut_status_v1") is True, "shortcut_status_v1 missing")
     notes = []
-    if status.get("edition") == "remote_shortcut":
-        service = pkg + "/" + pkg + ".MonitorShortcut"
+    if "remote_shortcut" in status:
+        provider = status["remote_shortcut"].get("provider")
+        require(provider in ("builtin", "addon"), f"unexpected remote_shortcut provider {provider!r}")
+        service = BUILTIN_SERVICE if provider == "builtin" else ADDON_SERVICE
         saved = shell("settings", "get", "secure", "enabled_accessibility_services")
         saved_on = shell("settings", "get", "secure", "accessibility_enabled")
-        others = [entry for entry in saved.split(":") if entry and entry != "null" and "MonitorShortcut" not in entry]
+        others = [entry for entry in saved.split(":") if entry and entry != "null"
+                  and not entry.startswith(service.split("/")[0] + "/")]
 
         def put_services(entries):
             if entries:
@@ -1674,7 +1734,8 @@ def shortcut_health():
             require(on.get("target") in ("hud", "monitor"), "unexpected remote_shortcut target")
             put_services(others)
             shortcut_until(lambda r: r.get("enabled") is False and r.get("bound") is False, 10, "unbound")
-            notes.append(f"remote_shortcut bound then unbound (mode {on.get('mode')}, target {on.get('target')})")
+            notes.append(f"{provider} remote_shortcut bound then unbound (mode {on.get('mode')}, "
+                         f"target {on.get('target')})")
         finally:
             if saved == "null":
                 shell("settings", "delete", "secure", "enabled_accessibility_services")
@@ -1685,8 +1746,8 @@ def shortcut_health():
             else:
                 shell("settings", "put", "secure", "accessibility_enabled", saved_on)
     else:
-        require("remote_shortcut" not in status, "standard edition reports remote_shortcut")
-        notes.append(f"{status.get('edition')} edition omits remote_shortcut")
+        require("remote_keys_v1" not in status, f"{status.get('edition')} without a provider reports remote_keys_v1")
+        notes.append(f"{status.get('edition')} edition without a provider omits remote_shortcut")
     key("HOME")
     shell("am", "force-stop", pkg)
     time.sleep(1.0)
@@ -1789,11 +1850,20 @@ def answer_mode():
 
 # PLAN-20261209-remote-key-triggers T08: a uinput Bluetooth remote (tools/emulator/uinput-remote.json registers
 # it; each session adds key events and ends, which removes the device).
-REMOTE_KEYS = {"KEY_RED": 398, "KEY_GREEN": 399, "KEY_VOLUMEUP": 115}
+REMOTE_KEYS = {"KEY_RED": 398, "KEY_GREEN": 399, "KEY_VOLUMEUP": 115, "KEY_BACK": 158, "KEY_SELECT": 353}
 
 def remote_session(events):
     register = json.loads(Path("/tmp/herald-uinput-remote.json").read_text())
-    lines = [register, {"id": 1, "command": "delay", "duration": 1500}] + events + [
+    # The remote declares every key a session presses (E31 adds Back and Select to the colour keys).
+    bits = next(entry for entry in register["configuration"] if entry["type"] == "UI_SET_KEYBIT")["data"]
+    for event in events:
+        if event.get("command") == "inject" and event["events"][1] not in bits:
+            bits.append(event["events"][1])
+    # uinput stamps the first event it injects with the device's creation time, so the first key after the 1.5 s
+    # settle delay would carry a down time 1.5 s old and a short Back or OK would look like a hold. A bare
+    # SYN_REPORT takes that stale stamp (no key), and the real presses get their own times.
+    lines = [register, {"id": 1, "command": "delay", "duration": 1500}, {"id": 1, "command": "inject", "events": [0, 0, 0]},
+            {"id": 1, "command": "delay", "duration": 100}] + events + [
         {"id": 1, "command": "delay", "duration": 500}]
     Path("/tmp/herald-uinput-run.json").write_text("\n".join(json.dumps(x) for x in lines) + "\n")
     command(adb + ["push", "/tmp/herald-uinput-run.json", "/data/local/tmp/herald-uinput-run.json"])
@@ -1823,19 +1893,23 @@ def music_index():
     return int(match.group(1))
 
 def remote_keys():
-    # Learned remote keys on the remote-shortcut edition: learn from a uinput remote, the free rule over the
-    # API, a learned key opening the HUD, and what a held Volume Up does while keys are filtered (T09).
+    # Learned remote keys with a provider (the Remote shortcut edition's MonitorShortcut, or the Herald Remote Keys
+    # add-on): learn from a uinput remote, the free rule over the API, a learned key opening the HUD, and what a
+    # held Volume Up does while keys are filtered (T09). Without a provider the capability flag and routes are absent.
     status = request("status")
-    if status.get("edition") != "remote_shortcut":
+    if status.get("remote_keys_v1") is not True:
         code, reply = call("remote_keys")
-        require(code == 404 and reply.get("error") == "not available", f"standard edition remote_keys HTTP {code}")
-        require("remote_keys_v1" not in status, "standard edition reports remote_keys_v1")
-        return "standard edition: /v1/remote_keys 404"
-    require(status.get("remote_keys_v1") is True, "remote_keys_v1 missing")
-    service = pkg + "/" + pkg + ".MonitorShortcut"
+        require(code == 404 and reply.get("error") == "not available",
+                f"{status.get('edition')} without a provider: remote_keys HTTP {code}")
+        require("remote_shortcut" not in status, f"{status.get('edition')} without remote_keys_v1 reports remote_shortcut")
+        return f"{status.get('edition')} edition without a provider: no remote_keys_v1, /v1/remote_keys 404"
+    provider = (status.get("remote_shortcut") or {}).get("provider")
+    require(provider in ("builtin", "addon"), f"remote_keys_v1 with remote_shortcut provider {provider!r}")
+    service = BUILTIN_SERVICE if provider == "builtin" else ADDON_SERVICE
     saved = shell("settings", "get", "secure", "enabled_accessibility_services")
     saved_on = shell("settings", "get", "secure", "accessibility_enabled")
-    others = [entry for entry in saved.split(":") if entry and entry != "null" and "MonitorShortcut" not in entry]
+    others = [entry for entry in saved.split(":") if entry and entry != "null"
+              and not entry.startswith(service.split("/")[0] + "/")]
 
     def shortcut_until(test, seconds, label):
         deadline = time.monotonic() + seconds
@@ -2494,9 +2568,14 @@ def tv_state_control():
                 f"tv/media without Pro expected 402, got {s_pro_m} {b_pro_m}")
         return apps
 
-    if st.get("edition") != "remote_shortcut":
-        require(st.get("tv_state_v1") is False, f"tv_state_v1 not false: {st.get('tv_state_v1')}")
-        for key_name in ("usage_stats_supported", "notification_listener_supported", "navigation_supported"):
+    # Home/Back follow the remote shortcut's provider (built in, or the Herald Remote Keys add-on); the TV-state
+    # grants exist only in the Remote shortcut edition, which reports tv_state_v1.
+    require(tv.get("navigation_supported") is ("remote_shortcut" in st),
+            f"tv.navigation_supported {tv.get('navigation_supported')!r} with remote_shortcut "
+            f"{'present' if 'remote_shortcut' in st else 'absent'}")
+    if st.get("tv_state_v1") is not True:
+        require(st.get("edition") != "remote_shortcut", "remote_shortcut edition reports tv_state_v1 false")
+        for key_name in ("usage_stats_supported", "notification_listener_supported"):
             require(tv.get(key_name) is False, f"tv.{key_name} not false: {tv}")
         pkg_dump = shell("dumpsys", "package", pkg)
         for token in (
@@ -2508,7 +2587,9 @@ def tv_state_control():
         ):
             require(token not in pkg_dump, f"{st.get('edition')} edition unexpectedly declares {token}")
         apps = check_shared_tv_routes()
-        return (f"{st.get('edition')} edition: tv_state_v1 false, manifest omits TV-state and shortcut grants, "
+        return (f"{st.get('edition')} edition: tv_state_v1 false, navigation_supported "
+                f"{str(tv.get('navigation_supported')).lower()} (remote_shortcut "
+                f"{'present' if 'remote_shortcut' in st else 'absent'}), manifest omits TV-state and shortcut grants, "
                 f"tv/apps listed {len(apps)} apps (self excluded), tv/artwork 404, 400/402 gates enforced")
 
     require(st.get("tv_state_v1") is True, f"tv_state_v1 not true: {st.get('tv_state_v1')}")
@@ -2584,6 +2665,824 @@ def tv_state_control():
         except Exception:
             pass
 
+# PLAN-20261215-remote-keys-addon T07: the Herald Remote Keys add-on (co.tbrkr.herald.remote) next to the Play
+# universal APK. E31 uses only the production artifacts in out/ (Herald Free). E32 uses the disposable Pro fixture
+# the runner builds from a temporary copy whose only change is an ephemeral license public key, with a token signed
+# by its private key; nothing in the app accepts a test license.
+PRO_UNIVERSAL = "/tmp/herald-pro-universal.apk"
+PRO_REMOTE_SHORTCUT = "/tmp/herald-pro-remote-shortcut.apk"
+PRO_TOKEN = Path("/tmp/herald-pro-token")
+SETUP = ADDON + "/.SetupActivity"
+SETUP_HEADINGS = {"Install Herald first", "Herald comes from a different source", "Update Herald and Herald Remote Keys",
+                  "Turn on Herald Remote Keys", "Android did not turn it on", "Agree before Remote Keys starts",
+                  "Connecting to Herald", "Herald is not running", "Herald's own shortcut is in charge",
+                  "Remote Keys is on"}
+# SetupActivity's AccessibilityService API disclosure: a dialog over Setup whose two equal buttons share one row,
+# "No, thanks" left of centre (focused when it opens) and "Agree" right of it. A focused button is filled with
+# Setup's accent, the other with its slate.
+DISCLOSURE = "Use of the AccessibilityService API"
+SETUP_ACCENT = (0x2E, 0xC4, 0xB6)
+SETUP_BUTTON = (0x33, 0x45, 0x5A)
+# Ids AccessibilityServiceInfo.getId() gives the two remote shortcut services (tools/emulator/A11yFlags.java).
+ADDON_ID = ADDON + "/.RemoteKeysService"
+BUILTIN_ID = pkg + "/.MonitorShortcut"
+ADDON_LABEL = "Service[label=Herald Remote Keys,"
+
+def addon_bound_by_android():
+    """Whether AccessibilityManager lists Herald Remote Keys among its bound services (dumpsys accessibility).
+
+    Bound services run from "Bound services:{" to "Enabled services:{"; a second service starts a new line."""
+    found = re.search(r"Bound services:\{(.*?)Enabled services:\{", shell("dumpsys", "accessibility"), re.S)
+    return found is not None and ADDON_LABEL in found.group(1)
+
+def package_installed(package):
+    return f"package:{package}" in shell("pm", "list", "packages", package).split()
+
+def uninstall(package):
+    if package_installed(package):
+        require(b"Success" in command(adb + ["uninstall", package], timeout=60), f"uninstall {package} failed")
+
+def install_apk(path, *flags):
+    require(b"Success" in command(adb + ["install", *flags, path], timeout=120), f"install {Path(path).name} failed")
+
+def bridge_granted():
+    # A signature permission is an install-time grant in the holder's package dump.
+    return re.search(r"co\.tbrkr\.herald\.permission\.REMOTE_BRIDGE: granted=true",
+                     shell("dumpsys", "package", ADDON)) is not None
+
+def accessibility_saved():
+    return (shell("settings", "get", "secure", "enabled_accessibility_services"),
+            shell("settings", "get", "secure", "accessibility_enabled"))
+
+def accessibility_restore(saved):
+    for name, value in zip(("enabled_accessibility_services", "accessibility_enabled"), saved):
+        if value == "null":
+            shell("settings", "delete", "secure", name)
+        else:
+            shell("settings", "put", "secure", name, value)
+
+def accessibility_others(saved):
+    return [entry for entry in saved[0].split(":") if entry and entry != "null"
+            and not entry.startswith((pkg + "/", ADDON + "/"))]
+
+def set_services(entries):
+    if entries:
+        shell("settings", "put", "secure", "enabled_accessibility_services", ":".join(entries))
+        shell("settings", "put", "secure", "accessibility_enabled", "1")
+    else:
+        shell("settings", "delete", "secure", "enabled_accessibility_services")
+
+def shortcut_wait(test, seconds, label):
+    """The /v1/status whose remote_shortcut passes test within seconds."""
+    deadline = time.monotonic() + seconds
+    while True:
+        status = request("status")
+        found = status.get("remote_shortcut")
+        if isinstance(found, dict) and test(found):
+            return status
+        require(time.monotonic() < deadline, f"remote_shortcut did not become {label}: {found}")
+        time.sleep(0.25)
+
+def until(test, seconds, label, step=0.25):
+    deadline = time.monotonic() + seconds
+    while True:
+        value = test()
+        if value:
+            return value
+        require(time.monotonic() < deadline, f"{label} within {seconds} s")
+        time.sleep(step)
+
+def addon_pid():
+    try:
+        return shell("pidof", ADDON)
+    except ReadingError:
+        return ""
+
+def words(text):
+    return " ".join(re.sub(r"[^a-z]+", " ", text.lower()).split())
+
+def setup_heading():
+    # Read from the screen, never through uiautomator: its UiAutomation service suppresses every Accessibility
+    # service while it dumps, so a dump unbinds RemoteKeysService and catches Setup mid-reconnect.
+    window = re.escape(ADDON + "/" + ADDON + ".SetupActivity")
+    if not re.search(r"mCurrentFocus=Window\{\w+ u0 " + window + r"\}", shell("dumpsys", "window")):
+        return None
+    _, image = screenshot()
+    text = words(ocr(image, 11))
+    found = [h for h in SETUP_HEADINGS if words(h) in text]
+    return found[0] if len(found) == 1 else None
+
+def near(pixel, colour, tolerance):
+    return all(abs(a - b) < tolerance for a, b in zip(pixel, colour))
+
+def disclosure_buttons(image):
+    """[(label, focused)] for the two buttons in the bottom quarter, left of centre then right of it.
+
+    A button is the rows its fill dominates: Setup's accent when focused, its slate otherwise (anti-aliased text
+    never fills a row). Tesseract misses dark text on the accent in a full-screen read, so each label is read
+    alone from a mask of everything that is not its button's fill."""
+    width, height = image.size
+    found = []
+    for x0, x1 in ((0, width // 2), (width // 2, width)):
+        half = image.crop((x0, height * 3 // 4, x1, height))
+        pixels = half.load()
+        best = None
+        for fill, tolerance in ((SETUP_ACCENT, 24), (SETUP_BUTTON, 8)):
+            rows = {}
+            for y in range(0, half.height, 2):
+                xs = [x for x in range(0, half.width, 2) if near(pixels[x, y], fill, tolerance)]
+                if len(xs) > 100:
+                    rows[y] = (xs[0], xs[-1])
+            if rows and (best is None or len(rows) > len(best[1])):
+                best = (fill, rows)
+        if best is None or len(best[1]) < 10:
+            found.append((None, False))
+            continue
+        fill, rows = best
+        left, right = min(a for a, _ in rows.values()), max(b for _, b in rows.values())
+        button = half.crop((left, min(rows), right + 1, max(rows) + 1))
+        mask = Image.new("L", button.size, 255)
+        source, target = button.load(), mask.load()
+        for y in range(button.height):
+            for x in range(button.width):
+                if not near(source[x, y], fill, 60):
+                    target[x, y] = 0
+        found.append((words(ocr(mask, 7)), fill == SETUP_ACCENT))
+    return found
+
+def disclosure_reading():
+    """What Setup's AccessibilityService API disclosure shows: (focused button or None, why it is None).
+
+    Read from the screen like setup_heading: the dialog's window carries SetupActivity's title, its title is read by
+    OCR, and the two buttons by disclosure_buttons."""
+    window = re.escape(ADDON + "/" + ADDON + ".SetupActivity")
+    if not re.search(r"mCurrentFocus=Window\{\w+ u0 " + window + r"\}", shell("dumpsys", "window")):
+        return None, "Setup has no input focus"
+    _, image = screenshot()
+    width, height = image.size
+    if words(DISCLOSURE) not in words(ocr(image.crop((0, 0, width, height // 4)), 11)):
+        return None, "no disclosure title"
+    buttons = disclosure_buttons(image)
+    if [label for label, _ in buttons] != ["no thanks", "agree"]:
+        return None, f"buttons read {[label for label, _ in buttons]}"
+    focused = [label for label, on in buttons if on]
+    if len(focused) != 1:
+        return None, f"{len(focused)} buttons focused"
+    return ("No, thanks" if focused[0] == "no thanks" else "Agree"), ""
+
+def setup_disclosure():
+    """The focused button of Setup's AccessibilityService API disclosure ("No, thanks" or "Agree"), or None."""
+    return disclosure_reading()[0]
+
+def a11y_flags():
+    """{service id: FLAG_REQUEST_FILTER_KEY_EVENTS requested now} for every Accessibility service Android has bound.
+
+    dumpsys accessibility lists bound services with their capabilities only; the probe reads the live
+    AccessibilityServiceInfo flags Android filters keys by. A UiAutomation (uiautomator dump) hides every service
+    for about 2 s, so callers read it outside a dump."""
+    out = command(adb + ["shell", "CLASSPATH=/data/local/tmp/herald-a11y.dex app_process / A11yFlags"]).decode()
+    lines = out.strip().splitlines()
+    count = re.fullmatch(r"bound (\d+)", lines[0].strip()) if lines else None
+    require(count is not None, "A11yFlags printed no count")
+    flags = {}
+    for line in lines[1:]:
+        found = re.fullmatch(r"service (\S+) flags=-?\d+ capabilities=\d+ filter_key_events=(true|false)", line.strip())
+        require(found is not None, "A11yFlags printed an unexpected line")
+        flags[found.group(1)] = found.group(2) == "true"
+    require(len(flags) == int(count.group(1)), "A11yFlags count and lines differ")
+    return flags
+
+def filter_flag(ident, expected, seconds=5):
+    """Waits until the bound service ident requests key filtering exactly as expected; returns every flag."""
+    deadline = time.monotonic() + seconds
+    while True:
+        flags = a11y_flags()
+        if flags.get(ident) is expected:
+            return flags
+        require(time.monotonic() < deadline, f"{ident} filter_key_events {flags.get(ident)}, want {expected} ({flags})")
+        time.sleep(0.25)
+
+def accessibility_none():
+    """Requires that no Accessibility service is enabled or bound on the guest; returns what was read."""
+    listed = shell("settings", "get", "secure", "enabled_accessibility_services")
+    require(listed in ("null", ""), f"enabled_accessibility_services is {listed!r}")
+    master = shell("settings", "get", "secure", "accessibility_enabled")
+    require(master in ("null", "", "0"), f"accessibility_enabled is {master!r}")
+    def empty():
+        dump = shell("dumpsys", "accessibility")
+        return all(f"{part}:{{}}" in dump for part in ("Bound services", "Enabled services", "Binding services"))
+    until(empty, 5, "AccessibilityManager still lists an enabled, bound or binding service")
+    require(a11y_flags() == {}, "a bound Accessibility service is reported")
+    require(not input_filter_enabled(), "an Accessibility input filter is on")
+    return (f"enabled_accessibility_services {listed}, accessibility_enabled {master}, dumpsys accessibility "
+            "Bound/Enabled/Binding services {}, A11yFlags bound 0, InputFilterEnabled false")
+
+def bridge_bound():
+    """Whether Herald's RemoteBridgeService has a live binding (the add-on's session runs over it)."""
+    return ".RemoteBridgeService" in shell("dumpsys", "activity", "services", pkg)
+
+def addon_service_record():
+    """The ServiceRecord id of RemoteKeysService: Android makes a new one when it unbinds and binds the service again."""
+    found = re.search(r"ServiceRecord\{(\w+) u0 " + re.escape(ADDON) + r"/\.RemoteKeysService",
+                      shell("dumpsys", "activity", "services", ADDON))
+    return found.group(1) if found else None
+
+def addon_dormant(seconds, label):
+    """For seconds: Herald sees the add-on enabled but never bound or filtering, nothing binds Herald's bridge, and
+    Android's live flags for RemoteKeysService have no key filtering. Returns how many readings agreed."""
+    deadline = time.monotonic() + seconds
+    readings = 0
+    while True:
+        status = request("status")
+        found = status.get("remote_shortcut") or {}
+        require(found.get("provider") == "addon" and found.get("enabled") is True and found.get("bound") is False
+                and found.get("filtering") is False, f"{label}: remote_shortcut {found}")
+        require(not bridge_bound(), f"{label}: RemoteBridgeService is bound")
+        require(a11y_flags().get(ADDON_ID) is False, f"{label}: RemoteKeysService not bound or filtering keys")
+        require(not input_filter_enabled(), f"{label}: an Accessibility input filter is on")
+        readings += 1
+        if time.monotonic() >= deadline:
+            return readings
+        time.sleep(0.5)
+
+def disclosure_focus(expected, seconds=15):
+    deadline = time.monotonic() + seconds
+    while True:
+        found, why = disclosure_reading()
+        if found == expected:
+            return
+        require(time.monotonic() < deadline,
+                f"the disclosure did not show with {expected!r} focused within {seconds} s ({found or why})")
+        time.sleep(0.5)
+
+def agree_in_setup():
+    """Agrees to the disclosure that Setup shows by itself for a turned-on, dormant service, with the D-pad only.
+
+    Returns the seconds from the Agree press to Herald reporting the add-on bound. No uiautomator dump runs here:
+    its UiAutomation would unbind the service and blur whether Agree alone activated it."""
+    shell("am", "start", "-W", "-n", SETUP)
+    disclosure_focus("No, thanks")
+    key("DPAD_RIGHT")
+    disclosure_focus("Agree")
+    started = time.monotonic()
+    shell("input", "keyevent", "KEYCODE_DPAD_CENTER")
+    shortcut_wait(lambda r: r.get("provider") == "addon" and r.get("enabled") is True and r.get("bound") is True,
+                  5, "addon bound after Agree")
+    return time.monotonic() - started
+
+def overlay_focused():
+    # CardBoard reports a monitor focused before Android moves input focus to the overlay window; a Back sent in
+    # between reaches the app underneath.
+    return re.search(r"mCurrentFocus=Window\{\w+ u0 " + re.escape(pkg) + r"\}", shell("dumpsys", "window")) is not None
+
+def focus_card(ident, seconds):
+    until(lambda: card_focused(ident), seconds, f"{ident} did not take focus")
+    until(overlay_focused, 3, f"{ident} focused but the overlay has no input focus")
+
+def addon_settled(label, filtering=None):
+    """Bound again after a uiautomator dump (focused(), Settings navigation) suppressed the Accessibility service."""
+    return shortcut_wait(lambda r: r.get("bound") is True and (filtering is None or r.get("filtering") is filtering),
+                         10, label)
+
+def open_setup(expected, seconds=8):
+    shell("am", "start", "-W", "-n", SETUP)
+    return until(lambda: setup_heading() == expected and expected, seconds, f"Herald Remote Keys did not show {expected!r}",
+                 step=0.5)
+
+def shortcut_intent(action):
+    out = shell("am", "start", "-W", "-a", "co.tbrkr.herald.action." + action)
+    require("Error" not in out and "Status: ok" in out, f"am start {action}: {out.splitlines()[-1:]}")
+
+def hud_open():
+    return request("hud")["open"]
+
+def card_focused(ident):
+    return request("cards/" + ident)["focused"]
+
+def park_monitor(ident, url):
+    # An independent corner monitor takes the remote; Back returns control to the program and parks it.
+    request("monitors", "POST", {"id": ident, "streams": [{"mjpeg": url, "name": "Porch"}],
+                                 "style": {"focus": "auto"}})
+    focus_card(ident, 10)
+    key("BACK")
+    until(lambda: not card_focused(ident), 5, f"Back did not park {ident}")
+    require(request("cards/" + ident).get("state") == "showing", f"{ident} left the screen when parked")
+
+def mapping(ident, name, code, press):
+    return {"id": ident, "name": name, "key_code": code, "device": None, "device_name": None,
+            "press": press, "hold": "none", "double": "none", "keep_normal": False}
+
+def put_keys(keys):
+    revision = request("remote_keys")["revision"]
+    return call("remote_keys", "PUT", {"revision": revision, "keys": keys})
+
+def fresh_pairing():
+    # A reinstalled Herald has a new TLS identity: drop the old pin and token, enable and pair again.
+    global cert_sha256
+    if auth.exists():
+        auth.unlink()
+    cert_sha256 = None
+    shell("appops", "set", pkg, "SYSTEM_ALERT_WINDOW", "allow")
+    key("WAKEUP")
+    enable_receiving()
+    pair()
+
+def port_listening():
+    for table in ("tcp", "tcp6"):
+        for row in shell("cat", "/proc/net/" + table).splitlines()[1:]:
+            fields = row.split()
+            if len(fields) >= 4 and fields[1].upper().endswith(":1F2B") and fields[3] == "0A":
+                return True
+    return False
+
+def herald_service_running():
+    return ".HeraldService" in shell("dumpsys", "activity", "services", pkg)
+
+SECTIONS = ["Setup", "Pairing & clients", "Looks", "Categories", "Display", "Sound & voice", "Integrations",
+            "Status", "Herald Pro", "About"]
+
+def goto_section(name):
+    """Herald Settings in front with the rail's focus on section name, from wherever its focus was left."""
+    start_settings()
+    for _ in range(6):
+        current = focused()
+        if current in SECTIONS:
+            break
+        key("DPAD_LEFT")
+        if focused() == current:
+            key("BACK")  # A pane Left cannot leave (an editor's rows): Back returns to the list it came from.
+    for _ in range(len(SECTIONS)):
+        current = focused()
+        require(current in SECTIONS, f"Settings focus {current!r} is not on the sections")
+        if current == name:
+            return
+        key("DPAD_DOWN" if SECTIONS.index(name) > SECTIONS.index(current) else "DPAD_UP")
+    require(focused() == name, f"section {name} not reached")
+
+def settings_category_editor():
+    # Settings → Categories → General opens the category editor: one Back returns to the list, a second to the
+    # sections, so the focused row shows exactly how many Backs arrived.
+    goto_section("Categories")
+    key("DPAD_RIGHT")
+    require(focused() == "General", "General category not focused")
+    key("DPAD_CENTER")
+    require(focused().startswith("Look"), "category editor did not open")
+
+def select_shortcut_mode(label):
+    # Display → More options → Remote shortcut → the mode list (the API has no route for the classic mode).
+    goto_section("Display")
+    key("DPAD_RIGHT")
+    for step in range(80):
+        current = focused()
+        if current.startswith("More options"):
+            key("DPAD_CENTER")
+            time.sleep(0.5)
+            if focused() in SECTIONS:
+                key("DPAD_RIGHT")
+            continue
+        if current == "Remote shortcut":
+            break
+        require(step < 79, "Remote shortcut row not reached")
+        key("DPAD_DOWN")
+    key("DPAD_CENTER")
+    time.sleep(0.5)
+    rows = [n for n in ui().iter("node") if n.get("package") == pkg and n.get("content-desc") in
+            ("Off", "Mute", "Hold Back", "Hold OK")]
+    offered = [n.get("content-desc") for n in rows]
+    if label not in offered:
+        key("BACK")
+        return offered
+    for _ in range(len(offered) + 1):
+        if focused() == label:
+            break
+        key("DPAD_DOWN" if offered.index(label) > offered.index(focused()) else "DPAD_UP")
+    require(focused() == label, f"{label} not focused in the mode list")
+    key("DPAD_CENTER")
+    time.sleep(0.5)
+    return offered
+
+def addon_free():
+    notes = []
+    saved = accessibility_saved()
+    others = accessibility_others(saved)
+    server = None
+    try:
+        # 1. Reverse install order: the add-on first, then the Herald that declares REMOTE_BRIDGE.
+        set_services(others)
+        uninstall(ADDON)
+        uninstall(pkg)
+        install_apk("/apk/herald-remote-keys.apk")
+        require(not bridge_granted(), "REMOTE_BRIDGE granted before Herald declared it")
+        install_apk("/apk/herald-universal.apk", "-g")
+        require(bridge_granted(), "REMOTE_BRIDGE not granted to the add-on installed before Herald")
+        fresh_pairing()
+        status = request("status")
+        found = status.get("remote_shortcut") or {}
+        require(status.get("remote_keys_v1") is True and found.get("provider") == "addon"
+                and found.get("enabled") is False and found.get("bound") is False,
+                f"add-on installed first, Accessibility off: {found}")
+        notes.append("add-on installed before Herald: REMOTE_BRIDGE granted=true once Herald installed; "
+                     "provider addon, enabled/bound false")
+
+        # 2. Play baseline without the add-on.
+        uninstall(ADDON)
+        status = request("status")
+        require(status.get("edition") == "play", f"edition {status.get('edition')!r}, want play")
+        require("remote_keys_v1" not in status and "remote_shortcut" not in status,
+                "Play without the add-on reports remote keys")
+        require((status.get("tv") or {}).get("navigation_supported") is False, "navigation_supported without the add-on")
+        for path, method, body in (("remote_keys", "GET", None), ("remote_keys/learn", "POST", {})):
+            code, reply = call(path, method, body)
+            require(code == 404 and reply.get("error") == "not available", f"{method} /v1/{path} HTTP {code}")
+        notes.append("Play without the add-on: edition play, no remote_keys_v1/remote_shortcut, "
+                     "navigation_supported false, /v1/remote_keys and /learn 404")
+
+        # 3. ShortcutActivity with a populated HUD, a parked monitor and no Accessibility service at all: every
+        #    service on the guest is turned off (finally restores them), and the setting, AccessibilityManager, the
+        #    live service flags and the input filter all agree before and after the intents.
+        set_services([])
+        shell("settings", "put", "secure", "accessibility_enabled", "0")
+        baseline = accessibility_none()
+        key("HOME")
+        request("cards/clear", "POST", {"all": True})
+        request("chips/e31-hud", "PUT", {"text": "Ready", "position": "top_right", "visibility": "on_demand"})
+        server, url = solid_mjpeg()
+        park_monitor("e31-cam", url)
+        require(hud_open() is False, "HUD open before the intents")
+        shortcut_intent("OPEN_HUD")
+        until(hud_open, 3, "OPEN_HUD did not open the HUD")
+        shortcut_intent("OPEN_HUD")
+        time.sleep(0.5)
+        require(hud_open() is True, "a second OPEN_HUD closed the HUD")
+        shortcut_intent("TOGGLE_HUD")
+        until(lambda: hud_open() is False, 3, "TOGGLE_HUD did not close the HUD")
+        shortcut_intent("TOGGLE_HUD")
+        until(hud_open, 3, "TOGGLE_HUD did not open the HUD")
+        shortcut_intent("TOGGLE_HUD")
+        until(lambda: hud_open() is False, 3, "TOGGLE_HUD did not close the HUD again")
+        require(card_focused("e31-cam") is False, "monitor not parked before FOCUS_MONITOR")
+        shortcut_intent("FOCUS_MONITOR")
+        focus_card("e31-cam", 3)
+        key("BACK")
+        until(lambda: not card_focused("e31-cam"), 3, "Back did not park the monitor again")
+        accessibility_none()
+        goto_section("Setup")
+        stop_receiving()
+        key("HOME")
+        until(lambda: not herald_service_running(), 5, "HeraldService still running after Stop receiving")
+        shortcut_intent("OPEN_HUD")
+        time.sleep(2)
+        require(not herald_service_running() and not port_listening(),
+                "OPEN_HUD with receiving off started HeraldService")
+        enable_receiving()
+        notes.append(f"zero-Accessibility baseline before ShortcutActivity: {baseline}; ShortcutActivity: OPEN_HUD "
+                     "opened (twice stays open), TOGGLE_HUD closed/opened/closed, FOCUS_MONITOR focused the parked "
+                     "monitor, and the same zero-Accessibility reading held after the intents; receiving off: "
+                     "OPEN_HUD left HeraldService stopped and 7979 closed; receiving on again")
+
+        # 4. The add-on after Herald: Setup screen, Accessibility discovery, enabled and bound.
+        shell("logcat", "-b", "all", "-c")
+        services_before = installed_accessibility_services()
+        install_apk("/apk/herald-remote-keys.apk")
+        require(bridge_granted(), "REMOTE_BRIDGE not granted to the add-on installed after Herald")
+        status = request("status")
+        found = status.get("remote_shortcut") or {}
+        require(status.get("remote_keys_v1") is True and found.get("provider") == "addon"
+                and found.get("bound") is False and (status.get("tv") or {}).get("navigation_supported") is True,
+                f"add-on installed, Accessibility off: {found}")
+        # AccessibilityManager counts the services it found (dumpsys names only bound ones); PackageManager names them.
+        require(ADDON + "/.RemoteKeysService" in shell("cmd", "package", "query-services", "--brief", "-a",
+                                                       "android.accessibilityservice.AccessibilityService"),
+                "RemoteKeysService does not resolve as an AccessibilityService")
+        until(lambda: installed_accessibility_services() == services_before + 1, 5,
+              "AccessibilityManager did not discover RemoteKeysService")
+        open_setup("Turn on Herald Remote Keys")
+        png, _ = screenshot()
+        Path("/tmp/herald-e31-addon-setup.png").write_bytes(png)
+        key("HOME")
+        notes.append(f"add-on after Herald: granted, AccessibilityManager installed services {services_before} → "
+                     f"{services_before + 1}, Setup 'Turn on Herald Remote Keys'")
+
+        # 4b. Turned on over ADB before anyone agreed to the disclosure (no Android confirmation either): Android binds
+        #     RemoteKeysService, which must stay dormant until the person agrees in Setup (review finding 2).
+        set_services(others + [ADDON_SERVICE])
+        listed = shell("settings", "get", "secure", "enabled_accessibility_services")
+        until(addon_bound_by_android, 10, "Android did not bind RemoteKeysService")
+        filter_flag(ADDON_ID, False)
+        readings = addon_dormant(3, "enabled over ADB, no consent")
+        shell("am", "start", "-W", "-n", SETUP)
+        disclosure_focus("No, thanks")
+        png, _ = screenshot()
+        Path("/tmp/herald-e31-addon-disclosure.png").write_bytes(png)
+        key("DPAD_CENTER")  # No, thanks
+        until(lambda: setup_heading() == "Agree before Remote Keys starts", 10,
+              "declining did not leave Setup on 'Agree before Remote Keys starts'", step=0.5)
+        declined = addon_dormant(2, "disclosure declined")
+        notes.append(f"enabled over ADB before consent: Android bound it (dumpsys accessibility Bound services "
+                     f"lists Herald Remote Keys), dormant for 3 s ({readings} readings: Herald provider addon, enabled true, bound false, filtering false; no "
+                     f"RemoteBridgeService binding; A11yFlags RemoteKeysService filter_key_events false; "
+                     f"InputFilterEnabled false); Setup opened on the AccessibilityService API disclosure by itself "
+                     f"with 'No, thanks' focused; No, thanks → Setup 'Agree before Remote Keys starts', still dormant "
+                     f"({declined} readings)")
+
+        # 4c. Agree in Setup with the D-pad: the service Android already bound activates in its process at once. Nothing
+        #     touches Accessibility, so the same RemoteKeysService (pid and ServiceRecord) serves the session.
+        pid, record = addon_pid(), addon_service_record()
+        require(pid and record, "RemoteKeysService has no process or ServiceRecord before Agree")
+        key("DPAD_CENTER")  # Review and agree, Setup's first button
+        took = agree_in_setup()
+        status = request("status")
+        require(status.get("edition") == "play" and status.get("remote_keys_v1") is True
+                and (status.get("tv") or {}).get("navigation_supported") is True, "Play + add-on capability flags")
+        require(bridge_bound(), "RemoteBridgeService not bound after Agree")
+        require(shell("settings", "get", "secure", "enabled_accessibility_services") == listed,
+                "enabled_accessibility_services changed during consent")
+        require(addon_pid() == pid and addon_service_record() == record and
+                addon_bound_by_android(),
+                "RemoteKeysService was unbound or re-created instead of activated in place")
+        open_setup("Remote Keys is on")
+        crashes = shell("logcat", "-d", "-b", "crash")
+        require(f"Process: {ADDON}," not in crashes and f"Process: {pkg}," not in crashes,
+                "a Herald or add-on crash was logged")
+        notes.append(f"Review and agree → disclosure ('No, thanks' focused) → Right → 'Agree' focused → OK: Herald "
+                     f"provider addon, enabled+bound {took:.1f} s after OK, edition play, remote_keys_v1, "
+                     f"navigation_supported true, RemoteBridgeService bound; enabled_accessibility_services untouched, "
+                     f"same RemoteKeysService pid {pid} and ServiceRecord {record} (activated in place, no Accessibility "
+                     f"toggle); Setup 'Remote Keys is on', no crash in the crash log")
+
+        # 5. Herald Free through the add-on.
+        code, reply = put_keys([mapping("red", "Red", 183, "event")])
+        require(code == 402 and "Herald Pro required" in str(reply.get("error")), f"Free event key: HTTP {code} {reply}")
+        code, reply = call("tv/media", "POST", {"command": "back"})
+        require(code == 402 and "Herald Pro required for TV media control" in str(reply.get("error")),
+                f"Free tv/media back: HTTP {code} {reply}")
+        shortcut = request("status")["remote_shortcut"]
+        require(shortcut.get("mode") == "hold_back" and shortcut.get("target") == "monitor",
+                f"default shortcut {shortcut.get('mode')}/{shortcut.get('target')}")
+        request("chips/e31-hud", "PUT", {"text": "Ready", "position": "top_right", "visibility": "on_demand"})
+        park_monitor("e31-cam", url)
+        settings_category_editor()
+        addon_settled("filtering for Hold Back", filtering=True)
+        # The probe's positive control: with a parked monitor for Hold Back, Android's live flags show the filter on.
+        filter_flag(ADDON_ID, True)
+        remote_session(remote_press("KEY_BACK"))
+        time.sleep(1.0)
+        after_short = focused()
+        require(after_short == "General", f"one short Back through the add-on left {after_short!r} focused")
+        addon_settled("filtering again after reading Settings focus", filtering=True)
+        remote_session(remote_press("KEY_BACK", 1500))
+        focus_card("e31-cam", 3)
+        time.sleep(1.0)
+        key("BACK")
+        until(lambda: not card_focused("e31-cam"), 3, "Back did not park the monitor after Hold Back")
+        after_long = focused()
+        require(after_long == "General", f"Hold Back also went back in Settings ({after_long!r} focused)")
+        hold_back = "Hold Back: a short press went back exactly once, a hold focused the parked monitor and sent no Back"
+        offered = select_shortcut_mode("Hold OK")
+        if "Hold OK" in offered:
+            require(request("status")["remote_shortcut"].get("mode") == "hold_ok", "Hold OK not selected")
+            key("BACK")
+            require(focused() == "Display", "Back from Display rows did not return to the sections")
+            key("DPAD_UP")
+            require(focused() == "Categories", "Categories not above Display")
+            key("DPAD_RIGHT")
+            require(focused() == "General", "General category not focused")
+            addon_settled("filtering for Hold OK", filtering=True)
+            remote_session(remote_press("KEY_SELECT"))
+            time.sleep(1.0)
+            after_ok = focused()
+            require(after_ok.startswith("Look"), f"one short OK through the add-on left {after_ok!r} focused")
+            addon_settled("filtering again after reading Settings focus", filtering=True)
+            remote_session(remote_press("KEY_SELECT", 1500))
+            focus_card("e31-cam", 3)
+            time.sleep(1.0)
+            key("BACK")
+            until(lambda: not card_focused("e31-cam"), 3, "Back did not park the monitor after Hold OK")
+            after_hold = focused()
+            require(after_hold.startswith("Look"), f"Hold OK also pressed OK in Settings ({after_hold!r} focused)")
+            hold_ok = "Hold OK: a short press selected exactly once, a hold focused the monitor and sent no OK"
+        else:
+            hold_ok = f"Hold OK not offered by the add-on on this image (modes {offered})"
+        key("HOME")
+        addon_settled("bound before learning")
+        code, learned = learn_while(remote_press("KEY_RED"))
+        require(code == 200 and learned.get("key_code") == 183, f"learn KEY_RED: HTTP {code} {learned}")
+        code, reply = put_keys([mapping("red", "Red", 183, "hud")])
+        require(code == 200, f"Free hud key: HTTP {code} {reply}")
+        shortcut_wait(lambda r: r.get("active") == 1 and r.get("keys") == 1 and r.get("mode") == "off"
+                      and r.get("filtering") is True, 5, "one active hud key replacing the classic mode")
+        require(hud_open() is False, "HUD open before KEY_RED")
+        remote_session(remote_press("KEY_RED"))
+        until(hud_open, 3, "KEY_RED did not open the HUD")
+        request("hud", "PUT", {"open": False})
+        notes.append(f"Free: event key PUT 402, tv/media back 402; Hold Back with a parked monitor: A11yFlags "
+                     f"RemoteKeysService filter_key_events true (the probe's positive control); {hold_back}; {hold_ok}; "
+                     f"learned KEY_RED "
+                     f"(183 {learned.get('key_name')}), Free hud key PUT 200 (mode off), KEY_RED opened the HUD")
+
+        # 6. Accessibility off while the add-on's process stays up (Setup open). RemoteKeysService.onUnbind sends
+        #    MSG_BYE and then unbinds the bridge, so RemoteBridgeService.onUnbind runs too: this reading shows the
+        #    session ends at once with the process alive, not which of the two ended it. MSG_BYE on its own, with the
+        #    add-on's binder still alive, is proven by the JVM BridgeHostTest in tools/build.sh.
+        open_setup("Remote Keys is on")
+        before = addon_pid()
+        require(before, "add-on process not running with Setup open")
+        started = time.monotonic()
+        set_services(others)
+        shortcut_wait(lambda r: r.get("bound") is False and r.get("enabled") is False, 3, "unbound")
+        took = time.monotonic() - started
+        require(addon_pid() == before, "the add-on's process restarted or died")
+        until(lambda: not bridge_bound(), 3, "RemoteBridgeService still bound after Accessibility off")
+        open_setup("Turn on Herald Remote Keys")
+        notes.append(f"Accessibility off with Setup open (add-on pid {before} alive throughout): Herald bound false "
+                     f"{took:.1f} s later and RemoteBridgeService unbound; onUnbind sends MSG_BYE and unbinds, so this "
+                     f"run does not separate MSG_BYE from RemoteBridgeService.onUnbind (the JVM BridgeHostTest 'MSG_BYE "
+                     f"alone ends the session while the add-on's binder lives' does)")
+
+        # 7. On again over ADB, then HeraldService stopped and restarted: consent_accepted is stored, so every
+        #    reconnect happens without the disclosure coming back.
+        set_services(others + [ADDON_SERVICE])
+        shortcut_wait(lambda r: r.get("bound") is True, 10, "bound again")
+        open_setup("Remote Keys is on")
+        require(setup_disclosure() is None, "the disclosure came back after Accessibility off and on")
+        goto_section("Setup")
+        stop_receiving()
+        open_setup("Herald is not running")
+        enable_receiving()
+        shortcut_wait(lambda r: r.get("bound") is True and r.get("enabled") is True, 10, "bound after Start receiving")
+        open_setup("Remote Keys is on")
+        key("HOME")
+        since = shell("date", "+%Y-%m-%d %H:%M:%S")
+        command(adb + ["shell", f"am force-stop {pkg}"])
+        result = command(adb + ["shell", f"cmd deviceidle tempwhitelist -d 10000 {pkg}; am broadcast -a "
+                                f"{pkg}.action.ENABLE_RECEIVING -n {pkg}/.ShellReceiver -f 32"]).decode()
+        require("result=-1" in result, "restart broadcast refused after force-stop")
+        wait_info()
+        started = time.monotonic()
+        shortcut_wait(lambda r: r.get("bound") is True, 15, "bound after Herald's process restarted")
+        rebound = time.monotonic() - started
+        require(any(at >= since for at in bridge_wakes()), "no BRIDGE_WAKE delivered to the add-on after Herald started")
+        open_setup("Remote Keys is on")
+        require(setup_disclosure() is None, "the disclosure came back after Herald restarted")
+        notes.append(f"Accessibility on again over ADB: bound, Setup 'Remote Keys is on' with no disclosure (consent "
+                     f"kept); Stop receiving: bridge kept, Setup 'Herald is not running'; Start receiving: bound; "
+                     f"force-stop + ENABLE_RECEIVING: BRIDGE_WAKE sent, bound {rebound:.1f} s after /v1/info, Setup "
+                     f"'Remote Keys is on' with no disclosure")
+        return "; ".join(notes)
+    finally:
+        if server is not None:
+            server.shutdown()
+        for path, method, body in (("remote_keys", None, None), ("hud", "PUT", {"open": False}),
+                                   ("cards/e31-cam", "DELETE", None), ("chips/e31-hud", "DELETE", None)):
+            try:
+                if path == "remote_keys":
+                    code, doc = call("remote_keys")
+                    if code == 200 and doc.get("keys"):
+                        call("remote_keys", "PUT", {"revision": doc["revision"], "keys": []})
+                else:
+                    call(path, method, body)
+            except Exception:
+                pass
+        accessibility_restore(saved)
+        uninstall(ADDON)
+
+def bridge_wakes():
+    """Enqueue times of the BRIDGE_WAKE broadcasts Android delivered to the add-on's WakeReceiver (newest kept)."""
+    times, record = [], None
+    for line in shell("dumpsys", "activity", "broadcasts").splitlines():
+        line = line.strip()
+        if line.startswith("BroadcastRecord{"):
+            record = {"wake": line.endswith(" co.tbrkr.herald.action.BRIDGE_WAKE/u0} to user 0")}
+        elif record is None:
+            continue
+        elif line.startswith("enqueueClockTime="):
+            record["at"] = line[len("enqueueClockTime="):][:23]
+        elif line.startswith("DELIVERED"):
+            record["delivered"] = True
+        elif (line == f"name={ADDON}.WakeReceiver" and record.get("wake") and record.get("delivered")
+              and "at" in record):
+            times.append(record["at"])
+    return times
+
+def installed_accessibility_services():
+    found = re.search(r"installedServiceCount=(\d+)", shell("dumpsys", "accessibility"))
+    require(found is not None, "dumpsys accessibility has no installedServiceCount")
+    return int(found.group(1))
+
+def input_filter_enabled():
+    """Whether any Accessibility service has Android route key events through its filter (dumpsys input)."""
+    found = re.search(r"InputFilterEnabled: (true|false)", shell("dumpsys", "input"))
+    require(found is not None, "dumpsys input has no InputFilterEnabled")
+    return found.group(1) == "true"
+
+def addon_pro():
+    notes = []
+    saved = accessibility_saved()
+    others = accessibility_others(saved)
+    token = PRO_TOKEN.read_text().strip()
+    try:
+        set_services(others)
+        uninstall(ADDON)
+        install_apk(PRO_UNIVERSAL, "-r", "-g")
+        wait_info()
+        install_apk("/apk/herald-remote-keys.apk")
+        require(bridge_granted(), "REMOTE_BRIDGE not granted with the Pro fixture")
+        license = request("license", "POST", {"token": token})
+        require(license.get("pro") is True or request("status").get("pro") is True, "fixture license not active")
+        status = request("status")
+        require(status.get("pro") is True and status.get("edition") == "play", "Play fixture not Pro")
+        set_services(others + [ADDON_SERVICE])
+        # The add-on was installed again (E31's finally removed it with its data): dormant until Agree in Setup.
+        until(addon_bound_by_android, 10, "Android did not bind RemoteKeysService")
+        addon_dormant(1, "Pro fixture, no consent yet")
+        took = agree_in_setup()
+        key("HOME")
+        code, reply = put_keys([mapping("red", "Red", 183, "event")])
+        require(code == 200, f"Pro event key: HTTP {code} {reply}")
+        shortcut_wait(lambda r: r.get("active") == 1 and r.get("filtering") is True, 5, "filtering the event key")
+        key("HOME")
+        before = request("status")
+        remote_session(remote_press("KEY_RED"))
+        event = wait_event(before["event_seq"], lambda e: e["type"] == "remote.key", 3)
+        require(event is not None, "no remote.key event within 3 s")
+        require((event.get("key"), event.get("name"), event.get("gesture")) == ("red", "Red", "single_press"),
+                f"remote.key {event}")
+        code, reply = call("tv/media", "POST", {"command": "back"})
+        require(code == 200 and reply.get("method") == "accessibility" and reply.get("command") == "back",
+                f"bound tv/media back: HTTP {code} {reply}")
+        set_services(others)
+        shortcut_wait(lambda r: r.get("bound") is False, 5, "unbound")
+        code, reply = call("tv/media", "POST", {"command": "back"})
+        require(code == 409 and reply.get("error") == "shortcut off", f"unbound tv/media back: HTTP {code} {reply}")
+        notes.append(f"Pro (fixture license) on Play + add-on: dormant until Agree in Setup, bound {took:.1f} s after "
+                     "it; event key PUT 200, one KEY_RED → remote.key {key red, name Red, gesture single_press}; "
+                     "tv/media back 200 method accessibility bound, 409 shortcut off unbound")
+
+        # Both providers on: the Remote shortcut edition's built-in service wins and the add-on idles.
+        install_apk(PRO_REMOTE_SHORTCUT, "-r", "-g")
+        wait_info()
+        set_services(others + [BUILTIN_SERVICE, ADDON_SERVICE])
+        status = shortcut_wait(lambda r: r.get("provider") == "builtin" and r.get("enabled") is True
+                               and r.get("bound") is True and r.get("active") == 1 and r.get("filtering") is True,
+                               10, "builtin bound and filtering")
+        require(status.get("edition") == "remote_shortcut" and status.get("pro") is True,
+                f"edition {status.get('edition')}, pro {status.get('pro')}")
+        listed = shell("settings", "get", "secure", "enabled_accessibility_services").split(":")
+        require(BUILTIN_SERVICE in listed and ADDON_SERVICE in listed, "both services not enabled")
+        open_setup("Herald's own shortcut is in charge")
+        require(input_filter_enabled(), "no key filter with the built-in shortcut filtering")
+        # Both bound at once, before MonitorShortcut is turned off: Android's live flags show only the built-in
+        # service asking for key events; the add-on, told builtin_active, keeps FLAG_REQUEST_FILTER_KEY_EVENTS off.
+        both = filter_flag(ADDON_ID, False)
+        require(both.get(BUILTIN_ID) is True, f"MonitorShortcut not filtering while both are bound ({both})")
+        require(set(both) >= {ADDON_ID, BUILTIN_ID}, f"both services not bound ({both})")
+        require(bridge_bound(), "the add-on has no session with Herald while both are bound")
+        found = request("status").get("remote_shortcut") or {}
+        require(found.get("provider") == "builtin" and found.get("filtering") is True,
+                f"remote_shortcut while both are bound: {found}")
+        key("HOME")
+        time.sleep(1.0)
+        before = request("status")
+        remote_session(remote_press("KEY_RED"))
+        time.sleep(3.0)
+        window = request(f"events?after={before['event_seq']}&wait=0")
+        require(not window["gap"] and not window["reset"] and window["stream"] == before["stream"],
+                "event stream reset or lost records")
+        presses = [e for e in window["events"] if e["type"] == "remote.key"]
+        require(len(presses) == 1 and presses[0].get("key") == "red",
+                f"{len(presses)} remote.key events for one press with both providers on")
+        # MonitorShortcut off, the add-on still on and bound: the built-in provider stays in charge, so the add-on
+        # must hold no key. Nothing filters keys and a press produces no event.
+        set_services(others + [ADDON_SERVICE])
+        shortcut_wait(lambda r: r.get("provider") == "builtin" and r.get("bound") is False, 5, "builtin unbound")
+        until(lambda: not input_filter_enabled(), 5, "a key filter stayed on with only the idle add-on enabled")
+        alone = filter_flag(ADDON_ID, False)
+        require(BUILTIN_ID not in alone, f"MonitorShortcut still bound after it was turned off ({alone})")
+        open_setup("Herald's own shortcut is in charge")
+        key("HOME")
+        before = request("status")
+        remote_session(remote_press("KEY_RED"))
+        time.sleep(3.0)
+        window = request(f"events?after={before['event_seq']}&wait=0")
+        idle = [e for e in window["events"] if e["type"] == "remote.key"]
+        require(not idle, f"{len(idle)} remote.key events from the idle add-on")
+        notes.append("Remote shortcut fixture with MonitorShortcut and RemoteKeysService both enabled and bound: "
+                     "provider builtin (filtering true), add-on Setup 'Herald's own shortcut is in charge' over a live "
+                     "RemoteBridgeService session, A11yFlags MonitorShortcut filter_key_events true and "
+                     "RemoteKeysService filter_key_events false at the same time; one KEY_RED → exactly 1 remote.key in 3 s, no gap or reset; MonitorShortcut off with the "
+                     "add-on on: A11yFlags RemoteKeysService alone, filter_key_events false, InputFilterEnabled false, "
+                     "Setup still 'Herald's own shortcut is in charge', KEY_RED → 0 events")
+        return "; ".join(notes)
+    finally:
+        try:
+            code, doc = call("remote_keys")
+            if code == 200 and doc.get("keys"):
+                call("remote_keys", "PUT", {"revision": doc["revision"], "keys": []})
+        except Exception:
+            pass
+        accessibility_restore(saved)
+        uninstall(ADDON)
+
 failures = []
 def check(k, fn):
     try:
@@ -2634,6 +3533,8 @@ enabled = when(fresh, "E10", boot_checks)
 when(enabled, "E11", ntfy)
 when(enabled, "E12", update)
 when(enabled, "E30", play_billing)
+addon = when(paired, "E31", addon_free)
+when(addon, "E32", addon_pro)
 private.cleanup()
 sys.exit(int(bool(failures)))
 PY
@@ -2650,7 +3551,7 @@ for label in focused idle restored; do
         inside cat "/tmp/herald-e16-$label.png" > "$root/out/e16-close-$label.png"
     fi
 done
-for shot in e20-camera-icons e21-camera-title e23-camera-fallback e28-focus-large; do
+for shot in e20-camera-icons e21-camera-title e23-camera-fallback e28-focus-large e31-addon-setup; do
     if inside test -s "/tmp/herald-$shot.png"; then
         inside cat "/tmp/herald-$shot.png" > "$root/out/$shot.png"
     fi

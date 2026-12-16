@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Static launcher shortcuts for remote mappers (PLAN-20261215-remote-keys-addon T02). Each opens
+     ShortcutActivity with one fixed action; no permission and no extras. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+  <shortcut android:shortcutId="open_hud" android:enabled="true" android:icon="@drawable/icon"
+      android:shortcutShortLabel="@string/shortcut_open_hud_short"
+      android:shortcutLongLabel="@string/shortcut_open_hud_long">
+    <intent android:action="co.tbrkr.herald.action.OPEN_HUD"
+        android:targetPackage="co.tbrkr.herald" android:targetClass="co.tbrkr.herald.ShortcutActivity"/>
+  </shortcut>
+  <shortcut android:shortcutId="toggle_hud" android:enabled="true" android:icon="@drawable/icon"
+      android:shortcutShortLabel="@string/shortcut_toggle_hud_short"
+      android:shortcutLongLabel="@string/shortcut_toggle_hud_long">
+    <intent android:action="co.tbrkr.herald.action.TOGGLE_HUD"
+        android:targetPackage="co.tbrkr.herald" android:targetClass="co.tbrkr.herald.ShortcutActivity"/>
+  </shortcut>
+  <shortcut android:shortcutId="focus_monitor" android:enabled="true" android:icon="@drawable/icon"
+      android:shortcutShortLabel="@string/shortcut_focus_monitor_short"
+      android:shortcutLongLabel="@string/shortcut_focus_monitor_long">
+    <intent android:action="co.tbrkr.herald.action.FOCUS_MONITOR"
+        android:targetPackage="co.tbrkr.herald" android:targetClass="co.tbrkr.herald.ShortcutActivity"/>
+  </shortcut>
+</shortcuts>

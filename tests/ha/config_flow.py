@@ -564,7 +564,9 @@ async def exercise(hass, a, b, root):
         result = await manager.async_configure(probe_id, {"next_step_id": "connection_test"})
         description = result["description_placeholders"]["result"]
         assert "Connected and authenticated" in description, result
-        assert "Remote shortcut" in description and "0.9.0" in description
+        import custom_components.herald as herald_pkg
+        manifest_version = json.loads((Path(herald_pkg.__file__).resolve().parent / "manifest.json").read_text())["version"]
+        assert "Remote shortcut" in description and manifest_version in description, (manifest_version, description)
         assert "Android screen" in description and "woke 11 s ago" in description
         b.flags.pop("screen_changed_s")
         assert "Overlay" in description and "Now playing" in description
@@ -1833,6 +1835,75 @@ async def exercise(hass, a, b, root):
             play_tv_form = await manager.async_configure(play_menu["flow_id"], {"next_step_id": "tv_control"})
             play_note = (play_tv_form.get("description_placeholders") or {}).get("edition_note", "")
             assert "Google Play edition" in play_note and "APK" not in play_note and "sideload" not in play_note.lower(), play_note
+
+            # PLAN-20261215-remote-keys-addon T06: with Herald Remote Keys (remote_keys_v1) a Play TV offers
+            # repair-only ADB recovery, never ADB updates, and the notes name the add-on.
+            assert box_rt.data.get("remote_keys_v1") is True
+            assert "adb_recovery" in play_menu["menu_options"], play_menu
+            assert "Herald Remote Keys add-on" in play_note and "Home and Back" in play_note, play_note
+            options_before_recovery = dict(entry.options)
+            recovery_menu = await submenu("tv_settings")
+            recovery_form = await manager.async_configure(recovery_menu["flow_id"], {"next_step_id": "adb_recovery"})
+            assert recovery_form["type"] == "form" and recovery_form["step_id"] == "adb_recovery", recovery_form
+            assert [str(k) for k in recovery_form["data_schema"].schema] == [
+                "adb_recovery_enabled", "adb_port", "adb_key_path"
+            ], recovery_form["data_schema"].schema
+            assert "fingerprint" in recovery_form["description_placeholders"]
+            with patch.object(_adb_upd, "test_adb_connection", side_effect=_adb_upd.AdbUpdateError("adb_auth_required", "auth")):
+                recovery_err = await manager.async_configure(
+                    recovery_form["flow_id"], {"adb_recovery_enabled": True, "adb_port": 5558, "adb_key_path": ""}
+                )
+            assert recovery_err["type"] == "form" and recovery_err["errors"]["base"] == "adb_auth_required", recovery_err
+            assert dict(entry.options) == options_before_recovery
+            with patch.object(_adb_upd, "test_adb_connection", new=AsyncMock(return_value="/data/app/base.apk")) as tested, \
+                    patch.object(_adb_upd, "async_install_release", new=AsyncMock()) as installed:
+                recovery_saved = await manager.async_configure(
+                    recovery_err["flow_id"], {"adb_recovery_enabled": True, "adb_port": 5558, "adb_key_path": ""}
+                )
+            assert recovery_saved["type"] == "create_entry", recovery_saved
+            assert tested.await_count == 1 and installed.await_count == 0
+            assert dict(entry.options) == {
+                **options_before_recovery, "adb_recovery_enabled": True, "adb_port": 5558, "adb_key_path": ""
+            }, entry.options
+            # Turning it off saves without touching ADB.
+            off_menu = await submenu("tv_settings")
+            off_form = await manager.async_configure(off_menu["flow_id"], {"next_step_id": "adb_recovery"})
+            with patch.object(_adb_upd, "test_adb_connection", new=AsyncMock()) as untouched:
+                off_saved = await manager.async_configure(off_form["flow_id"], {"adb_recovery_enabled": False})
+            assert off_saved["type"] == "create_entry" and untouched.await_count == 0, off_saved
+            assert entry.options.get("adb_recovery_enabled") is False
+            hass.config_entries.async_update_entry(entry, options=options_before_recovery)
+            await hass.async_block_till_done()
+
+            # Without the add-on a Play TV offers neither ADB updates nor ADB recovery.
+            b.flags["remote_keys_v1"] = False
+            await box_rt.async_refresh()
+            bare_play_menu = await submenu("tv_settings")
+            assert "adb_updates" not in bare_play_menu["menu_options"], bare_play_menu
+            assert "adb_recovery" not in bare_play_menu["menu_options"], bare_play_menu
+            bare_play_form = await manager.async_configure(bare_play_menu["flow_id"], {"next_step_id": "tv_control"})
+            bare_play_note = bare_play_form["description_placeholders"]["edition_note"]
+            assert "Google Play edition" in bare_play_note and "add-on" not in bare_play_note, bare_play_note
+
+            # Standard: the note names the add-on only when the TV reports remote keys; never adb_recovery.
+            b.flags["edition"] = "standard"
+            await box_rt.async_refresh()
+            bare_std_menu = await submenu("tv_settings")
+            assert "adb_recovery" not in bare_std_menu["menu_options"], bare_std_menu
+            bare_std_form = await manager.async_configure(bare_std_menu["flow_id"], {"next_step_id": "tv_control"})
+            bare_std_note = bare_std_form["description_placeholders"]["edition_note"]
+            assert "For remote keys" in bare_std_note and "add-on" not in bare_std_note, bare_std_note
+            b.flags["remote_keys_v1"] = True
+            await box_rt.async_refresh()
+            addon_std_menu = await submenu("tv_settings")
+            assert "adb_updates" in addon_std_menu["menu_options"], addon_std_menu
+            assert "adb_recovery" not in addon_std_menu["menu_options"], addon_std_menu
+            addon_std_form = await manager.async_configure(addon_std_menu["flow_id"], {"next_step_id": "tv_control"})
+            addon_std_note = addon_std_form["description_placeholders"]["edition_note"]
+            assert "Standard edition" in addon_std_note and "Herald Remote Keys add-on" in addon_std_note, addon_std_note
+            assert "Home and Back" in addon_std_note and "Remote shortcut APK" in addon_std_note, addon_std_note
+            assert "For remote keys" not in addon_std_note, addon_std_note
+            print("PASS Play TVs with Herald Remote Keys offer repair-only ADB recovery, never ADB updates, and notes name the add-on")
         finally:
             if orig_ed_tv is None:
                 b.flags.pop("edition", None)

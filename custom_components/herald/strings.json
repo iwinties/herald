@@ -92,12 +92,14 @@
           "remote_keys": "Remote keys",
           "tv_control": "Volume and mute",
           "adb_updates": "TV app updates (ADB)",
+          "adb_recovery": "Remote shortcut recovery (ADB)",
           "init": "Back to Herald"
         },
         "menu_option_descriptions": {
           "remote_keys": "Assign a press or hold.",
           "tv_control": "Allow control from Home Assistant.",
-          "adb_updates": "Set up updates and recovery."
+          "adb_updates": "Set up updates and recovery.",
+          "adb_recovery": "Turn remote keys back on over ADB."
         }
       },
       "studio": {
@@ -293,6 +295,19 @@
           "adb_restart_enabled": "Requires ADB updates. After 2 minutes without a reply, Home Assistant asks Herald to restart. It tries at most once every 15 minutes."
         }
       },
+      "adb_recovery": {
+        "title": "Remote shortcut recovery (ADB)",
+        "submit": "Save settings",
+        "description": "Android can turn off the Herald Remote Keys add-on, for example after an update. With this on, the Remote shortcut is off repair can turn it back on over local ADB. Home Assistant never installs or updates apps on this TV. Google Play keeps Herald up to date.\n\nADB key fingerprint (MD5) · {fingerprint}",
+        "data": {
+          "adb_recovery_enabled": "Allow Home Assistant to turn the remote shortcut back on over ADB",
+          "adb_port": "ADB TCP port",
+          "adb_key_path": "ADB private key path (leave blank to create /config/.storage/herald_adbkey)"
+        },
+        "data_description": {
+          "adb_recovery_enabled": "Turn on network debugging on the TV first. Home Assistant only uses ADB when you run the repair."
+        }
+      },
       "pro": {
         "title": "Herald Pro",
         "description": "{pro_status}\n\nPay $5.99 once at herald.tbrkr.co for all the TVs in your home. On a TV with the GitHub edition, choose Herald Pro → Activate by phone and scan the QR code. Home Assistant shares the license with your paired TVs.",
@@ -476,7 +491,7 @@
       "edition_unknown": "This TV didn’t report its edition. Choose Standard or Remote shortcut for this update.",
       "unsupported_edition": "Update the Google Play edition through Google Play. ADB updates aren’t available.",
       "no_key": "No button detected in 20 seconds. Some buttons go straight to the TV or soundbar. Try another.",
-      "shortcut_off": "Turn on Herald’s Remote shortcut in Android Accessibility on the TV.",
+      "shortcut_off": "Turn on the remote shortcut on the TV: in Settings → Accessibility, turn on Herald, or Herald Remote Keys if you use the add-on.",
       "pro_required": "Home Assistant triggers and more than one key need Herald Pro.",
       "revision_changed": "The remote keys changed on the TV. Reopen this step.",
       "invalid_key": "The TV did not accept this key.",
@@ -510,7 +525,7 @@
     },
     "shortcut_off": {
       "title": "Remote shortcut is off on {name}",
-      "description": "Android turned off Herald’s remote shortcut. On your TV, open Settings → Accessibility and turn on Herald. Look under System or Device Preferences if needed. To stop using shortcuts, choose Display → More options → Remote shortcut → Off in Herald and remove any Remote keys."
+      "description": "Android turned off the remote shortcut. On your TV, open Settings → Accessibility and turn on Herald, or Herald Remote Keys if you use the add-on. Look under System or Device Preferences if needed. To stop using shortcuts, choose Display → More options → Remote shortcut → Off in Herald and remove any Remote keys."
     },
     "shortcut_off_fix": {
       "title": "Remote shortcut is off on {name}",
@@ -518,14 +533,20 @@
         "step": {
           "init": {
             "title": "Turn the remote shortcut back on?",
-            "description": "Android turned off Herald’s remote shortcut. Home Assistant will turn it back on over ADB."
+            "description": "Android turned off the remote shortcut. Home Assistant will turn Herald, or the Herald Remote Keys add-on, back on over ADB and check that it works."
           }
         },
         "error": {
-          "cannot_connect": "Cannot reach the TV over ADB"
+          "cannot_connect": "Cannot reach the TV over ADB",
+          "no_status": "Can’t reach Herald on the TV. Check that the TV is on and Herald is receiving, then try again.",
+          "still_off": "The TV still reports the remote shortcut as off. On the TV, open Settings → Accessibility, turn it on, then try again."
         },
         "abort": {
-          "unknown_entry": "This TV is no longer set up in Home Assistant."
+          "unknown_entry": "This TV is no longer set up in Home Assistant.",
+          "unknown_provider": "The TV didn’t say which app runs its remote shortcut. Update Herald on the TV, then try again.",
+          "provider_changed": "The TV now runs its remote shortcut in a different app than when this repair appeared, so nothing was changed. If the shortcut is still off, Home Assistant raises a new repair for that app.",
+          "recovery_off": "Home Assistant may no longer turn the shortcut on over ADB for this TV, so nothing was changed. To allow it, open Configure → TV settings → TV app updates (ADB) and turn on updates and restarts, or on a Google Play TV, Remote shortcut recovery (ADB).",
+          "not_needed": "Nothing was changed: the TV doesn’t need the remote shortcut now, or Herald Remote Keys hasn’t been turned on in Settings → Accessibility on the TV yet. Home Assistant never turns it on for the first time."
         }
       }
     },

@@ -613,7 +613,7 @@ final class TvState {
         Map<String, Object> mediaSnap = Boolean.TRUE.equals(out.get("notification_listener_connected")) ? copyMap(currentMedia) : null;
         out.put("app_launch_supported", appLaunchSupported);
         out.put("volume_fixed", audio != null && audio.isVolumeFixed());
-        out.put("navigation_supported", "remote_shortcut".equals(edition));
+        out.put("navigation_supported", RemoteShortcutHost.supportedByBuildOrAddon(ctx));
         out.put("app", appSnap);
         out.put("media", mediaSnap);
         return out;
@@ -718,13 +718,16 @@ final class TvState {
     Map<String, Object> media(TvControl.MediaRequest req) {
         String cmd = req.command;
         if ("home".equals(cmd) || "back".equals(cmd)) {
-            if (!"remote_shortcut".equals(edition)) throw new Api.Failure(404, "not available");
-            if (!MonitorShortcut.available()) throw new Api.Failure(409, "shortcut off");
+            if (!RemoteShortcutHost.supportedByBuildOrAddon(ctx)) throw new Api.Failure(404, "not available");
             int action = "home".equals(cmd)
                     ? AccessibilityService.GLOBAL_ACTION_HOME
                     : AccessibilityService.GLOBAL_ACTION_BACK;
-            MonitorShortcut.performNavigation(action);
-            return Json.fields("command", cmd, "method", "accessibility");
+            switch (RemoteShortcutHost.performNavigation(ctx, action)) {
+                case OK: return Json.fields("command", cmd, "method", "accessibility");
+                case DISCONNECTED: throw new Api.Failure(409, "shortcut off");
+                case TIMEOUT: throw new Api.Failure(504, "navigation timeout");
+                default: throw new Api.Failure(409, "navigation failed");
+            }
         }
         if ("volume_up".equals(cmd) || "volume_down".equals(cmd) || "mute".equals(cmd)) {
             if (audio == null) throw new Api.Failure(503, "audio unavailable");

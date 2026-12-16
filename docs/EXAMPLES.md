@@ -45,7 +45,7 @@ Start with the [front door example in Design Studio](https://herald.tbrkr.co/edi
 | Show the driveway only while there’s motion | [Choose the Follow motion mode](HOME_ASSISTANT.md#follow-motion) (Pro). [Try two sensors](../examples/home-assistant.md#follow-two-motion-sensors). |
 | Send a saved reminder or camera from a dashboard | [Set up a profile](CAMERAS.md#add-dashboard-buttons) and [paste a Manual card](../examples/camera-dashboard.yaml). |
 | Choose a font or try a new Look | [Preview fonts](https://herald.tbrkr.co/editor.html?mode=fonts&ref=ha_docs), [browse starter themes](https://herald.tbrkr.co/themes.html?ref=ha_docs) or [save a design on your TV](QUICK_CONTROLS.md#design-a-layout-in-your-browser). |
-| Troubleshoot one device | [Test the connection](HOME_ASSISTANT.md#test-the-tv-connection), [compare camera playback](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [check a remote key](SETUP.md#remote-keys) on the Remote shortcut edition. |
+| Troubleshoot one device | [Test the connection](HOME_ASSISTANT.md#test-the-tv-connection), [compare camera playback](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [check a remote key](SETUP.md#remote-keys) on the Remote shortcut edition or with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). |
 | Use a script outside Home Assistant | [Post a camera card and read a button event](../examples/curl.md#try-a-camera-button) or [check what your TV supports](API.md#camera-framing-and-button-events). |
 
 ## Combine Looks across every corner
@@ -92,7 +92,7 @@ Press **Left** or **Right** to turn pages, or set `interval` to turn them automa
 
 ![The HUD showing a ticking Washer countdown, Package on porch reminder chip, corner clock, and Close HUD hint](images/hud-status.webp)
 
-In **Display**, set the clock and chips to **On demand**. Open the HUD from Home Assistant or hold **Back** in the Remote shortcut edition with the [HUD shortcut enabled](SETUP.md#open-the-clock-and-status-chips-on-demand). Press **Back** to hide it.
+In **Display**, set the clock and chips to **On demand**. Open the HUD from Home Assistant or hold **Back** in the Remote shortcut edition or with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), with the [HUD shortcut enabled](SETUP.md#open-the-clock-and-status-chips-on-demand). Press **Back** to hide it.
 
 ![The HUD with a live Front Porch multi-camera monitor in the upper right and Doors locked, Washer countdown, and clock below](images/hud-monitor.webp)
 

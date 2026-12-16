@@ -1,0 +1,107 @@
+blueprint:
+  name: Message my TV
+  description: >
+    Pair one Home Assistant user with one TV and one phone. Use a separate text helper and
+    button helper for each person. Only a press from that user sends the draft.
+    Replies travel through Home Assistant and its mobile notification service.
+  domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/message_my_tv.yaml
+  input:
+    draft:
+      name: Message text helper
+      selector:
+        entity: {domain: input_text}
+    send:
+      name: Send button helper
+      selector:
+        entity: {domain: input_button}
+    sender:
+      name: Home Assistant user ID allowed to send
+      description: Copy the user ID from Settings → People → Users.
+      selector:
+        text: {}
+    tv:
+      name: Herald TV
+      selector:
+        device: {integration: herald}
+    phone:
+      name: Reply notification action
+      description: Enter the complete notify.mobile_app_ action for this user's phone.
+      selector:
+        text: {}
+
+mode: single
+max_exceeded: silent
+trace:
+  stored_traces: 0
+triggers:
+  - trigger: state
+    entity_id: !input send
+    to: null
+variables:
+  sender: !input sender
+  tv: !input tv
+  phone: !input phone
+  draft: !input draft
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.platform == 'state' and trigger.from_state is not none
+         and trigger.to_state is not none and trigger.to_state.context.user_id
+         and trigger.to_state.context.user_id == sender
+         and trigger.to_state.state not in ['unknown', 'unavailable']
+         and tv is string and tv | regex_match('^[a-f0-9]{32}$')
+         and phone is string and phone | regex_match('^notify[.]mobile_app_[a-z0-9_]+$')
+         and has_value(draft) and states(draft) | trim | length > 0 }}
+actions:
+  - variables:
+      card: "{{ 'msg_' ~ (trigger.to_state.context.id | lower) }}"
+      message: "{{ states(draft) | trim }}"
+      labels:
+        yes_reply: "Yes"
+        no_reply: "No"
+        call: "Call me"
+  # Arm the listener before delivering the card, including on a very fast local TV.
+  - parallel:
+      - sequence:
+          - wait_for_trigger:
+              - trigger: event
+                event_type: herald_event
+                event_data:
+                  type: card.button
+                  device_id: "{{ tv }}"
+                  id: "{{ card }}"
+                  button: yes_reply
+              - trigger: event
+                event_type: herald_event
+                event_data:
+                  type: card.button
+                  device_id: "{{ tv }}"
+                  id: "{{ card }}"
+                  button: no_reply
+              - trigger: event
+                event_type: herald_event
+                event_data:
+                  type: card.button
+                  device_id: "{{ tv }}"
+                  id: "{{ card }}"
+                  button: call
+            timeout: "00:02:00"
+            continue_on_timeout: false
+          - action: "{{ phone }}"
+            data:
+              title: "TV reply"
+              message: "{{ labels[wait.trigger.event.data.button] }}"
+      - sequence:
+          - action: herald.show_card
+            data:
+              device_id: "{{ [tv] }}"
+              id: "{{ card }}"
+              title: "Message from home"
+              message: "{{ message }}"
+              announce: false
+              style: {duration: 90, sound: none, audio_focus: none}
+              buttons:
+                - {id: yes_reply, label: "Yes", action: event}
+                - {id: no_reply, label: "No", action: event}
+                - {id: call, label: "Call me", action: event}

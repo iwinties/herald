@@ -1,0 +1,43 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp" android:height="180dp"
+    android:viewportWidth="320" android:viewportHeight="180">
+  <path android:fillColor="#1E2A38" android:pathData="M0,0H320V180H0Z"/>
+  <!-- HERALD, drawn on a 44-unit cap height with 8-unit strokes. -->
+  <group android:translateX="112" android:translateY="51">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M0,0h8v18h12V0h8v44h-8V26H8v18H0Z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M34,0h24v8H42v10h14v8H42v10h16v8H34Z"/>
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M64,0h14a13,13 0,0 1,5 25l11,19h-9L74,26h-2v18h-8Z M72,8v10h6a5,5 0,0 0,0 -10Z"/>
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M96,44l13,-44h8l13,44h-8l-3,-10h-12l-3,10Z M109,26h8l-4,-14Z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M135,0h8v36h16v8h-24Z"/>
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M164,0h10a18,18 0,0 1,18 18v8a18,18 0,0 1,-18 18h-10Z M172,8v28h2a10,10 0,0 0,10 -10v-8a10,10 0,0 0,-10 -10Z"/>
+  </group>
+  <!-- REMOTE KEYS in the key accent, the same letter design at half size (22-unit caps). -->
+  <group android:translateX="112" android:translateY="107" android:scaleX="0.5" android:scaleY="0.5">
+    <path android:fillColor="#2EC4B6" android:fillType="evenOdd"
+        android:pathData="M0,0h14a13,13 0,0 1,5 25l11,19h-9L10,26h-2v18h-8Z M8,8v10h6a5,5 0,0 0,0 -10Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M36,0h24v8H44v10h14v8H44v10h16v8H36Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M66,44V0h8l10,18l10,-18h8v44h-8V16l-10,18l-10,-18v28Z"/>
+    <path android:fillColor="#2EC4B6" android:fillType="evenOdd"
+        android:pathData="M123,0a15,15 0,0 1,15 15v14a15,15 0,0 1,-15 15a15,15 0,0 1,-15 -15v-14a15,15 0,0 1,15 -15Z M123,8a7,7 0,0 0,-7 7v14a7,7 0,0 0,7 7a7,7 0,0 0,7 -7v-14a7,7 0,0 0,-7 -7Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M144,0h28v8H162v36h-8V8H144Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M178,0h24v8H186v10h14v8H186v10h16v8H178Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M220,0h8v18l12,-18h9l-14,21l15,23h-9l-11,-17l-2,3v14h-8Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M256,0h24v8H264v10h14v8H264v10h16v8H256Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M286,0h9l6,14l6,-14h9l-11,24v20h-8V24Z"/>
+    <path android:fillColor="#2EC4B6"
+        android:pathData="M322,0h26v8H330v10h18v26H322v-8h18V26H322Z"/>
+  </group>
+</vector>

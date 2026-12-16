@@ -23,7 +23,7 @@ Use a sensor that changes from off to on. Select your Herald notification entiti
 
 [Try Remote Studio](https://herald.tbrkr.co/recipes.html#remote). Press, hold or double-press the red key. The separate gesture buttons also work with a keyboard. The example shows what each gesture can request. It doesn’t check which buttons your TV receives.
 
-1. Install the [Remote shortcut edition](SETUP.md#remote-keys) and enable the shortcut. On the TV, go to **Display → More options → Remote keys → Test a button**. Android reserves some buttons. Use a spare one.
+1. Install the [Remote shortcut edition](SETUP.md#remote-keys), or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on) on Standard or Google Play, and enable the shortcut. On the TV, go to **Display → More options → Remote keys → Test a button**. Android reserves some buttons. Use a spare one.
 2. Choose **Add key**, press it within 20 seconds and match the assignments shown under **Set it up**. A learned key normally replaces its old action. Check **Also do the normal action** if needed. Double press adds about 300 ms to a single press. The hold interval depends on Android.
 3. **Free** includes one TV shortcut. Try **Open HUD** for your controls or **Focus monitor** for a parked camera. No YAML is needed.
 4. **Pro** adds multiple gestures and Home Assistant events. Set a camera, scene or script gesture to **Home Assistant** on the TV. Find that key’s event entity on the Herald device in HA. Enter it in Studio along with the other entities.
