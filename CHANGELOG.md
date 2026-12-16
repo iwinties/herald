@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.9.3
+
+<!-- release:v0.9.3 -->
+**Watch Herald in action:** [90-Second Demo](https://youtu.be/QezYU7b5qIc) · [2-Minute Setup](https://youtu.be/w-hY7ra9Dtk) · [Fire TV Setup](https://youtu.be/048NN7V6bC0) · [Doorbell & Replies](https://youtu.be/IGq-2QJbiE0) · [Design Studio](https://youtu.be/YdgYGfmMKY8)
+
+**TV Downloader codes:** **`7352769`** (Standard) · **`9414112`** (Remote shortcut) · **`9247254`** (Remote Keys add-on)
+**Companion apps (iOS & Android):** Open beta at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)
+
+### Live Pro Look previews on TV & 1-click Home Assistant household unlock
+
+- **Preview animated Pro Looks on your TV.** Open **Herald Pro → Preview Pro Looks** (or **Preview Pro Looks** from any upgrade prompt) to try five animated Pro Looks (`Aurora Glass`, `Glass Orchid`, `Northern Lights`, `Marquee`, and `Levitate`) live at 10-foot scale alongside the interactive sample room, with zero changes to your saved settings and no overlay permission required.
+- **Direct household unlock from Home Assistant & Design Studio.** In Home Assistant (**Configure → Herald Pro** or when reaching the Free design import limit on GitHub/sideload TVs), open checkout directly from your browser and copy your verified offline `HRLD1` household license in one click to sync across all paired TVs on your LAN. Design Studio also saves your active draft automatically across checkout and restores it when you return.
+- **Camera-brand quickstart & AI doorbell snooze recipe.** Added a [camera-brand stream quickstart table](https://github.com/iwinties/herald/blob/v0.9.3/docs/EXAMPLES.md#camera-brand-quickstart) (UniFi Protect, Reolink, Amcrest / Dahua, Frigate, and Ring / Apple Home via Scrypted or `go2rtc`) and a self-contained [AI doorbell summary and 30-minute snooze](https://github.com/iwinties/herald/blob/v0.9.3/examples/automations.md#ai-doorbell-summary-and-30-minute-snooze) Home Assistant recipe.
+<!-- /release -->
+
+### Full 0.9.3 changes
+
+#### New
+
+- **Live 10-foot `Preview Pro Looks` showcase on TV.** Free TVs can now preview five animated built-in Pro Looks (`Aurora Glass`, `Glass Orchid`, `Northern Lights`, `Marquee`, and `Levitate`) in place from **Herald Pro** and feature upgrade prompts, cycle through Looks with **Next Look**, jump to the interactive **Sample room**, and start phone QR activation (or open Google Play billing on Play builds) in one press.
+- **Camera-brand quickstart and AI doorbell snooze recipe.** Added [camera-brand stream setup guidance](docs/EXAMPLES.md#camera-brand-quickstart) and a tested [AI doorbell summary and 30-minute snooze recipe](examples/automations.md#ai-doorbell-summary-and-30-minute-snooze) using Home Assistant's `ai_task.generate_data` with automatic fallback and a 30-minute `timer.herald_doorbell_snooze` remote button.
+
+#### Changed
+
+- **Desktop Home Assistant household unlock handoff.** **Configure → Herald Pro** and the Free design import-limit step now include a direct browser checkout link (`herald.tbrkr.co/activate?mode=ha`) on non-Play setups so Home Assistant admins can unlock Supporter Edition or TV Pro and paste their offline `HRLD1` household token without walking to a TV (Google Play TV entries continue to omit external purchase links).
+- **Updated non-Play QR activation guidance.** Non-Play TV activation instructions now list both **Supporter Edition** (TV + mobile Complete) and **TV Pro** alongside existing license keys.
+
 ## 0.9.2
 
 <!-- release:v0.9.2 -->

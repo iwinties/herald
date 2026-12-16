@@ -798,6 +798,11 @@ async def exercise(hass, a, b, root):
             for editor_step in ("import_design", "quick_controls"):
                 desc = messages["options"]["step"][editor_step]["description"]
                 assert "https://" not in desc and "({editor_url})" in desc
+            assert messages["options"]["step"]["pro"]["description"] == "{pro_status}\n\n{pro_guidance}"
+            limit_desc = messages["options"]["step"]["import_limit"]["description"]
+            assert "https://" not in limit_desc and "{pro_hint}" in limit_desc
+            free_err_msg = messages["options"]["error"]["too_many_entities_free"]
+            assert "Herald Pro" in free_err_msg and "Pro Looks" in free_err_msg
         eleven = [f"light.qc_{i}" for i in range(11)]
         too_many = await manager.async_configure(
             qc_init["flow_id"],
@@ -969,9 +974,14 @@ async def exercise(hass, a, b, root):
         orig_pub_der = herald_pro._PUBLIC_KEY_DER
         herald_pro._PUBLIC_KEY_DER = test_pub_der
         try:
+            pro_flow_url = f"{herald_pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_flow"
+            pro_import_url = f"{herald_pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_import"
             tv_pro_menu = await manager.async_init(entry.entry_id)
             assert "pro" in tv_pro_menu["menu_options"], tv_pro_menu
             tv_pro_form = await manager.async_configure(tv_pro_menu["flow_id"], {"next_step_id": "pro"})
+            tv_guidance = tv_pro_form["description_placeholders"]["pro_guidance"]
+            assert pro_flow_url in tv_guidance, tv_guidance
+            assert "$19.99" in tv_guidance and "$5.99" in tv_guidance and "Herald Complete" in tv_guidance, tv_guidance
             good_tv_token = sign_test_pro_token(test_priv, "ord_tv_entry_1")
             await manager.async_configure(tv_pro_form["flow_id"], {"license_key": good_tv_token})
             assert await herald_pro.async_stored_token(hass) == good_tv_token
@@ -996,6 +1006,33 @@ async def exercise(hass, a, b, root):
             await herald_pro.async_reconcile_box(hass, box_rt)
             assert box_rt.data.get("pro") is False, "offline TV local deactivation was overwritten by HA"
             await herald_pro.async_save_stored_token(hass, None)
+            # Play-edition households omit external checkout URLs and non-Play prices on the Pro step.
+            assert len(hass.data["herald"]["boxes"]) == 1
+            with patch.dict(box_rt.data, edition="play"):
+                for target_id in (entry.entry_id, settings.entry_id):
+                    play_menu = await manager.async_init(target_id)
+                    play_pro = await manager.async_configure(play_menu["flow_id"], {"next_step_id": "pro"})
+                    play_guidance = play_pro["description_placeholders"]["pro_guidance"]
+                    assert herald_pro.PRO_BASE_URL not in play_guidance and "https://" not in play_guidance, play_guidance
+                    assert "$19.99" not in play_guidance and "$5.99" not in play_guidance, play_guidance
+                    assert "Google Play" in play_guidance, play_guidance
+                    manager.async_abort(play_pro["flow_id"])
+                mixed_boxes = {
+                    **hass.data["herald"]["boxes"],
+                    "non_play_fixture": SimpleNamespace(data={"pro": False, "edition": "standard"}),
+                }
+                with patch.dict(hass.data["herald"], boxes=mixed_boxes):
+                    mix_menu = await manager.async_init(settings.entry_id)
+                    mix_pro = await manager.async_configure(mix_menu["flow_id"], {"next_step_id": "pro"})
+                    assert pro_flow_url in mix_pro["description_placeholders"]["pro_guidance"], mix_pro
+                    manager.async_abort(mix_pro["flow_id"])
+            with patch.dict(hass.data["herald"], boxes={}):
+                empty_menu = await manager.async_init(settings.entry_id)
+                empty_pro = await manager.async_configure(empty_menu["flow_id"], {"next_step_id": "pro"})
+                assert empty_pro["description_placeholders"]["pro_status"] == "No paired TVs yet."
+                assert pro_flow_url in empty_pro["description_placeholders"]["pro_guidance"], empty_pro
+                manager.async_abort(empty_pro["flow_id"])
+            print("PASS Herald Pro guidance shows Supporter checkout links on non-Play/standalone flows and omits external URLs on Play-only households")
         finally:
             herald_pro._PUBLIC_KEY_DER = orig_pub_der
 
@@ -1228,15 +1265,31 @@ async def exercise(hass, a, b, root):
         assert review["step_id"] == "import_limit" and review["type"] == "menu", review
         assert review["menu_options"] == ["pro", "check_import", "import_design", "studio"]
         assert set(review["data_schema"].schema) == {"next_step_id"} and entry.options == old_options
+        non_play_hint = review["description_placeholders"]["pro_hint"]
+        assert pro_import_url in non_play_hint, non_play_hint
+        assert "$19.99" in non_play_hint and "$5.99" in non_play_hint and "Herald Complete" in non_play_hint, non_play_hint
         flow = review["flow_id"]
         with patch.object(studio, "live_pro", side_effect=OSError):
             offline = await manager.async_configure(flow, {"next_step_id": "check_import"})
         assert "reach" in offline["description_placeholders"]["status"]
+        assert pro_import_url in offline["description_placeholders"]["pro_hint"]
         unpaid = await manager.async_configure(flow, {"next_step_id": "check_import"})
         assert "Free" in unpaid["description_placeholders"]["status"]
         again = await manager.async_configure(flow, {"next_step_id": "import_design"})
         assert again["step_id"] == "import_design" and entry.options == old_options
         manager.async_abort(flow)
+        with patch.dict(box_rt.data, edition="play"):
+            play_limit = await import_design(ink)
+            assert play_limit["step_id"] == "import_limit", play_limit
+            play_hint = play_limit["description_placeholders"]["pro_hint"]
+            assert herald_pro.PRO_BASE_URL not in play_hint and "https://" not in play_hint, play_hint
+            assert "$19.99" not in play_hint and "$5.99" not in play_hint, play_hint
+            assert "Check this TV again" in play_hint, play_hint
+            play_unpaid = await manager.async_configure(play_limit["flow_id"], {"next_step_id": "check_import"})
+            assert play_unpaid["step_id"] == "import_limit"
+            assert herald_pro.PRO_BASE_URL not in play_unpaid["description_placeholders"]["pro_hint"]
+            manager.async_abort(play_limit["flow_id"])
+        print("PASS import_limit pro_hint links to Supporter checkout on non-Play TVs and omits external URLs on Play TVs")
         # A key entered from the limit menu resumes only that pending design.
         # Use the same synthetic household key as the normal Pro settings flow.
         previous_rows = deepcopy(counter.rows)
@@ -1525,6 +1578,7 @@ async def exercise(hass, a, b, root):
             pro_menu = await manager.async_init(settings.entry_id)
             assert "pro" in pro_menu["menu_options"], pro_menu
             pro_form = await manager.async_configure(pro_menu["flow_id"], {"next_step_id": "pro"})
+            assert pro_flow_url in pro_form["description_placeholders"]["pro_guidance"], pro_form
             # Forged/unverified HRLD1 token is rejected locally before saving.
             bad_res = await manager.async_configure(pro_form["flow_id"], {"license_key": "HRLD1.FORGED.SIG"})
             assert bad_res["type"] == "form" and bad_res["errors"]["license_key"] == "invalid_license", bad_res

@@ -310,7 +310,7 @@
       },
       "pro": {
         "title": "Herald Pro",
-        "description": "{pro_status}\n\nPay $5.99 once at herald.tbrkr.co for all the TVs in your home. On a TV with the GitHub edition, choose Herald Pro → Activate by phone and scan the QR code. Home Assistant shares the license with your paired TVs.",
+        "description": "{pro_status}\n\n{pro_guidance}",
         "data": {
           "license_key": "Polar license key or offline token (HRLD1…, optional)",
           "clear_license": "Remove stored household license from Home Assistant"
@@ -440,7 +440,7 @@
       },
       "import_limit": {
         "title": "Free import already used",
-        "description": "You keep your saved designs. Herald Pro unlocks unlimited imports on **{tv}**.\n\nTo adjust a design within 24 hours, enter the updated code on the original TV. Keep the same name and type.\n\n{status}",
+        "description": "You keep your saved designs. Herald Pro unlocks unlimited imports on **{tv}**.\n\n{pro_hint}\n\nTo adjust a design within 24 hours, enter the updated code on the original TV. Keep the same name and type.\n\n{status}",
         "menu_options": {
           "pro": "Herald Pro",
           "check_import": "Check this TV again",
@@ -480,7 +480,7 @@
       "invalid_color": "Enter a hex color such as #87D1EB, or #800F1416 with the alpha first.",
       "invalid_title": "Use one line of up to 40 characters.",
       "too_many_entities": "Choose up to 10 Quick Controls.",
-      "too_many_entities_free": "Free supports 3 controls. Your layout hasn’t changed. Under Herald Pro on your TV, try a sample room with up to 10 controls and a two-column grid.",
+      "too_many_entities_free": "Free supports 3 controls. Your layout hasn’t changed. Choose Herald Pro under Configure to unlock up to 10 controls and a two-column grid, or preview Pro Looks and a sample room under Herald Pro on your TV.",
       "invalid_license": "Couldn’t verify the key. Check it or choose Activate by phone under Herald Pro on your TV.",
       "cannot_connect": "Can’t reach herald.tbrkr.co to verify your key. Check your internet connection or paste an offline HRLD1 token.",
       "storage_failed": "Home Assistant couldn’t save your household license. Try again.",

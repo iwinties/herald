@@ -1112,6 +1112,22 @@ class SpeakerOptions(config_entries.OptionsFlow):
             status = "Household license saved. It will sync when you pair a TV."
         else:
             status = "No paired TVs yet."
+        play_only = bool(capable_boxes) and all(
+            b.data.get("edition") == "play" for b in capable_boxes
+        )
+        if play_only:
+            pro_guidance = (
+                "On a Google Play TV, open Herald and choose Herald Pro to buy or restore your purchase. "
+                "Home Assistant shares an existing offline household license with your paired TVs."
+            )
+        else:
+            pro_guidance = (
+                "Unlock every paired TV offline: "
+                f"[Buy Herald Supporter ($19.99 once, includes mobile Herald Complete) or TV Pro ($5.99 once)]({pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_flow), "
+                "then paste your copied HRLD1 household license below. "
+                "Or on a TV with the GitHub edition, choose Herald Pro → Activate by phone. "
+                "Home Assistant shares the license with your paired TVs."
+            )
         fields: dict = {
             vol.Optional("license_key"): selector.TextSelector({"type": "password"}),
         }
@@ -1119,7 +1135,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
             fields[vol.Optional("clear_license", default=False)] = selector.BooleanSelector()
         return self.async_show_form(
             step_id="pro",
-            description_placeholders={"pro_status": status},
+            description_placeholders={"pro_status": status, "pro_guidance": pro_guidance},
             data_schema=vol.Schema(fields),
             errors=errors,
         )
@@ -1263,10 +1279,26 @@ class SpeakerOptions(config_entries.OptionsFlow):
     async def async_step_import_limit(self, user_input=None, *, status=""):
         """Offer useful next steps without presenting a save that must fail."""
         self._report_import("design_limit")
+        box = getattr(self.config_entry, "runtime_data", None)
+        is_play = (
+            isinstance(getattr(box, "data", None), dict)
+            and box.data.get("edition") == "play"
+        )
+        if is_play:
+            pro_hint = "Activate Herald Pro on your TV, then choose **Check this TV again**."
+        else:
+            pro_hint = (
+                f"[Buy Herald Supporter ($19.99 once, includes mobile Herald Complete) or TV Pro ($5.99 once)]({pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_import), "
+                "then choose **Herald Pro** below to paste your copied HRLD1 household license."
+            )
         return self.async_show_menu(
             step_id="import_limit",
             menu_options=["pro", "check_import", "import_design", "studio"],
-            description_placeholders={"tv": self._menu_name(), "status": status},
+            description_placeholders={
+                "tv": self._menu_name(),
+                "pro_hint": pro_hint,
+                "status": status,
+            },
         )
 
     async def async_step_check_import(self, user_input=None):

@@ -649,6 +649,66 @@ public final class PureTest {
                 eq("Lamp · 75%", new SettingsModel.DemoRoom(edition, remoteKeys).label(0), "fresh demo");
             }
         }
+        eq(5, SettingsModel.PRO_SHOWCASE.size(), "pro showcase count");
+        Settings showcaseSettings = new Settings("Herald", null, null, null);
+        List<String> expectedShowcaseIds = Arrays.asList(
+                "aurora-glass", "glass-orchid", "northern-lights", "marquee", "levitate");
+        for (int i = 0; i < SettingsModel.PRO_SHOWCASE.size(); i++) {
+            SettingsModel.ProShowcaseItem item = SettingsModel.PRO_SHOWCASE.get(i);
+            eq(expectedShowcaseIds.get(i), item.lookId, "pro showcase order " + i);
+            Look builtin = Look.builtin(item.lookId);
+            check(builtin != null, "pro showcase look resolves: " + item.lookId);
+            check(!Entitlements.FREE_LOOKS.contains(item.lookId), "pro showcase look is not free: " + item.lookId);
+            check(Entitlements.isProBuiltinLook(item.lookId), "pro showcase look is builtin Pro: " + item.lookId);
+            eq(builtin.name, item.lookName, "pro showcase lookName matches builtin: " + item.lookId);
+            check(item.highlight != null && !item.highlight.trim().isEmpty(), "pro showcase highlight: " + item.lookId);
+            check(item.category != null && !item.category.trim().isEmpty(), "pro showcase category: " + item.lookId);
+            check(item.title != null && !item.title.trim().isEmpty(), "pro showcase title: " + item.lookId);
+            check(item.message != null && !item.message.trim().isEmpty(), "pro showcase message: " + item.lookId);
+            check(item.buttons != null && item.buttons.size() >= 3 && item.buttons.size() <= 5,
+                    "pro showcase buttons count: " + item.lookId);
+            List<Map<String, Object>> specButtons = new ArrayList<>();
+            for (int b = 0; b < item.buttons.size(); b++) {
+                String label = item.buttons.get(b);
+                check(label != null && !label.trim().isEmpty() && label.length() <= 24,
+                        "pro showcase button label: " + item.lookId + "#" + b);
+                specButtons.add(Json.fields("id", "showcase_" + b, "label", label,
+                        "action", "Dismiss".equalsIgnoreCase(label) ? "dismiss" : "event"));
+            }
+            CardSpec spec = new CardSpec(Json.fields(
+                    "category", item.category,
+                    "look", item.lookId,
+                    "title", item.title,
+                    "message", item.message,
+                    "buttons", specButtons), showcaseSettings);
+            eq(builtin.style.get("background_effect"), spec.style.fields.get("background_effect"),
+                    "pro showcase renders full animated effect: " + item.lookId);
+        }
+        eq("aurora-glass", SettingsModel.proShowcaseAt(0).lookId, "proShowcaseAt 0");
+        eq("levitate", SettingsModel.proShowcaseAt(4).lookId, "proShowcaseAt 4");
+        eq("aurora-glass", SettingsModel.proShowcaseAt(5).lookId, "proShowcaseAt wraps positive");
+        eq("northern-lights", SettingsModel.proShowcaseAt(7).lookId, "proShowcaseAt wraps positive +2");
+        eq("levitate", SettingsModel.proShowcaseAt(-1).lookId, "proShowcaseAt wraps -1");
+        eq("aurora-glass", SettingsModel.proShowcaseAt(-5).lookId, "proShowcaseAt wraps -5");
+        eq("levitate", SettingsModel.proShowcaseAt(-6).lookId, "proShowcaseAt wraps -6");
+        eq(0, SettingsModel.proShowcaseIndexForReason(null), "proShowcaseIndexForReason null");
+        eq(0, SettingsModel.proShowcaseIndexForReason(""), "proShowcaseIndexForReason empty");
+        eq(0, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the aurora-glass look (" + Entitlements.PRO_BASE_URL + ")"),
+                "proShowcaseIndexForReason aurora-glass");
+        eq(1, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the glass-orchid look"),
+                "proShowcaseIndexForReason glass-orchid");
+        eq(2, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the northern-lights look (" + Entitlements.PRO_BASE_URL + ")"),
+                "proShowcaseIndexForReason northern-lights");
+        eq(3, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the marquee look"),
+                "proShowcaseIndexForReason marquee");
+        eq(4, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the levitate look"),
+                "proShowcaseIndexForReason levitate");
+        eq(1, SettingsModel.proShowcaseIndexForReason("Glass Orchid is a Herald Pro Look"),
+                "proShowcaseIndexForReason look display name");
+        eq(0, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the terminal look"),
+                "proShowcaseIndexForReason non-showcase look defaults to 0");
+        eq(0, SettingsModel.proShowcaseIndexForReason("Herald Pro required for advanced visual effects"),
+                "proShowcaseIndexForReason generic feature defaults to 0");
         tvControl();
         mediaHeaders();
         animatedGifInspection();

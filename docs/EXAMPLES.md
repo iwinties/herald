@@ -12,6 +12,18 @@
 
 The earlier examples below still work in 0.9.0.
 
+## Camera-brand quickstart
+
+| Camera / bridge | Recommended stream path | Quick setup notes |
+| --- | --- | --- |
+| **UniFi Protect** | Home Assistant `unifiprotect` camera entity (`video: {camera: camera.front_door}`), or `go2rtc` WHEP | Supports RTSPS certificate pinning out of the box. If a standalone LAN `go2rtc` WHEP feed starts slowly, check [local WebRTC startup](HOME_ASSISTANT.md#local-webrtc-startup). |
+| **Reolink** | Home Assistant `reolink` camera entity, or direct RTSP sub-stream (`url: rtsp://...`) | Pick the H.264 fluent/sub-stream for lowest TV decode latency; enable RTSP in the Reolink app when streaming directly. |
+| **Amcrest / Dahua** | Home Assistant camera entity or direct RTSP sub-stream (`subtype=1`), with optional MJPEG fallback | H.264 main or sub-streams play directly via Media3; see [if a camera does not play](HOME_ASSISTANT.md#if-a-camera-does-not-play) for decoder options. |
+| **Frigate** | Home Assistant Frigate camera entity or Frigate’s built-in `go2rtc` WHEP / RTSP restream | Start with the [Frigate camera alert script](../examples/automations.md#frigate-camera-alert) or the [Frigate alerts guide](HOME_ASSISTANT.md#frigate-alerts-on-tv). |
+| **Ring / Apple Home** | Local bridge via Scrypted or `go2rtc` (`whep` or `url`), or Companion notification forwarding | HomeKit Secure Video and Ring cloud streams do not expose raw LAN URLs directly; see [local bridges and platform notes](GOOGLE_APPLE_HOME.md#local-cameras-webrtc-whep-rtsp-scrypted-and-go2rtc). |
+
+Ready for a turnkey doorbell workflow? Copy the [AI doorbell summary and 30-minute snooze recipe](../examples/automations.md#ai-doorbell-summary-and-30-minute-snooze), or start with [Doorbell and a reply](../examples/automations.md#doorbell-and-a-reply) and [Cameras and doorbell replies](CAMERAS.md).
+
 ## Try Herald 0.8.0
 
 [Center the light or place a single motif](#move-the-artwork) · [Preview all 20 new Looks](STYLES.md#named-looks) · [Try one doorbell reply across rooms](STUDIO_RECIPES.md)

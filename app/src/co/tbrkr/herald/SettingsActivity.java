@@ -984,8 +984,30 @@ public final class SettingsActivity extends Activity {
             body.addView(item, ilp);
         }
 
-        Button demo = button(body, "Try a sample room");
+        final Dialog[] upgradeDialog = new Dialog[1];
+        LinearLayout previewRow = new LinearLayout(this);
+        previewRow.setOrientation(LinearLayout.HORIZONTAL);
+        previewRow.setClipChildren(false);
+        LinearLayout.LayoutParams prp = new LinearLayout.LayoutParams(-1, -2);
+        prp.topMargin = sh(.010f);
+        body.addView(previewRow, prp);
+
+        int showcaseStart = SettingsModel.proShowcaseIndexForReason(reason);
+        Button previewLooks = button(previewRow, "Preview Pro Looks");
+        previewLooks.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams plBtnLp = new LinearLayout.LayoutParams(0, sh(.056f), 1f);
+        plBtnLp.rightMargin = sh(.010f);
+        previewLooks.setLayoutParams(plBtnLp);
+        previewLooks.setOnClickListener(v -> {
+            if (upgradeDialog[0] != null) upgradeDialog[0].dismiss();
+            previewProShowcase(showcaseStart);
+        });
+
+        Button demo = button(previewRow, "Try a sample room");
+        demo.setGravity(Gravity.CENTER);
+        demo.setLayoutParams(new LinearLayout.LayoutParams(0, sh(.056f), 1f));
         demo.setOnClickListener(v -> demoRoom());
+
         TextView price = new TextView(this);
         price.setText(Entitlements.isPlayBuild()
                 ? "Buy once on Google Play. Home Assistant shares Pro with your paired TVs."
@@ -998,22 +1020,9 @@ public final class SettingsActivity extends Activity {
         body.addView(price, plp);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
 
-        showStyledDialog("Herald", true, scroll, "Not now",
-                Entitlements.isPlayBuild() ? "View Herald Pro" : "Activate by phone", true, true, () -> {
-                    int proTab = SettingsModel.SECTIONS.indexOf("Herald Pro");
-                    if (proTab >= 0) {
-                        pickingLook = false;
-                        category = null;
-                        editingLook = null;
-                        section = proTab;
-                        if (contentScroll != null) contentScroll.scrollTo(0, 0);
-                        if (!Entitlements.isPlayBuild()) {
-                            startProActivation();
-                        } else {
-                            render(0);
-                        }
-                    }
-                });
+        upgradeDialog[0] = showStyledDialog("Herald", true, scroll, "Not now",
+                Entitlements.isPlayBuild() ? "View Herald Pro" : "Activate by phone", true, true,
+                () -> openHeraldProSection(!Entitlements.isPlayBuild()));
     }
     private void act(Runnable action) {
         try { action.run(); }
@@ -3043,8 +3052,142 @@ public final class SettingsActivity extends Activity {
         tiles[0].requestFocus();
     }
 
+    private void openHeraldProSection(boolean startQr) {
+        int proTab = SettingsModel.SECTIONS.indexOf("Herald Pro");
+        if (proTab < 0) return;
+        pickingLook = false;
+        category = null;
+        editingLook = null;
+        section = proTab;
+        if (contentScroll != null) contentScroll.scrollTo(0, 0);
+        if (startQr && !Entitlements.isPlayBuild()) {
+            startProActivation();
+        } else {
+            render(0);
+        }
+    }
+
+    private LookPreview showcaseScene(Settings previewSettings, SettingsModel.ProShowcaseItem item, int sceneH) {
+        List<Map<String, Object>> buttons = new ArrayList<>(item.buttons.size());
+        for (int i = 0; i < item.buttons.size(); i++) {
+            String label = item.buttons.get(i);
+            String action = "Dismiss".equalsIgnoreCase(label) ? "dismiss" : "event";
+            buttons.add(Json.fields("id", "showcase_" + i, "label", label, "action", action));
+        }
+        Map<String, Object> sample = Json.fields(
+                "category", item.category,
+                "look", item.lookId,
+                "title", item.title,
+                "message", item.message,
+                "buttons", buttons);
+        LookPreview scene = new LookPreview(this, new CardSpec(sample, previewSettings), false);
+        scene.setLayoutParams(new FrameLayout.LayoutParams(-1, sceneH));
+        return scene;
+    }
+
+    private void previewProShowcase(int startIndex) {
+        Settings previewSettings = new Settings("Herald", null, null, null);
+        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
+        int pad = sh(.032f);
+        int width = Math.round(screen.widthPixels * .62f);
+        int sceneW = Math.max(1, width - pad * 2);
+        int maxSceneH = sh(.54f);
+        int sceneH = Math.round((float) sceneW * screen.heightPixels / Math.max(1, screen.widthPixels));
+        if (sceneH > maxSceneH) {
+            sceneH = maxSceneH;
+            sceneW = Math.round((float) sceneH * screen.widthPixels / Math.max(1, screen.heightPixels));
+            width = sceneW + pad * 2;
+        }
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout captionRow = new LinearLayout(this);
+        captionRow.setOrientation(LinearLayout.HORIZONTAL);
+        captionRow.setGravity(Gravity.CENTER_VERTICAL);
+        captionRow.setPadding(0, 0, 0, sh(.012f));
+        TextView caption = heading(captionRow, "", .020f, TEXT, false);
+        caption.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+        caption.setSingleLine(true);
+        caption.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView counter = heading(captionRow, "", .0185f, GOLD_TEXT, true);
+        counter.setPadding(sh(.014f), 0, 0, 0);
+        body.addView(captionRow, new LinearLayout.LayoutParams(-1, -2));
+
+        FrameLayout stageWrap = new FrameLayout(this);
+        body.addView(stageWrap, new LinearLayout.LayoutParams(-1, sceneH));
+
+        final int[] index = new int[]{Math.floorMod(startIndex, SettingsModel.PRO_SHOWCASE.size())};
+        final LookPreview[] activeScene = new LookPreview[1];
+        final int finalSceneH = sceneH;
+        Consumer<Boolean> showActive = animate -> {
+            SettingsModel.ProShowcaseItem item = SettingsModel.proShowcaseAt(index[0]);
+            caption.setText(item.lookName + " · " + item.highlight);
+            counter.setText((index[0] + 1) + " / " + SettingsModel.PRO_SHOWCASE.size());
+            LookPreview nextScene = showcaseScene(previewSettings, item, finalSceneH);
+            stageWrap.removeAllViews();
+            stageWrap.addView(nextScene, new FrameLayout.LayoutParams(-1, finalSceneH));
+            activeScene[0] = nextScene;
+            if (animate) nextScene.arrive();
+        };
+        showActive.accept(false);
+
+        LinearLayout card = dialogCard("Preview Pro Looks", true, body);
+        LinearLayout btnRow = dialogButtonRow(card);
+        final Dialog[] holder = new Dialog[1];
+        dialogSecondaryButton(btnRow, "Close", sh(.014f), () -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        dialogSecondaryButton(btnRow, "Sample room", sh(.014f), () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            demoRoom();
+        });
+        Button nextBtn = dialogSecondaryButton(btnRow, "Next Look", sh(.014f), () -> {
+            index[0] = Math.floorMod(index[0] + 1, SettingsModel.PRO_SHOWCASE.size());
+            showActive.accept(true);
+        });
+        boolean playBuild = Entitlements.isPlayBuild();
+        LinearLayout primaryBtn = accentCtaButton(
+                btnRow,
+                playBuild ? null : "mdi:qrcode-scan",
+                playBuild ? "View Herald Pro" : "Activate by phone",
+                true,
+                () -> {
+                    if (holder[0] != null) holder[0].dismiss();
+                    openHeraldProSection(!playBuild);
+                });
+        primaryBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.054f)));
+
+        Dialog dialog = createFramelessDialog(card);
+        holder[0] = dialog;
+        dialog.setOnShowListener(ignored -> {
+            if (activeScene[0] != null) activeScene[0].arrive();
+        });
+        presentFramelessDialog(dialog, width, nextBtn);
+    }
+
     private void addProFeatureGrid(boolean unlocked) {
-        if (!unlocked) action("Try a sample room · no changes to your devices", this::demoRoom);
+        if (!unlocked) {
+            LinearLayout previewRow = new LinearLayout(this);
+            previewRow.setOrientation(LinearLayout.HORIZONTAL);
+            previewRow.setClipChildren(false);
+            LinearLayout.LayoutParams prp = new LinearLayout.LayoutParams(-1, -2);
+            prp.topMargin = sh(.014f);
+            rows.addView(previewRow, prp);
+
+            Button previewLooks = button(previewRow, "Preview Pro Looks");
+            previewLooks.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, sh(.056f), 1f);
+            plp.rightMargin = sh(.014f);
+            previewLooks.setLayoutParams(plp);
+            bindLeftToRail(previewLooks);
+            previewLooks.setOnClickListener(v -> previewProShowcase(0));
+
+            Button sampleRoom = button(previewRow, "Try a sample room · no changes to your devices");
+            sampleRoom.setGravity(Gravity.CENTER);
+            sampleRoom.setLayoutParams(new LinearLayout.LayoutParams(0, sh(.056f), 1f));
+            sampleRoom.setOnClickListener(v -> demoRoom());
+        }
         String[][] features = new String[][]{
                 {"mdi:monitor-dashboard", "Dashboards & Metrics", "See dashboards, web cards and live readings over your show."},
                 {"mdi:camera", "Camera actions", "Use up to six buttons per camera, switch feeds and follow motion."},
@@ -3216,7 +3359,9 @@ public final class SettingsActivity extends Activity {
             Button restoreBtn = button(btnRow, "Restore purchase");
             restoreBtn.setGravity(Gravity.CENTER);
             restoreBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
-            restoreBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.056f)));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-2, sh(.056f));
+            rlp.rightMargin = sh(.014f);
+            restoreBtn.setLayoutParams(rlp);
             restoreBtn.setOnClickListener(v -> {
                 playRestoreRequested = true;
                 playStatus = "Checking Google Play…";
@@ -3224,6 +3369,12 @@ public final class SettingsActivity extends Activity {
                 if (playStore == null) startPlayStore();
                 else playStore.queryOwned();
             });
+
+            Button previewBtn = button(btnRow, "Preview Pro Looks");
+            previewBtn.setGravity(Gravity.CENTER);
+            previewBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
+            previewBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.056f)));
+            previewBtn.setOnClickListener(v -> previewProShowcase(0));
 
             addProFeatureGrid(false);
             return;
@@ -3297,7 +3448,7 @@ public final class SettingsActivity extends Activity {
             info.setOrientation(LinearLayout.VERTICAL);
             info.setPadding(sh(.034f), 0, 0, 0);
             heading(info, "1. Scan the QR code with your phone", .027f, TEXT, true);
-            heading(info, "2. Pay $5.99 once or use your existing license", .021f, MUTED, false)
+            heading(info, "2. Choose Supporter ($19.99 · TV + mobile) or TV Pro ($5.99), or use an existing key", .021f, MUTED, false)
                     .setPadding(0, sh(.008f), 0, sh(.020f));
 
             LinearLayout codeBox = new LinearLayout(this);
@@ -3405,13 +3556,22 @@ public final class SettingsActivity extends Activity {
         hero.addView(ctaRow, crp);
 
         LinearLayout cta = accentCtaButton(ctaRow, "mdi:qrcode-scan", "Activate by phone", true, this::startProActivation);
-        cta.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.058f)));
+        LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(-2, sh(.058f));
+        ctaLp.rightMargin = sh(.014f);
+        cta.setLayoutParams(ctaLp);
         bindLeftToRail(cta);
 
+        Button previewBtn = button(ctaRow, "Preview Pro Looks");
+        previewBtn.setGravity(Gravity.CENTER);
+        previewBtn.setPadding(sh(.024f), 0, sh(.024f), 0);
+        previewBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.058f)));
+        previewBtn.setOnClickListener(v -> previewProShowcase(0));
+
         TextView zeroTyping = new TextView(this);
-        zeroTyping.setText("Scan a QR code to buy Pro or use your existing license.");
+        zeroTyping.setText("Scan a QR code for Supporter ($19.99 · TV + mobile), TV Pro ($5.99) or an existing key.");
         zeroTyping.setTextColor(MUTED);
         zeroTyping.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
+        zeroTyping.setLineSpacing(0f, 1.2f);
         zeroTyping.setPadding(sh(.020f), 0, 0, 0);
         ctaRow.addView(zeroTyping, new LinearLayout.LayoutParams(0, -2, 1f));
 

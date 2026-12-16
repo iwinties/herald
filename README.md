@@ -6,7 +6,7 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 [![Four Herald overlays on one TV. A package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
-**New in 0.9.2** · Official **[Amazon Fire TV (Fire OS 7 and 8)](docs/SETUP.md#amazon-fire-tv)** support verified on real Fire OS 8 hardware, computer-free TV pairing with 1-click Home Assistant ADB overlay permission repair, a dedicated **Remote** Settings section, grouped **Display** options, refreshed **Herald Pro** cards, and Fire OS 8 frameless dialog and automatic TTS fallback fixes. Builds on 0.9.1’s standalone **[Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on)** (`co.tbrkr.herald.remote`) and zero-permission [remote mapper intents](docs/SETUP.md#open-the-hud-from-a-remote-mapper).
+**New in 0.9.3** · Preview five animated **Herald Pro Looks** (`Aurora Glass`, `Glass Orchid`, `Northern Lights`, `Marquee`, and `Levitate`) live on your TV before activating, unlock every paired TV directly from Home Assistant (`Configure → Herald Pro`) with a 1-click copyable offline `HRLD1` household license, check [camera-brand stream recommendations](docs/EXAMPLES.md#camera-brand-quickstart), and try the [AI doorbell summary and 30-minute snooze](examples/automations.md#ai-doorbell-summary-and-30-minute-snooze) Home Assistant recipe. Builds on 0.9.2’s official **[Amazon Fire TV (Fire OS 7 and 8)](docs/SETUP.md#amazon-fire-tv)** support and 0.9.1’s standalone **[Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on)** (`co.tbrkr.herald.remote`).
 
 **Companion apps for iPhone and Android are in beta** · Pair a phone with the TV by QR code to send cards, photos, voice notes and cameras, and get the TV remote’s reply back on the phone. No Home Assistant needed. Free to join at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta), and feedback from different TVs helps most.
 
@@ -88,6 +88,6 @@ To activate a GitHub edition, open **Herald Pro → Activate by phone** on the T
 - [Home Assistant features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
 - [Herald without Home Assistant](docs/WITHOUT_HOME_ASSISTANT.md) · [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md) · [MQTT topics](docs/MQTT.md) · [ntfy](docs/NTFY.md)
 - [Local HTTPS API and events](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [0.9.2 changes and upgrade notes](CHANGELOG.md#092) · [iOS & Android beta](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [0.9.3 changes and upgrade notes](CHANGELOG.md#093) · [iOS & Android beta](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

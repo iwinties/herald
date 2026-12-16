@@ -6,6 +6,7 @@ import time
 from unittest.mock import patch
 
 import yaml
+from homeassistant.core import SupportsResponse
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
@@ -27,7 +28,7 @@ async def exercise(hass, a, b, root):
             scripts["recipe_" + obj["alias"].lower().replace(" ", "_")] = obj
         else:
             automations.append({"id": f"recipe_{len(automations)}", **obj})
-    assert (len(automations), len(scripts)) == (9, 3)
+    assert (len(automations), len(scripts)) == (11, 3)
 
     async def set_state(entity, state, **attributes):
         hass.states.async_set(entity, state, attributes)
@@ -38,6 +39,7 @@ async def exercise(hass, a, b, root):
     for camera in ("front_door", "driveway"):
         hass.states.async_set(f"camera.{camera}", "idle")
     hass.states.async_set("timer.kitchen", "idle")
+    hass.states.async_set("timer.herald_doorbell_snooze", "idle")
     hass.states.async_set("sensor.phone_last_notification", "Previous")
     hass.states.async_set("media_player.stereo", "paused", {"media_title": "Old"})
     hass.states.async_set("input_boolean.show_battery", "off")
@@ -106,6 +108,57 @@ async def exercise(hass, a, b, root):
         await call("driveway_camera_alert")
         assert cards("driveway_alert")[-1]["video"]["muted"] is True
     print("PASS cookbook doorbell events and reply, duplicate guard, two-camera wall, motion and Frigate script")
+
+    assert len(cards("entry_doorbell_ai")) == 2
+    assert cards("entry_doorbell_ai")[-1]["message"] == "Someone is at the front door."
+
+    ai_calls, timer_starts = [], []
+
+    async def fake_ai_task(call):
+        ai_calls.append(dict(call.data))
+        return {"data": "Courier left a parcel by the mat."}
+
+    async def fake_timer_start(call):
+        timer_starts.append(dict(call.data))
+        entity_ids = call.data.get("entity_id", [])
+        if isinstance(entity_ids, str):
+            entity_ids = [entity_ids]
+        for entity_id in entity_ids:
+            hass.states.async_set(entity_id, "active")
+
+    hass.services.async_register(
+        "ai_task", "generate_data", fake_ai_task, supports_response=SupportsResponse.ONLY
+    )
+    hass.services.async_register("timer", "start", fake_timer_start)
+
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/live"):
+        ai_now = datetime.now(UTC)
+        await set_state(event_id, (ai_now + timedelta(milliseconds=500)).isoformat(), event_type="ring")
+        assert len(ai_calls) == 1
+        assert len(cards("entry_doorbell_ai")) == 3
+        ai_card = cards("entry_doorbell_ai")[-1]
+        assert ai_card["message"] == "Courier left a parcel by the mat."
+        assert [btn["id"] for btn in ai_card["buttons"]] == ["expand", "dismiss", "snooze_30m"]
+        snooze = {"type": "card.button", "id": "entry_doorbell_ai", "button": "snooze_30m",
+                  "time": int(time.time() * 1000), "seq": 102, "receipt": "h_" + "d" * 32}
+        await y.process_event({**snooze, "camera_control": True})
+        await hass.async_block_till_done()
+        assert hass.states.get("timer.herald_doorbell_snooze").state == "idle"
+        assert not timer_starts
+        assert not b.seen("POST", "buttons/confirm")
+        await x.process_event(snooze)
+        await x.process_event(snooze)
+        await hass.async_block_till_done()
+        assert hass.states.get("timer.herald_doorbell_snooze").state == "active"
+        assert len(timer_starts) == 1 and timer_starts[0]["duration"] == "00:30:00"
+        assert a.seen("POST", "buttons/confirm") == [{"receipt": press["receipt"]}, {"receipt": snooze["receipt"]}]
+        assert not b.seen("POST", "buttons/confirm")
+        assert a.seen("DELETE", "cards/entry_doorbell_ai")
+        before_snoozed = len(cards("entry_doorbell_ai"))
+        await set_state(event_id, (ai_now + timedelta(seconds=1)).isoformat(), event_type="ring")
+        assert len(cards("entry_doorbell_ai")) == before_snoozed
+        assert len(ai_calls) == 1
+    print("PASS cookbook AI doorbell summary, fallback, 30-minute snooze and suppression")
 
     await set_state("binary_sensor.front_door", "on")
     assert a.chips["open_front_door"]["style"]["icon_color"] == "#FFB454"

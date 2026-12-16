@@ -16,6 +16,7 @@ Shortcuts to the examples
 | [Doorbell camera wall](#doorbell-camera-wall) | [Now playing](#now-playing) | [Frigate camera alert](#frigate-camera-alert) |
 | [Follow motion](#follow-motion) | [Live timer chip](#live-timer-chip) | [TV dashboard](#tv-dashboard) |
 | [A chip for an open door](#a-chip-for-an-open-door) | [Live metrics](#live-metrics) | [More everyday examples](home-assistant.md) |
+| [AI doorbell summary and 30-minute snooze](#ai-doorbell-summary-and-30-minute-snooze) | | |
 
 ## Doorbell and a reply
 
@@ -98,6 +99,105 @@ mode: queued
 To speak outside, replace the notification with your own speaker script or a [compatible TTS action](../docs/CAMERAS.md#add-a-reply). A camera stream alone cannot speak through a doorbell. [Design more buttons and copy both pieces](../docs/CAMERAS.md#generate-the-yaml). The Studio sample uses its own IDs.
 
 **UniFi Protect and other local cameras.** Try the camera entity first. If you run a separate LAN-only go2rtc server and a WHEP feed is slow to start, see the [local ICE setting](../docs/HOME_ASSISTANT.md#local-webrtc-startup). It belongs in go2rtc, outside these automations.
+
+## AI doorbell summary and 30-minute snooze
+
+**Automation.** When the front door rings, ask Home Assistant’s configured AI Task to summarize the live camera snapshot in one short sentence, then show the camera card on your TV with a **Snooze 30m** button. Create a Timer helper named `timer.herald_doorbell_snooze` (30-minute default duration) under **Settings → Devices & services → Helpers** first. If no AI Task integration is configured or the vision call times out, `continue_on_error: true` falls back to `"Someone is at the front door."` so the live camera still pops up right away. Keep only the trigger (`event.*` or `binary_sensor.*`) that matches your doorbell, and install the companion automation below to handle **Snooze 30m**.
+
+```yaml
+alias: Front door AI summary on the living room TV
+triggers:
+  - trigger: state
+    entity_id: event.front_door_doorbell
+    not_from: ["unknown", "unavailable"]
+    not_to: ["unknown", "unavailable"]
+    id: ring
+  - trigger: state
+    entity_id: binary_sensor.front_door_ding
+    from: "off"
+    to: "on"
+    id: ding
+conditions:
+  - condition: state
+    entity_id: timer.herald_doorbell_snooze
+    state: "idle"
+  - condition: template
+    value_template: >-
+      {{ trigger.id == 'ding' or
+         (trigger.from_state is not none and trigger.to_state is not none
+          and trigger.to_state.attributes.get('event_type') == 'ring'
+          and not trigger.to_state.attributes.get('restored', false)
+          and as_timestamp(trigger.to_state.state, 0) > as_timestamp(trigger.from_state.state, 0)
+          and -2 <= as_timestamp(now()) - as_timestamp(trigger.to_state.state, 0) <= 30) }}
+actions:
+  - action: ai_task.generate_data
+    continue_on_error: true
+    data:
+      task_name: Front door summary
+      instructions: >-
+        Describe who is at the front door in one short sentence under 14 words.
+        Mention packages or deliveries if visible.
+      attachments:
+        media_content_id: media-source://camera/camera.front_door
+        media_content_type: image/jpeg
+    response_variable: doorbell_ai
+  - action: herald.show_card
+    data:
+      entity_id: notify.living_room_tv
+      id: entry_doorbell_ai
+      title: Front door
+      message: >-
+        {{ (doorbell_ai.data if doorbell_ai is defined and doorbell_ai.data is string and doorbell_ai.data | trim
+            else 'Someone is at the front door.')[:160] }}
+      category: doorbell
+      announce: false
+      style: {duration: 30, sound: none, audio_focus: none}
+      video:
+        camera: camera.front_door
+        muted: true
+      camera_navigation_first: true
+      camera_controls:
+        - {id: snooze_30m, label: Snooze 30m}
+mode: queued
+```
+
+**Companion automation.** Pressing **Snooze 30m** on the TV remote starts `timer.herald_doorbell_snooze` for 30 minutes, confirms the button press, and closes the camera card so repeated doorbell triggers stay quiet while the timer runs. Pair `timer.herald_doorbell_snooze` with the [Live timer chip](#live-timer-chip) recipe if you also want a countdown chip on screen during snooze. For additional reply buttons or outdoor speech, see [Add a reply](../docs/CAMERAS.md#add-a-reply).
+
+```yaml
+alias: Snooze front door alerts for 30 minutes from TV
+triggers:
+  - trigger: event
+    event_type: herald_event
+    event_data:
+      type: card.button
+      id: entry_doorbell_ai
+      button: snooze_30m
+      camera_control: true
+conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.event.data.get('device_id')
+         and trigger.event.data.device_id == device_id('notify.living_room_tv')
+         and trigger.event.data.get('camera_offered_at', 0) >= as_timestamp(this.last_changed) }}
+actions:
+  - action: timer.start
+    target:
+      entity_id: timer.herald_doorbell_snooze
+    data:
+      duration: "00:30:00"
+  - if: "{{ trigger.event.data.get('button_receipt') is string }}"
+    then:
+      - action: herald.confirm_button
+        continue_on_error: true
+        data:
+          device_id: "{{ trigger.event.data.device_id }}"
+          receipt: "{{ trigger.event.data.button_receipt }}"
+  - action: herald.clear_card
+    data:
+      entity_id: notify.living_room_tv
+      id: entry_doorbell_ai
+mode: queued
+```
 
 ## Doorbell camera wall
 

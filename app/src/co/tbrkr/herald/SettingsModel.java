@@ -62,6 +62,97 @@ final class SettingsModel {
         }
     }
 
+    /** Immutable offline showcase specification for the 10-foot Preview Pro Looks dialog. */
+    static final class ProShowcaseItem {
+        final String lookId, lookName, highlight, category, title, message;
+        final List<String> buttons;
+
+        ProShowcaseItem(String lookId, String lookName, String highlight, String category,
+                        String title, String message, List<String> buttons) {
+            this.lookId = lookId;
+            this.lookName = lookName;
+            this.highlight = highlight;
+            this.category = category;
+            this.title = title;
+            this.message = message;
+            this.buttons = Collections.unmodifiableList(new ArrayList<>(buttons));
+        }
+    }
+
+    static final List<ProShowcaseItem> PRO_SHOWCASE = Collections.unmodifiableList(Arrays.asList(
+            new ProShowcaseItem(
+                    "aurora-glass",
+                    "Aurora Glass",
+                    "Frosted aurora glass + glass buttons",
+                    "doorbell",
+                    "Front Porch",
+                    "Delivery driver placing a brown box by the front steps.",
+                    Arrays.asList("Coming", "Leave it", "Snooze 30m", "Dismiss")),
+            new ProShowcaseItem(
+                    "glass-orchid",
+                    "Glass Orchid",
+                    "Animated glass bloom + serif title",
+                    "general",
+                    "Living Room",
+                    "Evening scene ready. Lamps dimmed to 25% and porch light on.",
+                    Arrays.asList("Movie mode", "Brighten", "All off")),
+            new ProShowcaseItem(
+                    "northern-lights",
+                    "Northern Lights",
+                    "Drifting aurora backdrop + pill buttons",
+                    "reminder",
+                    "Package arrived",
+                    "Courier left two parcels at the side gate and closed the latch.",
+                    Arrays.asList("Porch camera", "Unlock side", "Remind 15m", "Dismiss")),
+            new ProShowcaseItem(
+                    "marquee",
+                    "Marquee",
+                    "Chase light frame + neon buttons",
+                    "media",
+                    "Movie night",
+                    "Theater lights dimmed, blinds closed and silent mode armed.",
+                    Arrays.asList("Intermission", "Lights 40%", "Subtitles", "Audio", "Dismiss")),
+            new ProShowcaseItem(
+                    "levitate",
+                    "Levitate",
+                    "Floating glass layers + monospace header",
+                    "system",
+                    "Solar & battery",
+                    "Roof array generating 4.8 kW. Home battery at 94% and exporting.",
+                    Arrays.asList("Energy view", "Charge car", "Dismiss"))));
+
+    static ProShowcaseItem proShowcaseAt(int index) {
+        return PRO_SHOWCASE.get(Math.floorMod(index, PRO_SHOWCASE.size()));
+    }
+
+    static int proShowcaseIndexForReason(String rawReason) {
+        if (rawReason == null || rawReason.trim().isEmpty()) return 0;
+        String clean = rawReason.replaceAll("\\s*\\(https?://[^)]*\\)", "").trim().toLowerCase(Locale.ROOT);
+        for (int i = 0; i < PRO_SHOWCASE.size(); i++) {
+            ProShowcaseItem item = PRO_SHOWCASE.get(i);
+            if (containsShowcaseToken(clean, item.lookId.toLowerCase(Locale.ROOT))
+                    || containsShowcaseToken(clean, item.lookName.toLowerCase(Locale.ROOT))) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private static boolean containsShowcaseToken(String haystack, String needle) {
+        int from = 0;
+        while ((from = haystack.indexOf(needle, from)) >= 0) {
+            int before = from - 1;
+            int after = from + needle.length();
+            boolean startOk = before < 0 || (!Character.isLetterOrDigit(haystack.charAt(before))
+                    && haystack.charAt(before) != '-' && haystack.charAt(before) != '_');
+            boolean endOk = after >= haystack.length() || (!Character.isLetterOrDigit(haystack.charAt(after))
+                    && haystack.charAt(after) != '-' && haystack.charAt(after) != '_');
+            if (startOk && endOk) return true;
+            from += needle.length();
+        }
+        return false;
+    }
+
     static boolean isProStyleField(String key) {
         return key != null && (Entitlements.PRO_STYLE_KEYS.contains(key) || key.startsWith("gradient_"));
     }
