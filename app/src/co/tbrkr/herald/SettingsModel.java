@@ -11,7 +11,7 @@ import java.util.Map;
 
 final class SettingsModel {
     static final List<String> SECTIONS = Collections.unmodifiableList(Arrays.asList("Setup", "Pairing & clients", "Looks",
-            "Categories", "Display", "Sound & voice", "Integrations", "Status", "Herald Pro", "About"));
+            "Categories", "Display", "Remote", "Sound & voice", "Integrations", "Status", "Herald Pro", "About"));
 
     static final List<String> INTEGRATIONS = Collections.unmodifiableList(Arrays.asList("MQTT", "ntfy", "TvOverlay"));
 
@@ -23,6 +23,7 @@ final class SettingsModel {
             case "Looks": return "mdi:palette";
             case "Categories": return "mdi:bell-badge";
             case "Display": return "mdi:television";
+            case "Remote": return "mdi:remote";
             case "Sound & voice": return "mdi:volume-high";
             case "Integrations": return "mdi:puzzle";
             case "Status": return "mdi:heart-pulse";

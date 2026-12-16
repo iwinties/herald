@@ -1088,8 +1088,10 @@ public final class PureTest {
         pairingWithQr(1280, 720, 210);
         pairingWithQr(3840, 2160, 631);
         pass("pairing window: six digits in two groups, an m:ss countdown and the pixel layout at 1920x1080 and 1280x720");
-        eq(Arrays.asList("Setup", "Pairing & clients", "Looks", "Categories", "Display", "Sound & voice",
+        chooseTtsEngineTests();
+        eq(Arrays.asList("Setup", "Pairing & clients", "Looks", "Categories", "Display", "Remote", "Sound & voice",
                 "Integrations", "Status", "Herald Pro", "About"), SettingsModel.SECTIONS, "sections");
+        eq("mdi:remote", SettingsModel.sectionIcon("Remote"), "remote section icon");
         eq(Arrays.asList("Version  0.2", "Address  host:7979", "Address  [::1]:7979",
                 "API  TLS unavailable", "Paired clients  2 · One, Two", "Last card  Unknown", "Last audio  played chime",
                 "Last stop  Unknown", "Sound playing  false", "Screen on  true", "MQTT  off", "ntfy  Unknown", "Compatibility  listening",
@@ -9911,6 +9913,59 @@ public final class PureTest {
         eq("com.example.stream", proTv.lastTvMedia.pkg, "pro media reached backend");
 
         pass("tvControl");
+    }
+
+    /** PLAN-20261216-settings-polish-fireos-fixes T02: automatic TTS engine fallback and rotation. */
+    private static void chooseTtsEngineTests() {
+        Set<String> none = java.util.Collections.emptySet();
+        // (a) Fire OS 8 com.ivona.tts.oem default falls back to preinstalled com.svox.pico regardless of order.
+        eq("com.svox.pico", AnnounceSpec.chooseTtsEngine("com.ivona.tts.oem",
+                Arrays.asList("com.ivona.tts.oem", "com.svox.pico"), none), "ivona -> pico");
+        eq("com.svox.pico", AnnounceSpec.chooseTtsEngine("com.ivona.tts.oem",
+                Arrays.asList("com.svox.pico", "com.ivona.tts.oem"), none), "ivona -> pico reversed");
+
+        // (b) Prefer com.google.android.tts over com.svox.pico when both are installed.
+        eq("com.google.android.tts", AnnounceSpec.chooseTtsEngine("com.ivona.tts.oem",
+                Arrays.asList("com.ivona.tts.oem", "com.svox.pico", "com.google.android.tts"), none), "ivona -> google");
+
+        // (c) Healthy non-failed default keeps Android's platform default (returns null).
+        eq(null, AnnounceSpec.chooseTtsEngine("com.google.android.tts",
+                Arrays.asList("com.google.android.tts", "com.svox.pico"), none), "healthy google default");
+        eq(null, AnnounceSpec.chooseTtsEngine("  com.google.android.tts  ",
+                Arrays.asList("com.google.android.tts", "com.svox.pico"), null), "trimmed healthy default, null failed");
+        eq(null, AnnounceSpec.chooseTtsEngine("com.example.tts",
+                Arrays.asList("com.example.tts", "com.google.android.tts"), none), "healthy custom default kept");
+
+        // (d) Failed default rotates to next eligible engine in preference order, then first remaining.
+        eq("com.svox.pico", AnnounceSpec.chooseTtsEngine("com.google.android.tts",
+                Arrays.asList("com.google.android.tts", "com.svox.pico", "com.example.tts"),
+                java.util.Collections.singleton("com.google.android.tts")), "failed google -> pico");
+        eq("com.example.tts", AnnounceSpec.chooseTtsEngine("com.google.android.tts",
+                Arrays.asList("com.google.android.tts", "com.svox.pico", "com.example.tts"),
+                new HashSet<>(Arrays.asList("com.google.android.tts", "com.svox.pico"))), "failed google+pico -> first remaining");
+        eq(null, AnnounceSpec.chooseTtsEngine("com.google.android.tts",
+                Arrays.asList("com.google.android.tts", "com.svox.pico"),
+                new HashSet<>(Arrays.asList("com.google.android.tts", "com.svox.pico"))), "all failed -> null");
+
+        // (e) Only com.ivona.tts.oem installed, empty list, or null list returns null.
+        eq(null, AnnounceSpec.chooseTtsEngine("com.ivona.tts.oem",
+                java.util.Collections.singletonList("com.ivona.tts.oem"), none), "only ivona installed");
+        eq(null, AnnounceSpec.chooseTtsEngine("com.ivona.tts.oem",
+                java.util.Collections.emptyList(), none), "empty installed list");
+        eq(null, AnnounceSpec.chooseTtsEngine("com.ivona.tts.oem", null, null), "null installed list");
+
+        // (f) Null/blank default with non-empty failed rotates cleanly and filters/trims/deduplicates installed.
+        eq("com.svox.pico", AnnounceSpec.chooseTtsEngine(null,
+                Arrays.asList("com.google.android.tts", "com.svox.pico"),
+                java.util.Collections.singleton("com.google.android.tts")), "null default with failed google -> pico");
+        eq("com.other.tts", AnnounceSpec.chooseTtsEngine("  ",
+                Arrays.asList(null, "", "  ", " com.ivona.tts.oem ", " com.other.tts ", "com.other.tts"),
+                java.util.Collections.singleton(" com.missing.tts ")), "null/blank/trimmed/dedup installed");
+        eq(true, AnnounceSpec.isBrokenTtsEngine("com.ivona.tts.oem"), "ivona broken");
+        eq(false, AnnounceSpec.isBrokenTtsEngine("com.svox.pico"), "pico not broken");
+        eq(false, AnnounceSpec.isBrokenTtsEngine(null), "null not broken");
+
+        pass("chooseTtsEngine: skips com.ivona.tts.oem, keeps healthy default, prefers Google then Pico, rotates on failure");
     }
 
     static void deleteTree(File f) {

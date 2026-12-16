@@ -2,8 +2,13 @@ package co.tbrkr.herald;
 
 import java.net.URI;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** Structurally validated before consulting the id table or any live device state. */
 final class AnnounceSpec {
@@ -163,6 +168,47 @@ final class AnnounceSpec {
             if ("stopped".equals(outcome)) board.clearOwned(card);
             if ("error".equals(outcome)) board.failed(card);
         }
+    }
+
+    static final String BROKEN_OEM_TTS = "com.ivona.tts.oem";
+    private static final Set<String> BROKEN_TTS_ENGINES = Collections.singleton(BROKEN_OEM_TTS);
+    private static final String[] PREFERRED_TTS_ENGINES = {"com.google.android.tts", "com.svox.pico"};
+
+    static boolean isBrokenTtsEngine(String pkg) {
+        return pkg != null && BROKEN_TTS_ENGINES.contains(pkg.trim());
+    }
+
+    /**
+     * Chooses an explicit TTS engine package when the platform default is known to reject
+     * synthesizeToFile() or has already failed, or returns null to keep Android's default.
+     */
+    static String chooseTtsEngine(String defaultEngine, List<String> installed, Set<String> failed) {
+        Set<String> failedSet = Collections.emptySet();
+        if (failed != null && !failed.isEmpty()) {
+            failedSet = new HashSet<>();
+            for (String f : failed) {
+                if (f == null) continue;
+                String trimmed = f.trim();
+                if (!trimmed.isEmpty()) failedSet.add(trimmed);
+            }
+        }
+        String def = defaultEngine == null ? "" : defaultEngine.trim();
+        if (!def.isEmpty() && !BROKEN_TTS_ENGINES.contains(def) && !failedSet.contains(def)) {
+            return null;
+        }
+        if (installed == null || installed.isEmpty()) return null;
+        Set<String> eligible = new LinkedHashSet<>();
+        for (String pkg : installed) {
+            if (pkg == null) continue;
+            String trimmed = pkg.trim();
+            if (trimmed.isEmpty() || BROKEN_TTS_ENGINES.contains(trimmed) || failedSet.contains(trimmed)) continue;
+            eligible.add(trimmed);
+        }
+        if (eligible.isEmpty()) return null;
+        for (String preferred : PREFERRED_TTS_ENGINES) {
+            if (eligible.contains(preferred)) return preferred;
+        }
+        return eligible.iterator().next();
     }
 
     String played() { return clip != null ? "played " + clip : text != null ? "said" : "played voice"; }

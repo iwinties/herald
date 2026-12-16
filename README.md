@@ -1,16 +1,16 @@
 # Herald
 
-See who’s at the door, dim the lights or check a timer without leaving your show. Herald puts Home Assistant cards and controls over the app you’re watching on Android TV or Google TV.
+See who’s at the door, dim the lights or check a timer without leaving your show. Herald puts Home Assistant cards and controls over the app you’re watching on Android TV, Google TV, or [Amazon Fire TV](docs/SETUP.md#amazon-fire-tv) (Fire OS 7 and 8; Vega OS is not supported).
 
 [Explore Herald](https://herald.tbrkr.co/?ref=github) · [See it on TV](docs/EXAMPLES.md) · [Design a Look](https://herald.tbrkr.co/editor.html?ref=github) · [Browse themes](https://herald.tbrkr.co/themes.html)
 
 [![Four Herald overlays on one TV. A package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
-**New in 0.9.1** · Standalone zero-network **[Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on)** (`co.tbrkr.herald.remote`) for Standard & Google Play TVs, zero-permission [remote mapper intents & launcher shortcuts](docs/SETUP.md#open-the-hud-from-a-remote-mapper), Home Assistant Play repair-only ADB recovery, and the **Message my TV** blueprint. Builds on 0.9.0’s [Quick Controls](docs/QUICK_CONTROLS.md#a-second-action-on-one-tile), full-opacity Android 12+ cards, [MQTT guides](docs/WITHOUT_HOME_ASSISTANT.md), and Companion protocol.
+**New in 0.9.2** · Official **[Amazon Fire TV (Fire OS 7 and 8)](docs/SETUP.md#amazon-fire-tv)** support verified on real Fire OS 8 hardware, computer-free TV pairing with 1-click Home Assistant ADB overlay permission repair, a dedicated **Remote** Settings section, grouped **Display** options, refreshed **Herald Pro** cards, and Fire OS 8 frameless dialog and automatic TTS fallback fixes. Builds on 0.9.1’s standalone **[Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on)** (`co.tbrkr.herald.remote`) and zero-permission [remote mapper intents](docs/SETUP.md#open-the-hud-from-a-remote-mapper).
 
 **Companion apps for iPhone and Android are in beta** · Pair a phone with the TV by QR code to send cards, photos, voice notes and cameras, and get the TV remote’s reply back on the phone. No Home Assistant needed. Free to join at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta), and feedback from different TVs helps most.
 
-**New here?** Watch the [2-minute setup](https://youtu.be/w-hY7ra9Dtk) or the [90-second demo](https://youtu.be/QezYU7b5qIc). On the TV, the Downloader codes **`7352769`** (**Standard**) and **`9414112`** (**Remote shortcut**) fetch the latest APK.
+**New here?** Watch the [2-minute setup](https://youtu.be/w-hY7ra9Dtk) or the [90-second demo](https://youtu.be/QezYU7b5qIc). On the TV, the Downloader codes **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), and **`9247254`** (**Remote Keys add-on**) fetch the latest APK.
 
 **Earlier highlight (0.8.0)** · [Try Glass Orchid in Design Studio](https://herald.tbrkr.co/editor.html?ref=github#look.glass-orchid). Choose **Move and resize light → Fill the card** to spread the petals behind the message. [Explore 44 Looks](docs/STYLES.md#named-looks) and compare any design with Free before you save. Previews and YAML are free. Applying the Pro Looks on your TV requires Pro.
 
@@ -26,7 +26,7 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 ## Get started
 
-1. **Install Herald.** Choose an APK from the [latest release](https://github.com/iwinties/herald/releases/latest), or enter **`7352769`** (**Standard**) or **`9414112`** (**Remote shortcut**) in Downloader on your TV. Both editions work with Free and Pro. [Install on your TV](docs/SETUP.md#sideload-the-tv-app) or [use ADB](docs/SETUP.md#install-with-adb).
+1. **Install Herald.** Choose an APK from the [latest release](https://github.com/iwinties/herald/releases/latest), or enter **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), or **`9247254`** (**Remote Keys add-on**) in Downloader on your TV. Both editions work with Free and Pro. [Install on your TV](docs/SETUP.md#sideload-the-tv-app) or [use ADB](docs/SETUP.md#install-with-adb).
 2. **Try a card.** On your TV, open **Herald → Setup**. Turn on **Show cards over other apps**, choose **Test card**, then **Start receiving**.
 3. **Pair Home Assistant.** [Install Herald from Marketplace or HACS](docs/HOME_ASSISTANT.md#install) and add your TV. Check that the fingerprints match before you enter the code. To check the connection, choose [**Configure → Test connection**](docs/HOME_ASSISTANT.md#test-the-tv-connection).
 4. **Send your first action.** Open [**Configure → Design Studio → Starter YAML**](docs/HOME_ASSISTANT.md#starter-yaml) to copy a quiet card or a camera toggle with your TV already selected.
@@ -88,6 +88,6 @@ To activate a GitHub edition, open **Herald Pro → Activate by phone** on the T
 - [Home Assistant features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
 - [Herald without Home Assistant](docs/WITHOUT_HOME_ASSISTANT.md) · [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md) · [MQTT topics](docs/MQTT.md) · [ntfy](docs/NTFY.md)
 - [Local HTTPS API and events](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [0.9.1 changes and upgrade notes](CHANGELOG.md#091) · [iOS & Android beta](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [0.9.2 changes and upgrade notes](CHANGELOG.md#092) · [iOS & Android beta](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

@@ -138,7 +138,7 @@ If you choose a Google Font (`google:<Family>`) for a clock, card, chip or Look,
 
 On a GitHub edition, opening **About → Update Herald** makes no network request. Choosing **Check for update** sends one HTTPS `GET` request to `https://herald.tbrkr.co/v1/latest` for the latest GitHub release version. It sends no device ID, token or cookies.
 
-Scanning the QR code or opening `herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut` redirects your browser or Downloader to the matching APK on `github.com/iwinties/herald/releases`. Downloader codes `7352769` and `9414112` resolve through `go.aftvnews.com` (operated by AFTVnews under its privacy policy) before redirecting to those links.
+Scanning the QR code or opening `herald.tbrkr.co/dl/standard`, `herald.tbrkr.co/dl/remote-shortcut`, or `herald.tbrkr.co/dl/remote-keys` redirects your browser or Downloader to the matching APK on `github.com/iwinties/herald/releases`. Downloader codes `7352769`, `9414112`, and `9247254` resolve through `go.aftvnews.com` (operated by AFTVnews under its privacy policy) before redirecting to those links.
 
 If you enable **Configure → TV settings → TV app updates (ADB)** and choose **Install** on `update.<tv>_herald_app`, Home Assistant downloads the signed APK and `.sha256` file from `github.com/iwinties/herald/releases`. It verifies the APK and sends it to the TV over your local network.
 

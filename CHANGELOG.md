@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.9.2
+
+<!-- release:v0.9.2 -->
+**Watch Herald in action:** [90-Second Demo](https://youtu.be/QezYU7b5qIc) · [2-Minute Setup](https://youtu.be/w-hY7ra9Dtk) · [Doorbell & Replies](https://youtu.be/IGq-2QJbiE0) · [Design Studio](https://youtu.be/YdgYGfmMKY8) · [Dinner Reply Short](https://youtube.com/shorts/9idm2xRJeBA) · [44 Looks Short](https://youtube.com/shorts/L_bJvtKQJm8)
+
+**TV Downloader codes:** **`7352769`** (Standard) · **`9414112`** (Remote shortcut) · **`9247254`** (Remote Keys add-on)
+**Companion apps (iOS & Android):** Open beta at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)
+
+### Amazon Fire TV support (Fire OS 7 and 8)
+
+- **Verified on real Fire OS 8 hardware (Fire TV Stick 4K 2nd Gen, Android 11).** Herald now officially supports Amazon Fire TV devices running Fire OS 7 and 8 (Fire OS 6 and older and Vega OS are not supported). Herald automatically detects Fire TV, skips dead-end App Info and battery settings screens, catches signature-protected settings exceptions without crashing, and displays inline Fire TV setup instructions. [Fire TV setup guide](https://github.com/iwinties/herald/blob/v0.9.2/docs/SETUP.md#amazon-fire-tv)
+- **Computer-free onboarding with 1-click Home Assistant ADB overlay setup.** Start receiving, open **Pairing & clients → Pair an app or script** before overlay permission is allowed, pair in Home Assistant, and submit the **Overlay permission is missing** repair to grant `SYSTEM_ALERT_WINDOW` over local ADB when **TV app updates (ADB)** is enabled. [Home Assistant guide](https://github.com/iwinties/herald/blob/v0.9.2/docs/HOME_ASSISTANT.md)
+- **Fire OS 8 visual and voice fixes.** Replaced `AlertDialog` with frameless `Dialog` windows across Settings modals and pickers (fixing the full-height gray backdrop column on Fire OS 8), and added automatic TTS engine fallback when Fire OS 8's OEM speech service (`com.ivona.tts.oem`) fails to synthesize.
+
+### Cleaner Settings navigation & updated Herald Pro overview
+
+- **Dedicated Remote Settings section.** Moved **Shortcut opens**, **Remote shortcut**, **Remote keys** (with add-on and zero-permission remote mapper guidance on Standard and Google Play), and **Allow button focus during playback** into a dedicated **Remote** rail section directly below **Display**.
+- **Grouped Display options & refreshed Herald Pro cards.** Organized **Display → More options** under **Clock styling**, **Screen & protection**, and **Card limits & video**, and updated **Herald Pro** cards, upgrade modal, and Free summary to reflect Dashboards & Metrics, two-action Quick Controls, 16 remote keys, camera actions and motion follow, 44 Looks with custom typography, Companion pairing, and one-purchase household sharing across Android TV, Google TV, and Fire TV.
+<!-- /release -->
+
+### Full 0.9.2 changes
+
+#### New
+
+- **Amazon Fire TV support (Fire OS 7 and 8).** Verified on real Fire OS 8 hardware (Fire TV Stick 4K 2nd Gen, Android 11) with [Fire TV setup documentation](docs/SETUP.md#amazon-fire-tv) covering supported Fire OS 7 and 8 models (excluding Fire OS 6 and older and Vega OS), Downloader and ADB sideloading, optional Remote shortcut Accessibility over ADB, standby and reboot timing, and Herald Pro QR activation.
+- **Fire TV Setup guidance.** Herald detects Fire TV devices automatically, skips Fire OS's dead-end App Info and battery settings screens, catches signature-protected settings exceptions without crashing, and displays inline Fire TV setup instructions.
+- **TV-initiated pairing before overlay permission.** You can start receiving, open **Pairing & clients → Pair an app or script**, and pair with Home Assistant before overlay permission is allowed, enabling computer-free onboarding on Fire TV.
+- **Home Assistant ADB overlay permission repair.** When a paired TV lacks overlay permission (`overlay_allowed: false`), Home Assistant raises an **Overlay permission is missing** repair that grants `SYSTEM_ALERT_WINDOW` (and flushes `appops` settings) in one click over local ADB when **TV app updates (ADB)** is enabled.
+
+#### Changed
+
+- **Dedicated Remote Settings section.** Moved **Shortcut opens**, **Remote shortcut**, **Remote keys** (with add-on and zero-permission remote mapper guidance on Standard and Google Play), and **Allow button focus during playback** into a dedicated **Remote** section directly below **Display** so remote controls no longer sit behind **More options**.
+- **Grouped Display options and refreshed Herald Pro cards.** Organized **Display → More options** under **Clock styling**, **Screen & protection**, and **Card limits & video**, and updated the **Herald Pro** feature cards, upgrade dialog, and Free summary to cover Dashboards & Metrics, Quick Controls with two actions per tile and live adjustments, up to 16 remote keys with Home and Back, camera actions and motion follow, all 44 Looks and custom typography, Companion app pairing, and one-purchase household sharing across Android TV, Google TV, and Fire TV.
+- **Remote Keys Downloader code (`9247254`).** Added Downloader code `9247254` (`herald.tbrkr.co/dl/remote-keys`) across setup docs, privacy notes, and the in-app updater dialog alongside `7352769` (**Standard**) and `9414112` (**Remote shortcut**).
+
+#### Fixed
+
+- **Frameless Settings dialogs on Fire OS 8.** Replaced `AlertDialog` with frameless `Dialog` windows across Settings modals and pickers, removing the opaque full-height gray backdrop column observed on Fire OS 8.
+- **Automatic TTS engine fallback on Fire TV.** Detected Fire OS 8's incompatible OEM TTS service (`com.ivona.tts.oem`) and automatically selected a working installed speech engine (preferring Google Speech Services or Pico TTS), rotating engines automatically after synthesis failures.
+
 ## 0.9.1
 
 <!-- release:v0.9.1 -->

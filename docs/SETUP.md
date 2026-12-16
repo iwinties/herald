@@ -1,6 +1,6 @@
 # Install and pair Herald
 
-Herald runs on Android TV and Google TV with Android 8 or later. [Watch the 2-minute setup video](https://youtu.be/w-hY7ra9Dtk).
+Herald runs on Android TV, Google TV, and [Amazon Fire TV](#amazon-fire-tv) (Fire OS 7 and 8) with Android 8 or later. [Watch the 2-minute setup video](https://youtu.be/w-hY7ra9Dtk).
 
 ### Sideload the TV app
 
@@ -12,23 +12,23 @@ Choose an APK from the [official release page](https://github.com/iwinties/heral
 | **Remote shortcut** · `herald-<version>-remote-shortcut.apk` | Everything in Standard, plus remote keys (Accessibility), the current app (Usage Access) and media details and artwork (Notification Access). You choose which permissions to allow. |
 | **Herald Remote Keys add-on** · `herald-<version>-remote-keys.apk` | A separate app for Standard or Herald from Google Play. It adds the remote shortcut, remote keys and Home and Back commands (Accessibility). It has no internet access. [Set it up](#herald-remote-keys-add-on) |
 
-1. Enter **`7352769`** (**Standard**) or **`9414112`** (**Remote shortcut**) in Downloader, download the APK in your TV browser, or transfer it to the TV and open it in a file manager.
+1. Enter **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), or **`9247254`** (**Remote Keys add-on**) in Downloader, download the APK in your TV browser, or transfer it to the TV and open it in a file manager.
 2. Open the APK. If prompted, allow the browser or file manager under **Install unknown apps** or **Unknown sources**. Open the APK again.
 3. Choose **Install** or **Update**, then **Open**. You can turn off the installer permission afterward.
 
-To switch editions, open the other APK and choose **Update**. Switching at the same version on Android TV 16 kept settings and pairing. If you switch back to Remote shortcut, open **Display → More options → Remote shortcut** and turn on Accessibility again if prompted.
+To switch editions, open the other APK and choose **Update**. Switching at the same version on Android TV 16 kept settings and pairing. If you switch back to Remote shortcut, open **Remote → Remote shortcut** and turn on Accessibility again if prompted.
 
 Keep **Google Play Protect** on. It checks APKs separately from **Install unknown apps**. Enhanced Fraud Protection may warn you or block installation, especially for apps that declare Accessibility or Notification Listener permissions. Standard omits those permissions, but results vary by device. No Herald APK or bundle declares `REQUEST_INSTALL_PACKAGES`.
 
 ### Updating Herald
 
-On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. A normal upgrade from 0.8.0 or 0.9.0 to 0.9.1 keeps your pairing. [See what changed](../CHANGELOG.md#091). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
+On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. A normal upgrade from 0.8.0, 0.9.0 or 0.9.1 to 0.9.2 keeps your pairing. [See what changed](../CHANGELOG.md#092). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
 
 Choose an update method. Herald itself never needs **Install unknown apps**.
 
 - **Home Assistant over local ADB.** On the paired TV entry, open **Configure → TV settings → TV app updates (ADB)**. Use `update.<tv>_herald_app` for one-click updates. Home Assistant checks the SHA-256 hash and release signature and keeps Accessibility enabled. For 0.6.3 or earlier, choose **Standard** or **Remote shortcut** manually. From 0.7.0 on, choose **Match the TV** for automatic detection. [Home Assistant integration](HOME_ASSISTANT.md#what-the-integration-provides)
 - **Obtainium.** Track GitHub releases on your TV with the preset for [Standard](obtainium/herald-standard.json) or [Remote shortcut](obtainium/herald-remote-shortcut.json).
-- **Downloader or TV browser.** Enter **`7352769`** (**Standard**) or **`9414112`** (**Remote shortcut**) in Downloader, or open **About → Update Herald** for a QR code and the link for your edition (`herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut`). Select **Check for update** to check GitHub on demand.
+- **Downloader or TV browser.** Enter **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), or **`9247254`** (**Remote Keys add-on**) in Downloader, or open **About → Update Herald** for a QR code and the link for your edition (`herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut`). Select **Check for update** to check GitHub on demand.
 
 ### Set up with the remote
 
@@ -49,6 +49,7 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 | A card’s appearance | **Looks**. Press OK on a thumbnail for a full-size preview. |
 | How doorbells, reminders or alarms behave | **Categories**. Choose a Look, speech or timing for each. |
 | The clock, status chips or visible card count | **Display**. Put the clock and chips in the same position to group them. |
+| Remote shortcuts, learned keys or playback focus | **Remote**. Choose what the shortcut opens, assign buttons or allow button focus during playback. |
 | Announcement volume, voice or chime | **Sound & voice**. Voice tests are under **More options**. |
 | MQTT, ntfy or TvOverlay | **Integrations**, then select the sender. |
 | Current app and Now playing | Start receiving on **Remote shortcut** and open **Setup → Current app** or **Setup → Now playing**. Each explains its optional access before opening TV settings. [Check the readings in Home Assistant](HOME_ASSISTANT.md#check-app-and-playback-access). |
@@ -62,9 +63,9 @@ On Herald 0.9.0 or later, open **Pairing & clients → Connect a phone** to pair
 
 Herald Remote Keys (`herald-<version>-remote-keys.apk`, Android package `co.tbrkr.herald.remote`) brings the [remote shortcut](#focus-a-camera-monitor-with-the-remote), [remote keys](#remote-keys) and Home Assistant’s Home and Back commands to **Standard** and to Herald from **Google Play**. Herald itself stays without the Accessibility permission. The add-on has no internet permission. It talks only to Herald on the same TV, over a local Android connection that both apps check is signed by the same developer. [Privacy details](PRIVACY.md#herald-remote-keys-add-on)
 
-1. Download `herald-<version>-remote-keys.apk` from the [release page](https://github.com/iwinties/herald/releases/latest) and install it like Herald. Either app can go first. If you install the add-on before Herald, Android connects them once Herald is installed.
+1. Enter **`9247254`** (`herald.tbrkr.co/dl/remote-keys`) in Downloader, or download `herald-<version>-remote-keys.apk` from the [release page](https://github.com/iwinties/herald/releases/latest) and install it like Herald. Either app can go first. If you install the add-on before Herald, Android connects them once Herald is installed.
 2. Open **Herald Remote Keys** from the TV’s apps. Choose **Enable Remote Keys**, read the AccessibilityService API disclosure and choose **Agree & open settings**. Turn on **Herald Remote Keys** in Android Accessibility.
-3. Back in Herald Remote Keys, wait for **Remote Keys is on**. Then choose the shortcut and keys in Herald under **Display → More options**, as on Remote shortcut.
+3. Back in Herald Remote Keys, wait for **Remote Keys is on**. Then choose the shortcut and keys in Herald under **Remote**, as on Remote shortcut.
 
 If Android says the setting is restricted, open **Settings → Apps → Herald Remote Keys**, choose **Allow restricted settings**, then choose **Enable Remote Keys** again. Android applies this to Accessibility apps installed from a browser or file manager. An APK installed over ADB (`adb install herald-<version>-remote-keys.apk`) isn’t restricted. On Fire TV, or a TV without that switch, turn it on from a computer with ADB and keep the Accessibility services that are already on:
 
@@ -90,7 +91,7 @@ Google Play updates Herald without touching the add-on, and Herald’s updates k
 
 ## Remote keys
 
-Use the **Remote shortcut** edition or the [Herald Remote Keys add-on](#herald-remote-keys-add-on), and [turn on the shortcut](#focus-a-camera-monitor-with-the-remote). Open **Display → More options → Remote keys → Add key**. Press the button within 20 seconds.
+Use the **Remote shortcut** edition or the [Herald Remote Keys add-on](#herald-remote-keys-add-on), and [turn on the shortcut](#focus-a-camera-monitor-with-the-remote). Open **Remote → Remote keys → Add key**. Press the button within 20 seconds.
 
 To check a button first, choose **Remote keys → Test a button** and press it within 20 seconds. You’ll see its name, number and any assignment. The test is free. It won’t run or save a Herald action.
 
@@ -131,7 +132,7 @@ Press **Back** to shrink a full-screen monitor. On an independent corner monitor
 
 The **Remote shortcut** edition starts with the shortcut off.
 
-1. Open **Display → More options → Remote shortcut**.
+1. Open **Remote → Remote shortcut**.
 2. Read the AccessibilityService API disclosure. To continue, choose **Agree & open settings** and enable **Herald remote shortcut** in Android Accessibility. With the [add-on](#herald-remote-keys-add-on), Herald opens Herald Remote Keys instead, and you turn on **Herald Remote Keys**.
 3. With **Hold Back** selected (the default on Android 8 and later), hold Back for the TV’s normal long press. Herald returns to the same camera on the last parked monitor. A short press still goes back when you release the button.
 
@@ -143,7 +144,7 @@ If the shortcut stops working after an update or crash, check Android Accessibil
 
 Under **Display**, turn on the clock. Set **Clock visibility** or **Show status chips** to **On demand**. Select **Try HUD** to preview the overlay. Press **Back** to return to your program.
 
-With Remote shortcut or the add-on, choose **More options → Shortcut opens → HUD** and enable **Remote shortcut**. This gesture also shows cameras sent with **With HUD**. Press **Back** to shrink a full-screen camera, then again to hide it. **Dismiss monitor** removes it until a sender opens it again. Home Assistant can [open the HUD](../examples/home-assistant.md#open-the-tv-status-overlay) on every edition.
+With Remote shortcut or the add-on, open **Remote → Shortcut opens → HUD** and enable **Remote shortcut**. This gesture also shows cameras sent with **With HUD**. Press **Back** to shrink a full-screen camera, then again to hide it. **Dismiss monitor** removes it until a sender opens it again. Home Assistant can [open the HUD](../examples/home-assistant.md#open-the-tv-status-overlay) on every edition.
 
 ### Open the HUD from a remote mapper
 
@@ -160,6 +161,84 @@ Every edition, Google Play included, can open Quick Controls (the HUD) or focus 
 - **ADB:** `adb shell am start -a co.tbrkr.herald.action.TOGGLE_HUD`
 
 We tested the intents with ADB on the Android TV emulator, not with each mapper. The intents carry no extras, and Herald needs no permission to receive them.
+
+## Amazon Fire TV
+
+Herald runs on Amazon Fire TV devices with **Fire OS 7** (Android 9, API 28), **Fire OS 8** (Android 10-11, API 29-30), and later Android-based Fire OS TVs. Verified on real Fire OS 8 hardware (Fire TV Stick 4K 2nd Gen, Fire OS 8.1.8.6 / Android 11).
+
+**Supported vs. unsupported Fire TV devices:**
+
+- **Supported:** Fire OS 7 devices (such as Fire TV Stick 3rd gen, Lite, Stick HD 2024, 4K Max 1st gen, and Cube 2nd/3rd gen), Fire OS 8 devices (such as Fire TV Stick 4K 2nd gen 2023, 4K Max 2nd gen 2023, 4K Plus 2025, 2/4-Series and Omni QLED 2025, and Ember Artline 2026), and later Android-based Fire OS TVs.
+- **Not supported (Fire OS 6 and older):** Herald requires Android 8 (API 26) or later. Fire OS 6 (Android 7.1, API 25) and older devices (such as Fire TV Stick 4K 1st gen 2018 and Cube 1st gen) cannot install the APK.
+- **Not supported (Vega OS):** Amazon's Linux-based Vega OS devices (including Fire TV Stick 4K Select 2025, Fire TV Stick HD 2026, and Fire TV Stick 4K 3rd gen 2026) do not run Android apps and accept no Android APKs. Check **Settings → My Fire TV → About** on the device: supported Fire TVs list a Fire OS 7 or Fire OS 8 version.
+
+### Choose a Fire TV edition
+
+- **Standard (`herald-<version>.apk`, recommended default):** Use Downloader code **`7352769`** or `herald.tbrkr.co/dl/standard`. Includes cards, live cameras, Quick Controls, status chips, announcements, and Home Assistant controls without requiring Accessibility setup. Every edition can open the HUD (`herald.set_hud`) and focus parked camera monitors (`herald.focus_monitor`) from Home Assistant. Do not install the Google Play edition on Fire TV.
+- **Remote shortcut (`herald-<version>-remote-shortcut.apk`, optional advanced):** Use Downloader code **`9414112`** or `herald.tbrkr.co/dl/remote-shortcut` if you want **Hold Back** or learned Alexa Voice Remote buttons (plus optional Usage Access and Notification Access). Fire OS 8's Accessibility settings screen hides third-party services and lists only Amazon's built-in options, so turn on `MonitorShortcut` over ADB (preserving any existing entries if `settings get secure enabled_accessibility_services` is non-empty):
+
+```sh
+adb shell settings put secure enabled_accessibility_services co.tbrkr.herald/co.tbrkr.herald.MonitorShortcut
+adb shell settings put secure accessibility_enabled 1
+```
+
+Once enabled, `MonitorShortcut` stays bound across cold reboots and standby. If Fire OS turns it off (for example after a force stop), Home Assistant's **Remote shortcut is off** (`shortcut_off`) repair can turn it back on over local ADB.
+
+Alexa Voice Remote button support verified on Fire OS 8 with `MonitorShortcut`:
+
+| Alexa Voice Remote button | Reaches Herald | Notes |
+|---|---|---|
+| **Back** | Yes | Supports **Hold Back** (`filtering: true`) and learned actions |
+| **D-pad** (Up, Down, Left, Right) | Yes | Can be learned, though usually best left for normal navigation |
+| **Menu** (three lines) | Yes | Reaches Herald (`KEYCODE_MENU`, 82) |
+| **Rewind**, **Play / Pause**, **Fast Forward** | Yes | Reach Herald (`89`, `85`, `90`) |
+| **Volume Mute** | Yes | Reaches Herald (`164`) |
+| **Home** | No | Intercepted by Fire OS before Accessibility |
+| **Voice** (Alexa) | No | Intercepted by the Alexa voice stack |
+| **Volume Up / Volume Down** | No | Handled by Fire OS Device Control over IR or HDMI-CEC |
+| **4 branded App buttons** | No | Intercepted by Fire OS before Accessibility |
+
+Use **Remote → Remote keys → Test a button** to check any button on your remote.
+
+### Sideload on Fire TV
+
+- **Downloader (no computer required):** Install **Downloader** by AFTVnews from the Amazon Appstore. On the Fire TV, open **Settings → My Fire TV → About**, select the device name 7 times to unlock **Developer Options**, then open **Developer Options → Install unknown apps** and turn it on for **Downloader**. Open Downloader, enter **`7352769`** (`herald.tbrkr.co/dl/standard`) for **Standard** or **`9414112`** (`herald.tbrkr.co/dl/remote-shortcut`) for **Remote shortcut**, install the APK, and open Herald.
+- **ADB from a computer:** Turn on **Developer Options → ADB Debugging**, connect to `<fire-tv-ip>:5555`, and install the APK with `adb install -r herald-<version>.apk` (or use `tools/install-adb.sh <fire-tv-ip> --start-receiving`; see [Advanced ADB installation](ADB.md)).
+
+### First-run setup and overlay permission
+
+Fire TV has no Settings toggle for **Display over other apps** (`SYSTEM_ALERT_WINDOW`), and its App Info screen has no overlay switch. You can still finish setup with Home Assistant without a computer:
+
+1. Open **Herald → Setup** on the Fire TV and choose **Start receiving** (confirm starting without cards for now).
+2. Open **Pairing & clients → Pair an app or script** on the Fire TV so the 6-digit code appears inside Herald.
+3. In Home Assistant (**Settings → Devices & services**), add the Fire TV (discovered over mDNS as `_herald._tcp.local`, or enter its IP and port manually), verify the fingerprint, and enter the code.
+4. On the Fire TV, enable ADB Debugging if it is not already on: **Settings → My Fire TV → About**, select the device name 7 times, then open **Developer Options → ADB Debugging**.
+5. On the paired TV entry in Home Assistant, open **Configure → TV settings → TV app updates (ADB)** and turn on ADB updates. Check the MD5 fingerprint and accept **Allow USB debugging?** on the Fire TV.
+6. Open the **Overlay permission is missing** repair in Home Assistant and submit the fix to grant overlay access over local ADB.
+
+If you prefer to grant overlay permission from a computer over ADB instead:
+
+```sh
+adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow
+adb shell cmd appops write-settings
+```
+
+Running `cmd appops write-settings` flushes the grant to disk so an immediate reboot does not drop it.
+
+### Staying alive on Fire OS
+
+- **Doze exemption:** Fire TV has no battery optimization screen for Herald. From a computer, exempt Herald from Doze with:
+
+```sh
+adb shell dumpsys deviceidle whitelist +co.tbrkr.herald
+```
+
+- **Home Assistant restart recovery:** Keep **Restart Herald over ADB if it stops answering** turned on under **Configure → TV settings → TV app updates (ADB)** so Home Assistant can restart Herald over local ADB if it stops answering for 2 minutes while the TV is awake.
+- **Cold reboot and standby behavior:** Both `SYSTEM_ALERT_WINDOW` and `MonitorShortcut` survive reboots, and Herald starts automatically after a reboot. On Fire OS 8, Amazon runs more than 90 serialized system and app boot receivers before user apps, so expect Herald to start answering roughly 2 to 3 minutes after a cold reboot. Standby keeps Herald running and responsive without a restart.
+
+### Herald Pro on Fire TV
+
+Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrkr.co` ($5.99 one-time for your whole household, verified offline on the TV), with no Google Play Billing or Amazon In-App Purchasing required. Open **Herald → Herald Pro → Activate by phone** on the Fire TV and scan the QR code (or enter the code at `herald.tbrkr.co/activate`). If you already activated Herald Pro on another TV or in Home Assistant, Home Assistant automatically syncs your household license to the Fire TV after pairing.
 
 ### Install with ADB
 

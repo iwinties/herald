@@ -2998,7 +2998,7 @@ def port_listening():
 def herald_service_running():
     return ".HeraldService" in shell("dumpsys", "activity", "services", pkg)
 
-SECTIONS = ["Setup", "Pairing & clients", "Looks", "Categories", "Display", "Sound & voice", "Integrations",
+SECTIONS = ["Setup", "Pairing & clients", "Looks", "Categories", "Display", "Remote", "Sound & voice", "Integrations",
             "Status", "Herald Pro", "About"]
 
 def goto_section(name):
@@ -3029,20 +3029,13 @@ def settings_category_editor():
     require(focused().startswith("Look"), "category editor did not open")
 
 def select_shortcut_mode(label):
-    # Display → More options → Remote shortcut → the mode list (the API has no route for the classic mode).
-    goto_section("Display")
+    # Remote → Remote shortcut → the mode list (the API has no route for the classic mode).
+    goto_section("Remote")
     key("DPAD_RIGHT")
-    for step in range(80):
-        current = focused()
-        if current.startswith("More options"):
-            key("DPAD_CENTER")
-            time.sleep(0.5)
-            if focused() in SECTIONS:
-                key("DPAD_RIGHT")
-            continue
-        if current == "Remote shortcut":
+    for step in range(20):
+        if focused() == "Remote shortcut":
             break
-        require(step < 79, "Remote shortcut row not reached")
+        require(step < 19, "Remote shortcut row not reached")
         key("DPAD_DOWN")
     key("DPAD_CENTER")
     time.sleep(0.5)
@@ -3242,7 +3235,9 @@ def addon_free():
         if "Hold OK" in offered:
             require(request("status")["remote_shortcut"].get("mode") == "hold_ok", "Hold OK not selected")
             key("BACK")
-            require(focused() == "Display", "Back from Display rows did not return to the sections")
+            require(focused() == "Remote", "Back from Remote rows did not return to the sections")
+            key("DPAD_UP")
+            require(focused() == "Display", "Display not above Remote")
             key("DPAD_UP")
             require(focused() == "Categories", "Categories not above Display")
             key("DPAD_RIGHT")

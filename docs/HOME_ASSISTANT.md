@@ -188,6 +188,8 @@ Home Assistant checks `style_v2` and prompts you to update before sending unsupp
 
 If a TV that was on stops answering for 15 minutes, Home Assistant offers a repair. It checks again and reports whether the TV is offline or Herald isn’t answering. With ADB restart enabled, it can request a restart. The repair clears when the TV answers.
 
+Whenever a paired TV reports `overlay_allowed` as false, Home Assistant immediately raises an **Overlay permission is missing** repair. When **Configure → TV settings → TV app updates (ADB)** is enabled for that TV, the repair offers a one-click fix over local ADB that grants `SYSTEM_ALERT_WINDOW` (and flushes `appops` settings) and clears once the TV confirms overlay access. On Fire TV, where no Settings toggle exists for overlays, users can start receiving and pair first via **Pairing & clients → Pair an app or script** before granting overlay permission through this repair; see [Amazon Fire TV](SETUP.md#amazon-fire-tv).
+
 #### TV state and control
 
 Every paired TV has a free `media_player.<tv>` and a list of installed apps (`source_list`).
@@ -506,7 +508,7 @@ conditions:
     state: long_press_start
 ```
 
-Manage keys on the TV under **Display → More options → Remote keys** or in Home Assistant under **Configure → TV settings → Remote keys**. In Home Assistant, choose **Add key → Start listening** and press the button within 20 seconds.
+Manage keys on the TV under **Remote → Remote keys** or in Home Assistant under **Configure → TV settings → Remote keys**. In Home Assistant, choose **Add key → Start listening** and press the button within 20 seconds.
 
 ### Blueprints
 

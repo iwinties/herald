@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ResolveInfo;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -51,8 +52,10 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
@@ -77,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.9.1";
+    static final String VERSION = "0.9.2";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -177,6 +180,8 @@ public class HeraldService extends Service implements Backend {
     private final Map<String, Job> synthesizing = new ConcurrentHashMap<String, Job>();
     private final Semaphore connections = new Semaphore(MAX_CONNECTIONS);
     private final Object engineLock = new Object();
+    private final Set<String> failedTtsEngines = new LinkedHashSet<>(); // guarded by engineLock
+    private String ttsEnginePackage;   // guarded by engineLock
     private TextToSpeech tts;          // guarded by engineLock
     private int engineGeneration;      // guarded by engineLock
     private long engineStarted;        // guarded by engineLock
@@ -670,6 +675,7 @@ public class HeraldService extends Service implements Backend {
         synchronized (engineLock) {
             if (tts != null) tts.shutdown();
             tts = null;
+            ttsEnginePackage = null;
             ttsReady = false;
         }
         synchronized (videoFocus) {
@@ -1205,8 +1211,75 @@ public class HeraldService extends Service implements Backend {
 
     // ---- Speech engine ----
 
+    /** Package names of installed TTS services in resolver order, deduplicated. */
+    @SuppressWarnings("deprecation") // queryIntentServices(Intent, int) runs on API 26-36.
+    private List<String> installedTtsEngines() {
+        Set<String> found = new LinkedHashSet<>();
+        try {
+            List<ResolveInfo> resolved = getPackageManager().queryIntentServices(
+                    new Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0);
+            if (resolved != null) {
+                for (ResolveInfo ri : resolved) {
+                    if (ri == null || ri.serviceInfo == null || ri.serviceInfo.packageName == null) continue;
+                    String pkg = ri.serviceInfo.packageName.trim();
+                    if (!pkg.isEmpty()) found.add(pkg);
+                }
+            }
+        } catch (RuntimeException ignored) { }
+        return new ArrayList<>(found);
+    }
+
+    private String defaultTtsEngine() {
+        try {
+            String def = android.provider.Settings.Secure.getString(getContentResolver(), "tts_default_synth");
+            if (def == null) return null;
+            def = def.trim();
+            return def.isEmpty() ? null : def;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    private static String defaultEngineOf(TextToSpeech engine) {
+        if (engine == null) return null;
+        try {
+            String def = engine.getDefaultEngine();
+            if (def == null) return null;
+            def = def.trim();
+            return def.isEmpty() ? null : def;
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /** Caller holds engineLock. */
+    private String activeTtsEngineLocked() {
+        if (ttsEnginePackage != null && !ttsEnginePackage.isEmpty()) return ttsEnginePackage;
+        return defaultEngineOf(tts);
+    }
+
+    private void noteTtsFailure(String pkg) {
+        String failed = pkg == null ? "" : pkg.trim();
+        if (failed.isEmpty()) return;
+        Log.w(TAG, "speech engine failed: " + failed);
+        List<String> installed = installedTtsEngines();
+        synchronized (engineLock) {
+            failedTtsEngines.add(failed);
+            boolean anyEligible = false;
+            for (String candidate : installed) {
+                if (!AnnounceSpec.isBrokenTtsEngine(candidate) && !failedTtsEngines.contains(candidate)) {
+                    anyEligible = true;
+                    break;
+                }
+            }
+            if (!anyEligible) failedTtsEngines.clear();
+        }
+    }
+
     /** Main thread only: replaces the speech engine instance. */
     private void newEngine() {
+        List<String> installed = installedTtsEngines();
+        String configuredDefault = defaultTtsEngine();
         synchronized (engineLock) {
             if (tts != null) {
                 try {
@@ -1219,19 +1292,42 @@ public class HeraldService extends Service implements Backend {
             enginePending = true;
             engineStarted = SystemClock.elapsedRealtime();
             final int generation = ++engineGeneration;
-            TextToSpeech t = new TextToSpeech(this, status -> engineInit(generation, status));
+            String effectiveDefault;
+            if (configuredDefault != null) {
+                effectiveDefault = configuredDefault;
+            } else if (installed.contains(AnnounceSpec.BROKEN_OEM_TTS)) {
+                effectiveDefault = AnnounceSpec.BROKEN_OEM_TTS;
+            } else if (!failedTtsEngines.isEmpty()) {
+                effectiveDefault = null;
+            } else {
+                effectiveDefault = installed.isEmpty() ? null : installed.get(0);
+            }
+            String chosen = AnnounceSpec.chooseTtsEngine(effectiveDefault, installed, failedTtsEngines);
+            TextToSpeech t = chosen != null
+                    ? new TextToSpeech(this, status -> engineInit(generation, status), chosen)
+                    : new TextToSpeech(this, status -> engineInit(generation, status));
             t.setOnUtteranceProgressListener(progress);
             tts = t;
+            if (chosen != null) {
+                ttsEnginePackage = chosen;
+            } else {
+                String actualDefault = defaultEngineOf(t);
+                ttsEnginePackage = actualDefault != null ? actualDefault : effectiveDefault;
+            }
         }
     }
 
     private void engineInit(int generation, int status) {
+        String pkg;
         synchronized (engineLock) {
             if (generation != engineGeneration) return;
             enginePending = false;
             ttsReady = status == TextToSpeech.SUCCESS;
+            if (ttsEnginePackage == null) ttsEnginePackage = defaultEngineOf(tts);
+            pkg = ttsEnginePackage;
         }
-        Log.i(TAG, "speech engine init status " + status);
+        Log.i(TAG, "speech engine init status " + status + (pkg != null ? " engine " + pkg : ""));
+        if (status != TextToSpeech.SUCCESS && pkg != null) noteTtsFailure(pkg);
     }
 
     /** Any thread: a new engine instance, unless the current one is still starting. */
@@ -1344,19 +1440,46 @@ public class HeraldService extends Service implements Backend {
             return j.recording;
         }
         if (j.speech == null) return null; // Internal chime-only job.
+        boolean synthStartFailed = false;
+        String failedEngine = null;
         synchronized (enqueue) {
             if (stopped(j)) throw new IOException();
             speechDir.mkdirs();
             synthesizing.put(j.id, j);
             synchronized (engineLock) {
-                if (tts == null || tts.synthesizeToFile(j.spec.text, new Bundle(), j.speech, j.id) != TextToSpeech.SUCCESS) {
+                if (tts == null) {
                     renewEngine();
                     throw new IOException();
                 }
+                int synthResult;
+                try {
+                    synthResult = tts.synthesizeToFile(j.spec.text, new Bundle(), j.speech, j.id);
+                } catch (RuntimeException e) {
+                    synthResult = TextToSpeech.ERROR;
+                }
+                if (synthResult != TextToSpeech.SUCCESS) {
+                    failedEngine = activeTtsEngineLocked();
+                    synthStartFailed = true;
+                }
             }
         }
+        if (synthStartFailed) {
+            noteTtsFailure(failedEngine);
+            renewEngine();
+            throw new IOException();
+        }
         if (!await(j.synthesized, SYNTH_TIMEOUT_MS) || j.error != null || j.speech.length() == 0) {
-            synchronized (engineLock) { if (tts != null) tts.stop(); }
+            boolean cancelled = stopped(j);
+            synchronized (engineLock) {
+                if (tts != null) {
+                    if (!cancelled) failedEngine = activeTtsEngineLocked();
+                    try { tts.stop(); } catch (RuntimeException ignored) { }
+                }
+            }
+            if (!cancelled) {
+                noteTtsFailure(failedEngine);
+                renewEngine();
+            }
             throw new IOException();
         }
         return j.speech;

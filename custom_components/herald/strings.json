@@ -525,7 +525,7 @@
     },
     "shortcut_off": {
       "title": "Remote shortcut is off on {name}",
-      "description": "Android turned off the remote shortcut. On your TV, open Settings → Accessibility and turn on Herald, or Herald Remote Keys if you use the add-on. Look under System or Device Preferences if needed. To stop using shortcuts, choose Display → More options → Remote shortcut → Off in Herald and remove any Remote keys."
+      "description": "Android turned off the remote shortcut. On your TV, open Settings → Accessibility and turn on Herald, or Herald Remote Keys if you use the add-on. Look under System or Device Preferences if needed. To stop using shortcuts, choose Remote → Remote shortcut → Off in Herald and remove any Remote keys."
     },
     "shortcut_off_fix": {
       "title": "Remote shortcut is off on {name}",

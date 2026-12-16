@@ -2,7 +2,7 @@
 
 Use this guide to install from a computer or set up a TV without its remote. For a regular install, follow the [TV setup guide](SETUP.md#sideload-the-tv-app).
 
-Turn on developer options and debugging on the TV.
+Turn on developer options and debugging on the TV. On Fire TV, open **Settings → My Fire TV → About**, select the device name 7 times, and turn on **Developer Options → ADB Debugging**.
 
 - **Wireless.** Choose **Wireless debugging → Pair device with pairing code**. Run `adb pair <box>:<pairing-port>` and enter the code at the prompt. For the next step, use the **connection** port on the Wireless debugging screen.
 - **USB.** Approve your computer on the TV and use the serial from `adb devices`.
@@ -60,6 +60,7 @@ sha256sum -c "$apk.sha256"
 adb connect "$serial"
 adb -s "$serial" install -r "$apk"
 adb -s "$serial" shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow
+adb -s "$serial" shell cmd appops write-settings
 adb -s "$serial" shell dumpsys deviceidle whitelist +co.tbrkr.herald
 adb -s "$serial" shell am start -W -n co.tbrkr.herald/.SettingsActivity
 result=$(adb -s "$serial" shell am broadcast -a co.tbrkr.herald.action.ENABLE_RECEIVING \

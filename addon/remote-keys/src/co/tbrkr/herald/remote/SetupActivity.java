@@ -255,8 +255,7 @@ public final class SetupActivity extends Activity {
                 break;
             default:
                 show(state, "Remote Keys is on",
-                        "Connected to Herald. Choose the shortcut and learned keys in Herald's Settings, under "
-                                + "Display \u2192 More options.",
+                        "Connected to Herald. Choose the shortcut and learned keys in Herald's Settings, under Remote.",
                         "Open Herald");
                 info = (status.filtering ? "Listening for your keys" : "Idle until a shortcut can act")
                         + " · " + status.keys + (status.keys == 1 ? " learned key" : " learned keys");

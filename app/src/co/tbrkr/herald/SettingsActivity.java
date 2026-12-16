@@ -1,7 +1,7 @@
 package co.tbrkr.herald;
 
 import android.app.Activity;
-import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -25,6 +25,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
@@ -74,7 +75,7 @@ public final class SettingsActivity extends Activity {
     private boolean receiving;
     private String receivingStatus;
     private TestCard testCard;
-    private AlertDialog keyTest;
+    private Dialog keyTest;
     private FrameLayout liveLookOverlay;
     private View previewTile;
     private final Runnable endPreview = this::dismissLookPreview;
@@ -753,72 +754,125 @@ public final class SettingsActivity extends Activity {
     }
     private void feedback(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
 
-    private AlertDialog showStyledDialog(String title, boolean goldHeader, View bodyView,
-                                         String negLabel, String posLabel, boolean posGold,
-                                         boolean focusPos, Runnable onPos) {
+    private LinearLayout dialogCard(String title, boolean goldHeader, View bodyView) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(cardBox(0xff182230, 0xff111722, goldHeader ? 0xaaE5B83B : 0xff2f4259, .020f));
         int pad = sh(.032f);
         card.setPadding(pad, sh(.028f), pad, sh(.026f));
 
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        if (goldHeader) {
-            View crown = IconViews.make(this, "mdi:crown", sh(.030f), GOLD_LIGHT, null);
-            if (crown != null) {
-                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(sh(.034f), sh(.034f));
-                clp.rightMargin = sh(.010f);
-                header.addView(crown, clp);
+        if (title != null) {
+            LinearLayout header = new LinearLayout(this);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_VERTICAL);
+            if (goldHeader) {
+                View crown = IconViews.make(this, "mdi:crown", sh(.030f), GOLD_LIGHT, null);
+                if (crown != null) {
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(sh(.034f), sh(.034f));
+                    clp.rightMargin = sh(.010f);
+                    header.addView(crown, clp);
+                }
             }
+            heading(header, title, .031f, TEXT, true);
+            if (goldHeader) {
+                TextView pb = proBadge(false);
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
+                plp.leftMargin = sh(.012f);
+                header.addView(pb, plp);
+            }
+            header.setPadding(0, 0, 0, sh(.016f));
+            card.addView(header, new LinearLayout.LayoutParams(-1, -2));
         }
-        heading(header, title, .031f, TEXT, true);
-        if (goldHeader) {
-            TextView pb = proBadge(false);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
-            plp.leftMargin = sh(.012f);
-            header.addView(pb, plp);
-        }
-        header.setPadding(0, 0, 0, sh(.016f));
-        card.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         if (bodyView != null) {
             android.view.ViewGroup.LayoutParams existingLp = bodyView.getLayoutParams();
             int bodyH = existingLp != null && existingLp.height > 0 ? existingLp.height : -2;
             card.addView(bodyView, new LinearLayout.LayoutParams(-1, bodyH));
         }
+        return card;
+    }
 
-        final AlertDialog[] holder = new AlertDialog[1];
+    private LinearLayout dialogButtonRow(LinearLayout card) {
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+        rlp.topMargin = sh(.024f);
+        card.addView(btnRow, rlp);
+        return btnRow;
+    }
+
+    private Button dialogSecondaryButton(LinearLayout btnRow, String label, int rightMargin, Runnable onClick) {
+        Button btn = new Button(this);
+        styleText(btn);
+        btn.setAllCaps(false);
+        btn.setGravity(Gravity.CENTER);
+        btn.setText(label);
+        btn.setTextColor(TEXT);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_focused}, shape(0xff274560, true));
+        states.addState(new int[0], shapeStroke(0xff1c2532, 0x44ffffff));
+        btn.setBackground(states);
+        btn.setStateListAnimator(null);
+        btn.setPadding(sh(.024f), 0, sh(.024f), 0);
+        btn.setFocusable(true);
+        btn.setOnFocusChangeListener(this::scale);
+        btn.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, sh(.054f));
+        lp.rightMargin = rightMargin;
+        btnRow.addView(btn, lp);
+        return btn;
+    }
+
+    private static void setCtaLabel(LinearLayout btn, String label) {
+        btn.setContentDescription(label);
+        for (int i = btn.getChildCount() - 1; i >= 0; i--) {
+            View child = btn.getChildAt(i);
+            if (child instanceof TextView) {
+                ((TextView) child).setText(label);
+                return;
+            }
+        }
+    }
+
+    private Dialog createFramelessDialog(View card) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dialog.setContentView(card);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            dialog.getWindow().setDimAmount(0.74f);
+        }
+        return dialog;
+    }
+
+    private void presentFramelessDialog(Dialog dialog, int width, View toFocus) {
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            dialog.getWindow().setDimAmount(0.74f);
+            dialog.getWindow().setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+        if (toFocus != null) toFocus.requestFocus();
+    }
+
+    private Dialog showStyledDialog(String title, boolean goldHeader, View bodyView,
+                                    String negLabel, String posLabel, boolean posGold,
+                                    boolean focusPos, Runnable onPos) {
+        LinearLayout card = dialogCard(title, goldHeader, bodyView);
+
+        final Dialog[] holder = new Dialog[1];
         View primaryBtn = null, secondaryBtn = null;
         if (negLabel != null || posLabel != null) {
-            LinearLayout btnRow = new LinearLayout(this);
-            btnRow.setOrientation(LinearLayout.HORIZONTAL);
-            btnRow.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
-            rlp.topMargin = sh(.024f);
-            card.addView(btnRow, rlp);
-
+            LinearLayout btnRow = dialogButtonRow(card);
             if (negLabel != null) {
-                Button neg = new Button(this);
-                styleText(neg);
-                neg.setAllCaps(false);
-                neg.setGravity(Gravity.CENTER);
-                neg.setText(negLabel);
-                neg.setTextColor(TEXT);
-                StateListDrawable ns = new StateListDrawable();
-                ns.addState(new int[]{android.R.attr.state_focused}, shape(0xff274560, true));
-                ns.addState(new int[0], shapeStroke(0xff1c2532, 0x44ffffff));
-                neg.setBackground(ns);
-                neg.setStateListAnimator(null);
-                neg.setPadding(sh(.024f), 0, sh(.024f), 0);
-                neg.setFocusable(true);
-                neg.setOnFocusChangeListener(this::scale);
-                neg.setOnClickListener(v -> { if (holder[0] != null) holder[0].dismiss(); });
-                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(-2, sh(.054f));
-                if (posLabel != null) nlp.rightMargin = sh(.014f);
-                btnRow.addView(neg, nlp);
-                secondaryBtn = neg;
+                secondaryBtn = dialogSecondaryButton(btnRow, negLabel, posLabel != null ? sh(.014f) : 0,
+                        () -> { if (holder[0] != null) holder[0].dismiss(); });
             }
             if (posLabel != null) {
                 LinearLayout pos = accentCtaButton(btnRow, posGold ? "mdi:qrcode-scan" : null, posLabel, posGold, () -> {
@@ -830,18 +884,12 @@ public final class SettingsActivity extends Activity {
             }
         }
 
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(card).create();
+        Dialog dialog = createFramelessDialog(card);
         holder[0] = dialog;
-        dialog.show();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
-            dialog.getWindow().setDimAmount(0.74f);
-            int width = Math.round(getResources().getDisplayMetrics().widthPixels * .46f);
-            dialog.getWindow().setLayout(width, WindowManager.LayoutParams.WRAP_CONTENT);
-        }
+        int width = Math.round(getResources().getDisplayMetrics().widthPixels * .46f);
         View toFocus = focusPos ? (primaryBtn != null ? primaryBtn : secondaryBtn)
                 : (secondaryBtn != null ? secondaryBtn : primaryBtn);
-        if (toFocus != null) toFocus.requestFocus();
+        presentFramelessDialog(dialog, width, toFocus);
         return dialog;
     }
 
@@ -855,7 +903,7 @@ public final class SettingsActivity extends Activity {
         list.setPadding(sh(.004f), sh(.004f), sh(.004f), sh(.004f));
         scroll.addView(list);
 
-        final AlertDialog[] holder = new AlertDialog[1];
+        final Dialog[] holder = new Dialog[1];
         View focusTarget = null;
         for (int i = 0; i < labels.length; i++) {
             final int idx = i;
@@ -896,17 +944,24 @@ public final class SettingsActivity extends Activity {
     }
 
     private void promptProUpgrade(String reason) {
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
+        scroll.setClipToPadding(false);
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
+        body.setClipChildren(false);
+        body.setPadding(sh(.004f), sh(.002f), sh(.004f), sh(.004f));
 
         String headline = SettingsModel.proFeatureHeadline(reason);
         TextView hl = heading(body, headline, .024f, GOLD_TEXT, true);
-        hl.setPadding(0, 0, 0, sh(.012f));
+        hl.setPadding(0, 0, 0, sh(.010f));
 
         String[] perks = new String[]{
-                "Home Assistant dashboards, web cards and live Metrics",
-                "Up to 10 Quick Controls, a two-column grid and live adjustments",
-                "All 44 Looks, animated backgrounds, patterns and new buttons"
+                "Dashboards, web cards and live Metrics over your show",
+                "Up to 10 Quick Controls, two-column grid, two actions per tile and live adjustments",
+                "Up to 16 remote keys with press, hold and double-press actions plus Home and Back commands",
+                "Camera actions (up to 6 buttons per camera) and automatic motion follow",
+                "All 44 Looks, animated backgrounds, custom typography, patterns and button styles"
         };
         for (String perk : perks) {
             LinearLayout item = new LinearLayout(this);
@@ -921,11 +976,11 @@ public final class SettingsActivity extends Activity {
             TextView tv = new TextView(this);
             tv.setText(perk);
             tv.setTextColor(TEXT);
-            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0195f));
-            tv.setLineSpacing(0f, 1.2f);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
+            tv.setLineSpacing(0f, 1.18f);
             item.addView(tv, new LinearLayout.LayoutParams(0, -2, 1f));
             LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
-            ilp.topMargin = sh(.006f);
+            ilp.topMargin = sh(.005f);
             body.addView(item, ilp);
         }
 
@@ -939,10 +994,11 @@ public final class SettingsActivity extends Activity {
         price.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
         price.setLineSpacing(0f, 1.25f);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
-        plp.topMargin = sh(.016f);
+        plp.topMargin = sh(.014f);
         body.addView(price, plp);
+        scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
 
-        showStyledDialog("Herald", true, body, "Not now",
+        showStyledDialog("Herald", true, scroll, "Not now",
                 Entitlements.isPlayBuild() ? "View Herald Pro" : "Activate by phone", true, true, () -> {
                     int proTab = SettingsModel.SECTIONS.indexOf("Herald Pro");
                     if (proTab >= 0) {
@@ -1007,7 +1063,7 @@ public final class SettingsActivity extends Activity {
         }
         text.setText(value);
         text.setSelectAllOnFocus(true);
-        AlertDialog dialog = showStyledDialog(label, false, text, "Cancel", "Save", false, false,
+        Dialog dialog = showStyledDialog(label, false, text, "Cancel", "Save", false, false,
                 () -> save.accept(text.getText().toString()));
         if (secret && dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         text.post(text::requestFocus);
@@ -1183,7 +1239,7 @@ public final class SettingsActivity extends Activity {
             case "Display":
                 groupHeading("Cards");
                 group("display", "max_visible", "night_start", "night_end");
-                groupHeading("Status overlay");
+                groupHeading("HUD & status overlay");
                 group("display", "chip_visibility", "hud_close_visibility", "hud_on_card", "hud_idle_timeout");
                 action("Try HUD", () -> {
                     try { service.openHud(); finish(); }
@@ -1198,10 +1254,19 @@ public final class SettingsActivity extends Activity {
                             "clock_pill", "clock_date", "clock_seconds");
                 }
                 if (moreOptions()) {
-                    monitorShortcut();
-                    group("display", "clock_weight", "clock_format", "clock_stroke", "clock_shadow", "status_edge_inset", "tint_color", "tint_opacity",
-                        "dnd", "pixel_shift", "sticky_cap", "focus_while_playing", "video_decoder");
+                    groupHeading("Clock styling");
+                    group("display", "clock_weight", "clock_format", "clock_stroke", "clock_shadow", "status_edge_inset");
+                    groupHeading("Screen & protection");
+                    group("display", "tint_color", "tint_opacity", "pixel_shift");
+                    groupHeading("Card limits & video");
+                    group("display", "dnd", "sticky_cap", "video_decoder");
                 }
+                break;
+            case "Remote":
+                groupHeading("Remote shortcut");
+                monitorShortcut();
+                groupHeading("Playback & buttons");
+                group("display", "focus_while_playing");
                 break;
             case "Sound & voice":
                 group("audio", "volume_tv", "volume_speaker", "chime");
@@ -1675,17 +1740,41 @@ public final class SettingsActivity extends Activity {
             sample.put("buttons",java.util.Collections.singletonList(Json.fields("id","expand","label","Expand","action","expand")));
         }
         LookPreview scene = new LookPreview(this,new CardSpec(sample,settings),false);
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(scene).setNegativeButton("Close",null)
-                .setPositiveButton(resize ? (scene.isExpanded() ? "Minimize" : "Expand") : "Replay",null).setNeutralButton("Leave",null).create();
-        dialog.setOnShowListener(ignored -> {
-            scene.arrive();
-            dialog.getButton(-1).setOnClickListener(v -> {
-                if (resize) dialog.getButton(-1).setText(scene.toggleSize() ? "Minimize" : "Expand");
-                else scene.arrive();
-            });
-            dialog.getButton(-3).setOnClickListener(v -> scene.leave(dialog::dismiss));
+        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
+        int pad = sh(.032f);
+        int width = Math.round(screen.widthPixels * .62f);
+        int sceneW = Math.max(1, width - pad * 2);
+        int maxSceneH = sh(.58f);
+        int sceneH = Math.round((float) sceneW * screen.heightPixels / Math.max(1, screen.widthPixels));
+        if (sceneH > maxSceneH) {
+            sceneH = maxSceneH;
+            sceneW = Math.round((float) sceneH * screen.widthPixels / Math.max(1, screen.heightPixels));
+            width = sceneW + pad * 2;
+        }
+        scene.setLayoutParams(new LinearLayout.LayoutParams(-1, sceneH));
+
+        LinearLayout card = dialogCard("Preview motion", false, scene);
+        LinearLayout btnRow = dialogButtonRow(card);
+        final Dialog[] holder = new Dialog[1];
+        dialogSecondaryButton(btnRow, "Close", sh(.014f), () -> {
+            if (holder[0] != null) holder[0].dismiss();
         });
-        dialog.show();
+        dialogSecondaryButton(btnRow, "Leave", sh(.014f), () -> scene.leave(() -> {
+            if (holder[0] != null && holder[0].isShowing()) holder[0].dismiss();
+        }));
+        final LinearLayout[] primaryRef = new LinearLayout[1];
+        String primaryLabel = resize ? (scene.isExpanded() ? "Minimize" : "Expand") : "Replay";
+        LinearLayout primaryBtn = accentCtaButton(btnRow, null, primaryLabel, false, () -> {
+            if (resize) setCtaLabel(primaryRef[0], scene.toggleSize() ? "Minimize" : "Expand");
+            else scene.arrive();
+        });
+        primaryBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.054f)));
+        primaryRef[0] = primaryBtn;
+
+        Dialog dialog = createFramelessDialog(card);
+        holder[0] = dialog;
+        dialog.setOnShowListener(ignored -> scene.arrive());
+        presentFramelessDialog(dialog, width, primaryBtn);
     }
 
     private void typographyControls(Settings settings, Look look, String categoryId, Map<String,Object> saved) {
@@ -1726,12 +1815,13 @@ public final class SettingsActivity extends Activity {
             Map<String,Object> saved, Consumer<Map<String,Object>> save) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(sh(.025f), sh(.015f), sh(.025f), 0);
+        panel.setPadding(sh(.004f), sh(.006f), sh(.004f), sh(.006f));
         String example = role.equals("body") ? "A package has arrived." : role.equals("button")
                 ? "Remind me" : role.equals("chip") ? "Porch light" : "Front door";
         TextView sample = heading(panel, example, .03f, TEXT, false);
         sample.setMaxLines(2);
         sample.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        sample.setPadding(0, 0, 0, sh(.010f));
         Map<String,Object> style = new LinkedHashMap<>(effective);
         style.putAll(saved);
         String[] keys = {role + "_font", role + "_font_weight", role + "_text_scale"};
@@ -1743,6 +1833,7 @@ public final class SettingsActivity extends Activity {
             sample.setTypeface(Fonts.face(type.font, type.weight));
             sample.setTextSize(TypedValue.COMPLEX_UNIT_PX, type.size(Typography.baseSize(style, role, sh(1f))));
         };
+        View firstPicker = null;
         for (int i = 0; i < keys.length; i++) {
             String key = keys[i];
             Object initial = style.get(key);
@@ -1774,15 +1865,38 @@ public final class SettingsActivity extends Activity {
                 }
             });
             panel.addView(picker);
+            if (firstPicker == null) firstPicker = picker;
         }
         if (!activeEntitlements().isPro())
             heading(panel, "Preview for free. Saving custom typography requires Pro.", .018f, MUTED, false);
         ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
         scroll.addView(panel);
-        new AlertDialog.Builder(this).setTitle(title).setView(scroll).setNegativeButton("Cancel", null)
-                .setNeutralButton("Reset", (d, w) -> act(() -> save.accept(Json.fields(
-                        keys[0], null, keys[1], null, keys[2], null))))
-                .setPositiveButton("Save", (d, w) -> { if (!patch.isEmpty()) act(() -> save.accept(patch)); }).show();
+
+        LinearLayout card = dialogCard(title, false, scroll);
+        LinearLayout btnRow = dialogButtonRow(card);
+        final Dialog[] holder = new Dialog[1];
+        dialogSecondaryButton(btnRow, "Cancel", sh(.014f), () -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        dialogSecondaryButton(btnRow, "Reset", sh(.014f), () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            act(() -> save.accept(Json.fields(keys[0], null, keys[1], null, keys[2], null)));
+        });
+        LinearLayout saveBtn = accentCtaButton(btnRow, null, "Save", false, () -> {
+            if (holder[0] != null) holder[0].dismiss();
+            if (!patch.isEmpty()) save.accept(patch);
+        });
+        saveBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.054f)));
+
+        Dialog dialog = createFramelessDialog(card);
+        holder[0] = dialog;
+        int width = Math.round(getResources().getDisplayMetrics().widthPixels * .46f);
+        presentFramelessDialog(dialog, width, firstPicker != null ? firstPicker : saveBtn);
+        if (firstPicker != null) {
+            final View target = firstPicker;
+            target.post(target::requestFocus);
+        }
         preview.run();
     }
 
@@ -2408,9 +2522,12 @@ public final class SettingsActivity extends Activity {
         // The Remote shortcut edition's MonitorShortcut, or the Herald Remote Keys add-on (PLAN-20261215-remote-keys-addon T03).
         String provider = RemoteShortcutHost.provider(this);
         if (provider == null) {
-            if ("standard".equals(HeraldService.detectEdition(this))) {
-                line("To test or assign buttons, install the Herald Remote Keys add-on or the Remote shortcut APK. See About → Update Herald.");
+            if ("play".equals(HeraldService.detectEdition(this))) {
+                line("To test or assign remote buttons, install the Herald Remote Keys add-on.");
+            } else {
+                line("To test or assign remote buttons, install the Herald Remote Keys add-on or the Remote shortcut APK. See About → Update Herald.");
             }
+            line("You can also open the HUD or parked cameras without extra permissions using a remote mapper such as tvQuickActions, Button Mapper or Projectivy.");
             return;
         }
         boolean authorized = RemoteShortcutHost.available(this);
@@ -2592,7 +2709,7 @@ public final class SettingsActivity extends Activity {
         }
         TextView message = keyTestMessage("Press a spare button within 20 seconds. "
                 + "Press OK or Back to cancel. Nothing is saved.");
-        AlertDialog wait = showStyledDialog("Test a button", false, message, "Cancel", null, false, false, null);
+        Dialog wait = showStyledDialog("Test a button", false, message, "Cancel", null, false, false, null);
         keyTest = wait;
         Runnable timeout = () -> capture.complete(null);
         wait.setOnDismissListener(dialog -> {
@@ -2612,7 +2729,7 @@ public final class SettingsActivity extends Activity {
             else summary = RemoteKeys.testResult(herald.storedRemoteKeys(),
                     ((Number) result.get("key_code")).intValue(), (String) result.get("device"),
                     (String) result.get("key_name"));
-            AlertDialog done = showStyledDialog("Button test", false, keyTestMessage(summary),
+            Dialog done = showStyledDialog("Button test", false, keyTestMessage(summary),
                     "Done", "Test again", false, false, () -> testRemoteButton(herald));
             keyTest = done;
             done.setOnDismissListener(dialog -> {
@@ -2750,7 +2867,7 @@ public final class SettingsActivity extends Activity {
         list.setClipChildren(false);
         list.setPadding(sh(.004f), sh(.004f), sh(.004f), sh(.004f));
         scroll.addView(list);
-        AlertDialog[] holder = new AlertDialog[1];
+        Dialog[] holder = new Dialog[1];
         String[][] gestures = {{"press", "Press", m.press}, {"hold", "Hold", m.hold}, {"double", "Double press", m.dbl}};
         View first = null;
         for (String[] g : gestures) {
@@ -2793,7 +2910,7 @@ public final class SettingsActivity extends Activity {
         }
     }
 
-    private View editorRow(LinearLayout list, AlertDialog[] holder, String title, String value, Runnable pick) {
+    private View editorRow(LinearLayout list, Dialog[] holder, String title, String value, Runnable pick) {
         LinearLayout row = new LinearLayout(this) {
             @Override public CharSequence getAccessibilityClassName() { return Button.class.getName(); }
         };
@@ -2927,16 +3044,14 @@ public final class SettingsActivity extends Activity {
     }
 
     private void addProFeatureGrid(boolean unlocked) {
-        boolean remote = RemoteShortcutHost.supportedByBuildOrAddon(this);
         if (!unlocked) action("Try a sample room · no changes to your devices", this::demoRoom);
         String[][] features = new String[][]{
                 {"mdi:monitor-dashboard", "Dashboards & Metrics", "See dashboards, web cards and live readings over your show."},
-                {"mdi:camera", "Camera actions", "Use up to six buttons, change them per camera and follow motion."},
-                {"mdi:view-grid", "Up to 10 Quick Controls", "Use a two-column grid, custom panel, clock and slide effect."},
-                remote ? new String[]{"mdi:remote", "Remote keys & scenes", "Run Home Assistant actions with up to 16 remote buttons."}
-                       : new String[]{"mdi:tune-vertical", "Adjust with the remote", "Hold OK to dim lights, adjust thermostats and change fan speeds."},
-                {"mdi:auto-fix", "All 44 Looks", "Add 34 Looks, animated backgrounds and five button styles."},
-                {"mdi:home-automation", "One purchase per home", "Home Assistant shares Pro. Your TVs verify it offline."}
+                {"mdi:camera", "Camera actions", "Use up to six buttons per camera, switch feeds and follow motion."},
+                {"mdi:view-grid", "Quick Controls & adjustments", "Up to 10 tiles, two actions per tile, grid layout, hold OK to adjust and custom panel."},
+                {"mdi:remote", "Remote keys & scenes", "Run Home Assistant actions with up to 16 remote buttons (press, hold, double press) plus Home and Back."},
+                {"mdi:auto-fix", "All 44 Looks & typography", "34 Pro Looks, animated backgrounds, patterns, custom typography and five button styles."},
+                {"mdi:home-automation", "One purchase per home", "Home Assistant shares Pro across paired Android TV, Google TV and Fire TV devices offline."}
         };
         int gap = sh(.014f);
         for (int r = 0; r < 2; r++) {
@@ -2966,8 +3081,9 @@ public final class SettingsActivity extends Activity {
                 iclp.rightMargin = sh(.012f);
                 top.addView(iconCircle, iclp);
 
-                TextView title = heading(top, f[1], .0205f, TEXT, true);
-                title.setSingleLine(true);
+                TextView title = heading(top, f[1], .0195f, TEXT, true);
+                title.setLayoutParams(new LinearLayout.LayoutParams(0, -2, 1f));
+                title.setMaxLines(2);
                 title.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 tile.addView(top);
 
@@ -3317,7 +3433,7 @@ public final class SettingsActivity extends Activity {
             freeFoot.addView(fCheck, flp);
         }
         TextView freeTxt = new TextView(this);
-        freeTxt.setText("Free includes unlimited alerts, up to 4 buttons, live cameras and walls, Cast announcements, 10 Looks, custom Looks and 3 Quick Controls.");
+        freeTxt.setText("Free includes unlimited alerts, up to 4 buttons, live cameras and walls, Cast announcements, 10 Looks, custom Looks, 3 Quick Controls, Companion app pairing and 1 remote shortcut.");
         freeTxt.setTextColor(MUTED);
         freeTxt.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
         freeTxt.setLineSpacing(0f, 1.2f);
@@ -3515,7 +3631,7 @@ public final class SettingsActivity extends Activity {
             TextView switchNote = new TextView(this);
             switchNote.setText(RemoteShortcutHost.supportedByBuildOrAddon(this)
                     ? "Herald Remote Keys runs your remote keys and Home and Back commands. For current app and media details, install the Remote shortcut APK over Herald from herald.tbrkr.co/dl/remote-shortcut (Downloader code 9414112)."
-                    : "For remote keys and Home and Back commands, install the Herald Remote Keys add-on. For current app and media details too, install the Remote shortcut APK over Herald from herald.tbrkr.co/dl/remote-shortcut (Downloader code 9414112).");
+                    : "For remote keys and Home and Back commands, install the Herald Remote Keys add-on from herald.tbrkr.co/dl/remote-keys (Downloader code 9247254). For current app and media details too, install the Remote shortcut APK over Herald from herald.tbrkr.co/dl/remote-shortcut (Downloader code 9414112).");
             switchNote.setTextColor(MUTED);
             switchNote.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
             switchNote.setLineSpacing(0f, 1.25f);
@@ -3531,7 +3647,7 @@ public final class SettingsActivity extends Activity {
         status.setPadding(0, sh(.014f), 0, sh(.014f));
         info.addView(status);
 
-        final AlertDialog[] holder = new AlertDialog[1];
+        final Dialog[] holder = new Dialog[1];
         final LinearLayout[] checkRef = new LinearLayout[1];
         LinearLayout checkBtn = accentCtaButton(info, "mdi:refresh", "Check for update", false, () -> {
             if (checkRef[0] != null) checkRef[0].setEnabled(false);
@@ -3864,30 +3980,56 @@ public final class SettingsActivity extends Activity {
     private void appearancePicker(String key, String title, Object value, List<Object> options, Consumer<Object> save) {
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(sh(.025f), sh(.015f), sh(.025f), 0);
+        panel.setPadding(sh(.004f), sh(.006f), sh(.004f), sh(.006f));
         ChipBar sample = new ChipBar(this);
-        panel.addView(sample);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, -2);
+        slp.bottomMargin = sh(.016f);
+        panel.addView(sample, slp);
         boolean custom = key.equals("icon") || key.endsWith("_color");
         EditText input = custom ? new EditText(this) : null;
         android.widget.Spinner picker = custom ? null : new android.widget.Spinner(this);
         TextView hint = new TextView(this);
+        hint.setTextColor(0xffef9a9a);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
+        hint.setLineSpacing(0f, 1.2f);
         if (custom) {
             input.setSingleLine();
+            input.setTextColor(TEXT);
+            input.setHintTextColor(SUBTLE);
+            input.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.023f));
+            input.setBackground(shapeStroke(0xff0e141d, BLUE));
+            input.setPadding(sh(.018f), sh(.014f), sh(.018f), sh(.014f));
             input.setText(value.toString());
             input.setSelectAllOnFocus(true);
             input.setHint(key.equals("icon") ? "mdi:doorbell" : "#RRGGBB or #AARRGGBB");
-            panel.addView(input);
+            panel.addView(input, new LinearLayout.LayoutParams(-1, -2));
         } else {
             android.widget.ArrayAdapter<Object> adapter = new android.widget.ArrayAdapter<>(this,
                     android.R.layout.simple_spinner_dropdown_item, options);
             picker.setAdapter(adapter);
             picker.setSelection(Math.max(0, options.indexOf(value)));
-            panel.addView(picker);
+            panel.addView(picker, new LinearLayout.LayoutParams(-1, -2));
         }
-        panel.addView(hint);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+        hlp.topMargin = sh(.010f);
+        panel.addView(hint, hlp);
+
         java.util.function.Supplier<Object> selected = () -> custom ? input.getText().toString() : picker.getSelectedItem();
-        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title).setView(panel)
-                .setNegativeButton("Cancel", null).setPositiveButton("Save", (d,w) -> act(() -> save.accept(selected.get()))).create();
+        LinearLayout card = dialogCard(title, false, panel);
+        LinearLayout btnRow = dialogButtonRow(card);
+        final Dialog[] holder = new Dialog[1];
+        dialogSecondaryButton(btnRow, "Cancel", sh(.014f), () -> {
+            if (holder[0] != null) holder[0].dismiss();
+        });
+        final LinearLayout[] saveBtnRef = new LinearLayout[1];
+        LinearLayout saveBtn = accentCtaButton(btnRow, null, "Save", false, () -> {
+            if (saveBtnRef[0] != null && !saveBtnRef[0].isEnabled()) return;
+            if (holder[0] != null) holder[0].dismiss();
+            save.accept(selected.get());
+        });
+        saveBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.054f)));
+        saveBtnRef[0] = saveBtn;
+
         Runnable preview = () -> {
             Object next = selected.get();
             Map<String,Object> display = new LinkedHashMap<>(service.settings().display());
@@ -3904,7 +4046,10 @@ public final class SettingsActivity extends Activity {
                            || key.equals("effect_color") || key.equals("effect_highlight_color")
                            || key.equals("stripe_color")) && "auto".equals(next))) valid = false;
             } catch (Settings.Invalid invalid) { valid = false; }
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(valid);
+            saveBtn.setEnabled(valid);
+            saveBtn.setClickable(valid);
+            saveBtn.setFocusable(valid);
+            saveBtn.setAlpha(valid ? 1f : 0.4f);
             hint.setText(valid ? "" : key.equals("icon") ? "Enter a built-in icon or a supported mdi:name." : "Use #RRGGBB or #AARRGGBB with alpha first.");
             sample.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
             if (!valid) return;
@@ -3915,7 +4060,13 @@ public final class SettingsActivity extends Activity {
             sample.render(group, service.settings(), null, new ChipPulse(), sh(1f),
                     getResources().getDisplayMetrics().widthPixels / 2, key.startsWith("clock_") ? display : null);
         };
-        dialog.show();
+
+        Dialog dialog = createFramelessDialog(card);
+        holder[0] = dialog;
+        View focusTarget = custom ? input : picker;
+        int width = Math.round(getResources().getDisplayMetrics().widthPixels * .46f);
+        presentFramelessDialog(dialog, width, focusTarget);
+        focusTarget.post(focusTarget::requestFocus);
         if (custom) input.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) { preview.run(); }
