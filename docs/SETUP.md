@@ -164,7 +164,7 @@ We tested the intents with ADB on the Android TV emulator, not with each mapper.
 
 ## Amazon Fire TV
 
-Herald runs on Amazon Fire TV devices with **Fire OS 7** (Android 9, API 28), **Fire OS 8** (Android 10-11, API 29-30), and later Android-based Fire OS TVs. Verified on real Fire OS 8 hardware (Fire TV Stick 4K 2nd Gen, Fire OS 8.1.8.6 / Android 11).
+Herald runs on Amazon Fire TV devices with **Fire OS 7** (Android 9, API 28), **Fire OS 8** (Android 10-11, API 29-30), and later Android-based Fire OS TVs. Verified on real Fire OS 8 hardware (Fire TV Stick 4K 2nd Gen, Fire OS 8.1.8.6 / Android 11). [Watch the Fire TV setup video](https://youtu.be/048NN7V6bC0) or the [42-second Fire TV Short](https://youtube.com/shorts/iliAflU0zXE).
 
 **Supported vs. unsupported Fire TV devices:**
 

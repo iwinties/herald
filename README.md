@@ -10,7 +10,7 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 **Companion apps for iPhone and Android are in beta** · Pair a phone with the TV by QR code to send cards, photos, voice notes and cameras, and get the TV remote’s reply back on the phone. No Home Assistant needed. Free to join at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta), and feedback from different TVs helps most.
 
-**New here?** Watch the [2-minute setup](https://youtu.be/w-hY7ra9Dtk) or the [90-second demo](https://youtu.be/QezYU7b5qIc). On the TV, the Downloader codes **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), and **`9247254`** (**Remote Keys add-on**) fetch the latest APK.
+**New here?** Watch the [2-minute setup](https://youtu.be/w-hY7ra9Dtk), the [Fire TV setup](https://youtu.be/048NN7V6bC0), or the [90-second demo](https://youtu.be/QezYU7b5qIc). On the TV, the Downloader codes **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), and **`9247254`** (**Remote Keys add-on**) fetch the latest APK.
 
 **Earlier highlight (0.8.0)** · [Try Glass Orchid in Design Studio](https://herald.tbrkr.co/editor.html?ref=github#look.glass-orchid). Choose **Move and resize light → Fill the card** to spread the petals behind the message. [Explore 44 Looks](docs/STYLES.md#named-looks) and compare any design with Free before you save. Previews and YAML are free. Applying the Pro Looks on your TV requires Pro.
 
