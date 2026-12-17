@@ -43,14 +43,11 @@ final class SettingsModel {
         /** remoteKeys: this TV runs learned keys (Remote shortcut edition or the Herald Remote Keys add-on). */
         DemoRoom(String edition, boolean remoteKeys) { keys = remoteKeys || "remote_shortcut".equals(edition); }
 
-        String label(int tile) {
-            switch (tile) {
-                case 0: return "Lamp · " + brightness + "%";
-                case 1: return "Motion · " + (camera == 0 ? "Porch" : "Driveway");
-                case 2: return "Fan · " + (fan ? "On" : "Off");
-                default: return (keys ? "Red key" : "Scene") + (movie ? " · Lights up" : " · Movie night");
-            }
-        }
+        int brightness() { return brightness; }
+        boolean atDriveway() { return camera != 0; }
+        boolean fanOn() { return fan; }
+        boolean usesKeys() { return keys; }
+        boolean movieOn() { return movie; }
 
         void press(int tile) {
             switch (tile) {
@@ -66,9 +63,16 @@ final class SettingsModel {
     static final class ProShowcaseItem {
         final String lookId, lookName, highlight, category, title, message;
         final List<String> buttons;
+        private final int dismissIndex;
 
         ProShowcaseItem(String lookId, String lookName, String highlight, String category,
                         String title, String message, List<String> buttons) {
+            this(lookId, lookName, highlight, category, title, message, buttons, buttons.indexOf("Dismiss"));
+        }
+
+        private ProShowcaseItem(String lookId, String lookName, String highlight, String category,
+                                String title, String message, List<String> buttons, int dismissIndex) {
+            this.dismissIndex = dismissIndex;
             this.lookId = lookId;
             this.lookName = lookName;
             this.highlight = highlight;
@@ -76,6 +80,15 @@ final class SettingsModel {
             this.title = title;
             this.message = message;
             this.buttons = Collections.unmodifiableList(new ArrayList<>(buttons));
+        }
+
+        String buttonAction(int index) { return index == dismissIndex ? "dismiss" : "event"; }
+
+        ProShowcaseItem localized(String[] copy) {
+            if (copy.length != buttons.size() + 3) return this;
+            for (String text : copy) if (text == null || text.trim().isEmpty()) return this;
+            return new ProShowcaseItem(lookId, lookName, copy[0], category, copy[1], copy[2],
+                    Arrays.asList(copy).subList(3, copy.length), dismissIndex);
         }
     }
 

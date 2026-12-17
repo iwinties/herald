@@ -982,7 +982,7 @@ final class CardBoard {
         return true;
     }
 
-    synchronized String replyLabel(CardSpec spec) {
+    synchronized SharedReply.Label replyLabel(CardSpec spec) {
         Entry e = active.get(spec.id);
         return e != null && e.spec == spec && e.shared != null ? e.shared.label() : null;
     }

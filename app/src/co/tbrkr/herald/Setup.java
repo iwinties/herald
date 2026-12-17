@@ -2,31 +2,8 @@ package co.tbrkr.herald;
 
 /** Setup decisions shared by the TV controls and the startup paths. */
 final class Setup {
-    static final String PRIVACY = "The TV app has no accounts, ads or analytics. This TV stores settings, "
-            + "paired client token hashes, its identity, subscriptions and cached media.\n"
-            + "While receiving, this TV shares its name, ID, model, version, pairing status and public certificate "
-            + "fingerprints with devices on your network, even before pairing.\n\n"
-            + "Herald connects to paired clients and the Home Assistant, MQTT, ntfy, media and dashboard servers "
-            + "you choose. Custom fonts may download from Google Fonts.\n"
-            + "When you activate by phone, herald.tbrkr.co gets your TV ID and code. Polar gets both at checkout. "
-            + "Choosing About → Update Herald → Check for update sends a request to herald.tbrkr.co/v1/latest without cookies. "
-            + "The Google Play edition sends purchase details to herald.tbrkr.co for verification.\n"
-            + "Remove a client in Pairing & clients to revoke access. Uninstall Herald to erase its data.\n\n"
-            + "https://github.com/iwinties/herald/blob/main/docs/PRIVACY.md\n"
-            + "Questions? https://github.com/iwinties/herald/issues";
-    static final String OVERLAY_ADB = "This TV has no overlay setting. On a computer, run adb shell appops set "
-            + "co.tbrkr.herald SYSTEM_ALERT_WINDOW allow";
-    static final String BATTERY_ADB = "This TV has no battery setting. On a computer, run adb shell dumpsys "
-            + "deviceidle whitelist +co.tbrkr.herald";
-
-    // Fire OS has no setting for either permission and its App Info screen has no overlay toggle
-    // (PLAN-20261209-fire-tv-support T01).
-    static final String OVERLAY_FIRE_TV = "Fire TV has no overlay setting. Select Start receiving, then "
-            + "Pairing & clients → Pair an app or script. Pair in Home Assistant to grant access over ADB. "
-            + "Or use a computer to run "
-            + "adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow";
-    static final String BATTERY_FIRE_TV = "Fire TV has no battery setting. On a computer, run adb shell dumpsys "
-            + "deviceidle whitelist +co.tbrkr.herald";
+    static final String OVERLAY_COMMAND = "adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow";
+    static final String BATTERY_COMMAND = "adb shell dumpsys deviceidle whitelist +co.tbrkr.herald";
 
     enum Target { PACKAGE_OVERLAY, OVERLAY, APP_DETAILS, BATTERY, ADB }
 
@@ -57,9 +34,6 @@ final class Setup {
         if (Boolean.TRUE.equals(allowed)) return playback ? "Allowed · waiting" : "Allowed";
         return Boolean.FALSE.equals(allowed) ? "Off" : "Check access";
     }
-
-    static String grantStatus(boolean granted) { return granted ? "Allowed" : "Missing"; }
-    static String testCardStatus(boolean overlay) { return overlay ? "Ready" : "Allow overlay access first"; }
 
     static boolean resolveReceiving(Boolean stored, boolean hasDeviceId, boolean hasAuth, boolean hasSettings) {
         return stored != null ? stored : hasDeviceId || hasAuth || hasSettings;
@@ -98,8 +72,6 @@ final class Setup {
         return on ? "On" : "Off";
     }
 
-    static final String RESUMED = "Herald stopped earlier. It’s receiving again.";
-
     /** Status row text for the latest unexpected stop, or null without a complete record. */
     static String lastStop(Object value, java.time.ZoneId zone) {
         if (!(value instanceof java.util.Map)) return null;
@@ -114,10 +86,6 @@ final class Setup {
     static final int PORT_SEARCH = 20;
 
     static String portInUse(int port) { return "Port " + port + " in use"; }
-
-    static String portConflictText(int port) {
-        return "Another app is using port " + port + ", so Herald can't receive. PiPup uses this port by default.";
-    }
 
     /** First port after {@code port}, within PORT_SEARCH and 65535, that is not {@code avoid} and is free; 0 if none. */
     static int nextPort(int port, int avoid, java.util.function.IntPredicate free) {

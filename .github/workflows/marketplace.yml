@@ -1,9 +1,19 @@
 name: Marketplace validation
 
-on: [push, pull_request, workflow_dispatch]
+# Plan bookkeeping under .ai/ is not part of the integration, so pushes that touch only it skip this.
+on:
+  push:
+    paths-ignore: ['.ai/**']
+  pull_request:
+    paths-ignore: ['.ai/**']
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   hassfest:

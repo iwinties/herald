@@ -356,7 +356,7 @@ final class Overlay implements CardBoard.Display {
                             main.postDelayed(clearConfirm, 3500);
                             String prompt = press.button.get("confirm_label") instanceof String
                                     ? (String) press.button.get("confirm_label")
-                                    : "Press OK again · " + press.button.get("label");
+                                    : service.getString(R.string.confirm_again, press.button.get("label"));
                             if (tooltip != null) tooltip.setConfirming(true, prompt);
                             for (ChipBar bar : bars.values()) bar.animatePress(press.id);
                             changed();
@@ -645,7 +645,7 @@ final class Overlay implements CardBoard.Display {
                 && ChipLayout.confirmKey(selectedChip).equals(tipConfirmSig)
                 && SystemClock.uptimeMillis() < confirmUntil;
         String confirmPrompt = btn.get("confirm_label") instanceof String
-                ? (String) btn.get("confirm_label") : "Press OK again · " + label;
+                ? (String) btn.get("confirm_label") : service.getString(R.string.confirm_again, label);
         tooltip.setConfirming(confirming, confirmPrompt);
         tooltip.measure(View.MeasureSpec.makeMeasureSpec(size.x,View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(size.y,View.MeasureSpec.AT_MOST));

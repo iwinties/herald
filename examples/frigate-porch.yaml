@@ -1,0 +1,22 @@
+alias: Porch on TV
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.porch_person_occupancy
+    to: ["on", "off"]
+actions:
+  - if: "{{ trigger.to_state.state == 'on' }}"
+    then:
+      - action: herald.show_card
+        data:
+          entity_id: notify.living_room_tv
+          id: frigate_porch
+          title: Porch
+          category: camera
+          video: {camera: camera.front_door, muted: true}
+          style: {duration: 60, sound: none}
+    else:
+      - action: herald.clear_card
+        data:
+          entity_id: notify.living_room_tv
+          id: frigate_porch

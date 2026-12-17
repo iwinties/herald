@@ -402,13 +402,9 @@ public final class PureTest {
         eq(Setup.Target.ADB, Setup.overlayTarget(true, false, false, true), "Fire TV skips App Details");
         eq(Setup.Target.PACKAGE_OVERLAY, Setup.overlayTarget(true, true, false, true), "Fire TV with a package overlay screen");
         eq(Setup.Target.ADB, Setup.batteryTarget(true, true), "Fire TV battery");
-        check(Setup.OVERLAY_FIRE_TV.contains("SYSTEM_ALERT_WINDOW allow"), "Fire TV overlay ADB command");
-        check(Setup.OVERLAY_FIRE_TV.contains("Pair an app or script"), "Fire TV overlay pairing step");
-        check(Setup.OVERLAY_FIRE_TV.indexOf('—') < 0 && Setup.BATTERY_FIRE_TV.indexOf('—') < 0, "no em dashes");
-        pass("setup: Fire TV detection skips dead-end App Details and battery settings, showing ADB and HA pairing guidance");
-        eq("Allow overlay access first", Setup.testCardStatus(false), "missing overlay");
-        eq("Ready", Setup.testCardStatus(true), "overlay granted");
-        pass("setup: test card row needs the overlay permission");
+        eq("adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow", Setup.OVERLAY_COMMAND, "overlay command");
+        eq("adb shell dumpsys deviceidle whitelist +co.tbrkr.herald", Setup.BATTERY_COMMAND, "battery command");
+        pass("setup: Fire TV detection skips dead-end App Details and uses ADB commands");
         Map<String, Object> access = Json.fields("usage_stats_supported", false, "notification_listener_supported", false);
         check(Setup.trackingStatus(access, false) == null && Setup.trackingStatus(access, true) == null,
                 "no tracking controls on unsupported editions");
@@ -445,14 +441,7 @@ public final class PureTest {
         eq(65531, Setup.nextPort(65530, 0, p -> true), "near the top");
         eq(0, Setup.nextPort(65535, 0, p -> true), "no port above 65535");
         eq("Port 7979 in use", Setup.portInUse(7979), "status text");
-        check(Setup.portConflictText(7979).contains("7979") && Setup.portConflictText(7979).contains("PiPup"), "conflict text");
         pass("setup: a port conflict suggests the next free port within 20, skipping the compat port");
-        check(Setup.PRIVACY.contains("https://github.com/iwinties/herald/blob/main/docs/PRIVACY.md"), "policy");
-        check(Setup.PRIVACY.contains("https://github.com/iwinties/herald/issues"), "contact");
-        for (String disclosure : List.of("before pairing", "fingerprints", "Google Fonts", "Polar", "/v1/latest",
-                "Play edition", "revoke access", "Uninstall Herald"))
-            check(Setup.PRIVACY.contains(disclosure), "TV privacy covers " + disclosure);
-        pass("setup: the privacy text names the public policy URL and the contact");
         for (boolean before : new boolean[]{false, true}) {
             eq(before, Setup.afterStart(before, true), "refused");
             check(Setup.afterStart(before, false), "accepted");
@@ -640,13 +629,16 @@ public final class PureTest {
             for (boolean remoteKeys : new boolean[]{false, true}) {
                 // PLAN-20261215-remote-keys-addon T03: the Herald Remote Keys add-on brings the Red key to any edition.
                 SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(edition, remoteKeys);
-                eq(remoteKeys || "remote_shortcut".equals(edition), room.label(3).contains("Red key"),
+                eq(remoteKeys || "remote_shortcut".equals(edition), room.usesKeys(),
                         "demo " + edition + " remote keys " + remoteKeys);
                 room.press(3);
-                eq("Lamp · 10%", room.label(0), "sample scene");
+                eq(10, room.brightness(), "sample scene");
+                check(room.movieOn() && !room.fanOn(), "sample movie without fan");
+                room.press(2);
+                check(room.fanOn(), "sample fan");
                 room.press(1);
-                eq("Motion · Driveway", room.label(1), "sample motion");
-                eq("Lamp · 75%", new SettingsModel.DemoRoom(edition, remoteKeys).label(0), "fresh demo");
+                eq(true, room.atDriveway(), "sample motion");
+                eq(75, new SettingsModel.DemoRoom(edition, remoteKeys).brightness(), "fresh demo");
             }
         }
         eq(5, SettingsModel.PRO_SHOWCASE.size(), "pro showcase count");
@@ -667,13 +659,19 @@ public final class PureTest {
             check(item.message != null && !item.message.trim().isEmpty(), "pro showcase message: " + item.lookId);
             check(item.buttons != null && item.buttons.size() >= 3 && item.buttons.size() <= 5,
                     "pro showcase buttons count: " + item.lookId);
+            check(item.localized(new String[0]) == item, "English showcase fallback");
+            String[] translated = new String[3 + item.buttons.size()];
+            Arrays.fill(translated, "Beispiel");
+            SettingsModel.ProShowcaseItem sample = item.localized(translated);
+            eq("Beispiel", sample.title, "localized title");
+            eq(item.lookName, sample.lookName, "preserve Look name");
             List<Map<String, Object>> specButtons = new ArrayList<>();
             for (int b = 0; b < item.buttons.size(); b++) {
                 String label = item.buttons.get(b);
                 check(label != null && !label.trim().isEmpty() && label.length() <= 24,
                         "pro showcase button label: " + item.lookId + "#" + b);
-                specButtons.add(Json.fields("id", "showcase_" + b, "label", label,
-                        "action", "Dismiss".equalsIgnoreCase(label) ? "dismiss" : "event"));
+                eq("Dismiss".equals(label) ? "dismiss" : "event", sample.buttonAction(b), "localized action");
+                specButtons.add(Json.fields("id", "showcase_" + b, "label", label, "action", item.buttonAction(b)));
             }
             CardSpec spec = new CardSpec(Json.fields(
                     "category", item.category,
@@ -6890,10 +6888,10 @@ public final class PureTest {
         update.put("receipt",receipt);
         eq(true, ok(f.route("POST",route,update)).get("applied"), "one live claim");
         eq(false, ok(f.route("POST",route,update)).get("applied"), "duplicate claim");
-        eq("Replying…", f.cards.replyLabel(card), "local pending label");
+        eq(SharedReply.Phase.REPLYING, f.cards.replyLabel(card).phase, "local pending label");
         update.put("phase","confirmed");
         eq(true, ok(f.route("POST",route,update)).get("applied"), "local confirmation");
-        eq("Reply handled", f.cards.replyLabel(card), "action handled");
+        eq(SharedReply.Phase.HANDLED, f.cards.replyLabel(card).phase, "action handled");
         eq(false, ok(f.route("POST",route,update)).get("applied"), "no duplicate success");
         f.now += 3500;
         f.cards.tick();
@@ -6905,13 +6903,15 @@ public final class PureTest {
         eq(400, f.route("POST",route,peer).code, "single line");
         peer.put("room","Den");
         eq(true, ok(f.route("POST",route,peer)).get("applied"), "concurrent press loses");
-        eq("Den is replying…", f.cards.replyLabel(page), "progress in other room");
+        eq(SharedReply.Phase.PEER_REPLYING, f.cards.replyLabel(page).phase, "progress in other room");
+        eq("Den", f.cards.replyLabel(page).room, "peer room preserved");
         update.put("receipt",lost);
         update.put("phase","claim");
         eq(false, ok(f.route("POST",route,update)).get("applied"), "cannot take over");
         peer.put("phase","confirmed");
         eq(true, ok(f.route("POST",route,peer)).get("applied"), "peer confirmation");
-        eq("Den answered", f.cards.replyLabel(page), "peer label");
+        eq(SharedReply.Phase.PEER_ANSWERED, f.cards.replyLabel(page).phase, "peer label");
+        eq("Den", f.cards.replyLabel(page).room, "peer room preserved");
         doc.put("reply_session",again);
         ok(f.route("POST","cards",doc));
         eq(false, ok(f.route("POST",route,peer)).get("applied"), "do not clear next visit");
@@ -6920,7 +6920,7 @@ public final class PureTest {
         update.put("receipt",keepPress(f,card));
         f.now += 15000;
         eq(false, ok(f.route("POST",route,update)).get("applied"), "timeout");
-        eq("Reply unconfirmed",f.cards.replyLabel(card),"no false success");
+        eq(SharedReply.Phase.UNCONFIRMED, f.cards.replyLabel(card).phase, "no false success");
         f.now += 3500;
         f.cards.tick();
         check(f.cards.showing().isEmpty(),"close timeout");

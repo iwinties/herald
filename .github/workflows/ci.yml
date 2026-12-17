@@ -1,15 +1,24 @@
 name: Herald CI
 
-'on': [push, pull_request]
+# Plan bookkeeping under .ai/ is not a build or test input, so pushes that touch only it skip CI.
+'on':
+  push:
+    paths-ignore: ['.ai/**']
+  pull_request:
+    paths-ignore: ['.ai/**']
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     # CI_RUNS_ON is a repository variable with a JSON label list. Unset, the job uses a GitHub-hosted runner.
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -62,13 +71,14 @@ jobs:
               python "$suite" || return 1
             done
           }
-          pids=()
-          for engine in chromium firefox webkit; do
-            run_browser_tests "$engine" &
-            pids+=("$!")
-          done
+          # One engine at a time: three browsers in parallel on a shared
+          # self-hosted runner hit the 8.5 s Playwright waits under host load.
+          # Every engine still runs after a failure, so one red run reports
+          # all of them.
           failed=0
-          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          for engine in chromium firefox webkit; do
+            run_browser_tests "$engine" || failed=1
+          done
           exit "$failed"
       - name: Remove temporary signing material
         if: always()

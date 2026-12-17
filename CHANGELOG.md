@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.9.4
+
+<!-- release:v0.9.4 -->
+### Herald TV Companion is now available on iOS
+
+[Download Herald TV Companion for iPhone and iPad on the App Store](https://apps.apple.com/app/id6847168187). Send “Dinner’s ready” from your phone and get a reply from the TV remote. You can use one TV for free, with or without Home Assistant.
+
+[Pair your phone](https://github.com/iwinties/herald/blob/v0.9.4/docs/COMPANION.md#pair-a-phone) · [Join the Android beta](https://herald.tbrkr.co/companion?ref=release#android)
+
+### Set up Herald in your language
+
+TV pairing, permissions, shared replies and Pro previews now follow your TV language in **German, French, Russian and Italian**. Home Assistant adds setup, options and repair text in those four languages and **Spanish**. Some advanced TV settings still use English.
+
+[Deutsch](https://herald.tbrkr.co/de?ref=release) · [Français](https://herald.tbrkr.co/fr?ref=release) · [Русский](https://herald.tbrkr.co/ru?ref=release) · [Italiano](https://herald.tbrkr.co/it?ref=release)
+
+### Two things to try in Home Assistant
+
+- **Show the porch when someone arrives.** The [Frigate example](https://github.com/iwinties/herald/blob/v0.9.4/docs/CAMERAS.md#show-the-porch-while-someone-is-there) uses a zone’s person occupancy sensor. A second visitor won’t reopen the camera. The picture closes when the zone clears or after 60 seconds, whichever comes first. This works with Free.
+- **Use a remote button to trigger an automation.** With Pro, open **Configure → TV settings → Remote buttons (ADB)** and choose one remote and the buttons you want. This experimental option is off by default. It requires a compatible Android TV and network debugging on a trusted network. The TV still performs its usual action. [Setup and example](https://github.com/iwinties/herald/blob/v0.9.4/docs/HOME_ASSISTANT.md#remote-buttons-over-adb)
+
+**Updating** · Install 0.9.4 in Home Assistant, restart Home Assistant and update the TV app to match. Existing pairings carry over.
+
+**TV Downloader codes** · **`7352769`** Standard · **`9414112`** Remote shortcut · **`9247254`** Remote Keys add-on
+
+[Watch the demo](https://youtu.be/QezYU7b5qIc) · [Two-minute setup](https://youtu.be/w-hY7ra9Dtk) · [Fire TV setup](https://youtu.be/048NN7V6bC0)
+<!-- /release -->
+
+### More changes in 0.9.4
+
+- Home Assistant checks the receiver edition before offering Android update and repair actions.
+- See the [copyable porch automation](examples/frigate-porch.yaml) and [remote button privacy notes](docs/PRIVACY.md#remote-buttons-over-adb).
+
 ## 0.9.3
 
 <!-- release:v0.9.3 -->

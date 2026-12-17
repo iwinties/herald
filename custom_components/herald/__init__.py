@@ -5,7 +5,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import pro, webrtc
+from . import adb_remote, pro, webrtc
 from .coordinator import Box
 from .preview import PreviewView
 from .quick_controls import QuickControls, owned_store_for
@@ -76,6 +76,7 @@ async def async_setup_entry(hass, entry):
     box.quick_controls = QuickControls(hass, box)
     await pro.async_sync_box_on_start(hass, box)
     await box.quick_controls.async_start()
+    adb_remote.setup(box)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     return True
 

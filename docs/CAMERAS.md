@@ -6,11 +6,17 @@ Show the front door over a movie. Choose **Coming**, **Leave it**, **Expand** or
 
 Prefer a regular automation? [Copy a doorbell trigger and a reply](../examples/automations.md#doorbell-and-a-reply) or [show both cameras](../examples/automations.md#doorbell-camera-wall). If a local go2rtc feed takes a while to appear, [check WebRTC startup](HOME_ASSISTANT.md#local-webrtc-startup).
 
-In the [0.9 phone preview](COMPANION.md#share-a-camera-on-the-tv), you can also save a source on the TV and open it from a household phone without Home Assistant. That view offers Expand and Dismiss. The speaker actions below use Home Assistant.
+In [Herald TV Companion](COMPANION.md#share-a-camera-on-the-tv), you can also save a source on the TV and open it from a household phone without Home Assistant. That view offers Expand and Dismiss. The speaker actions below use Home Assistant.
+
+## Show the porch while someone is there
+
+In Frigate, configure a porch zone and track people. Enable MQTT and the Frigate integration in Home Assistant. Confirm the zone’s person occupancy binary sensor switches from off to on when someone steps inside the zone. Check that the camera plays on the TV. Paste [this automation](../examples/frigate-porch.yaml) into a new automation’s YAML editor. Replace the binary sensor, camera and **both** notification targets with your entity IDs.
+
+The first occupant opens a silent card in Free. A second person changes the count without reopening the card. When occupancy returns to off, Home Assistant clears just that card. An unavailable sensor sends no clear. The 60-second limit also closes the picture if someone stays longer or a clear is lost. Give each zone its own card ID. For a zone spanning several cameras, this example still shows only the selected camera. [More camera walkthroughs](https://herald.tbrkr.co/camera-guide)
 
 ## Set up one camera
 
-1. Update the TV app and the Home Assistant integration to 0.9.0. Restart Home Assistant after the integration update. Reimport the [doorbell or motion camera blueprint](../blueprints/automation/herald/doorbell_camera_pip.yaml) and review your existing automation.
+1. Update the TV app and the Home Assistant integration to the same [current release](https://github.com/iwinties/herald/releases/latest). Restart Home Assistant after the integration update. Reimport the [doorbell or motion camera blueprint](../blueprints/automation/herald/doorbell_camera_pip.yaml) and review your existing automation.
 2. Choose a doorbell or motion sensor, the camera and one paired TV for your first test. Leaving the TV list empty sends the card to all paired TVs.
 3. For a binary sensor, the card can stay open until motion clears. Set **Longest time on screen** to `0` for that behavior, subject to the TV’s sticky limit. An `event` entity fires on a fresh timestamp. Set **Event type** to a specific value such as `ding` if the same entity reports several events. A zero timeout becomes 30 seconds for events and shortcuts.
 4. Optionally choose a snapshot camera with a timestamp from the past two minutes. A still can fill the gap while live video starts. A missing, stale or inaccessible still does not establish whether the live stream works.

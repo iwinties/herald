@@ -150,9 +150,11 @@ If you enable **Configure → TV settings → TV app updates (ADB)** and choose 
 
 You can also enter a Polar license key in Home Assistant under **Herald settings → Herald Pro** or a paired TV’s **Configure → Herald Pro**. Home Assistant sends the key once to `https://herald.tbrkr.co` for the same signed offline token. Polar.sh processes payments and handles email-verified license lookup in the Polar Customer Portal.
 
+After your TV confirms activation, you can optionally choose where you first heard about Herald. The website uses your existing saved purchase session to accept one answer or skip per order. There is no text field. For up to 30 days the order can record a fixed referral label from an incoming link, whether checkout used a TV code, whether a TV confirmed activation and your selection. Refunding or revoking the purchase removes these details from the report. The report contains only separate totals. No extra device identifier or tracking cookie is added. Your choice has no effect on payment, activation or license features.
+
 ### Website data and retention
 
-The site keeps daily totals for visits, referrer domains, countries, downloads, update checks, activation and checkout steps, purchases and refunds. These counts use no cookies and store no IP addresses. The homepage and `/beta` may also use Cloudflare Web Analytics. It never runs on `/activate`, `/privacy`, in the TV app, or in Herald Companion.
+The site keeps daily totals for visits, referrer domains, countries, downloads, App Store and beta link clicks, update checks, pricing and button visibility, guide links, activation and checkout steps, purchases and refunds. These counts use no cookies and store no IP addresses. All public pages, including activation, Design Studio and the privacy policy, use cookieless Cloudflare Web Analytics to measure page visits and performance. The beacon omits URL query strings and fragments. We do not pass it TV codes, checkout IDs, license keys, designs or survey answers. Herald TV and Herald Companion contain no analytics.
 
 Herald keeps temporary records to complete activation and prevent abuse. The service automatically removes expired records.
 
@@ -166,11 +168,11 @@ Herald keeps temporary records to complete activation and prevent abuse. The ser
 | Optional saved browser session | 90 days |
 | Daily site totals | Up to 180 days |
 
-### Companion beta sign-ups and feedback
+### Companion updates and feedback
 
-If you choose to submit the optional beta sign-up or feedback form on `herald.tbrkr.co/beta`, the site stores only what you enter (your email address for beta invites, chosen platform, optional setup notes or feature votes, and any feedback or optional reply email you submit) along with a UTC date and coarse country code. The service uses a temporary network address hash for hourly rate limiting.
+If you choose to submit the optional updates or feedback form on `herald.tbrkr.co/companion`, the site stores only what you enter (your email address for release notes and beta invitations, chosen platform, optional setup notes or feature votes, and any feedback or optional reply email you submit) along with a UTC date and coarse country code. The service uses a temporary network address hash for hourly rate limiting.
 
-Beta sign-ups and feedback are used solely to send beta invites, review product feedback, and prioritize features. They are never sold or shared with third parties. Request removal anytime through the feedback form or [Herald issues](https://github.com/iwinties/herald/issues).
+We use these submissions to send requested release updates and beta invitations, review product feedback and prioritize features. They are never sold or shared with third parties. Request removal anytime through the feedback form or [Herald issues](https://github.com/iwinties/herald/issues).
 
 After a purchase or activation with a Polar key in your browser, an optional `HttpOnly` cookie (`herald_pro_session`) lets you activate more TVs without retyping the key. It points to a revocable server record holding your Polar key or order token.
 
@@ -205,6 +207,12 @@ Apple processes payments under [the App Store privacy notice](https://www.apple.
 ## What stays on the TV and how to remove it
 
 The TV stores its identity, settings, paired client names and token hashes. Optional features can also store broker credentials, topic subscriptions, their access token, recent subscription positions and cached media. This lets Herald recognize clients, reconnect and reuse media.
+
+### Remote buttons over ADB
+
+When you enable this separate Home Assistant option, Home Assistant uses a local ADB key to check the TV’s input device names and button capabilities. It saves the TV address, ADB port, selected input number, a fingerprint of its name and capabilities, and selected button names. A filter on the TV forwards press and release signals for those buttons only. Home Assistant events include the TV and entry identifiers, button and gesture. Your automations, logs and history can retain those events.
+
+Network debugging grants shell access beyond these buttons. Traditional TCP ADB traffic can be unencrypted. Use only a trusted network. Turn off **Remote buttons (ADB)** in TV settings to stop listening and remove the selection. That leaves the shared ADB key and TV authorization in place for other uses. You can revoke debugging access on the TV.
 
 ### Remote shortcut and Accessibility
 

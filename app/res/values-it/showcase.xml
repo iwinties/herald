@@ -1,0 +1,47 @@
+<resources>
+    <!-- Caption, title, message, then the buttons in the order defined by SettingsModel. -->
+    <string-array name="showcase_aurora_glass">
+        <item>Vetro satinato e pulsanti traslucidi</item>
+        <item>Ingresso</item>
+        <item>Il corriere lascia un pacco davanti alla porta.</item>
+        <item>Arrivo</item>
+        <item>Lascialo lì</item>
+        <item>Tra 30 min</item>
+        <item>Chiudi</item>
+    </string-array>
+    <string-array name="showcase_glass_orchid">
+        <item>Fiore di vetro animato e titolo con grazie</item>
+        <item>Soggiorno</item>
+        <item>Scena serale. Lampade al 25%, luce esterna accesa.</item>
+        <item>Cinema</item>
+        <item>Più luce</item>
+        <item>Spegni tutto</item>
+    </string-array>
+    <string-array name="showcase_northern_lights">
+        <item>Aurora in movimento e pulsanti ovali</item>
+        <item>Consegna effettuata</item>
+        <item>Due pacchi al cancello laterale. Cancello chiuso.</item>
+        <item>Videocamera</item>
+        <item>Apri</item>
+        <item>Tra 15 min</item>
+        <item>Chiudi</item>
+    </string-array>
+    <string-array name="showcase_marquee">
+        <item>Cornice a luci scorrevoli e pulsanti al neon</item>
+        <item>Serata cinema</item>
+        <item>Luci soffuse, tende chiuse e modalità silenziosa.</item>
+        <item>Pausa</item>
+        <item>Luci 40%</item>
+        <item>Sottotitoli</item>
+        <item>Audio</item>
+        <item>Chiudi</item>
+    </string-array>
+    <string-array name="showcase_levitate">
+        <item>Vetro sospeso e titolo a larghezza fissa</item>
+        <item>Solare e batteria</item>
+        <item>Produzione di 4,8 kW. Batteria al 94%, immissione in rete.</item>
+        <item>Energia</item>
+        <item>Carica auto</item>
+        <item>Chiudi</item>
+    </string-array>
+</resources>

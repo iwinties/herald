@@ -1,0 +1,712 @@
+{
+  "title": "Herald",
+  "common": {
+    "pro_all": "Herald Pro è attivo su tutte le TV compatibili ({count}).",
+    "pro_some": "Herald Pro è attivo su {count} TV compatibili su {total}.",
+    "pro_free": "Tutte le TV compatibili usano la versione gratuita ({total}).",
+    "pro_legacy": "TV che richiedono Herald 0.7.0 o una versione successiva per Pro · {count}.",
+    "pro_saved": "Licenza per la casa salvata. Verrà sincronizzata quando abbini una TV.",
+    "pro_empty": "Nessuna TV ancora abbinata.",
+    "pro_play": "Apri Herald sulla TV e scegli Herald Pro per acquistare Pro su Google Play o ripristinare l’acquisto. Home Assistant condivide la licenza offline di casa con le TV abbinate.",
+    "pro_purchase": "[Acquista Herald Supporter (19,99 USD, include Herald Complete per dispositivi mobili) o TV Pro (5,99 USD) con un pagamento unico]({url})",
+    "pro_web": "{purchase}, poi incolla qui sotto la licenza di casa (HRLD1) che hai copiato. Con la versione GitHub puoi anche scegliere «Herald Pro → Attiva dal telefono» sulla TV. Home Assistant condivide la licenza con le TV abbinate. La licenza funziona offline.",
+    "pro_import_play": "Attiva Herald Pro sulla TV, poi scegli **Ricontrolla la TV**.",
+    "pro_import_web": "{purchase}, poi scegli **Herald Pro** qui sotto e incolla la licenza di casa (HRLD1) che hai copiato.",
+    "pro_offline": "TV non raggiungibile. Controlla la connessione e riprova.",
+    "pro_still_free": "La TV indica ancora la versione gratuita."
+  },
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configura Herald",
+        "menu_option_descriptions": {
+          "box": "Associa una TV o un decoder tramite indirizzo.",
+          "speakers": "Imposta le opzioni comuni per la casa."
+        },
+        "menu_options": {
+          "box": "Aggiungi TV",
+          "speakers": "Impostazioni di Herald (altoparlanti, voce e Pro)"
+        }
+      },
+      "box": {
+        "title": "Aggiungi TV",
+        "data": {
+          "host": "Indirizzo TV",
+          "port": "Porta"
+        },
+        "description": "Sulla TV apri Herald → Configurazione. Inserisci host e porta separatamente."
+      },
+      "confirm": {
+        "title": "Associa {name}",
+        "description": "Riattiva la TV all’indirizzo {host}. Continua per visualizzare un codice a sei cifre sulla TV."
+      },
+      "code": {
+        "title": "Inserisci il codice della TV",
+        "description": "Prima di digitare il codice verifica che {fingerprint} corrisponda all’impronta sulla TV.",
+        "data": {
+          "code": "Codice di associazione"
+        }
+      }
+    },
+    "error": {
+      "screen_off": "Accendi lo schermo della TV e riprova.",
+      "wrong_code": "Controlla il codice sulla TV e riprova.",
+      "pairing_disabled": "Consenti l’associazione sulla TV in «Associazione».",
+      "too_many_clients": "L’elenco è pieno. Rimuovi un client inutilizzato in «Associazione» sulla TV.",
+      "expired": "Codice scaduto. Ripeti l’associazione.",
+      "cannot_connect": "Herald non risponde. Controlla indirizzo e porta in Configurazione sulla TV.",
+      "other_app": "Un’altra app ha risposto senza HTTPS. Anche PiPup usa la porta 7979. Sulla TV apri Herald → Configurazione → Usa porta e inserisci qui la nuova porta.",
+      "existing_code": "La TV mostra già un codice. Usalo solo se hai avviato tu l’associazione sulla TV o in Home Assistant. Altrimenti attendi due minuti e ricomincia.",
+      "overlay_required": "Su Android TV consenti la visualizzazione sopra le altre app in Herald → Configurazione. Su Fire TV apri Herald → Associazione → Associa app o script, poi riprova qui con il codice mostrato.",
+      "pairing_locked": "Associazione bloccata. Riprova tra un minuto."
+    },
+    "abort": {
+      "wrong_device": "La TV non corrisponde a quella associata.",
+      "already_configured": "Già configurato.",
+      "unsupported_box": "Servono Herald API 2 e un’impronta del certificato valida.",
+      "invalid_discovery": "Impossibile verificare la TV rilevata. Aggiungila tramite indirizzo.",
+      "reauth_successful": "Associazione rinnovata"
+    },
+    "flow_title": "{name} ({host})"
+  },
+  "options": {
+    "progress": {
+      "checking_camera": "Verifica di avvio, interruzioni e tentativi di usare il flusso di riserva. La scheda si chiude da sola."
+    },
+    "step": {
+      "init": {
+        "title": "Herald",
+        "description": "**{name}**",
+        "menu_options": {
+          "speakers": "Altoparlanti Cast",
+          "voice": "Voce predefinita",
+          "connection_test": "Verifica connessione",
+          "camera_test": "Prova telecamera",
+          "quick_controls": "Quick Controls",
+          "quick_controls_labels": "Etichette Quick Controls",
+          "studio": "Design Studio",
+          "tv_settings": "Impostazioni TV",
+          "pro": "Herald Pro"
+        },
+        "menu_option_descriptions": {
+          "speakers": "Imposta volume e orari notturni.",
+          "voice": "Scegli voce e lingua.",
+          "connection_test": "Verifica versioni e autorizzazioni.",
+          "camera_test": "Prova di 12 secondi senza audio.",
+          "quick_controls": "Scegli comandi e disposizione.",
+          "quick_controls_labels": "Rinomina i comandi solo su questa TV.",
+          "studio": "Copia YAML o importa un design.",
+          "tv_settings": "Gestisci i comandi per questa TV.",
+          "pro": "Gestisci la licenza per la casa."
+        }
+      },
+      "tv_settings": {
+        "title": "Impostazioni TV",
+        "description": "Opzioni per {name}",
+        "menu_options": {
+          "remote_keys": "Tasti del telecomando",
+          "tv_control": "Volume e silenziamento",
+          "adb_updates": "Aggiornamenti app TV (ADB)",
+          "adb_recovery": "Ripristino scorciatoia telecomando (ADB)",
+          "init": "Torna a Herald",
+          "adb_remote": "Tasti del telecomando (ADB)"
+        },
+        "menu_option_descriptions": {
+          "remote_keys": "Assegna una pressione breve o lunga.",
+          "tv_control": "Consenti il controllo da Home Assistant.",
+          "adb_updates": "Configura aggiornamenti e ripristino.",
+          "adb_recovery": "Riattiva i tasti tramite ADB.",
+          "adb_remote": "Avvia automazioni insieme alla normale azione della TV."
+        }
+      },
+      "studio": {
+        "title": "Design Studio",
+        "description": "[Apri Studio]({editor_url}) · [Esempi TV]({recipes_url}) · [Galleria temi]({gallery_url})\n\nCopiare il codice YAML è gratuito. Per condividere un tema serve Pro su questa TV.",
+        "menu_options": {
+          "starter_yaml": "Primi esempi YAML",
+          "monitor_guide": "Monitor telecamere",
+          "import_design": "Importa un design",
+          "share_design": "Condividi un design",
+          "remove_theme": "Rimuovi un tema",
+          "init": "Torna a Herald"
+        },
+        "menu_option_descriptions": {
+          "starter_yaml": "Prova una scheda o un interruttore per la telecamera.",
+          "monitor_guide": "Abbina telecamere e sensori di movimento.",
+          "import_design": "Usa un codice di design o tema.",
+          "share_design": "Crea un codice o pubblica un tema.",
+          "remove_theme": "Revoca un codice condiviso."
+        }
+      },
+      "monitor_guide": {
+        "title": "Monitor telecamere",
+        "description": "TV · `{target}`\n\n{report}\n\n[Prova due telecamere di esempio]({motion_url}) o crea YAML con le tue entità. Durante la modifica non viene eseguito nulla.",
+        "menu_options": {
+          "monitor_pairs": "Crea YAML del monitor",
+          "connection_test": "Verifica connessione",
+          "studio": "Torna a Design Studio"
+        },
+        "menu_option_descriptions": {
+          "monitor_pairs": "Mostra, chiudi e, se vuoi, segui il movimento.",
+          "connection_test": "Aggiorna lo stato dalla TV."
+        }
+      },
+      "monitor_pairs": {
+        "title": "Abbina telecamere",
+        "description": "TV · `{target}`\n\n{report}\n\nScegli due telecamere diverse. Aggiungi entrambi i sensori per seguire il movimento (Pro). Per mostrare e chiudere (Free) lascia i campi vuoti.",
+        "data": {
+          "monitor_id": "ID monitor",
+          "camera_1": "Telecamera 1",
+          "sensor_1": "Sensore di movimento 1",
+          "camera_2": "Telecamera 2",
+          "sensor_2": "Sensore di movimento 2",
+          "motion_only": "Mostra solo in caso di movimento",
+          "seconds": "Intervallo senza movimento"
+        },
+        "data_description": {
+          "monitor_id": "Usa un nuovo ID o quello di un monitor aperto con le stesse telecamere nello stesso ordine.",
+          "motion_only": "Un movimento può riaprire un monitor chiuso. Disattiva per cambiare telecamera solo a monitor aperto.",
+          "seconds": "Quando entrambi i sensori sono a riposo, torna alla telecamera 1 o chiudi il monitor attivato dal movimento."
+        },
+        "submit": "Mostra YAML"
+      },
+      "monitor_yaml": {
+        "title": "YAML del monitor",
+        "description": "TV · `{target}`\n\nCopia Show o Clear in **Strumenti per sviluppatori → Azioni → Modalità YAML**. Controlla l’ID prima di eseguire. [Guida]({guide})\n\n{examples}",
+        "submit": "Torna al monitor telecamere"
+      },
+      "starter_yaml": {
+        "title": "Primi esempi YAML",
+        "description": "Copia questa azione in **Strumenti per sviluppatori → Azioni → Modalità YAML**. Eseguila per mostrare una scheda silenziosa sulla TV.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  title: Laundry is ready\n  message: The washer has finished.\n  announce: false\n  style:\n    duration: 8\n    sound: none\n    audio_focus: none\n```\n\nPer creare un interruttore scegli una telecamera e continua. Lascia vuoto per tornare indietro. Qui non viene eseguito nulla.",
+        "data": {
+          "camera": "Telecamera per il prossimo esempio"
+        },
+        "submit": "Continua"
+      },
+      "camera_yaml": {
+        "title": "Mostra o nascondi una telecamera",
+        "description": "Esegui l’azione in **Strumenti per sviluppatori → Azioni → Modalità YAML**. Ripetila per chiudere la telecamera. Usa un ID diverso per ogni interruttore.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  id: herald_camera_toggle\n  category: camera\n  camera_toggle: true\n  camera_controls: []\n  announce: false\n  video:\n    camera: {camera}\n    muted: true\n  style:\n    duration: 30\n    sound: none\n    audio_focus: none\n```\n\n[Crea pulsanti in Studio]({yaml_url}) · [Altri esempi]({examples_url})",
+        "submit": "Torna a Design Studio"
+      },
+      "starter_unavailable": {
+        "title": "Entità di notifica TV non disponibile",
+        "description": "Verifica che l’entità di notifica Herald sia attiva e l’integrazione caricata. Riprova quando appare. Senza destinazione l’azione può raggiungere tutte le TV.",
+        "submit": "Torna a Design Studio"
+      },
+      "volumes": {
+        "title": "Volume annunci"
+      },
+      "night": {
+        "title": "Orari notturni",
+        "data": {
+          "night_start": "Inizio",
+          "night_end": "Fine",
+          "speaker_at_night": "Riproduci di notte"
+        }
+      },
+      "speakers": {
+        "title": "Altoparlanti Cast",
+        "data": {
+          "speakers": "Lettori multimediali"
+        }
+      },
+      "voice": {
+        "title": "Voce predefinita",
+        "data": {
+          "tts": "Entità di sintesi vocale",
+          "language": "Lingua",
+          "options": "Opzioni vocali"
+        }
+      },
+      "connection_test": {
+        "title": "Verifica connessione a {tv}",
+        "description": "{result}\n\nIl test non modifica telecamere o autorizzazioni.",
+        "submit": "Torna a Herald"
+      },
+      "camera_test": {
+        "title": "Prova telecamera",
+        "submit": "Avvia test telecamera",
+        "description": "Mostra una scheda muta per 12 secondi su **{tv}**. Inizia con Automatico. Ripeti durante la riproduzione per confrontare i percorsi senza modificare le impostazioni. Per il flusso diretto l’URL deve essere raggiungibile dalla TV. La scheda resta fino allo scadere del timer.",
+        "data": {
+          "camera": "Telecamera",
+          "route": "Riproduzione per il test",
+          "still": "Telecamera facoltativa per un’istantanea recente con data e ora"
+        }
+      },
+      "camera_result": {
+        "title": "Risultato test telecamera",
+        "description": "{outcome}\n\n**Preparazione in Home Assistant** · {preparation}\n\n**Dalla ricezione sulla TV**\n\nIstantanea · {still}  \nPrimo fotogramma · {timing}\n\n**Flusso principale** · {transport}\n\n**Riserva** · {backup}\n\n**Ultimo test riuscito su questa TV** · {previous}\n\nCopia i risultati per l’assistenza.",
+        "submit": "Torna a Herald"
+      },
+      "camera_unavailable": {
+        "title": "Test telecamera non disponibile",
+        "description": "Nessun risultato confermato. Controlla la connessione della TV, il permesso di sovrapposizione di Herald e la riproduzione in Home Assistant. Prova Automatico.",
+        "submit": "Torna a Herald"
+      },
+      "remote_keys": {
+        "title": "Tasti del telecomando",
+        "menu_options": {
+          "remote_keys_add": "Aggiungi tasto",
+          "remote_keys_edit": "Modifica tasto",
+          "remote_keys_remove": "Rimuovi tasto",
+          "tv_settings": "Torna alle impostazioni TV"
+        }
+      },
+      "remote_keys_add": {
+        "title": "Aggiungi tasto del telecomando",
+        "description": "Avvia il rilevamento e premi un tasto entro 20 secondi.",
+        "submit": "Avvia rilevamento"
+      },
+      "remote_keys_name": {
+        "title": "Configura tasto del telecomando",
+        "data": {
+          "name": "Nome",
+          "press": "Pressione",
+          "hold": "Pressione prolungata",
+          "double": "Doppia pressione",
+          "keep_normal": "Esegui anche l’azione normale",
+          "only_this_remote": "Solo questo telecomando"
+        }
+      },
+      "remote_keys_edit": {
+        "title": "Modifica tasto del telecomando",
+        "data": {
+          "key": "Tasto",
+          "name": "Nome",
+          "press": "Pressione",
+          "hold": "Pressione prolungata",
+          "double": "Doppia pressione",
+          "keep_normal": "Esegui anche l’azione normale",
+          "only_this_remote": "Solo questo telecomando"
+        }
+      },
+      "remote_keys_remove": {
+        "title": "Rimuovi tasto del telecomando",
+        "data": {
+          "key": "Tasto"
+        }
+      },
+      "tv_control": {
+        "title": "Volume e silenziamento",
+        "description": "{edition_note}",
+        "data": {
+          "tv_volume_enabled": "Consenti a Home Assistant di regolare e disattivare l’audio"
+        },
+        "data_description": {
+          "tv_volume_enabled": "Attiva solo se Home Assistant può regolare il volume della TV. Se il telecomando controlla direttamente la TV e il volume HDMI-CEC è disattivato, il decoder ignora i comandi."
+        },
+        "submit": "Salva impostazioni"
+      },
+      "adb_updates": {
+        "title": "Aggiornamenti app TV (ADB)",
+        "submit": "Salva impostazioni",
+        "description": "Home Assistant può installare le versioni firmate di GitHub via ADB locale. Prima verifica SHA-256 e certificato di firma. Mantiene i permessi di accessibilità. Puoi passare da Standard a Remote shortcut e viceversa.\n\nEdizione rilevata · {detected_edition}\nImpronta chiave ADB (MD5) · {fingerprint}",
+        "data": {
+          "adb_update_enabled": "Consenti aggiornamenti ADB con un clic sulla TV",
+          "adb_restart_enabled": "Riavvia Herald tramite ADB se non risponde",
+          "adb_port": "Porta TCP di ADB",
+          "adb_edition": "Edizione APK da installare",
+          "adb_key_path": "Percorso chiave privata ADB (lascia vuoto per creare /config/.storage/herald_adbkey)"
+        },
+        "data_description": {
+          "adb_restart_enabled": "Richiede aggiornamenti ADB. Dopo 2 minuti senza risposta Home Assistant chiede il riavvio di Herald, al massimo una volta ogni 15 minuti."
+        }
+      },
+      "adb_recovery": {
+        "title": "Ripristino scorciatoia telecomando (ADB)",
+        "submit": "Salva impostazioni",
+        "description": "Android può disattivare Herald Remote Keys dopo un aggiornamento. Questa opzione consente alla riparazione di riattivarlo via ADB locale. Home Assistant non installa né aggiorna app su questa TV. Google Play aggiorna Herald.\n\nImpronta chiave ADB (MD5) · {fingerprint}",
+        "data": {
+          "adb_recovery_enabled": "Consenti a Home Assistant di riattivare la scorciatoia via ADB",
+          "adb_port": "Porta TCP di ADB",
+          "adb_key_path": "Percorso chiave privata ADB (lascia vuoto per creare /config/.storage/herald_adbkey)"
+        },
+        "data_description": {
+          "adb_recovery_enabled": "Attiva prima il debug di rete sulla TV. Home Assistant usa ADB solo durante la riparazione."
+        }
+      },
+      "pro": {
+        "title": "Herald Pro",
+        "description": "{pro_status}\n\n{pro_guidance}",
+        "data": {
+          "license_key": "Chiave Polar o token offline (HRLD1…, facoltativo)",
+          "clear_license": "Rimuovi la licenza di casa salvata in Home Assistant"
+        }
+      },
+      "share_design": {
+        "title": "Condividi un design",
+        "submit": "Controlla tema",
+        "description": "Incolla il codice completo di [Design Studio]({editor_url}). Controllalo prima di condividerlo. La copia online non modifica la TV né consuma un’importazione.",
+        "data": {
+          "design": "Codice completo del design"
+        }
+      },
+      "publish_theme": {
+        "title": "Verifica il tuo tema",
+        "submit": "Condividi tema",
+        "description": "**{summary}**\n\nChi ha il codice vede nome, impostazioni ed etichette. Ometti i dati personali. Dispositivi e azioni restano in Home Assistant. La conferma invia tema e licenza di casa firmata a Herald via HTTPS.",
+        "data": {
+          "listed": "Pubblica nella galleria",
+          "confirm": "Crea codice del tema online"
+        }
+      },
+      "theme_created": {
+        "title": "Tema condiviso",
+        "description": "**{visibility} · {code}**\n\n[Anteprima tema]({url}). Salva il codice prima di chiudere. Chi lo possiede può aprire il tema. Per rimuoverlo scegli Design Studio → Rimuovi un tema."
+      },
+      "remove_theme": {
+        "title": "Rimuovi tema condiviso",
+        "submit": "Rimuovi tema",
+        "description": "Inserisci un codice creato da te. La conferma invia codice e licenza firmata a Herald via HTTPS ed elimina definitivamente codice e voce in galleria. Le copie salvate restano valide.",
+        "data": {
+          "code": "Codice del tema",
+          "confirm": "Elimina definitivamente questo codice"
+        }
+      },
+      "import_design": {
+        "title": "Importa un design",
+        "submit": "Verifica design",
+        "description": "Incolla il codice completo di [Design Studio]({editor_url}) per importare in locale. Il codice tema (HT-XXXX-XXXX) scarica il design online. Verifica prima di applicarlo.\n\nUn’importazione gratuita per installazione di Home Assistant, condivisa tra le TV. Conta solo un salvataggio riuscito. Modifica lo stesso design sulla stessa TV per 24 ore. Importazioni illimitate sulle TV Pro.",
+        "data": {
+          "design": "Codice design o tema",
+          "report_outcome": "Facoltativo. Invia solo l’esito del tentativo (salvato, limitato o fallito) a herald.tbrkr.co. Il servizio vede il tuo indirizzo di rete."
+        }
+      },
+      "review_design": {
+        "title": "Verifica {name} su {tv}",
+        "submit": "Applica a questa TV",
+        "description": "{summary}",
+        "data": {
+          "slot_1": "Comando 1",
+          "slot_2": "Comando 2",
+          "slot_3": "Comando 3",
+          "slot_4": "Comando 4",
+          "slot_5": "Comando 5",
+          "slot_6": "Comando 6",
+          "slot_7": "Comando 7",
+          "slot_8": "Comando 8",
+          "slot_9": "Comando 9",
+          "slot_10": "Comando 10",
+          "confirm": "Ho controllato TV e design"
+        }
+      },
+      "quick_controls": {
+        "title": "Quick Controls",
+        "description": "{tv_summary}\n\n[Anteprima in Design Studio]({editor_url}) oppure prova una stanza di esempio in Herald Pro sulla TV.",
+        "data": {
+          "quick_controls": "Entità da mostrare",
+          "quick_controls_position": "Posizione HUD",
+          "quick_controls_appearance": "Aspetto comandi",
+          "quick_controls_layout": "Layout barra",
+          "quick_controls_look": "Look"
+        },
+        "data_description": {
+          "quick_controls": "Scegli le entità nell’ordine in cui devono apparire.",
+          "quick_controls_look": "Imposta insieme pannello, riquadri, angoli, carattere e suggerimenti."
+        },
+        "sections": {
+          "panel_styling": {
+            "name": "Pannello e dock",
+            "description": "Scegli sfondo, nome stanza, orologio, colori e animazione.",
+            "data": {
+              "quick_controls_dock": "Sfondo del dock",
+              "quick_controls_title": "Titolo pannello",
+              "quick_controls_show_clock": "Mostra orologio nell’intestazione",
+              "quick_controls_on_color": "Colore da acceso",
+              "quick_controls_dock_color": "Colore sfondo pannello",
+              "quick_controls_dock_opacity": "Opacità sfondo pannello",
+              "quick_controls_transition": "Animazione di apertura e chiusura"
+            },
+            "data_description": {
+              "quick_controls_title": "Inserisci fino a 40 caratteri, ad esempio Salotto, o lascia vuoto.",
+              "quick_controls_on_color": "Automatico usa i colori dello stile e dell’entità. Puoi scegliere un colore predefinito o un codice esadecimale.",
+              "quick_controls_dock_color": "Lascia vuoto per usare lo stile. Inserisci #RRGGBB o #AARRGGBB con il canale alfa all’inizio."
+            }
+          },
+          "hud_behavior": {
+            "name": "Comportamento ed etichette HUD",
+            "description": "Scegli quando chiudere il HUD e assegna nomi brevi ai comandi.",
+            "data": {
+              "quick_controls_auto_close": "Tempo di inattività HUD su questa TV",
+              "quick_controls_auto_close_domains": "Chiudi HUD dopo un tocco",
+              "edit_labels": "Personalizza poi le etichette"
+            },
+            "data_description": {
+              "quick_controls_auto_close_domains": "Chiudi HUD appena tocchi un’entità di uno di questi domini."
+            }
+          },
+          "advanced_overrides": {
+            "name": "Personalizzazioni YAML avanzate",
+            "description": "Imposta stili e azioni facoltativi per singole entità.",
+            "data": {
+              "quick_controls_style": "Stili barra e suggerimenti",
+              "quick_controls_overrides": "Personalizzazioni per entità"
+            },
+            "data_description": {
+              "quick_controls_style": "Usa una mappa YAML per lo stile di barra, dock o suggerimenti.",
+              "quick_controls_overrides": "Mappa YAML facoltativa per entity_id (chiavi supportate name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, preview_camera, crop, style)."
+            }
+          }
+        },
+        "submit": "Salva comandi"
+      },
+      "quick_controls_labels": {
+        "title": "Etichette Quick Controls",
+        "description": "Assegna nomi brevi ai comandi su questa TV. Lascia vuoto per usare il nome di Home Assistant.\n\nNomi attuali · {entities}",
+        "submit": "Salva etichette"
+      },
+      "import_limit": {
+        "title": "Importazione gratuita già usata",
+        "description": "I design salvati restano disponibili. Herald Pro permette importazioni illimitate su **{tv}**.\n\n{pro_hint}\n\nPer modifiche entro 24 ore inserisci il codice aggiornato sulla TV originale. Mantieni nome e tipo.\n\n{status}",
+        "menu_options": {
+          "pro": "Herald Pro",
+          "check_import": "Ricontrolla la TV",
+          "import_design": "Inserisci un altro codice",
+          "studio": "Torna a Design Studio"
+        },
+        "menu_option_descriptions": {
+          "pro": "Inserisci la chiave per tornare a questo design dopo l’attivazione.",
+          "check_import": "Riprendi l’importazione dopo l’attivazione."
+        }
+      },
+      "adb_remote": {
+        "title": "Tasti del telecomando (ADB)",
+        "description": "Usa solo reti fidate. ADB consente l’accesso alla shell e può inviare dati in chiaro. Herald verifica i tasti disponibili e rileva quelli selezionati a TV accesa. Disattiva per interrompere.\n\nADB · MD5 · {fingerprint}",
+        "data": {
+          "enabled": "Consenti il rilevamento dei tasti tramite ADB",
+          "port": "Porta TCP di ADB"
+        }
+      },
+      "adb_remote_source": {
+        "title": "Tasti del telecomando (ADB)",
+        "data": {
+          "node": "Telecomando"
+        }
+      },
+      "adb_remote_keys": {
+        "title": "Tasti del telecomando (ADB)",
+        "description": "Scegli almeno un tasto. Android mantiene la normale azione, anche per Indietro.",
+        "data": {
+          "keys": "Tasti"
+        }
+      }
+    },
+    "abort": {
+      "theme_pro": "Per condividere serve Herald Pro sulla TV scelta. Puoi comunque sfogliare temi e importare design gratuiti.",
+      "no_options": "Questa voce non ha opzioni"
+    },
+    "error": {
+      "starter_camera": "Scegli una telecamera disponibile in Home Assistant.",
+      "unsupported_speaker": "Scegli lettori con riproduzione e regolazione del volume.",
+      "invalid_design": "Incolla il codice completo di Design Studio senza modificarlo.",
+      "theme_pro": "Per condividere attiva Pro sulla TV e sincronizza la licenza di casa. Controlla Herald Pro in Home Assistant.",
+      "theme_confirm": "Spunta la casella di conferma per continuare.",
+      "theme_unavailable": "Aggiornamento galleria non confermato. Controlla la connessione e riprova.",
+      "theme_labels": "Usa nomi ed etichette generici senza indirizzi, link o chiavi.",
+      "theme_missing": "Codice non disponibile o associato a un’altra licenza.",
+      "theme_full": "La licenza ha 20 temi condivisi o la galleria è piena. Rimuovi un tema o condividi senza pubblicarlo.",
+      "design_lookup": "Impossibile aprire il tema. Verifica codice e connessione o incolla il codice completo di Design Studio.",
+      "design_recheck": "Il periodo di modifica o lo stato Pro è cambiato. Controlla l’importazione prima di confermare di nuovo.",
+      "design_update_detail": "Per motivi, strisce, effetti di sfondo o pulsanti premium aggiorna Herald sulla TV alla versione 0.8.0 o successiva oppure usa le impostazioni Free in Studio.",
+      "design_update_typography": "Aggiorna Herald sulla TV per regolare i singoli testi o usa la versione gratuita in Studio.",
+      "design_update_icons": "Per icone sempre visibili negli angoli installa Herald 0.8.0 o successivo sulla TV o scegli «When focused» in Studio.",
+      "design_update_stops": "Aggiorna Herald sulla TV per personalizzare i punti del gradiente o scegli «Reset stops» in Studio.",
+      "design_pro": "Attiva Pro sulla TV o scegli «Use Free settings» in Design Studio.",
+      "confirm_design": "Verifica TV e design, poi spunta la casella.",
+      "design_entities": "Scegli un’entità supportata diversa per ciascun comando.",
+      "design_unavailable": "Impossibile applicare il design. Controlla TV associata, versione di Herald e spazi liberi per gli stili.",
+      "invalid_color": "Inserisci un colore come #87D1EB o #800F1416 con alfa all’inizio.",
+      "invalid_title": "Una riga di massimo 40 caratteri.",
+      "too_many_entities": "Scegli fino a 10 comandi rapidi.",
+      "too_many_entities_free": "Free consente 3 comandi. Layout invariato. In Configura → Herald Pro sblocca fino a 10 comandi e due colonne. Sulla TV prova gli stili Pro e la stanza di esempio in Herald Pro.",
+      "invalid_license": "Chiave non verificata. Controllala o scegli Herald Pro → Attiva con il telefono sulla TV.",
+      "cannot_connect": "Impossibile raggiungere herald.tbrkr.co. Verifica Internet o incolla un token offline HRLD1.",
+      "storage_failed": "Home Assistant non ha salvato la licenza di casa. Riprova.",
+      "invalid_overrides": "Chiave sconosciuta. Controlla le chiavi ammesse nella descrizione del campo.",
+      "adb_auth_required": "Confronta l’impronta MD5 sopra con quella in «Consentire debug USB?» sulla TV. Se coincidono scegli Consenti e invia di nuovo.",
+      "adb_connect_failed": "Connessione ADB non riuscita. Controlla il debug di rete e verifica che la porta TCP corrisponda a quella della TV.",
+      "invalid_adb_key": "Verifica il percorso della chiave ADB. Deve indicare una chiave privata RSA leggibile.",
+      "edition_unknown": "La TV non ha indicato l’edizione. Scegli Standard o Remote shortcut per l’aggiornamento.",
+      "unsupported_edition": "Aggiorna l’edizione Google Play tramite Google Play. Gli aggiornamenti ADB non sono disponibili.",
+      "no_key": "Nessun tasto rilevato in 20 secondi. Alcuni controllano direttamente la TV o la soundbar. Provane un altro.",
+      "shortcut_off": "Sulla TV apri Impostazioni → Accessibilità e attiva Herald o Herald Remote Keys se usi il componente aggiuntivo.",
+      "pro_required": "I trigger di Home Assistant e più tasti richiedono Herald Pro.",
+      "revision_changed": "I tasti sulla TV sono cambiati. Riapri questo passaggio.",
+      "invalid_key": "La TV ha rifiutato il tasto.",
+      "learning": "La TV attende già un tasto. Riprova tra poco.",
+      "tv_unreachable": "Herald non risponde. Verifica che la TV sia accesa e la ricezione attiva, poi riprova.",
+      "monitor_id": "Usa da 1 a 64 lettere, cifre, trattini bassi, punti o trattini. Non iniziare con un punto.",
+      "monitor_sensor": "Scegli un sensore binario per ogni telecamera.",
+      "monitor_duplicate": "Scegli un’entità diversa per la seconda telecamera o il secondo sensore.",
+      "monitor_conflict": "Scegli un ID libero per il monitor gestito.",
+      "monitor_seconds": "Inserisci secondi interi da 10 a 3600.",
+      "remote_unavailable": "Nessun telecomando compatibile. Verifica la connessione, Herald Pro e l’accesso agli input tramite ADB."
+    }
+  },
+  "issues": {
+    "not_receiving": {
+      "title": "Herald non risponde su {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Verificare di nuovo Herald su {name}?",
+            "description": "Herald su {name} non risponde da 15 minuti a TV accesa. Invia per ricontrollare. Con aggiornamenti ADB e riavvio attivi, Home Assistant chiederà anche il riavvio. Se non risponde, apri Herald sulla TV per riprendere la ricezione. Se necessario scegli Configurazione → Avvia ricezione. Cerca il motivo in Stato → Ultimo arresto."
+          }
+        },
+        "error": {
+          "offline": "Verifica che la TV sia accesa e connessa. Se l’indirizzo cambia, Home Assistant proporrà una riparazione quando lo rileva.",
+          "not_running": "TV online, ma Herald non risponde. Apri Herald sulla TV."
+        },
+        "abort": {
+          "unknown_entry": "Questa TV non è più configurata in Home Assistant."
+        }
+      }
+    },
+    "shortcut_off": {
+      "title": "Scorciatoia telecomando disattivata su {name}",
+      "description": "Android ha disattivato la scorciatoia. In Impostazioni → Accessibilità attiva Herald o il componente Herald Remote Keys. Cerca anche in Sistema o Preferenze dispositivo. Per rinunciare scegli Telecomando → Scorciatoia → Disattivata in Herald e rimuovi i tasti assegnati."
+    },
+    "shortcut_off_fix": {
+      "title": "Scorciatoia telecomando disattivata su {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Riattivare la scorciatoia?",
+            "description": "Android ha disattivato la scorciatoia. Home Assistant riattiverà Herald o il componente Herald Remote Keys via ADB e ne verificherà il funzionamento."
+          }
+        },
+        "error": {
+          "cannot_connect": "TV non raggiungibile via ADB",
+          "no_status": "Herald non risponde. Verifica che la TV sia accesa e la ricezione attiva, poi riprova.",
+          "still_off": "La scorciatoia risulta ancora disattivata. Attivala in Impostazioni → Accessibilità sulla TV e riprova."
+        },
+        "abort": {
+          "unknown_entry": "Questa TV non è più configurata in Home Assistant.",
+          "unknown_provider": "La TV non ha indicato l’app della scorciatoia. Aggiorna Herald sulla TV e riprova.",
+          "provider_changed": "L’app della scorciatoia è cambiata dopo l’avviso. Nessuna modifica. Se la scorciatoia resta disattivata, Home Assistant proporrà una nuova riparazione per questa app.",
+          "recovery_off": "Home Assistant non può più riattivare la scorciatoia via ADB. Nessuna modifica. In Configura → Impostazioni TV → Aggiornamenti app TV (ADB) abilita aggiornamenti e riavvii. Per Google Play attiva il ripristino della scorciatoia via ADB.",
+          "not_needed": "Nessuna modifica. La TV non richiede la scorciatoia o Herald Remote Keys non è mai stato attivato in Impostazioni → Accessibilità. Home Assistant non lo attiva mai la prima volta."
+        }
+      }
+    },
+    "overlay_missing": {
+      "title": "Permesso di sovrapposizione mancante su {name}",
+      "description": "Per mostrare schede e telecamere su {name}, Herald richiede il permesso di sovrapposizione. Su Android TV concedilo in Herald → Configurazione. Su Fire TV attiva debug ADB e Configura → Impostazioni TV → Aggiornamenti app TV (ADB), poi esegui la riparazione. In alternativa esegui dal computer adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
+    },
+    "overlay_missing_fix": {
+      "title": "Permesso di sovrapposizione mancante su {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Consentire la sovrapposizione via ADB?",
+            "description": "Home Assistant userà ADB per consentire a Herald di mostrare schede e telecamere sopra le altre app sulla TV."
+          }
+        },
+        "error": {
+          "cannot_connect": "TV non raggiungibile via ADB",
+          "grant_failed": "Sovrapposizione non confermata. Verifica l’autorizzazione ADB sulla TV e riprova."
+        },
+        "abort": {
+          "unknown_entry": "Questa TV non è più configurata in Home Assistant.",
+          "unsupported_edition": "Questa TV esegue Herald per Tizen e non utilizza riparazioni ADB di Android."
+        }
+      }
+    },
+    "usage_stats_missing": {
+      "title": "Accesso ai dati di utilizzo disattivato su {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Consentire l’accesso ai dati di utilizzo via ADB?",
+            "description": "Per indicare l’app attiva Herald richiede i dati di utilizzo. Home Assistant concederà l’accesso via ADB. Puoi anche eseguire adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+          }
+        },
+        "error": {
+          "cannot_connect": "TV non raggiungibile via ADB",
+          "grant_failed": "Accesso ai dati di utilizzo non confermato. Verifica l’autorizzazione ADB sulla TV e riprova."
+        },
+        "abort": {
+          "unknown_entry": "Questa TV non è più configurata in Home Assistant.",
+          "unsupported_edition": "Questa TV esegue Herald per Tizen e non utilizza riparazioni ADB di Android."
+        }
+      }
+    },
+    "media_listener_missing": {
+      "title": "Accesso alle notifiche disattivato su {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Consentire l’accesso alle notifiche via ADB?",
+            "description": "Per mostrare la riproduzione Herald richiede l’accesso alle notifiche. Legge solo le sessioni multimediali, mai il testo delle notifiche. Home Assistant attiverà il servizio via ADB. Puoi anche eseguire adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener."
+          }
+        },
+        "error": {
+          "cannot_connect": "TV non raggiungibile via ADB",
+          "grant_failed": "Accesso alle notifiche non confermato. Verifica l’autorizzazione ADB sulla TV e riprova."
+        },
+        "abort": {
+          "unknown_entry": "Questa TV non è più configurata in Home Assistant.",
+          "unsupported_edition": "Questa TV esegue Herald per Tizen e non utilizza riparazioni ADB di Android."
+        }
+      }
+    },
+    "adb_unavailable": {
+      "title": "Home Assistant non può usare ADB su {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Riconnettere ADB su {name}?",
+            "description": "Per riavviare Herald o correggere i permessi su {name} serve ADB. Nelle opzioni sviluppatore della TV abilita debug di rete o ADB e invia qui. Se appare la richiesta di debug USB, verificala, scegli «Consenti sempre da questo computer», premi Consenti e invia di nuovo."
+          }
+        },
+        "error": {
+          "cannot_connect": "ADB non raggiungibile sulla TV. Verifica il debug di rete.",
+          "auth_required": "La TV non ha autorizzato la chiave ADB di Home Assistant. Verifica la richiesta di debug USB, scegli «Consenti sempre», premi Consenti e invia di nuovo."
+        },
+        "abort": {
+          "unknown_entry": "Questa TV non è più configurata in Home Assistant.",
+          "unsupported_edition": "Questa TV esegue Herald per Tizen e non utilizza riparazioni ADB di Android."
+        }
+      }
+    },
+    "new_address": {
+      "title": "Trovato {name} all’indirizzo {host}:{port}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Usare il nuovo indirizzo?",
+            "description": "Verifica e conferma il nuovo indirizzo per riconnetterti."
+          }
+        },
+        "error": {
+          "wrong_device": "La TV non corrisponde a quella associata.",
+          "cannot_connect": "Herald non raggiungibile. Controlla indirizzo e porta della TV."
+        }
+      }
+    },
+    "camera_unreachable": {
+      "title": "Impossibile riprodurre {camera} sulle TV con Herald",
+      "description": "La TV non raggiunge {camera}. Tentativi falliti consecutivi · {count}. Ultimo errore · {failure}. Controlla rete e risoluzione del nome. Usa un indirizzo raggiungibile o abilita il relay go2rtc in Home Assistant. L’avviso scompare quando la riproduzione riesce."
+    },
+    "camera_login": {
+      "title": "Impossibile riprodurre {camera} sulle TV con Herald",
+      "description": "Accessi consecutivi rifiutati da {camera} · {count}. Controlla nome utente e password nell’indirizzo del flusso o nell’integrazione della telecamera. L’avviso scompare quando la riproduzione riesce."
+    },
+    "camera_format": {
+      "title": "Impossibile riprodurre {camera} sulle TV con Herald",
+      "description": "Errori di riproduzione consecutivi per {camera} · {count}. Ultimo errore · {failure}. Prova il flusso secondario H.264 o copia il video tramite go2rtc. Aggiungi ad esempio front_fixed: ffmpeg:front#video=copy e mostra quel flusso. L’avviso scompare quando la riproduzione riesce."
+    },
+    "camera_relay": {
+      "title": "Impossibile riprodurre {camera} sulle TV con Herald",
+      "description": "Errori consecutivi del relay WebRTC di Home Assistant per {camera} · {count}. Verifica la riproduzione di {camera} in Home Assistant con go2rtc o con il flusso WebRTC della telecamera. L’avviso scompare quando la riproduzione riesce."
+    },
+    "camera_certificate": {
+      "title": "Impossibile riprodurre {camera} sulle TV con Herald",
+      "description": "Connessioni sicure a {camera} rifiutate consecutivamente · {count}. Ultimo errore · {failure}. Verifica il certificato della telecamera. Consulta la guida rtsps sul blocco del certificato. L’avviso scompare quando la riproduzione riesce."
+    },
+    "camera_failed": {
+      "title": "Impossibile riprodurre {camera} sulle TV con Herald",
+      "description": "Errori di riproduzione consecutivi per {camera} sulle TV con Herald · {count}. Consulta la diagnostica della TV per l’ultimo tentativo. L’avviso scompare quando la riproduzione riesce."
+    }
+  }
+}

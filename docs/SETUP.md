@@ -2,6 +2,8 @@
 
 Herald runs on Android TV, Google TV, and [Amazon Fire TV](#amazon-fire-tv) (Fire OS 7 and 8) with Android 8 or later. [Watch the 2-minute setup video](https://youtu.be/w-hY7ra9Dtk).
 
+To send messages from a phone, install Herald TV 0.9.0 or later using the steps below. Then get [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [join the Android beta](https://herald.tbrkr.co/companion?ref=github#android) and [pair your phone](COMPANION.md#pair-a-phone).
+
 ### Sideload the TV app
 
 Choose an APK from the [official release page](https://github.com/iwinties/herald/releases/latest). Both editions support Free and Pro. If you use remote keys on **Remote shortcut**, keep choosing it when you update. On **Standard** or Herald from Google Play, add the [Herald Remote Keys add-on](#herald-remote-keys-add-on) instead.
@@ -22,7 +24,7 @@ Keep **Google Play Protect** on. It checks APKs separately from **Install unknow
 
 ### Updating Herald
 
-On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. A normal upgrade from 0.8.0, 0.9.0, 0.9.1 or 0.9.2 to 0.9.3 keeps your pairing. [See what changed](../CHANGELOG.md#093). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
+On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. A normal upgrade from 0.8.0, 0.9.0, 0.9.1, 0.9.2 or 0.9.3 to 0.9.4 keeps your pairing. [See what changed](../CHANGELOG.md#094). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
 
 Choose an update method. Herald itself never needs **Install unknown apps**.
 

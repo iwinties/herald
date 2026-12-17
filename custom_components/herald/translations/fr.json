@@ -1,0 +1,712 @@
+{
+  "title": "Herald",
+  "common": {
+    "pro_all": "Herald Pro est actif sur toutes les télés compatibles ({count}).",
+    "pro_some": "Herald Pro est actif sur {count} des {total} télés compatibles.",
+    "pro_free": "Toutes les télés compatibles utilisent la version gratuite ({total}).",
+    "pro_legacy": "Télés qui nécessitent Herald 0.7.0 ou une version ultérieure pour Pro · {count}.",
+    "pro_saved": "Licence du foyer enregistrée. Elle sera synchronisée dès que vous associerez une télé.",
+    "pro_empty": "Aucune télé associée pour le moment.",
+    "pro_play": "Sur votre télé, ouvrez Herald et sélectionnez Herald Pro pour acheter ou restaurer l’achat via Google Play. Home Assistant partage la licence hors ligne de votre foyer avec les télés associées.",
+    "pro_purchase": "[Acheter Herald Supporter (19,99 $ US, Herald Complete sur mobile inclus) ou TV Pro (5,99 $ US) en un seul paiement]({url})",
+    "pro_web": "{purchase}, puis collez ci-dessous la licence du foyer (HRLD1). Avec la version GitHub, vous pouvez aussi choisir « Herald Pro → Activer par téléphone » sur la télé. Home Assistant partage la licence avec les télés associées. Elle fonctionne hors ligne.",
+    "pro_import_play": "Activez Herald Pro sur la télé, puis choisissez **Revérifier cette télé**.",
+    "pro_import_web": "{purchase}, puis choisissez **Herald Pro** ci-dessous pour coller la licence du foyer (HRLD1).",
+    "pro_offline": "Télé inaccessible. Vérifiez la connexion et réessayez.",
+    "pro_still_free": "La télé indique toujours la version gratuite."
+  },
+  "config": {
+    "step": {
+      "user": {
+        "title": "Configurer Herald",
+        "menu_option_descriptions": {
+          "box": "Associer un téléviseur ou un boîtier par son adresse.",
+          "speakers": "Régler les options communes du foyer."
+        },
+        "menu_options": {
+          "box": "Ajouter un téléviseur",
+          "speakers": "Réglages de Herald (enceintes, voix et Pro)"
+        }
+      },
+      "box": {
+        "title": "Ajouter un téléviseur",
+        "data": {
+          "host": "Adresse du téléviseur",
+          "port": "Port"
+        },
+        "description": "Sur le téléviseur, ouvrez Herald → Configuration. Saisissez l’hôte et le port séparément."
+      },
+      "confirm": {
+        "title": "Associer {name}",
+        "description": "Réveillez le téléviseur à l’adresse {host}. Continuez pour y afficher un code à six chiffres."
+      },
+      "code": {
+        "title": "Saisir le code du téléviseur",
+        "description": "Avant de saisir le code, vérifiez que {fingerprint} correspond à l’empreinte affichée sur le téléviseur.",
+        "data": {
+          "code": "Code d’association"
+        }
+      }
+    },
+    "error": {
+      "screen_off": "Allumez l’écran du téléviseur et réessayez.",
+      "wrong_code": "Vérifiez le code sur la télé et réessayez.",
+      "pairing_disabled": "Sur la télé, autorisez l’association dans « Association ».",
+      "too_many_clients": "La liste est pleine. Supprimez un client inutilisé dans « Association » sur la télé.",
+      "expired": "Code expiré. Relancez l’association.",
+      "cannot_connect": "Herald est inaccessible. Vérifiez l’adresse et le port dans « Configuration » sur la télé.",
+      "other_app": "Une autre appli a répondu sans HTTPS. PiPup utilise aussi le port 7979. Sur la télé, ouvrez Herald → Configuration → Utiliser le port et saisissez le nouveau port ici.",
+      "existing_code": "Un code est déjà affiché. Ne l’utilisez que si vous avez lancé l’association sur la télé ou dans Home Assistant. Sinon, attendez deux minutes et recommencez.",
+      "overlay_required": "Sur Android TV, autorisez l’affichage par-dessus les autres applis dans Herald → Configuration. Sur Fire TV, ouvrez Herald → Association → Associer une appli ou un script et réessayez ici avec le code affiché.",
+      "pairing_locked": "Association bloquée. Réessayez dans une minute."
+    },
+    "abort": {
+      "wrong_device": "Ce téléviseur ne correspond pas à celui que vous avez associé.",
+      "already_configured": "Déjà configuré.",
+      "unsupported_box": "Ce téléviseur nécessite Herald API 2 et une empreinte de certificat valide.",
+      "invalid_discovery": "Impossible de vérifier le téléviseur détecté. Ajoutez-le par son adresse.",
+      "reauth_successful": "Association renouvelée"
+    },
+    "flow_title": "{name} ({host})"
+  },
+  "options": {
+    "progress": {
+      "checking_camera": "Vérification du démarrage, des coupures et du recours à un flux de secours. La carte se ferme automatiquement."
+    },
+    "step": {
+      "init": {
+        "title": "Herald",
+        "description": "**{name}**",
+        "menu_options": {
+          "speakers": "Enceintes Cast",
+          "voice": "Voix par défaut",
+          "connection_test": "Tester la connexion",
+          "camera_test": "Tester une caméra",
+          "quick_controls": "Quick Controls",
+          "quick_controls_labels": "Libellés de Quick Controls",
+          "studio": "Design Studio",
+          "tv_settings": "Réglages TV",
+          "pro": "Herald Pro"
+        },
+        "menu_option_descriptions": {
+          "speakers": "Régler le volume et les heures de nuit.",
+          "voice": "Choisir une voix et une langue.",
+          "connection_test": "Vérifier les versions et les autorisations.",
+          "camera_test": "Aperçu de 12 secondes sans son.",
+          "quick_controls": "Choisir les commandes et leur disposition.",
+          "quick_controls_labels": "Renommer les commandes sur cette télé uniquement.",
+          "studio": "Copier le YAML ou importer un modèle.",
+          "tv_settings": "Gérer les commandes de cette télé.",
+          "pro": "Gérer la licence du foyer."
+        }
+      },
+      "tv_settings": {
+        "title": "Réglages TV",
+        "description": "Options de {name}",
+        "menu_options": {
+          "remote_keys": "Touches de la télécommande",
+          "tv_control": "Volume et coupure du son",
+          "adb_updates": "Mises à jour de l’appli TV (ADB)",
+          "adb_recovery": "Rétablir le raccourci de la télécommande (ADB)",
+          "init": "Retour à Herald",
+          "adb_remote": "Touches de la télécommande (ADB)"
+        },
+        "menu_option_descriptions": {
+          "remote_keys": "Affecter un appui court ou long.",
+          "tv_control": "Autoriser le contrôle par Home Assistant.",
+          "adb_updates": "Configurer les mises à jour et la récupération.",
+          "adb_recovery": "Réactiver les touches via ADB.",
+          "adb_remote": "Lancer des automatisations en plus de l’action habituelle."
+        }
+      },
+      "studio": {
+        "title": "Design Studio",
+        "description": "[Ouvrir Studio]({editor_url}) · [Exemples TV]({recipes_url}) · [Galerie de thèmes]({gallery_url})\n\nLa copie du YAML est gratuite. Le partage de thèmes nécessite Pro sur ce téléviseur.",
+        "menu_options": {
+          "starter_yaml": "Premiers exemples YAML",
+          "monitor_guide": "Moniteur vidéo",
+          "import_design": "Importer un modèle",
+          "share_design": "Partager un modèle",
+          "remove_theme": "Supprimer un thème",
+          "init": "Retour à Herald"
+        },
+        "menu_option_descriptions": {
+          "starter_yaml": "Tester une carte ou un interrupteur de caméra.",
+          "monitor_guide": "Associer caméras et détecteurs de mouvement.",
+          "import_design": "Utiliser un code de modèle ou de thème.",
+          "share_design": "Créer un code ou publier un thème.",
+          "remove_theme": "Retirer un code partagé."
+        }
+      },
+      "monitor_guide": {
+        "title": "Moniteur vidéo",
+        "description": "TV · `{target}`\n\n{report}\n\n[Essayer deux caméras fictives]({motion_url}) ou créer du YAML avec vos entités. Rien ne s’exécute pendant la modification.",
+        "menu_options": {
+          "monitor_pairs": "Créer le YAML du moniteur",
+          "connection_test": "Tester la connexion",
+          "studio": "Retour à Design Studio"
+        },
+        "menu_option_descriptions": {
+          "monitor_pairs": "Afficher, fermer et éventuellement suivre les mouvements.",
+          "connection_test": "Actualiser l’état depuis la télé."
+        }
+      },
+      "monitor_pairs": {
+        "title": "Associer les caméras",
+        "description": "TV · `{target}`\n\n{report}\n\nChoisissez deux caméras différentes. Ajoutez les deux capteurs pour suivre les mouvements (Pro). Laissez-les vides pour afficher et fermer (Free).",
+        "data": {
+          "monitor_id": "Identifiant du moniteur",
+          "camera_1": "Caméra 1",
+          "sensor_1": "Détecteur de mouvement 1",
+          "camera_2": "Caméra 2",
+          "sensor_2": "Détecteur de mouvement 2",
+          "motion_only": "Afficher uniquement en cas de mouvement",
+          "seconds": "Délai sans mouvement"
+        },
+        "data_description": {
+          "monitor_id": "Utilisez un nouvel identifiant ou celui d’un moniteur ouvert avec les mêmes caméras dans le même ordre.",
+          "motion_only": "Un mouvement peut rouvrir un moniteur fermé. Désactivez pour changer de caméra uniquement si le moniteur est ouvert.",
+          "seconds": "Quand les deux capteurs sont au repos, revenir à la caméra 1 ou fermer le moniteur activé par mouvement."
+        },
+        "submit": "Afficher le YAML"
+      },
+      "monitor_yaml": {
+        "title": "YAML du moniteur",
+        "description": "TV · `{target}`\n\nCopiez « Show » ou « Clear » dans **Outils de développement → Actions → Mode YAML**. Vérifiez l’identifiant avant l’exécution. [Guide]({guide})\n\n{examples}",
+        "submit": "Retour au moniteur vidéo"
+      },
+      "starter_yaml": {
+        "title": "Premiers exemples YAML",
+        "description": "Copiez cette action dans **Outils de développement → Actions → Mode YAML**. Exécutez-la pour afficher une carte silencieuse sur cette télé.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  title: Laundry is ready\n  message: The washer has finished.\n  announce: false\n  style:\n    duration: 8\n    sound: none\n    audio_focus: none\n```\n\nPour un interrupteur de caméra, choisissez une caméra et continuez. Laissez vide pour revenir. Rien ne s’exécute ici.",
+        "data": {
+          "camera": "Caméra pour l’exemple suivant"
+        },
+        "submit": "Continuer"
+      },
+      "camera_yaml": {
+        "title": "Afficher ou masquer une caméra",
+        "description": "Exécutez cette action dans **Outils de développement → Actions → Mode YAML**. Relancez-la pour fermer la caméra. Utilisez un identifiant distinct par interrupteur.\n\n```yaml\naction: herald.show_card\ndata:\n  entity_id: {target}\n  id: herald_camera_toggle\n  category: camera\n  camera_toggle: true\n  camera_controls: []\n  announce: false\n  video:\n    camera: {camera}\n    muted: true\n  style:\n    duration: 30\n    sound: none\n    audio_focus: none\n```\n\n[Créer les boutons dans Studio]({yaml_url}) · [Autres exemples]({examples_url})",
+        "submit": "Retour à Design Studio"
+      },
+      "starter_unavailable": {
+        "title": "Entité de notification TV indisponible",
+        "description": "Vérifiez que l’entité de notification Herald est activée et l’intégration chargée. Réessayez quand l’entité apparaît. Sans cible, l’action peut atteindre toutes les télés.",
+        "submit": "Retour à Design Studio"
+      },
+      "volumes": {
+        "title": "Volume des annonces"
+      },
+      "night": {
+        "title": "Horaires de nuit",
+        "data": {
+          "night_start": "Début",
+          "night_end": "Fin",
+          "speaker_at_night": "Lire la nuit"
+        }
+      },
+      "speakers": {
+        "title": "Enceintes Cast",
+        "data": {
+          "speakers": "Lecteurs multimédias"
+        }
+      },
+      "voice": {
+        "title": "Voix par défaut",
+        "data": {
+          "tts": "Entité de synthèse vocale",
+          "language": "Langue",
+          "options": "Options de voix"
+        }
+      },
+      "connection_test": {
+        "title": "Tester la connexion à {tv}",
+        "description": "{result}\n\nCe test ne modifie ni les caméras ni les autorisations.",
+        "submit": "Retour à Herald"
+      },
+      "camera_test": {
+        "title": "Tester une caméra",
+        "submit": "Lancer le test caméra",
+        "description": "Affichez une carte muette 12 secondes sur **{tv}**. Commencez en mode automatique. Répétez le test pendant la lecture pour comparer les modes sans modifier les réglages. En direct, l’URL de la caméra doit être accessible à la télé. La carte reste jusqu’à la fin du délai.",
+        "data": {
+          "camera": "Caméra",
+          "route": "Lecture pour ce test",
+          "still": "Caméra facultative pour une image fixe récente"
+        }
+      },
+      "camera_result": {
+        "title": "Résultat du test caméra",
+        "description": "{outcome}\n\n**Préparation dans Home Assistant** · {preparation}\n\n**Depuis l’acceptation par la télé**\n\nImage fixe · {still}  \nPremière image vidéo · {timing}\n\n**Flux principal** · {transport}\n\n**Secours** · {backup}\n\n**Dernier test réussi sur cette télé** · {previous}\n\nCopiez ces résultats pour l’assistance.",
+        "submit": "Retour à Herald"
+      },
+      "camera_unavailable": {
+        "title": "Test caméra indisponible",
+        "description": "Aucun résultat confirmé. Vérifiez la connexion de la télé, l’autorisation de superposition de Herald et la lecture de la caméra dans Home Assistant. Essayez le mode automatique.",
+        "submit": "Retour à Herald"
+      },
+      "remote_keys": {
+        "title": "Touches de la télécommande",
+        "menu_options": {
+          "remote_keys_add": "Ajouter une touche",
+          "remote_keys_edit": "Modifier une touche",
+          "remote_keys_remove": "Supprimer une touche",
+          "tv_settings": "Retour aux réglages TV"
+        }
+      },
+      "remote_keys_add": {
+        "title": "Ajouter une touche de télécommande",
+        "description": "Lancez la détection et appuyez sur une touche dans les 20 secondes.",
+        "submit": "Lancer la détection"
+      },
+      "remote_keys_name": {
+        "title": "Configurer une touche",
+        "data": {
+          "name": "Nom",
+          "press": "Appui court",
+          "hold": "Appui long",
+          "double": "Double appui",
+          "keep_normal": "Exécuter aussi l’action habituelle",
+          "only_this_remote": "Cette télécommande uniquement"
+        }
+      },
+      "remote_keys_edit": {
+        "title": "Modifier une touche de télécommande",
+        "data": {
+          "key": "Touche",
+          "name": "Nom",
+          "press": "Appui court",
+          "hold": "Appui long",
+          "double": "Double appui",
+          "keep_normal": "Exécuter aussi l’action habituelle",
+          "only_this_remote": "Cette télécommande uniquement"
+        }
+      },
+      "remote_keys_remove": {
+        "title": "Supprimer une touche de télécommande",
+        "data": {
+          "key": "Touche"
+        }
+      },
+      "tv_control": {
+        "title": "Volume et coupure du son",
+        "description": "{edition_note}",
+        "data": {
+          "tv_volume_enabled": "Autoriser Home Assistant à régler et couper le son"
+        },
+        "data_description": {
+          "tv_volume_enabled": "N’activez cette option que si Home Assistant peut régler le volume. Si la télécommande agit directement sur la télé et que le volume HDMI-CEC est désactivé, le boîtier ignore ces commandes."
+        },
+        "submit": "Enregistrer les réglages"
+      },
+      "adb_updates": {
+        "title": "Mises à jour de l’appli TV (ADB)",
+        "submit": "Enregistrer les réglages",
+        "description": "Home Assistant peut installer les versions signées de GitHub par ADB local. Il vérifie d’abord la somme SHA-256 et le certificat de signature, et conserve les autorisations d’accessibilité. Vous pouvez passer de Standard à Remote shortcut et inversement.\n\nÉdition détectée · {detected_edition}\nEmpreinte de la clé ADB (MD5) · {fingerprint}",
+        "data": {
+          "adb_update_enabled": "Autoriser les mises à jour ADB en un clic sur cette télé",
+          "adb_restart_enabled": "Redémarrer Herald via ADB s’il ne répond plus",
+          "adb_port": "Port TCP ADB",
+          "adb_edition": "Édition de l’APK à installer",
+          "adb_key_path": "Chemin de la clé privée ADB (laisser vide pour créer /config/.storage/herald_adbkey)"
+        },
+        "data_description": {
+          "adb_restart_enabled": "Nécessite les mises à jour ADB. Après 2 minutes sans réponse, Home Assistant demande à Herald de redémarrer, au maximum une fois toutes les 15 minutes."
+        }
+      },
+      "adb_recovery": {
+        "title": "Rétablir le raccourci de la télécommande (ADB)",
+        "submit": "Enregistrer les réglages",
+        "description": "Android peut désactiver Herald Remote Keys après une mise à jour. Cette option permet à la réparation du raccourci de le réactiver par ADB local. Home Assistant n’installe ni ne met à jour d’applis sur cette télé. Google Play met Herald à jour.\n\nEmpreinte de la clé ADB (MD5) · {fingerprint}",
+        "data": {
+          "adb_recovery_enabled": "Autoriser Home Assistant à réactiver le raccourci via ADB",
+          "adb_port": "Port TCP ADB",
+          "adb_key_path": "Chemin de la clé privée ADB (laisser vide pour créer /config/.storage/herald_adbkey)"
+        },
+        "data_description": {
+          "adb_recovery_enabled": "Activez d’abord le débogage réseau sur la télé. Home Assistant n’utilise ADB que pendant la réparation."
+        }
+      },
+      "pro": {
+        "title": "Herald Pro",
+        "description": "{pro_status}\n\n{pro_guidance}",
+        "data": {
+          "license_key": "Clé Polar ou jeton hors ligne (HRLD1…, facultatif)",
+          "clear_license": "Retirer la licence du foyer de Home Assistant"
+        }
+      },
+      "share_design": {
+        "title": "Partager un modèle",
+        "submit": "Vérifier le thème",
+        "description": "Collez le code complet de [Design Studio]({editor_url}). Vérifiez-le avant de partager. Une copie en ligne sera créée sans modifier la télé ni utiliser un import.",
+        "data": {
+          "design": "Code complet du modèle"
+        }
+      },
+      "publish_theme": {
+        "title": "Vérifier votre thème",
+        "submit": "Partager le thème",
+        "description": "**{summary}**\n\nToute personne ayant le code peut voir le nom, les réglages et les libellés. Omettez les données personnelles. Appareils et actions restent dans Home Assistant. La confirmation envoie le thème et la licence signée du foyer à Herald via HTTPS.",
+        "data": {
+          "listed": "Publier dans la galerie publique",
+          "confirm": "Créer un code de thème en ligne"
+        }
+      },
+      "theme_created": {
+        "title": "Thème partagé",
+        "description": "**{visibility} · {code}**\n\n[Aperçu du thème]({url}). Enregistrez le code avant de fermer. Toute personne ayant le code peut ouvrir le thème. Pour le retirer, choisissez Design Studio → Supprimer un thème."
+      },
+      "remove_theme": {
+        "title": "Retirer un thème partagé",
+        "submit": "Supprimer le thème",
+        "description": "Saisissez un code que vous avez créé. La confirmation envoie le code et la licence signée à Herald via HTTPS et supprime définitivement le code et sa fiche. Les copies restent utilisables.",
+        "data": {
+          "code": "Code du thème",
+          "confirm": "Supprimer définitivement ce code"
+        }
+      },
+      "import_design": {
+        "title": "Importer un modèle",
+        "submit": "Vérifier le modèle",
+        "description": "Collez le code complet de [Design Studio]({editor_url}) pour un import local. Un code de thème (HT-XXXX-XXXX) télécharge le modèle. Vérifiez avant d’appliquer.\n\nUn import gratuit par installation Home Assistant pour toutes les télés. Seul un enregistrement réussi compte. Modifiez le même modèle sur la même télé pendant 24 heures. Imports illimités sur les télés Pro.",
+        "data": {
+          "design": "Code de modèle ou de thème",
+          "report_outcome": "Envoyer uniquement le résultat de cet essai (enregistré, limité ou échec) à herald.tbrkr.co. Facultatif. Le service voit votre adresse réseau."
+        }
+      },
+      "review_design": {
+        "title": "Vérifier {name} sur {tv}",
+        "submit": "Appliquer à cette télé",
+        "description": "{summary}",
+        "data": {
+          "slot_1": "Commande 1",
+          "slot_2": "Commande 2",
+          "slot_3": "Commande 3",
+          "slot_4": "Commande 4",
+          "slot_5": "Commande 5",
+          "slot_6": "Commande 6",
+          "slot_7": "Commande 7",
+          "slot_8": "Commande 8",
+          "slot_9": "Commande 9",
+          "slot_10": "Commande 10",
+          "confirm": "J’ai vérifié la télé et le modèle"
+        }
+      },
+      "quick_controls": {
+        "title": "Quick Controls",
+        "description": "{tv_summary}\n\n[Aperçu dans Design Studio]({editor_url}) ou essai d’une pièce témoin dans Herald Pro sur la télé.",
+        "data": {
+          "quick_controls": "Entités à afficher",
+          "quick_controls_position": "Position du HUD",
+          "quick_controls_appearance": "Apparence des commandes",
+          "quick_controls_layout": "Disposition de la barre",
+          "quick_controls_look": "Look"
+        },
+        "data_description": {
+          "quick_controls": "Choisissez les entités dans l’ordre d’affichage voulu.",
+          "quick_controls_look": "Régler ensemble le panneau, les tuiles, les coins, la police et les infobulles."
+        },
+        "sections": {
+          "panel_styling": {
+            "name": "Panneau et dock",
+            "description": "Choisir le fond, le nom de pièce, l’horloge, les couleurs et l’animation.",
+            "data": {
+              "quick_controls_dock": "Fond du dock",
+              "quick_controls_title": "Titre du panneau",
+              "quick_controls_show_clock": "Afficher l’horloge en haut du panneau",
+              "quick_controls_on_color": "Couleur à l’état actif",
+              "quick_controls_dock_color": "Couleur de fond du panneau",
+              "quick_controls_dock_opacity": "Opacité du fond du panneau",
+              "quick_controls_transition": "Animation d’ouverture et de fermeture"
+            },
+            "data_description": {
+              "quick_controls_title": "Saisissez jusqu’à 40 caractères, par exemple Salon, ou laissez vide.",
+              "quick_controls_on_color": "Le mode automatique utilise les couleurs du style et de l’entité. Vous pouvez aussi choisir une couleur prédéfinie ou un code hexadécimal.",
+              "quick_controls_dock_color": "Laissez vide pour conserver le style. Pour une autre couleur, saisissez #RRGGBB ou #AARRGGBB avec l’alpha en premier."
+            }
+          },
+          "hud_behavior": {
+            "name": "Comportement et libellés du HUD",
+            "description": "Choisir quand fermer le HUD et nommer brièvement chaque commande.",
+            "data": {
+              "quick_controls_auto_close": "Délai d’inactivité du HUD sur cette télé",
+              "quick_controls_auto_close_domains": "Fermer le HUD après un appui",
+              "edit_labels": "Personnaliser ensuite les libellés"
+            },
+            "data_description": {
+              "quick_controls_auto_close_domains": "Fermer le HUD dès que vous touchez une entité de l’un de ces domaines."
+            }
+          },
+          "advanced_overrides": {
+            "name": "Surcharges YAML avancées",
+            "description": "Définir des styles et actions facultatifs par entité.",
+            "data": {
+              "quick_controls_style": "Styles de barre et d’infobulles",
+              "quick_controls_overrides": "Surcharges par entité"
+            },
+            "data_description": {
+              "quick_controls_style": "Utilisez une table YAML pour le style de la barre, du dock ou des infobulles.",
+              "quick_controls_overrides": "Table YAML facultative par entity_id (clés prises en charge name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, preview_camera, crop, style)."
+            }
+          }
+        },
+        "submit": "Enregistrer les commandes"
+      },
+      "quick_controls_labels": {
+        "title": "Libellés de Quick Controls",
+        "description": "Donnez un nom court à chaque commande sur cette télé. Laissez vide pour garder le nom de Home Assistant.\n\nNoms actuels · {entities}",
+        "submit": "Enregistrer les libellés"
+      },
+      "import_limit": {
+        "title": "Import gratuit déjà utilisé",
+        "description": "Vos modèles sont conservés. Herald Pro permet des imports illimités sur **{tv}**.\n\n{pro_hint}\n\nPour modifier le modèle sous 24 heures, entrez le nouveau code sur la télé d’origine. Gardez les mêmes nom et type.\n\n{status}",
+        "menu_options": {
+          "pro": "Herald Pro",
+          "check_import": "Revérifier cette télé",
+          "import_design": "Saisir un autre code",
+          "studio": "Retour à Design Studio"
+        },
+        "menu_option_descriptions": {
+          "pro": "Entrez votre clé pour revenir à ce modèle après activation.",
+          "check_import": "Reprendre cet import après activation."
+        }
+      },
+      "adb_remote": {
+        "title": "Touches de la télécommande (ADB)",
+        "description": "À utiliser sur un réseau de confiance uniquement. ADB donne accès au shell et peut transmettre des données en clair. Herald vérifie les touches disponibles et détecte celles sélectionnées quand le téléviseur est allumé. Désactivez cette option pour arrêter.\n\nADB · MD5 · {fingerprint}",
+        "data": {
+          "enabled": "Autoriser la détection des touches via ADB",
+          "port": "Port TCP ADB"
+        }
+      },
+      "adb_remote_source": {
+        "title": "Touches de la télécommande (ADB)",
+        "data": {
+          "node": "Télécommande"
+        }
+      },
+      "adb_remote_keys": {
+        "title": "Touches de la télécommande (ADB)",
+        "description": "Sélectionnez au moins une touche. Android effectue toujours l’action habituelle, y compris pour Retour.",
+        "data": {
+          "keys": "Touches"
+        }
+      }
+    },
+    "abort": {
+      "theme_pro": "Le partage nécessite Herald Pro sur la télé choisie. Vous pouvez parcourir les thèmes et importer des modèles gratuits.",
+      "no_options": "Cette entrée n’a pas d’options"
+    },
+    "error": {
+      "starter_camera": "Choisissez une caméra disponible dans Home Assistant.",
+      "unsupported_speaker": "Choisissez des lecteurs compatibles avec la lecture et le réglage du volume.",
+      "invalid_design": "Collez le code complet copié dans Design Studio sans le modifier.",
+      "theme_pro": "Pour partager, activez Pro sur cette télé et synchronisez la licence du foyer. Vérifiez Herald Pro dans Home Assistant.",
+      "theme_confirm": "Cochez la case de confirmation pour continuer.",
+      "theme_unavailable": "Mise à jour de la galerie non confirmée. Vérifiez la connexion et réessayez.",
+      "theme_labels": "Choisissez des noms et libellés génériques, sans adresses, liens ni clés.",
+      "theme_missing": "Code indisponible ou associé à une autre licence.",
+      "theme_full": "Cette licence compte 20 thèmes partagés ou la galerie est pleine. Supprimez un thème ou partagez hors galerie.",
+      "design_lookup": "Thème inaccessible. Vérifiez le code et la connexion ou collez le code complet de Design Studio.",
+      "design_recheck": "Le délai de modification ou le statut Pro a changé. Vérifiez l’import avant de reconfirmer.",
+      "design_update_detail": "Pour les motifs, rayures, effets de fond ou boutons premium, installez Herald 0.8.0 ou plus sur la télé ou utilisez les réglages Free dans Studio.",
+      "design_update_typography": "Mettez à jour Herald sur la télé pour régler chaque texte ou utilisez la version gratuite dans Studio.",
+      "design_update_icons": "Pour garder les icônes d’angle visibles, installez Herald 0.8.0 ou plus sur la télé ou choisissez « When focused » dans Studio.",
+      "design_update_stops": "Mettez à jour Herald sur la télé pour personnaliser les points du dégradé ou choisissez « Reset stops » dans Studio.",
+      "design_pro": "Activez Pro sur cette télé ou choisissez « Use Free settings » dans Design Studio.",
+      "confirm_design": "Vérifiez la télé et le modèle, puis cochez la case.",
+      "design_entities": "Choisissez une entité compatible différente par commande.",
+      "design_unavailable": "Échec de l’application du modèle. Vérifiez la télé associée, la version de Herald et les emplacements de style libres.",
+      "invalid_color": "Saisissez une couleur comme #87D1EB ou #800F1416 avec l’alpha en premier.",
+      "invalid_title": "Une ligne de 40 caractères maximum.",
+      "too_many_entities": "Choisissez jusqu’à 10 commandes rapides.",
+      "too_many_entities_free": "Free permet 3 commandes. Disposition inchangée. Dans Configurer → Herald Pro, débloquez jusqu’à 10 commandes et deux colonnes. Sur la télé, prévisualisez les styles Pro et une pièce témoin dans Herald Pro.",
+      "invalid_license": "Clé non vérifiée. Vérifiez-la ou choisissez Herald Pro → Activer par téléphone sur la télé.",
+      "cannot_connect": "Impossible de joindre herald.tbrkr.co. Vérifiez la connexion Internet ou collez un jeton hors ligne HRLD1.",
+      "storage_failed": "Home Assistant n’a pas pu enregistrer la licence du foyer. Réessayez.",
+      "invalid_overrides": "Clé inconnue. Consultez les clés acceptées dans la description du champ.",
+      "adb_auth_required": "Comparez l’empreinte MD5 ci-dessus à celle de « Autoriser le débogage USB ? » sur la télé. Si elles sont identiques, autorisez et validez de nouveau.",
+      "adb_connect_failed": "Connexion ADB impossible. Vérifiez que le débogage réseau est actif et que le port TCP correspond à celui de la télé.",
+      "invalid_adb_key": "Vérifiez le chemin de la clé ADB. Il doit pointer vers une clé privée RSA lisible.",
+      "edition_unknown": "La télé n’a pas indiqué son édition. Choisissez Standard ou Remote shortcut pour la mise à jour.",
+      "unsupported_edition": "Mettez à jour l’édition Google Play via Google Play. Les mises à jour ADB sont indisponibles.",
+      "no_key": "Aucune touche détectée en 20 secondes. Certaines contrôlent directement la télé ou la barre de son. Essayez-en une autre.",
+      "shortcut_off": "Sur la télé, ouvrez Paramètres → Accessibilité et activez Herald ou Herald Remote Keys si vous utilisez l’extension.",
+      "pro_required": "Les déclencheurs Home Assistant et plusieurs touches nécessitent Herald Pro.",
+      "revision_changed": "Les touches ont changé sur la télé. Rouvrez cette étape.",
+      "invalid_key": "La télé a refusé cette touche.",
+      "learning": "La télé attend déjà un appui. Réessayez dans un instant.",
+      "tv_unreachable": "Herald est inaccessible. Vérifiez que la télé est allumée et que Herald est en réception, puis réessayez.",
+      "monitor_id": "Utilisez 1 à 64 lettres, chiffres, traits de soulignement, points ou tirets. Pas de point initial.",
+      "monitor_sensor": "Choisissez un capteur binaire par caméra.",
+      "monitor_duplicate": "Choisissez une autre entité pour la seconde caméra ou le second capteur.",
+      "monitor_conflict": "Choisissez un identifiant libre pour le moniteur géré.",
+      "monitor_seconds": "Indiquez un nombre entier de secondes entre 10 et 3600.",
+      "remote_unavailable": "Aucune télécommande compatible. Vérifiez la connexion, Herald Pro et l’accès aux entrées via ADB."
+    }
+  },
+  "issues": {
+    "not_receiving": {
+      "title": "Herald ne répond plus sur {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Revérifier Herald sur {name} ?",
+            "description": "Herald ne répond plus sur {name} depuis 15 minutes alors que la télé est allumée. Validez pour revérifier. Si les mises à jour ADB et le redémarrage sont activés, Home Assistant demandera aussi un redémarrage. Sinon, ouvrez Herald sur la télé pour relancer la réception. Au besoin, choisissez Configuration → Démarrer la réception. Consultez État → Dernier arrêt pour la cause."
+          }
+        },
+        "error": {
+          "offline": "Vérifiez que la télé est allumée et connectée. Si son adresse change, Home Assistant proposera une réparation en détectant la nouvelle.",
+          "not_running": "La télé est en ligne mais Herald ne répond pas. Ouvrez Herald sur la télé."
+        },
+        "abort": {
+          "unknown_entry": "Cette télé n’est plus configurée dans Home Assistant."
+        }
+      }
+    },
+    "shortcut_off": {
+      "title": "Raccourci de télécommande désactivé sur {name}",
+      "description": "Android a désactivé le raccourci. Dans Paramètres → Accessibilité, activez Herald ou l’extension Herald Remote Keys. Regardez aussi dans Système ou Préférences de l’appareil. Pour arrêter les raccourcis, choisissez Télécommande → Raccourci → Désactivé dans Herald et supprimez les touches affectées."
+    },
+    "shortcut_off_fix": {
+      "title": "Raccourci de télécommande désactivé sur {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Réactiver le raccourci ?",
+            "description": "Android a désactivé le raccourci. Home Assistant réactivera Herald ou l’extension Herald Remote Keys via ADB puis vérifiera son fonctionnement."
+          }
+        },
+        "error": {
+          "cannot_connect": "Télé inaccessible via ADB",
+          "no_status": "Herald est inaccessible. Vérifiez que la télé est allumée et que Herald est en réception, puis réessayez.",
+          "still_off": "Le raccourci reste désactivé. Activez-le dans Paramètres → Accessibilité sur la télé et réessayez."
+        },
+        "abort": {
+          "unknown_entry": "Cette télé n’est plus configurée dans Home Assistant.",
+          "unknown_provider": "La télé n’indique pas l’appli qui gère le raccourci. Mettez à jour Herald sur la télé et réessayez.",
+          "provider_changed": "L’appli du raccourci a changé depuis l’alerte. Aucune modification. Si le raccourci reste désactivé, Home Assistant proposera une réparation pour cette appli.",
+          "recovery_off": "Home Assistant n’est plus autorisé à réactiver le raccourci par ADB. Aucune modification. Dans Configurer → Réglages TV → Mises à jour de l’appli TV (ADB), autorisez mises à jour et redémarrage. Pour Google Play, activez le rétablissement du raccourci (ADB).",
+          "not_needed": "Aucune modification. La télé n’a pas besoin du raccourci ou Herald Remote Keys n’a pas encore été activé dans Paramètres → Accessibilité. Home Assistant ne l’active jamais la première fois."
+        }
+      }
+    },
+    "overlay_missing": {
+      "title": "Autorisation de superposition manquante sur {name}",
+      "description": "Herald a besoin de l’autorisation de superposition sur {name} pour les cartes et caméras. Sur Android TV, accordez-la dans Herald → Configuration. Sur Fire TV, activez le débogage ADB et Configurer → Réglages TV → Mises à jour de l’appli TV (ADB), puis lancez cette réparation. Sur ordinateur, vous pouvez aussi exécuter adb shell appops set co.tbrkr.herald SYSTEM_ALERT_WINDOW allow."
+    },
+    "overlay_missing_fix": {
+      "title": "Autorisation de superposition manquante sur {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Autoriser la superposition via ADB ?",
+            "description": "Home Assistant autorisera Herald via ADB à afficher cartes et caméras par-dessus les autres applis sur cette télé."
+          }
+        },
+        "error": {
+          "cannot_connect": "Télé inaccessible via ADB",
+          "grant_failed": "Superposition non confirmée. Vérifiez l’autorisation ADB sur la télé et réessayez."
+        },
+        "abort": {
+          "unknown_entry": "Cette télé n’est plus configurée dans Home Assistant.",
+          "unsupported_edition": "Cette télé exécute Herald pour Tizen et n’utilise pas les réparations ADB Android."
+        }
+      }
+    },
+    "usage_stats_missing": {
+      "title": "Accès aux données d’utilisation désactivé sur {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Autoriser l’accès aux données d’utilisation via ADB ?",
+            "description": "Herald a besoin des données d’utilisation pour identifier l’appli active. Home Assistant autorisera l’accès via ADB. Vous pouvez aussi exécuter adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow."
+          }
+        },
+        "error": {
+          "cannot_connect": "Télé inaccessible via ADB",
+          "grant_failed": "Accès aux données d’utilisation non confirmé. Vérifiez l’autorisation ADB sur la télé et réessayez."
+        },
+        "abort": {
+          "unknown_entry": "Cette télé n’est plus configurée dans Home Assistant.",
+          "unsupported_edition": "Cette télé exécute Herald pour Tizen et n’utilise pas les réparations ADB Android."
+        }
+      }
+    },
+    "media_listener_missing": {
+      "title": "Accès aux notifications désactivé sur {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Autoriser l’accès aux notifications via ADB ?",
+            "description": "Herald nécessite l’accès aux notifications pour signaler la lecture en cours. Il lit uniquement les sessions multimédias, jamais le texte des notifications. Home Assistant activera le service via ADB. Vous pouvez aussi exécuter adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener."
+          }
+        },
+        "error": {
+          "cannot_connect": "Télé inaccessible via ADB",
+          "grant_failed": "Accès aux notifications non confirmé. Vérifiez l’autorisation ADB sur la télé et réessayez."
+        },
+        "abort": {
+          "unknown_entry": "Cette télé n’est plus configurée dans Home Assistant.",
+          "unsupported_edition": "Cette télé exécute Herald pour Tizen et n’utilise pas les réparations ADB Android."
+        }
+      }
+    },
+    "adb_unavailable": {
+      "title": "Home Assistant ne peut pas utiliser ADB sur {name}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Reconnecter ADB sur {name} ?",
+            "description": "Pour redémarrer Herald ou réparer les autorisations sur {name}, Home Assistant a besoin d’ADB. Dans les options développeur de la télé, activez le débogage réseau ou ADB et validez ici. Si une demande de débogage USB apparaît, vérifiez-la, choisissez « Toujours autoriser depuis cet ordinateur », autorisez et validez de nouveau."
+          }
+        },
+        "error": {
+          "cannot_connect": "ADB inaccessible sur la télé. Vérifiez le débogage réseau.",
+          "auth_required": "La télé n’a pas autorisé la clé ADB de Home Assistant. Vérifiez la demande de débogage USB, choisissez « Toujours autoriser », autorisez et validez à nouveau."
+        },
+        "abort": {
+          "unknown_entry": "Cette télé n’est plus configurée dans Home Assistant.",
+          "unsupported_edition": "Cette télé exécute Herald pour Tizen et n’utilise pas les réparations ADB Android."
+        }
+      }
+    },
+    "new_address": {
+      "title": "{name} détecté à l’adresse {host}:{port}",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Utiliser la nouvelle adresse ?",
+            "description": "Vérifiez et confirmez la nouvelle adresse pour rétablir la connexion."
+          }
+        },
+        "error": {
+          "wrong_device": "Ce téléviseur ne correspond pas à celui que vous avez associé.",
+          "cannot_connect": "Herald est inaccessible. Vérifiez l’adresse et le port de la télé."
+        }
+      }
+    },
+    "camera_unreachable": {
+      "title": "Lecture de {camera} impossible sur les télés Herald",
+      "description": "La télé ne peut pas joindre {camera}. Échecs consécutifs · {count}. Dernière erreur · {failure}. Vérifiez le réseau et la résolution du nom. Utilisez une adresse accessible ou activez le relais go2rtc dans Home Assistant. L’avertissement disparaît dès que la lecture fonctionne."
+    },
+    "camera_login": {
+      "title": "Lecture de {camera} impossible sur les télés Herald",
+      "description": "Connexions successives refusées par {camera} · {count}. Vérifiez les identifiants dans l’adresse du flux ou l’intégration de la caméra. L’avertissement disparaît dès que la lecture fonctionne."
+    },
+    "camera_format": {
+      "title": "Lecture de {camera} impossible sur les télés Herald",
+      "description": "Échecs de lecture consécutifs pour {camera} · {count}. Dernière erreur · {failure}. Essayez un flux secondaire H.264 ou copiez la vidéo via go2rtc. Ajoutez par exemple front_fixed: ffmpeg:front#video=copy et affichez ce flux. L’avertissement disparaît dès que la lecture fonctionne."
+    },
+    "camera_relay": {
+      "title": "Lecture de {camera} impossible sur les télés Herald",
+      "description": "Échecs consécutifs du relais WebRTC de Home Assistant pour {camera} · {count}. Vérifiez la lecture de {camera} dans Home Assistant avec go2rtc ou le flux WebRTC de la caméra. L’avertissement disparaît dès que la lecture fonctionne."
+    },
+    "camera_certificate": {
+      "title": "Lecture de {camera} impossible sur les télés Herald",
+      "description": "Connexions sécurisées à {camera} refusées de suite · {count}. Dernière erreur · {failure}. Vérifiez le certificat de la caméra. Consultez le guide rtsps sur l’épinglage du certificat. L’avertissement disparaît dès que la lecture fonctionne."
+    },
+    "camera_failed": {
+      "title": "Lecture de {camera} impossible sur les télés Herald",
+      "description": "Échecs de lecture consécutifs de {camera} sur les télés Herald · {count}. Consultez le diagnostic du téléviseur pour la dernière tentative. L’avertissement disparaît dès que la lecture fonctionne."
+    }
+  }
+}

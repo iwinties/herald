@@ -50,6 +50,16 @@ final class PairingWindow {
         handler = new Handler(thread.getLooper());
     }
 
+    static String roleLabel(Context context, Auth.Role role) {
+        switch (role) {
+            case ADMIN: return context.getString(R.string.role_admin);
+            case SENDER: return context.getString(R.string.role_sender);
+            case HOUSEHOLD: return context.getString(R.string.role_household);
+            case MANAGER: return context.getString(R.string.role_manager);
+            default: throw new AssertionError(role);
+        }
+    }
+
     private static GradientDrawable shape(int color, int radius) {
         GradientDrawable result = new GradientDrawable();
         result.setColor(color);
@@ -103,12 +113,12 @@ final class PairingWindow {
             badgeShape.setCornerRadius(px(sh, 10));
             badge.setBackground(badgeShape);
             place(body, badge, (width - badgeSize + 1) / 2, layout.badgeY, badgeSize, badgeSize);
-            line(label((paired ? "Paired with " : "Pair with ") + client, 30, Color.WHITE,
+            line(fittedLabel(context.getString(paired ? R.string.paired : R.string.pair_client, client), 30, Color.WHITE,
                     Typeface.DEFAULT_BOLD), layout.titleY, 45);
             if (paired) return;
-            line(label(role.label, 18, role == Auth.Role.MANAGER ? 0xffffd166 : 0xbfffffff, Typeface.DEFAULT_BOLD),
+            line(fittedLabel(roleLabel(context, role), 18, role == Auth.Role.MANAGER ? 0xffffd166 : 0xbfffffff, Typeface.DEFAULT_BOLD),
                     layout.subtitleY, 30);
-            line(label("Fingerprint " + TlsIdentity.grouped(fingerprint), 15, Color.WHITE, Typeface.MONOSPACE),
+            line(label(context.getString(R.string.fingerprint, TlsIdentity.grouped(fingerprint)), 15, Color.WHITE, Typeface.MONOSPACE),
                     layout.subtitleY + px(sh, 30), 23);
             String groups = PairingText.groups(code);
             for (int i = 0; i < layout.boxes.length; i++) {
@@ -127,9 +137,9 @@ final class PairingWindow {
                 picture.setBackground(shape(Color.WHITE, px(sh, 6)));
                 picture.setScaleType(ImageView.ScaleType.CENTER_INSIDE); // Whole modules stay sharp.
                 picture.setImageBitmap(qr);
-                picture.setContentDescription("Pairing QR code");
+                picture.setContentDescription(context.getString(R.string.pair_qr));
                 place(body, picture, square[0], square[1], square[2], square[2]);
-                place(body, label("Scan with Herald Companion", 14, 0xbfffffff, Typeface.DEFAULT),
+                place(body, fittedLabel(context.getString(R.string.scan_qr), 14, 0xbfffffff, Typeface.DEFAULT),
                         square[0], square[3], square[2], px(sh, 25));
             }
             View track = new View(context);
@@ -146,6 +156,17 @@ final class PairingWindow {
         private void line(View view, int y, int height) {
             int padding = px(sh, 30);
             place(body, view, padding, y, width - 2 * padding, px(sh, height));
+        }
+
+        // Make room for translations without changing the fixed digit and fingerprint sizes.
+        private TextView fittedLabel(String value, int fontSize, int color, Typeface face) {
+            TextView text = label(value, fontSize, color, face);
+            int min = Math.max(1, px(sh, 12)), max = px(sh, fontSize);
+            if (max > min) {
+                text.setHorizontallyScrolling(false);
+                text.setAutoSizeTextTypeUniformWithConfiguration(min, max, 1, TypedValue.COMPLEX_UNIT_PX);
+            }
+            return text;
         }
 
         private TextView label(String value, int fontSize, int color, Typeface face) {
@@ -165,7 +186,7 @@ final class PairingWindow {
             long left = end - SystemClock.uptimeMillis();
             if (left <= 0 || footer == null) return;
             int remaining = (int) ((left + 999) / 1000);
-            footer.setText("Expires in " + PairingText.remaining(remaining) + " · " + deviceName);
+            footer.setText(context.getString(R.string.expires, PairingText.remaining(remaining), deviceName));
             progress.setScaleX((float) left / (seconds * 1000L));
             handler.postAtTime(this, end - (remaining - 1) * 1000L);
         }

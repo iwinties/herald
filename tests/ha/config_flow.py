@@ -15,7 +15,7 @@ from unittest.mock import patch
 from fake_herald import FakeHerald, begin, run, step, until
 from homeassistant import loader
 from homeassistant.core import callback
-from homeassistant.helpers import issue_registry
+from homeassistant.helpers import issue_registry, translation
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 
@@ -60,6 +60,16 @@ async def exercise(hass, a, b, root):
         print("PASS pairing pins the certificate from info and stores cert_sha256")
         assert entry.data["token"] == a.token and entry.unique_id == a.identity
         print("PASS manual host pairs with the code and stores the token")
+
+        # Exercise the HA translation cache in one instance, including a fallback and a switch back.
+        for language, title in (
+            ("de", "Herald einrichten"), ("fr", "Configurer Herald"),
+            ("ru", "Настроить Herald"), ("it", "Configura Herald"),
+            ("nl", "Set up Herald"), ("en", "Set up Herald"), ("de", "Herald einrichten"),
+        ):
+            strings = await translation.async_get_translations(hass, language, "config", ["herald"])
+            assert strings["component.herald.config.step.user.title"] == title, language
+        print("PASS HA switches between Herald translations and falls back to English")
 
         async def discover(box, identity=None, api="2"):
             return await hass.config_entries.flow.async_init(
@@ -976,6 +986,33 @@ async def exercise(hass, a, b, root):
         try:
             pro_flow_url = f"{herald_pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_flow"
             pro_import_url = f"{herald_pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_import"
+            # Exercise the actual forms repeatedly, including a regional locale and English fallback.
+            for lang, free, buy in (
+                ("de", "kostenlose Version", "kaufen"),
+                ("fr", "version gratuite", "Acheter"),
+                ("ru", "бесплатная версия", "Купить"),
+                ("it", "versione gratuita", "Acquista"),
+                ("nl", "use Free", "Buy"),
+                ("de-DE", "kostenlose Version", "kaufen"),
+            ):
+                for edition in ("standard", "play"):
+                    with patch.object(hass.config, "language", lang), patch.dict(
+                        box_rt.data, edition=edition, pro=False
+                    ):
+                        menu = await manager.async_init(entry.entry_id)
+                        form = await manager.async_configure(menu["flow_id"], {"next_step_id": "pro"})
+                        placeholders = form["description_placeholders"]
+                        guidance = placeholders["pro_guidance"]
+                        assert free in placeholders["pro_status"], (lang, placeholders)
+                        assert "Home Assistant" in guidance and "{" not in guidance, guidance
+                        if edition == "play":
+                            assert "Google Play" in guidance and "https://" not in guidance
+                            assert not any(x in guidance for x in ("Supporter", "$", "USD", "19,99", "5,99"))
+                        else:
+                            assert pro_flow_url in guidance and buy in guidance, (lang, guidance)
+                            assert all(x in guidance for x in ("Herald Complete", "TV Pro", "HRLD1"))
+                        manager.async_abort(form["flow_id"])
+            print("PASS localized HA purchase routes, Play-only restrictions, fallback and locale changes")
             tv_pro_menu = await manager.async_init(entry.entry_id)
             assert "pro" in tv_pro_menu["menu_options"], tv_pro_menu
             tv_pro_form = await manager.async_configure(tv_pro_menu["flow_id"], {"next_step_id": "pro"})
@@ -1290,6 +1327,29 @@ async def exercise(hass, a, b, root):
             assert herald_pro.PRO_BASE_URL not in play_unpaid["description_placeholders"]["pro_hint"]
             manager.async_abort(play_limit["flow_id"])
         print("PASS import_limit pro_hint links to Supporter checkout on non-Play TVs and omits external URLs on Play TVs")
+        for lang, retry, offline_message in (
+            ("de", "TV erneut prüfen", "nicht erreichbar"),
+            ("fr", "Revérifier cette télé", "inaccessible"),
+            ("ru", "Снова проверить ТВ", "Не удалось"),
+            ("it", "Ricontrolla la TV", "non raggiungibile"),
+            ("nl", "Check this TV again", "reach"),
+        ):
+            for edition in ("standard", "play"):
+                with patch.object(hass.config, "language", lang), patch.dict(box_rt.data, edition=edition):
+                    limit = await import_design(ink)
+                    hint = limit["description_placeholders"]["pro_hint"]
+                    if edition == "play":
+                        assert retry in hint and "https://" not in hint and "Supporter" not in hint, hint
+                    else:
+                        assert pro_import_url in hint and "HRLD1" in hint, hint
+                    with patch.object(studio, "live_pro", side_effect=OSError):
+                        offline = await manager.async_configure(limit["flow_id"], {"next_step_id": "check_import"})
+                    assert offline_message in offline["description_placeholders"]["status"], lang
+                    retry_limit = await manager.async_configure(limit["flow_id"], {"next_step_id": "check_import"})
+                    assert retry_limit["description_placeholders"]["status"], lang
+                    assert retry_limit["description_placeholders"]["pro_hint"] == hint
+                    manager.async_abort(limit["flow_id"])
+        print("PASS localized HA import guidance and offline retries on Play and direct editions")
         # A key entered from the limit menu resumes only that pending design.
         # Use the same synthetic household key as the normal Pro settings flow.
         previous_rows = deepcopy(counter.rows)

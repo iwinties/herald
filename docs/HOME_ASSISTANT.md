@@ -155,7 +155,7 @@ The update entity shows when the TV app is older than the integration. By defaul
 
 **Restart Herald over ADB if it stops answering** defaults to on with ADB updates. After 2 minutes without a reply from a TV that was on, Home Assistant can request a restart, at most once every 15 minutes. Device diagnostics show the last attempt and result. If ADB fails while the TV is online, use the **Home Assistant cannot use ADB** repair to reconnect. Check the TV for **Allow USB debugging?**.
 
-**Google Play TVs with the Herald Remote Keys add-on** get **Configure → TV settings → Remote shortcut recovery (ADB)** instead of ADB updates. It only lets the **Remote shortcut is off** repair turn the add-on back on over local ADB. Home Assistant never installs or updates apps on that TV. Google Play keeps Herald up to date, and you update the [add-on](SETUP.md#herald-remote-keys-add-on) yourself. Turn on network debugging on the TV first. Leave the key path blank to create `/config/.storage/herald_adbkey` and compare its MD5 fingerprint with the TV prompt. Home Assistant tests the ADB connection when you turn recovery on and uses ADB only when you run the repair.
+**Google Play TVs with the Herald Remote Keys add-on** get **Configure → TV settings → Remote shortcut recovery (ADB)** instead of ADB updates. It only lets the **Remote shortcut is off** repair turn the add-on back on over local ADB. Home Assistant never installs or updates apps on that TV. Google Play keeps Herald up to date, and you update the [add-on](SETUP.md#herald-remote-keys-add-on) yourself. Turn on network debugging on the TV first. Leave the key path blank to create `/config/.storage/herald_adbkey` and compare its MD5 fingerprint with the TV prompt. Home Assistant tests the ADB connection when you turn recovery on and uses this recovery permission only when you run the repair.
 
 On the Remote shortcut edition, or on Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), `binary_sensor.<tv>_remote_shortcut` turns on when Android enables and connects the shortcut. Home Assistant adds it when the TV first reports a shortcut, for example after you install the add-on. When the TV reports it, the `provider` attribute is `builtin` (Remote shortcut) or `addon` (Herald Remote Keys). The sensor is unavailable when the shortcut is off and there are no learned keys in use.
 
@@ -482,6 +482,33 @@ Use your existing secure remote access to Home Assistant to ask one TV a questio
 Only that user’s button press sends a nonblank draft. The TV shows **Yes**, **No** and **Call me** for 90 seconds. The automation waits up to two minutes for one matching TV, card and button, and sends only the answer to the chosen phone. Other presses during this wait are ignored. A timeout sends no notification.
 
 The helper keeps the draft until edited. Other Home Assistant users with access can read or edit it. Review the draft before sending and avoid sensitive text. The automation disables stored traces, but Home Assistant history, events and mobile notifications can still be visible. [Companion replies](COMPANION.md#send-from-away-and-check-replies) stay separate.
+
+### Remote buttons over ADB
+
+Use **Configure → TV settings → Remote buttons (ADB)** with Herald Pro on a paired Android TV, including Standard and Play without Remote Keys. The TV must report TV controls and support network debugging and remote input access. This experimental feature is off by default and independent of app updates and repairs.
+
+1. Enable network debugging only on a trusted network. ADB grants shell access and traditional TCP ADB can carry data unencrypted. Choose the TV’s ADB port and turn on monitoring. Herald uses its default local ADB key. If the form shows no fingerprint yet, let the first authorization time out. Compare the MD5 fingerprint on the form with the TV prompt before authorizing and retry.
+2. Choose one remote, then select at least one button. Setup looks for devices with all four directional keys and rejects keyboards with letter keys. Supported choices include color buttons, Back, Menu, volume and media controls. Firmware may hide these or send them directly to another device.
+3. Listen for `herald_adb_remote` in Home Assistant’s event tools. Choose your own TV’s `device_id` or `entry_id` and a specific button and gesture for each automation. The key name drops `KEY_` and uses lower case. For example, to open the HUD with the red button, replace both placeholders below.
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: herald_adb_remote
+    event_data:
+      entry_id: YOUR_HERALD_ENTRY_ID
+      key: red
+      gesture: single_press
+actions:
+  - action: herald.set_hud
+    data:
+      entity_id: notify.your_tv
+      state: open
+```
+
+**The TV still performs its usual action.** For a shortcut that consumes Back, use the Accessibility-based Hold Back option. Avoid configuring the same automation through both methods. A short tap fires on release. A hold fires `long_press_start` after 500 ms and `long_press_end` on release. Missing releases, long holds over 10 seconds and disconnects can leave a start without an end. Give any repeating automation its own timeout.
+
+Monitoring pauses when Herald reports the screen off, loses its connection or loses Pro. Reopen setup if the TV address, input number or remote changes. Turn monitoring off and submit the first form to forget the selection. Revoke the TV’s debugging authorization separately if you no longer need ADB. See [privacy details](PRIVACY.md#remote-buttons-over-adb).
 
 ### Events
 

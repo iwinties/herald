@@ -1,0 +1,47 @@
+<resources>
+    <!-- Caption, title, message, then the buttons in the order defined by SettingsModel. -->
+    <string-array name="showcase_aurora_glass">
+        <item>Verre dépoli et boutons translucides</item>
+        <item>Entrée</item>
+        <item>Le livreur dépose un colis devant la porte.</item>
+        <item>J’arrive</item>
+        <item>Déposez-le</item>
+        <item>Dans 30 min</item>
+        <item>Fermer</item>
+    </string-array>
+    <string-array name="showcase_glass_orchid">
+        <item>Fleur de verre animée et titre à empattements</item>
+        <item>Salon</item>
+        <item>Ambiance du soir. Lampes à 25 %, entrée éclairée.</item>
+        <item>Mode cinéma</item>
+        <item>Plus clair</item>
+        <item>Tout éteindre</item>
+    </string-array>
+    <string-array name="showcase_northern_lights">
+        <item>Aurore animée et boutons arrondis</item>
+        <item>Colis livrés</item>
+        <item>Deux colis au portillon. Le livreur l’a refermé.</item>
+        <item>Caméra</item>
+        <item>Ouvrir</item>
+        <item>Dans 15 min</item>
+        <item>Fermer</item>
+    </string-array>
+    <string-array name="showcase_marquee">
+        <item>Cadre lumineux animé et boutons néon</item>
+        <item>Soirée cinéma</item>
+        <item>Lumières tamisées, stores fermés, mode silencieux.</item>
+        <item>Pause</item>
+        <item>Lumière 40 %</item>
+        <item>Sous-titres</item>
+        <item>Audio</item>
+        <item>Fermer</item>
+    </string-array>
+    <string-array name="showcase_levitate">
+        <item>Verre en relief et titre à chasse fixe</item>
+        <item>Solaire et batterie</item>
+        <item>Production de 4,8 kW. Batterie à 94 %, surplus injecté.</item>
+        <item>Énergie</item>
+        <item>Charger l’auto</item>
+        <item>Fermer</item>
+    </string-array>
+</resources>

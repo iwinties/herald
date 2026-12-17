@@ -1,0 +1,47 @@
+<resources>
+    <!-- Caption, title, message, then the buttons in the order defined by SettingsModel. -->
+    <string-array name="showcase_aurora_glass">
+        <item>Матовое стекло, сияние и прозрачные кнопки</item>
+        <item>Крыльцо</item>
+        <item>Курьер оставляет коробку у двери.</item>
+        <item>Уже иду</item>
+        <item>Оставьте</item>
+        <item>Через 30 мин</item>
+        <item>Закрыть</item>
+    </string-array>
+    <string-array name="showcase_glass_orchid">
+        <item>Цветок из стекла и заголовок с засечками</item>
+        <item>Гостиная</item>
+        <item>Вечерний свет. Лампы на 25 %, крыльцо освещено.</item>
+        <item>Кинорежим</item>
+        <item>Ярче</item>
+        <item>Выключить всё</item>
+    </string-array>
+    <string-array name="showcase_northern_lights">
+        <item>Северное сияние и овальные кнопки</item>
+        <item>Посылки доставлены</item>
+        <item>Курьер оставил две посылки и закрыл калитку.</item>
+        <item>Камера</item>
+        <item>Открыть</item>
+        <item>Через 15 мин</item>
+        <item>Закрыть</item>
+    </string-array>
+    <string-array name="showcase_marquee">
+        <item>Бегущие огни и неоновые кнопки</item>
+        <item>Киновечер</item>
+        <item>Свет приглушён, шторы закрыты, звук выключен.</item>
+        <item>Перерыв</item>
+        <item>Свет 40 %</item>
+        <item>Субтитры</item>
+        <item>Звук</item>
+        <item>Закрыть</item>
+    </string-array>
+    <string-array name="showcase_levitate">
+        <item>Парящие слои стекла и моноширинный заголовок</item>
+        <item>Панели и батарея</item>
+        <item>Выработка 4,8 кВт. Заряд 94 %, избыток идёт в сеть.</item>
+        <item>Энергия</item>
+        <item>Зарядить авто</item>
+        <item>Закрыть</item>
+    </string-array>
+</resources>

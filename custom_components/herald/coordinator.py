@@ -27,6 +27,11 @@ from .support import AudioReceipts, CameraEvents, ConnectionHealth
 _LOGGER = logging.getLogger(__name__)
 
 
+def is_tizen_edition(data):
+    """True when the receiver status reports the non-Android Samsung Tizen edition."""
+    return isinstance(data, dict) and data.get("edition") == "tizen"
+
+
 def shortcut_in_use(shortcut):
     """True while a classic shortcut mode is set or a learned remote key runs: both need the TV's service."""
     if not isinstance(shortcut, dict):
@@ -187,7 +192,7 @@ class Box(DataUpdateCoordinator):
         """Record an ADB outcome: success clears adb_unavailable; ADB refused or unauthorized on a TV still on the network raises it."""
         from . import adb_updater
 
-        if exc is None:
+        if exc is None or is_tizen_edition(self.data):
             ir.async_delete_issue(self.hass, DOMAIN, self.adb_issue_id())
             return
         options = self.entry.options or {}
@@ -223,6 +228,8 @@ class Box(DataUpdateCoordinator):
 
     def _maybe_restart_over_adb(self, now):
         """Ask an unreachable TV to start Herald again over ADB (PLAN-20261209-reliability-pack T03)."""
+        if is_tizen_edition(self.data):
+            return
         options = self.entry.options or {}
         if not (options.get("adb_update_enabled") and options.get("adb_restart_enabled", True)):
             return
@@ -400,6 +407,8 @@ class Box(DataUpdateCoordinator):
 
     def shortcut_fixable(self, data):
         """Whether this TV's options allow Home Assistant to turn the shortcut on over ADB."""
+        if is_tizen_edition(data):
+            return False
         options = self.entry.options or {}
         # Play TVs never take APK updates over ADB; their repair-only ADB recovery option allows just this fix.
         return bool(
@@ -478,7 +487,7 @@ class Box(DataUpdateCoordinator):
 
     def _check_overlay(self, data):
         """Raise overlay_missing while the TV reports no overlay permission (Fire TV has no setting for it)."""
-        if not isinstance(data, dict) or data.get("overlay_allowed") is not False:
+        if not isinstance(data, dict) or is_tizen_edition(data) or data.get("overlay_allowed") is not False:
             ir.async_delete_issue(self.hass, DOMAIN, self.overlay_issue_id())
             return
         fixable = bool((self.entry.options or {}).get("adb_update_enabled"))
@@ -505,6 +514,7 @@ class Box(DataUpdateCoordinator):
         options = self.entry.options or {}
         eligible = (
             isinstance(data, dict)
+            and not is_tizen_edition(data)
             and data.get("tv_state_v1") is True
             and data.get("edition") != "play"
             and bool(options.get("adb_update_enabled"))
@@ -624,7 +634,7 @@ class Box(DataUpdateCoordinator):
                     return self.data
             self._check_overlay(data)
             self._check_tv_grants(data)
-            if not (self.entry.options or {}).get("adb_update_enabled"):
+            if is_tizen_edition(data) or not (self.entry.options or {}).get("adb_update_enabled"):
                 ir.async_delete_issue(self.hass, DOMAIN, self.adb_issue_id())
             if "pro" in data:
                 observed_pro = bool(data.get("pro"))

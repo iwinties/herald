@@ -124,6 +124,11 @@ def resolve_edition(configured: str, tv_edition: str | None) -> str:
             "unsupported_edition",
             "This TV runs the Google Play edition. Update Herald through Google Play.",
         )
+    if tv_edition == "tizen":
+        raise AdbUpdateError(
+            "unsupported_edition",
+            "This TV runs Herald for Tizen. Update Herald with Tizen tools rather than LAN ADB.",
+        )
     if configured in ("standard", "remote_shortcut"):
         return configured
     if configured == "auto":
@@ -980,6 +985,9 @@ async def _connect_adb(hass, host: str, port: int, key_path: str, device_factory
             auth_timeout_s=ADB_AUTH_TIMEOUT_S,
             read_timeout_s=15.0,
         )
+    except asyncio.CancelledError:
+        await _close_adb(dev)
+        raise
     except (TimeoutError, asyncio.TimeoutError) as exc:
         await _close_adb(dev)
         raise AdbUpdateError(

@@ -1,8 +1,8 @@
-# Herald Companion preview
+# Herald TV Companion
 
 Use your phone to put a message or photo on the TV, ask for a quick reply, announce dinner or show a saved camera. The phone talks directly to the TV at home or through a private route you set up. You can leave Home Assistant out of the setup.
 
-Herald Companion needs Herald 0.9.0 or later on the TV. Herald 0.8 and earlier lack the phone permission model, so keep those TVs paired with your existing automations until you update them. The iOS and Android apps are in a private beta: [join the beta](https://herald.tbrkr.co/beta) to hear when they launch.
+Herald Companion needs Herald 0.9.0 or later on the TV. Herald 0.8 and earlier lack the phone permission model, so keep those TVs paired with your existing automations until you update them. Download [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [join the Android beta](https://herald.tbrkr.co/companion?ref=github#android). You can explore sample TVs before pairing. For iOS preview builds, [join TestFlight](https://testflight.apple.com/join/DkeWfEmM).
 
 ## Pair a phone
 

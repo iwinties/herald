@@ -114,7 +114,7 @@ def receiver_status(source):
         flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1",
         numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision max_card_buttons",
         pro_source=("free", "license", "play"),
-        edition=("standard", "remote_shortcut", "play"),
+        edition=("standard", "remote_shortcut", "play", "tizen"),
         mqtt=CONNECTION,
         ntfy=(*CONNECTION, "unauthorized"),
         compat=("off", "listening", "port in use"),

@@ -7,7 +7,16 @@ final class SharedReply {
     private static final long LIMIT = 90000, RESPONSE = 15000, RESULT = 3500;
     private final long until;
     private long timeout = Long.MAX_VALUE, close = Long.MAX_VALUE;
-    private String label;
+    enum Phase { CHECKING, REPLYING, HANDLED, PEER_REPLYING, PEER_ANSWERED, UNCONFIRMED }
+
+    // Snapshot the phase and unmodified HA area together under the board lock.
+    static final class Label {
+        final Phase phase;
+        final String room;
+        Label(Phase phase, String room) { this.phase = phase; this.room = room; }
+    }
+
+    private Label label;
     private boolean claimed, peer;
 
     SharedReply(long accepted) { until = accepted + LIMIT; }
@@ -47,11 +56,11 @@ final class SharedReply {
         }
     }
 
-    String label() { return label; }
+    Label label() { return label; }
     boolean busy() { return label != null; }
 
     void pressed(long now) {
-        label = "Checking reply…";
+        label = new Label(Phase.CHECKING, null);
         timeout = now + RESPONSE;
     }
 
@@ -62,22 +71,22 @@ final class SharedReply {
             if ("claim".equals(update.phase)) {
                 if (claimed) return false;
                 claimed = true;
-                label = "Replying…";
+                label = new Label(Phase.REPLYING, null);
                 return true;
             }
             if (!claimed) return false;
-            label = "Reply handled";
+            label = new Label(Phase.HANDLED, null);
         } else {
             if (claimed) return false;
             if ("pending".equals(update.phase)) {
                 if (peer) return false;
                 peer = true;
                 timeout = Math.min(timeout, now + RESPONSE);
-                label = update.room + " is replying…";
+                label = new Label(Phase.PEER_REPLYING, update.room);
                 return true;
             }
             // Confirmation can arrive first if the optional progress message got lost.
-            label = update.room + " answered";
+            label = new Label(Phase.PEER_ANSWERED, update.room);
         }
         close = now + RESULT;
         return true;
@@ -87,7 +96,7 @@ final class SharedReply {
 
     boolean timedOut(long now) {
         if (close != Long.MAX_VALUE || !busy() || now < Math.min(until, timeout)) return false;
-        label = "Reply unconfirmed";
+        label = new Label(Phase.UNCONFIRMED, null);
         close = now + RESULT;
         return true;
     }

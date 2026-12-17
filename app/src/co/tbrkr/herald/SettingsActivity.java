@@ -213,7 +213,7 @@ public final class SettingsActivity extends Activity {
             tab.setOrientation(LinearLayout.HORIZONTAL);
             tab.setGravity(Gravity.CENTER_VERTICAL);
             tab.setFocusable(true);
-            tab.setContentDescription(tabName);
+            tab.setContentDescription(sectionTitle(tabName));
             StateListDrawable background = new StateListDrawable();
             if (isProTab) {
                 background.addState(new int[]{android.R.attr.state_focused}, shapeStroke(0xff382c12, GOLD_MID));
@@ -251,7 +251,7 @@ public final class SettingsActivity extends Activity {
 
             TextView labelView = new TextView(this);
             styleText(labelView);
-            labelView.setText(tabName);
+            labelView.setText(sectionTitle(tabName));
             labelView.setTextColor(isProTab ? GOLD_TEXT : TEXT);
             labelView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             tab.addView(labelView, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -260,7 +260,7 @@ public final class SettingsActivity extends Activity {
             if (isProTab) {
                 proTabBadge = proBadge(true);
                 tab.addView(proTabBadge, new LinearLayout.LayoutParams(-2, -2));
-                proTabActiveDot = statusPill("Active", GREEN, GREEN_BG, 0x6666bb6a);
+                proTabActiveDot = statusPill(getString(R.string.active), GREEN, GREEN_BG, 0x6666bb6a);
                 tab.addView(proTabActiveDot, new LinearLayout.LayoutParams(-2, -2));
             }
 
@@ -400,7 +400,7 @@ public final class SettingsActivity extends Activity {
                     hasPending = true;
                 }
                 if (target != null) {
-                    playStatus = "Activating Herald Pro…";
+                    playStatus = getString(R.string.pro_activating);
                     if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
                     playActivating = true;
                     PlayActivation.handle(SettingsActivity.this, ent, loaded, target, outcome -> {
@@ -408,7 +408,7 @@ public final class SettingsActivity extends Activity {
                         if (playStore != loaded) return;
                         playStatus = outcome == PlayVerify.Outcome.ACTIVATED ? null : PlayVerify.message(outcome);
                         if (outcome == PlayVerify.Outcome.ACTIVATED) {
-                            feedback("Herald Pro is active.");
+                            feedback(getString(R.string.pro_active));
                         }
                         if (isHeraldProSection()) render(0);
                     });
@@ -428,7 +428,7 @@ public final class SettingsActivity extends Activity {
             @Override public void onError(int responseCode) {
                 if (playStore != loaded) return;
                 playRestoreRequested = false;
-                playStatus = "Google Play error " + responseCode + ". Try again.";
+                playStatus = getString(R.string.play_error, responseCode);
                 if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
             }
         });
@@ -475,7 +475,7 @@ public final class SettingsActivity extends Activity {
             }
             if ((proCode != null || proBusy) && activeEntitlements().isPro()) {
                 stopProPoll();
-                feedback("Herald Pro is active.");
+                feedback(getString(R.string.pro_active));
                 render(0);
             }
             if (service != null && pairingStatus != null) {
@@ -936,7 +936,7 @@ public final class SettingsActivity extends Activity {
         }
         int maxH = sh(.52f);
         scroll.setLayoutParams(new LinearLayout.LayoutParams(-1, labels.length > 7 ? maxH : -2));
-        holder[0] = showStyledDialog(title, false, scroll, "Cancel", null, false, false, null);
+        holder[0] = showStyledDialog(title, false, scroll, getString(R.string.cancel), null, false, false, null);
         if (focusTarget != null) {
             final View target = focusTarget;
             target.post(target::requestFocus);
@@ -993,7 +993,7 @@ public final class SettingsActivity extends Activity {
         body.addView(previewRow, prp);
 
         int showcaseStart = SettingsModel.proShowcaseIndexForReason(reason);
-        Button previewLooks = button(previewRow, "Preview Pro Looks");
+        Button previewLooks = button(previewRow, getString(R.string.preview_pro));
         previewLooks.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams plBtnLp = new LinearLayout.LayoutParams(0, sh(.056f), 1f);
         plBtnLp.rightMargin = sh(.010f);
@@ -1003,15 +1003,15 @@ public final class SettingsActivity extends Activity {
             previewProShowcase(showcaseStart);
         });
 
-        Button demo = button(previewRow, "Try a sample room");
+        Button demo = button(previewRow, getString(R.string.demo_try));
         demo.setGravity(Gravity.CENTER);
         demo.setLayoutParams(new LinearLayout.LayoutParams(0, sh(.056f), 1f));
         demo.setOnClickListener(v -> demoRoom());
 
         TextView price = new TextView(this);
         price.setText(Entitlements.isPlayBuild()
-                ? "Buy once on Google Play. Home Assistant shares Pro with your paired TVs."
-                : Entitlements.PRO_PRICE_LABEL + " · No subscription. Home Assistant shares Pro with paired TVs.");
+                ? getString(R.string.play_once)
+                : getString(R.string.pro_price, Entitlements.PRO_PRICE) + " · " + getString(R.string.pro_offline));
         price.setTextColor(MUTED);
         price.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
         price.setLineSpacing(0f, 1.25f);
@@ -1020,8 +1020,8 @@ public final class SettingsActivity extends Activity {
         body.addView(price, plp);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
 
-        upgradeDialog[0] = showStyledDialog("Herald", true, scroll, "Not now",
-                Entitlements.isPlayBuild() ? "View Herald Pro" : "Activate by phone", true, true,
+        upgradeDialog[0] = showStyledDialog("Herald", true, scroll, getString(R.string.not_now),
+                Entitlements.isPlayBuild() ? getString(R.string.view_pro) : getString(R.string.activate_phone), true, true,
                 () -> openHeraldProSection(!Entitlements.isPlayBuild()));
     }
     private void act(Runnable action) {
@@ -1054,7 +1054,7 @@ public final class SettingsActivity extends Activity {
         msg.setTextColor(MUTED);
         msg.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0215f));
         msg.setLineSpacing(0f, 1.28f);
-        showStyledDialog(title, false, msg, "Cancel", accept, false, false, apply);
+        showStyledDialog(title, false, msg, getString(R.string.cancel), accept, false, false, apply);
     }
 
     private void edit(String label, String value, boolean secret, Consumer<String> save) {
@@ -1072,7 +1072,7 @@ public final class SettingsActivity extends Activity {
         }
         text.setText(value);
         text.setSelectAllOnFocus(true);
-        Dialog dialog = showStyledDialog(label, false, text, "Cancel", "Save", false, false,
+        Dialog dialog = showStyledDialog(label, false, text, getString(R.string.cancel), getString(R.string.save), false, false,
                 () -> save.accept(text.getText().toString()));
         if (secret && dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         text.post(text::requestFocus);
@@ -1152,36 +1152,53 @@ public final class SettingsActivity extends Activity {
         footerBar.addView(desc, new LinearLayout.LayoutParams(-2, -2));
     }
 
+    // Section names remain stable for saved state, permissions and navigation.
+    private String sectionTitle(String name) {
+        switch (name) {
+            case "Setup": return getString(R.string.nav_setup);
+            case "Pairing & clients": return getString(R.string.nav_pair);
+            case "Looks": return getString(R.string.nav_looks);
+            case "Categories": return getString(R.string.nav_categories);
+            case "Display": return getString(R.string.nav_display);
+            case "Remote": return getString(R.string.nav_remote);
+            case "Sound & voice": return getString(R.string.nav_sound);
+            case "Integrations": return getString(R.string.nav_integrations);
+            case "Status": return getString(R.string.nav_status);
+            case "About": return getString(R.string.nav_about);
+            default: return name;
+        }
+    }
+
     private void updateFooter() {
         if (footerBar == null) return;
         footerBar.removeAllViews();
         String name = SettingsModel.SECTIONS.get(section);
         if (pickingLook) {
-            addFooterHint("OK", "Apply Look");
-            addFooterHint("Back", "Cancel");
+            addFooterHint("OK", getString(R.string.apply_look));
+            addFooterHint(getString(R.string.back), getString(R.string.cancel));
         } else if ("Looks".equals(name) && editingLook == null) {
-            addFooterHint("OK", "Full-screen preview");
-            addFooterHint("Hold OK", "Assign to category");
-            addFooterHint("Back", "Sidebar");
+            addFooterHint("OK", getString(R.string.preview));
+            addFooterHint(getString(R.string.hold_ok), getString(R.string.assign));
+            addFooterHint(getString(R.string.back), getString(R.string.sidebar));
         } else if ("Herald Pro".equals(name)) {
             if (proCode != null || proBusy) {
-                addFooterHint("OK", "Select action");
-                addFooterHint("Back", "Cancel activation");
+                addFooterHint("OK", getString(R.string.select_action));
+                addFooterHint(getString(R.string.back), getString(R.string.cancel_activation));
             } else if (!activeEntitlements().isPro()) {
-                addFooterHint("OK", "Select action");
-                addFooterHint("Back", "Sidebar");
+                addFooterHint("OK", getString(R.string.select_action));
+                addFooterHint(getString(R.string.back), getString(R.string.sidebar));
             } else {
-                addFooterHint("OK", "Select");
-                addFooterHint("Back", "Sidebar");
+                addFooterHint("OK", getString(R.string.select));
+                addFooterHint(getString(R.string.back), getString(R.string.sidebar));
             }
         } else if ("Display".equals(name) || "Sound & voice".equals(name) || editingLook != null
                 || category != null || integration != null) {
-            addFooterHint("◀ ▶", "Change value");
-            addFooterHint("OK", "Edit or toggle");
-            addFooterHint("Back", category != null || editingLook != null || integration != null ? "Back" : "Sidebar");
+            addFooterHint("◀ ▶", getString(R.string.change));
+            addFooterHint("OK", getString(R.string.edit_toggle));
+            addFooterHint(getString(R.string.back), category != null || editingLook != null || integration != null ? getString(R.string.back) : getString(R.string.sidebar));
         } else {
-            addFooterHint("OK", "Select");
-            addFooterHint("Back", "Sidebar");
+            addFooterHint("OK", getString(R.string.select));
+            addFooterHint(getString(R.string.back), getString(R.string.sidebar));
         }
     }
 
@@ -1200,8 +1217,10 @@ public final class SettingsActivity extends Activity {
     private boolean moreOptions() {
         String key = optionsKey();
         boolean open = expanded();
-        String noun = key.equals("Status") ? "details" : "options";
-        Button toggle = action((open ? "Fewer " : "More ") + noun + (open ? "  ▴" : "  ▾"), () -> {
+        String label = getString(key.equals("Status")
+                ? (open ? R.string.fewer_details : R.string.more_details)
+                : (open ? R.string.fewer_options : R.string.more_options));
+        Button toggle = action(label + (open ? "  ▴" : "  ▾"), () -> {
             getSharedPreferences("settings_ui", MODE_PRIVATE).edit().putBoolean(key, !open).apply();
             render(-1);
             View replacement = rows.findViewWithTag(OPTIONS_TAG);
@@ -1211,7 +1230,7 @@ public final class SettingsActivity extends Activity {
         toggle.setFocusableInTouchMode(true);
         toggle.setTag(OPTIONS_TAG);
         toggle.setTextColor(0xff9fd8f8);
-        toggle.setContentDescription("More " + noun + (open ? ", expanded" : ", collapsed"));
+        toggle.setContentDescription(label);
         return open;
     }
 
@@ -1231,14 +1250,14 @@ public final class SettingsActivity extends Activity {
         String name = SettingsModel.SECTIONS.get(section);
         refreshChrome();
         if (!"Herald Pro".equals(name)) {
-            TextView title = heading(rows, integration == null ? name : integration, .038f, TEXT, true);
+            TextView title = heading(rows, integration == null ? sectionTitle(name) : integration, .038f, TEXT, true);
             title.setPadding(0, 0, 0, sh(.012f));
         }
-        if (!Setup.available(name, receiving)) line("Start receiving to change this.");
+        if (!Setup.available(name, receiving)) line(getString(R.string.requires_receiving));
         else if ("Setup".equals(name)) setup();
         else if ("Herald Pro".equals(name)) heraldPro();
         else if ("About".equals(name)) diagnostics();
-        else if (service == null) line("On".equals(receivingStatus) ? "Open Setup to start receiving." : receivingStatus);
+        else if (service == null) line("On".equals(receivingStatus) ? getString(R.string.start_in_setup) : receivingText());
         else switch (name) {
             case "Looks":
                 if (editingLook == null) lookGrid();
@@ -1642,7 +1661,7 @@ public final class SettingsActivity extends Activity {
 
     private void previewButtons(Map<String, Object> card) {
         card.put("buttons", Arrays.asList(Json.fields("id", "okay", "label", "OK", "action", "dismiss"),
-                Json.fields("id", "close", "label", "Close", "action", "dismiss")));
+                Json.fields("id", "close", "label", getString(R.string.close), "action", "dismiss")));
         test("card", card);
     }
 
@@ -1765,7 +1784,7 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = dialogCard("Preview motion", false, scene);
         LinearLayout btnRow = dialogButtonRow(card);
         final Dialog[] holder = new Dialog[1];
-        dialogSecondaryButton(btnRow, "Close", sh(.014f), () -> {
+        dialogSecondaryButton(btnRow, getString(R.string.close), sh(.014f), () -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         dialogSecondaryButton(btnRow, "Leave", sh(.014f), () -> scene.leave(() -> {
@@ -1885,14 +1904,14 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = dialogCard(title, false, scroll);
         LinearLayout btnRow = dialogButtonRow(card);
         final Dialog[] holder = new Dialog[1];
-        dialogSecondaryButton(btnRow, "Cancel", sh(.014f), () -> {
+        dialogSecondaryButton(btnRow, getString(R.string.cancel), sh(.014f), () -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         dialogSecondaryButton(btnRow, "Reset", sh(.014f), () -> {
             if (holder[0] != null) holder[0].dismiss();
             act(() -> save.accept(Json.fields(keys[0], null, keys[1], null, keys[2], null)));
         });
-        LinearLayout saveBtn = accentCtaButton(btnRow, null, "Save", false, () -> {
+        LinearLayout saveBtn = accentCtaButton(btnRow, null, getString(R.string.save), false, () -> {
             if (holder[0] != null) holder[0].dismiss();
             if (!patch.isEmpty()) save.accept(patch);
         });
@@ -2141,15 +2160,15 @@ public final class SettingsActivity extends Activity {
         Auth auth = service.auth();
         if (selectedClient != null) {
             line(selectedClient.name);
-            line(selectedClient.role.label);
+            line(PairingWindow.roleLabel(this, selectedClient.role));
             Auth.Client client = selectedClient;
-            action("Remove client", () -> confirm("Remove " + client.name + "?", "This client will lose access until you pair it again.",
-                    "Remove", () -> { auth.remove(client); selectedClient = null; render(0); }));
+            action(getString(R.string.remove_client), () -> confirm(getString(R.string.remove_title, client.name), getString(R.string.remove_help),
+                    getString(R.string.remove), () -> { auth.remove(client); selectedClient = null; render(0); }));
             return;
         }
         if (!service.settings().pairingAllowed()) group("pairing", "allowed");
-        action("Connect a phone", this::phoneInstructions);
-        action("Pair an app or script", () -> { auth.startTv(); updatePairing(); });
+        action(getString(R.string.connect_phone), this::phoneInstructions);
+        action(getString(R.string.pair_app), () -> { auth.startTv(); updatePairing(); });
         pairingStatus = line("");
         pairingStatus.setSaveEnabled(false);
         pairingFingerprint = line("");
@@ -2157,11 +2176,11 @@ public final class SettingsActivity extends Activity {
         pairingFingerprint.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         lastPairing = auth.pairedName();
         updatePairing();
-        action("Shared cameras · " + service.cameraProfiles().summaries().size(), this::phoneCameras);
-        action("Review phone Look", this::reviewPhoneLook);
+        action(getString(R.string.shared_cameras, service.cameraProfiles().summaries().size()), this::phoneCameras);
+        action(getString(R.string.phone_look), this::reviewPhoneLook);
         iphoneAlerts();
         for (Auth.Client c : auth.localClients())
-            action(c.name + " · " + c.role.label, () -> { selectedClient = c; render(0); }).setTag(c.name);
+            action(c.name + " · " + PairingWindow.roleLabel(this, c.role), () -> { selectedClient = c; render(0); }).setTag(c.name);
         if (service.settings().pairingAllowed() && moreOptions()) group("pairing", "allowed");
     }
 
@@ -2170,8 +2189,8 @@ public final class SettingsActivity extends Activity {
         boolean on = Boolean.TRUE.equals(service.settings().ancs().get("enabled"));
         boolean permitted = AncsBridge.permitted(this);
         int index = rows.getChildCount();
-        LinearLayout row = valueRow("iPhone Bluetooth Alerts (ANCS)", on ? "On" : "Off",
-                "Show alerts from a paired iPhone without an app on the phone.");
+        LinearLayout row = valueRow(getString(R.string.ancs_label), getString(on ? R.string.on : R.string.off),
+                getString(R.string.ancs_info));
         row.removeView(row.getChildAt(row.getChildCount() - 1));
         row.addView(toggleSwitch(on));
         bindLeftToRail(row);
@@ -2247,13 +2266,11 @@ public final class SettingsActivity extends Activity {
         msg.setLineSpacing(0f, 1.25f);
         List<String> hosts = addresses();
         String fingerprint = service.certSha256();
-        if (fingerprint.isEmpty()) { feedback("Wait for Herald to connect, then try again."); return; }
-        String address = hosts.isEmpty() ? "" : "\n\nManual address  " + hosts.get(0);
-        msg.setText("On the same Wi-Fi, open Herald Companion. Under TVs, choose " + service.settings().name()
-                + ". Household lets a phone show shared cameras and offer Looks for review. Manager grants full TV settings, cameras, Looks and integrations control."
-                + "\n\nWhen the code appears, check the permissions and fingerprint. Then scan the QR code in Herald Companion or enter the six digits."
-                + address + "\nFingerprint  " + TlsIdentity.grouped(fingerprint));
-        showStyledDialog("Connect a phone", false, msg, null, "Close", false, true, null);
+        if (fingerprint.isEmpty()) { feedback(getString(R.string.phone_wait)); return; }
+        String address = hosts.isEmpty() ? "" : "\n\n" + getString(R.string.address, hosts.get(0));
+        msg.setText(getString(R.string.phone_help, service.settings().name())
+                + address + "\n" + getString(R.string.fingerprint, TlsIdentity.grouped(fingerprint)));
+        showStyledDialog(getString(R.string.connect_phone), false, msg, null, getString(R.string.close), false, true, null);
     }
 
     private void phoneCameras() {
@@ -2272,7 +2289,7 @@ public final class SettingsActivity extends Activity {
             showStyledListDialog(name, new String[]{"Replace source", "Remove camera"}, null, -1, pick -> {
                 if (pick == 0) phoneCameraSource(id, name);
                 else confirm("Remove " + name + "?", "Household phones will lose access to this camera.",
-                        "Remove", () -> act(() -> { store.remove(id); render(0); }));
+                        getString(R.string.remove), () -> act(() -> { store.remove(id); render(0); }));
             });
         });
     }
@@ -2293,8 +2310,9 @@ public final class SettingsActivity extends Activity {
         // A TV-started code stays valid until it times out, also after leaving this screen (operator, D23).
         if (code != null) secureCode(true);
         String fingerprint = service.certSha256();
-        String identity = fingerprint.isEmpty() ? "" : "Fingerprint " + TlsIdentity.grouped(fingerprint);
-        String state = code != null ? "Full access · Pairing code  " + code : paired == null ? "" : "Paired with " + paired;
+        String identity = fingerprint.isEmpty() ? "" : getString(R.string.fingerprint, TlsIdentity.grouped(fingerprint));
+        String state = code != null ? getString(R.string.pair_code, code)
+                : paired == null ? "" : getString(R.string.paired, paired);
         pairingStatus.setVisibility(state.isEmpty() ? View.GONE : View.VISIBLE);
         pairingFingerprint.setVisibility(identity.isEmpty() ? View.GONE : View.VISIBLE);
         if (!state.contentEquals(pairingStatus.getText())) pairingStatus.setText(state);
@@ -2345,6 +2363,12 @@ public final class SettingsActivity extends Activity {
         nextStatus = android.os.SystemClock.uptimeMillis() + 1000;
     }
 
+    private String receivingText() {
+        if ("Starting…".equals(receivingStatus)) return getString(R.string.starting);
+        if ("Could not start".equals(receivingStatus)) return getString(R.string.start_error);
+        return "Off".equals(receivingStatus) ? getString(R.string.off) : receivingStatus;
+    }
+
     private void setup() {
         boolean overlay = android.provider.Settings.canDrawOverlays(this);
         boolean exempt = getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
@@ -2376,20 +2400,20 @@ public final class SettingsActivity extends Activity {
             dlp.rightMargin = sh(.012f);
             topRow.addView(liveDot, dlp);
             if (hosts.isEmpty()) {
-                heading(topRow, "Receiving · waiting for network", .024f, TEXT, true);
+                heading(topRow, getString(R.string.waiting_network), .024f, TEXT, true);
                 statusCard.addView(topRow);
-                heading(statusCard, "Connect this TV to your network to pair with Home Assistant.", .019f, MUTED, false)
+                heading(statusCard, getString(R.string.connect_network), .019f, MUTED, false)
                         .setPadding(0, sh(.006f), 0, 0);
             } else {
                 String address = hosts.get(0);
                 for (String host : hosts) if (!host.startsWith("[")) { address = host; break; }
-                heading(topRow, "Receiving at " + address, .024f, TEXT, true);
+                heading(topRow, getString(R.string.listening, address), .024f, TEXT, true);
                 statusCard.addView(topRow);
                 heading(statusCard, overlay
-                        ? "In Home Assistant, add this TV under Settings → Devices & services."
+                        ? getString(R.string.add_ha)
                         : fireTv
-                        ? "Open Pairing & clients → Pair an app or script. Pair in Home Assistant, then allow overlays over ADB."
-                        : "Turn on Show cards over other apps so Herald can show pairing codes.",
+                        ? getString(R.string.add_fire)
+                        : getString(R.string.allow_codes),
                         .019f, MUTED, false).setPadding(0, sh(.006f), 0, 0);
             }
             LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, -2);
@@ -2397,32 +2421,33 @@ public final class SettingsActivity extends Activity {
             rows.addView(statusCard, clp);
         }
 
-        permissionRow("1. Show cards over other apps", overlay, overlayIntent, fireTv ? Setup.OVERLAY_FIRE_TV : Setup.OVERLAY_ADB);
+        permissionRow(getString(R.string.overlay_step), overlay, overlayIntent, false,
+                getString(fireTv ? R.string.fire_adb : R.string.overlay_adb, Setup.OVERLAY_COMMAND));
 
-        String testStatus = Setup.testCardStatus(overlay);
-        LinearLayout testRow = valueRow("2. Test card", testStatus, null);
+        String testStatus = getString(overlay ? R.string.ready : R.string.need_overlay);
+        LinearLayout testRow = valueRow(getString(R.string.test_step), testStatus, null);
         View oldTestVal = testRow.getChildAt(testRow.getChildCount() - 1);
         testRow.removeView(oldTestVal);
         testRow.addView(statusPill(testStatus, overlay ? 0xff7fd0fa : AMBER,
                 overlay ? 0x243ba3e0 : AMBER_BG, overlay ? 0x553ba3e0 : 0x55ffb74d));
         bindLeftToRail(testRow);
         testRow.setOnClickListener(v -> act(() -> {
-            if (!android.provider.Settings.canDrawOverlays(this)) { feedback(Setup.testCardStatus(false)); return; }
+            if (!android.provider.Settings.canDrawOverlays(this)) { feedback(getString(R.string.need_overlay)); return; }
             if (testCard != null) testCard.dismiss();
             testCard = TestCard.show(this);
         }));
 
         if (receivingStatus != null && !"On".equals(receivingStatus) && !"Off".equals(receivingStatus))
-            line("Receiving    " + receivingStatus);
-        if (resumedOnOpen && receiving && service != null) line(Setup.RESUMED);
+            line(receivingText());
+        if (resumedOnOpen && receiving && service != null) line(getString(R.string.resumed));
         if (!receiving || (service == null && !HeraldService.startPending)) {
-            LinearLayout startBtn = accentCtaButton(rows, "mdi:rocket-launch", "3. Start receiving", false, () -> {
+            LinearLayout startBtn = accentCtaButton(rows, "mdi:rocket-launch", getString(R.string.start_step), false, () -> {
                 Runnable start = () -> {
                     HeraldService.requestStart(this, HeraldService.receiving(this), "setup");
                     refreshSetup();
                 };
                 if (android.provider.Settings.canDrawOverlays(this)) start.run();
-                else confirm("Start without cards?", "Audio will work. Turn on Show cards over other apps to see cards and pairing codes.", "Start", start);
+                else confirm(getString(R.string.start_title), getString(R.string.start_warning), getString(R.string.start), start);
             });
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-1, sh(.058f));
             slp.topMargin = sh(.010f);
@@ -2430,16 +2455,16 @@ public final class SettingsActivity extends Activity {
             bindLeftToRail(startBtn);
         }
         if (receiving && service != null && shownConflict != 0) {
-            line(Setup.portConflictText(shownConflict));
+            line(getString(R.string.port_conflict, Integer.toString(shownConflict)));
             int next = shownSuggestion;
-            if (next != 0) action("Use port " + next, () -> {
+            if (next != 0) action(getString(R.string.use_port, Integer.toString(next)), () -> {
                 service.changeSettings(Json.fields("device", Json.fields("port", next)));
                 refreshSetup();
             });
-            else line("Choose another port in About → More options.");
+            else line(getString(R.string.another_port));
         }
         if (receiving) {
-            Button stopBtn = action("Stop receiving", () -> {
+            Button stopBtn = action(getString(R.string.stop), () -> {
                 getSharedPreferences("herald", MODE_PRIVATE).edit().putBoolean("receiving", false).remove("start_error").commit();
                 HeraldService.startRefused = false;
                 HeraldService.startPending = false;
@@ -2455,25 +2480,29 @@ public final class SettingsActivity extends Activity {
             trackingRow(access, true);
         }
         privacyRow();
-        if (moreOptions()) permissionRow("Battery (optional)", exempt,
+        if (moreOptions()) permissionRow(getString(R.string.battery), exempt,
                 Setup.batteryTarget(fireTv, resolves(battery)) == Setup.Target.BATTERY ? battery : null,
-                fireTv ? Setup.BATTERY_FIRE_TV : Setup.BATTERY_ADB);
+                true, getString(R.string.battery_adb, fireTv ? "Fire TV" : getString(R.string.this_tv), Setup.BATTERY_COMMAND));
     }
 
     private void trackingRow(Map<String, Object> access, boolean playback) {
         String status = Setup.trackingStatus(access, playback);
         if (status == null) return;
+        switch (status) {
+            case "Allowed": status = getString(R.string.allowed); break;
+            case "Allowed · waiting": status = getString(R.string.waiting); break;
+            case "Connected": status = getString(R.string.connected); break;
+            case "Off": status = getString(R.string.off); break;
+            case "Check access": status = getString(R.string.check_access); break;
+        }
         if (playback) setupListenerConnected = Boolean.TRUE.equals(access.get("notification_listener_connected"));
-        String title = playback ? "Now playing" : "Current app";
-        String permission = playback ? "Notification access" : "Usage access";
-        LinearLayout row = valueRow(title, status, permission + " · Optional for Home Assistant");
+        String title = playback ? getString(R.string.playing) : getString(R.string.current_app);
+        String permission = playback ? getString(R.string.notifications) : getString(R.string.usage);
+        LinearLayout row = valueRow(title, status, getString(R.string.optional_ha, permission));
         bindLeftToRail(row);
-        row.setOnClickListener(v -> confirm(permission, playback
-                ? "Herald uses notification access to share playback details and artwork with paired clients. "
-                  + "Herald doesn't read notification messages. You can turn access off in TV settings."
-                : "Herald uses usage access to share the name and package of the app on screen with paired clients. "
-                  + "You can turn access off in TV settings.",
-                "Open settings", () -> openTrackingSettings(playback, permission)));
+        row.setOnClickListener(v -> confirm(permission,
+                getString(playback ? R.string.tracking_playback : R.string.tracking_app),
+                getString(R.string.settings), () -> openTrackingSettings(playback, permission)));
     }
 
     private void openTrackingSettings(boolean playback, String permission) {
@@ -2488,7 +2517,7 @@ public final class SettingsActivity extends Activity {
                     + "If it's missing, see the TV state guide in the Home Assistant docs for Herald.");
             msg.setTextColor(MUTED);
             msg.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.021f));
-            showStyledDialog(permission, false, msg, null, "Close", false, true, null);
+            showStyledDialog(permission, false, msg, null, getString(R.string.close), false, true, null);
         }
     }
 
@@ -2503,9 +2532,9 @@ public final class SettingsActivity extends Activity {
         return Setup.isFireTv(getPackageManager().hasSystemFeature("amazon.hardware.fire_tv"), Build.MANUFACTURER, Build.MODEL);
     }
 
-    private void permissionRow(String label, boolean granted, Intent intent, String fallback) {
-        boolean batteryRow = Setup.BATTERY_ADB.equals(fallback) || Setup.BATTERY_FIRE_TV.equals(fallback);
-        String status = batteryRow ? (granted ? "Exempt" : "Not exempt") : Setup.grantStatus(granted);
+    private void permissionRow(String label, boolean granted, Intent intent, boolean batteryRow, String fallback) {
+        String status = getString(batteryRow ? (granted ? R.string.exempt : R.string.not_exempt)
+                : (granted ? R.string.allowed : R.string.missing));
         LinearLayout row = valueRow(label, status, null);
         View oldVal = row.getChildAt(row.getChildCount() - 1);
         row.removeView(oldVal);
@@ -2629,44 +2658,44 @@ public final class SettingsActivity extends Activity {
         body.setOrientation(LinearLayout.VERTICAL);
 
         TextView intro = heading(body,
-                "Herald uses Android's AccessibilityService API only if you enable Remote shortcut or Remote keys.",
+                getString(R.string.access_intro),
                 .0205f, TEXT, true);
         intro.setLineSpacing(0f, 1.25f);
 
-        TextView doesHead = heading(body, "What it does", .0195f, BLUE, true);
+        TextView doesHead = heading(body, getString(R.string.access_does), .0195f, BLUE, true);
         doesHead.setPadding(0, sh(.014f), 0, sh(.003f));
         TextView doesBody = heading(body,
-                "Herald listens for your chosen remote buttons while other apps are open. You can open the HUD, focus a parked camera monitor or run a Home Assistant automation you set up. Home Assistant can also send Home and Back commands.",
+                getString(R.string.access_explain),
                 .0185f, MUTED, false);
         doesBody.setLineSpacing(0f, 1.25f);
 
-        TextView notHead = heading(body, "What it does not do", .0195f, BLUE, true);
+        TextView notHead = heading(body, getString(R.string.access_limits), .0195f, BLUE, true);
         notHead.setPadding(0, sh(.014f), 0, sh(.003f));
         TextView notBody = heading(body,
-                "This service never reads the screen, inspects apps or passwords, or keeps a record of the keys you press.",
+                getString(R.string.access_never),
                 .0185f, MUTED, false);
         notBody.setLineSpacing(0f, 1.25f);
 
-        TextView sharesHead = heading(body, "What it shares", .0195f, BLUE, true);
+        TextView sharesHead = heading(body, getString(R.string.access_share), .0195f, BLUE, true);
         sharesHead.setPadding(0, sh(.014f), 0, sh(.003f));
         TextView sharesBody = heading(body,
-                "If you assign a button to send an event, Herald shares its configured ID, name and gesture with your full-access paired clients, including Home Assistant, and with your MQTT broker if you have enabled MQTT. Buttons assigned to open the HUD or focus a monitor do not send those events.",
+                getString(R.string.access_data),
                 .0185f, MUTED, false);
         sharesBody.setLineSpacing(0f, 1.25f);
 
         TextView opt = heading(body,
-                "This permission is optional. Notifications, cameras, announcements and Home Assistant controls work without it. Turn it off anytime in Android Accessibility settings.",
+                getString(R.string.access_optional),
                 .0185f, MUTED, false);
         opt.setLineSpacing(0f, 1.25f);
         opt.setPadding(0, sh(.014f), 0, 0);
 
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
-        showStyledDialog("Remote shortcut permission", false, scroll,
-                "No, thanks", "Agree & open settings", false, false, () -> {
+        showStyledDialog(getString(R.string.access_title), false, scroll,
+                getString(R.string.decline), getString(R.string.accept), false, false, () -> {
                     try { startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
                     catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
-                        feedback(isFireTv() ? "Fire TV blocks this screen. Enable the shortcut with ADB or Home Assistant."
-                                : "Open Android Settings → Accessibility on this TV.");
+                        feedback(isFireTv() ? getString(R.string.fire_block)
+                                : getString(R.string.open_access));
                     }
                 });
     }
@@ -2718,7 +2747,7 @@ public final class SettingsActivity extends Activity {
         }
         TextView message = keyTestMessage("Press a spare button within 20 seconds. "
                 + "Press OK or Back to cancel. Nothing is saved.");
-        Dialog wait = showStyledDialog("Test a button", false, message, "Cancel", null, false, false, null);
+        Dialog wait = showStyledDialog("Test a button", false, message, getString(R.string.cancel), null, false, false, null);
         keyTest = wait;
         Runnable timeout = () -> capture.complete(null);
         wait.setOnDismissListener(dialog -> {
@@ -2790,7 +2819,7 @@ public final class SettingsActivity extends Activity {
             turnOnShortcut(RemoteShortcutHost.provider(this));
             return;
         }
-        confirm("Add a remote key", "Press the button you want to use within 20 seconds.", "Start", () -> {
+        confirm("Add a remote key", "Press the button you want to use within 20 seconds.", getString(R.string.start), () -> {
             Thread learn = new Thread(() -> {
                 Map<String, Object> learned = null;
                 Api.Failure failed = null;
@@ -2895,7 +2924,7 @@ public final class SettingsActivity extends Activity {
                 remoteKeyEditor(id, device);
             });
         }
-        editorRow(list, holder, "Remove", null, () -> {
+        editorRow(list, holder, getString(R.string.remove), null, () -> {
             List<Object> next = RemoteKeys.toJson(herald.storedRemoteKeys());
             next.removeIf(item -> id.equals(((Map<?, ?>) item).get("id")));
             putRemoteKeyList(next);
@@ -2986,13 +3015,15 @@ public final class SettingsActivity extends Activity {
     }
 
     private void privacyRow() {
-        action("Privacy", () -> {
+        action(getString(R.string.privacy), () -> {
             TextView msg = new TextView(this);
-            msg.setText(Setup.PRIVACY);
+            msg.setText(R.string.privacy_text);
             msg.setTextColor(MUTED);
             msg.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.021f));
             msg.setLineSpacing(0f, 1.3f);
-            showStyledDialog("Privacy", false, msg, null, "Close", false, true, null);
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(msg);
+            showStyledDialog(getString(R.string.privacy), false, scroll, null, getString(R.string.close), false, true, null);
         });
     }
 
@@ -3022,12 +3053,23 @@ public final class SettingsActivity extends Activity {
         proDeadlineElapsedMs = 0L;
     }
 
+    private String demoLabel(SettingsModel.DemoRoom room, int tile) {
+        switch (tile) {
+            case 0: return getString(R.string.demo_light, room.brightness());
+            case 1: return getString(room.atDriveway() ? R.string.demo_drive : R.string.demo_porch);
+            case 2: return getString(room.fanOn() ? R.string.demo_fan_on : R.string.demo_fan_off);
+            default:
+                String scene = getString(room.movieOn() ? R.string.demo_lights : R.string.demo_movie);
+                return getString(room.usesKeys() ? R.string.demo_key : R.string.demo_scene, scene);
+        }
+    }
+
     private void demoRoom() {
         SettingsModel.DemoRoom room = new SettingsModel.DemoRoom(HeraldService.detectEdition(this),
                 RemoteShortcutHost.supportedByBuildOrAddon(this));
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
-        heading(body, "Press OK to try a tile. Your devices won’t change.",
+        heading(body, getString(R.string.demo_help),
                 .020f, MUTED, false).setPadding(0, 0, 0, sh(.015f));
         Button[] tiles = new Button[4];
         for (int row = 0; row < 2; row++) {
@@ -3035,7 +3077,7 @@ public final class SettingsActivity extends Activity {
             body.addView(pair, new LinearLayout.LayoutParams(-1, -2));
             for (int column = 0; column < 2; column++) {
                 final int tile = row * 2 + column;
-                Button b = tiles[tile] = button(pair, room.label(tile));
+                Button b = tiles[tile] = button(pair, demoLabel(room, tile));
                 b.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.021f));
                 b.setGravity(Gravity.CENTER);
                 b.setPadding(0, 0, 0, 0);
@@ -3044,11 +3086,11 @@ public final class SettingsActivity extends Activity {
                 b.setLayoutParams(lp);
                 b.setOnClickListener(v -> {
                     room.press(tile);
-                    for (int i = 0; i < tiles.length; i++) tiles[i].setText(room.label(i));
+                    for (int i = 0; i < tiles.length; i++) tiles[i].setText(demoLabel(room, i));
                 });
             }
         }
-        showStyledDialog("Living room preview", true, body, "Close preview", null, false, false, null);
+        showStyledDialog(getString(R.string.demo_title), true, body, getString(R.string.close_preview), null, false, false, null);
         tiles[0].requestFocus();
     }
 
@@ -3067,12 +3109,24 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private SettingsModel.ProShowcaseItem showcaseCopy(SettingsModel.ProShowcaseItem item) {
+        int resource;
+        switch (item.lookId) {
+            case "aurora-glass": resource = R.array.showcase_aurora_glass; break;
+            case "glass-orchid": resource = R.array.showcase_glass_orchid; break;
+            case "northern-lights": resource = R.array.showcase_northern_lights; break;
+            case "marquee": resource = R.array.showcase_marquee; break;
+            case "levitate": resource = R.array.showcase_levitate; break;
+            default: return item;
+        }
+        return item.localized(getResources().getStringArray(resource));
+    }
+
     private LookPreview showcaseScene(Settings previewSettings, SettingsModel.ProShowcaseItem item, int sceneH) {
         List<Map<String, Object>> buttons = new ArrayList<>(item.buttons.size());
         for (int i = 0; i < item.buttons.size(); i++) {
-            String label = item.buttons.get(i);
-            String action = "Dismiss".equalsIgnoreCase(label) ? "dismiss" : "event";
-            buttons.add(Json.fields("id", "showcase_" + i, "label", label, "action", action));
+            buttons.add(Json.fields("id", "showcase_" + i, "label", item.buttons.get(i),
+                    "action", item.buttonAction(i)));
         }
         Map<String, Object> sample = Json.fields(
                 "category", item.category,
@@ -3121,7 +3175,7 @@ public final class SettingsActivity extends Activity {
         final LookPreview[] activeScene = new LookPreview[1];
         final int finalSceneH = sceneH;
         Consumer<Boolean> showActive = animate -> {
-            SettingsModel.ProShowcaseItem item = SettingsModel.proShowcaseAt(index[0]);
+            SettingsModel.ProShowcaseItem item = showcaseCopy(SettingsModel.proShowcaseAt(index[0]));
             caption.setText(item.lookName + " · " + item.highlight);
             counter.setText((index[0] + 1) + " / " + SettingsModel.PRO_SHOWCASE.size());
             LookPreview nextScene = showcaseScene(previewSettings, item, finalSceneH);
@@ -3132,17 +3186,17 @@ public final class SettingsActivity extends Activity {
         };
         showActive.accept(false);
 
-        LinearLayout card = dialogCard("Preview Pro Looks", true, body);
+        LinearLayout card = dialogCard(getString(R.string.preview_pro), true, body);
         LinearLayout btnRow = dialogButtonRow(card);
         final Dialog[] holder = new Dialog[1];
-        dialogSecondaryButton(btnRow, "Close", sh(.014f), () -> {
+        dialogSecondaryButton(btnRow, getString(R.string.close), sh(.014f), () -> {
             if (holder[0] != null) holder[0].dismiss();
         });
-        dialogSecondaryButton(btnRow, "Sample room", sh(.014f), () -> {
+        dialogSecondaryButton(btnRow, getString(R.string.demo_short), sh(.014f), () -> {
             if (holder[0] != null) holder[0].dismiss();
             demoRoom();
         });
-        Button nextBtn = dialogSecondaryButton(btnRow, "Next Look", sh(.014f), () -> {
+        Button nextBtn = dialogSecondaryButton(btnRow, getString(R.string.next_look), sh(.014f), () -> {
             index[0] = Math.floorMod(index[0] + 1, SettingsModel.PRO_SHOWCASE.size());
             showActive.accept(true);
         });
@@ -3150,7 +3204,7 @@ public final class SettingsActivity extends Activity {
         LinearLayout primaryBtn = accentCtaButton(
                 btnRow,
                 playBuild ? null : "mdi:qrcode-scan",
-                playBuild ? "View Herald Pro" : "Activate by phone",
+                playBuild ? getString(R.string.view_pro) : getString(R.string.activate_phone),
                 true,
                 () -> {
                     if (holder[0] != null) holder[0].dismiss();
@@ -3175,7 +3229,7 @@ public final class SettingsActivity extends Activity {
             prp.topMargin = sh(.014f);
             rows.addView(previewRow, prp);
 
-            Button previewLooks = button(previewRow, "Preview Pro Looks");
+            Button previewLooks = button(previewRow, getString(R.string.preview_pro));
             previewLooks.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, sh(.056f), 1f);
             plp.rightMargin = sh(.014f);
@@ -3183,18 +3237,18 @@ public final class SettingsActivity extends Activity {
             bindLeftToRail(previewLooks);
             previewLooks.setOnClickListener(v -> previewProShowcase(0));
 
-            Button sampleRoom = button(previewRow, "Try a sample room · no changes to your devices");
+            Button sampleRoom = button(previewRow, getString(R.string.demo_safe));
             sampleRoom.setGravity(Gravity.CENTER);
             sampleRoom.setLayoutParams(new LinearLayout.LayoutParams(0, sh(.056f), 1f));
             sampleRoom.setOnClickListener(v -> demoRoom());
         }
         String[][] features = new String[][]{
-                {"mdi:monitor-dashboard", "Dashboards & Metrics", "See dashboards, web cards and live readings over your show."},
-                {"mdi:camera", "Camera actions", "Use up to six buttons per camera, switch feeds and follow motion."},
-                {"mdi:view-grid", "Quick Controls & adjustments", "Up to 10 tiles, two actions per tile, grid layout, hold OK to adjust and custom panel."},
-                {"mdi:remote", "Remote keys & scenes", "Run Home Assistant actions with up to 16 remote buttons (press, hold, double press) plus Home and Back."},
-                {"mdi:auto-fix", "All 44 Looks & typography", "34 Pro Looks, animated backgrounds, patterns, custom typography and five button styles."},
-                {"mdi:home-automation", "One purchase per home", "Home Assistant shares Pro across paired Android TV, Google TV and Fire TV devices offline."}
+                {"mdi:monitor-dashboard", getString(R.string.pro_dash), getString(R.string.pro_dash_info)},
+                {"mdi:camera", getString(R.string.pro_camera), getString(R.string.pro_camera_info)},
+                {"mdi:view-grid", getString(R.string.pro_controls), getString(R.string.pro_controls_info)},
+                {"mdi:remote", getString(R.string.pro_remote), getString(R.string.pro_remote_info)},
+                {"mdi:auto-fix", getString(R.string.pro_looks), getString(R.string.pro_looks_info)},
+                {"mdi:home-automation", getString(R.string.pro_whole), getString(R.string.pro_whole_info)}
         };
         int gap = sh(.014f);
         for (int r = 0; r < 2; r++) {
@@ -3253,7 +3307,7 @@ public final class SettingsActivity extends Activity {
             Object licId = st.get("id");
             String src = ("play".equals(st.get("source"))
                     || (licId instanceof String && ((String) licId).startsWith("gp_")))
-                    ? "Google Play" : "Household license";
+                    ? "Google Play" : getString(R.string.pro_license);
             LinearLayout hero = new LinearLayout(this);
             hero.setOrientation(LinearLayout.VERTICAL);
             hero.setBackground(cardBox(0xff142822, 0xff111c1e, 0x7766bb6a, .018f));
@@ -3275,22 +3329,22 @@ public final class SettingsActivity extends Activity {
             top.addView(pb, plp);
             View spacer = new View(this);
             top.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
-            top.addView(statusPill("Active", GREEN, GREEN_BG, 0x7766bb6a));
+            top.addView(statusPill(getString(R.string.active), GREEN, GREEN_BG, 0x7766bb6a));
             hero.addView(top);
 
-            heading(hero, "Herald Pro is active on this TV.", .024f, TEXT, true)
+            heading(hero, getString(R.string.pro_on_tv), .024f, TEXT, true)
                     .setPadding(0, sh(.012f), 0, sh(.005f));
-            heading(hero, src + " · This TV checks your license offline. Home Assistant shares Pro with your other paired TVs.",
+            heading(hero, src + " · " + getString(R.string.pro_local),
                     .0195f, MUTED, false);
             rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
 
             addProFeatureGrid(true);
 
             if (!"play".equals(st.get("source"))) {
-                Button deact = action("Deactivate on this TV", () -> confirm(
-                        "Deactivate Herald Pro?",
-                        "Only this TV will return to Free. You can reactivate it here or in Home Assistant.",
-                        "Deactivate",
+                Button deact = action(getString(R.string.deactivate), () -> confirm(
+                        getString(R.string.pro_disable_ask),
+                        getString(R.string.pro_disable_info),
+                        getString(R.string.pro_disable),
                         () -> act(() -> { ent.clearLicense(); render(0); })));
                 deact.setTextColor(0xffef9a9a);
                 LinearLayout.LayoutParams dlp = (LinearLayout.LayoutParams) deact.getLayoutParams();
@@ -3316,19 +3370,19 @@ public final class SettingsActivity extends Activity {
                 View sp = new View(this);
                 top.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
                 String priceText = playPrice != null
-                        ? playPrice + Entitlements.PLAY_PRICE_SUFFIX
-                        : "Checking Google Play…";
+                        ? getString(R.string.pro_price, playPrice)
+                        : getString(R.string.play_check);
                 top.addView(statusPill(priceText, GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
             }
             hero.addView(top);
             if (playUnavailable) {
-                heading(hero, "Google Play billing isn't available on this TV.", .021f, MUTED, false)
+                heading(hero, getString(R.string.play_unavailable), .021f, MUTED, false)
                         .setPadding(0, sh(.010f), 0, 0);
                 rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
                 addProFeatureGrid(false);
                 return;
             }
-            heading(hero, "Buy once on Google Play for your whole home. Home Assistant shares Pro with your paired TVs.",
+            heading(hero, getString(R.string.play_once),
                     .021f, MUTED, false).setPadding(0, sh(.012f), 0, 0);
             if (playStatus != null) {
                 heading(hero, playStatus, .0195f, MUTED, false).setPadding(0, sh(.010f), 0, 0);
@@ -3342,7 +3396,7 @@ public final class SettingsActivity extends Activity {
             brp.topMargin = sh(.020f);
             rows.addView(btnRow, brp);
 
-            Button buyBtn = button(btnRow, "Buy Herald Pro");
+            Button buyBtn = button(btnRow, getString(R.string.buy_pro));
             buyBtn.setGravity(Gravity.CENTER);
             buyBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, sh(.056f));
@@ -3351,12 +3405,12 @@ public final class SettingsActivity extends Activity {
             bindLeftToRail(buyBtn);
             buyBtn.setOnClickListener(v -> {
                 if (playStore == null || !playStore.buy(this)) {
-                    playStatus = "Herald Pro isn't available from Google Play right now.";
+                    playStatus = getString(R.string.play_later);
                     render(0);
                 }
             });
 
-            Button restoreBtn = button(btnRow, "Restore purchase");
+            Button restoreBtn = button(btnRow, getString(R.string.restore));
             restoreBtn.setGravity(Gravity.CENTER);
             restoreBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-2, sh(.056f));
@@ -3364,13 +3418,13 @@ public final class SettingsActivity extends Activity {
             restoreBtn.setLayoutParams(rlp);
             restoreBtn.setOnClickListener(v -> {
                 playRestoreRequested = true;
-                playStatus = "Checking Google Play…";
+                playStatus = getString(R.string.play_check);
                 render(0);
                 if (playStore == null) startPlayStore();
                 else playStore.queryOwned();
             });
 
-            Button previewBtn = button(btnRow, "Preview Pro Looks");
+            Button previewBtn = button(btnRow, getString(R.string.preview_pro));
             previewBtn.setGravity(Gravity.CENTER);
             previewBtn.setPadding(sh(.028f), 0, sh(.028f), 0);
             previewBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.056f)));
@@ -3393,10 +3447,10 @@ public final class SettingsActivity extends Activity {
             plp.leftMargin = sh(.012f);
             head.addView(pb, plp);
             waitCard.addView(head);
-            heading(waitCard, "Getting an activation code from herald.tbrkr.co…", .022f, MUTED, false)
+            heading(waitCard, getString(R.string.pro_request), .022f, MUTED, false)
                     .setPadding(0, sh(.012f), 0, 0);
             rows.addView(waitCard, new LinearLayout.LayoutParams(-1, -2));
-            Button cancel = action("Cancel", () -> { stopProPoll(); render(0); });
+            Button cancel = action(getString(R.string.cancel), () -> { stopProPoll(); render(0); });
             LinearLayout.LayoutParams clp = (LinearLayout.LayoutParams) cancel.getLayoutParams();
             clp.topMargin = sh(.016f);
             cancel.setLayoutParams(clp);
@@ -3412,14 +3466,14 @@ public final class SettingsActivity extends Activity {
                 clp.rightMargin = sh(.010f);
                 hdr.addView(crown, clp);
             }
-            heading(hdr, "Activate Herald", .034f, TEXT, true);
+            heading(hdr, getString(R.string.pro_activate), .034f, TEXT, true);
             TextView pb = proBadge(false);
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-2, -2);
             plp.leftMargin = sh(.012f);
             hdr.addView(pb, plp);
             View sp = new View(this);
             hdr.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
-            hdr.addView(statusPill(Entitlements.PRO_PRICE_LABEL, GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
+            hdr.addView(statusPill(getString(R.string.pro_price, Entitlements.PRO_PRICE), GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
             hdr.setPadding(0, 0, 0, sh(.016f));
             rows.addView(hdr, new LinearLayout.LayoutParams(-1, -2));
 
@@ -3440,22 +3494,22 @@ public final class SettingsActivity extends Activity {
             int qrPx = sh(.33f);
             android.widget.ImageView qrView = new android.widget.ImageView(this);
             qrView.setImageBitmap(renderQrBitmap(proUrl, qrPx));
-            qrView.setContentDescription("QR code for " + proUrl);
+            qrView.setContentDescription(getString(R.string.pro_qr_label));
             qrFrame.addView(qrView, new FrameLayout.LayoutParams(qrPx, qrPx));
             card.addView(qrFrame, new LinearLayout.LayoutParams(-2, -2));
 
             LinearLayout info = new LinearLayout(this);
             info.setOrientation(LinearLayout.VERTICAL);
             info.setPadding(sh(.034f), 0, 0, 0);
-            heading(info, "1. Scan the QR code with your phone", .027f, TEXT, true);
-            heading(info, "2. Choose Supporter ($19.99 · TV + mobile) or TV Pro ($5.99), or use an existing key", .021f, MUTED, false)
+            heading(info, getString(R.string.pro_scan), .027f, TEXT, true);
+            heading(info, getString(R.string.pro_choose), .021f, MUTED, false)
                     .setPadding(0, sh(.008f), 0, sh(.020f));
 
             LinearLayout codeBox = new LinearLayout(this);
             codeBox.setOrientation(LinearLayout.VERTICAL);
             codeBox.setBackground(cardBox(0xff101824, 0xff0d131d, 0x443ba3e0, .014f));
             codeBox.setPadding(sh(.020f), sh(.014f), sh(.020f), sh(.014f));
-            heading(codeBox, "Or enter this code at herald.tbrkr.co/activate", .0185f, MUTED, false);
+            heading(codeBox, getString(R.string.pro_manual), .0185f, MUTED, false);
             TextView codeText = heading(codeBox, proCode, .040f, GOLD_TEXT, true);
             codeText.setLetterSpacing(0.14f);
             codeText.setPadding(0, sh(.004f), 0, 0);
@@ -3473,10 +3527,10 @@ public final class SettingsActivity extends Activity {
             LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(sh(.011f), sh(.011f));
             dlp.rightMargin = sh(.010f);
             waitRow.addView(dot, dlp);
-            heading(waitRow, "Keep this screen open until Pro is active.", .020f, TEXT, false);
+            heading(waitRow, getString(R.string.pro_wait), .020f, TEXT, false);
             info.addView(waitRow);
 
-            heading(info, "Home Assistant shares Pro with your other paired TVs.", .0185f, MUTED, false)
+            heading(info, getString(R.string.pro_sharing), .0185f, MUTED, false)
                     .setPadding(0, sh(.008f), 0, 0);
 
             card.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -3489,7 +3543,7 @@ public final class SettingsActivity extends Activity {
             brp.topMargin = sh(.020f);
             rows.addView(btnRow, brp);
 
-            Button fresh = button(btnRow, "Get new code");
+            Button fresh = button(btnRow, getString(R.string.pro_new_code));
             fresh.setGravity(Gravity.CENTER);
             fresh.setPadding(sh(.028f), 0, sh(.028f), 0);
             LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-2, sh(.056f));
@@ -3498,7 +3552,7 @@ public final class SettingsActivity extends Activity {
             bindLeftToRail(fresh);
             fresh.setOnClickListener(v -> act(this::startProActivation));
 
-            Button cancel = button(btnRow, "Cancel");
+            Button cancel = button(btnRow, getString(R.string.cancel));
             cancel.setGravity(Gravity.CENTER);
             cancel.setTextColor(MUTED);
             cancel.setPadding(sh(.028f), 0, sh(.028f), 0);
@@ -3530,16 +3584,16 @@ public final class SettingsActivity extends Activity {
         heroTop.addView(pb, plp);
         View sp = new View(this);
         heroTop.addView(sp, new LinearLayout.LayoutParams(0, 1, 1f));
-        heroTop.addView(statusPill(Entitlements.PRO_PRICE_LABEL, GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
+        heroTop.addView(statusPill(getString(R.string.pro_price, Entitlements.PRO_PRICE), GOLD_TEXT, 0x26e5b83b, 0x66e5b83b));
         hero.addView(heroTop);
 
-        heading(hero, "One purchase covers every TV in your home.", .026f, TEXT, true)
+        heading(hero, getString(R.string.pro_home), .026f, TEXT, true)
                 .setPadding(0, sh(.012f), 0, sh(.005f));
-        heading(hero, "No subscription. Home Assistant shares Pro with your other paired TVs.",
+        heading(hero, getString(R.string.pro_offline),
                 .0195f, MUTED, false);
 
         if ("standard".equals(HeraldService.detectEdition(this)) && !RemoteShortcutHost.supportedByBuildOrAddon(this)) {
-            heading(hero, "Remote keys need the Herald Remote Keys add-on or the Remote shortcut APK, even with Pro.",
+            heading(hero, getString(R.string.pro_keys),
                     .019f, MUTED, false);
         }
         if (proError != null) {
@@ -3555,20 +3609,20 @@ public final class SettingsActivity extends Activity {
         crp.topMargin = sh(.018f);
         hero.addView(ctaRow, crp);
 
-        LinearLayout cta = accentCtaButton(ctaRow, "mdi:qrcode-scan", "Activate by phone", true, this::startProActivation);
+        LinearLayout cta = accentCtaButton(ctaRow, "mdi:qrcode-scan", getString(R.string.activate_phone), true, this::startProActivation);
         LinearLayout.LayoutParams ctaLp = new LinearLayout.LayoutParams(-2, sh(.058f));
         ctaLp.rightMargin = sh(.014f);
         cta.setLayoutParams(ctaLp);
         bindLeftToRail(cta);
 
-        Button previewBtn = button(ctaRow, "Preview Pro Looks");
+        Button previewBtn = button(ctaRow, getString(R.string.preview_pro));
         previewBtn.setGravity(Gravity.CENTER);
         previewBtn.setPadding(sh(.024f), 0, sh(.024f), 0);
         previewBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.058f)));
         previewBtn.setOnClickListener(v -> previewProShowcase(0));
 
         TextView zeroTyping = new TextView(this);
-        zeroTyping.setText("Scan a QR code for Supporter ($19.99 · TV + mobile), TV Pro ($5.99) or an existing key.");
+        zeroTyping.setText(getString(R.string.pro_qr_help));
         zeroTyping.setTextColor(MUTED);
         zeroTyping.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0185f));
         zeroTyping.setLineSpacing(0f, 1.2f);
@@ -3593,7 +3647,7 @@ public final class SettingsActivity extends Activity {
             freeFoot.addView(fCheck, flp);
         }
         TextView freeTxt = new TextView(this);
-        freeTxt.setText("Free includes unlimited alerts, up to 4 buttons, live cameras and walls, Cast announcements, 10 Looks, custom Looks, 3 Quick Controls, Companion app pairing and 1 remote shortcut.");
+        freeTxt.setText(getString(R.string.pro_free));
         freeTxt.setTextColor(MUTED);
         freeTxt.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
         freeTxt.setLineSpacing(0f, 1.2f);
@@ -3646,13 +3700,13 @@ public final class SettingsActivity extends Activity {
             if (gen != proSessionGen || !started) return;
             if (activeEntitlements().isPro()) {
                 stopProPoll();
-                feedback("Herald Pro is active.");
+                feedback(getString(R.string.pro_active));
                 render(0);
                 return;
             }
             if (proDeadlineElapsedMs > 0L && SystemClock.elapsedRealtime() >= proDeadlineElapsedMs) {
                 stopProPoll();
-                proError = "Code expired. Choose Activate by phone for a new one.";
+                proError = getString(R.string.expired);
                 render(0);
                 return;
             }
@@ -3671,7 +3725,7 @@ public final class SettingsActivity extends Activity {
                             try {
                                 activeEntitlements().activate(res.token);
                                 stopProPoll();
-                                feedback("Herald Pro is active.");
+                                feedback(getString(R.string.pro_active));
                                 render(0);
                                 Thread ack = new Thread(() -> {
                                     try { ProClient.ackDevice(code, pollToken); }
@@ -3688,7 +3742,7 @@ public final class SettingsActivity extends Activity {
                             }
                         } else if ("expired".equals(res.status)) {
                             stopProPoll();
-                            proError = "Code expired. Choose Activate by phone for a new one.";
+                            proError = getString(R.string.expired);
                             render(0);
                         } else {
                             // Extend local polling deadline when the Worker extends the session during checkout.
@@ -3711,7 +3765,7 @@ public final class SettingsActivity extends Activity {
                         // Keep the live code active across brief outages with capped backoff until the code deadline.
                         long backoffMs = Math.min(10_000L, 3000L + (proConsecutiveErrors - 1) * 2000L);
                         if (proConsecutiveErrors == 3) {
-                            proError = "Can’t reach herald.tbrkr.co. Retrying…";
+                            proError = getString(R.string.pro_retry);
                             render(0);
                         }
                         scheduleProPoll(gen, code, pollToken, backoffMs);
@@ -3809,7 +3863,7 @@ public final class SettingsActivity extends Activity {
 
         final Dialog[] holder = new Dialog[1];
         final LinearLayout[] checkRef = new LinearLayout[1];
-        LinearLayout checkBtn = accentCtaButton(info, "mdi:refresh", "Check for update", false, () -> {
+        LinearLayout checkBtn = accentCtaButton(info, "mdi:refresh", getString(R.string.check_update), false, () -> {
             if (checkRef[0] != null) checkRef[0].setEnabled(false);
             status.setTextColor(MUTED);
             status.setText("Checking herald.tbrkr.co…");
@@ -3852,7 +3906,7 @@ public final class SettingsActivity extends Activity {
         checkRef[0] = checkBtn;
         checkBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.052f)));
 
-        holder[0] = showStyledDialog("Update Herald", false, body, null, "Close", false, true, null);
+        holder[0] = showStyledDialog(getString(R.string.update_herald), false, body, null, getString(R.string.close), false, true, null);
     }
 
     private void diagnostics() {
@@ -3869,7 +3923,7 @@ public final class SettingsActivity extends Activity {
         }
         privacyRow();
         if (!Entitlements.isPlayBuild()) {
-            action("Update Herald", () -> showUpdateDialog(edition, editionLabel));
+            action(getString(R.string.update_herald), () -> showUpdateDialog(edition, editionLabel));
         }
         if (!receiving || service == null) return;
         group("device", "name");
@@ -4178,11 +4232,11 @@ public final class SettingsActivity extends Activity {
         LinearLayout card = dialogCard(title, false, panel);
         LinearLayout btnRow = dialogButtonRow(card);
         final Dialog[] holder = new Dialog[1];
-        dialogSecondaryButton(btnRow, "Cancel", sh(.014f), () -> {
+        dialogSecondaryButton(btnRow, getString(R.string.cancel), sh(.014f), () -> {
             if (holder[0] != null) holder[0].dismiss();
         });
         final LinearLayout[] saveBtnRef = new LinearLayout[1];
-        LinearLayout saveBtn = accentCtaButton(btnRow, null, "Save", false, () -> {
+        LinearLayout saveBtn = accentCtaButton(btnRow, null, getString(R.string.save), false, () -> {
             if (saveBtnRef[0] != null && !saveBtnRef[0].isEnabled()) return;
             if (holder[0] != null) holder[0].dismiss();
             save.accept(selected.get());

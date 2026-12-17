@@ -1030,7 +1030,7 @@ final class CardView extends FrameLayout {
         boolean auto = "auto".equals(colorPref);
         int custom = auto ? 0 : Color.parseColor((String) colorPref);
         if ("show".equals(mode)) {
-            TextView text = label("Live", size, true);
+            TextView text = label(getContext().getString(R.string.live), size, true);
             if (!auto) text.setTextColor(custom);
             return text;
         }
@@ -1042,7 +1042,7 @@ final class CardView extends FrameLayout {
         dotView.setBackground(circle(!auto ? custom : 0xFFFF5252));
         box.addView(dotView, new LinearLayout.LayoutParams(dotSize, dotSize));
         if ("dot_live".equals(mode)) {
-            TextView text = label("Live", size, true);
+            TextView text = label(getContext().getString(R.string.live), size, true);
             if (!auto) text.setTextColor(custom);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.setMarginStart(Math.max(4, pad / 4));
@@ -1054,9 +1054,9 @@ final class CardView extends FrameLayout {
     private View makeBackHint(float body, int pad) {
         LinearLayout hint = new LinearLayout(getContext());
         hint.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        hint.setContentDescription("Press Back to close");
+        hint.setContentDescription(getContext().getString(R.string.back_hint));
         hint.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-        TextView key = label("Back", body * .72f, true);
+        TextView key = label(getContext().getString(R.string.back), body * .72f, true);
         key.setIncludeFontPadding(false);
         GradientDrawable outline = new GradientDrawable();
         outline.setColor(Color.TRANSPARENT);
@@ -1067,7 +1067,7 @@ final class CardView extends FrameLayout {
         key.setPaddingRelative(pad / 3, 1, pad / 3, 1);
         key.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         hint.addView(key);
-        TextView action = label("to close", body * .72f, false);
+        TextView action = label(getContext().getString(R.string.to_close), body * .72f, false);
         action.setIncludeFontPadding(false);
         action.setAlpha(.8f);
         action.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -1588,7 +1588,7 @@ final class CardView extends FrameLayout {
             Map<String, Object> button = spec.buttons.get(i);
             if ("expand".equals(button.get("action"))) {
                 String label = (String) button.get("label");
-                buttonCells.get(i).setText(buttonText(button, full && label != null ? "Minimize" : label));
+                buttonCells.get(i).setText(buttonText(button, full && label != null ? getContext().getString(R.string.minimize) : label));
                 buttonCells.get(i).setContentDescription(buttonDescription(button));
             }
         }
@@ -1762,7 +1762,8 @@ final class CardView extends FrameLayout {
     /** detail: why the last attempt failed (PlaybackFailure), kept under Reconnecting… until a frame plays. */
     void stalled(boolean on, String detail) {
         if (live != null) live.setVisibility(liveBadge && !on ? VISIBLE : INVISIBLE);
-        caption.setText(on ? detail.isEmpty() ? "Reconnecting…" : "Reconnecting…\n" + detail : "");
+        String reconnecting = getContext().getString(R.string.reconnecting);
+        caption.setText(on ? detail.isEmpty() ? reconnecting : reconnecting + "\n" + detail : "");
         caption.setVisibility(on ? VISIBLE : GONE);
         // The still's "Last seen" label takes the corner while stalled; the backup label returns with the feed.
         if (backupBadge != null) backupBadge.setVisibility(backupShown && !on ? VISIBLE : GONE);
@@ -1908,8 +1909,22 @@ final class CardView extends FrameLayout {
     void markPressed(int index) { markButton(index, false); }
     void markConfirmed(int index) { markButton(index, true); }
 
-    void showReply(String status) {
-        if (status == null) return;
+    void showReply(SharedReply.Label label) {
+        if (label == null) return;
+        String status;
+        switch (label.phase) {
+            case CHECKING: status = getContext().getString(R.string.reply_check); break;
+            case REPLYING: status = getContext().getString(R.string.reply_in_progress); break;
+            case HANDLED: status = getContext().getString(R.string.reply_done); break;
+            case UNCONFIRMED: status = getContext().getString(R.string.reply_unknown); break;
+            case PEER_REPLYING:
+            case PEER_ANSWERED:
+                String room = "Another TV".equals(label.room) ? getContext().getString(R.string.other_tv) : label.room;
+                status = getContext().getString(label.phase == SharedReply.Phase.PEER_REPLYING
+                        ? R.string.room_replying : R.string.room_answered, room);
+                break;
+            default: throw new AssertionError(label.phase);
+        }
         if (buttons != null) buttons.setVisibility(INVISIBLE);
         if (cameraControls != null) cameraControls.setVisibility(INVISIBLE);
         if (monitorHint != null) monitorHint.setVisibility(GONE);
@@ -1918,7 +1933,7 @@ final class CardView extends FrameLayout {
             replyHint = new TextView(getContext());
             replyHint.setGravity(Gravity.CENTER);
             replyHint.setTextSize(TypedValue.COMPLEX_UNIT_PX, Math.max(14, screenHeight * .024f));
-            replyHint.setMaxLines(2);
+            replyHint.setMaxLines(3);
             replyHint.setTextColor(Color.WHITE);
             replyHint.setPadding(pad * 2, pad, pad * 2, pad);
             replyHint.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -1938,7 +1953,8 @@ final class CardView extends FrameLayout {
         pressedCell = buttonCells.get(index);
         pressedDescription = pressedCell.getContentDescription();
         pressedCell.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        pressedCell.setContentDescription(pressedDescription + (confirmed ? ", Home Assistant confirmed" : ", pressed"));
+        pressedCell.setContentDescription(getContext().getString(
+                confirmed ? R.string.ha_confirmed : R.string.pressed, pressedDescription));
         pressedCell.setForeground(new PressMark(confirmed));
         postDelayed(clearPressed, confirmed ? 1500 : 750);
     }
@@ -2020,10 +2036,10 @@ final class CardView extends FrameLayout {
     /** A button's text: its icon glyph (mdi or emoji) before its label; either part may be absent. */
     private String buttonDescription(Map<String, Object> button) {
         if ("expand".equals(button.get("action"))) {
-            if (full) return "Minimize";
-            return (String) button.getOrDefault("label", "Expand");
+            if (full) return getContext().getString(R.string.minimize);
+            return (String) button.getOrDefault("label", getContext().getString(R.string.expand));
         }
-        return (String) button.getOrDefault("label", "dismiss".equals(button.get("action")) ? "Dismiss" : button.get("id"));
+        return (String) button.getOrDefault("label", "dismiss".equals(button.get("action")) ? getContext().getString(R.string.dismiss) : button.get("id"));
     }
 
     private CharSequence buttonText(Map<String, Object> button, String label) {

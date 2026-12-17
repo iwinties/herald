@@ -1,0 +1,8 @@
+<resources>
+    <!-- Empty overrides select the English examples in SettingsModel. -->
+    <string-array name="showcase_aurora_glass" />
+    <string-array name="showcase_glass_orchid" />
+    <string-array name="showcase_northern_lights" />
+    <string-array name="showcase_marquee" />
+    <string-array name="showcase_levitate" />
+</resources>

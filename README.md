@@ -6,9 +6,9 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 [![Four Herald overlays on one TV. A package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
-**New in 0.9.3** · Preview five animated **Herald Pro Looks** (`Aurora Glass`, `Glass Orchid`, `Northern Lights`, `Marquee`, and `Levitate`) live on your TV before activating, unlock every paired TV directly from Home Assistant (`Configure → Herald Pro`) with a 1-click copyable offline `HRLD1` household license, check [camera-brand stream recommendations](docs/EXAMPLES.md#camera-brand-quickstart), and try the [AI doorbell summary and 30-minute snooze](examples/automations.md#ai-doorbell-summary-and-30-minute-snooze) Home Assistant recipe. Builds on 0.9.2’s official **[Amazon Fire TV (Fire OS 7 and 8)](docs/SETUP.md#amazon-fire-tv)** support and 0.9.1’s standalone **[Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on)** (`co.tbrkr.herald.remote`).
+**New in 0.9.4** · Set up Herald in German, French, Russian or Italian. Home Assistant also adds Spanish. Try the [Frigate porch automation](docs/CAMERAS.md#show-the-porch-while-someone-is-there) to show a live camera when someone arrives and close it when the zone clears. With Pro, you can also [use selected TV remote buttons in Home Assistant over ADB](docs/HOME_ASSISTANT.md#remote-buttons-over-adb).
 
-**Companion apps for iPhone and Android are in beta** · Pair a phone with the TV by QR code to send cards, photos, voice notes and cameras, and get the TV remote’s reply back on the phone. No Home Assistant needed. Free to join at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta), and feedback from different TVs helps most.
+**[Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187)** · [Android beta](https://herald.tbrkr.co/companion?ref=github#android) · Send a message from your phone and get a reply from the TV remote. Pair with Herald TV 0.9.0 or later on the same network. [See how it works](https://herald.tbrkr.co/companion?ref=github).
 
 **New here?** Watch the [2-minute setup](https://youtu.be/w-hY7ra9Dtk), the [Fire TV setup](https://youtu.be/048NN7V6bC0), or the [90-second demo](https://youtu.be/QezYU7b5qIc). On the TV, the Downloader codes **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), and **`9247254`** (**Remote Keys add-on**) fetch the latest APK.
 
@@ -22,9 +22,11 @@ See who’s at the door, dim the lights or check a timer without leaving your sh
 
 **[Studio privacy](docs/PRIVACY.md#private-studio-examples)** · When private review is available, Studio automatically saves valid drafts and exports for the maintainer for up to 30 days. These can include Home Assistant entity IDs, actions, messages, spoken replies and original pattern images. Choose **Keep local** before editing to keep your drafts on this device.
 
-**Companion protocol in 0.9.0** · [Pair a phone without Home Assistant](docs/COMPANION.md) over local HTTPS. The iPhone and Android companion apps use it and are in beta now at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta).
+**Companion protocol in 0.9.0** · [Pair a phone without Home Assistant](docs/COMPANION.md) over local HTTPS. Choose who can send a message, show a saved camera or manage the TV.
 
 ## Get started
+
+[Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github)
 
 1. **Install Herald.** Choose an APK from the [latest release](https://github.com/iwinties/herald/releases/latest), or enter **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), or **`9247254`** (**Remote Keys add-on**) in Downloader on your TV. Both editions work with Free and Pro. [Install on your TV](docs/SETUP.md#sideload-the-tv-app) or [use ADB](docs/SETUP.md#install-with-adb).
 2. **Try a card.** On your TV, open **Herald → Setup**. Turn on **Show cards over other apps**, choose **Test card**, then **Start receiving**.
@@ -66,7 +68,7 @@ You can also send alerts from [Google Home and Apple Home](docs/GOOGLE_APPLE_HOM
 
 Free includes unlimited local notifications, live cameras, animated GIFs and voice announcements on TVs and Cast speakers. [Herald Pro](https://herald.tbrkr.co/?ref=github#pro) continues to work as-is at **$5.99 once for your whole household** with no subscription. Where offered, the $19.99 Supporter purchase includes the same features.
 
-> **Pricing note:** If the companion apps bring a different pricing model later, everyone who already bought Herald Pro or Supporter Edition keeps full access. [Join the open beta →](https://herald.tbrkr.co/beta)
+> **Herald Complete** adds mobile features such as reply history and includes TV Pro for TVs paired as Manager. Supporter Edition and TV Pro purchases before January 1, 2027 include Complete. [Check your access](https://herald.tbrkr.co/support?ref=github).
 
 | Feature | Free | Herald Pro adds |
 |---|---|---|
@@ -88,6 +90,6 @@ To activate a GitHub edition, open **Herald Pro → Activate by phone** on the T
 - [Home Assistant features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
 - [Herald without Home Assistant](docs/WITHOUT_HOME_ASSISTANT.md) · [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md) · [MQTT topics](docs/MQTT.md) · [ntfy](docs/NTFY.md)
 - [Local HTTPS API and events](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [0.9.3 changes and upgrade notes](CHANGELOG.md#093) · [iOS & Android beta](https://herald.tbrkr.co/beta) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [0.9.4 changes and upgrade notes](CHANGELOG.md#094) · [Companion apps](https://herald.tbrkr.co/companion?ref=github) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

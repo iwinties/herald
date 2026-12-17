@@ -60,7 +60,7 @@ def setup_summary(box, integration_version):
     """Use only the filtered reply from this probe, never the full status."""
     status = box.probe_report
     edition = {
-        "standard": "Standard", "remote_shortcut": "Remote shortcut", "play": "Google Play"
+        "standard": "Standard", "remote_shortcut": "Remote shortcut", "play": "Google Play", "tizen": "Tizen"
     }.get(status.get("edition"), "Unknown edition")
     tv = status.get("tv", {})
     overlay = {True: "Allowed", False: "Allow display over other apps"}.get(

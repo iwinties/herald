@@ -1,5 +1,20 @@
 {
   "title": "Herald",
+  "common": {
+    "pro_all": "Herald Pro is active on every supported TV ({count}).",
+    "pro_some": "Herald Pro is active on {count} of {total} supported TVs.",
+    "pro_free": "All supported TVs use Free ({total}).",
+    "pro_legacy": "TVs that need Herald 0.7.0 or later for Pro · {count}.",
+    "pro_saved": "Household license saved. It will sync when you pair a TV.",
+    "pro_empty": "No paired TVs yet.",
+    "pro_play": "On a Google Play TV, open Herald and choose Herald Pro to buy or restore your purchase. Home Assistant shares an existing offline household license with your paired TVs.",
+    "pro_purchase": "[Buy Herald Supporter ($19.99 once, includes mobile Herald Complete) or TV Pro ($5.99 once)]({url})",
+    "pro_web": "Unlock every paired TV offline: {purchase}, then paste your copied HRLD1 household license below. Or on a TV with the GitHub edition, choose Herald Pro → Activate by phone. Home Assistant shares the license with your paired TVs.",
+    "pro_import_play": "Activate Herald Pro on your TV, then choose **Check this TV again**.",
+    "pro_import_web": "{purchase}, then choose **Herald Pro** below to paste your copied HRLD1 household license.",
+    "pro_offline": "Couldn’t reach the TV. Check the connection and try again.",
+    "pro_still_free": "The TV still reports Free."
+  },
   "config": {
     "step": {
       "user": {
@@ -93,13 +108,15 @@
           "tv_control": "Volume and mute",
           "adb_updates": "TV app updates (ADB)",
           "adb_recovery": "Remote shortcut recovery (ADB)",
-          "init": "Back to Herald"
+          "init": "Back to Herald",
+          "adb_remote": "Remote buttons (ADB)"
         },
         "menu_option_descriptions": {
           "remote_keys": "Assign a press or hold.",
           "tv_control": "Allow control from Home Assistant.",
           "adb_updates": "Set up updates and recovery.",
-          "adb_recovery": "Turn remote keys back on over ADB."
+          "adb_recovery": "Turn remote keys back on over ADB.",
+          "adb_remote": "Run automations alongside normal TV actions."
         }
       },
       "studio": {
@@ -451,6 +468,27 @@
           "pro": "Enter your key to return to this design after activation.",
           "check_import": "Resume this import after activation."
         }
+      },
+      "adb_remote": {
+        "title": "Remote buttons (ADB)",
+        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Herald checks available buttons, then listens for selected buttons while the TV is on. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
+        "data": {
+          "enabled": "Allow ADB remote monitoring",
+          "port": "ADB TCP port"
+        }
+      },
+      "adb_remote_source": {
+        "title": "Remote buttons (ADB)",
+        "data": {
+          "node": "Remote control"
+        }
+      },
+      "adb_remote_keys": {
+        "title": "Remote buttons (ADB)",
+        "description": "Choose at least one button. Android still performs its usual action, including Back.",
+        "data": {
+          "keys": "Buttons"
+        }
       }
     },
     "abort": {
@@ -501,7 +539,8 @@
       "monitor_sensor": "Choose a binary sensor for each camera.",
       "monitor_duplicate": "Choose a different entity for the second camera or sensor.",
       "monitor_conflict": "Choose an unused ID for a managed monitor.",
-      "monitor_seconds": "Use whole seconds from 10 to 3600."
+      "monitor_seconds": "Use whole seconds from 10 to 3600.",
+      "remote_unavailable": "No compatible remote found. Check the connection, Herald Pro and ADB input access."
     }
   },
   "issues": {
@@ -568,7 +607,8 @@
           "grant_failed": "The TV did not confirm overlay permission. Check ADB authorization on the TV and try again."
         },
         "abort": {
-          "unknown_entry": "This TV is no longer set up in Home Assistant."
+          "unknown_entry": "This TV is no longer set up in Home Assistant.",
+          "unsupported_edition": "This TV runs Herald for Tizen and does not use Android ADB repairs."
         }
       }
     },
@@ -586,7 +626,8 @@
           "grant_failed": "The TV didn’t confirm Usage Access. Check ADB authorization on the TV and try again."
         },
         "abort": {
-          "unknown_entry": "This TV is no longer set up in Home Assistant."
+          "unknown_entry": "This TV is no longer set up in Home Assistant.",
+          "unsupported_edition": "This TV runs Herald for Tizen and does not use Android ADB repairs."
         }
       }
     },
@@ -604,7 +645,8 @@
           "grant_failed": "The TV didn’t confirm Notification Access. Check ADB authorization on the TV and try again."
         },
         "abort": {
-          "unknown_entry": "This TV is no longer set up in Home Assistant."
+          "unknown_entry": "This TV is no longer set up in Home Assistant.",
+          "unsupported_edition": "This TV runs Herald for Tizen and does not use Android ADB repairs."
         }
       }
     },
@@ -622,7 +664,8 @@
           "auth_required": "The TV hasn’t authorized Home Assistant’s ADB key. Check the “Allow USB debugging?” prompt on the TV, choose “Always allow” and Allow, then select Submit again."
         },
         "abort": {
-          "unknown_entry": "This TV is no longer set up in Home Assistant."
+          "unknown_entry": "This TV is no longer set up in Home Assistant.",
+          "unsupported_edition": "This TV runs Herald for Tizen and does not use Android ADB repairs."
         }
       }
     },

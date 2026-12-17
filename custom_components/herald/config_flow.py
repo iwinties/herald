@@ -10,10 +10,10 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
-from homeassistant.helpers import selector
+from homeassistant.helpers import selector, translation
 from homeassistant.loader import async_get_integration
 
-from . import adb_updater, camera_test, layout_import, monitor_setup, pro, studio
+from . import adb_remote, adb_updater, camera_test, layout_import, monitor_setup, pro, studio
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .editor_fields import TYPOGRAPHY
@@ -315,11 +315,13 @@ class SpeakerOptions(config_entries.OptionsFlow):
         menu = []
         if data.get("remote_keys_v1") is True:
             menu.append("remote_keys")
+        if adb_remote.eligible(box) or adb_remote.OPTION in self.config_entry.options:
+            menu.append("adb_remote")
         if data.get("tv_control_v1") is True:
             menu.append("tv_control")
-        if data.get("edition") != "play":
+        if data.get("edition") not in ("play", "tizen"):
             menu.append("adb_updates")
-        elif data.get("remote_keys_v1") is True:
+        elif data.get("edition") == "play" and data.get("remote_keys_v1") is True:
             # Play TVs never take APK updates over ADB; with Herald Remote Keys they can allow repair-only recovery.
             menu.append("adb_recovery")
         return menu
@@ -866,6 +868,10 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 "For remote keys, current app, media details, artwork and Pro Home and Back commands, "
                 "install the Remote shortcut APK over Herald or choose it in TV settings → TV app updates (ADB)."
             )
+        elif tv_edition == "tizen":
+            edition_note = (
+                "This TV runs Herald for Tizen. Display cards, chimes and local pairing run directly on the TV without Android ADB."
+            )
         else:
             edition_note = ""
         cur_volume = bool(old.get("tv_volume_enabled", False))
@@ -882,6 +888,97 @@ class SpeakerOptions(config_entries.OptionsFlow):
             description_placeholders={"edition_note": edition_note},
         )
 
+    async def async_step_adb_remote(self, user_input=None):
+        """Discovery needs separate consent even when ADB updates are already on."""
+        entry = self.config_entry
+        old = entry.options.get(adb_remote.OPTION)
+        if not isinstance(old, dict):
+            old = {}
+        errors = {}
+        fingerprint = "—"
+        if user_input is None:
+            try:
+                fingerprint = await adb_updater.read_existing_key_fingerprint(self.hass) or "—"
+            except adb_updater.AdbUpdateError:
+                pass
+        port = old.get("port", entry.options.get("adb_port", 5555))
+        if user_input is not None:
+            if user_input.get("enabled") is not True:
+                options = dict(entry.options)
+                options.pop(adb_remote.OPTION, None)
+                return self.async_create_entry(title="", data=options)
+            port = user_input.get("port", port)
+            box = entry.runtime_data
+            if not adb_remote.eligible(box):
+                errors["base"] = "remote_unavailable"
+            else:
+                try:
+                    self._remote_host = entry.data["host"]
+                    self._remote_port = port
+                    _, fingerprint = await adb_updater.ensure_adb_key(self.hass)
+                    self._sources = await adb_remote.discover(box, port)
+                    if self._sources:
+                        return await self.async_step_adb_remote_source()
+                    errors["base"] = "remote_unavailable"
+                except adb_updater.AdbUpdateError as exc:
+                    errors["base"] = exc.code
+                except Exception:
+                    errors["base"] = "remote_unavailable"
+        return self.async_show_form(
+            step_id="adb_remote",
+            data_schema=vol.Schema({
+                vol.Required("enabled", default=bool(old or errors)): selector.BooleanSelector(),
+                vol.Required("port", default=port): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+            }),
+            description_placeholders={"fingerprint": fingerprint},
+            errors=errors,
+        )
+
+    async def async_step_adb_remote_source(self, user_input=None):
+        if user_input is not None:
+            self._remote_node = user_input["node"]
+            return await self.async_step_adb_remote_keys()
+        return self.async_show_form(
+            step_id="adb_remote_source",
+            data_schema=vol.Schema({
+                vol.Required("node"): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=[
+                        {"value": node, "label": f"{src.name} ({node})"}
+                        for node, src in self._sources.items()
+                    ])
+                )
+            }),
+        )
+
+    async def async_step_adb_remote_keys(self, user_input=None):
+        entry = self.config_entry
+        old = entry.options.get(adb_remote.OPTION) or {}
+        source = self._sources[self._remote_node]
+        errors = {}
+        if user_input is not None:
+            keys = sorted(set(user_input.get("keys", [])))
+            if (
+                keys and set(keys) <= source.keys
+                and entry.data["host"] == self._remote_host
+                and adb_remote.eligible(entry.runtime_data)
+            ):
+                cfg = dict(host=self._remote_host, port=self._remote_port, node=self._remote_node,
+                           identity=source.identity, keys=keys)
+                return self.async_create_entry(
+                    title="", data={**entry.options, adb_remote.OPTION: cfg}
+                )
+            errors["base"] = "remote_unavailable"
+        saved = old.get("keys", []) if old.get("identity") == source.identity else []
+        return self.async_show_form(
+            step_id="adb_remote_keys",
+            data_schema=vol.Schema({
+                vol.Required("keys", default=saved): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=sorted(source.keys), multiple=True)
+                )
+            }),
+            errors=errors,
+        )
+
     async def async_step_adb_updates(self, user_input=None):
         old = self.config_entry.options or {}
         box = getattr(self.config_entry, "runtime_data", None)
@@ -896,6 +993,12 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 fingerprint = existing_fp
         except adb_updater.AdbUpdateError:
             fingerprint = "invalid key path"
+
+        if user_input is None and tv_edition == "tizen":
+            try:
+                adb_updater.resolve_edition("auto", tv_edition)
+            except adb_updater.AdbUpdateError as exc:
+                errors["base"] = exc.code
 
         if user_input is not None:
             enabled = bool(user_input.get("adb_update_enabled", False))
@@ -1022,6 +1125,15 @@ class SpeakerOptions(config_entries.OptionsFlow):
             description_placeholders={"fingerprint": fingerprint},
         )
 
+    async def _pro_text(self):
+        """Resolve the dynamic parts of the options forms with HA's English fallback."""
+        language = (self.context.get("language") or self.hass.config.language).split("-")[0]
+        catalog = await translation.async_get_translations(
+            self.hass, language, "common", [DOMAIN]
+        )
+        prefix = f"component.{DOMAIN}.common.pro_"
+        return {key[len(prefix):]: value for key, value in catalog.items() if key.startswith(prefix)}
+
     async def async_step_pro(self, user_input=None):
         old = self.config_entry.options
         is_settings_entry = self.config_entry.unique_id == SPEAKERS
@@ -1096,38 +1208,27 @@ class SpeakerOptions(config_entries.OptionsFlow):
                                 # The key may be valid while this particular TV is still offline.
                                 return await self.async_step_check_import()
                             return self.async_create_entry(data=dict(old))
+        text = await self._pro_text()
         if boxes:
             parts = []
             if capable_boxes:
+                state = "some" if pro_count else "free"
                 if pro_count == len(capable_boxes):
-                    parts.append(f"Herald Pro is active on every supported TV ({pro_count})")
-                elif pro_count > 0:
-                    parts.append(f"Herald Pro is active on {pro_count} of {len(capable_boxes)} supported TVs")
-                else:
-                    parts.append(f"All supported TVs use Free ({len(capable_boxes)})")
-            if legacy_count > 0:
-                parts.append(f"TVs that need Herald 0.7.0 or later for Pro · {legacy_count}")
-            status = ". ".join(parts) + "."
-        elif has_saved:
-            status = "Household license saved. It will sync when you pair a TV."
+                    state = "all"
+                parts.append(text[state].format(count=pro_count, total=len(capable_boxes)))
+            if legacy_count:
+                parts.append(text["legacy"].format(count=legacy_count))
+            status = " ".join(parts)
         else:
-            status = "No paired TVs yet."
+            status = text["saved" if has_saved else "empty"]
         play_only = bool(capable_boxes) and all(
             b.data.get("edition") == "play" for b in capable_boxes
         )
         if play_only:
-            pro_guidance = (
-                "On a Google Play TV, open Herald and choose Herald Pro to buy or restore your purchase. "
-                "Home Assistant shares an existing offline household license with your paired TVs."
-            )
+            pro_guidance = text["play"]
         else:
-            pro_guidance = (
-                "Unlock every paired TV offline: "
-                f"[Buy Herald Supporter ($19.99 once, includes mobile Herald Complete) or TV Pro ($5.99 once)]({pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_flow), "
-                "then paste your copied HRLD1 household license below. "
-                "Or on a TV with the GitHub edition, choose Herald Pro → Activate by phone. "
-                "Home Assistant shares the license with your paired TVs."
-            )
+            purchase = text["purchase"].format(url=f"{pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_flow")
+            pro_guidance = text["web"].format(purchase=purchase)
         fields: dict = {
             vol.Optional("license_key"): selector.TextSelector({"type": "password"}),
         }
@@ -1284,20 +1385,19 @@ class SpeakerOptions(config_entries.OptionsFlow):
             isinstance(getattr(box, "data", None), dict)
             and box.data.get("edition") == "play"
         )
+        text = await self._pro_text()
         if is_play:
-            pro_hint = "Activate Herald Pro on your TV, then choose **Check this TV again**."
+            pro_hint = text["import_play"]
         else:
-            pro_hint = (
-                f"[Buy Herald Supporter ($19.99 once, includes mobile Herald Complete) or TV Pro ($5.99 once)]({pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_import), "
-                "then choose **Herald Pro** below to paste your copied HRLD1 household license."
-            )
+            purchase = text["purchase"].format(url=f"{pro.PRO_BASE_URL}/activate?mode=ha&ref=ha_import")
+            pro_hint = text["import_web"].format(purchase=purchase)
         return self.async_show_menu(
             step_id="import_limit",
             menu_options=["pro", "check_import", "import_design", "studio"],
             description_placeholders={
                 "tv": self._menu_name(),
                 "pro_hint": pro_hint,
-                "status": status,
+                "status": text[status] if status else "",
             },
         )
 
@@ -1306,11 +1406,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
         try:
             active = await studio.live_pro(getattr(self.config_entry, "runtime_data", None))
         except (HomeAssistantError, OSError):
-            return await self.async_step_import_limit(
-                status="Couldn’t reach the TV. Check the connection and try again."
-            )
+            return await self.async_step_import_limit(status="offline")
         if not active:
-            return await self.async_step_import_limit(status="The TV still reports Free.")
+            return await self.async_step_import_limit(status="still_free")
         return await self.async_step_review_design(verified_pro=True)
 
     async def async_step_review_design(self, user_input=None, *, verified_pro=None):

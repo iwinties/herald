@@ -7,7 +7,7 @@ from homeassistant.components.repairs import RepairsFlow
 from . import adb_updater
 from .client import ApiError, HeraldClient
 from .const import PORT
-from .coordinator import SHORTCUT_PROVIDERS, shortcut_provider
+from .coordinator import SHORTCUT_PROVIDERS, is_tizen_edition, shortcut_provider
 
 RESTART_SETTLE_S = 5.0
 # After turning the remote shortcut on, check the TV's status up to 8 times, 1 s apart, all within 8 s
@@ -182,10 +182,13 @@ class OverlayRepair(RepairsFlow):
 
     async def async_step_init(self, user_input=None):
         errors = {}
+        entry = self.hass.config_entries.async_get_entry(self.overlay_data.get("entry_id"))
+        if entry is None:
+            return self.async_abort(reason="unknown_entry")
+        box = getattr(entry, "runtime_data", None)
+        if is_tizen_edition(getattr(box, "data", None)):
+            return self.async_abort(reason="unsupported_edition")
         if user_input is not None:
-            entry = self.hass.config_entries.async_get_entry(self.overlay_data.get("entry_id"))
-            if entry is None:
-                return self.async_abort(reason="unknown_entry")
             options = entry.options or {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
@@ -216,10 +219,13 @@ class UsageStatsRepair(RepairsFlow):
 
     async def async_step_init(self, user_input=None):
         errors = {}
+        entry = self.hass.config_entries.async_get_entry(self.usage_data.get("entry_id"))
+        if entry is None:
+            return self.async_abort(reason="unknown_entry")
+        box = getattr(entry, "runtime_data", None)
+        if is_tizen_edition(getattr(box, "data", None)):
+            return self.async_abort(reason="unsupported_edition")
         if user_input is not None:
-            entry = self.hass.config_entries.async_get_entry(self.usage_data.get("entry_id"))
-            if entry is None:
-                return self.async_abort(reason="unknown_entry")
             options = entry.options or {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
@@ -250,10 +256,13 @@ class MediaListenerRepair(RepairsFlow):
 
     async def async_step_init(self, user_input=None):
         errors = {}
+        entry = self.hass.config_entries.async_get_entry(self.listener_data.get("entry_id"))
+        if entry is None:
+            return self.async_abort(reason="unknown_entry")
+        box = getattr(entry, "runtime_data", None)
+        if is_tizen_edition(getattr(box, "data", None)):
+            return self.async_abort(reason="unsupported_edition")
         if user_input is not None:
-            entry = self.hass.config_entries.async_get_entry(self.listener_data.get("entry_id"))
-            if entry is None:
-                return self.async_abort(reason="unknown_entry")
             options = entry.options or {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
@@ -286,6 +295,9 @@ class AdbRepair(RepairsFlow):
         entry = self.hass.config_entries.async_get_entry(self.adb_data.get("entry_id"))
         if entry is None:
             return self.async_abort(reason="unknown_entry")
+        box = getattr(entry, "runtime_data", None)
+        if is_tizen_edition(getattr(box, "data", None)):
+            return self.async_abort(reason="unsupported_edition")
         errors = {}
         if user_input is not None:
             options = entry.options or {}
@@ -334,6 +346,7 @@ class NotReceivingRepair(RepairsFlow):
             )
             if (
                 reach != "unreachable"
+                and not is_tizen_edition(box.data)
                 and options.get("adb_update_enabled")
                 and options.get("adb_restart_enabled", True)
             ):

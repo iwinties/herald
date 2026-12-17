@@ -26,8 +26,7 @@ final class Entitlements {
     static final String PLAY_BUILD_META = "co.tbrkr.herald.PLAY_BUILD";
     private static volatile boolean playBuild = false;
     static final String PRO_BASE_URL = "https://herald.tbrkr.co";
-    static final String PRO_PRICE_LABEL = "$5.99 one-time · whole household";
-    static final String PLAY_PRICE_SUFFIX = " one-time · whole household";
+    static final String PRO_PRICE = "$5.99";
     static final int FREE_QUICK_CONTROLS_LIMIT = 3;
     static final int FREE_CARD_BUTTONS = 4;
 
