@@ -1,55 +1,61 @@
 # Herald
 
-See who’s at the door, dim the lights or check a timer without leaving your show. Herald puts Home Assistant cards and controls over the app you’re watching on Android TV, Google TV, or [Amazon Fire TV](docs/SETUP.md#amazon-fire-tv) (Fire OS 7 and 8; Vega OS is not supported).
+See the doorbell camera while your show keeps playing. Send a question from your phone and get an answer from the TV remote. Herald puts alerts and controls over other apps on Android TV, Google TV and compatible Fire TV devices.
 
-[Explore Herald](https://herald.tbrkr.co/?ref=github) · [See it on TV](docs/EXAMPLES.md) · [Design a Look](https://herald.tbrkr.co/editor.html?ref=github) · [Browse themes](https://herald.tbrkr.co/themes.html)
+**[Install on your TV](https://herald.tbrkr.co/?ref=github#install)** · [Watch the 90-second demo](https://youtu.be/QezYU7b5qIc) · [See real examples](docs/EXAMPLES.md)
 
 [![Four Herald overlays on one TV. A package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
-**New in 0.9.4** · Set up Herald in German, French, Russian or Italian. Home Assistant also adds Spanish. Try the [Frigate porch automation](docs/CAMERAS.md#show-the-porch-while-someone-is-there) to show a live camera when someone arrives and close it when the zone clears. With Pro, you can also [use selected TV remote buttons in Home Assistant over ADB](docs/HOME_ASSISTANT.md#remote-buttons-over-adb).
-
-**[Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187)** · [Android beta](https://herald.tbrkr.co/companion?ref=github#android) · Send a message from your phone and get a reply from the TV remote. Pair with Herald TV 0.9.0 or later on the same network. [See how it works](https://herald.tbrkr.co/companion?ref=github).
-
-**New here?** Watch the [2-minute setup](https://youtu.be/w-hY7ra9Dtk), the [Fire TV setup](https://youtu.be/048NN7V6bC0), or the [90-second demo](https://youtu.be/QezYU7b5qIc). On the TV, the Downloader codes **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), and **`9247254`** (**Remote Keys add-on**) fetch the latest APK.
-
-**Earlier highlight (0.8.0)** · [Try Glass Orchid in Design Studio](https://herald.tbrkr.co/editor.html?ref=github#look.glass-orchid). Choose **Move and resize light → Fill the card** to spread the petals behind the message. [Explore 44 Looks](docs/STYLES.md#named-looks) and compare any design with Free before you save. Previews and YAML are free. Applying the Pro Looks on your TV requires Pro.
-
-[![Design Studio with Glass Orchid, the five new glass Looks and Compare with Free.](docs/images/looks/studio-080.webp)](https://herald.tbrkr.co/editor.html?ref=github#look.glass-orchid)
-
-[Try floating camera icons in Design Studio](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=github). Pick a corner, hide the button bar and copy the Home Assistant YAML. Test a reply with a quiet HA notification. [See how it works](docs/EXAMPLES.md#try-herald-080) or [copy plain YAML for all ten blueprint workflows](examples/automations.md).
-
-[**TV recipes**](https://herald.tbrkr.co/recipes.html) · Try a remote shortcut, follow motion, change a reminder over time or [tell the other room you’ve got the door](https://herald.tbrkr.co/recipes.html#reply). [Copy the Home Assistant setup](docs/STUDIO_RECIPES.md) for free. To start with a paired TV, choose [Configure → Design Studio → Camera monitor](docs/STUDIO_RECIPES.md#motion) in HA.
-
-**[Studio privacy](docs/PRIVACY.md#private-studio-examples)** · When private review is available, Studio automatically saves valid drafts and exports for the maintainer for up to 30 days. These can include Home Assistant entity IDs, actions, messages, spoken replies and original pattern images. Choose **Keep local** before editing to keep your drafts on this device.
-
-**Companion protocol in 0.9.0** · [Pair a phone without Home Assistant](docs/COMPANION.md) over local HTTPS. Choose who can send a message, show a saved camera or manage the TV.
-
 ## Get started
+
+**Android TV or Google TV** (Android 8 or later) · Install **Downloader by AFTVnews** from Google Play on the TV. Enter **`7352769`** for Standard and choose **Install**. If asked, allow Downloader to install apps. You can turn that permission off after installation.
+
+You can also [download the APK](https://herald.tbrkr.co/dl/standard) or [install with ADB](docs/SETUP.md#install-with-adb).
+
+1. Open **Herald → Setup**. Allow **Show cards over other apps**.
+2. Choose **Test card**. When the card appears, choose **Start receiving**.
+3. Pick a sender below. The TV and sender need to be on the same local network.
+
+**Fire TV** · [Follow the Fire TV steps](https://herald.tbrkr.co/fire-tv-notifications?ref=github) or [watch the walkthrough](https://youtu.be/048NN7V6bC0). Fire OS 7 and 8 need a separate permission step. Fire OS 6 and earlier and Vega OS cannot run Herald.
 
 [Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github)
 
-1. **Install Herald.** Choose an APK from the [latest release](https://github.com/iwinties/herald/releases/latest), or enter **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), or **`9247254`** (**Remote Keys add-on**) in Downloader on your TV. Both editions work with Free and Pro. [Install on your TV](docs/SETUP.md#sideload-the-tv-app) or [use ADB](docs/SETUP.md#install-with-adb).
-2. **Try a card.** On your TV, open **Herald → Setup**. Turn on **Show cards over other apps**, choose **Test card**, then **Start receiving**.
-3. **Pair Home Assistant.** [Install Herald from Marketplace or HACS](docs/HOME_ASSISTANT.md#install) and add your TV. Check that the fingerprints match before you enter the code. To check the connection, choose [**Configure → Test connection**](docs/HOME_ASSISTANT.md#test-the-tv-connection).
-4. **Send your first action.** Open [**Configure → Design Studio → Starter YAML**](docs/HOME_ASSISTANT.md#starter-yaml) to copy a quiet card or a camera toggle with your TV already selected.
+### Send from Home Assistant
+
+1. [Install the matching integration](docs/HOME_ASSISTANT.md#install) from Marketplace (2026.11 or later) or HACS (2026.10). Restart Home Assistant.
+2. Open **Settings → Devices & services** and [add your TV](docs/HOME_ASSISTANT.md#add-a-box). Compare the fingerprint on both screens. Enter the six-digit code only if they match.
+3. For that TV, open **Configure → Design Studio → Starter YAML**. [Send the sample laundry card](docs/HOME_ASSISTANT.md#starter-yaml) from **Developer tools → Actions → YAML mode**. Your TV is already selected.
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
+
+### Send from your phone
+
+Install Herald TV Companion on [iPhone or iPad](https://apps.apple.com/app/id6847168187) or [join the Android beta](https://herald.tbrkr.co/companion?ref=github#android). Open **Pairing & clients → Connect a phone** on the TV. [Pair as Sender](docs/COMPANION.md#pair-a-phone) and try “Dinner’s ready” with an **On my way** reply. The phone app is free for one TV. On Fire TV, [allow overlays first](docs/SETUP.md#first-run-setup-and-overlay-permission) with Home Assistant or a computer.
+
+<details>
+<summary>Which APK do I need for remote shortcuts?</summary>
+
+Keep your current edition when updating. In Downloader, use **`9414112`** for Remote shortcut or **`9247254`** for the Remote Keys add-on.
 
 | TV edition | Which APK should I use? |
 |---|---|
 | **Standard** · `herald-<version>.apk` | Start here for cards, cameras and controls. This edition omits Accessibility, Usage Access and Notification Access. |
 | **Remote shortcut** · `herald-<version>-remote-shortcut.apk` | Choose this for remote keys or Home and Back commands (Accessibility), the current app (Usage Access) or media details and artwork (Notification Access). Each permission is optional. |
-| **Herald Remote Keys add-on** · `herald-<version>-remote-keys.apk` | Add remote keys and Home and Back commands to **Standard** or Herald from **Google Play**. This separate app holds the Accessibility permission, has no internet access and talks only to Herald on the TV. You don’t need it with Remote shortcut. [Set up the add-on](docs/SETUP.md#herald-remote-keys-add-on) |
+| **Herald Remote Keys add-on** · `herald-<version>-remote-keys.apk` | Add remote keys and Home and Back commands to **Standard** or an existing **Google Play** installation. This separate app holds the Accessibility permission, has no internet access and talks only to Herald on the TV. You don’t need it with Remote shortcut. [Set up the add-on](docs/SETUP.md#herald-remote-keys-add-on) |
 
-You can [use Herald without Home Assistant](docs/STANDALONE.md). Build a TV request in [Design Studio](https://herald.tbrkr.co/editor.html?mode=direct&ref=github) or try a Frigate person alert with Node-RED. [Send cards and get button presses over MQTT](docs/WITHOUT_HOME_ASSISTANT.md) with Homey, openHAB, ioBroker, Node-RED, Jeedom or Hubitat. The hub recipes follow each project’s docs and haven’t been tested on a real hub.
+[Installation and permissions](docs/SETUP.md#sideload-the-tv-app) · [Two-minute setup video](https://youtu.be/w-hY7ra9Dtk)
 
-You can also send alerts from [Google Home and Apple Home](docs/GOOGLE_APPLE_HOME.md), [ntfy](docs/NTFY.md), [MQTT](docs/MQTT.md) or [a shell script](examples/curl.md). Coming from TvOverlay, PiPup or Notifications for Android TV? [Move your notifications to Herald](docs/MIGRATION.md).
+</details>
 
 ## Highlights
 
-- **Answer the door.** Show a live camera over your program. [Use the remote](docs/CAMERAS.md) to run a Home Assistant action, play a reply on a speaker at the door or do both. The [doorbell blueprint](docs/HOME_ASSISTANT.md#blueprints) fits two replies with Expand and Dismiss, or three with Dismiss, on Free.
-- **Use the remote.** Open [Quick Controls](docs/QUICK_CONTROLS.md) to control lights and see live sensors. With Pro, you can also press Red for a movie scene or double-press it to turn on the porch light.
-- **Design a card or panel.** Preview [all 44 Looks](docs/STYLES.md#named-looks) on TV. [Try Levitate](https://herald.tbrkr.co/editor.html?ref=github#look.levitate) in Studio. Change the colors, resize the panes or try one of the other [glass Looks](docs/STYLES.md#glass-looks). Choose from 128 popular Google Fonts. [Build a Home Assistant action](docs/CAMERAS.md#generate-the-yaml) with a preview, buttons and ready-to-copy YAML. [Apply your design in Home Assistant](docs/QUICK_CONTROLS.md#design-a-layout-in-your-browser). Editing is free.
+- **Someone at the door?** [Show a live camera](https://herald.tbrkr.co/doorbell-camera-on-tv?ref=github) and choose a reply with the remote. Or [show the porch while someone is there](docs/CAMERAS.md#show-the-porch-while-someone-is-there) with Frigate.
+- **Movie starting?** [Dim a light](docs/QUICK_CONTROLS.md) from Quick Controls. With Pro, assign a remote button to a whole movie scene.
+- **Laundry still running?** [Keep a countdown on screen](docs/HOME_ASSISTANT.md#blueprints) while you watch.
+
+[Try the TV recipes](https://herald.tbrkr.co/recipes.html) · [Design a Look](https://herald.tbrkr.co/editor.html?ref=github) · [Browse themes](https://herald.tbrkr.co/themes.html)
+
+**[Studio privacy](docs/PRIVACY.md#private-studio-examples)** · When private review is available, Studio automatically saves valid drafts and exports for the maintainer for up to 30 days. These can include Home Assistant entity IDs, actions, messages, spoken replies and original pattern images. Choose **Keep local** before editing to keep your drafts on this device.
 
 ## Highlight reel
 
@@ -66,16 +72,21 @@ You can also send alerts from [Google Home and Apple Home](docs/GOOGLE_APPLE_HOM
 
 ## Free and Herald Pro
 
-Free includes unlimited local notifications, live cameras, animated GIFs and voice announcements on TVs and Cast speakers. [Herald Pro](https://herald.tbrkr.co/?ref=github#pro) continues to work as-is at **$5.99 once for your whole household** with no subscription. Where offered, the $19.99 Supporter purchase includes the same features.
+**Free** includes unlimited local notifications, live cameras, animated GIFs and announcements on TVs and Cast speakers.
 
-> **Herald Complete** adds mobile features such as reply history and includes TV Pro for TVs paired as Manager. Supporter Edition and TV Pro purchases before January 1, 2027 include Complete. [Check your access](https://herald.tbrkr.co/support?ref=github).
+**[Herald Pro](https://herald.tbrkr.co/?ref=github#pro)** costs **$5.99 once for your whole household**. Try **Herald Pro → Preview Pro Looks** on the TV. If you installed the APK, choose **Activate by phone** and scan the QR code. On the Google Play edition, choose **Buy Herald Pro**. Home Assistant can share the license with your other paired TVs. Herald checks it offline.
+
+**Using the phone app?** Buy Herald Pro before January 1, 2027 (00:00 UTC) and you keep **Herald Complete** on mobile. Pair an eligible TV to unlock reply history and other mobile features. **Supporter Edition** ($19.99 once, where offered) always includes both and helps fund development. [Check your access](https://herald.tbrkr.co/support?ref=github).
+
+<details>
+<summary>Compare Free and Pro features</summary>
 
 | Feature | Free | Herald Pro adds |
 |---|---|---|
 | Cameras | Picture-in-picture, framing, quick replies and camera walls | Switch monitor feeds from Home Assistant or [follow motion](docs/HOME_ASSISTANT.md#follow-motion) |
-| Card and monitor buttons | Up to 4, including Expand and Dismiss. Run HA actions or play speech. | Up to 6, with separate layouts for individual monitor feeds |
+| Card and monitor buttons | Up to 4, including Expand and Dismiss. Run Home Assistant actions or play speech. | Up to 6, with separate layouts for individual monitor feeds |
 | Quick Controls | Up to 3 entities per TV | Up to 10, a two-column grid, custom panels and live adjustments |
-| Remote keys | One shortcut to the HUD or a camera monitor | Up to 16 keys with press, hold and double-press actions, including Home Assistant triggers |
+| Remote keys | One shortcut to Quick Controls or a camera monitor | Up to 16 keys with press, hold and double-press actions, including Home Assistant triggers |
 | TV in Home Assistant | A local `media_player` and app list. Remote shortcut can also report the current app and what’s playing. | Open apps and deep links, control playback or change volume |
 | Cards and Looks | 10 built-in Looks, custom Looks, Google Fonts and colors with transparency | 34 more Looks, [16 background effects and five button finishes](docs/STYLES.md#background-light), [patterns and stripes](docs/STYLES.md#patterns-and-stripes), [drawn or imported tiles](docs/STYLES.md#draw-or-import-a-pattern), gradients, blur, edge glow, dashboards, web pages and live Metrics cards with up to 6 rows |
 | [Typography](docs/STYLES.md#individual-typography) | Shared font, weight and size, the Google Fonts picker and tooltip settings | Separate fonts, weights and sizes for titles, messages, button labels and chip text |
@@ -83,13 +94,14 @@ Free includes unlimited local notifications, live cameras, animated GIFs and voi
 
 Remote keys and the Home and Back commands need Android Accessibility, either in the Remote shortcut edition or in the [Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on) next to Standard or Google Play. Every edition can [open the HUD or focus a camera from a remote mapper](docs/SETUP.md#open-the-hud-from-a-remote-mapper) without Accessibility. Your first successful import of a Free design includes 24 hours of adjustments on the same TV. Keep its name and type the same. [How imports work after an update](docs/QUICK_CONTROLS.md#apply-to-one-tv).
 
-To activate a GitHub edition, open **Herald Pro → Activate by phone** on the TV and scan the QR code. Home Assistant can sync the household license to your other paired TVs. Herald verifies the signed license offline.
+</details>
 
 ## Guides
 
-- [Home Assistant features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
-- [Herald without Home Assistant](docs/WITHOUT_HOME_ASSISTANT.md) · [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md) · [MQTT topics](docs/MQTT.md) · [ntfy](docs/NTFY.md)
-- [Local HTTPS API and events](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
+- **Home Assistant** · [Features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
+- **Other setups** · [Use Herald on its own](docs/STANDALONE.md) · [Google Home and Apple Home](docs/GOOGLE_APPLE_HOME.md) · [ntfy](docs/NTFY.md) · [Switch from TvOverlay, PiPup or Notifications for Android TV](docs/MIGRATION.md)
+- **MQTT** · [Topics and replies](docs/MQTT.md) · [Recipes for Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat](docs/WITHOUT_HOME_ASSISTANT.md). These follow the hubs’ documentation and haven’t been tested on real hubs.
+- **Build your own** · [Make a request in Studio](https://herald.tbrkr.co/editor.html?mode=direct&ref=github) · [Shell examples](examples/curl.md) · [Local HTTPS API](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
 - [0.9.4 changes and upgrade notes](CHANGELOG.md#094) · [Companion apps](https://herald.tbrkr.co/companion?ref=github) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)
