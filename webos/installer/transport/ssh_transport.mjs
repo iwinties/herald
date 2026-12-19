@@ -51,6 +51,7 @@ const REMOTE_DIR_REGEX = /^\/[A-Za-z0-9._/-]{0,255}$/;
 const SESSION_TOKEN_REGEX = /^[A-Za-z0-9._+/=-]{8,256}$/;
 
 const MAX_CAPTURE_BYTES = 1024 * 1024; // 1 MiB cap per stream
+const TERMINATE_EOF_GRACE_MS = 250;
 const SIGKILL_GRACE_MS = 2000;
 
 const LIST_APPS_URIS = Object.freeze([
@@ -346,6 +347,10 @@ export function buildSshBaseArgs({
     "HostKeyAlgorithms=+ssh-rsa",
     "-o",
     "PubkeyAcceptedAlgorithms=+ssh-rsa",
+    "-o",
+    "IgnoreUnknown=WarnWeakCrypto",
+    "-o",
+    "WarnWeakCrypto=no-pq-kex",
   );
 
   return args;
@@ -501,6 +506,57 @@ function isLunaFailureEvent(ev) {
   return false;
 }
 
+/**
+ * Remove benign OpenSSH informational advisories from stderr so they never
+ * mask real failure diagnostics (such as OpenSSH 10.1+ post-quantum KEX
+ * notices or first-contact TOFU `known_hosts` messages).
+ *
+ * @param {string} stderr
+ * @returns {string}
+ */
+export function stripBenignSshWarnings(stderr) {
+  if (typeof stderr !== "string" || stderr.length === 0) {
+    return "";
+  }
+  const kept = [];
+  for (const rawLine of stderr.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      continue;
+    }
+    if (/^Warning:\s+Permanently added\b.*to the list of known hosts\.?$/i.test(trimmed)) {
+      continue;
+    }
+    if (
+      /^\*{2}\s*WARNING:\s*connection is not using a post-quantum key exchange algorithm\.?$/i.test(
+        trimmed,
+      ) ||
+      /^\*{2}\s*This session may be vulnerable to "store now, decrypt later" attacks\.?$/i.test(
+        trimmed,
+      ) ||
+      /^\*{2}\s*The server may need to be upgraded\.\s*See https:\/\/openssh\.com\/pq\.html\.?$/i.test(
+        trimmed,
+      )
+    ) {
+      continue;
+    }
+    kept.push(rawLine);
+  }
+  return kept.join("\n").trim();
+}
+
+function isSftpUnavailableFailure(result) {
+  if (!result || result.exitCode === 0) {
+    return false;
+  }
+  if (result.exitCode === 127) {
+    return true;
+  }
+  return /subsystem request failed|sftp-server.*not found|cannot execute.*sftp-server|request for subsystem ['"]?sftp['"]? failed/i.test(
+    String(result.stderr || ""),
+  );
+}
+
 function extractEventDiagnostics(ev, stderr) {
   const parts = [];
   if (ev && typeof ev === "object") {
@@ -522,8 +578,9 @@ function extractEventDiagnostics(ev, stderr) {
       parts.push(ev.statusText.trim());
     }
   }
-  if (typeof stderr === "string" && stderr.trim()) {
-    parts.push(stderr.trim());
+  const cleanStderr = stripBenignSshWarnings(stderr);
+  if (cleanStderr) {
+    parts.push(cleanStderr);
   }
   return parts.join("; ");
 }
@@ -578,7 +635,7 @@ export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = n
       ev.details && typeof ev.details.state === "string"
         ? ev.details.state.trim().toLowerCase()
         : "";
-    if (stateLower === "installed" || ev.statusValue === 30) {
+    if (stateLower === "installed" || stateLower.startsWith("success") || ev.statusValue === 30) {
       successEvent = ev;
     }
   }
@@ -635,15 +692,14 @@ export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = n
   const fallbackCode = diagText
     ? mapInstallFailureCode(diagText)
     : SSH_ERROR_CODES.INSTALL_FAILED;
+  const baseMessage = `webOS dev/install ended without a terminal installed event (exit code ${String(exitCode)})`;
 
   return {
     ok: false,
     terminal: false,
     state: lastState,
     code: fallbackCode,
-    message:
-      diagText ||
-      `webOS dev/install ended without a terminal installed event (exit code ${String(exitCode)})`,
+    message: diagText ? `${baseMessage}: ${diagText}` : baseMessage,
     event: lastEvent,
   };
 }
@@ -665,7 +721,7 @@ function classifyLunaRemoveOutput(events = [], stderr = "", exitCode = null) {
       ev.details && typeof ev.details.state === "string"
         ? ev.details.state.trim().toLowerCase()
         : "";
-    if (stateLower === "removed" || ev.statusValue === 30) {
+    if (stateLower === "removed" || stateLower.startsWith("success") || ev.statusValue === 30) {
       successEvent = ev;
     }
   }
@@ -715,14 +771,13 @@ function classifyLunaRemoveOutput(events = [], stderr = "", exitCode = null) {
   }
 
   const diagText = extractEventDiagnostics(list[list.length - 1] || null, stderr);
+  const baseMessage = `webOS dev/remove ended without a terminal removed event (exit code ${String(exitCode)})`;
   return {
     ok: false,
     terminal: false,
     state: "incomplete",
     code: SSH_ERROR_CODES.REMOVE_FAILED,
-    message:
-      diagText ||
-      `webOS dev/remove ended without a terminal removed event (exit code ${String(exitCode)})`,
+    message: diagText ? `${baseMessage}: ${diagText}` : baseMessage,
     event: list.length > 0 ? list[list.length - 1] : null,
   };
 }
@@ -815,7 +870,14 @@ export class WebosSshTransport {
   _spawnProcess(
     bin,
     argv,
-    { stdinText = null, timeoutMs = 15_000, onStdout = null, redactOutput = false } = {},
+    {
+      stdinText = null,
+      stdinFilePath = null,
+      keepStdinOpen = false,
+      timeoutMs = 15_000,
+      onStdout = null,
+      redactOutput = false,
+    } = {},
   ) {
     return new Promise((resolve, reject) => {
       let child;
@@ -841,7 +903,23 @@ export class WebosSshTransport {
       let terminatedEarly = false;
       let hasCallbackError = false;
       let callbackError;
+      let stdinStream = null;
+      let termFallbackTimer = null;
       let killEscalationTimer = null;
+
+      const closeStdinQuietly = () => {
+        if (stdinStream) {
+          stdinStream.destroy();
+          stdinStream = null;
+        }
+        try {
+          if (!child.stdin.destroyed && !child.stdin.writableEnded) {
+            child.stdin.end();
+          }
+        } catch {
+          // Stdin already closed.
+        }
+      };
 
       const scheduleSigkill = () => {
         if (killEscalationTimer !== null) {
@@ -857,11 +935,7 @@ export class WebosSshTransport {
         killEscalationTimer.unref?.();
       };
 
-      const terminateEarly = () => {
-        if (terminatedEarly || settled) {
-          return;
-        }
-        terminatedEarly = true;
+      const sendSigterm = () => {
         try {
           child.kill("SIGTERM");
         } catch {
@@ -870,22 +944,48 @@ export class WebosSshTransport {
         scheduleSigkill();
       };
 
+      const terminateEarly = () => {
+        if (terminatedEarly || settled) {
+          return;
+        }
+        terminatedEarly = true;
+        if (keepStdinOpen && !child.stdin.destroyed && !child.stdin.writableEnded) {
+          // Sending EOF over stdin lets remote `luna-send -i` exit cleanly via
+          // its G_IO_HUP watch instead of lingering after ssh disconnects.
+          try {
+            child.stdin.end();
+          } catch {
+            // Stdin already closed.
+          }
+          termFallbackTimer = setTimeout(() => {
+            termFallbackTimer = null;
+            if (!settled) {
+              sendSigterm();
+            }
+          }, TERMINATE_EOF_GRACE_MS);
+          termFallbackTimer.unref?.();
+        } else {
+          closeStdinQuietly();
+          sendSigterm();
+        }
+      };
+
       const timer = setTimeout(() => {
         if (settled) {
           return;
         }
         timedOut = true;
-        try {
-          child.kill("SIGTERM");
-        } catch {
-          // Ignore.
-        }
-        scheduleSigkill();
+        closeStdinQuietly();
+        sendSigterm();
       }, timeoutMs);
       timer.unref?.();
 
       const clearAllTimers = () => {
         clearTimeout(timer);
+        if (termFallbackTimer !== null) {
+          clearTimeout(termFallbackTimer);
+          termFallbackTimer = null;
+        }
         if (killEscalationTimer !== null) {
           clearTimeout(killEscalationTimer);
           killEscalationTimer = null;
@@ -894,12 +994,32 @@ export class WebosSshTransport {
 
       child.stdin.on("error", () => {
         // Ignore EPIPE if child exits before consuming stdin.
+        if (stdinStream) {
+          stdinStream.destroy();
+          stdinStream = null;
+        }
       });
 
-      if (stdinText !== null) {
+      if (stdinFilePath !== null) {
+        stdinStream = fs.createReadStream(stdinFilePath);
+        stdinStream.on("error", (streamErr) => {
+          if (!hasCallbackError && !settled) {
+            hasCallbackError = true;
+            callbackError = createSshError(
+              SSH_ERROR_CODES.INSTALL_FAILED,
+              `Failed reading local file "${stdinFilePath}" during SSH upload: ${streamErr.message}`,
+            );
+            closeStdinQuietly();
+            sendSigterm();
+          }
+        });
+        stdinStream.pipe(child.stdin);
+      } else if (stdinText !== null) {
         child.stdin.write(stdinText);
+        child.stdin.end();
+      } else if (!keepStdinOpen) {
+        child.stdin.end();
       }
-      child.stdin.end();
 
       child.stdout.on("data", (chunk) => {
         const text = chunk.toString("utf8");
@@ -912,12 +1032,8 @@ export class WebosSshTransport {
           } catch (cbErr) {
             hasCallbackError = true;
             callbackError = cbErr;
-            try {
-              child.kill("SIGTERM");
-            } catch {
-              // Ignore.
-            }
-            scheduleSigkill();
+            closeStdinQuietly();
+            sendSigterm();
           }
         }
       });
@@ -935,6 +1051,13 @@ export class WebosSshTransport {
         }
         settled = true;
         clearAllTimers();
+        if (stdinStream) {
+          stdinStream.destroy();
+          stdinStream = null;
+        }
+        if (!child.stdin.destroyed) {
+          child.stdin.destroy();
+        }
         reject(
           createSshError(
             SSH_ERROR_CODES.CONNECTION_REFUSED,
@@ -949,6 +1072,13 @@ export class WebosSshTransport {
         }
         settled = true;
         clearAllTimers();
+        if (stdinStream) {
+          stdinStream.destroy();
+          stdinStream = null;
+        }
+        if (!child.stdin.destroyed) {
+          child.stdin.destroy();
+        }
         if (hasCallbackError) {
           reject(callbackError);
           return;
@@ -977,10 +1107,25 @@ export class WebosSshTransport {
     });
   }
 
-  async _runSsh(remoteCommand, { timeoutMs = 15_000, onStdout = null, redactOutput = false } = {}) {
+  async _runSsh(
+    remoteCommand,
+    {
+      timeoutMs = 15_000,
+      onStdout = null,
+      redactOutput = false,
+      keepStdinOpen = false,
+      stdinFilePath = null,
+    } = {},
+  ) {
     const baseArgs = this._buildBaseArgs(false);
     const argv = [...baseArgs, "--", `${this.user}@${this.host}`, remoteCommand];
-    return this._spawnProcess(this.sshBin, argv, { timeoutMs, onStdout, redactOutput });
+    return this._spawnProcess(this.sshBin, argv, {
+      timeoutMs,
+      onStdout,
+      redactOutput,
+      keepStdinOpen,
+      stdinFilePath,
+    });
   }
 
   _lunaBinPair() {
@@ -994,8 +1139,10 @@ export class WebosSshTransport {
     const payloadJson = JSON.stringify(payloadObj);
     const [primaryBin, fallbackBin] = this._lunaBinPair();
 
+    // `luna-send -n 1` sets interactive mode and quits immediately with empty
+    // stdout if stdin is an SSH pipe already at EOF; `</dev/null` avoids HUP.
     const executeWith = (bin) =>
-      this._runSsh(`${bin} -n 1 ${shellQuotePosix(uri)} ${shellQuotePosix(payloadJson)}`, {
+      this._runSsh(`${bin} -n 1 ${shellQuotePosix(uri)} ${shellQuotePosix(payloadJson)} </dev/null`, {
         timeoutMs,
       });
 
@@ -1022,6 +1169,7 @@ export class WebosSshTransport {
         `${bin} -i -f ${shellQuotePosix(uri)} ${shellQuotePosix(payloadJson)}`,
         {
           timeoutMs,
+          keepStdinOpen: true,
           onStdout: (chunk, terminateEarly) => {
             if (buffer.length < MAX_CAPTURE_BYTES) {
               buffer += chunk.slice(0, MAX_CAPTURE_BYTES - buffer.length);
@@ -1123,16 +1271,52 @@ export class WebosSshTransport {
           exitCode: result.exitCode,
         });
       }
-      if (/no space left|disk full|enospc/i.test(result.stderr)) {
+      if (isSftpUnavailableFailure(result)) {
+        const streamCmd = `mkdir -p -- ${shellQuotePosix(remoteDir)} && cat > ${shellQuotePosix(remotePath)}`;
+        const streamRes = await this._runSsh(streamCmd, {
+          stdinFilePath: resolvedLocalPath,
+          timeoutMs,
+        });
+        if (streamRes.exitCode === 0) {
+          return {
+            localPath,
+            remoteDir,
+            remoteFilename,
+            remotePath,
+          };
+        }
+        const fallbackSshFailure = classifySshStderr(streamRes.stderr);
+        if (fallbackSshFailure) {
+          throw createSshError(fallbackSshFailure.code, fallbackSshFailure.message, {
+            stderr: streamRes.stderr,
+            exitCode: streamRes.exitCode,
+          });
+        }
+        const cleanFallbackStderr = stripBenignSshWarnings(streamRes.stderr);
+        if (/no space left|disk full|enospc/i.test(cleanFallbackStderr)) {
+          throw createSshError(
+            SSH_ERROR_CODES.INSUFFICIENT_STORAGE,
+            `SSH stream upload failed due to insufficient storage: ${cleanFallbackStderr}`,
+            { stderr: streamRes.stderr, exitCode: streamRes.exitCode },
+          );
+        }
+        throw createSshError(
+          SSH_ERROR_CODES.INSTALL_FAILED,
+          `SSH stream upload failed (exit ${String(streamRes.exitCode)})${cleanFallbackStderr ? `: ${cleanFallbackStderr}` : ""}`,
+          { stderr: streamRes.stderr, exitCode: streamRes.exitCode },
+        );
+      }
+      const cleanStderr = stripBenignSshWarnings(result.stderr);
+      if (/no space left|disk full|enospc/i.test(cleanStderr)) {
         throw createSshError(
           SSH_ERROR_CODES.INSUFFICIENT_STORAGE,
-          `SFTP upload failed due to insufficient storage: ${result.stderr.trim()}`,
+          `SFTP upload failed due to insufficient storage: ${cleanStderr}`,
           { stderr: result.stderr, exitCode: result.exitCode },
         );
       }
       throw createSshError(
         SSH_ERROR_CODES.INSTALL_FAILED,
-        `SFTP upload failed (exit ${String(result.exitCode)}): ${result.stderr.trim()}`,
+        `SFTP upload failed (exit ${String(result.exitCode)})${cleanStderr ? `: ${cleanStderr}` : ""}`,
         { stderr: result.stderr, exitCode: result.exitCode },
       );
     }
@@ -1450,9 +1634,10 @@ export class WebosSshTransport {
           exitCode: result.exitCode,
         });
       }
+      const cleanStderr = stripBenignSshWarnings(result.stderr);
       throw createSshError(
         SSH_ERROR_CODES.INSTALL_FAILED,
-        `elevate-service failed (exit ${String(result.exitCode)}): ${result.stderr.trim() || result.stdout.trim()}`,
+        `elevate-service failed (exit ${String(result.exitCode)}): ${cleanStderr || result.stdout.trim()}`,
         { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode },
       );
     }
@@ -1520,9 +1705,10 @@ export class WebosSshTransport {
             exitCode: restartRes.exitCode,
           });
         }
+        const cleanRestartStderr = stripBenignSshWarnings(restartRes.stderr);
         throw createSshError(
           SSH_ERROR_CODES.INSTALL_FAILED,
-          `init.d restart failed (exit ${String(restartRes.exitCode)}): ${restartRes.stderr.trim() || restartRes.stdout.trim()}`,
+          `init.d restart failed (exit ${String(restartRes.exitCode)}): ${cleanRestartStderr || restartRes.stdout.trim()}`,
           { stdout: restartRes.stdout, stderr: restartRes.stderr, exitCode: restartRes.exitCode },
         );
       }
@@ -1538,9 +1724,10 @@ export class WebosSshTransport {
             exitCode: statusRes.exitCode,
           });
         }
+        const cleanStatusStderr = stripBenignSshWarnings(statusRes.stderr);
         throw createSshError(
           SSH_ERROR_CODES.INSTALL_FAILED,
-          `init.d status check did not report running (exit ${String(statusRes.exitCode)}): ${statusRes.stdout.trim() || statusRes.stderr.trim()}`,
+          `init.d status check did not report running (exit ${String(statusRes.exitCode)}): ${statusRes.stdout.trim() || cleanStatusStderr}`,
           { stdout: statusRes.stdout, stderr: statusRes.stderr, exitCode: statusRes.exitCode },
         );
       }

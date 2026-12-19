@@ -54,6 +54,7 @@ cmp "${REPO_ROOT}/repository.yaml" "${SCRIPT_DIR}/ha-addon/repository.yaml" \
 
 python3 - "${SCRIPT_DIR}" <<'PY'
 from pathlib import Path
+import json
 import re
 import shlex
 import sys
@@ -61,6 +62,17 @@ import sys
 installer_root = Path(sys.argv[1])
 root = installer_root / "ha-addon"
 addon_dir = root / "herald_webos_installer"
+version = json.loads((installer_root / "package.json").read_text())["version"]
+if not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", version):
+    sys.exit("Invalid webOS installer version")
+for file, expected in (
+    (addon_dir / "config.yaml", f'version: "{version}"'),
+    (addon_dir / "Dockerfile", f"ARG APP_IMAGE=ghcr.io/iwinties/herald-webos-installer:{version}"),
+    (installer_root / "app/wizard_server.mjs", f'version: "{version}",'),
+):
+    if expected not in {line.strip() for line in file.read_text().splitlines()}:
+        sys.exit(f"{file.name} does not match installer {version}")
+
 required_files = [
     root / "repository.yaml",
     addon_dir / "config.yaml",

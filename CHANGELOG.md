@@ -12,9 +12,11 @@ Get Herald Companion on [Google Play for Android](https://play.google.com/store/
 **Daily TV updates are on by default for eligible new and existing TVs, including published prereleases.** An update can interrupt Herald. You may need to reopen it.
 
 - **Android TV and Fire TV** require explicit TV app update permission over ADB in Home Assistant. The installed Standard or Remote shortcut edition stays the same. To opt out per TV, open **Configure → TV settings → TV app updates (ADB)** and clear **Keep Herald updated daily, including prereleases**.
-- **Samsung and LG** installer 0.1.1 can pick up existing TVs. Both Home Assistant add-ons start automatically by default. To opt out, select **Turn off** beside the TV in **Automatic TV updates**.
+- **Samsung installer 0.1.1 and LG installer 0.1.2** can pick up existing TVs. Both Home Assistant add-ons start automatically by default. To opt out, select **Turn off** beside the TV in **Automatic TV updates**.
 
 [Review automatic updates and installation requirements](https://github.com/iwinties/herald/blob/v0.10.2/docs/SETUP.md#automatic-tv-updates).
+
+**LG installation fix.** If installation stopped after upload and showed only an OpenSSH warning, update the LG installer to 0.1.2 and retry. The webOS TV app stays at 0.1.1.
 
 Home Assistant actions now accept Herald media player entities. Remote button detection also explains when a key is unsupported.
 <!-- /release -->

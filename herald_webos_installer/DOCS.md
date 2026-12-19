@@ -31,6 +31,10 @@ Install, update, and keep **Herald** running on LG webOS TVs directly from Home 
 4. **Step 3, Install / Update Herald:** Click **Install / Update Latest Release** (or upload a local `.ipk`). The add-on verifies the SHA-256 digest, inspects the `.ipk` archive locally, installs over SSH/SFTP, optionally elevates/installs `init.d` on rooted TVs, and launches Herald. The wizard then shows the same three status lines as the CLI: `Installed`, `Automatic DevMode renewal`, and `Boot persistence`. **Check TV** in Step 1 shows them too.
 5. **Step 4, Pair TV:** Confirm Herald's verified TLS SHA-256 fingerprint on port `7979`, then accept the discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald**.
 
+## If installation stopped after upload
+
+Update the LG installer to 0.1.2 and try again. This fixes a case where the installer stopped receiving progress from the TV and showed only an OpenSSH warning. The TV app has its own version number.
+
 ## Automatic TV updates
 
 **Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.

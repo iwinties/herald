@@ -53,6 +53,7 @@ import {
   escapeSftpPath,
   parseLunaJsonStream,
   shellQuotePosix,
+  stripBenignSshWarnings,
 } from "../transport/ssh_transport.mjs";
 
 // ---------------------------------------------------------------------------
@@ -1266,6 +1267,12 @@ describe("ssh_transport", () => {
     assert.ok(devArgs.includes("StrictHostKeyChecking=accept-new"));
     assert.ok(devArgs.includes("HostKeyAlgorithms=+ssh-rsa"));
     assert.ok(devArgs.includes("PubkeyAcceptedAlgorithms=+ssh-rsa"));
+    assert.ok(devArgs.includes("IgnoreUnknown=WarnWeakCrypto"));
+    assert.ok(devArgs.includes("WarnWeakCrypto=no-pq-kex"));
+    assert.ok(
+      devArgs.indexOf("IgnoreUnknown=WarnWeakCrypto") < devArgs.indexOf("WarnWeakCrypto=no-pq-kex"),
+      "IgnoreUnknown=WarnWeakCrypto must precede WarnWeakCrypto=no-pq-kex",
+    );
 
     const sshBin = fs.existsSync("/usr/bin/ssh") ? "/usr/bin/ssh" : "ssh";
     const sshG = spawnSync(sshBin, ["-G", ...devArgs, "--", "prisoner@192.0.2.10"], {
@@ -1665,5 +1672,276 @@ if (cmd.includes("devmode_enabled")) {
       assert.equal(cbCalls, 1, "subsequent onProgress callbacks must be suppressed after throw");
       assert.equal(fs.existsSync(path.join(leakDir, "cleaned")), true, "cleanup must run after falsy throw");
     }
+  });
+
+  test("issue #15 regressions: luna-send stdin EOF handling, OpenSSH PQ warning filtering, SUCCESS state, and SFTP stream fallback", async () => {
+    const pqWarning = [
+      "** WARNING: connection is not using a post-quantum key exchange algorithm.",
+      '** This session may be vulnerable to "store now, decrypt later" attacks.',
+      "** The server may need to be upgraded. See https://openssh.com/pq.html",
+    ].join("\n");
+    const tofuWarning = "Warning: Permanently added '[192.0.2.10]:9922' (RSA) to the list of known hosts.";
+
+    // 1. stripBenignSshWarnings drops PQ + TOFU advisories while keeping real stderr errors
+    assert.equal(stripBenignSshWarnings(`${pqWarning}\n${tofuWarning}\n`), "");
+    assert.equal(
+      stripBenignSshWarnings(`${pqWarning}\n${tofuWarning}\nsh: luna-send-pub: not found\n`),
+      "sh: luna-send-pub: not found",
+    );
+
+    // 2. Incomplete dev/install with only benign OpenSSH warnings never surfaces PQ warning as the error
+    const maskedRes = classifyLunaInstallOutput([], `${pqWarning}\n${tofuWarning}\n`, 0);
+    assert.equal(maskedRes.ok, false);
+    assert.equal(maskedRes.code, SSH_ERROR_CODES.INSTALL_FAILED);
+    assert.match(maskedRes.message, /ended without a terminal installed event \(exit code 0\)/);
+    assert.equal(maskedRes.message.includes("post-quantum"), false);
+    assert.equal(maskedRes.message.includes("Permanently added"), false);
+
+    // Real stderr details are appended after the incomplete summary, with benign warnings stripped
+    const realDiagRes = classifyLunaInstallOutput([], `${pqWarning}\nluna bus disconnected unexpectedly\n`, 1);
+    assert.match(realDiagRes.message, /ended without a terminal installed event \(exit code 1\): luna bus disconnected unexpectedly/);
+    assert.equal(realDiagRes.message.includes("post-quantum"), false);
+
+    // 3. SUCCESS state matches upstream ares-cli / dev-manager / ares-cli-rs behavior
+    const successStateRes = classifyLunaInstallOutput(
+      [{ details: { state: "SUCCESS" } }],
+      "",
+      0,
+    );
+    assert.equal(successStateRes.ok, true);
+    assert.equal(successStateRes.terminal, true);
+
+    // 4. Faithful luna-send.cpp stdin-EOF mock:
+    //    - Interactive `-i` quits 0 with empty stdout if stdin closes before reply; exits 0 cleanly on EOF after terminal event.
+    //    - Single-shot `-n 1` requires `</dev/null` so SSH pipe EOF does not trigger immediate G_IO_HUP exit.
+    //    - SFTP returns subsystem failure so uploadFile falls back to `ssh` `mkdir -p && cat >` stream upload.
+    const simDir = fs.mkdtempSync(path.join(tmpDir, "issue15-sim-"));
+    const remoteRoot = path.join(simDir, "remote");
+    const eventsLog = path.join(simDir, "events.jsonl");
+    const simKey = path.join(simDir, "webos_rsa.key");
+    const simKh = path.join(simDir, "known_hosts");
+    const simIpk = path.join(simDir, "herald.ipk");
+    const ipkBuf = buildSyntheticIpkBuffer({ profile: "overlay", version: "0.1.1" });
+    const expectedSha = crypto.createHash("sha256").update(ipkBuf).digest("hex");
+    fs.mkdirSync(remoteRoot, { recursive: true });
+    fs.writeFileSync(simKey, "DUMMY-KEY\n", { mode: 0o600 });
+    fs.writeFileSync(simIpk, ipkBuf);
+
+    const simSftp = path.join(simDir, "sim-sftp");
+    const simSsh = path.join(simDir, "sim-ssh");
+    fs.writeFileSync(
+      simSftp,
+      `#!/usr/bin/env node
+process.stderr.write(${JSON.stringify(pqWarning + "\nsubsystem request failed on channel 0\nConnection closed\n")});
+process.exit(255);
+`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      simSsh,
+      `#!/usr/bin/env node
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+const REMOTE_ROOT = ${JSON.stringify(remoteRoot)};
+const EVENTS_LOG = ${JSON.stringify(eventsLog)};
+const argv = process.argv.slice(2);
+const idx = argv.indexOf("--");
+const cmd = idx >= 0 ? argv.slice(idx + 2).join(" ") : "";
+
+function record(obj) {
+  fs.appendFileSync(EVENTS_LOG, JSON.stringify(obj) + "\\n");
+}
+
+// Handle stream upload fallback: mkdir -p -- '<dir>' && cat > '<path>'
+const streamMatch = /^mkdir -p -- '([^']+)' && cat > '([^']+)'$/.exec(cmd);
+if (streamMatch) {
+  const chunks = [];
+  process.stdin.on("data", (c) => chunks.push(c));
+  process.stdin.on("end", () => {
+    const data = Buffer.concat(chunks);
+    const dst = path.join(REMOTE_ROOT, streamMatch[2].replace(/^\\//, ""));
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.writeFileSync(dst, data);
+    record({
+      op: "stream_put",
+      remotePath: streamMatch[2],
+      sha256: crypto.createHash("sha256").update(data).digest("hex"),
+      size: data.length,
+    });
+    process.exit(0);
+  });
+  process.stdin.resume();
+} else if (/^rm -f -- '([^']+)'$/.test(cmd)) {
+  const rmPath = /^rm -f -- '([^']+)'$/.exec(cmd)[1];
+  try { fs.unlinkSync(path.join(REMOTE_ROOT, rmPath.replace(/^\\//, ""))); } catch {}
+  record({ op: "rm", remotePath: rmPath });
+  process.exit(0);
+} else if (cmd.includes("luna-send-pub") && cmd.includes("dev/install")) {
+  // Real luna-send -i quits immediately on stdin EOF before receiving Luna replies!
+  let emittedTerminal = false;
+  process.stdin.resume();
+  process.stdin.on("end", () => {
+    record({ op: "install_stdin_eof", afterTerminal: emittedTerminal });
+    process.exit(0);
+  });
+  process.on("SIGTERM", () => {
+    record({ op: "install_sigterm" });
+    process.exit(0);
+  });
+  setTimeout(() => {
+    process.stdout.write(JSON.stringify({ returnValue: true, subscribed: true }) + "\\n");
+    setTimeout(() => {
+      emittedTerminal = true;
+      process.stdout.write(JSON.stringify({
+        id: "co.tbrkr.herald",
+        details: { state: "installed", packageId: "co.tbrkr.herald" },
+        statusValue: 30,
+      }) + "\\n");
+    }, 30);
+  }, 30);
+} else if (cmd.includes("luna-send-pub") && cmd.includes("dev/remove")) {
+  let emittedTerminal = false;
+  process.stdin.resume();
+  process.stdin.on("end", () => {
+    record({ op: "remove_stdin_eof", afterTerminal: emittedTerminal });
+    process.exit(0);
+  });
+  setTimeout(() => {
+    emittedTerminal = true;
+    process.stdout.write(JSON.stringify({ id: "co.tbrkr.herald", details: { state: "removed" }, statusValue: 30 }) + "\\n");
+  }, 30);
+} else if (cmd.includes("luna-send-pub") && (cmd.includes("applicationManager/launch") || cmd.includes("dev/listApps"))) {
+  // Real luna-send -n 1 ALSO sets interactive=true and quits with empty stdout if stdin is a closed pipe without </dev/null.
+  if (!cmd.includes("</dev/null")) {
+    process.stdin.resume();
+    process.stdin.on("end", () => process.exit(0));
+    setTimeout(() => process.exit(0), 200);
+  } else if (cmd.includes("applicationManager/launch")) {
+    process.stdout.write(JSON.stringify({ returnValue: true, processId: "2002" }) + "\\n");
+    process.exit(0);
+  } else {
+    process.stdout.write(JSON.stringify({ returnValue: true, apps: [{ id: "co.tbrkr.herald", version: "0.1.1" }] }) + "\\n");
+    process.exit(0);
+  }
+} else {
+  process.stderr.write("Unexpected mock ssh cmd: " + cmd + "\\n");
+  process.exit(1);
+}
+`,
+      { mode: 0o755 },
+    );
+
+    const transport = new WebosSshTransport({
+      mode: "devmode",
+      host: "192.0.2.10",
+      port: 9922,
+      user: "prisoner",
+      keyPath: simKey,
+      knownHostsPath: simKh,
+      sshBin: simSsh,
+      sftpBin: simSftp,
+    });
+
+    const installRes = await transport.installIpk(simIpk, HERALD_APP_ID);
+    assert.equal(installRes.ok, true);
+    assert.equal(installRes.state, "installed");
+
+    const launchRes = await transport.launchApp(HERALD_APP_ID);
+    assert.equal(launchRes.ok, true);
+
+    const listRes = await transport.listApps();
+    assert.equal(listRes.ok, true);
+    assert.equal(listRes.apps[0].version, "0.1.1");
+
+    const removeRes = await transport.uninstallApp(HERALD_APP_ID);
+    assert.equal(removeRes.ok, true);
+
+    const events = fs
+      .readFileSync(eventsLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    const putEv = events.find((e) => e.op === "stream_put");
+    assert.ok(putEv, "expected SFTP-unavailable fallback to stream upload over SSH");
+    assert.equal(putEv.sha256, expectedSha);
+    assert.equal(putEv.size, ipkBuf.length);
+
+    const installEof = events.find((e) => e.op === "install_stdin_eof");
+    assert.ok(installEof, "streaming dev/install should terminate cleanly via stdin EOF");
+    assert.equal(installEof.afterTerminal, true);
+    assert.equal(
+      events.some((e) => e.op === "install_sigterm"),
+      false,
+      "when luna-send exits cleanly on stdin EOF, SIGTERM fallback should not fire",
+    );
+
+    const removeEof = events.find((e) => e.op === "remove_stdin_eof");
+    assert.ok(removeEof && removeEof.afterTerminal === true);
+
+    // 5. SFTP HOST_KEY_MISMATCH fails closed immediately and never attempts stream fallback
+    const hkSftp = path.join(simDir, "hk-sftp");
+    const failSsh = path.join(simDir, "fail-ssh");
+    fs.writeFileSync(
+      hkSftp,
+      `#!/usr/bin/env node
+process.stderr.write("Host key verification failed.\\nsubsystem request failed on channel 0\\n");
+process.exit(255);
+`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      failSsh,
+      `#!/usr/bin/env node
+process.stderr.write("SSH fallback must not be called on HOST_KEY_MISMATCH\\n");
+process.exit(99);
+`,
+      { mode: 0o755 },
+    );
+    const hkTransport = new WebosSshTransport({
+      mode: "devmode",
+      host: "192.0.2.10",
+      port: 9922,
+      user: "prisoner",
+      keyPath: simKey,
+      knownHostsPath: simKh,
+      sshBin: failSsh,
+      sftpBin: hkSftp,
+    });
+    await assert.rejects(
+      () => hkTransport.uploadFile(simIpk, "/media/developer/temp", "test.ipk"),
+      { code: SSH_ERROR_CODES.HOST_KEY_MISMATCH },
+    );
+
+    // 6. Non-subsystem SFTP error strips PQ warning from thrown error message
+    const permSftp = path.join(simDir, "perm-sftp");
+    fs.writeFileSync(
+      permSftp,
+      `#!/usr/bin/env node
+process.stderr.write(${JSON.stringify(pqWarning + "\nCouldn't open remote file: Failure\n")});
+process.exit(1);
+`,
+      { mode: 0o755 },
+    );
+    const permTransport = new WebosSshTransport({
+      mode: "devmode",
+      host: "192.0.2.10",
+      port: 9922,
+      user: "prisoner",
+      keyPath: simKey,
+      knownHostsPath: simKh,
+      sshBin: failSsh,
+      sftpBin: permSftp,
+    });
+    await assert.rejects(
+      () => permTransport.uploadFile(simIpk, "/media/developer/temp", "test.ipk"),
+      (err) => {
+        assert.equal(err.code, SSH_ERROR_CODES.INSTALL_FAILED);
+        assert.match(err.message, /Couldn't open remote file: Failure/);
+        assert.equal(err.message.includes("post-quantum"), false);
+        return true;
+      },
+    );
   });
 });

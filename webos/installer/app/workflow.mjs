@@ -42,7 +42,11 @@ import {
   DEFAULT_RELEASE_REPO,
   HeraldWebosReleaseClient,
 } from "../transport/release_client.mjs";
-import { WebosSshTransport, shellQuotePosix } from "../transport/ssh_transport.mjs";
+import {
+  WebosSshTransport,
+  shellQuotePosix,
+  stripBenignSshWarnings,
+} from "../transport/ssh_transport.mjs";
 
 const HOSTNAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i;
@@ -931,9 +935,10 @@ export class InstallerWorkflow {
         'umask 077 && mkdir -p "$d" && chmod 0700 "$d" && rm -f -- "$d/bootstrap.json" && printf \'%s\\n\' "$d"';
       const prepRes = await transport._runSsh(prepCmd, { timeoutMs: 15_000 });
       if (prepRes.exitCode !== 0) {
+        const cleanStderr = stripBenignSshWarnings(prepRes.stderr);
         throw createWorkflowError(
           "BOOTSTRAP_FAILED",
-          `Failed preparing remote Herald dataDir: ${(prepRes.stderr || prepRes.stdout || `exit ${String(prepRes.exitCode)}`).trim()}`,
+          `Failed preparing remote Herald dataDir: ${(cleanStderr || prepRes.stdout || `exit ${String(prepRes.exitCode)}`).trim()}`,
         );
       }
 
@@ -959,9 +964,10 @@ export class InstallerWorkflow {
         { timeoutMs: 10_000 },
       );
       if (chmodRes.exitCode !== 0) {
+        const cleanStderr = stripBenignSshWarnings(chmodRes.stderr);
         throw createWorkflowError(
           "BOOTSTRAP_FAILED",
-          `Failed setting 0600 permissions on remote bootstrap.json: ${(chmodRes.stderr || chmodRes.stdout || `exit ${String(chmodRes.exitCode)}`).trim()}`,
+          `Failed setting 0600 permissions on remote bootstrap.json: ${(cleanStderr || chmodRes.stdout || `exit ${String(chmodRes.exitCode)}`).trim()}`,
         );
       }
 
