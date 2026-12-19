@@ -8,7 +8,7 @@ from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from . import services, webrtc
+from . import push_stream, services, webrtc
 from .client import ApiError
 from .const import DOMAIN
 
@@ -72,9 +72,14 @@ async def _managed(hass, box, data, user_id):
     )
     try:
         body = webrtc.bind_monitor(box, {**args, "streams": streams})
-    except webrtc.Full:
+        try:
+            body = push_stream.bind_monitor(box, body)
+        except Exception:
+            webrtc.sent(box, body, "refused")
+            raise
+    except (webrtc.Full, push_stream.Full):
         raise services.Failure("prepare", "too many cameras") from None
-    except webrtc.Closed:
+    except (webrtc.Closed, push_stream.Closed):
         raise services.Failure("prepare", "TV unloaded") from None
     return await services.send_bound(box, path, body)
 

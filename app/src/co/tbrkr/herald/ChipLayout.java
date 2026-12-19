@@ -13,6 +13,39 @@ final class ChipLayout {
         final List<Map<String, Object>> visible = new ArrayList<>();
         int offset, hidden;
 
+        String panelLook() {
+            for (Map<String, Object> row : all) {
+                if (row.get("look") instanceof String && !((String) row.get("look")).isEmpty())
+                    return (String) row.get("look");
+            }
+            return null;
+        }
+
+        // Shared motif options belong to the panel. Per-tile colors stay on the tile.
+        Map<String, Object> panelOptions() {
+            Map<String, Object> options = new LinkedHashMap<>();
+            if (!all.isEmpty() && all.get(0).get("style") instanceof Map) {
+                Map<?, ?> style = (Map<?, ?>) all.get(0).get("style");
+                for (String key : new String[]{"motif", "motif_navigation", "motif_motion", "motif_color",
+                        "motif_secondary_color", "motif_surface_color"}) {
+                    if (style.get(key) instanceof String) options.put(key, style.get(key));
+                }
+            }
+            return options;
+        }
+
+        void revealPage(String selectedId, int pageSize) {
+            int selected = 0;
+            for (int i = 0; i < all.size(); i++) {
+                if (selectedId != null && selectedId.equals(all.get(i).get("id"))) { selected = i; break; }
+            }
+            LookMotif.PageSlice page = LookMotif.pageSlice(all.size(), selected, pageSize);
+            offset = page.start;
+            visible.clear();
+            visible.addAll(all.subList(page.start, page.end));
+            hidden = all.size() - visible.size();
+        }
+
         void reveal(String id, int start) { reveal(id, start, LIMIT, 1); }
 
         void reveal(String id, int start, int limit) { reveal(id, start, limit, 1); }
@@ -35,6 +68,10 @@ final class ChipLayout {
             visible.addAll(all.subList(offset, Math.min(all.size(), offset + cap)));
             hidden = all.size() - visible.size();
         }
+    }
+
+    static int compassSlot(int count, int index) {
+        return (count == 2 && index == 0) || (count == 3 && index == 2) ? 3 : index;
     }
 
     static Map<String, Group> groups(List<Map<String, Object>> rows, String defaultPosition) {
@@ -240,6 +277,30 @@ final class ChipLayout {
                 int next = (index + step) % actions.size();
                 if (!current.equals(positionOf(groups,actions.get(next)))) return next;
             }
+        }
+        return index;
+    }
+
+    /** Optional per-Look / radial / paged navigation; delegates directly to move(...) when not opted in. */
+    static int moveWithNav(Map<String, Group> groups, List<Map<String, Object>> actions, int index, int key,
+                           String layoutMode, Map<String, Object> lookStyle) {
+        LookMotif.ControlsNav nav = LookMotif.resolveNav(layoutMode, lookStyle);
+        if (!nav.optedIn || actions == null || actions.isEmpty()) {
+            return move(groups, actions, index, key, layoutMode);
+        }
+        String currentPos = positionOf(groups, actions.get(index));
+        Group group = groups.get(currentPos);
+        if (group == null) return index;
+        int cell = group.all.indexOf(actions.get(index));
+        if (cell < 0) return index;
+        String dir = key == KeyPolicy.UP ? "up" : key == KeyPolicy.DOWN ? "down"
+                : key == KeyPolicy.LEFT ? "left" : key == KeyPolicy.RIGHT ? "right" : "";
+        for (int attempt = 0; attempt < group.all.size(); attempt++) {
+            int next = LookMotif.stepNav(nav, group.all.size(), cell, dir, false).index;
+            if (next == cell) break;
+            cell = next;
+            int target = actions.indexOf(group.all.get(cell));
+            if (target >= 0) return target;
         }
         return index;
     }

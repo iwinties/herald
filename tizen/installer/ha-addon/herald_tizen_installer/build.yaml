@@ -1,0 +1,8 @@
+build_from:
+  amd64: "mcr.microsoft.com/dotnet/runtime:8.0-alpine"
+  aarch64: "mcr.microsoft.com/dotnet/runtime:8.0-alpine"
+labels:
+  org.opencontainers.image.title: "Herald Tizen Installer"
+  org.opencontainers.image.description: "Home Assistant App/Add-on for sideloading and updating Herald on Samsung Tizen TVs"
+  org.opencontainers.image.source: "https://github.com/iwinties/herald"
+  org.opencontainers.image.licenses: "Apache-2.0"

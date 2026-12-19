@@ -1,0 +1,40 @@
+# Herald webOS Installer: Home Assistant Add-on
+
+Install, update, and keep **Herald** running on LG webOS TVs directly from Home Assistant. No webOS Studio, `@webos-tools/cli`, or external PC required.
+
+## Prerequisites
+
+1. An LG Smart TV running **webOS** on the same local network as Home Assistant.
+2. **One of the following TV access modes:**
+   - **LG Developer Mode (standard, non-rooted TVs):**
+     - Install and open the **Developer Mode** app from the LG Content Store using a free LG Developer account.
+     - Toggle **Dev Mode Status** to **ON** (the TV will reboot).
+     - Reopen **Developer Mode**, toggle **Key Server** to **ON**, and note the 6-character **Passphrase** shown on screen.
+   - **Rooted `webosbrew` Homebrew Channel (optional rooted TVs):**
+     - Open **Homebrew Channel** on the TV and ensure **SSH Server** (port `22`) is enabled.
+
+## Configuration
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `log_level` | `info` | Log verbosity (`debug`, `info`, `warning`, `error`). |
+| `release_repo` | `iwinties/herald` | GitHub repository (`<owner>/<repo>`) queried for SHA-256 verified `.ipk` releases. |
+| `devmode_renew_interval_hours` | `24` | Interval in hours (`1`–`168`) for automated LG Developer Mode session timer renewal. |
+
+## Usage
+
+1. Start the add-on (`boot: auto` keeps automated 24-hour DevMode renewal running across Home Assistant restarts) and click **Open Web UI** (or **Herald webOS** in the sidebar). The Ingress panel runs on port `8098`, so it can run next to the Samsung Tizen installer add-on on `8099`.
+2. **Step 1, Discover TV:** Click **Scan LAN for LG TVs** (or enter your TV IP manually and click **Check TV**). The wizard inspects SSAP (`:3000/:3001`), DevMode Key Server (`:9991`), DevMode SSH (`:9922`), Homebrew SSH (`:22`), and Herald (`:7979/v1/info`) and shows exact remote-control steps if anything is disabled.
+3. **Step 2, Pair TV Access:**
+   - **Developer Mode:** Enter the 6-character Passphrase from the TV to fetch and decrypt `/webos_rsa` locally (`0600`), sync the DevMode session token, and activate automated 24-hour timer renewal so LG's 999-hour timer never expires. You can also monitor the live countdown and click **Renew Timer Now** anytime.
+   - **Rooted Homebrew Channel:** Enroll the TV on SSH port `22` to enable 1-click `elevate-service` and `/var/lib/webosbrew/init.d/herald-receiver` boot persistence.
+4. **Step 3, Install / Update Herald:** Click **Install / Update Latest Release** (or upload a local `.ipk`). The add-on verifies the SHA-256 digest, inspects the `.ipk` archive locally, installs over SSH/SFTP, optionally elevates/installs `init.d` on rooted TVs, and launches Herald. The wizard then shows the same three status lines as the CLI: `Installed`, `Automatic DevMode renewal`, and `Boot persistence`. **Check TV** in Step 1 shows them too.
+5. **Step 4, Pair TV:** Confirm Herald's verified TLS SHA-256 fingerprint on port `7979`, then accept the discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald**.
+
+## Security & Privacy
+
+- Pure Node.js (`>= 20`) with zero third-party `npm` dependencies and zero CDN links in the Ingress UI.
+- DevMode passphrases are used in memory only to decrypt `webos_rsa` and are **never** written to disk, returned by the API, or logged.
+- Per-TV decrypted SSH keys (`webos_rsa.key`), TOFU `known_hosts`, and DevMode session tokens (`devmode_session.json`) are stored in `/data/tvs/<tvId>/` (`0700` directories, `0600` files) and never echoed in API responses or logs.
+- In Home Assistant Ingress mode, direct HTTP connections outside the Home Assistant Supervisor proxy (`172.30.32.2` / loopback) are rejected with HTTP `403`, and every `POST` and `DELETE` API route enforces `X-Herald-Wizard: 1`.
+- Prebuilt architecture-specific images (`ghcr.io/iwinties/herald-webos-installer-{arch}`) are configured via `config.yaml` and built from `webos/installer/Dockerfile` (`--target ha-addon`).

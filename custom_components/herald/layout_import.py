@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from .editor_fields import DETAILS, HUD, HUD_KEYS, TILES, TYPOGRAPHY, VISUAL, uses_card_effects, valid_detail, valid_named_font, valid_stops, valid_typography
+from .editor_fields import DETAILS, HUD, HUD_KEYS, MOTIFS, NAV_LAYOUTS, TILES, TYPOGRAPHY, VISUAL, uses_card_effects, uses_motifs, valid_detail, valid_named_font, valid_stops, valid_typography
 from .pro import FREE_QUICK_CONTROLS, is_pro_style_override
 from .quick_controls import MAX_QUICK_CONTROLS, QUICK_CONTROL_DOMAINS
 
@@ -41,6 +41,24 @@ class UnsupportedTypography(UnsupportedDesign):
     """The TV cannot read individual text settings yet."""
 
     error = "design_update_typography"
+
+
+class UnsupportedMotifs(UnsupportedDesign):
+    """The TV needs an update for sculpted Look motifs or Look navigation."""
+
+    error = "design_update_motifs"
+
+
+def uses_design_motifs(design):
+    return (
+        uses_motifs(design["style"])
+        or any(
+            t.get(k, "inherit") not in ("inherit", MOTIFS[k][0])
+            for t in design.get("tiles", [])
+            for k in MOTIFS
+        )
+        or design.get("panel", {}).get("layout") in NAV_LAYOUTS
+    )
 
 
 def _unique(pairs):
@@ -123,7 +141,7 @@ def parse_design(raw, is_pro):
         premium = (
             any(t.get("variant") == "quick_control" for t in tiles)
             or any(v != "inherit" and is_pro_style_override(k, v) for t in tiles for k, v in t.items())
-            or len(labels) > FREE_QUICK_CONTROLS or panel["layout"] == "grid"
+            or len(labels) > FREE_QUICK_CONTROLS or panel["layout"] in ("grid", *NAV_LAYOUTS)
             or panel["appearance"] == "quick_control" or panel["dock"] == "panel"
             or panel["transition"] == "slide" or panel["auto_close"] != "unchanged"
             or panel["show_clock"] or panel["dock_color"] != HUD["dock_color"][0]

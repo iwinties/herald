@@ -34,6 +34,8 @@ final class ChipBar extends LinearLayout {
             new android.view.animation.PathInterpolator(0.4f, 0f, 1f, 1f);
     private View clock;
     private View dockHeader;
+    private MotifHeroView motifHero;
+    private String selectedSlotId;
     /** The current children by chip id (the clock and the overflow count included). */
     private final Map<String, View> keyed = new java.util.HashMap<>();
     private final List<Slot> activeGhosts = new ArrayList<>();
@@ -45,6 +47,9 @@ final class ChipBar extends LinearLayout {
     private String lastLocaleTag;
     private float targetAlpha = 1f;
     private String barLayoutMode = "row";
+    private boolean lookPanelActive;
+    private String lookPanelLayout = "row";
+    private int lastGapPx;
     private String dockMode = "none";
     private String dockColorHex, dockTransition, lastDockTitle;
     private Integer dockOpacityPct;
@@ -95,6 +100,11 @@ final class ChipBar extends LinearLayout {
 
     @Override protected void onDetachedFromWindow() {
         removeCallbacks(countdownTick);
+        if (motifHero != null) motifHero.cancelHeroAnim();
+        for (View v : keyed.values()) {
+            if (v instanceof Slot) ((Slot) v).cancelMotifAnimations();
+        }
+        clearGhosts();
         super.onDetachedFromWindow();
     }
 
@@ -105,6 +115,7 @@ final class ChipBar extends LinearLayout {
     boolean isEntering() { return entering; }
     void setTargetAlpha(float alpha) { targetAlpha = alpha; }
     String layoutMode() { return barLayoutMode; }
+    Map<String, Object> panelStyle() { return dockLookStyle; }
 
     ChipBar(Context context) {
         super(context);
@@ -128,7 +139,7 @@ final class ChipBar extends LinearLayout {
                 bounds[1] = Math.min(bounds[1], t);
                 bounds[2] = Math.max(bounds[2], r);
                 bounds[3] = Math.max(bounds[3], b);
-            } else if (child == dockHeader) {
+            } else if (child == dockHeader || child == motifHero) {
                 float l = ox + child.getLeft();
                 float t = oy + child.getTop();
                 float r = l + child.getWidth();
@@ -165,6 +176,10 @@ final class ChipBar extends LinearLayout {
         accumulateDockBounds(this, 0f, 0f, bounds);
         if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) return;
         float pad = Math.max(8f, dockScreenHeight * (barHasQuickControl ? .015f : .010f));
+        if (lookPanelActive && "louver".equals(LookMotif.motifOf(dockLookStyle))) {
+            bounds[1] -= 19f * dockScreenHeight / 1080f;
+            bounds[3] += 14f * dockScreenHeight / 1080f;
+        }
         String lookCorner = dockThemedLook && dockLookStyle != null ? (String) dockLookStyle.get("corner") : null;
         String lookChipShape = dockThemedLook && dockLookStyle != null ? (String) dockLookStyle.get("chip_shape") : null;
         float radius = (dockThemedLook && ("none".equals(lookCorner) || "rectangle".equals(lookChipShape)))
@@ -183,6 +198,18 @@ final class ChipBar extends LinearLayout {
         // A dock colour with alpha sets the panel's opacity itself; chip_dock_opacities stays for #RRGGBB.
         int fillAlpha = dockColorHex != null && dockColorHex.length() == 9 ? Style.alpha(dockColorHex)
                 : Math.round(255 * opPct / 100f);
+        if (dockLookStyle != null && LookMotif.isActive(dockLookStyle)) {
+            if (motifCanvas == null) motifCanvas = new MotifCanvas();
+            String accHex = dockLookStyle.get("icon_color") instanceof String && Style.validColor(dockLookStyle.get("icon_color"))
+                    ? (String) dockLookStyle.get("icon_color") : "#4FC3F7";
+            LookMotif.MotifPalette pal = LookMotif.MotifPalette.resolve(dockLookStyle, accHex, true);
+            // The paper rule belongs below the measured row, even for a larger clock font.
+            float ruleY = dockHeader == null ? 0 : dockHeader.getBottom() - dockRect.top
+                    + Math.max(2f, dockScreenHeight * .004f);
+            LookMotif.DrawList dl = LookMotif.buildDock(pal, dockLookStyle, dockRect.width(), dockRect.height(), ruleY);
+            motifCanvas.draw(canvas, dl, dockRect.left, dockRect.top, dockRect.width(), dockRect.height(), 255);
+            return;
+        }
         dockFillPaint.setColor(SurfaceStyle.withAlpha(baseRgb, fillAlpha));
         dockStrokePaint.setColor(SurfaceStyle.dockStrokeColor(baseRgb, dockMode, barHasQuickControl, dockThemedLook, dockLookStyle));
         dockStrokePaint.setStrokeWidth(Math.max(1f, dockScreenHeight * .0012f));
@@ -190,6 +217,8 @@ final class ChipBar extends LinearLayout {
         if (dockInk != null && fillAlpha > 0) dockInk.draw(canvas, dockRect, radius, fillAlpha);
         if (fillAlpha > 0) canvas.drawRoundRect(dockRect, radius, radius, dockStrokePaint);
     }
+
+    private MotifCanvas motifCanvas;
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         super.onMeasure(widthSpec, heightSpec);
@@ -247,22 +276,24 @@ final class ChipBar extends LinearLayout {
         cancelExit();
         boolean shown = isAttachedToWindow() && isLaidOut() && isShown();
         String nextLayoutMode = settings.chipLayout(groupPosition);
-        boolean nextIsGrid = "grid".equals(nextLayoutMode);
-        boolean nextVertical = "column".equals(nextLayoutMode) || nextIsGrid;
         String nextDockMode = settings.chipDock(groupPosition);
         String nextDockColor = settings.chipDockColor(groupPosition);
         Integer nextDockOpacity = settings.chipDockOpacity(groupPosition);
         String tvChipLook = (String) settings.display().get("chip_look");
-        String firstExplicitLook = null;
+        String firstExplicitLook = group.panelLook();
         boolean nextAnyQuickControl = false;
         for (Map<String, Object> row : group.visible) {
-            if (firstExplicitLook == null && row.get("look") instanceof String && !((String) row.get("look")).isEmpty()) {
-                firstExplicitLook = (String) row.get("look");
-            }
             if ("quick_control".equals(row.get("variant"))) nextAnyQuickControl = true;
         }
         boolean nextDockThemed = SurfaceStyle.usesLookTheme(firstExplicitLook, tvChipLook);
-        Map<String, Object> nextDockLookStyle = settings.chipVisual(firstExplicitLook);
+        Map<String, Object> nextDockLookStyle = LookMotif.applyStyleSync(settings.chipVisual(firstExplicitLook, group.panelOptions()));
+        LookMotif.ControlsNav nextNav = LookMotif.resolveNav(nextLayoutMode, nextDockLookStyle);
+        String resolvedLayout = nextNav.optedIn ? nextNav.arrangement : nextLayoutMode;
+        boolean compass = "radial".equals(resolvedLayout);
+        boolean nextIsGrid = "grid".equals(resolvedLayout) || compass;
+        int panelColumns = compass ? 3 : nextNav.optedIn ? Math.max(1, Math.min(2, group.visible.size()))
+                : ChipLayout.gridColumns(groupPosition, group);
+        boolean nextVertical = "column".equals(resolvedLayout) || nextIsGrid;
         String nextDockTitle = !"none".equals(nextDockMode) ? settings.chipDockTitle(groupPosition) : null;
         boolean nextDockShowClock = !"none".equals(nextDockMode) && settings.chipDockClock(groupPosition);
         String nextCfgTrans = settings.chipDockTransition(groupPosition);
@@ -303,8 +334,8 @@ final class ChipBar extends LinearLayout {
                 String rowLook = row.get("look") instanceof String && !((String) row.get("look")).isEmpty()
                         ? (String) row.get("look") : null;
                 boolean rowThemed = SurfaceStyle.usesLookTheme(rowLook, tvChipLook);
-                Map<String, Object> rowVisual = settings.chipVisual(rowLook,
-                        Settings.object(row.getOrDefault("style", Json.fields()), "style"));
+                Map<String, Object> rowVisual = LookMotif.applyStyleSync(settings.chipVisual(rowLook,
+                        Settings.object(row.getOrDefault("style", Json.fields()), "style")));
                 if (!((Slot) existing).canUpdateInPlace(row, rowVisual, pulses.start(cid), height, !nextVertical, rowThemed, nextResolvedDockBg)) {
                     allMatch = false;
                     break;
@@ -319,12 +350,29 @@ final class ChipBar extends LinearLayout {
                     existing.applyInPlace(row, visuals.get(i), nextResolvedDockBg);
                 }
                 syncCountdownTicker();
+                syncMotifHeroFromKeyed(true);
                 return;
             }
         }
 
         Map<String, int[]> was = new java.util.HashMap<>();
         Map<String, View> previous = new java.util.HashMap<>(keyed);
+        String prevPanelMotif = dockLookStyle != null ? LookMotif.motifOf(dockLookStyle) : null;
+        String prevHeroSlotId = motifHero != null ? motifHero.activeSlotId : null;
+        int prevHeroSlotIndex = motifHero != null ? motifHero.slotIndex : -1;
+        int prevHeroLevel = motifHero != null ? motifHero.level.level : -1;
+        String prevHeroValue = motifHero != null ? motifHero.activeValue : null;
+        Map<String, String> prevDeparturesValues = new java.util.HashMap<>();
+        if (motifHero != null) motifHero.cancelHeroAnim();
+        for (View v : previous.values()) {
+            if (v instanceof Slot) {
+                Slot ps = (Slot) v;
+                if (shown && "departures".equals(LookMotif.motifOf(ps.visual))) {
+                    prevDeparturesValues.put(ps.id, ps.faceValueString());
+                }
+                ps.cancelMotifAnimations();
+            }
+        }
         if (shown) {
             for (Map.Entry<String, View> entry : keyed.entrySet()) {
                 View child = entry.getValue();
@@ -348,6 +396,7 @@ final class ChipBar extends LinearLayout {
         keyed.clear();
         lastSlotIds.clear();
         dockHeader = null;
+        motifHero = null;
         lastGroupPosition = groupPosition;
         barLayoutMode = nextLayoutMode;
         boolean isGrid = nextIsGrid;
@@ -371,7 +420,8 @@ final class ChipBar extends LinearLayout {
         int resolvedDockBg = nextResolvedDockBg;
         dockInk = dockThemedLook ? SurfacePattern.Ink.make(dockLookStyle, height, 0xff4fc3f7, resolvedDockBg, 255) : null;
         List<Slot> slots = new ArrayList<>();
-        for (Map<String, Object> row : group.visible) {
+        for (int i = 0; i < group.visible.size(); i++) {
+            Map<String, Object> row = group.visible.get(i);
             lastSlotIds.add(String.valueOf(row.get("id")));
             String rowLook = row.get("look") instanceof String && !((String) row.get("look")).isEmpty()
                     ? (String) row.get("look") : null;
@@ -379,9 +429,9 @@ final class ChipBar extends LinearLayout {
             Map<String, Object> rowVisual = settings.chipVisual(rowLook,
                     Settings.object(row.getOrDefault("style", Json.fields()), "style"));
             slots.add(slot(previous, row, rowVisual, images,
-                    pulses.start((String) row.get("id")), height, !vertical, rowThemed, resolvedDockBg));
+                    pulses.start((String) row.get("id")), height, !vertical, rowThemed, resolvedDockBg, i));
         }
-        if (group.hidden > 0) {
+        if (group.hidden > 0 && !nextNav.optedIn) {
             boolean allVisIcons = !group.visible.isEmpty();
             boolean allVisQb = !group.visible.isEmpty();
             for (Map<String, Object> row : group.visible) {
@@ -392,10 +442,22 @@ final class ChipBar extends LinearLayout {
             if (allVisIcons) count.put("variant", "icon");
             else if (allVisQb) { count.put("variant", "quick_control"); count.put("tile_size", "compact"); }
             slots.add(slot(previous, count, settings.chipVisual(firstExplicitLook), images, -1, height, !vertical,
-                    dockThemedLook, resolvedDockBg));
+                    dockThemedLook, resolvedDockBg, slots.size()));
         }
         boolean hasQuickControl = false;
+        boolean lookPanel = nextNav.optedIn && LookMotif.isActive(nextDockLookStyle) && !slots.isEmpty();
+        for (Slot slot : slots) if (!slot.isQuickControl) lookPanel = false;
+        lookPanelActive = lookPanel;
+        lookPanelLayout = resolvedLayout;
         for (Slot slot : slots) {
+            slot.setFaceLayout(lookPanel ? resolvedLayout : null, groupPosition.endsWith("left"));
+            String slotMotif = LookMotif.motifOf(slot.visual);
+            if ("departures".equals(slotMotif)) {
+                String prevVal = prevDeparturesValues.get(slot.id);
+                slot.seedDeparturesValue(prevVal, shown && prevVal != null);
+            } else {
+                slot.seedMotifBaseline();
+            }
             keyed.put(slot.id, slot);
             if (slot.isQuickControl) hasQuickControl = true;
         }
@@ -406,11 +468,19 @@ final class ChipBar extends LinearLayout {
         Map<String, Object> chipBase = settings.chipVisual(null);
         String gapStyle = (String) chipBase.get("chip_gap");
         float gapBase = "compact".equals(gapStyle) ? 4f : "roomy".equals(gapStyle) ? 12f : (hasQuickControl ? 8f : 7f);
-        int gap = Math.max(1, Math.round(gapBase * height / 1080f));
+        int[] panelMetrics = lookPanel
+                ? LookMotif.panelMetrics(LookMotif.motifOf(nextDockLookStyle), resolvedLayout, false) : null;
+        int gap = lookPanel ? Math.round(panelMetrics[2] * height / 1080f)
+                : Math.max(1, Math.round(gapBase * height / 1080f));
+        lastGapPx = gap;
         String dockTitle = !"none".equals(dockMode) ? settings.chipDockTitle(groupPosition) : null;
         boolean dockShowClock = !"none".equals(dockMode) && settings.chipDockClock(groupPosition);
-        boolean hasDockHeader = (dockTitle != null || dockShowClock) && !slots.isEmpty();
-        setOrientation((vertical || hasDockHeader) ? VERTICAL : HORIZONTAL);
+        boolean hasMotifHero = hasQuickControl && dockLookStyle != null && LookMotif.isActive(dockLookStyle)
+                && LookMotif.hasHero(LookMotif.motifOf(dockLookStyle)) && !slots.isEmpty();
+        String panelArt = lookPanel ? LookMotif.motifOf(nextDockLookStyle) : "none";
+        boolean hasDockHeader = (dockTitle != null || dockShowClock) && !slots.isEmpty()
+                && !"louver".equals(panelArt) && !"aperture".equals(panelArt) && !"whisper".equals(panelArt);
+        setOrientation((vertical || hasDockHeader || hasMotifHero) ? VERTICAL : HORIZONTAL);
         int inset = Math.round((int)settings.display().get("status_edge_inset") * height / 1080f);
         int available = Math.max(1, width - 2 * inset - (vertical ? 0 : gap * Math.max(0, slots.size() - 1)));
         clock = null;
@@ -524,8 +594,19 @@ final class ChipBar extends LinearLayout {
         naturalSpan = naturalSum;
         // Short labels leave their unused share to longer neighbors.
         truncated = false;
-        if (isGrid) {
-            int cols = ChipLayout.gridColumns(groupPosition, group);
+        if (lookPanel) {
+            String panelMotif = LookMotif.motifOf(nextDockLookStyle);
+            int count = compass ? 3 : isGrid ? panelColumns : vertical ? 1 : slots.size();
+            int designWidth = panelMetrics[0];
+            int cell = Math.min(Math.round(designWidth * height / 1080f),
+                    Math.max(1, (available - gap * (count - 1)) / count));
+            for (Slot slot : slots) {
+                boolean sel = selectedSlotId != null && selectedSlotId.equals(slot.id);
+                int line = sel ? LookMotif.panelMetrics(panelMotif, resolvedLayout, true)[1] : panelMetrics[1];
+                slot.fitExact(cell, Math.round(line * height / 1080f));
+            }
+        } else if (isGrid) {
+            int cols = panelColumns;
             boolean allIcons = !slots.isEmpty();
             boolean hasSquare = false;
             boolean allQuickControl = !slots.isEmpty();
@@ -679,7 +760,7 @@ final class ChipBar extends LinearLayout {
         View prev = null;
         int contentSpanW = 0;
         if (isGrid) {
-            int cols = ChipLayout.gridColumns(groupPosition, group);
+            int cols = panelColumns;
             int rowW = 0;
             for (int i = 0; i < Math.min(cols, slots.size()); i++) {
                 rowW += slots.get(i).pillWidth() + (i > 0 ? gap : 0);
@@ -703,9 +784,29 @@ final class ChipBar extends LinearLayout {
             addView(dockHeader, hlp);
             prev = dockHeader;
         }
+        if (hasMotifHero && !compass) {
+            String heroMotif = LookMotif.motifOf(dockLookStyle);
+            boolean showCap = LookMotif.heroShowsCaption(heroMotif);
+            int heroW = Math.max(contentSpanW, Math.round(height * .24f));
+            int artH = showCap
+                    ? Math.max(54, Math.min(heroW / 2, Math.round(height * 150f / 1080)))
+                    : Math.max(42, Math.round(height * 56f / 1080f));
+            int heroH = showCap && !"form_club".equals(heroMotif) ? artH + Math.max(26, Math.round(height / 30f)) : artH;
+            motifHero = new MotifHeroView(getContext(), dockLookStyle, heroW, artH, artH, showCap);
+            if (shown && heroMotif.equals(prevPanelMotif) && prevHeroSlotId != null) {
+                motifHero.seedState(prevHeroSlotId, prevHeroSlotIndex, prevHeroLevel, prevHeroValue);
+            }
+            syncMotifHero(slots, false);
+            LayoutParams ml = new LayoutParams(heroW, heroH);
+            if (leftEdge) ml.leftMargin = maxPadL;
+            else if (rightEdge) ml.rightMargin = maxPadR;
+            ml.bottomMargin = Math.max(4, Math.round(height * .007f));
+            addView(motifHero, ml);
+            prev = motifHero;
+        }
         if (isGrid) {
-            int cols = ChipLayout.gridColumns(groupPosition, group);
-            boolean staggeredQb = hasQuickControl && cols == 2 && slots.size() > 1;
+            int cols = panelColumns;
+            boolean staggeredQb = !nextNav.optedIn && hasQuickControl && cols == 2 && slots.size() > 1;
             if (staggeredQb) {
                 for (Slot s : slots) if (!s.isQuickControl) { staggeredQb = false; break; }
             }
@@ -714,7 +815,52 @@ final class ChipBar extends LinearLayout {
                 addView(clock, clp);
                 prev = clock;
             }
-            if (staggeredQb) {
+            if (compass && !slots.isEmpty()) {
+                // Geometry follows the same N/E/S/W order as LookMotif.stepNav.
+                FrameLayout pad = new FrameLayout(getContext());
+                pad.setClipChildren(false);
+                int cellW = 1, cellH = 1;
+                for (Slot slot : slots) {
+                    cellW = Math.max(cellW, lookPanel ? slot.pillWidth() : slot.getMeasuredWidth());
+                    cellH = Math.max(cellH, lookPanel ? slot.pillHeight() : slot.getMeasuredHeight());
+                }
+                for (int i = 0; i < slots.size(); i++) {
+                    int point = ChipLayout.compassSlot(slots.size(), i);
+                    Slot slot = slots.get(i);
+                    FrameLayout.LayoutParams cell = new FrameLayout.LayoutParams(slot.getMeasuredWidth(), slot.getMeasuredHeight());
+                    cell.gravity = Gravity.LEFT | Gravity.TOP;
+                    cell.leftMargin = (point == 1 ? 2 : point == 3 ? 0 : 1) * (cellW + gap) + (cellW - (lookPanel ? slot.pillWidth() : cell.width)) / 2;
+                    cell.topMargin = (point == 0 ? 0 : point == 2 ? 2 : 1) * (cellH + gap) + (cellH - (lookPanel ? slot.pillHeight() : cell.height)) / 2;
+                    // Measured slots include transparent room for focus and shadow.
+                    // Position the visible face, keeping overhang out of the pitch.
+                    if (lookPanel) {
+                        cell.leftMargin -= slot.padL;
+                        cell.topMargin -= slot.padT;
+                    }
+                    pad.addView(slot, cell);
+                }
+                int padW = cellW * 3 + gap * 2;
+                int padH = cellH * 3 + gap * 2;
+                if (hasMotifHero) {
+                    int centerY = cellH;
+                    motifHero = new MotifHeroView(getContext(), dockLookStyle, cellW + 2 * gap, cellH + 2 * gap, padH - centerY, true);
+                    if (shown && LookMotif.motifOf(dockLookStyle).equals(prevPanelMotif) && prevHeroSlotId != null) {
+                        motifHero.seedState(prevHeroSlotId, prevHeroSlotIndex, prevHeroLevel, prevHeroValue);
+                    }
+                    syncMotifHero(slots, false);
+                    padH += Math.max(26, Math.round(height / 30f));
+                    FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(padW, padH - centerY);
+                    lp.topMargin = centerY;
+                    pad.addView(motifHero, lp);
+                }
+                LayoutParams compassBox = new LayoutParams(padW, padH);
+                if (lookPanel) {
+                    compassBox.leftMargin = compassBox.rightMargin = Math.round(height * 18f / 1080f);
+                    compassBox.topMargin = maxPadT;
+                }
+                addView(pad, compassBox);
+                prev = pad;
+            } else if (staggeredQb) {
                 LinearLayout colsRow = new LinearLayout(getContext());
                 colsRow.setOrientation(HORIZONTAL);
                 colsRow.setClipChildren(false);
@@ -794,7 +940,7 @@ final class ChipBar extends LinearLayout {
                     prevRowPadB = rowPadB;
                 }
             }
-        } else if (!vertical && hasDockHeader) {
+        } else if (!vertical && (hasDockHeader || hasMotifHero)) {
             LinearLayout hRow = new LinearLayout(getContext());
             hRow.setOrientation(HORIZONTAL);
             hRow.setClipChildren(false);
@@ -852,16 +998,43 @@ final class ChipBar extends LinearLayout {
         return SurfaceStyle.dockRgb(dockColorHex, dockMode, barHasQuickControl, dockThemedLook, dockLookStyle);
     }
 
+    private final class StickerHeader extends LinearLayout {
+        private final MotifCanvas painter = new MotifCanvas();
+        private final LookMotif.MotifPalette palette;
+        StickerHeader(LookMotif.MotifPalette p) {
+            super(ChipBar.this.getContext());
+            palette = p;
+            setWillNotDraw(false);
+            setRotation(-2f);
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            View space = getChildAt(1);
+            float x = (space.getLeft() + space.getRight()) / 2f;
+            painter.draw(canvas, LookMotif.cutoutHeader(palette, getWidth(), getHeight(), x),
+                    0, 0, getWidth(), getHeight(), 255);
+        }
+    }
+
     private LinearLayout buildDockHeader(String title, boolean showClock, Map<String, Object> display, int height, int minWidth) {
-        LinearLayout row = new LinearLayout(getContext());
+        String motif = dockThemedLook && LookMotif.isActive(dockLookStyle) ? LookMotif.motifOf(dockLookStyle) : "";
+        boolean sticker = "cutout".equals(motif);
+        LinearLayout row = sticker
+                ? new StickerHeader(LookMotif.MotifPalette.resolve(dockLookStyle, "#4FC3F7", true))
+                : new LinearLayout(getContext());
         row.setOrientation(HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        int hPad = Math.max(4, Math.round(height * .005f));
-        int vPad = Math.max(2, Math.round(height * .003f));
-        row.setPadding(hPad, vPad, hPad, vPad);
+        int hPad = Math.max(4, Math.round(height * .005f)) + (sticker ? 8 : 0);
+        int vPad = Math.max(2, Math.round(height * .003f)) + (sticker ? 6 : 0);
+        row.setPadding(hPad + LookMotif.headerInset(motif, minWidth, false), vPad,
+                hPad + LookMotif.headerInset(motif, minWidth, true), vPad);
         float textPx = Math.max(13f, height * .021f);
         int dockBg = resolvedDockRgb();
         int ink = SurfaceStyle.dockHeaderInk(dockBg, dockThemedLook, dockLookStyle);
+        // Floating controls have no shared plate behind the title or clock.
+        if ("whisper".equals(motif)) {
+            row.setBackgroundColor(LookMotif.opaque(LookMotif.MotifPalette.resolve(dockLookStyle, "#4FC3F7", true).bg));
+        }
         android.graphics.Typeface headerTf = (dockThemedLook && dockLookStyle != null && dockLookStyle.get("font") instanceof String)
                 ? Fonts.face((String) dockLookStyle.get("font"), FontNames.weightValue("semibold"))
                 : android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL);
@@ -878,6 +1051,7 @@ final class ChipBar extends LinearLayout {
         } else {
             row.addView(new View(getContext()), new LayoutParams(0, 1, 1f));
         }
+        if (sticker) row.addView(new View(getContext()), new LayoutParams(48, 1));
         if (showClock) {
             android.widget.TextClock tc = new android.widget.TextClock(getContext());
             String format = display != null && display.get("clock_format") instanceof String
@@ -914,6 +1088,10 @@ final class ChipBar extends LinearLayout {
         entering = false;
         removeCallbacks(release);
         holding = false;
+        if (motifHero != null) motifHero.cancelHeroAnim();
+        for (View v : keyed.values()) {
+            if (v instanceof Slot) ((Slot) v).cancelMotifAnimations();
+        }
         if (!android.animation.ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow() || "none".equals(dockTransition)) {
             done.run();
             return;
@@ -959,6 +1137,7 @@ final class ChipBar extends LinearLayout {
 
     private void clearGhosts() {
         for (Slot ghost : activeGhosts) {
+            ghost.cancelMotifAnimations();
             ghost.animate().cancel();
             getOverlay().remove(ghost);
         }
@@ -1109,13 +1288,235 @@ final class ChipBar extends LinearLayout {
         });
     }
 
+    private void syncMotifHero(List<Slot> slots, boolean allowAnimate) {
+        if (motifHero == null || slots == null || slots.isEmpty()) return;
+        Slot active = slots.get(0);
+        if (selectedSlotId != null) {
+            for (Slot s : slots) {
+                if (selectedSlotId.equals(s.id)) { active = s; break; }
+            }
+        }
+        motifHero.update(active, slots.size(), allowAnimate);
+    }
+
+    private void syncMotifHeroFromKeyed(boolean allowAnimate) {
+        if (motifHero == null) return;
+        Slot active = null;
+        if (selectedSlotId != null && keyed.get(selectedSlotId) instanceof Slot) {
+            active = (Slot) keyed.get(selectedSlotId);
+        } else {
+            for (String sid : lastSlotIds) {
+                if (keyed.get(sid) instanceof Slot) { active = (Slot) keyed.get(sid); break; }
+            }
+        }
+        if (active != null) motifHero.update(active, Math.max(1, lastSlotIds.size()), allowAnimate);
+    }
+
+    private final class MotifHeroView extends View {
+        private final Map<String, Object> style;
+        private final String motif;
+        private final boolean showCaption;
+        private final MotifCanvas canvasHelper = new MotifCanvas();
+        private LookMotif.LiveLevel level = LookMotif.LiveLevel.idleDefault();
+        private String accentHex = "#4FC3F7";
+        private int slotIndex = 0;
+        private int totalSlots = 4;
+        private String activeSlotId;
+        private String activeValue = "";
+        private boolean hasInitialized;
+        private android.animation.ValueAnimator heroAnim;
+        private LookMotif.MotionPose currentPose;
+
+        private final int artWidth, artHeight, captionTop;
+        private final android.text.TextPaint captionPaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private String caption = "", center = "";
+
+        MotifHeroView(Context context, Map<String, Object> style, int w, int h, int captionY, boolean showCaption) {
+            super(context);
+            this.style = style;
+            this.motif = LookMotif.motifOf(style);
+            this.showCaption = showCaption;
+            artWidth = w;
+            artHeight = h;
+            captionTop = captionY;
+            captionPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void seedState(String prevId, int prevIdx, int prevLvl, String prevVal) {
+            activeSlotId = prevId;
+            slotIndex = Math.max(0, prevIdx);
+            level = new LookMotif.LiveLevel(prevLvl >= 0 ? prevLvl : 50, prevLvl >= 0, prevLvl < 0);
+            activeValue = prevVal == null ? "" : prevVal;
+            hasInitialized = true;
+        }
+
+        void cancelHeroAnim() {
+            if (heroAnim != null) {
+                heroAnim.removeAllListeners();
+                heroAnim.removeAllUpdateListeners();
+                heroAnim.cancel();
+                heroAnim = null;
+            }
+            currentPose = null;
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            cancelHeroAnim();
+            super.onDetachedFromWindow();
+        }
+
+        void update(Slot active, int total, boolean allowAnimate) {
+            boolean wasInit = hasInitialized;
+            String prevId = activeSlotId;
+            int prevIdx = slotIndex;
+            int prevLvl = level.level;
+            String prevVal = activeValue;
+            float curVisualNeedleDeg = LookMotif.vuNeedleAngleDeg(prevLvl)
+                    + (currentPose != null && "needle".equals(currentPose.part) ? currentPose.rotationDeg : 0f);
+            float curVisualSpriteX = LookMotif.extraLifeSpriteX(artWidth, prevIdx, Math.min(4, totalSlots))
+                    + (currentPose != null && "sprite".equals(currentPose.part) ? currentPose.tx : 0f);
+
+            slotIndex = Math.max(0, active.slotIndex);
+            totalSlots = Math.max(1, total);
+            level = active.currentMotifLevel();
+            accentHex = active.currentMotifAccent();
+            activeSlotId = active.id;
+            CharSequence value = active.faceValue();
+            activeValue = value == null ? "" : value.toString();
+            hasInitialized = true;
+
+            if (showCaption) {
+                captionPaint.setTypeface(active.label == null ? active.textFace : active.label.getTypeface());
+                caption = active.rawText;
+                center = "";
+                if (!TextUtils.isEmpty(value)) {
+                    if ("aperture".equals(motif) || "form_club".equals(motif)) center = value.toString();
+                    else caption += "  ·  " + value;
+                }
+                setContentDescription(caption + (center.isEmpty() ? "" : ", " + center));
+            } else {
+                caption = "";
+                center = "";
+                setContentDescription(null);
+            }
+
+            boolean focusMoved = wasInit && (!java.util.Objects.equals(prevId, activeSlotId) || prevIdx != slotIndex);
+            boolean levelDiff = wasInit && prevLvl != level.level;
+            boolean valueDiff = wasInit && !java.util.Objects.equals(prevVal, activeValue);
+            boolean reduced = !android.animation.ValueAnimator.areAnimatorsEnabled();
+
+            if (!allowAnimate || !isAttachedToWindow() || !LookMotif.resolveMotion(style, reduced)) {
+                cancelHeroAnim();
+                invalidate();
+                return;
+            }
+            if (!focusMoved && !levelDiff && !valueDiff) {
+                invalidate();
+                return;
+            }
+
+            float nextNeedleDeg = LookMotif.vuNeedleAngleDeg(level.level);
+            float needleDelta = curVisualNeedleDeg - nextNeedleDeg;
+            boolean stereoMoved = "stereo".equals(motif) && levelDiff && Math.abs(needleDelta) > 0.05f;
+            int durMs = LookMotif.heroMotionDurationMs(style, reduced, focusMoved,
+                    "stereo".equals(motif) ? stereoMoved : levelDiff, valueDiff);
+            if (durMs <= 0) {
+                if ("stereo".equals(motif) && Math.abs(needleDelta) <= 0.05f) {
+                    // Keep steady at current target.
+                } else if (!focusMoved && ("extra_life".equals(motif) || "form_club".equals(motif))) {
+                    // Focus-only hero animations stay untouched on level/toggle changes.
+                }
+                invalidate();
+                return;
+            }
+
+            cancelHeroAnim();
+            final float paramA;
+            final float paramB;
+            final int targetLevel = level.level;
+            if ("stereo".equals(motif)) {
+                paramA = needleDelta;
+                paramB = 0f;
+            } else if ("aperture".equals(motif)) {
+                paramA = targetLevel < prevLvl ? 13f : -13f;
+                paramB = 0f;
+            } else if ("extra_life".equals(motif)) {
+                float nextSpriteX = LookMotif.extraLifeSpriteX(artWidth, slotIndex, Math.min(4, totalSlots));
+                paramA = curVisualSpriteX - nextSpriteX;
+                paramB = 13f * dockScreenHeight / 1080f;
+            } else {
+                paramA = 0f;
+                paramB = 0f;
+            }
+
+            android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(durMs);
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            anim.addUpdateListener(a -> {
+                float rawT = (float) a.getAnimatedValue();
+                currentPose = LookMotif.evaluateHeroMotion(motif, rawT, paramA, paramB);
+                invalidate();
+            });
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (heroAnim == animation) {
+                        heroAnim = null;
+                        currentPose = null;
+                        invalidate();
+                    }
+                }
+            });
+            heroAnim = anim;
+            currentPose = LookMotif.evaluateHeroMotion(motif, 0f, paramA, paramB);
+            anim.start();
+            invalidate();
+        }
+
+        private void line(Canvas canvas, String text, int color, int mid, int maxWidth, float px) {
+            if (text.isEmpty() || maxWidth <= 0) return;
+            captionPaint.setColor(LookMotif.opaque(color));
+            captionPaint.setTextSize(px);
+            float width = captionPaint.measureText(text);
+            if (width > maxWidth) captionPaint.setTextSize(Math.max(px * .7f, px * maxWidth / width));
+            String shown = TextUtils.ellipsize(text, captionPaint, maxWidth, TextUtils.TruncateAt.END).toString();
+            canvas.drawText(shown, getWidth() / 2f, mid - (captionPaint.ascent() + captionPaint.descent()) / 2f, captionPaint);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            int w = getWidth(), h = getHeight();
+            if (w <= 0 || h <= 0) return;
+            LookMotif.MotifPalette pal = LookMotif.MotifPalette.resolve(style, accentHex, true);
+            int page = slotIndex / 4;
+            int pageCount = Math.max(1, (totalSlots + 3) / 4);
+            LookMotif.DrawList dl = LookMotif.buildHero(pal, style, artWidth, artHeight, slotIndex,
+                    level, page, pageCount, Math.min(4, totalSlots));
+            canvasHelper.draw(canvas, dl, (w - artWidth) / 2f, 0f, artWidth, artHeight, 255, currentPose);
+            if (!showCaption) return;
+            if ("form_club".equals(pal.motif)) {
+                int save = canvas.save();
+                canvas.translate(w * .2f, 0);
+                int span = Math.round(w * .54f);
+                line(canvas, caption, pal.bg, center.isEmpty() ? h / 2 : h * 35 / 100, span, h * .19f);
+                line(canvas, center, pal.bg, h * 67 / 100, span, h * .29f);
+                canvas.restoreToCount(save);
+                return;
+            }
+            int size = h - captionTop;
+            if (size <= 0) return;
+            boolean iris = "aperture".equals(pal.motif);
+            line(canvas, caption, iris ? pal.primary : pal.ink, captionTop + size / 2, w - 12, size * .69f);
+            line(canvas, center, pal.ink, artHeight / 2, (int)(Math.min(artWidth, artHeight) * .46f), size * .69f);
+        }
+    }
+
     /** The chip's existing view when nothing it shows changed (no new text layout, shadow mask or upload), else a new one. */
     private Slot slot(Map<String, View> previous, Map<String, Object> row, Map<String, Object> visual, ImageStore images,
-            long started, int height, boolean horizontalBar, boolean themedLook, int dockBgRgb) {
+            long started, int height, boolean horizontalBar, boolean themedLook, int dockBgRgb, int slotIndex) {
         View old = previous.get(String.valueOf(row.get("id")));
-        if (old instanceof Slot && ((Slot) old).shows(row, visual, started, height, horizontalBar, themedLook, dockBgRgb)) return (Slot) old;
+        if (old instanceof Slot && ((Slot) old).shows(row, visual, started, height, horizontalBar, themedLook, dockBgRgb, slotIndex)) return (Slot) old;
         int prevFill = (old instanceof Slot && ((Slot) old).isQuickControl) ? ((Slot) old).qbFillColor : 0;
-        return new Slot(getContext(), row, visual, images, started, height, horizontalBar, prevFill, themedLook, dockBgRgb);
+        return new Slot(getContext(), row, visual, images, started, height, horizontalBar, prevFill, themedLook, dockBgRgb, slotIndex);
     }
 
     View face(String id) {
@@ -1124,32 +1525,120 @@ final class ChipBar extends LinearLayout {
     }
 
     void highlight(String selected) {
-        for (View v : keyed.values()) if (v instanceof Slot) {
-            Slot slot = (Slot)v;
-            slot.focus(slot.id.equals(selected));
+        String prevSelected = selectedSlotId;
+        selectedSlotId = selected;
+        boolean barReady = isAttachedToWindow() && isLaidOut();
+        boolean focusChanged = !java.util.Objects.equals(prevSelected, selected);
+        String panelMotif = dockLookStyle != null ? LookMotif.motifOf(dockLookStyle) : "none";
+        boolean isLouverPanel = lookPanelActive && "column".equals(lookPanelLayout) && "louver".equals(panelMotif);
+        if (isLouverPanel && !lastSlotIds.isEmpty()) {
+            List<Slot> louverSlots = new ArrayList<>(lastSlotIds.size());
+            int priorIdx = -1, nextIdx = -1;
+            boolean anyFocusMismatch = false;
+            for (int i = 0; i < lastSlotIds.size(); i++) {
+                String sid = lastSlotIds.get(i);
+                View v = keyed.get(sid);
+                if (!(v instanceof Slot)) continue;
+                Slot s = (Slot) v;
+                int idx = louverSlots.size();
+                if (s.focused) priorIdx = idx;
+                boolean nowFocused = sid.equals(selected);
+                if (nowFocused) nextIdx = idx;
+                if (s.focused != nowFocused) anyFocusMismatch = true;
+                louverSlots.add(s);
+            }
+            if (anyFocusMismatch) {
+                int count = louverSlots.size();
+                float[] curTops = new float[count];
+                float[] curHeights = new float[count];
+                float[] targetHeights = new float[count];
+                float runningY = 0f;
+                int openH = Math.round(LookMotif.LOUVER_OPEN_H * dockScreenHeight / 1080f);
+                int closedH = Math.round(LookMotif.LOUVER_CLOSED_H * dockScreenHeight / 1080f);
+                for (int i = 0; i < count; i++) {
+                    Slot s = louverSlots.get(i);
+                    float layoutH = s.pillHeight();
+                    curHeights[i] = s.louverVisualHeight > 0 ? s.louverVisualHeight : layoutH;
+                    curTops[i] = runningY + s.louverVisualOffsetY;
+                    runningY += layoutH + lastGapPx;
+                    targetHeights[i] = (i == nextIdx) ? openH : closedH;
+                }
+                for (int i = 0; i < count; i++) {
+                    Slot s = louverSlots.get(i);
+                    boolean nowFocused = i == nextIdx;
+                    s.focus(nowFocused, false);
+                    int targetH = Math.round(targetHeights[i]);
+                    if (s.pillHeight() != targetH) {
+                        s.fitExact(s.pillWidth(), targetH);
+                        android.view.ViewGroup.LayoutParams lp = s.getLayoutParams();
+                        if (lp != null) {
+                            lp.width = s.getMeasuredWidth();
+                            lp.height = s.getMeasuredHeight();
+                            s.setLayoutParams(lp);
+                        }
+                    }
+                }
+                int durMs = barReady && nextIdx >= 0 && priorIdx != nextIdx
+                        ? LookMotif.louverMotionDurationMs(dockLookStyle,
+                                !android.animation.ValueAnimator.areAnimatorsEnabled(), true)
+                        : 0;
+                if (durMs > 0) {
+                    LookMotif.LouverSlatTransition[] plan =
+                            LookMotif.planLouverTransition(curTops, curHeights, targetHeights, lastGapPx);
+                    for (int i = 0; i < count; i++) {
+                        louverSlots.get(i).startLouverTransition(plan[i], durMs);
+                    }
+                } else {
+                    for (int i = 0; i < count; i++) {
+                        louverSlots.get(i).clearLouverTransition();
+                    }
+                }
+                requestLayout();
+            }
+            syncMotifHeroFromKeyed(barReady && focusChanged);
+            return;
         }
+        for (View v : keyed.values()) if (v instanceof Slot) {
+            Slot slot = (Slot) v;
+            boolean nowFocused = slot.id.equals(selected);
+            boolean shouldAnimateFocus = barReady && focusChanged && nowFocused && !slot.focused;
+            slot.focus(nowFocused, shouldAnimateFocus);
+        }
+        syncMotifHeroFromKeyed(barReady && focusChanged);
     }
 
     void setOptimisticMeter(String id, float fraction, String formattedValue) {
         View child = keyed.get(id);
-        if (child instanceof Slot) ((Slot) child).setOptimisticMeter(fraction, formattedValue);
+        if (child instanceof Slot) {
+            ((Slot) child).setOptimisticMeter(fraction, formattedValue);
+            syncMotifHeroFromKeyed(true);
+        }
     }
 
     void restoreOptimisticMeter(String id) {
         if (id == null) return;
         View child = keyed.get(id);
-        if (child instanceof Slot) ((Slot) child).restoreMeter();
+        if (child instanceof Slot) {
+            ((Slot) child).restoreMeter();
+            syncMotifHeroFromKeyed(true);
+        }
     }
 
     void setOptimisticToggle(String id, boolean nextOn) {
         View child = keyed.get(id);
-        if (child instanceof Slot) ((Slot) child).setOptimisticToggle(nextOn);
+        if (child instanceof Slot) {
+            ((Slot) child).setOptimisticToggle(nextOn);
+            syncMotifHeroFromKeyed(true);
+        }
     }
 
     void restoreOptimisticToggle(String id) {
         if (id == null) return;
         View child = keyed.get(id);
-        if (child instanceof Slot) ((Slot) child).restoreOptimisticToggle();
+        if (child instanceof Slot) {
+            ((Slot) child).restoreOptimisticToggle();
+            syncMotifHeroFromKeyed(true);
+        }
     }
 
     Boolean optimisticToggleOn(String id) {
@@ -1163,6 +1652,8 @@ final class ChipBar extends LinearLayout {
         View child = keyed.get(id);
         if (!(child instanceof Slot) || !android.animation.ValueAnimator.areAnimatorsEnabled()) return;
         Slot slot = (Slot) child;
+        // Sculpted Looks drive their own per-Look motion (or Odeon stillness) on focus/value change.
+        if (LookMotif.isActive(slot.visual)) return;
         slot.animate().cancel();
         slot.setLayerType(LAYER_TYPE_HARDWARE, null);
         slot.setPivotX(slot.padL + slot.pillWidth() / 2f);
@@ -1343,7 +1834,7 @@ final class ChipBar extends LinearLayout {
         private final boolean qbCompactRow, tallLayout;
         private String rawText, chipState, iconAnimation, badgeText, currentIcon, onColorHex;
         private final Long countdownUntil;
-        private final int dockBgRgb;
+        private final int dockBgRgb, slotIndex;
         private int tintRgb, qbFillColor, qbInkColor, qbFocusRingColor, currentQbFillColor, currentQbInkColor;
         private final boolean hasMeter, explicitOpacity, themedLook;
         private int lastOnTintRgb, optimisticTintRgb;
@@ -1354,8 +1845,17 @@ final class ChipBar extends LinearLayout {
         private String serverLevelText;
         private float meterFraction;
         private boolean optimisticDirty, optimisticToggle, optimisticToggleFromMeter;
-        private String optimisticToggleState;
+        private String optimisticToggleState, optimisticValueText;
         private android.animation.ValueAnimator iconAnim, fillAnim, meterAnim;
+        private android.animation.ValueAnimator motifAnim, statusPulseAnim, louverAnim, splitFlapAnim;
+        private LookMotif.MotionPose activeTilePose;
+        private float statusPulseScale = 1f;
+        private float louverVisualOffsetY, louverVisualHeight;
+        private String lastSplitFlapValue;
+        private boolean[] splitFlapChanged;
+        private long splitFlapElapsedMs = -1L;
+        private float stereoChipVisualNeedleDeg = Float.NaN;
+        private final Paint flapPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final DropShadow shadow;
         final int glow, glowRgb, glowColorAlpha;
         final int[] edges;
@@ -1372,10 +1872,17 @@ final class ChipBar extends LinearLayout {
         private String activeFocusRing = "normal";
         private int focusBorderArgb = 0xFFC7EAFF;
         private int fittedWidth, fittedHeight, maxPillWidth;
+        private String faceLayout;
+        private boolean railLeft;
+        private MotifCanvas faceCanvas;
+        private LookMotif.Face face;
+        private LookMotif.DrawList artwork;
+        private final android.text.TextPaint facePaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
 
         Slot(Context context, Map<String, Object> row, Map<String, Object> style, ImageStore images,
-                long started, int h, boolean horizontalBar, int prevQbFillColor, boolean themedLook, int dockBgRgb) {
+                long started, int h, boolean horizontalBar, int prevQbFillColor, boolean themedLook, int dockBgRgb, int slotIndex) {
             super(context);
+            style = LookMotif.applyStyleSync(style);
             this.started = started;
             this.row = new java.util.HashMap<>(row);
             this.visual = new java.util.HashMap<>(style);
@@ -1383,6 +1890,7 @@ final class ChipBar extends LinearLayout {
             this.horizontalBar = horizontalBar;
             this.themedLook = themedLook;
             this.dockBgRgb = dockBgRgb;
+            this.slotIndex = slotIndex;
             Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
             explicitOpacity = overrides.containsKey("opacity");
             activeFocusRing = (String) style.getOrDefault("focus_ring", "normal");
@@ -1480,6 +1988,7 @@ final class ChipBar extends LinearLayout {
             surfaceMode = (String) style.get("surface");
             configureSurface(style, tint);
             applyRestingSurface(style, h);
+            syncMotifSurface(style, chipState);
             if (isQuickControl && prevQbFillColor != 0 && prevQbFillColor != qbFillColor
                     && android.animation.ValueAnimator.areAnimatorsEnabled()) {
                 currentQbFillColor = prevQbFillColor;
@@ -1540,7 +2049,15 @@ final class ChipBar extends LinearLayout {
                     : isQuickControl ? Math.max(1, Math.round(size * (qbCompactRow ? 1.04f : 1.22f)))
                     : isSquare ? Math.max(1, Math.round(size * .96f))
                     : isTile ? Math.max(1, Math.round(size * 1.02f)) : size;
-            View glyph = IconViews.styled(context, icon, iconPx, resolvedIconTint, isQuickControl ? null : style.get("icon_color"), images);
+            Object iconOverride = isQuickControl ? null : style.get("icon_color");
+            if ("chip".equals(variant) && iconOverride instanceof String && Style.validColor((String) iconOverride)) {
+                int requested = Color.parseColor((String) iconOverride);
+                int shown = SurfaceStyle.over(chipBaseRgb, requested, requested >>> 24);
+                resolvedIconTint = LookMotif.contrastRatio(chipBaseRgb, shown) >= 4.5 ? requested
+                        : SurfaceStyle.stateInk(chipBaseRgb, resolvedLabelColor);
+                iconOverride = null;
+            }
+            View glyph = IconViews.styled(context, icon, iconPx, resolvedIconTint, iconOverride, images);
             this.iconView = glyph;
             String text = (String) row.get("text");
             rawText = text == null ? "" : text;
@@ -1823,7 +2340,11 @@ final class ChipBar extends LinearLayout {
             content.measure(0, 0);
             int measuredW = content.getMeasuredWidth();
             int measuredH = content.getMeasuredHeight();
-            if (isIcon) {
+            if (isMotifStatus()) {
+                float factor = "small".equals(style.get("chip_size")) ? .86f : "large".equals(style.get("chip_size")) ? 1.18f : 1f;
+                naturalWidth = Math.round(288 * factor * h / 1080f);
+                naturalHeight = Math.round(84 * factor * h / 1080f);
+            } else if (isIcon) {
                 int sq = Math.max(measuredW, measuredH);
                 naturalWidth = sq;
                 naturalHeight = sq;
@@ -1982,31 +2503,42 @@ final class ChipBar extends LinearLayout {
         }
 
         void setOptimisticMeter(float fraction, String formattedValue) {
+            int prevLevel = currentMotifLevel().level;
+            String prevVal = faceValueString();
             optimisticDirty = true;
             optimisticTargetFraction = Math.max(0f, Math.min(1f, fraction));
+            optimisticValueText = formattedValue;
             if ("off".equals(chipState) && fraction > 0f && !optimisticToggle) {
                 optimisticToggleFromMeter = true;
-                setOptimisticToggle(true);
+                setOptimisticToggleInternal(true, false);
+                optimisticValueText = formattedValue;
             }
             animateMeterFraction(optimisticTargetFraction, true);
+            syncMotifSurface(visual, optimisticToggle ? optimisticToggleState : chipState);
             if (levelBadge != null && formattedValue != null) {
                 levelBadge.setText(formattedValue);
                 levelBadge.setAlpha(1f);
             }
+            onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
         }
 
         void restoreMeter() {
             if (!optimisticDirty) return;
+            int prevLevel = currentMotifLevel().level;
+            String prevVal = faceValueString();
             optimisticDirty = false;
+            optimisticValueText = null;
             if (optimisticToggleFromMeter) {
                 optimisticToggleFromMeter = false;
-                restoreOptimisticToggle();
+                restoreOptimisticToggleInternal(false);
             }
             animateMeterFraction(serverMeterFraction, true);
+            syncMotifSurface(visual, optimisticToggle ? optimisticToggleState : chipState);
             if (levelBadge != null && serverLevelText != null) {
                 levelBadge.setText(serverLevelText);
                 levelBadge.setAlpha(isQuickControl && !tallLayout && "off".equals(chipState) ? 0.65f : 1f);
             }
+            onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
         }
 
         Boolean optimisticToggleOn() {
@@ -2028,6 +2560,12 @@ final class ChipBar extends LinearLayout {
         }
 
         void setOptimisticToggle(boolean nextOn) {
+            setOptimisticToggleInternal(nextOn, true);
+        }
+
+        private void setOptimisticToggleInternal(boolean nextOn, boolean notifyMotion) {
+            int prevLevel = currentMotifLevel().level;
+            String prevVal = faceValueString();
             String nextState = nextOn ? "on" : "off";
             if (!optimisticDirty) optimisticToggleFromMeter = false;
             optimisticToggle = true;
@@ -2055,12 +2593,34 @@ final class ChipBar extends LinearLayout {
                     levelBadge.setAlpha(1f);
                 }
             }
+            if (hasMeter) {
+                optimisticValueText = !nextOn ? "Off"
+                        : (serverLevelText != null && !"Off".equals(serverLevelText) ? serverLevelText : "On");
+            } else {
+                String baseSub = row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null;
+                if (baseSub == null || baseSub.isEmpty() || "On".equalsIgnoreCase(baseSub)
+                        || "Off".equalsIgnoreCase(baseSub) || "Running".equalsIgnoreCase(baseSub)) {
+                    optimisticValueText = nextOn ? ("mdi:fan".equals(optIcon) ? "Running" : "On") : "Off";
+                } else {
+                    optimisticValueText = null;
+                }
+            }
+            if (notifyMotion) {
+                onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
+            }
         }
 
         void restoreOptimisticToggle() {
+            restoreOptimisticToggleInternal(true);
+        }
+
+        private void restoreOptimisticToggleInternal(boolean notifyMotion) {
             if (!optimisticToggle) return;
+            int prevLevel = currentMotifLevel().level;
+            String prevVal = faceValueString();
             optimisticToggle = false;
             optimisticToggleState = null;
+            if (!optimisticDirty) optimisticValueText = null;
             if (currentIcon != null && Mdi.known(currentIcon) && iconView instanceof TextView) {
                 ((TextView) iconView).setText(Mdi.glyph(currentIcon));
             }
@@ -2070,6 +2630,9 @@ final class ChipBar extends LinearLayout {
             if (levelBadge != null && serverLevelText != null) {
                 levelBadge.setText(serverLevelText);
                 levelBadge.setAlpha(isQuickControl && !tallLayout && "off".equals(chipState) ? 0.65f : 1f);
+            }
+            if (notifyMotion) {
+                onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
             }
         }
 
@@ -2092,6 +2655,7 @@ final class ChipBar extends LinearLayout {
                 if (focused) {
                     shape.setStroke(SurfaceStyle.focusStrokePx(focusRing, screenHeight, Math.max(3, Math.round(.0036f * screenHeight))), qbFocusRingColor);
                 }
+                syncMotifSurface(resolved, displayedState);
                 return;
             }
             int chipBaseRgb = Color.parseColor((String) resolved.get("background")) & 0xffffff;
@@ -2135,6 +2699,7 @@ final class ChipBar extends LinearLayout {
                 int iconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha);
                 levelBadge.setTextColor("off".equals(displayedState) ? (Style.scaleAlpha((restLabelColor & 0xffffff) | 0x80000000, restLabelColor >>> 24)) : iconTint);
             }
+            syncMotifSurface(resolved, displayedState);
             invalidate();
         }
 
@@ -2195,6 +2760,8 @@ final class ChipBar extends LinearLayout {
 
         void applyInPlace(Map<String, Object> nextRow, Map<String, Object> nextVisual, int nextDockBgRgb) {
             if (!optimisticDirty && !optimisticToggle && this.row.equals(nextRow) && this.visual.equals(nextVisual)) return;
+            int prevLevel = currentMotifLevel().level;
+            String prevVal = faceValueString();
             this.row.clear();
             this.row.putAll(nextRow);
             String color = (String) nextRow.get("color");
@@ -2215,6 +2782,7 @@ final class ChipBar extends LinearLayout {
                     optimisticToggle = false;
                     optimisticToggleFromMeter = false;
                     optimisticToggleState = null;
+                    if (!optimisticDirty) optimisticValueText = null;
                 }
             }
             chipState = nextServerState;
@@ -2254,22 +2822,29 @@ final class ChipBar extends LinearLayout {
                     if (Math.abs(nextFrac - optimisticTargetFraction) <= 0.025f) {
                         optimisticDirty = false;
                         optimisticToggleFromMeter = false;
+                        if (!optimisticToggle) optimisticValueText = null;
                         animateMeterFraction(serverMeterFraction, true);
+                        syncMotifSurface(visual, displayedState);
                         if (levelBadge != null) {
                             levelBadge.setText(serverLevelText);
                             levelBadge.setAlpha(isQuickControl && !tallLayout && "off".equals(displayedState) ? 0.65f : 1f);
                         }
                     }
                 } else {
+                    if (!optimisticToggle) optimisticValueText = null;
                     animateMeterFraction(serverMeterFraction, true);
+                    syncMotifSurface(visual, displayedState);
                     if (levelBadge != null && !optimisticToggle) {
                         levelBadge.setText(serverLevelText);
                         levelBadge.setAlpha(isQuickControl && !tallLayout && "off".equals(displayedState) ? 0.65f : 1f);
                     }
                 }
+            } else if (!optimisticToggle) {
+                optimisticValueText = null;
             }
 
             applyVisualState(displayedState, displayedTintRgb, onColorHex, true);
+            onValueOrLevelChanged(prevLevel, currentMotifLevel().level, prevVal, faceValueString());
 
             String nextAnim = nextRow.get("icon_animation") instanceof String ? (String) nextRow.get("icon_animation") : "none";
             if (!nextAnim.equals(iconAnimation)) {
@@ -2321,6 +2896,7 @@ final class ChipBar extends LinearLayout {
 
         @Override protected void onDetachedFromWindow() {
             stopIconAnim();
+            cancelMotifAnimations();
             if (fillAnim != null) { fillAnim.cancel(); fillAnim = null; }
             if (meterAnim != null) { meterAnim.cancel(); meterAnim = null; }
             super.onDetachedFromWindow();
@@ -2378,6 +2954,305 @@ final class ChipBar extends LinearLayout {
                     isSquare, isQuickControl, tileSize, badgeText != null && !badgeText.isEmpty(), hasMeter, screenHeight);
         }
 
+        private LookMotif.LiveLevel motifLevelForState(String displayedState) {
+            if ("off".equals(displayedState)) {
+                return new LookMotif.LiveLevel(0, true, false, hasMeter);
+            }
+            if (hasMeter) {
+                float frac = optimisticDirty ? optimisticTargetFraction : serverMeterFraction;
+                return new LookMotif.LiveLevel(Math.round(frac * 100f), true, false);
+            }
+            return LookMotif.LiveLevel.fromMeterOrState(null, null, null, displayedState);
+        }
+
+        LookMotif.LiveLevel currentMotifLevel() {
+            return motifLevelForState(optimisticToggle ? optimisticToggleState : chipState);
+        }
+
+        String currentMotifAccent() {
+            if (onColorHex != null && Style.validColor(onColorHex)) return onColorHex;
+            return LookMotif.rgbHex(tintRgb);
+        }
+
+        void cancelMotifAnimations() {
+            cancelTileAnim();
+            cancelStatusPulse();
+            clearLouverTransition();
+            cancelSplitFlapAnim();
+        }
+
+        private void cancelTileAnim() {
+            if (motifAnim != null) {
+                motifAnim.removeAllListeners();
+                motifAnim.removeAllUpdateListeners();
+                motifAnim.cancel();
+                motifAnim = null;
+            }
+            activeTilePose = null;
+            stereoChipVisualNeedleDeg = Float.NaN;
+            shape.setMotifPartPose(null);
+        }
+
+        private void cancelStatusPulse() {
+            if (statusPulseAnim != null) {
+                statusPulseAnim.removeAllListeners();
+                statusPulseAnim.removeAllUpdateListeners();
+                statusPulseAnim.cancel();
+                statusPulseAnim = null;
+            }
+            statusPulseScale = 1f;
+        }
+
+        private void cancelSplitFlapAnim() {
+            if (splitFlapAnim != null) {
+                splitFlapAnim.removeAllListeners();
+                splitFlapAnim.removeAllUpdateListeners();
+                splitFlapAnim.cancel();
+                splitFlapAnim = null;
+            }
+            splitFlapChanged = null;
+            splitFlapElapsedMs = -1L;
+        }
+
+        void clearLouverTransition() {
+            if (louverAnim != null) {
+                louverAnim.removeAllListeners();
+                louverAnim.removeAllUpdateListeners();
+                louverAnim.cancel();
+                louverAnim = null;
+            }
+            louverVisualOffsetY = 0f;
+            louverVisualHeight = 0f;
+            invalidate();
+        }
+
+        void startLouverTransition(LookMotif.LouverSlatTransition tr, int durMs) {
+            clearLouverTransition();
+            if (tr == null || durMs <= 0 || !tr.needsAnimation()) return;
+            android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(durMs);
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            anim.addUpdateListener(a -> {
+                float rawT = (float) a.getAnimatedValue();
+                louverVisualOffsetY = tr.offsetYAt(rawT);
+                louverVisualHeight = tr.heightAt(rawT);
+                invalidate();
+                if (getParent() instanceof View) ((View) getParent()).invalidate();
+            });
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (louverAnim == animation) {
+                        louverAnim = null;
+                        louverVisualOffsetY = 0f;
+                        louverVisualHeight = 0f;
+                        invalidate();
+                        if (getParent() instanceof View) ((View) getParent()).invalidate();
+                    }
+                }
+            });
+            louverAnim = anim;
+            louverVisualOffsetY = tr.offsetYAt(0f);
+            louverVisualHeight = tr.heightAt(0f);
+            anim.start();
+            invalidate();
+        }
+
+        void seedMotifBaseline() {
+            lastSplitFlapValue = faceValueString();
+            splitFlapChanged = null;
+            splitFlapElapsedMs = -1L;
+        }
+
+        void seedDeparturesValue(String prevVal, boolean animateIfChanged) {
+            String cur = faceValueString();
+            lastSplitFlapValue = cur;
+            splitFlapChanged = null;
+            splitFlapElapsedMs = -1L;
+            if (animateIfChanged && prevVal != null && !prevVal.equalsIgnoreCase(cur)) {
+                startSplitFlap(prevVal, cur);
+            }
+        }
+
+        private void startSplitFlap(String prevVal, String nextVal) {
+            cancelSplitFlapAnim();
+            lastSplitFlapValue = nextVal;
+            boolean reduced = !android.animation.ValueAnimator.areAnimatorsEnabled();
+            if (!LookMotif.resolveMotion(visual, reduced)) return;
+            boolean[] diff = LookMotif.splitFlapDiffRightAligned(prevVal, nextVal);
+            int totalMs = LookMotif.splitFlapTotalDurationMs(diff);
+            if (totalMs <= 0) return;
+            splitFlapChanged = diff;
+            splitFlapElapsedMs = 0L;
+            android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, (float) totalMs);
+            anim.setDuration(totalMs);
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            anim.addUpdateListener(a -> {
+                splitFlapElapsedMs = Math.round((float) a.getAnimatedValue());
+                invalidate();
+            });
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (splitFlapAnim == animation) {
+                        splitFlapAnim = null;
+                        splitFlapChanged = null;
+                        splitFlapElapsedMs = -1L;
+                        invalidate();
+                    }
+                }
+            });
+            splitFlapAnim = anim;
+            anim.start();
+            invalidate();
+        }
+
+        private void startTileMotion(boolean focusMoved, boolean valueChanged) {
+            if (!isAttachedToWindow() || !isLaidOut() || !LookMotif.isActive(visual)) return;
+            boolean reduced = !android.animation.ValueAnimator.areAnimatorsEnabled();
+            int durMs = LookMotif.tileMotionDurationMs(visual, reduced, focusMoved, valueChanged);
+            if (durMs <= 0) return;
+            cancelTileAnim();
+            final String motif = LookMotif.motifOf(visual);
+            final int idx = slotIndex;
+            android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(durMs);
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            anim.addUpdateListener(a -> {
+                float rawT = (float) a.getAnimatedValue();
+                activeTilePose = LookMotif.evaluateTileMotion(motif, idx, rawT);
+                shape.setMotifPartPose(activeTilePose.part != null ? activeTilePose : null);
+                invalidate();
+                if (getParent() instanceof View) ((View) getParent()).invalidate();
+            });
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (motifAnim == animation) {
+                        motifAnim = null;
+                        activeTilePose = null;
+                        shape.setMotifPartPose(null);
+                        invalidate();
+                        if (getParent() instanceof View) ((View) getParent()).invalidate();
+                    }
+                }
+            });
+            motifAnim = anim;
+            activeTilePose = LookMotif.evaluateTileMotion(motif, idx, 0f);
+            shape.setMotifPartPose(activeTilePose.part != null ? activeTilePose : null);
+            anim.start();
+            invalidate();
+        }
+
+        private void startStatusPulse(int durMs) {
+            cancelStatusPulse();
+            android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(durMs);
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            anim.addUpdateListener(a -> {
+                statusPulseScale = LookMotif.evaluateStatusChipPulseScale((float) a.getAnimatedValue());
+                invalidate();
+                if (getParent() instanceof View) ((View) getParent()).invalidate();
+            });
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (statusPulseAnim == animation) {
+                        statusPulseAnim = null;
+                        statusPulseScale = 1f;
+                        invalidate();
+                        if (getParent() instanceof View) ((View) getParent()).invalidate();
+                    }
+                }
+            });
+            statusPulseAnim = anim;
+            statusPulseScale = LookMotif.evaluateStatusChipPulseScale(0f);
+            anim.start();
+            invalidate();
+        }
+
+        private void startStatusChipPartMotion(String motif, int durMs, int prevLevel, int nextLevel) {
+            final float startNeedle = Float.isNaN(stereoChipVisualNeedleDeg)
+                    ? LookMotif.vuNeedleAngleDeg(prevLevel) : stereoChipVisualNeedleDeg;
+            final float targetNeedle = LookMotif.vuNeedleAngleDeg(nextLevel);
+            final float paramA;
+            if ("stereo".equals(motif)) {
+                float delta = startNeedle - targetNeedle;
+                if (Math.abs(delta) <= 0.05f) return;
+                paramA = delta;
+            } else if ("aperture".equals(motif)) {
+                paramA = nextLevel < prevLevel ? 13f : -13f;
+            } else {
+                paramA = 0f;
+            }
+            cancelTileAnim();
+            android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+            anim.setDuration(durMs);
+            anim.setInterpolator(new android.view.animation.LinearInterpolator());
+            anim.addUpdateListener(a -> {
+                float rawT = (float) a.getAnimatedValue();
+                activeTilePose = LookMotif.evaluateHeroMotion(motif, rawT, paramA, 0f);
+                if ("stereo".equals(motif)) {
+                    stereoChipVisualNeedleDeg = targetNeedle + activeTilePose.rotationDeg;
+                }
+                shape.setMotifPartPose(activeTilePose.part != null ? activeTilePose : null);
+                invalidate();
+            });
+            anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(android.animation.Animator animation) {
+                    if (motifAnim == animation) {
+                        motifAnim = null;
+                        activeTilePose = null;
+                        stereoChipVisualNeedleDeg = Float.NaN;
+                        shape.setMotifPartPose(null);
+                        invalidate();
+                    }
+                }
+            });
+            motifAnim = anim;
+            activeTilePose = LookMotif.evaluateHeroMotion(motif, 0f, paramA, 0f);
+            if ("stereo".equals(motif)) stereoChipVisualNeedleDeg = startNeedle;
+            shape.setMotifPartPose(activeTilePose.part != null ? activeTilePose : null);
+            anim.start();
+            invalidate();
+        }
+
+        private void onValueOrLevelChanged(int prevLevel, int nextLevel, String prevVal, String nextVal) {
+            boolean levelChanged = prevLevel != nextLevel;
+            boolean valueChanged = !java.util.Objects.equals(prevVal, nextVal);
+            if (!levelChanged && !valueChanged) return;
+            if (!isAttachedToWindow() || !isLaidOut() || !LookMotif.isActive(visual)) return;
+            boolean reduced = !android.animation.ValueAnimator.areAnimatorsEnabled();
+            String motif = LookMotif.motifOf(visual);
+            if ("departures".equals(motif) && valueChanged) {
+                startSplitFlap(prevVal, nextVal);
+            }
+            if ("status".equals(faceLayout) || (!isQuickControl && row.get("button") == null)) {
+                int pulseMs = LookMotif.statusChipPulseDurationMs(visual, reduced);
+                if (pulseMs > 0) startStatusPulse(pulseMs);
+                int partMs = LookMotif.statusChipPartDurationMs(visual, reduced, levelChanged, valueChanged);
+                if (partMs > 0) startStatusChipPartMotion(motif, partMs, prevLevel, nextLevel);
+                return;
+            }
+            if (isQuickControl && focused) {
+                startTileMotion(false, true);
+            }
+        }
+
+        private void syncMotifSurface(Map<String, Object> resolved, String displayedState) {
+            Map<String, Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
+            artwork = null;
+            // Only the matching face reserves room for the illustration. A compact
+            // action, badge or per-chip override keeps its normal label and shape.
+            boolean illustrated = isQuickControl || (!focused && isMotifStatus()
+                    && !overrides.containsKey("text_color") && !overrides.containsKey("icon_color")
+                    && TextUtils.isEmpty(badgeText));
+            if (illustrated && LookMotif.isActive(resolved) && !overrides.containsKey("background")) {
+                LookMotif.LiveLevel lv = motifLevelForState(displayedState);
+                String accHex = currentMotifAccent();
+                if (isQuickControl) shape.configureMotifTile(resolved, accHex, slotIndex, focused, lv);
+                else shape.configureMotifChip(resolved, accHex, lv);
+            } else {
+                shape.clearMotif();
+            }
+        }
+
         private void configureSurface(Map<String,Object> resolved, int accent) {
             int base = Color.parseColor((String) resolved.get("background"));
             int opacity = isQuickControl ? 100 : effectiveRestingOpacity(resolved);
@@ -2396,13 +3271,14 @@ final class ChipBar extends LinearLayout {
                 boolean light = SurfaceStyle.isLight(chipBaseRgb);
                 int activeRgb = SurfaceStyle.mixRgb(chipBaseRgb, SurfaceStyle.over(chipBaseRgb, tintRgb, tintAlpha), isCardTile ? (light ? 0.14f : 0.20f) : (light ? 0.18f : 0.28f));
                 int activeAlpha = Math.round(255 * Math.min(100, Math.max(chipOpacity, isCardTile ? 92 : 82)) / 100f);
-                shape.setColor(SurfaceStyle.withAlpha(activeRgb, activeAlpha));
+                shape.setChipStateFill(SurfaceStyle.withAlpha(activeRgb, activeAlpha));
                 int strokeRgb = light ? SurfaceStyle.mixRgb(tintRgb, 0x000000, .28f) : tintRgb;
                 shape.setStroke(Math.max(1, Math.round(.0016f * h)), Style.scaleAlpha(SurfaceStyle.withAlpha(strokeRgb, isCardTile ? 190 : 215), tintAlpha));
                 return;
             }
             int[] chipFills = SurfaceStyle.fillColors(chipBaseRgb, chipOpacity, SurfaceStyle.over(chipBaseRgb, tintRgb, tintAlpha),
                     (String) resolved.get("surface"), (String) resolved.get("blur"), false);
+            shape.restoreChipDetails();
             CardView.applyFill(shape, SurfaceStyle.withStops(chipFills, resolved.get("gradient_stops")), (String) resolved.get("surface"),
                     fittedWidth > 0 ? fittedWidth : h * .18f, fittedHeight > 0 ? fittedHeight : h * .04f);
             String border = (String) resolved.get("border");
@@ -2421,9 +3297,13 @@ final class ChipBar extends LinearLayout {
         }
 
         private boolean focused;
-        private void focus(boolean value) {
+        private int restingIconInk;
+        private void focus(boolean value) { focus(value, false); }
+        private void focus(boolean value, boolean animateFocus) {
             if (focused == value) return;
             focused = value;
+            artwork = null;
+            if (!value) cancelTileAnim();
             Map<String,Object> resolved = visual;
             Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
             String focusRing = (String) resolved.getOrDefault("focus_ring", "normal");
@@ -2439,20 +3319,23 @@ final class ChipBar extends LinearLayout {
                     shape.setStroke(0, Color.TRANSPARENT);
                 }
                 content.setAlpha(1f);
+                syncMotifSurface(resolved, optimisticToggle ? optimisticToggleState : chipState);
                 setSelected(value);
                 setContentDescription(value && row.get("button") instanceof Map
                         ? row.get("text") + ", " + ((Map<?,?>)row.get("button")).get("label") + ", OK" : null);
+                if (value && animateFocus) startTileMotion(true, false);
                 invalidate();
                 return;
             }
-            int focusTextColor = Color.parseColor((String) resolved.get("chip_focus_text_color"));
+            int focusFill = Color.parseColor((String) resolved.get("chip_focus_background"));
+            int focusTextColor = SurfaceStyle.stateInk(focusFill, Color.parseColor((String) resolved.get("chip_focus_text_color")));
             int chipBaseRgb = Color.parseColor((String) resolved.get("background")) & 0xffffff;
             int chipOpacity = effectiveRestingOpacity(resolved);
             int lookTextRgb = Color.parseColor((String) resolved.get("text_color")) & 0xffffff;
             int lookTextAlpha = Style.alpha((String) resolved.get("text_color"));
             boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
             if (value) {
-                shape.setColor(Color.parseColor((String)resolved.get("chip_focus_background")));
+                shape.setChipStateFill(focusFill);
                 String border = (String)resolved.get("border");
                 int stroke = "none".equals(border) ? 0 : Math.max(1,Math.round(screenHeight * ("thin".equals(border)
                         ? .001f : "medium".equals(border) ? .002f : .0035f)));
@@ -2468,9 +3351,17 @@ final class ChipBar extends LinearLayout {
                     : isCardTile
                             ? (SurfaceStyle.withAlpha(SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb), lookTextAlpha))
                             : (ink(SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha));
+            if (value && iconView instanceof TextView) {
+                TextView symbol = (TextView) iconView;
+                restingIconInk = symbol.getCurrentTextColor();
+                symbol.setTextColor(focusTextColor);
+            } else if (iconView instanceof TextView) {
+                ((TextView) iconView).setTextColor(restingIconInk);
+            }
             if (label != null) label.setTextColor(value ? focusTextColor : restLabelColor);
             int shownText = value ? focusTextColor : restLabelColor;
-            if (sublabelView != null) sublabelView.setTextColor(Style.scaleAlpha((shownText & 0xffffff) | 0xb8000000, shownText >>> 24));
+            if (sublabelView != null) sublabelView.setTextColor(value ? shownText
+                    : Style.scaleAlpha((shownText & 0xffffff) | 0xb8000000, shownText >>> 24));
             if (chevronBadge != null) chevronBadge.setColor(Style.scaleAlpha((shownText & 0xffffff) | 0x99000000, shownText >>> 24));
             if (toggleBadge != null) {
                 int bg = value ? (Color.parseColor((String) resolved.get("chip_focus_background")) & 0xffffff) : chipBaseRgb;
@@ -2485,16 +3376,18 @@ final class ChipBar extends LinearLayout {
                     levelBadge.setTextColor("off".equals(chipState) ? (Style.scaleAlpha((restLabelColor & 0xffffff) | 0x80000000, restLabelColor >>> 24)) : iconTint);
                 }
             }
+            syncMotifSurface(resolved, optimisticToggle ? optimisticToggleState : chipState);
             setSelected(value);
             setContentDescription(value ? row.get("text") + ", " + ((Map<?,?>)row.get("button")).get("label") + ", OK" : null);
+            if (value && animateFocus) startTileMotion(true, false);
             invalidate();
         }
 
         boolean shows(Map<String, Object> row, Map<String, Object> style, long started, int h,
-                boolean horizontalBar, boolean themedLook, int dockBgRgb) {
+                boolean horizontalBar, boolean themedLook, int dockBgRgb, int slotIndex) {
             return !optimisticDirty && !optimisticToggle && this.started == started && screenHeight == h
                     && this.horizontalBar == horizontalBar && this.themedLook == themedLook
-                    && this.dockBgRgb == dockBgRgb && this.row.equals(row) && visual.equals(style) && fontCurrent();
+                    && this.dockBgRgb == dockBgRgb && this.slotIndex == slotIndex && this.row.equals(row) && visual.equals(style) && fontCurrent();
         }
 
         int pillWidth() { return fittedWidth > 0 ? fittedWidth : naturalWidth; }
@@ -2518,9 +3411,11 @@ final class ChipBar extends LinearLayout {
         private void fitWidth(int widthPx, int minHeight) {
             fittedWidth = Math.max(1, widthPx);
             boolean squareFace = circle || isIcon;
+            if ("status".equals(faceLayout)) minHeight = Math.min(naturalHeight, Math.round(fittedWidth * 84f / 288f));
             content.measure(MeasureSpec.makeMeasureSpec(fittedWidth, MeasureSpec.EXACTLY),
                     squareFace ? MeasureSpec.makeMeasureSpec(fittedWidth, MeasureSpec.EXACTLY) : 0);
-            fittedHeight = squareFace ? fittedWidth : Math.max(minHeight, content.getMeasuredHeight());
+            fittedHeight = faceLayout != null && minHeight > 0 ? minHeight
+                    : squareFace ? fittedWidth : Math.max(minHeight, content.getMeasuredHeight());
             if (!squareFace && fittedHeight > content.getMeasuredHeight()) {
                 content.measure(MeasureSpec.makeMeasureSpec(fittedWidth, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(fittedHeight, MeasureSpec.EXACTLY));
@@ -2536,24 +3431,238 @@ final class ChipBar extends LinearLayout {
             setPivotY(padT + fittedHeight / 2f);
         }
 
+        private boolean isMotifStatus() {
+            return "chip".equals(variant) && row.get("button") == null && LookMotif.isActive(visual)
+                    && !Settings.object(row.getOrDefault("style", Json.fields()), "style").containsKey("background");
+        }
+
+        private void setFaceLayout(String layout, boolean left) {
+            railLeft = left && isQuickControl && "whisper".equals(LookMotif.motifOf(visual));
+            Map<String, Object> own = Settings.object(row.getOrDefault("style", Json.fields()), "style");
+            boolean plain = LookMotif.isActive(visual) && !own.containsKey("background")
+                    && !own.containsKey("text_color") && !own.containsKey("icon_color")
+                    && (iconView == null || iconView instanceof TextView) && TextUtils.isEmpty(badgeText);
+            faceLayout = plain ? (isMotifStatus() ? "status" : isQuickControl ? layout : null) : null;
+            if (faceLayout != null && faceCanvas == null) faceCanvas = new MotifCanvas();
+            artwork = null;
+        }
+
+        private void faceText(Canvas canvas, CharSequence text, android.graphics.Typeface font,
+                int color, int x, int end, int mid, int size, Paint.Align align) {
+            if (TextUtils.isEmpty(text) || end <= x) return;
+            facePaint.setTypeface(font);
+            facePaint.setTextAlign(align);
+            facePaint.setColor(color);
+            facePaint.setTextSize(size);
+            float width = facePaint.measureText(text.toString());
+            if (width > end - x) facePaint.setTextSize(Math.max(size * .72f, size * (end - x) / width));
+            String shown = TextUtils.ellipsize(text, facePaint, end - x, TextUtils.TruncateAt.END).toString();
+            float start = align == Paint.Align.CENTER ? (x + end) * .5f : align == Paint.Align.RIGHT ? end : x;
+            canvas.drawText(shown, start, mid - (facePaint.ascent() + facePaint.descent()) * .5f, facePaint);
+        }
+
+        private CharSequence faceValue() {
+            if (optimisticValueText != null) return optimisticValueText;
+            CharSequence value = row.get("sublabel") instanceof String ? (String) row.get("sublabel") : null;
+            String state = optimisticToggle ? optimisticToggleState : chipState;
+            if (hasMeter) {
+                if ("off".equals(state)) return "Off";
+                value = levelBadge != null ? levelBadge.getText() : serverLevelText;
+            } else if (optimisticToggle) {
+                if (sublabelView != null) value = sublabelView.getText();
+                else if (state != null) {
+                    String optIcon = optimisticPairIcon(currentIcon, "on".equals(state));
+                    value = "on".equals(state) ? ("mdi:fan".equals(optIcon) ? "Running" : "On") : "Off";
+                }
+            } else if (TextUtils.isEmpty(value) && state != null) {
+                value = "on".equals(state) ? "On" : "Off";
+            }
+            return value;
+        }
+
+        String faceValueString() {
+            CharSequence v = faceValue();
+            return v == null ? "" : v.toString();
+        }
+
+        private void drawDeparturesCells(Canvas canvas, LookMotif.Face b, LookMotif.MotifPalette pal,
+                String[] cells, boolean status) {
+            int n = cells.length;
+            if (n == 0) return;
+            float gap = 2f;
+            float avail = Math.max(12f, b.right - b.vx);
+            float cw = Math.min(status ? 24f : 30f, (avail - gap * Math.max(0, n - 1)) / n);
+            float ch = status ? 38f : 46f;
+            float top = b.vy - ch * 0.5f;
+            float totalW = n * cw + (n - 1) * gap;
+            float startX = b.right - totalW;
+            int cellBg = LookMotif.opaque(LookMotif.mixRgb(pal.surface, pal.ink, 0.09));
+            int hingeCol = LookMotif.opaque(pal.bg);
+            float textSz = Math.max(11f, Math.min(status ? 22f : b.valueSize, cw * 0.92f));
+            facePaint.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE,
+                    android.graphics.Typeface.BOLD));
+            facePaint.setTextAlign(Paint.Align.CENTER);
+            facePaint.setTextSize(textSz);
+            float baseOffset = -(facePaint.ascent() + facePaint.descent()) * 0.5f;
+            for (int i = 0; i < n; i++) {
+                boolean isChanged = splitFlapElapsedMs >= 0L && splitFlapChanged != null
+                        && i < splitFlapChanged.length && splitFlapChanged[i];
+                LookMotif.SplitFlapFrame frame = LookMotif.evaluateSplitFlapCell(splitFlapElapsedMs, n - i, isChanged);
+                String chStr = cells[i];
+                float left = startX + i * (cw + gap);
+                float cx = left + cw * 0.5f;
+                float cy = top + ch * 0.5f;
+                int cs = canvas.save();
+                if (Math.abs(frame.scaleY - 1f) > 1e-3f) {
+                    canvas.scale(1f, frame.scaleY, cx, cy);
+                }
+                int alpha = Math.max(0, Math.min(255, Math.round(frame.alpha * 255f)));
+                flapPaint.setStyle(Paint.Style.FILL);
+                flapPaint.setColor(Style.scaleAlpha(cellBg, alpha));
+                canvas.drawRoundRect(left, top, left + cw, top + ch, 4f, 4f, flapPaint);
+                flapPaint.setColor(Style.scaleAlpha(hingeCol, alpha));
+                canvas.drawRect(left, cy - 1f, left + cw, cy + 1f, flapPaint);
+                flapPaint.setStyle(Paint.Style.STROKE);
+                flapPaint.setStrokeWidth(1.5f);
+                canvas.drawRoundRect(left + 0.75f, top + 0.75f, left + cw - 0.75f, top + ch - 0.75f, 4f, 4f, flapPaint);
+                flapPaint.setStyle(Paint.Style.FILL);
+                if (!chStr.isEmpty()) {
+                    facePaint.setColor(Style.scaleAlpha(b.value, alpha));
+                    canvas.drawText(chStr, cx, cy + baseOffset, facePaint);
+                }
+                canvas.restoreToCount(cs);
+            }
+        }
+
+        private void drawFace(Canvas canvas, int drawH) {
+            boolean status = "status".equals(faceLayout);
+            String motif = LookMotif.motifOf(visual);
+            String accent = currentMotifAccent();
+            LookMotif.MotifPalette pal = null;
+            if (artwork == null) {
+                pal = LookMotif.MotifPalette.resolve(visual, accent, true);
+                face = status ? LookMotif.statusFace(visual, accent)
+                        : LookMotif.controlFace(visual, accent, slotIndex, focused, hasMeter, faceLayout);
+                if (railLeft) {
+                    face.ix = 43; face.x = 157; face.vx = 283; face.end = 278; face.right = 348;
+                }
+                LookMotif.LiveLevel level = currentMotifLevel();
+                artwork = status ? LookMotif.buildChip(pal, visual, face.w, face.h, level)
+                        : LookMotif.buildTile(pal, visual, face.w, face.h, slotIndex, focused, level);
+            }
+            LookMotif.Face b = face;
+            int cw = Math.max(1, content.getWidth());
+            int ch = Math.max(1, drawH);
+            boolean louverAnimating = !status && "louver".equals(motif) && louverVisualHeight > 0.5f;
+            LookMotif.MotionPose partPose = (activeTilePose != null && activeTilePose.part != null) ? activeTilePose : null;
+            int save = canvas.save();
+            canvas.translate(content.getLeft(), content.getTop());
+            if (louverAnimating) {
+                float uScale = cw / (float) b.w;
+                float curDesignH = Math.max(24f, ch / Math.max(0.01f, uScale));
+                canvas.scale(uScale, uScale);
+                canvas.clipRect(0f, 0f, b.w, curDesignH);
+                if (pal == null) pal = LookMotif.MotifPalette.resolve(visual, accent, true);
+                LookMotif.DrawList dynamicLouver = LookMotif.buildTile(
+                        pal, visual, b.w, curDesignH, slotIndex, focused, currentMotifLevel());
+                faceCanvas.draw(canvas, dynamicLouver, 0, 0, b.w, curDesignH, 255, partPose);
+            } else {
+                canvas.scale(cw / (float) b.w, ch / (float) b.h);
+                if (railLeft) canvas.scale(-1f, 1f, b.w / 2f, 0);
+                faceCanvas.draw(canvas, artwork, 0, 0, b.w, b.h, 255, partPose);
+                if (railLeft) canvas.scale(-1f, 1f, b.w / 2f, 0);
+            }
+            CharSequence name = label != null ? label.getText() : rawText;
+            CharSequence value = faceValue();
+            android.graphics.Typeface font = label != null ? label.getTypeface() : textFace;
+            boolean symbol = iconView instanceof TextView && b.ix > 0;
+            if (symbol) {
+                TextView glyph = (TextView) iconView;
+                faceText(canvas, glyph.getText(), glyph.getTypeface(), b.icon, b.ix - 23, b.ix + 23,
+                        b.iy, b.glyphSize, Paint.Align.CENTER);
+            }
+            boolean whisperOpening = !status && "whisper".equals(motif) && partPose != null && "rail".equals(partPose.part);
+            int textSave = whisperOpening ? canvas.save() : -1;
+            if (whisperOpening) {
+                float revealLeft = b.w * (1f - Math.max(0.05f, Math.min(1f, partPose.scaleX)));
+                if (railLeft) canvas.clipRect(b.h * .92f, 0f, b.w - revealLeft, b.h);
+                else canvas.clipRect(revealLeft, 0f, b.w - b.h * .92f, b.h);
+            }
+            boolean showValue = b.showValue && !TextUtils.isEmpty(value);
+            if (b.showName) faceText(canvas, name, font, b.ink, b.x, !showValue && status ? b.right : b.end,
+                    b.y, b.size, b.centered ? Paint.Align.CENTER : Paint.Align.LEFT);
+            else if (!symbol) faceText(canvas, name, font, b.icon, b.ix - 30, b.ix + 30, b.iy, 16, Paint.Align.CENTER);
+            if (showValue) {
+                String[] flapCells = "departures".equals(motif) ? LookMotif.splitFlapValueCells(value.toString()) : null;
+                if (flapCells != null) {
+                    if (pal == null) pal = LookMotif.MotifPalette.resolve(visual, accent, true);
+                    drawDeparturesCells(canvas, b, pal, flapCells, status);
+                } else {
+                    faceText(canvas, value, font, b.value, b.vx, b.right, b.vy, b.valueSize,
+                            b.centered ? Paint.Align.CENTER : Paint.Align.RIGHT);
+                }
+            }
+            if (textSave >= 0) canvas.restoreToCount(textSave);
+            if (status && hasMeter && !b.inlineMeter) {
+                float top = Math.min(68, b.y + 20);
+                facePaint.setColor(Style.scaleAlpha(b.ink, 54));
+                canvas.drawRoundRect(b.x, top, b.right, top + 4, 2, 2, facePaint);
+                facePaint.setColor(b.value);
+                canvas.drawRoundRect(b.x, top, b.x + (b.right - b.x) * meterFraction, top + 4, 2, 2, facePaint);
+            }
+            canvas.restoreToCount(save);
+        }
+
         @Override protected void dispatchDraw(Canvas canvas) {
             long elapsed = SystemClock.uptimeMillis() - started;
             boolean pulse = started >= 0 && elapsed < 1500;
             double s = pulse ? Math.sin(Math.PI * (elapsed % 500L) / 500.0) : 0.0;
             float wave = (float) (s * s);
             float focusZoom = focused ? SurfaceStyle.focusScale(activeFocusRing, true) : 1f;
-            float scale = (1f + .055f * wave) * focusZoom;
-            float cx = content.getLeft() + content.getWidth() / 2f;
-            float cy = content.getTop() + content.getHeight() / 2f;
-            float dx = content.getWidth() * (scale - 1f) / 2f, dy = content.getHeight() * (scale - 1f) / 2f;
-            float left = content.getLeft() - dx, right = content.getRight() + dx;
-            float top = content.getTop() - dy, bottom = content.getBottom() + dy;
+            float scale = (1f + .055f * wave) * focusZoom * statusPulseScale;
+            boolean louverActive = louverVisualHeight > 0.5f;
+            int drawW = content.getWidth();
+            int drawH = louverActive ? Math.max(1, Math.round(louverVisualHeight)) : content.getHeight();
+            float louverOffsetY = louverActive ? louverVisualOffsetY : 0f;
+            float cx = content.getLeft() + drawW / 2f;
+            float cy = content.getTop() + drawH / 2f;
+            boolean inLookPanel = faceLayout != null && !"status".equals(faceLayout);
+            LookMotif.MotionPose restPose = inLookPanel
+                    ? LookMotif.restingTilePose(LookMotif.motifOf(visual), slotIndex, focused, true)
+                    : LookMotif.MotionPose.IDENTITY;
+            LookMotif.MotionPose wholePose = (activeTilePose != null && activeTilePose.part == null) ? activeTilePose : null;
+            float designScale = (face != null && face.w > 0 && drawW > 0) ? (drawW / (float) face.w) : (screenHeight / 1080f);
+            int motionSave = (wholePose != null && wholePose.alpha < 0.999f)
+                    ? canvas.saveLayerAlpha(null, Math.max(0, Math.min(255, Math.round(wholePose.alpha * 255f))))
+                    : canvas.save();
+            if (Math.abs(louverOffsetY) > 0.01f) {
+                canvas.translate(0f, louverOffsetY);
+            }
+            if (!restPose.isIdentity()) {
+                canvas.translate(restPose.tx * designScale, restPose.ty * designScale);
+                if (Math.abs(restPose.rotationDeg) > 1e-3f) canvas.rotate(restPose.rotationDeg, cx, cy);
+            }
+            if (wholePose != null && !wholePose.isIdentity()) {
+                float ox = content.getLeft() + drawW * wholePose.originX;
+                float oy = content.getTop() + drawH * wholePose.originY;
+                canvas.translate(wholePose.tx * designScale, wholePose.ty * designScale);
+                if (Math.abs(wholePose.rotationDeg) > 1e-3f) canvas.rotate(wholePose.rotationDeg, ox, oy);
+                if (Math.abs(wholePose.scaleX - 1f) > 1e-4f || Math.abs(wholePose.scaleY - 1f) > 1e-4f) {
+                    canvas.scale(wholePose.scaleX, wholePose.scaleY, ox, oy);
+                }
+            }
+            float dx = drawW * (scale - 1f) / 2f, dy = drawH * (scale - 1f) / 2f;
+            float left = content.getLeft() - dx, right = content.getLeft() + drawW + dx;
+            float top = content.getTop() - dy, bottom = content.getTop() + drawH + dy;
             float radius = fixedRadius >= 0 ? fixedRadius * scale : (bottom - top) / 2f;
-            int shadowSave = canvas.save();
-            canvas.scale(scale, scale, cx, cy);
-            shadow.draw(canvas, content.getLeft(), content.getTop(), content.getWidth(), content.getHeight(),
-                    fixedRadius >= 0 ? fixedRadius : content.getHeight() / 2f);
-            canvas.restoreToCount(shadowSave);
+            // A rectangular shadow would expose the transparent area around floating controls.
+            if (faceLayout == null || !isQuickControl) {
+                int shadowSave = canvas.save();
+                canvas.scale(scale, scale, cx, cy);
+                shadow.draw(canvas, content.getLeft(), content.getTop(), drawW, drawH,
+                        fixedRadius >= 0 ? fixedRadius : drawH / 2f);
+                canvas.restoreToCount(shadowSave);
+            }
             if (steadyGlow || pulse) {
                 int glowAlpha = steadyGlow ? Math.round(0x59 + 0x26 * wave) : Math.round(0x66 * wave);
                 if (glowAlpha > 0) {
@@ -2574,9 +3683,10 @@ final class ChipBar extends LinearLayout {
             }
             int save = canvas.save();
             canvas.scale(scale, scale, cx, cy);
-            super.dispatchDraw(canvas);
+            if (faceLayout != null) drawFace(canvas, drawH);
+            else super.dispatchDraw(canvas);
             String displayedState = optimisticToggle ? optimisticToggleState : chipState;
-            if (hasMeter && !"off".equals(displayedState) && (isCardTile || "level".equals(indicator)) && content.getWidth() > 16) {
+            if (faceLayout == null && hasMeter && !"off".equals(displayedState) && (isCardTile || "level".equals(indicator)) && content.getWidth() > 16) {
                 float barH = Math.max(2.5f, screenHeight * .0028f);
                 if (circle) {
                     float ringInset = Math.max(5f, screenHeight * .0048f);
@@ -2623,6 +3733,7 @@ final class ChipBar extends LinearLayout {
                 }
             }
             canvas.restoreToCount(save);
+            canvas.restoreToCount(motionSave);
             if (pulse) postInvalidateOnAnimation();
         }
     }

@@ -17,7 +17,11 @@ final class Look {
             "pit-lane", "pink-press", "lunar-tide", "mint-grid",
             "northern-lights", "marquee", "prism", "after-rain", "golden-hour",
             "ridgeline", "soundcheck", "atlas", "orbit", "weave", "aurora-glass",
-            "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate"));
+            "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate",
+            "fanfare", "porcelain", "index", "canopy", "whisper",
+            "stereo", "odeon", "koi", "departures", "aperture",
+            "bonbon", "extra-life", "cutout", "louver", "form-club",
+            "thread", "sidecar", "proof", "lowlight", "bookmark", "selvedge", "mist", "terrazzo", "reserve", "cove", "sprint", "cobalt", "halftone", "fringe", "satsuma"));
     static final Set<String> VISUAL_KEYS;
     static {
         Set<String> keys = new LinkedHashSet<>(Arrays.asList(
@@ -40,6 +44,7 @@ final class Look {
         keys.addAll(Style.VISUAL_PRIMITIVES_DEFAULTS.keySet());
         keys.addAll(SurfaceDetails.DEFAULTS.keySet());
         keys.addAll(SurfaceDetails.CARD.keySet());
+        keys.addAll(Style.MOTIF_DEFAULTS.keySet());
         VISUAL_KEYS = Collections.unmodifiableSet(keys);
     }
     private static final Style DEFAULTS = Style.defaults("info", "#4FC3F7", 10, "queue", "medium", "normal");
@@ -65,6 +70,7 @@ final class Look {
         classic.keySet().removeAll(Style.VISUAL_PRIMITIVES_DEFAULTS.keySet());
         classic.keySet().removeAll(SurfaceDetails.DEFAULTS.keySet());
         classic.keySet().removeAll(SurfaceDetails.CARD.keySet());
+        classic.keySet().removeAll(Style.MOTIF_DEFAULTS.keySet());
         builtin("classic", classic, Json.fields("shadow", "soft"));
         builtin("glass", classic, Json.fields("corner", "large", "border", "thin", "border_color", "#646E80",
                 "shadow", "soft", "accent_style", "badge", "background", "#1B202A", "opacity", 75,
@@ -530,6 +536,246 @@ final class Look {
                 "button_focus_text_color", "#063322", "chip_shape", "rounded", "chip_focus_background", "#BDF993",
                 "chip_focus_text_color", "#063322", "chip_focus_border_color", "#F2FFF4",
                 "transition_in", "slide_bottom_fade", "transition_out", "fade"));
+        // First-Set sculpted Pro Looks (15 designs).
+        builtin("fanfare", "Fanfare", classic, Json.fields(
+                "motif", "fanfare", "motif_secondary_color", "#FF6458", "placement", "top_left",
+                "background", "#101D33", "opacity", 100, "corner", "none", "padding", "roomy", "shadow", "strong",
+                "accent_style", "none", "label", "category", "icon_color", "#FFBE35", "title_color", "#FFF6DC",
+                "text_color", "#E0E9FB", "font", "google:Manrope", "title_font", "google:Space Grotesk",
+                "title_font_weight", "bold", "button_font", "google:Space Grotesk", "button_shape", "square",
+                "button_style", "solid", "button_background", "#263A55", "button_text_color", "#FFF6DC",
+                "button_focus_background", "#FFBE35", "button_focus_text_color", "#101D33",
+                "chip_shape", "rectangle", "chip_font", "google:Space Grotesk", "chip_focus_background", "#FFBE35",
+                "chip_focus_text_color", "#101D33", "chip_focus_border_color", "#FFF6DC",
+                "chip_tooltip_background", "#101D33", "chip_tooltip_text_color", "#FFF6DC",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#FFBE35",
+                "transition_in", "slide_left_fade", "transition_out", "fade"));
+        builtin("porcelain", "Porcelain", classic, Json.fields(
+                "motif", "porcelain", "motif_secondary_color", "#E06939", "placement", "top_right",
+                "background", "#EEEADE", "opacity", 100, "corner", "large", "padding", "roomy", "shadow", "soft",
+                "border", "thin", "border_color", "#D7DBCF", "accent_style", "none", "label", "category",
+                "icon_color", "#245A4E", "title_color", "#173F37", "text_color", "#173F37",
+                "font", "google:Manrope", "title_font", "google:Manrope", "title_font_weight", "extrabold",
+                "button_shape", "pill", "button_style", "raised", "button_background", "#E6E4D6",
+                "button_text_color", "#173F37", "button_focus_background", "#245A4E",
+                "button_focus_text_color", "#FFFFF4", "chip_shape", "pill", "chip_font", "google:Manrope",
+                "chip_focus_background", "#245A4E", "chip_focus_text_color", "#FFFFF4",
+                "chip_focus_border_color", "#245A4E", "chip_tooltip_background", "#F5F2E8",
+                "chip_tooltip_text_color", "#173F37", "chip_tooltip_border", "thin",
+                "chip_tooltip_border_color", "#C8C8BA", "transition_in", "fade", "transition_out", "fade"));
+        builtin("index", "Index", classic, Json.fields(
+                "motif", "index", "motif_secondary_color", "#FF7749", "placement", "top_left",
+                "background", "#F9FBFF", "opacity", 100, "corner", "medium", "padding", "roomy", "shadow", "soft",
+                "border", "thin", "border_color", "#244AD6", "accent_style", "none", "label", "category",
+                "icon_color", "#244AD6", "title_color", "#132967", "text_color", "#132967",
+                "font", "google:Manrope", "title_font", "google:Space Grotesk", "title_font_weight", "bold",
+                "button_font", "google:Space Grotesk", "button_shape", "rounded", "button_style", "solid",
+                "button_background", "#E0E8FA", "button_text_color", "#132967",
+                "button_focus_background", "#244AD6", "button_focus_text_color", "#FFFFFF",
+                "chip_shape", "rounded", "chip_font", "google:Space Grotesk", "chip_focus_background", "#244AD6",
+                "chip_focus_text_color", "#FFFFFF", "chip_focus_border_color", "#FF7749",
+                "chip_tooltip_background", "#132865", "chip_tooltip_text_color", "#F9FBFF",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#244AD6",
+                "transition_in", "slide_right_fade", "transition_out", "fade"));
+        builtin("canopy", "Canopy", classic, Json.fields(
+                "motif", "canopy", "motif_secondary_color", "#FFAE63", "placement", "bottom_left",
+                "background", "#103F31", "opacity", 100, "corner", "large", "padding", "roomy", "shadow", "soft",
+                "accent_style", "none", "label", "category", "icon_color", "#DFFF9B", "title_color", "#F6F8DD",
+                "text_color", "#ECF4D9", "font", "google:Manrope", "title_font", "google:Fraunces",
+                "title_font_weight", "semibold", "button_shape", "pill", "button_style", "solid",
+                "button_background", "#225141", "button_text_color", "#F6F8DD",
+                "button_focus_background", "#DFFF9B", "button_focus_text_color", "#103F31",
+                "chip_shape", "pill", "chip_font", "google:Fraunces", "chip_focus_background", "#DFFF9B",
+                "chip_focus_text_color", "#103F31", "chip_focus_border_color", "#F6F8DD",
+                "chip_tooltip_background", "#103F31", "chip_tooltip_text_color", "#F6F8DD",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#DFFF9B",
+                "transition_in", "grow_fade", "transition_out", "shrink_fade"));
+        builtin("whisper", "Whisper", classic, Json.fields(
+                "motif", "whisper", "motif_secondary_color", "#AFA0EF", "placement", "bottom_right",
+                "background", "#14131F", "opacity", 95, "corner", "large", "padding", "normal", "shadow", "soft",
+                "accent_style", "none", "icon_color", "#D9CEFF", "title_color", "#F8F6FF",
+                "text_color", "#E3DFF0", "font", "google:Manrope", "title_font", "google:Manrope",
+                "title_font_weight", "semibold", "button_shape", "pill", "button_style", "solid",
+                "button_background", "#14131F", "button_text_color", "#F8F6FF",
+                "button_focus_background", "#D9CEFF", "button_focus_text_color", "#14131F",
+                "chip_shape", "pill", "chip_font", "google:Manrope", "chip_focus_background", "#D9CEFF",
+                "chip_focus_text_color", "#14131F", "chip_focus_border_color", "#F8F6FF",
+                "chip_tooltip_background", "#14131F", "chip_tooltip_text_color", "#F8F6FF",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#AFA0EF",
+                "transition_in", "fade", "transition_out", "fade"));
+        builtin("stereo", "Stereo", classic, Json.fields(
+                "motif", "stereo", "motif_secondary_color", "#C78745", "placement", "bottom_left",
+                "background", "#30231E", "opacity", 100, "corner", "small", "padding", "roomy", "shadow", "strong",
+                "border", "thin", "border_color", "#C78745", "accent_style", "none", "label", "category",
+                "icon_color", "#FF9B49", "title_color", "#FFF0D7", "text_color", "#FFF0D7",
+                "font", "google:Manrope", "title_font", "google:Barlow Condensed", "title_font_weight", "bold",
+                "title_text_scale", 115, "button_font", "google:Barlow Condensed", "button_font_weight", "bold",
+                "button_shape", "square", "button_style", "raised", "button_background", "#D5BC9B",
+                "button_text_color", "#211713", "button_focus_background", "#FF9B49",
+                "button_focus_text_color", "#211713", "chip_shape", "rectangle",
+                "chip_font", "google:Barlow Condensed", "chip_focus_background", "#FF9B49",
+                "chip_focus_text_color", "#211713", "chip_focus_border_color", "#FFF0D7",
+                "chip_tooltip_background", "#241914", "chip_tooltip_text_color", "#FFF0D7",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#C78745",
+                "transition_in", "slide_bottom_fade", "transition_out", "fade"));
+        builtin("odeon", "Odeon", classic, Json.fields(
+                "motif", "odeon", "motif_secondary_color", "#B59965", "motif_motion", "still",
+                "placement", "top_right", "background", "#102E32", "opacity", 100, "corner", "none",
+                "padding", "roomy", "shadow", "strong", "border", "thin", "border_color", "#F0CC89",
+                "accent_style", "none", "label", "category", "icon_color", "#F0CC89", "title_color", "#FFF3D8",
+                "text_color", "#FBEFDA", "font", "google:Manrope", "title_font", "google:Fraunces",
+                "title_font_weight", "semibold", "button_shape", "square", "button_style", "outline",
+                "button_background", "#1A4447", "button_text_color", "#FFF3D8",
+                "button_focus_background", "#F0CC89", "button_focus_text_color", "#102E32",
+                "chip_shape", "rectangle", "chip_font", "google:Fraunces", "chip_focus_background", "#F0CC89",
+                "chip_focus_text_color", "#102E32", "chip_focus_border_color", "#FFF3D8",
+                "chip_tooltip_background", "#102E32", "chip_tooltip_text_color", "#FFF3D8",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#F0CC89",
+                "transition_in", "fade", "transition_out", "fade"));
+        builtin("koi", "Koi", classic, Json.fields(
+                "motif", "koi", "motif_secondary_color", "#52758A", "placement", "top_right",
+                "background", "#FAF2DE", "opacity", 100, "corner", "medium", "padding", "roomy", "shadow", "soft",
+                "border", "thin", "border_color", "#DDC8A8", "accent_style", "none", "label", "category",
+                "icon_color", "#A53729", "title_color", "#233448", "text_color", "#233448",
+                "font", "google:Manrope", "title_font", "google:Fraunces", "title_font_weight", "semibold",
+                "button_shape", "rounded", "button_style", "solid", "button_background", "#E8DDC8",
+                "button_text_color", "#233448", "button_focus_background", "#A53729",
+                "button_focus_text_color", "#FAF2DE", "chip_shape", "rounded", "chip_font", "google:Fraunces",
+                "chip_focus_background", "#A53729", "chip_focus_text_color", "#FAF2DE",
+                "chip_focus_border_color", "#233448", "chip_tooltip_background", "#FAF2DE",
+                "chip_tooltip_text_color", "#233448", "chip_tooltip_border", "thin",
+                "chip_tooltip_border_color", "#A53729", "transition_in", "slide_right_fade",
+                "transition_out", "fade"));
+        builtin("departures", "Departures", classic, Json.fields(
+                "motif", "departures", "motif_secondary_color", "#CD6831", "placement", "top_left",
+                "background", "#161918", "opacity", 100, "corner", "small", "padding", "roomy", "shadow", "strong",
+                "border", "thin", "border_color", "#545750", "accent_style", "none", "label", "category",
+                "icon_color", "#FFCD52", "title_color", "#F8F1DD", "text_color", "#F8F1DD",
+                "font", "google:Manrope", "title_font", "google:Barlow Condensed", "title_font_weight", "bold",
+                "title_text_scale", 115, "button_font", "google:Barlow Condensed", "button_font_weight", "bold",
+                "button_shape", "square", "button_style", "solid", "button_background", "#313634",
+                "button_text_color", "#F8F1DD", "button_focus_background", "#FFCD52",
+                "button_focus_text_color", "#161918", "chip_shape", "rectangle",
+                "chip_font", "google:Barlow Condensed", "chip_focus_background", "#FFCD52",
+                "chip_focus_text_color", "#161918", "chip_focus_border_color", "#F8F1DD",
+                "chip_tooltip_background", "#161918", "chip_tooltip_text_color", "#F8F1DD",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#FFCD52",
+                "transition_in", "slide_top_fade", "transition_out", "fade"));
+        builtin("aperture", "Aperture", classic, Json.fields(
+                "motif", "aperture", "motif_secondary_color", "#C793FF", "placement", "bottom_right",
+                "background", "#141321", "opacity", 100, "corner", "large", "padding", "roomy", "shadow", "strong",
+                "border", "thin", "border_color", "#79709B", "accent_style", "none", "label", "category",
+                "icon_color", "#86F6DB", "title_color", "#FCF9FF", "text_color", "#FCF9FF",
+                "font", "google:Manrope", "title_font", "google:Space Grotesk", "title_font_weight", "bold",
+                "button_font", "google:Space Grotesk", "button_shape", "pill", "button_style", "solid",
+                "button_background", "#302A44", "button_text_color", "#FCF9FF",
+                "button_focus_background", "#86F6DB", "button_focus_text_color", "#141321",
+                "chip_shape", "pill", "chip_font", "google:Space Grotesk", "chip_focus_background", "#86F6DB",
+                "chip_focus_text_color", "#141321", "chip_focus_border_color", "#C793FF",
+                "chip_tooltip_background", "#141321", "chip_tooltip_text_color", "#FCF9FF",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#86F6DB",
+                "transition_in", "grow_fade", "transition_out", "shrink_fade"));
+        builtin("bonbon", "Bonbon", classic, Json.fields(
+                "motif", "bonbon", "motif_secondary_color", "#FC8ACE", "placement", "bottom_right",
+                "background", "#482066", "opacity", 100, "corner", "large", "padding", "roomy", "shadow", "strong",
+                "border", "thin", "border_color", "#C084DA", "accent_style", "none", "label", "category",
+                "icon_color", "#FFDA56", "title_color", "#FFF4FF", "text_color", "#FFF4FF",
+                "font", "google:Manrope", "title_font", "google:Fredoka", "title_font_weight", "semibold",
+                "title_text_scale", 115, "button_font", "google:Fredoka", "button_shape", "pill",
+                "button_style", "raised", "button_background", "#663E89", "button_text_color", "#FFF4FF",
+                "button_focus_background", "#FFDA56", "button_focus_text_color", "#482066",
+                "chip_shape", "pill", "chip_font", "google:Fredoka", "chip_focus_background", "#FFDA56",
+                "chip_focus_text_color", "#482066", "chip_focus_border_color", "#FFF7DA",
+                "chip_tooltip_background", "#482066", "chip_tooltip_text_color", "#FFF4FF",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#FFDA56",
+                "transition_in", "grow_fade", "transition_out", "shrink_fade"));
+        builtin("extra-life", "Extra Life", classic, Json.fields(
+                "motif", "extra_life", "motif_secondary_color", "#74E9AE", "placement", "bottom",
+                "background", "#19163B", "opacity", 100, "corner", "none", "padding", "roomy", "shadow", "strong",
+                "border", "medium", "border_color", "#A59CFF", "accent_style", "none", "label", "category",
+                "icon_color", "#F7D657", "title_color", "#F7D657", "text_color", "#F5F0FF",
+                "font", "google:Manrope", "title_font", "google:Silkscreen", "title_font_weight", "normal",
+                "title_text_scale", 95, "button_shape", "square", "button_style", "raised",
+                "button_background", "#393361", "button_text_color", "#F5F0FF",
+                "button_focus_background", "#F7D657", "button_focus_text_color", "#19163B",
+                "chip_shape", "rectangle", "chip_font", "google:Barlow Condensed",
+                "chip_focus_background", "#F7D657", "chip_focus_text_color", "#19163B",
+                "chip_focus_border_color", "#FFFCC7", "chip_tooltip_background", "#19163B",
+                "chip_tooltip_text_color", "#F5F0FF", "chip_tooltip_border", "thin",
+                "chip_tooltip_border_color", "#74E9AE", "transition_in", "slide_bottom_fade",
+                "transition_out", "fade"));
+        builtin("cutout", "Cutout", classic, Json.fields(
+                "motif", "cutout", "motif_secondary_color", "#FE765E", "placement", "top_left",
+                "background", "#FCF4D6", "opacity", 100, "corner", "small", "padding", "roomy", "shadow", "strong",
+                "border", "medium", "border_color", "#25211D", "accent_style", "none", "label", "category",
+                "icon_color", "#25211D", "title_color", "#22211D", "text_color", "#22211D",
+                "font", "google:Manrope", "title_font", "google:Space Grotesk", "title_font_weight", "bold",
+                "button_font", "google:Space Grotesk", "button_shape", "pill", "button_style", "solid",
+                "button_background", "#ADCAFF", "button_text_color", "#22211D",
+                "button_focus_background", "#FE765E", "button_focus_text_color", "#22211D",
+                "chip_shape", "pill", "chip_font", "google:Space Grotesk", "chip_focus_background", "#FE765E",
+                "chip_focus_text_color", "#22211D", "chip_focus_border_color", "#25211D",
+                "chip_tooltip_background", "#FCF4D6", "chip_tooltip_text_color", "#22211D",
+                "chip_tooltip_border", "medium", "chip_tooltip_border_color", "#25211D",
+                "transition_in", "slide_left_fade", "transition_out", "fade"));
+        builtin("louver", "Louver", classic, Json.fields(
+                "motif", "louver", "motif_secondary_color", "#82A1AB", "placement", "bottom_right",
+                "background", "#10171C", "opacity", 100, "corner", "medium", "padding", "roomy", "shadow", "strong",
+                "border", "thin", "border_color", "#6C7981", "accent_style", "none", "icon_color", "#64F7E3",
+                "title_color", "#F1FAFA", "text_color", "#E2EFEE", "font", "google:Manrope",
+                "title_font", "google:Space Grotesk", "title_font_weight", "bold",
+                "button_font", "google:Space Grotesk", "button_shape", "square", "button_style", "solid",
+                "button_background", "#303D48", "button_text_color", "#F1FAFA",
+                "button_focus_background", "#64F7E3", "button_focus_text_color", "#10171C",
+                "chip_shape", "rounded", "chip_font", "google:Space Grotesk", "chip_focus_background", "#64F7E3",
+                "chip_focus_text_color", "#10171C", "chip_focus_border_color", "#EBFFFF",
+                "chip_tooltip_background", "#10171C", "chip_tooltip_text_color", "#F1FAFA",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#64F7E3",
+                "transition_in", "slide_right_fade", "transition_out", "fade"));
+        builtin("form-club", "Form Club", classic, Json.fields(
+                "motif", "form_club", "motif_secondary_color", "#EC5134", "placement", "bottom_left",
+                "background", "#F8EED8", "opacity", 100, "corner", "none", "padding", "roomy", "shadow", "none",
+                "border", "thick", "border_color", "#1C232E", "accent_style", "none", "label", "category",
+                "icon_color", "#1C232E", "title_color", "#182231", "text_color", "#182231",
+                "font", "google:Manrope", "title_font", "google:Space Grotesk", "title_font_weight", "bold",
+                "title_text_scale", 115, "button_font", "google:Space Grotesk", "button_shape", "pill",
+                "button_style", "outline", "button_background", "#F8EED8", "button_text_color", "#182231",
+                "button_focus_background", "#1C232E", "button_focus_text_color", "#F8EED8",
+                "chip_shape", "rectangle", "chip_font", "google:Space Grotesk", "chip_focus_background", "#1C232E",
+                "chip_focus_text_color", "#F8EED8", "chip_focus_border_color", "#EC5134",
+                "chip_tooltip_background", "#1C232E", "chip_tooltip_text_color", "#F8EED8",
+                "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#EC5134",
+                "transition_in", "slide_left_fade", "transition_out", "fade"));
+        builtin("thread", "Thread", classic, Json.fields(
+                "background", "#151B21", "opacity", 95, "corner", "medium", "border", "thin", "border_color", "#3F464D", "shadow", "soft", "accent_style", "none", "title_color", "#F6F8FC", "text_color", "#C7CDD3", "motif", "thread", "placement", "top_right", "padding", "roomy", "surface", "flat", "icon_color", "#8AE1CF", "font", "google:Manrope", "title_font", "google:Manrope", "title_font_weight", "semibold", "body_font", "google:Manrope", "button_font", "google:Manrope", "button_font_weight", "bold", "button_style", "outline", "button_shape", "rounded", "button_background", "#293337", "button_text_color", "#C7CDD3", "button_focus_background", "#8AE1CF", "button_focus_text_color", "#151B21", "chip_shape", "rounded", "chip_font", "google:Manrope", "chip_focus_background", "#8AE1CF", "chip_focus_text_color", "#151B21", "chip_focus_border_color", "#8AE1CF", "chip_tooltip_background", "#1D242C", "chip_tooltip_text_color", "#F6F8FC", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#3F464D", "transition_in", "fade", "transition_out", "fade"));
+        builtin("sidecar", "Sidecar", classic, Json.fields(
+                "background", "#F6FCFF", "opacity", 100, "corner", "medium", "border_color", "#047394", "shadow", "soft", "accent_style", "none", "title_color", "#092B43", "text_color", "#1B3F56", "motif", "sidecar", "placement", "top_right", "padding", "roomy", "surface", "flat", "icon_color", "#047394", "font", "google:Space Grotesk", "title_font", "google:Space Grotesk", "title_font_weight", "bold", "body_font", "google:Manrope", "button_font", "google:Space Grotesk", "button_font_weight", "bold", "button_style", "solid", "button_shape", "rounded", "button_background", "#DCEFF6", "button_text_color", "#092B43", "button_focus_background", "#047394", "button_focus_text_color", "#F6FCFF", "chip_shape", "rounded", "chip_font", "google:Space Grotesk", "chip_focus_background", "#047394", "chip_focus_text_color", "#F6FCFF", "chip_focus_border_color", "#047394", "chip_tooltip_background", "#F6FCFF", "chip_tooltip_text_color", "#092B43", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#047394", "transition_in", "slide_right_fade", "transition_out", "fade"));
+        builtin("proof", "Proof", classic, Json.fields(
+                "background", "#F4F4ED", "opacity", 100, "corner", "none", "border", "medium", "border_color", "#212220", "accent_style", "none", "title_color", "#212220", "text_color", "#212220", "label", "category", "motif", "proof", "placement", "top_left", "padding", "roomy", "surface", "flat", "icon_color", "#20221F", "font", "google:Manrope", "title_font", "google:Manrope", "title_font_weight", "extrabold", "body_font", "google:Manrope", "button_font", "google:Manrope", "button_font_weight", "bold", "button_style", "outline", "button_shape", "square", "button_background", "#DADBD4", "button_text_color", "#212220", "button_focus_background", "#20221F", "button_focus_text_color", "#F4F4ED", "chip_shape", "rectangle", "chip_font", "google:Manrope", "chip_focus_background", "#20221F", "chip_focus_text_color", "#F4F4ED", "chip_focus_border_color", "#212220", "chip_tooltip_font", "mono", "chip_tooltip_corner", "none", "chip_tooltip_background", "#20221F", "chip_tooltip_text_color", "#F4F4ED", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#212220", "transition_in", "fade", "transition_out", "fade"));
+        builtin("lowlight", "Lowlight", classic, Json.fields(
+                "background", "#211319", "opacity", 95, "corner", "large", "border", "thin", "border_color", "#4A393D", "shadow", "soft", "accent_style", "none", "title_color", "#FFE5D6", "text_color", "#D1B8AD", "label", "category", "motif", "lowlight", "placement", "bottom_right", "padding", "roomy", "surface", "flat", "icon_color", "#FFAB87", "font", "google:Manrope", "title_font", "google:Manrope", "title_font_weight", "semibold", "body_font", "google:Manrope", "button_font", "google:Manrope", "button_font_weight", "semibold", "button_style", "outline", "button_shape", "square", "button_background", "#392329", "button_text_color", "#D1B8AD", "button_focus_background", "#FFAB87", "button_focus_text_color", "#211319", "chip_shape", "rounded", "chip_font", "google:Manrope", "chip_focus_background", "#FFAB87", "chip_focus_text_color", "#211319", "chip_focus_border_color", "#FFAB87", "chip_tooltip_background", "#2C1A21", "chip_tooltip_text_color", "#FFE5D6", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#FFAB87", "transition_in", "fade", "transition_out", "fade"));
+        builtin("bookmark", "Bookmark", classic, Json.fields(
+                "background", "#132849", "opacity", 95, "border", "thin", "border_color", "#5C6A7B", "shadow", "soft", "accent_style", "none", "title_color", "#FFF8E8", "text_color", "#E4E0D5", "label", "category", "motif", "bookmark", "placement", "top_right", "padding", "roomy", "surface", "flat", "icon_color", "#F2DB91", "font", "google:Manrope", "title_font", "google:Fraunces", "title_font_weight", "semibold", "body_font", "google:Manrope", "button_font", "google:Manrope", "button_font_weight", "bold", "button_style", "outline", "button_shape", "square", "button_background", "#203657", "button_text_color", "#FFF8E8", "button_focus_background", "#F2DB91", "button_focus_text_color", "#132849", "chip_shape", "rounded", "chip_font", "google:Fraunces", "chip_focus_background", "#F2DB91", "chip_focus_text_color", "#132849", "chip_focus_border_color", "#F2DB91", "chip_tooltip_font", "google:Fraunces", "chip_tooltip_background", "#1A3257", "chip_tooltip_text_color", "#FFF8E8", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#F2DB91", "transition_in", "slide_top_fade", "transition_out", "fade"));
+        builtin("selvedge", "Selvedge", classic, Json.fields(
+                "background", "#293953", "opacity", 100, "corner", "medium", "border", "thin", "border_color", "#6A7583", "shadow", "strong", "accent_style", "none", "title_color", "#FFF8E8", "text_color", "#E8E3D8", "motif", "selvedge", "placement", "bottom_left", "padding", "roomy", "surface", "gradient", "gradient_stops", "#38475F@0,#293953@50,#212E43@100", "icon_color", "#FFB680", "font", "google:Space Grotesk", "title_font", "google:Space Grotesk", "title_font_weight", "bold", "body_font", "google:Manrope", "button_font", "google:Space Grotesk", "button_font_weight", "bold", "button_style", "solid", "button_shape", "rounded", "button_background", "#394C6E", "button_text_color", "#FFF8E8", "button_focus_background", "#FFB680", "button_focus_text_color", "#293953", "chip_shape", "rounded", "chip_font", "google:Space Grotesk", "chip_focus_background", "#FFB680", "chip_focus_text_color", "#293953", "chip_focus_border_color", "#FFF8E8", "chip_tooltip_background", "#223047", "chip_tooltip_text_color", "#FFF8E8", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#FFB680", "transition_in", "grow_fade", "transition_out", "fade"));
+        builtin("mist", "Mist", classic, Json.fields(
+                "background", "#E9E7FB", "opacity", 95, "corner", "large", "border", "thin", "border_color", "#F4F2FD", "shadow", "soft", "accent_style", "none", "title_color", "#25204D", "text_color", "#383261", "motif", "mist", "placement", "top_right", "padding", "roomy", "surface", "sweep", "gradient_stops", "#F8C7C0@0,#E9E7FB@58,#C7C1E3@100", "icon_color", "#51418E", "font", "google:Manrope", "title_font", "google:Manrope", "title_font_weight", "extrabold", "body_font", "google:Manrope", "button_font", "google:Manrope", "button_font_weight", "bold", "button_style", "solid", "button_shape", "pill", "button_background", "#F4F3FD", "button_text_color", "#25204D", "button_focus_background", "#51418E", "button_focus_text_color", "#F6F5FE", "chip_shape", "pill", "chip_font", "google:Manrope", "chip_focus_background", "#51418E", "chip_focus_text_color", "#F6F5FE", "chip_focus_border_color", "#FFFFFF", "chip_tooltip_background", "#F4F3FD", "chip_tooltip_text_color", "#25204D", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#C7C1E3", "transition_in", "fade", "transition_out", "fade"));
+        builtin("terrazzo", "Terrazzo", classic, Json.fields(
+                "background", "#F9F0D8", "opacity", 100, "corner", "medium", "border", "thin", "border_color", "#CFCFB8", "shadow", "soft", "accent_style", "none", "title_color", "#173E3B", "text_color", "#2A4F4B", "motif", "terrazzo", "placement", "bottom_right", "padding", "roomy", "surface", "flat", "icon_color", "#135753", "font", "google:Space Grotesk", "title_font", "google:Space Grotesk", "title_font_weight", "bold", "body_font", "google:Manrope", "button_font", "google:Space Grotesk", "button_font_weight", "bold", "button_style", "solid", "button_shape", "rounded", "button_background", "#DED9BD", "button_text_color", "#173E3B", "button_focus_background", "#135753", "button_focus_text_color", "#F9F0D8", "chip_shape", "rounded", "chip_font", "google:Space Grotesk", "chip_focus_background", "#135753", "chip_focus_text_color", "#F9F0D8", "chip_focus_border_color", "#173E3B", "chip_tooltip_background", "#F9F0D8", "chip_tooltip_text_color", "#173E3B", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#135753", "transition_in", "slide_bottom_fade", "transition_out", "fade"));
+        builtin("reserve", "Reserve", classic, Json.fields(
+                "background", "#351F32", "opacity", 95, "corner", "large", "border", "thin", "border_color", "#F2D3A4", "shadow", "strong", "accent_style", "none", "title_color", "#FFF1DC", "text_color", "#E8D5BF", "label", "category", "motif", "reserve", "placement", "bottom_right", "padding", "roomy", "surface", "flat", "icon_color", "#F2D3A4", "font", "google:Manrope", "title_font", "google:Fraunces", "title_font_weight", "semibold", "body_font", "google:Manrope", "button_font", "google:Fraunces", "button_font_weight", "semibold", "button_style", "underline", "button_shape", "rounded", "button_background", "#543149", "button_text_color", "#FFF1DC", "button_focus_background", "#F2D3A4", "button_focus_text_color", "#351F32", "chip_shape", "pill", "chip_font", "google:Fraunces", "chip_focus_background", "#F2D3A4", "chip_focus_text_color", "#351F32", "chip_focus_border_color", "#FFF1DC", "chip_tooltip_font", "google:Fraunces", "chip_tooltip_background", "#2A1728", "chip_tooltip_text_color", "#FFF1DC", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#F2D3A4", "transition_in", "fade", "transition_out", "fade"));
+        builtin("cove", "Cove", classic, Json.fields(
+                "background", "#083E59", "opacity", 95, "corner", "large", "border", "thin", "border_color", "#336177", "shadow", "soft", "accent_style", "none", "title_color", "#F1FCFC", "text_color", "#D3EEF0", "label", "category", "motif", "cove", "placement", "bottom_right", "padding", "roomy", "surface", "flat", "icon_color", "#79EEE2", "font", "google:Manrope", "title_font", "google:Manrope", "title_font_weight", "extrabold", "body_font", "google:Manrope", "button_font", "google:Manrope", "button_font_weight", "bold", "button_style", "solid", "button_shape", "pill", "button_background", "#105371", "button_text_color", "#F1FCFC", "button_focus_background", "#79EEE2", "button_focus_text_color", "#083E59", "chip_shape", "rounded", "chip_font", "google:Manrope", "chip_focus_background", "#79EEE2", "chip_focus_text_color", "#083E59", "chip_focus_border_color", "#79EEE2", "chip_tooltip_background", "#0A4663", "chip_tooltip_text_color", "#F1FCFC", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#79EEE2", "transition_in", "slide_bottom_fade", "transition_out", "fade"));
+        builtin("sprint", "Sprint", classic, Json.fields(
+                "background", "#18191C", "opacity", 100, "border", "thin", "border_color", "#5E5E5C", "shadow", "strong", "accent_style", "none", "title_color", "#FAF7EB", "text_color", "#E3DFD3", "label", "category", "motif", "sprint", "placement", "bottom_left", "padding", "roomy", "surface", "flat", "icon_color", "#FF7447", "font", "google:Barlow Condensed", "title_font", "google:Barlow Condensed", "title_font_weight", "bold", "title_text_scale", 120, "body_font", "google:Manrope", "button_font", "google:Barlow Condensed", "button_font_weight", "bold", "button_text_scale", 110, "button_style", "solid", "button_shape", "square", "button_background", "#2F3035", "button_text_color", "#FAF7EB", "button_focus_background", "#FF7447", "button_focus_text_color", "#18191C", "chip_shape", "rectangle", "chip_font", "google:Barlow Condensed", "chip_font_weight", "bold", "chip_text_scale", 110, "chip_focus_background", "#FF7447", "chip_focus_text_color", "#18191C", "chip_focus_border_color", "#FAF7EB", "chip_tooltip_font", "google:Barlow Condensed", "chip_tooltip_corner", "small", "chip_tooltip_background", "#23252A", "chip_tooltip_text_color", "#FAF7EB", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#FF7447", "transition_in", "slide_left_fade", "transition_out", "slide_left"));
+        builtin("cobalt", "Cobalt", classic, Json.fields(
+                "background", "#163BBF", "opacity", 100, "corner", "large", "border", "thin", "border_color", "#3F5EC9", "shadow", "strong", "accent_style", "none", "title_color", "#F3F8FF", "text_color", "#E3EDFF", "label", "category", "motif", "cobalt", "placement", "top_right", "padding", "roomy", "surface", "flat", "icon_color", "#F6F6EC", "font", "google:Space Grotesk", "title_font", "google:Space Grotesk", "title_font_weight", "bold", "body_font", "google:Manrope", "button_font", "google:Space Grotesk", "button_font_weight", "bold", "button_style", "outline", "button_shape", "pill", "button_background", "#264BC9", "button_text_color", "#F3F8FF", "button_focus_background", "#F6F6EC", "button_focus_text_color", "#163BBF", "chip_shape", "pill", "chip_font", "google:Space Grotesk", "chip_focus_background", "#F6F6EC", "chip_focus_text_color", "#163BBF", "chip_focus_border_color", "#F6F6EC", "chip_tooltip_background", "#12309E", "chip_tooltip_text_color", "#F3F8FF", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#F6F6EC", "transition_in", "grow_fade", "transition_out", "fade"));
+        builtin("halftone", "Halftone", classic, Json.fields(
+                "background", "#FFE15F", "opacity", 100, "border", "medium", "border_color", "#222127", "shadow", "strong", "accent_style", "none", "title_color", "#222127", "text_color", "#222127", "label", "category", "motif", "halftone", "placement", "top_left", "padding", "roomy", "surface", "flat", "icon_color", "#222127", "font", "google:Barlow Condensed", "title_font", "google:Barlow Condensed", "title_font_weight", "bold", "title_text_scale", 120, "body_font", "google:Manrope", "button_font", "google:Barlow Condensed", "button_font_weight", "bold", "button_text_scale", 110, "button_style", "outline", "button_shape", "rounded", "button_background", "#FFE15F", "button_text_color", "#222127", "button_focus_background", "#222127", "button_focus_text_color", "#FFE15F", "chip_shape", "rounded", "chip_font", "google:Barlow Condensed", "chip_font_weight", "bold", "chip_text_scale", 110, "chip_focus_background", "#222127", "chip_focus_text_color", "#FFE15F", "chip_focus_border_color", "#222127", "chip_tooltip_font", "google:Barlow Condensed", "chip_tooltip_background", "#222127", "chip_tooltip_text_color", "#FFE15F", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#FFE15F", "transition_in", "slide_top_fade", "transition_out", "fade"));
+        builtin("fringe", "Fringe", classic, Json.fields(
+                "background", "#181829", "opacity", 100, "corner", "large", "border", "thin", "border_color", "#434353", "shadow", "strong", "accent_style", "none", "title_color", "#FFFAFF", "text_color", "#E4E0EE", "motif", "fringe", "placement", "bottom_right", "padding", "roomy", "surface", "flat", "icon_color", "#91F3FF", "font", "google:Space Grotesk", "title_font", "google:Space Grotesk", "title_font_weight", "bold", "body_font", "google:Manrope", "button_font", "google:Space Grotesk", "button_font_weight", "bold", "button_style", "solid", "button_shape", "rounded", "button_background", "#292945", "button_text_color", "#FFFAFF", "button_focus_background", "#91F3FF", "button_focus_text_color", "#181829", "chip_shape", "pill", "chip_font", "google:Space Grotesk", "chip_focus_background", "#FFFAFF", "chip_focus_text_color", "#181829", "chip_focus_border_color", "#91F3FF", "chip_tooltip_background", "#212138", "chip_tooltip_text_color", "#FFFAFF", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#91F3FF", "transition_in", "grow_fade", "transition_out", "fade"));
+        builtin("satsuma", "Satsuma", classic, Json.fields(
+                "background", "#FFF1DF", "opacity", 100, "corner", "large", "border_color", "#B43516", "shadow", "soft", "accent_style", "none", "title_color", "#351A12", "text_color", "#351A12", "motif", "satsuma", "placement", "top_right", "padding", "roomy", "surface", "flat", "icon_color", "#B43516", "font", "google:Manrope", "title_font", "google:Manrope", "title_font_weight", "extrabold", "body_font", "google:Manrope", "button_font", "google:Manrope", "button_font_weight", "bold", "button_style", "solid", "button_shape", "rounded", "button_background", "#F6DBBD", "button_text_color", "#351A12", "button_focus_background", "#B43516", "button_focus_text_color", "#FFF1DF", "chip_shape", "rounded", "chip_font", "google:Manrope", "chip_focus_background", "#B43516", "chip_focus_text_color", "#FFF1DF", "chip_focus_border_color", "#B43516", "chip_tooltip_background", "#FFF1DF", "chip_tooltip_text_color", "#351A12", "chip_tooltip_border", "thin", "chip_tooltip_border_color", "#B43516", "transition_in", "slide_top_fade", "transition_out", "fade"));
     }
 
     final String id, name;

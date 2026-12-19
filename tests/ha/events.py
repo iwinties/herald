@@ -125,6 +125,12 @@ async def exercise(hass, a, b, root):
         _ev_repairs.RESTART_SETTLE_S = 0
         flow = await _ev_repairs.async_create_fix_flow(hass, box.issue_id(), issue.data)
         flow.hass = hass
+        # Opening via RepairsFlowManager passes {"issue_id": ...}: must render cleanly without probing.
+        with patch.object(_ev_adb, "probe_tcp", AsyncMock(return_value="unreachable")) as open_probe:
+            opened = await flow.async_step_init({"issue_id": box.issue_id()})
+            assert opened["type"] == "form" and opened["errors"] == {}, opened
+            assert open_probe.await_count == 0
+
         with patch.object(_ev_adb, "probe_tcp", AsyncMock(return_value="unreachable")):
             a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
             res = await flow.async_step_init({})
@@ -159,10 +165,55 @@ async def exercise(hass, a, b, root):
 
         await box.async_refresh()
         assert ir.async_get(hass).async_get_issue("herald", box.issue_id()) is None
+
+        # Disabling offline warnings via HA's real RepairsFlowManager:
+        # 1) async_init renders cleanly without probing or erroring;
+        # 2) submitting disable_offline_warnings=True saves False without probing/ADB and clears the issue.
+        from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+
+        a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+        await box.async_refresh()
+        issue2 = ir.async_get(hass).async_get_issue("herald", box.issue_id())
+        assert issue2 is not None and issue2.translation_key == "not_receiving", issue2
+        repairs_mgr = RepairsFlowManager(hass)
+        with patch.object(_ev_adb, "probe_tcp", AsyncMock(return_value="unreachable")) as disable_probe, \
+                patch.object(_ev_adb, "restart_receiver_over_adb", AsyncMock(return_value="ok")) as disable_restart:
+            opened_mgr = await repairs_mgr.async_init("herald", context={"issue_id": box.issue_id()})
+            assert opened_mgr["type"] == "form" and opened_mgr["errors"] == {}, opened_mgr
+            assert disable_probe.await_count == 0 and disable_restart.await_count == 0
+            res = await repairs_mgr.async_configure(opened_mgr["flow_id"], {"disable_offline_warnings": True})
+            await hass.async_block_till_done()
+            assert res["type"] == "create_entry", res
+            assert disable_probe.await_count == 0 and disable_restart.await_count == 0
+        assert box.entry.options.get("offline_warnings_enabled") is False
+        assert ir.async_get(hass).async_get_issue("herald", box.issue_id()) is None
+
+        # Subsequent offline polls do not re-create not_receiving while disabled (but still track unreachable_since).
+        a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+        await box.async_refresh()
+        assert box.unreachable_since is not None
+        assert ir.async_get(hass).async_get_issue("herald", box.issue_id()) is None
+
+        # Re-enabling offline warnings allows not_receiving again; turning it off via options immediately clears it.
+        hass.config_entries.async_update_entry(
+            box.entry, options={**saved_nr_options, "offline_warnings_enabled": True}
+        )
+        await hass.async_block_till_done()
+        a.next["GET", "status"] = (500, {"ok": False, "error": "request failed"})
+        await box.async_refresh()
+        assert ir.async_get(hass).async_get_issue("herald", box.issue_id()) is not None
+        hass.config_entries.async_update_entry(
+            box.entry, options={**saved_nr_options, "offline_warnings_enabled": False}
+        )
+        await hass.async_block_till_done()
+        assert ir.async_get(hass).async_get_issue("herald", box.issue_id()) is None
+        print("PASS per-TV offline_warnings_enabled suppresses not_receiving, clears open issues immediately, and disables cleanly from the repair")
     finally:
         _ev_repairs.RESTART_SETTLE_S = orig_settle
         herald_const.NOT_RECEIVING_AFTER = 900
         hass.config_entries.async_update_entry(box.entry, options=saved_nr_options)
+        await hass.async_block_till_done()
+        await box.async_refresh()
     print("PASS a TV that stops answering while on raises a repair that clears when it answers")
     a.emit("card.button", id="new", button="ok")
     await until(
@@ -1479,6 +1530,7 @@ async def exercise(hass, a, b, root):
     # Older receivers also supply enough to join the observations without another request.
     from custom_components.herald.diagnostics import CARD_REASONS
     assert "dnd" in CARD_REASONS
+    a.flags["diagnostics_v1"] = False
     a.emit("card.shown", id="private-feed", ms=17)
     a.emit("card.media", id="private-feed", kind="image", state="shown", ms=32)
     a.emit("card.media", id="private-feed", kind="video", state="playing", ms=1200)
@@ -1489,6 +1541,8 @@ async def exercise(hass, a, b, root):
     calls = len(a.calls)
     exported = await report()
     assert calls == len(a.calls)
+    a.flags["diagnostics_v1"] = True
+    await box.async_refresh()
     assert exported["status"]["last_camera"] == {
         "state": "ended", "reason": "expired", "display_ms": 17, "still_ms": 32,
         "first_frame_ms": 1200, "playback": "playing",
@@ -1666,7 +1720,14 @@ async def exercise(hass, a, b, root):
     ], rk_state.attributes
     rk_reg = er.async_get(hass).async_get("event.east_netflix")
     assert rk_reg is not None and rk_reg.unique_id == f"{box.entry.entry_id}_remote_key_netflix"
-    assert (await report())["remote_keys"]["revision"] == 1
+    rk_report = await report()
+    assert rk_report["remote_keys"] == {
+        "learning": False,
+        "pro_required": True,
+        "revision": 1,
+        "key_count": 2,
+    }, rk_report["remote_keys"]
+    assert "Netflix" not in str(rk_report) and "G20 remote" not in str(rk_report)
     a.emit("remote.key", key="netflix", name="Netflix", gesture="single_press")
     await until(lambda: state("event", "netflix").attributes.get("event_type") == "single_press")
     a.emit(
@@ -1728,6 +1789,39 @@ async def exercise(hass, a, b, root):
     assert shortcut_state.state == "on" and shortcut_state.attributes["provider"] == "addon", shortcut_state
     await until(lambda: state("event", "netflix") is not None and state("event", "netflix").state != "unavailable")
     assert box.remote_keys["revision"] == 4
+    # The provider already exists on an older TV. A receiver update adds pause without a reload.
+    from homeassistant.exceptions import HomeAssistantError
+
+    assert state("switch", "pause_remote_shortcuts") is None
+    shortcut = {**addon_on, "paused": False, "filter_reason": "idle", "mode": "off",
+                "active": 0, "filtering": False}
+    a.flags["remote_shortcut"] = shortcut
+    await box.async_refresh()
+    await until(lambda: state("switch", "pause_remote_shortcuts") is not None)
+    pause_id = state("switch", "pause_remote_shortcuts").entity_id
+    assert hass.states.get(pause_id).state == "off"
+    assert state("binary_sensor", "remote_shortcut").state == "on"
+    assert state("binary_sensor", "remote_shortcut").attributes["filter_reason"] == "idle"
+    for command, value in (("turn_on", True), ("turn_off", False)):
+        await hass.services.async_call("switch", command, {"entity_id": pause_id}, blocking=True)
+        assert a.seen("PUT", "remote_keys/pause")[-1] == {"paused": value}
+        assert hass.states.get(pause_id).state == ("on" if value else "off")
+        health = state("binary_sensor", "remote_shortcut")
+        assert health.state == "on" and health.attributes["paused"] is value
+        assert health.attributes["active"] == 0 and health.attributes["keys"] == 2
+        assert health.attributes["filtering"] is False and box.remote_keys["revision"] == 4
+    a.next["PUT", "remote_keys/pause"] = (409, {"ok": False, "error": "shortcut off"})
+    try:
+        await hass.services.async_call("switch", "turn_on", {"entity_id": pause_id}, blocking=True)
+        raise AssertionError("failed pause must surface")
+    except HomeAssistantError:
+        assert hass.states.get(pause_id).state == "off"
+    shortcut.update(paused=True, mode="hold_back", enabled=False, bound=False, filter_reason="paused")
+    a.emit("remote_shortcut.changed", paused=True)
+    await until(lambda: hass.states.get(pause_id).state == "on")
+    assert state("binary_sensor", "remote_shortcut").state == "off"
+    assert box.shortcut_off_since is None and not box._shortcut_needs_service(shortcut)
+    print("PASS pause switch on upgrade, idle diagnostics, resume, failure and TV-side pause")
     # Gone (add-on uninstalled): the cache is dropped and the entities stay, unavailable.
     fetches = len(a.seen("GET", "remote_keys"))
     a.flags["remote_keys_v1"] = False
@@ -1735,6 +1829,7 @@ async def exercise(hass, a, b, root):
     await box.async_refresh()
     await until(lambda: state("event", "netflix").state == "unavailable")
     assert box.remote_keys is None
+    assert hass.states.get(pause_id).state == "unavailable"
     assert state("binary_sensor", "remote_shortcut").state == "unavailable"
     assert er.async_get(hass).async_get("event.east_netflix") is not None, "automations keep their entity"
     await box.async_refresh()
@@ -2111,6 +2206,285 @@ async def exercise(hass, a, b, root):
         await confirm(box.device_id, 702)
         assert lost.await_count == 1 and lost.await_args.args[:2] == ("POST", "buttons/confirm")
     print("PASS single-use, bounded, source-specific HA button receipts without stale metadata or write retries")
+
+    # T04: Honest video_transports gating (Option 4) + outbound stream_push_v1 relay (Option 3).
+    from types import SimpleNamespace
+    from homeassistant.components.camera import Camera, CameraCapabilities, StreamType
+    from custom_components.herald import push_stream as ps, webrtc as rtc
+
+    sample_jpeg = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\xff\xd9"
+
+    class _FakeWebRtcOnlyCam(Camera):
+        def __init__(self):
+            super().__init__()
+            self.entity_id = "camera.ring_doorbell_test"
+            self._attr_name = "Ring Doorbell"
+
+        @property
+        def camera_capabilities(self):
+            return CameraCapabilities({StreamType.WEB_RTC})
+
+        def async_get_webrtc_client_configuration(self):
+            return SimpleNamespace(to_frontend_dict=lambda: {"configuration": {"iceServers": []}})
+
+    fake_cam = _FakeWebRtcOnlyCam()
+    hass.states.async_set(fake_cam.entity_id, "idle", {"friendly_name": "Ring Doorbell"})
+    saved_transports = a.flags.get("video_transports")
+    saved_b_transports = b.flags.get("video_transports")
+    try:
+        # (1) TV omitting "webrtc" in video_transports auto-cascades WebRTC-only camera to push (never sends webrtc)
+        #     and rejects explicit transport=webrtc.
+        a.flags["video_transports"] = ["direct", "push", "mjpeg", "snapshot", "fallback"]
+        await box.async_refresh()
+        with patch("custom_components.herald.webrtc.get_camera_from_entity_id", return_value=fake_cam), \
+             patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)):
+            res_auto = await hass.services.async_call(
+                "herald",
+                "show_card",
+                {
+                    "device_id": box.device_id,
+                    "id": "push_auto_1",
+                    "title": "Front Door",
+                    "video": {"camera": fake_cam.entity_id, "transport": "auto"},
+                },
+                blocking=True,
+                return_response=True,
+            )
+            assert res_auto[box.device_id]["ok"] is True, res_auto
+            sent_auto = a.seen("POST", "cards")[-1]["video"]
+            assert "push" in sent_auto and "token" in sent_auto["push"] and "webrtc" not in sent_auto, sent_auto
+
+            res_bad_rtc = await hass.services.async_call(
+                "herald",
+                "show_card",
+                {
+                    "device_id": box.device_id,
+                    "id": "push_bad_rtc",
+                    "title": "Front Door",
+                    "video": {"camera": fake_cam.entity_id, "transport": "webrtc"},
+                },
+                blocking=True,
+                return_response=True,
+            )
+            assert res_bad_rtc[box.device_id]["ok"] is False, res_bad_rtc
+            assert "WebRTC" in res_bad_rtc[box.device_id]["error"], res_bad_rtc
+
+        # (2) Timed card with webrtc + push + fallback attaches fallback.push and pumps JPEG frames on stream.opened,
+        #     then stops cleanly on stream.closed and forgets token on stream.retired.
+        a.flags["video_transports"] = ["direct", "webrtc", "whep", "push", "mjpeg", "snapshot", "fallback"]
+        await box.async_refresh()
+        with patch("custom_components.herald.webrtc.get_camera_from_entity_id", return_value=fake_cam), \
+             patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)), \
+             patch("homeassistant.components.camera.async_get_image", new=AsyncMock(return_value=SimpleNamespace(content=sample_jpeg))):
+            res_fb = await hass.services.async_call(
+                "herald",
+                "show_card",
+                {
+                    "device_id": box.device_id,
+                    "id": "rtc_fb_push",
+                    "title": "Front Door",
+                    "style": {"duration": 20},
+                    "video": {"camera": fake_cam.entity_id, "transport": "auto"},
+                },
+                blocking=True,
+                return_response=True,
+            )
+            assert res_fb[box.device_id]["ok"] is True, res_fb
+            sent_fb = a.seen("POST", "cards")[-1]["video"]
+            assert "webrtc" in sent_fb and "token" in sent_fb["webrtc"], sent_fb
+            fb_tok = sent_fb["fallback"]["push"]["token"]
+            assert isinstance(fb_tok, str) and len(fb_tok) >= 22, sent_fb
+
+            a.stream_live[fb_tok] = 1
+            a.stream_frames.clear()
+            a.emit("stream.opened", id="rtc_fb_push", token=fb_tok, attempt=1)
+            await until(lambda: any(tok == fb_tok and att == 1 and data == sample_jpeg for tok, att, data in a.stream_frames))
+
+            a.emit("stream.closed", id="rtc_fb_push", token=fb_tok, attempt=1)
+            await until(lambda: box.push_streams.get(fb_tok, {}).get("task") is None)
+            a.emit("stream.retired", tokens=[fb_tok])
+            await until(lambda: fb_tok not in box.push_streams)
+
+        # (2b) ffmpeg stream-to-JPEG pump path posts extracted JPEG frames and terminates subprocess cleanly.
+        class _FakeStdout:
+            def __init__(self, payload):
+                self._chunks = [payload, b""]
+
+            async def read(self, _n):
+                if self._chunks:
+                    return self._chunks.pop(0)
+                return b""
+
+        class _FakeProc:
+            def __init__(self, payload):
+                self.stdout = _FakeStdout(payload)
+                self.returncode = None
+                self.terminated = False
+
+            def terminate(self):
+                self.terminated = True
+                self.returncode = 0
+
+            def kill(self):
+                self.terminated = True
+                self.returncode = -9
+
+            async def wait(self):
+                self.returncode = 0
+                return 0
+
+        fake_proc = _FakeProc(sample_jpeg + sample_jpeg)
+        ff_tok = ps.bind(box, {"push": {"camera": fake_cam.entity_id}})["push"]["token"]
+        a.stream_live[ff_tok] = 2
+        a.stream_frames.clear()
+        with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value="rtsp://10.0.0.9/live")), \
+             patch("custom_components.herald.push_stream.shutil.which", return_value="/usr/bin/ffmpeg"), \
+             patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=fake_proc)):
+            a.emit("stream.opened", id="ff_test", token=ff_tok, attempt=2)
+            await until(lambda: any(tok == ff_tok and att == 2 and data == sample_jpeg for tok, att, data in a.stream_frames))
+            await until(lambda: box.push_streams.get(ff_tok, {}).get("task") is None)
+            assert fake_proc.terminated or fake_proc.returncode == 0
+        a.emit("stream.retired", tokens=[ff_tok])
+        await until(lambda: ff_tok not in box.push_streams)
+
+        # (3) Explicit transport=push works on both show_card and show_monitor.
+        with patch("custom_components.herald.webrtc.get_camera_from_entity_id", return_value=fake_cam):
+            res_card_push = await hass.services.async_call(
+                "herald",
+                "show_card",
+                {
+                    "device_id": box.device_id,
+                    "id": "explicit_push_card",
+                    "title": "Push Card",
+                    "video": {"camera": fake_cam.entity_id, "transport": "push"},
+                },
+                blocking=True,
+                return_response=True,
+            )
+            assert res_card_push[box.device_id]["ok"] is True, res_card_push
+            assert "push" in a.seen("POST", "cards")[-1]["video"]
+
+            res_mon_push = await hass.services.async_call(
+                "herald",
+                "show_monitor",
+                {
+                    "device_id": box.device_id,
+                    "id": "explicit_push_mon",
+                    "streams": [{"camera": fake_cam.entity_id, "transport": "push"}],
+                },
+                blocking=True,
+                return_response=True,
+            )
+            assert res_mon_push[box.device_id]["ok"] is True, res_mon_push
+            mon_streams = a.seen("POST", "monitors")[-1]["streams"]
+            assert len(mon_streams) == 1 and "push" in mon_streams[0] and "token" in mon_streams[0]["push"], mon_streams
+        print("PASS honest video_transports gating, fallback.push, ffmpeg/snapshot push pumps, and explicit transport=push")
+
+        # (4) push_stream stats transitions: ffmpeg, snapshot fallback, duplicate/cancelled/replaced runs,
+        #     expected 'stop' (404/409) vs transport 'error' (500), stale-run guard, and zero PII leakage.
+        from custom_components.herald.diagnostics import push_stream_summary
+
+        box.push_stream_stats = ps.stats()
+        ps.close_all(box)
+        await asyncio.sleep(0.05)
+        assert push_stream_summary(box.push_stream_stats, box.push_streams) is None
+
+        # (4a) ffmpeg run -> opens=1, ffmpeg_runs=1, snapshot_fallbacks=0, frames_sent>=1, closes=1, last_mode=ffmpeg
+        st_tok = ps.bind(box, {"push": {"camera": fake_cam.entity_id}})["push"]["token"]
+        a.stream_live[st_tok] = 1
+        a.stream_frames.clear()
+        proc_ok = _FakeProc(sample_jpeg)
+        with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value="rtsp://user:secret@10.0.0.9/live")), \
+             patch("custom_components.herald.push_stream.shutil.which", return_value="/usr/bin/ffmpeg"), \
+             patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=proc_ok)):
+            ps.start_opened(box, {"token": st_tok, "attempt": 1})
+            # Duplicate/stale attempt must NOT increment opens or closes.
+            ps.start_opened(box, {"token": st_tok, "attempt": 1})
+            ps.start_opened(box, {"token": st_tok, "attempt": 0})
+            ps.start_opened(box, {"token": "unknown_token_not_bound", "attempt": 1})
+            await until(lambda: box.push_stream_stats["frames_sent"] >= 1 and box.push_streams[st_tok]["task"] is None)
+        st = box.push_stream_stats
+        assert st["opens"] == 1 and st["closes"] == 1 and st["ffmpeg_runs"] == 1 and st["snapshot_fallbacks"] == 0, st
+        assert st["frames_sent"] == 1 and st["frame_errors"] == 0, st
+        assert st["last_mode"] == "ffmpeg" and st["last_error"] is None, st
+        assert type(st["last_first_frame_ms"]) is int and st["last_first_frame_ms"] >= 0, st
+
+        # (4b) ffmpeg missing -> snapshot fallback increments snapshot_fallbacks (NOT ffmpeg_runs) and tracks last_first_frame_ms from pump start
+        a.stream_live[st_tok] = 2
+        with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value="rtsp://user:secret@10.0.0.9/live")), \
+             patch("custom_components.herald.push_stream.shutil.which", return_value=None), \
+             patch("homeassistant.components.camera.async_get_image", new=AsyncMock(return_value=SimpleNamespace(content=sample_jpeg))):
+            ps.start_opened(box, {"token": st_tok, "attempt": 2})
+            await until(lambda: box.push_stream_stats["frames_sent"] >= 2)
+            ps.handle_closed(box, {"token": st_tok, "attempt": 2})
+            await until(lambda: box.push_streams[st_tok]["task"] is None)
+        assert st["opens"] == 2 and st["closes"] == 2 and st["ffmpeg_runs"] == 1 and st["snapshot_fallbacks"] == 1, st
+        assert st["last_mode"] == "snapshot" and st["last_error"] is None and st["frame_errors"] == 0, st
+        assert type(st["last_first_frame_ms"]) is int and st["last_first_frame_ms"] >= 0, st
+
+        # (4c) Expected 'stop' (HTTP 404) does NOT increment frame_errors and records last_error='stopped'
+        a.stream_live.pop(st_tok, None)  # causes 404 unknown token -> _post_frame returns 'stop'
+        with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)), \
+             patch("homeassistant.components.camera.async_get_image", new=AsyncMock(return_value=SimpleNamespace(content=sample_jpeg))):
+            ps.start_opened(box, {"token": st_tok, "attempt": 3})
+            await until(lambda: box.push_streams[st_tok]["task"] is None)
+        assert st["opens"] == 3 and st["closes"] == 3 and st["frame_errors"] == 0 and st["last_error"] == "stopped", st
+
+        # (4d) Transport error (HTTP 500) increments frame_errors and records last_error='frame_post_failed'
+        a.stream_live[st_tok] = 4
+        a.broken["POST", f"streams/{st_tok}/frame"] = (500, {"ok": False, "error": "request failed"})
+        try:
+            with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value=None)), \
+                 patch("homeassistant.components.camera.async_get_image", new=AsyncMock(return_value=SimpleNamespace(content=sample_jpeg))), \
+                 patch.object(ps, "SNAPSHOT_INTERVAL", 0.01):
+                ps.start_opened(box, {"token": st_tok, "attempt": 4})
+                await until(lambda: box.push_streams[st_tok]["task"] is None)
+        finally:
+            a.broken.pop(("POST", f"streams/{st_tok}/frame"), None)
+        assert st["opens"] == 4 and st["closes"] == 4 and st["frame_errors"] >= 3 and st["last_error"] == "frame_post_failed", st
+
+        # (4e) Replaced/cancelled older run increments closes once per admitted run and NEVER overwrites newer run's last_*
+        slow_started = asyncio.Event()
+        release_slow = asyncio.Event()
+
+        async def slow_src(hass_arg, ent):
+            slow_started.set()
+            await release_slow.wait()
+            raise RuntimeError("late old run failure")
+
+        a.stream_live[st_tok] = 6
+        with patch("homeassistant.components.camera.async_get_stream_source", side_effect=slow_src):
+            ps.start_opened(box, {"token": st_tok, "attempt": 5})
+            await asyncio.wait_for(slow_started.wait(), timeout=2)
+        # Replace attempt 5 with attempt 6 running ffmpeg cleanly:
+        proc_rep = _FakeProc(sample_jpeg)
+        with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value="rtsp://10.0.0.9/live")), \
+             patch("custom_components.herald.push_stream.shutil.which", return_value="/usr/bin/ffmpeg"), \
+             patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=proc_rep)):
+            ps.start_opened(box, {"token": st_tok, "attempt": 6})
+            release_slow.set()
+            await until(lambda: box.push_streams[st_tok]["task"] is None)
+            await asyncio.sleep(0.05)
+        assert st["opens"] == 6 and st["closes"] == 6, st
+        assert st["last_mode"] == "ffmpeg" and st["last_error"] is None, st
+        assert st["last_error"] in (None, *ps.LAST_ERRORS), st
+
+        ps_summary = push_stream_summary(box.push_stream_stats, box.push_streams)
+        assert ps_summary is not None and ps_summary["opens"] == 6 and ps_summary["closes"] == 6, ps_summary
+        assert fake_cam.entity_id not in str(ps_summary) and st_tok not in str(ps_summary) and "10.0.0.9" not in str(ps_summary)
+        ps.handle_retired(box, {"tokens": [st_tok]})
+        print("PASS push_stream stats counters, replacement/stale-run guard, stop vs error, and privacy")
+    finally:
+        if saved_transports is None:
+            a.flags.pop("video_transports", None)
+        else:
+            a.flags["video_transports"] = saved_transports
+        if saved_b_transports is None:
+            b.flags.pop("video_transports", None)
+        else:
+            b.flags["video_transports"] = saved_b_transports
+        await box.async_refresh()
+        ps.close_all(box)
 
 
 if __name__ == "__main__":

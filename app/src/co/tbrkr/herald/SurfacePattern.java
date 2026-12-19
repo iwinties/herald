@@ -18,6 +18,20 @@ final class SurfacePattern extends GradientDrawable {
     private Ink ink;
     private CardLight light;
     private RectF bounds;
+    private MotifCanvas motifCanvas;
+    private Map<String, Object> motifStyle;
+    private String motifSurface; // null | "card" | "chip" | "tile"
+    private String motifAccentHex;
+    private int motifSlot;
+    private boolean motifFocused;
+    private LookMotif.LiveLevel motifLevel = LookMotif.LiveLevel.idleDefault();
+    private LookMotif.MotionPose motifPartPose;
+
+    void setMotifPartPose(LookMotif.MotionPose pose) {
+        if (motifPartPose == pose) return;
+        motifPartPose = pose;
+        invalidateSelf();
+    }
 
     void lightVisible(boolean visible) {
         if (light != null) light.visible(visible);
@@ -25,9 +39,52 @@ final class SurfacePattern extends GradientDrawable {
 
     void configureCard(Map<String,Object> style, int height, int accent, int background, int alpha) {
         lightVisible(false);
+        if (LookMotif.isActive(style)) {
+            motifStyle = style;
+            motifSurface = "card";
+            motifAccentHex = LookMotif.rgbHex(accent & 0xffffff);
+            motifLevel = LookMotif.LiveLevel.idleDefault();
+            if (motifCanvas == null) motifCanvas = new MotifCanvas();
+            light = null;
+            ink = null;
+            invalidateSelf();
+            return;
+        }
+        motifSurface = null;
+        motifStyle = null;
         light = CardLight.create(this, style, height, alpha);
         if (light != null && bounds == null) bounds = new RectF();
         configure(style, height, accent, background, alpha);
+    }
+
+    void configureMotifChip(Map<String, Object> style, String accentHex, LookMotif.LiveLevel level) {
+        motifStyle = style;
+        motifSurface = "chip";
+        motifAccentHex = accentHex;
+        motifLevel = level != null ? level : LookMotif.LiveLevel.idleDefault();
+        if (motifCanvas == null) motifCanvas = new MotifCanvas();
+        light = null;
+        ink = null;
+        invalidateSelf();
+    }
+
+    void configureMotifTile(Map<String, Object> style, String accentHex, int slotIdx, boolean focused, LookMotif.LiveLevel level) {
+        motifStyle = style;
+        motifSurface = "tile";
+        motifAccentHex = accentHex;
+        motifSlot = slotIdx;
+        motifFocused = focused;
+        motifLevel = level != null ? level : LookMotif.LiveLevel.idleDefault();
+        if (motifCanvas == null) motifCanvas = new MotifCanvas();
+        light = null;
+        ink = null;
+        invalidateSelf();
+    }
+
+    void clearMotif() {
+        motifSurface = null;
+        motifStyle = null;
+        motifPartPose = null;
     }
 
     void configure(Map<String,Object> style, int height, int accent, int background, int alpha) {
@@ -35,9 +92,36 @@ final class SurfacePattern extends GradientDrawable {
         invalidateSelf();
     }
 
+    private boolean stateFill;
+
+    // Switching GradientDrawable from a gradient to setColor can leave the
+    // old shader attached on Android TV. Replace both stops and suppress the
+    // resting decoration until this state ends.
+    void setChipStateFill(int argb) {
+        stateFill = true;
+        setGradientType(LINEAR_GRADIENT);
+        setColors(new int[]{argb, argb});
+        invalidateSelf();
+    }
+
+    void restoreChipDetails() { stateFill = false; }
+
     @Override public void draw(Canvas canvas) {
+        if (motifSurface != null && motifStyle != null && motifCanvas != null) {
+            android.graphics.Rect b = getBounds();
+            if (b.isEmpty()) return;
+            boolean hud = !"card".equals(motifSurface);
+            LookMotif.MotifPalette pal = LookMotif.MotifPalette.resolve(motifStyle, motifAccentHex, hud);
+            LookMotif.DrawList dl = "card".equals(motifSurface)
+                    ? LookMotif.buildCard(pal, motifStyle, b.width(), b.height(), motifLevel)
+                    : "tile".equals(motifSurface)
+                            ? LookMotif.buildTile(pal, motifStyle, b.width(), b.height(), motifSlot, motifFocused, motifLevel)
+                            : LookMotif.buildChip(pal, motifStyle, b.width(), b.height(), motifLevel);
+            motifCanvas.draw(canvas, dl, b.left, b.top, b.width(), b.height(), getAlpha(), motifPartPose);
+            return;
+        }
         super.draw(canvas);
-        if (getBounds().isEmpty()) return;
+        if (stateFill || getBounds().isEmpty()) return;
         if (ink != null) {
             ink.bounds.set(getBounds());
             ink.draw(canvas, ink.bounds, getCornerRadius(), getAlpha());

@@ -3,11 +3,12 @@ import time
 
 import voluptuous as vol
 from homeassistant.components.repairs import RepairsFlow
+from homeassistant.helpers import selector
 
 from . import adb_updater
 from .client import ApiError, HeraldClient
 from .const import PORT
-from .coordinator import SHORTCUT_PROVIDERS, is_tizen_edition, shortcut_provider
+from .coordinator import SHORTCUT_PROVIDERS, is_non_android_edition, shortcut_provider
 
 RESTART_SETTLE_S = 5.0
 # After turning the remote shortcut on, check the TV's status up to 8 times, 1 s apart, all within 8 s
@@ -15,6 +16,11 @@ RESTART_SETTLE_S = 5.0
 SHORTCUT_VERIFY_ATTEMPTS = 8
 SHORTCUT_VERIFY_DELAY_S = 1.0
 SHORTCUT_VERIFY_TIMEOUT_S = 8.0
+
+
+def _is_submitted(user_input) -> bool:
+    """True only on form submission; RepairsFlowManager.async_init passes {'issue_id': ...} on open."""
+    return user_input is not None and "issue_id" not in user_input
 
 
 async def _note_adb(entry, exc=None):
@@ -29,7 +35,7 @@ class AddressRepair(RepairsFlow):
 
     async def async_step_init(self, user_input=None):
         errors = {}
-        if user_input is not None:
+        if _is_submitted(user_input):
             entry = self.hass.config_entries.async_get_entry(
                 self.address_data["entry_id"]
             )
@@ -99,7 +105,7 @@ class ShortcutRepair(RepairsFlow):
 
     async def async_step_init(self, user_input=None):
         errors = {}
-        if user_input is not None:
+        if _is_submitted(user_input):
             entry = self.hass.config_entries.async_get_entry(self.shortcut_data.get("entry_id"))
             box = getattr(entry, "runtime_data", None) if entry is not None else None
             if entry is None or box is None:
@@ -186,9 +192,9 @@ class OverlayRepair(RepairsFlow):
         if entry is None:
             return self.async_abort(reason="unknown_entry")
         box = getattr(entry, "runtime_data", None)
-        if is_tizen_edition(getattr(box, "data", None)):
+        if is_non_android_edition(getattr(box, "data", None)):
             return self.async_abort(reason="unsupported_edition")
-        if user_input is not None:
+        if _is_submitted(user_input):
             options = entry.options or {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
@@ -223,9 +229,9 @@ class UsageStatsRepair(RepairsFlow):
         if entry is None:
             return self.async_abort(reason="unknown_entry")
         box = getattr(entry, "runtime_data", None)
-        if is_tizen_edition(getattr(box, "data", None)):
+        if is_non_android_edition(getattr(box, "data", None)):
             return self.async_abort(reason="unsupported_edition")
-        if user_input is not None:
+        if _is_submitted(user_input):
             options = entry.options or {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
@@ -260,9 +266,9 @@ class MediaListenerRepair(RepairsFlow):
         if entry is None:
             return self.async_abort(reason="unknown_entry")
         box = getattr(entry, "runtime_data", None)
-        if is_tizen_edition(getattr(box, "data", None)):
+        if is_non_android_edition(getattr(box, "data", None)):
             return self.async_abort(reason="unsupported_edition")
-        if user_input is not None:
+        if _is_submitted(user_input):
             options = entry.options or {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
@@ -296,10 +302,10 @@ class AdbRepair(RepairsFlow):
         if entry is None:
             return self.async_abort(reason="unknown_entry")
         box = getattr(entry, "runtime_data", None)
-        if is_tizen_edition(getattr(box, "data", None)):
+        if is_non_android_edition(getattr(box, "data", None)):
             return self.async_abort(reason="unsupported_edition")
         errors = {}
-        if user_input is not None:
+        if _is_submitted(user_input):
             options = entry.options or {}
             try:
                 key_path, _ = await adb_updater.ensure_adb_key(
@@ -336,7 +342,13 @@ class NotReceivingRepair(RepairsFlow):
         if entry is None or box is None:
             return self.async_abort(reason="unknown_entry")
         errors = {}
-        if user_input is not None:
+        if _is_submitted(user_input):
+            if user_input.get("disable_offline_warnings"):
+                self.hass.config_entries.async_update_entry(
+                    entry,
+                    options={**(entry.options or {}), "offline_warnings_enabled": False},
+                )
+                return self.async_create_entry(data={})
             await box.async_refresh()
             if box.last_update_success:
                 return self.async_create_entry(data={})
@@ -346,7 +358,7 @@ class NotReceivingRepair(RepairsFlow):
             )
             if (
                 reach != "unreachable"
-                and not is_tizen_edition(box.data)
+                and not is_non_android_edition(box.data)
                 and options.get("adb_update_enabled")
                 and options.get("adb_restart_enabled", True)
             ):
@@ -371,7 +383,13 @@ class NotReceivingRepair(RepairsFlow):
             errors["base"] = "offline" if reach == "unreachable" else "not_running"
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({}),
+            data_schema=vol.Schema(
+                {
+                    vol.Optional(
+                        "disable_offline_warnings", default=False
+                    ): selector.BooleanSelector(),
+                }
+            ),
             errors=errors,
             description_placeholders={"name": entry.title},
         )

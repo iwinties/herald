@@ -6,11 +6,13 @@ import android.graphics.Color;
 import android.graphics.Point;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 
 import static co.tbrkr.herald.PairingText.px;
 import android.hardware.display.DisplayManager;
@@ -90,10 +92,11 @@ final class PairingWindow {
             this.sh = sh;
             this.seconds = seconds;
             this.deviceName = deviceName;
-            int[] bounds = layout.body, window = layout.window;
+            setBackgroundColor(0xA6060A12);
+            int[] bounds = layout.body;
             width = layout.column;
             int full = bounds[2], height = bounds[3];
-            int x = bounds[0] - window[0], y = bounds[1] - window[1];
+            int x = bounds[0], y = bounds[1];
             int spread = px(sh, 16), radius = px(sh, 30);
             View shadow = new View(context);
             shadow.setBackground(shape(0x8c000000, radius + spread));
@@ -112,14 +115,36 @@ final class PairingWindow {
                     new int[]{BLUE, paired ? BLUE : 0xff7b5cff});
             badgeShape.setCornerRadius(px(sh, 10));
             badge.setBackground(badgeShape);
-            place(body, badge, (width - badgeSize + 1) / 2, layout.badgeY, badgeSize, badgeSize);
-            line(fittedLabel(context.getString(paired ? R.string.paired : R.string.pair_client, client), 30, Color.WHITE,
-                    Typeface.DEFAULT_BOLD), layout.titleY, 45);
+            String heading = context.getString(paired ? R.string.paired : R.string.pair_client, client);
+            TextView title = fittedLabel(heading, 30, Color.WHITE, Typeface.DEFAULT_BOLD);
+            title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            TextPaint measurePaint = new TextPaint(title.getPaint());
+            measurePaint.setTextSize(px(sh, 30));
+            int padding = px(sh, 30);
+            int badgeGap = px(sh, 12);
+            int maxTitleW = Math.max(1, width - 2 * padding - badgeSize - badgeGap);
+            int naturalW = (int) Math.ceil(android.text.Layout.getDesiredWidth(heading, measurePaint));
+            int titleW = Math.max(1, Math.min(maxTitleW, naturalW + px(sh, 4)));
+
+            LinearLayout header = new LinearLayout(context);
+            header.setOrientation(LinearLayout.HORIZONTAL);
+            header.setGravity(Gravity.CENTER_HORIZONTAL | Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams badgeParams = new LinearLayout.LayoutParams(badgeSize, badgeSize);
+            badgeParams.gravity = Gravity.CENTER_VERTICAL;
+            badgeParams.rightMargin = badgeGap;
+            header.addView(badge, badgeParams);
+            LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(titleW, px(sh, 45));
+            titleParams.gravity = Gravity.CENTER_VERTICAL;
+            header.addView(title, titleParams);
+
+            int headerY = paired ? (height - px(sh, 45)) / 2 : layout.badgeY + px(sh, 14);
+            line(header, headerY, 45);
             if (paired) return;
+            int subtitleY = headerY + px(sh, 45) + px(sh, 18);
             line(fittedLabel(roleLabel(context, role), 18, role == Auth.Role.MANAGER ? 0xffffd166 : 0xbfffffff, Typeface.DEFAULT_BOLD),
-                    layout.subtitleY, 30);
+                    subtitleY, 30);
             line(label(context.getString(R.string.fingerprint, TlsIdentity.grouped(fingerprint)), 15, Color.WHITE, Typeface.MONOSPACE),
-                    layout.subtitleY + px(sh, 30), 23);
+                    subtitleY + px(sh, 30) + px(sh, 6), 23);
             String groups = PairingText.groups(code);
             for (int i = 0; i < layout.boxes.length; i++) {
                 int[] box = layout.boxes[i];
@@ -213,17 +238,14 @@ final class PairingWindow {
                     layout = PairingText.layout(size.x, size.y);
                 }
             }
-            int[] window = layout.window;
             Panel panel = new Panel(layout, size.y, client, code, deviceName, seconds, fingerprint, role, qr);
             WindowManager.LayoutParams params = new WindowManager.LayoutParams(
-                    window[2] - window[0], window[3] - window[1],
+                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                             | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
                     PixelFormat.TRANSLUCENT);
             params.gravity = Gravity.TOP | Gravity.LEFT;
-            params.x = window[0];
-            params.y = window[1];
             if (Build.VERSION.SDK_INT >= 30) params.setFitInsetsTypes(0);
             else params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
             try {

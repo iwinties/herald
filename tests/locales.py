@@ -58,6 +58,27 @@ def main():
     ha = strings(HA / "strings.json")
     tv = resources()
     assert ha == strings(HA / "translations/en.json")
+    assert (HA / "strings.json").read_bytes() == (HA / "translations/en.json").read_bytes()
+    camera_result_key = "options.step.camera_result.description"
+    expected_camera_placeholders = sorted(re.findall(r"\{[^{}]+\}", ha[camera_result_key]))
+    assert expected_camera_placeholders == sorted(
+        ["{outcome}", "{preparation}", "{still}", "{timing}", "{transport}", "{backup}", "{previous}"]
+    ), expected_camera_placeholders
+    for lang in ("en", "de", "es", "fr", "it", "ru"):
+        loc = strings(HA / f"translations/{lang}.json")
+        check(ha, loc, lang)
+        actual_placeholders = sorted(re.findall(r"\{[^{}]+\}", loc[camera_result_key]))
+        assert actual_placeholders == expected_camera_placeholders, (lang, actual_placeholders)
+        retry = loc["options.step.import_limit.menu_options.check_import"]
+        assert "**" + retry + "**" in loc["common.pro_import_play"], lang
+        assert "Google Play" in loc["common.pro_play"], lang
+        assert "Herald Complete" in loc["common.pro_purchase"], lang
+        assert "HRLD1" in loc["common.pro_web"], lang
+        assert "Supporter" in loc["common.pro_purchase"] and "TV Pro" in loc["common.pro_purchase"], lang
+        assert re.findall(r"\d+\.\d+", loc["common.pro_purchase"].replace(",", ".")) == ["19.99", "5.99"], lang
+        if lang != "en":
+            assert loc["config.step.user.title"] != ha["config.step.user.title"], lang
+    print(f"PASS 6-locale HA parity ({len(ha)} strings each): en, de, es, fr, it, ru")
     # These copy checks moved here with the corresponding text from Setup.java.
     for word in ("before pairing", "fingerprints", "Play edition", "revoke access", "Uninstall Herald",
                  "https://github.com/iwinties/herald/blob/main/docs/PRIVACY.md",
@@ -70,7 +91,7 @@ def main():
         android = resources("" if language == "en" else "-" + language)
         suffix = "" if language == "en" else "-" + language
         scenes = ElementTree.parse(APP / f"res/values{suffix}/showcase.xml").getroot()
-        expected = {"aurora_glass": 4, "glass_orchid": 3, "northern_lights": 4, "marquee": 5, "levitate": 3}
+        expected = {"lamps": 2}
         assert [scene.attrib["name"] for scene in scenes] == ["showcase_" + key for key in expected]
         for scene, buttons in zip(scenes, expected.values(), strict=True):
             assert len(scene) == (0 if language == "en" else 3 + buttons)

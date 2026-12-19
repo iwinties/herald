@@ -53,6 +53,23 @@ jobs:
       - name: Run Herald Worker and Studio tests
         if: ${{ hashFiles('pro-worker/test/worker.test.mjs') != '' }}
         run: node --test pro-worker/test/*.test.mjs
+      - name: Run LG webOS receiver and installer tests
+        if: ${{ hashFiles('webos/receiver/tests/check_node12_compat.js') != '' }}
+        run: |
+          node webos/receiver/tests/check_node12_compat.js
+          node webos/receiver/ui/build-look-engine.mjs
+          node --test webos/receiver/tests/*.test.js
+          rm -rf webos/receiver/ui/dist
+          bash webos/installer/build.sh
+      - name: Run Samsung Tizen receiver core tests
+        if: ${{ hashFiles('tizen/receiver/tests/Herald.Receiver.Tests.csproj') != '' }}
+        run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          if command -v dotnet >/dev/null 2>&1; then
+            dotnet run --project tizen/receiver/tests/Herald.Receiver.Tests.csproj
+          else
+            echo "dotnet SDK not present on runner; skipping Tizen core test suite"
+          fi
       - name: Run Studio browser tests
         if: ${{ hashFiles('pro-worker/test/*-smoke.py') != '' }}
         shell: bash

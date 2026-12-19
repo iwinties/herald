@@ -1,5 +1,20 @@
 {
   "title": "Herald",
+  "common": {
+    "pro_all": "Herald Pro está activo en todos los televisores compatibles ({count}).",
+    "pro_some": "Herald Pro está activo en {count} de {total} televisores compatibles.",
+    "pro_free": "Todos los televisores compatibles usan la versión gratuita ({total}).",
+    "pro_legacy": "Televisores que necesitan Herald 0.7.0 o posterior para Pro · {count}.",
+    "pro_saved": "Licencia del hogar guardada. Se sincronizará cuando vincules un televisor.",
+    "pro_empty": "Aún no hay televisores vinculados.",
+    "pro_play": "En un televisor con Google Play, abre Herald y elige Herald Pro para comprar o restaurar tu compra. Home Assistant comparte una licencia del hogar sin conexión existente con tus televisores vinculados.",
+    "pro_purchase": "[Comprar Herald Supporter (19,99 USD en un pago único, incluye Herald Complete móvil) o TV Pro (5,99 USD en un pago único)]({url})",
+    "pro_web": "Desbloquea todos los televisores vinculados sin conexión: {purchase} y pega abajo la licencia del hogar (HRLD1) copiada. También puedes elegir Herald Pro → Activate by phone en un televisor con la edición de GitHub. Home Assistant comparte la licencia con tus televisores vinculados.",
+    "pro_import_play": "Activa Herald Pro en el televisor y elige **Volver a comprobar este televisor**.",
+    "pro_import_web": "{purchase} y elige **Herald Pro** abajo para pegar la licencia del hogar (HRLD1) copiada.",
+    "pro_offline": "No se pudo conectar con el televisor. Comprueba la conexión e inténtalo de nuevo.",
+    "pro_still_free": "El televisor sigue informando de la versión gratuita."
+  },
   "config": {
     "step": {
       "user": {
@@ -17,13 +32,23 @@
         "title": "Añadir un televisor",
         "data": {
           "host": "Dirección del televisor",
-          "port": "Puerto"
+          "port": "Puerto",
+          "pairing_secret": "Secreto de emparejamiento (opcional)"
         },
-        "description": "En el televisor, abre Herald → Setup. Introduce aquí el nombre del host y el puerto en campos separados."
+        "description": "En el televisor, abre Herald → Setup. Introduce aquí el nombre del host y el puerto en campos separados.",
+        "data_description": {
+          "pairing_secret": "Pega un secreto de arranque del instalador o de invitación de administrador (hb_… o hi_…) para emparejar sin leer un código en el televisor. Déjalo vacío para mostrar un código de 6 dígitos."
+        }
       },
       "confirm": {
         "title": "Vincular {name}",
-        "description": "Activa el televisor con la dirección {host}. Continúa para que aparezca en pantalla un código de vinculación de seis dígitos."
+        "description": "Activa el televisor con la dirección {host}. Continúa para que aparezca en pantalla un código de vinculación de seis dígitos.",
+        "data": {
+          "pairing_secret": "Secreto de emparejamiento (opcional)"
+        },
+        "data_description": {
+          "pairing_secret": "Pega un secreto de arranque del instalador o de invitación de administrador (hb_… o hi_…) para emparejar sin leer un código en el televisor. Déjalo vacío para mostrar un código de 6 dígitos."
+        }
       },
       "code": {
         "title": "Introduce el código de vinculación del televisor",
@@ -43,7 +68,10 @@
       "other_app": "Otra aplicación ha respondido sin HTTPS. PiPup también usa el puerto 7979. En el televisor, abre Herald → Setup, elige Use port e introduce aquí el nuevo puerto.",
       "existing_code": "Ya hay un código en el televisor. Úsalo solo si has iniciado la vinculación en el televisor o en Home Assistant. De lo contrario, espera dos minutos y vuelve a empezar.",
       "overlay_required": "En Android TV, activa Show cards over other apps en Herald → Setup. En Fire TV, abre Herald, elige Pairing & clients → Pair an app or script y vuelve a intentarlo aquí con el código del televisor.",
-      "pairing_locked": "La vinculación está bloqueada temporalmente. Vuelve a intentarlo dentro de un minuto."
+      "pairing_locked": "La vinculación está bloqueada temporalmente. Vuelve a intentarlo dentro de un minuto.",
+      "wrong_secret": "Este secreto de emparejamiento no se aceptó. Compruébalo e inténtalo de nuevo.",
+      "already_paired": "Este televisor ya está emparejado. Usa una invitación remota de un administrador emparejado o empareja con un código de 6 dígitos en el televisor.",
+      "remote_pairing_unsupported": "Actualiza Herald en este televisor para usar secretos de emparejamiento remoto."
     },
     "abort": {
       "wrong_device": "Este televisor no coincide con el que vinculaste.",
@@ -94,14 +122,16 @@
           "adb_updates": "Actualizaciones de la aplicación del televisor (ADB)",
           "adb_recovery": "Recuperar el acceso directo del mando (ADB)",
           "init": "Volver a Herald",
-          "adb_remote": "Botones del mando (ADB)"
+          "adb_remote": "Botones del mando (ADB)",
+          "offline_warnings": "Avisos de desconexión"
         },
         "menu_option_descriptions": {
           "remote_keys": "Asigna una acción a una pulsación corta o larga.",
           "tv_control": "Permite el control desde Home Assistant.",
           "adb_updates": "Configura las actualizaciones y la recuperación.",
           "adb_recovery": "Vuelve a activar los botones del mando mediante ADB.",
-          "adb_remote": "Ejecuta automatizaciones junto con la acción normal del televisor."
+          "adb_remote": "Ejecuta automatizaciones junto con la acción normal del televisor.",
+          "offline_warnings": "Avisar cuando este televisor deje de responder."
         }
       },
       "studio": {
@@ -282,6 +312,17 @@
         },
         "submit": "Guardar ajustes"
       },
+      "offline_warnings": {
+        "title": "Avisos de desconexión",
+        "description": "Home Assistant crea una reparación si **{name}** deja de responder durante 15 minutos con la pantalla encendida. Desactiva esta opción si este televisor o dispositivo de streaming se queda sin corriente por completo al apagarse, por ejemplo desde un proyector, un puerto USB del televisor o un enchufe inteligente.",
+        "data": {
+          "offline_warnings_enabled": "Avisar cuando este televisor deje de responder"
+        },
+        "data_description": {
+          "offline_warnings_enabled": "Desactívalo para silenciar el aviso cuando este televisor deje de responder. Cualquier aviso activo desaparecerá de inmediato."
+        },
+        "submit": "Guardar ajustes"
+      },
       "adb_updates": {
         "title": "Actualizaciones de la aplicación del televisor (ADB)",
         "submit": "Guardar ajustes",
@@ -456,21 +497,69 @@
       },
       "adb_remote": {
         "title": "Botones del mando (ADB)",
-        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Herald busca los botones disponibles y detecta los seleccionados mientras el televisor está encendido. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
+        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Los botones detectados crean entidades de evento de botón en Home Assistant para este televisor para usarlas en automatizaciones — no abren el HUD sin una automatización, y Android sigue realizando la acción habitual de cada botón. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Permitir la detección de botones por ADB",
           "port": "Puerto TCP de ADB"
         }
       },
-      "adb_remote_source": {
+      "adb_remote_setup": {
         "title": "Botones del mando (ADB)",
+        "description": "Úsalo solo en una red de confianza. ADB da acceso a la consola y puede enviar datos sin cifrar. Los botones detectados crean entidades de evento de botón en Home Assistant para este televisor para usarlas en automatizaciones — no abren el HUD sin una automatización, y Android sigue realizando la acción habitual de cada botón. Desactiva la opción para detenerlo.\n\nADB · MD5 · {fingerprint}",
+        "data": {
+          "enabled": "Permitir la detección de botones por ADB",
+          "port": "Puerto TCP de ADB"
+        }
+      },
+      "adb_remote_menu": {
+        "title": "Botones del mando (ADB)",
+        "description": "{status}\n\nLos botones detectados crean entidades de evento de botón en Home Assistant para este televisor para usarlas en automatizaciones. Android sigue realizando la acción habitual de cada botón.",
+        "menu_options": {
+          "adb_remote_detect": "Detectar un botón",
+          "adb_remote_remove": "Eliminar botones",
+          "adb_remote_manual": "Elegir botones manualmente",
+          "adb_remote_setup": "Puerto y supervisión",
+          "tv_settings": "Volver a los ajustes del televisor"
+        },
+        "menu_option_descriptions": {
+          "adb_remote_detect": "Pulsa un botón del mando en los próximos 20 segundos.",
+          "adb_remote_remove": "Dejar de supervisar uno o más botones guardados.",
+          "adb_remote_manual": "Elegir entre las capacidades de entrada declaradas si no estás frente al televisor.",
+          "adb_remote_setup": "Cambiar el puerto ADB o desactivar la supervisión."
+        }
+      },
+      "adb_remote_detect": {
+        "title": "Detectar un botón del mando (ADB)",
+        "description": "Mantén la pantalla del televisor encendida. Selecciona Iniciar la detección y pulsa un botón del mando en los próximos 20 segundos (como Atrás, Menú, volumen, controles multimedia o un botón de color si tu mando lo tiene). Android seguirá realizando la acción habitual del botón.\n\nBotones seleccionados: {buttons}",
+        "submit": "Iniciar la detección"
+      },
+      "adb_remote_detected": {
+        "title": "Botón detectado",
+        "description": "Detectado **{button}** en {remote}.\n\nBotones seleccionados: {buttons}",
+        "menu_options": {
+          "adb_remote_save": "Guardar botones",
+          "adb_remote_detect": "Detectar otro botón",
+          "tv_settings": "Cancelar"
+        }
+      },
+      "adb_remote_remove": {
+        "title": "Eliminar botones del mando (ADB)",
+        "description": "Selecciona los botones que quieres dejar de supervisar. Si eliminas todos los botones, se desactivará la supervisión por ADB.",
+        "data": {
+          "keys": "Botones a eliminar"
+        },
+        "submit": "Eliminar seleccionados"
+      },
+      "adb_remote_source": {
+        "title": "Elegir una entrada del mando (ADB)",
+        "description": "Selecciona el dispositivo de entrada indicado por Android.",
         "data": {
           "node": "Mando"
         }
       },
       "adb_remote_keys": {
-        "title": "Botones del mando (ADB)",
-        "description": "Elige al menos un botón. Android seguirá realizando la acción habitual, incluso con Atrás.",
+        "title": "Elegir botones manualmente (ADB)",
+        "description": "Elige al menos un botón. Los mandos Bluetooth suelen anunciar botones de color o multimedia que el mando físico no tiene — usa Detectar un botón si tienes dudas. Android seguirá realizando la acción habitual, incluso con Atrás.",
         "data": {
           "keys": "Botones"
         }
@@ -493,6 +582,7 @@
       "design_lookup": "No se puede abrir el tema. Comprueba el código y la conexión o pega el código completo de Design Studio.",
       "design_recheck": "Ha cambiado el plazo para hacer ajustes o el estado de Pro. Revisa la importación antes de volver a confirmarla.",
       "design_update_detail": "Actualiza Herald en el televisor a la versión 0.8.0 o posterior para usar patrones, franjas, efectos de fondo o botones prémium. También puedes usar los ajustes gratuitos de Studio.",
+      "design_update_motifs": "Actualiza Herald en tu televisor para usar motivos de Look o navegación de Look, o elige ajustes gratuitos en Studio.",
       "design_update_typography": "Actualiza Herald en el televisor para personalizar cada texto o usa la versión gratuita de este diseño en Studio.",
       "design_update_icons": "Actualiza Herald en el televisor a la versión 0.8.0 o posterior para mantener visibles los iconos de las esquinas o elige When focused en Studio.",
       "design_update_stops": "Actualiza Herald en el televisor para personalizar los puntos del degradado o elige Reset stops en Studio.",
@@ -518,6 +608,7 @@
       "pro_required": "Para usar disparadores de Home Assistant o más de un botón necesitas Herald Pro.",
       "revision_changed": "Los botones del mando han cambiado en el televisor. Vuelve a abrir este paso.",
       "invalid_key": "El televisor no ha aceptado este botón.",
+      "shortcuts_paused": "Los accesos directos del mando están en pausa. Desactiva «Pause remote shortcuts» en el televisor o en Home Assistant y vuelve a intentarlo.",
       "learning": "El televisor ya está esperando que pulses un botón. Vuelve a intentarlo en un momento.",
       "tv_unreachable": "No se puede conectar con Herald. Comprueba que el televisor esté encendido y que Herald esté recibiendo y vuelve a intentarlo.",
       "monitor_id": "Usa de 1 a 64 letras, números, guiones bajos, puntos o guiones. No empieces con un punto.",
@@ -525,7 +616,10 @@
       "monitor_duplicate": "Elige una entidad distinta para la segunda cámara o el segundo sensor.",
       "monitor_conflict": "Usa un ID libre para el monitor gestionado.",
       "monitor_seconds": "Usa segundos enteros entre 10 y 3600.",
-      "remote_unavailable": "No se encontró ningún mando compatible. Comprueba la conexión, Herald Pro y el acceso a la entrada por ADB."
+      "remote_unavailable": "No se encontró ningún mando compatible. Comprueba la conexión, Herald Pro y el acceso a la entrada por ADB.",
+      "tv_screen_off": "Enciende la pantalla del televisor antes de detectar botones del mando.",
+      "no_adb_button": "No se detectó ningún botón compatible en 20 segundos. Algunos botones (como encendido, Inicio, flechas, OK o botones IR exclusivos del televisor) no son compatibles o no llegan a Android. Prueba con otro botón.",
+      "select_adb_button": "Elige al menos un botón."
     }
   },
   "issues": {
@@ -535,7 +629,13 @@
         "step": {
           "init": {
             "title": "¿Volver a comprobar Herald en {name}?",
-            "description": "Herald lleva 15 minutos sin responder en {name} con el televisor encendido. Elige Enviar para volver a comprobarlo. Si las actualizaciones y el reinicio mediante ADB están activados, Home Assistant también solicitará el reinicio de Herald. Si sigue sin responder, abre Herald en el televisor. Debería volver a recibir solicitudes. Si ves Start receiving en Setup, selecciónalo. Consulta Status → Last stop para conocer el motivo."
+            "description": "Herald lleva 15 minutos sin responder en {name} con el televisor encendido. Elige Enviar para volver a comprobarlo. Si las actualizaciones y el reinicio mediante ADB están activados, Home Assistant también solicitará el reinicio de Herald. Si sigue sin responder, abre Herald en el televisor. Debería volver a recibir solicitudes. Si ves Start receiving en Setup, selecciónalo. Consulta Status → Last stop para conocer el motivo.",
+            "data": {
+              "disable_offline_warnings": "Desactivar los avisos de desconexión para este televisor"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Úsalo si este televisor o dispositivo de streaming se queda sin corriente por completo (por ejemplo, desde un proyector o puerto USB). Puedes volver a activar los avisos en Configurar → Ajustes del televisor → Avisos de desconexión."
+            }
           }
         },
         "error": {
@@ -593,7 +693,7 @@
         },
         "abort": {
           "unknown_entry": "Este televisor ya no está configurado en Home Assistant.",
-          "unsupported_edition": "Este televisor ejecuta Herald para Tizen y no utiliza reparaciones ADB de Android."
+          "unsupported_edition": "Este televisor no utiliza reparaciones ADB de Android."
         }
       }
     },
@@ -612,7 +712,7 @@
         },
         "abort": {
           "unknown_entry": "Este televisor ya no está configurado en Home Assistant.",
-          "unsupported_edition": "Este televisor ejecuta Herald para Tizen y no utiliza reparaciones ADB de Android."
+          "unsupported_edition": "Este televisor no utiliza reparaciones ADB de Android."
         }
       }
     },
@@ -631,7 +731,7 @@
         },
         "abort": {
           "unknown_entry": "Este televisor ya no está configurado en Home Assistant.",
-          "unsupported_edition": "Este televisor ejecuta Herald para Tizen y no utiliza reparaciones ADB de Android."
+          "unsupported_edition": "Este televisor no utiliza reparaciones ADB de Android."
         }
       }
     },
@@ -650,7 +750,7 @@
         },
         "abort": {
           "unknown_entry": "Este televisor ya no está configurado en Home Assistant.",
-          "unsupported_edition": "Este televisor ejecuta Herald para Tizen y no utiliza reparaciones ADB de Android."
+          "unsupported_edition": "Este televisor no utiliza reparaciones ADB de Android."
         }
       }
     },

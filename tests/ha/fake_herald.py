@@ -150,9 +150,21 @@ class FakeHerald:
         self.webrtc_live = {}
         self.webrtc_list_stream = None
         self.webrtc_posts = []
+        self.stream_live = {}
+        self.stream_frames = []
+        self.stream_list_stream = None
+        self.diagnostics_payload = None
+        self.diagnostics_attempts = []
+        self.diagnostics_last_probe = None
+        self.diagnostics_probe_mode = "ok"
+        self.diagnostics_oversized = False
+        self._diagnostic_seq = 0
         self.license_token = None
         self.remote_keys = []
         self.remote_keys_revision = 0
+        self.remote_pairing = not plain
+        self.bootstrap_secret = None
+        self.invites = {}
         self.tv_apps = [
             {"package": "com.example.stream", "label": "Stream", "leanback": True},
             {"package": "com.example.music", "label": "Music", "leanback": True},
@@ -211,6 +223,7 @@ class FakeHerald:
             "shared_replies_v1": True,
             "typography_v1": True,
             "surface_detail_v1": True,
+            "look_motifs_v1": True,
             "gradient_stops_v1": True,
             "style_v5": True,
             "focus_hold_v1": True,
@@ -227,6 +240,9 @@ class FakeHerald:
             "chip_alt_v1": True,
             "tv_state_v1": True,
             "tv_control_v1": True,
+            "remote_pairing_v1": not plain,
+            "stream_push_v1": not plain,
+            "diagnostics_v1": not plain,
             "tv": {
                 "usage_stats_supported": True,
                 "usage_stats_allowed": True,
@@ -277,6 +293,14 @@ class FakeHerald:
             cid = fields.get("id")
             if isinstance(cid, str) and cid in self.cards:
                 self.cards[cid] = {**self.cards[cid], "state": "ended", "reason": fields.get("reason")}
+        if event_type == "card.media" and fields.get("kind") == "video" and self.flags.get("diagnostics_v1") is True:
+            if "diagnostic_seq" not in fields:
+                self._diagnostic_seq += 1
+                fields["diagnostic_seq"] = self._diagnostic_seq
+            elif fields["diagnostic_seq"] is None:
+                fields.pop("diagnostic_seq")
+            elif type(fields["diagnostic_seq"]) is int and fields["diagnostic_seq"] > self._diagnostic_seq:
+                self._diagnostic_seq = fields["diagnostic_seq"]
         self.events.append(
             {
                 "seq": len(self.events) + 1,
@@ -291,6 +315,9 @@ class FakeHerald:
     def restart(self):
         self.stream = secrets.token_hex(8)
         self.events.clear()
+        self.diagnostics_attempts.clear()
+        self.diagnostics_last_probe = None
+        self._diagnostic_seq = 0
         self.wake.set()
         self.wake = asyncio.Event()
 
@@ -343,6 +370,7 @@ class FakeHerald:
         limit = {
             ("POST", "cards"): 1572864,
             ("POST", "announce"): 3145728,
+            ("POST", "streams"): 524288,
             ("PUT", "clips"): 4194304,
             ("PUT", "images"): 2097152,
         }.get((method, group), 65536)
@@ -352,6 +380,7 @@ class FakeHerald:
             ("GET", "info"),
             ("POST", "pair/start"),
             ("POST", "pair/finish"),
+            ("POST", "pair/redeem"),
         }
         if public and "Authorization" in req.headers:
             self.public_auth_seen = True
@@ -367,7 +396,10 @@ class FakeHerald:
             "info": {"GET"},
             "pair/start": {"POST"},
             "pair/finish": {"POST"},
+            "pair/redeem": {"POST"},
             "clients": {"GET"},
+            "clients/invite": {"POST"},
+            "clients/invites": {"GET", "DELETE"},
             "clients/self": {"DELETE"},
             "status": {"GET"},
             "events": {"GET"},
@@ -384,14 +416,18 @@ class FakeHerald:
             "announce": {"POST"},
             "stop": {"POST"},
             "webrtc": {"GET"},
+            "streams": {"GET"},
             "license": {"GET", "POST", "DELETE"},
             "license/export": {"GET"},
             "remote_keys": {"GET", "PUT"},
             "remote_keys/learn": {"POST"},
+            "remote_keys/pause": {"PUT"},
             "tv/apps": {"GET"},
             "tv/artwork": {"GET"},
             "tv/launch": {"POST"},
             "tv/media": {"POST"},
+            "diagnostics": {"GET"} if self.flags.get("diagnostics_v1") else None,
+            "diagnostics/probe": {"POST"} if self.flags.get("diagnostics_v1") else None,
         }.get(path)
         if allowed is None and sep and key and "/" not in key:
             allowed = {
@@ -407,6 +443,10 @@ class FakeHerald:
             allowed = {"POST"} if self.flags.get("monitor_select_v1") else None
         if allowed is None and group == "monitors" and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/motion", key):
             allowed = {"POST"} if self.flags.get("monitor_motion_v1") else None
+        if allowed is None and re.fullmatch(r"clients/invites/[0-9a-f]{8}", path):
+            allowed = {"DELETE"}
+        if allowed is None and group == "streams" and re.fullmatch(r"[A-Za-z0-9_-]{22,64}/frame", key):
+            allowed = {"POST"}
         if not allowed:
             return fail(404, "unknown path")
         if method not in allowed:
@@ -468,6 +508,7 @@ class FakeHerald:
                         "tls": True,
                         "cert_sha256": self.cert_sha256,
                         "pin_sha256": self.pin_sha256,
+                        **({"remote_pairing_v1": True} if self.remote_pairing else {}),
                     }
                 ),
             )
@@ -482,6 +523,75 @@ class FakeHerald:
             self.pairing = False
             self.authenticated = True
             return ok(id=self.identity, token=self.token)
+        if path == "pair/redeem" and method == "POST":
+            client_name = body.get("client") if isinstance(body, dict) else None
+            secret = body.get("secret") if isinstance(body, dict) else None
+            if not isinstance(client_name, str) or not client_name.strip() or len(client_name.strip()) > 64:
+                return fail(400, "bad client")
+            if not isinstance(secret, str) or not re.fullmatch(r"h[bi]_[A-Za-z0-9_-]{43}", secret):
+                return fail(400, "bad secret")
+            if secret.startswith("hb_"):
+                if self.authenticated:
+                    return fail(409, "already paired")
+                if not self.bootstrap_secret:
+                    return fail(404, "no pairing")
+                if not secrets.compare_digest(secret, self.bootstrap_secret):
+                    return fail(403, "wrong secret")
+                self.bootstrap_secret = None
+                self.authenticated = True
+                return ok(id=self.identity, token=self.token, method="bootstrap")
+            matched_id = None
+            for inv_id, inv in list(self.invites.items()):
+                if secrets.compare_digest(secret, inv["secret"]):
+                    matched_id = inv_id
+                    break
+            if not self.invites:
+                return fail(404, "no pairing")
+            if matched_id is None:
+                return fail(403, "wrong secret")
+            inv = self.invites[matched_id]
+            if inv.get("client") and inv["client"] != client_name.strip():
+                return fail(403, "wrong secret")
+            self.invites.pop(matched_id)
+            self.authenticated = True
+            resp = {"id": self.identity, "token": self.token, "method": "invite"}
+            if inv["role"] != "admin":
+                resp["role"] = inv["role"]
+            return ok(**resp)
+        if path == "clients/invite" and method == "POST":
+            role = body.get("role") if isinstance(body, dict) else None
+            if role not in ("sender", "household", "manager", "admin"):
+                return fail(400, "bad role")
+            ttl = body.get("ttl", 300)
+            if type(ttl) is not int or not (30 <= ttl <= 600):
+                return fail(400, "bad request")
+            bound = body.get("client")
+            if bound is not None and (not isinstance(bound, str) or not bound.strip() or len(bound.strip()) > 64):
+                return fail(400, "bad client")
+            if len(self.invites) >= 4:
+                return fail(409, "too many invites")
+            secret = "hi_" + base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+            inv_id = secrets.token_hex(4)
+            self.invites[inv_id] = {"secret": secret, "role": role, "client": bound.strip() if bound else None, "ttl": ttl}
+            fp = " ".join(self.cert_sha256[i : i + 4].upper() for i in range(0, 16, 4))
+            extra = {"client": bound.strip()} if bound else {}
+            return ok(id=inv_id, invite=secret, role=role, expires_in=ttl, cert_sha256=self.cert_sha256, fingerprint=fp, **extra)
+        if path == "clients/invites" and method == "GET":
+            rows = [
+                {"id": k, "role": v["role"], "expires_in": v["ttl"], **({"client": v["client"]} if v.get("client") else {})}
+                for k, v in self.invites.items()
+            ]
+            return ok(invites=rows)
+        if path == "clients/invites" and method == "DELETE":
+            count = len(self.invites)
+            self.invites.clear()
+            return ok(revoked=count)
+        if re.fullmatch(r"clients/invites/[0-9a-f]{8}", path) and method == "DELETE":
+            inv_id = path.rsplit("/", 1)[1]
+            if inv_id not in self.invites:
+                return fail(404, "unknown invite")
+            self.invites.pop(inv_id)
+            return ok()
         if method == "GET" and path == "status":
             return ok(
                 id=self.identity,
@@ -562,6 +672,15 @@ class FakeHerald:
                 learning=False,
                 pro_required=pro_required,
             )
+        if path == "remote_keys/pause" and method == "PUT":
+            shortcut = self.flags.get("remote_shortcut", {})
+            if not self.flags.get("remote_keys_v1") or "paused" not in shortcut:
+                return fail(404, "not available")
+            if not isinstance(body, dict) or set(body) != {"paused"} or type(body["paused"]) is not bool:
+                return fail(400, "bad json")
+            paused = body["paused"]
+            shortcut.update(paused=paused, filtering=False, filter_reason="paused" if paused else "idle")
+            return ok(paused=paused)
         if path == "remote_keys/learn" and method == "POST":
             if not self.flags.get("remote_keys_v1"):
                 return fail(404, "not available")
@@ -589,6 +708,27 @@ class FakeHerald:
             return ok(open=body["open"], monitor_state="none")
         if path == "webrtc":
             return ok(stream=self.webrtc_list_stream or self.stream, tokens=self.webrtc_live)
+        if path == "streams":
+            return ok(stream=self.stream_list_stream or self.stream, tokens=self.stream_live)
+        if group == "streams" and key.endswith("/frame") and method == "POST":
+            stream_tok = key[:-6]
+            if stream_tok not in self.stream_live:
+                return fail(404, "unknown token")
+            active_attempt = self.stream_live[stream_tok]
+            if active_attempt is None:
+                return fail(409, "try later")
+            raw_attempt = req.query.get("attempt")
+            if raw_attempt is not None:
+                if not re.fullmatch(r"[0-9]+", raw_attempt) or int(raw_attempt) <= 0:
+                    return fail(400, "bad frame")
+                if int(raw_attempt) != active_attempt:
+                    return fail(409, "stale attempt")
+            if not isinstance(raw, (bytes, bytearray)) or not (4 <= len(raw) <= 524288):
+                return fail(400, "bad frame")
+            if raw[0] != 0xFF or raw[1] != 0xD8 or b"\xff\xd9" not in raw[max(2, len(raw) - 64):]:
+                return fail(400, "bad frame")
+            self.stream_frames.append((stream_tok, active_attempt, bytes(raw)))
+            return ok(attempt=active_attempt, size=len(raw))
         if group == "webrtc":
             if key not in self.webrtc_offers:
                 return fail(404, "unknown token")
@@ -832,6 +972,87 @@ class FakeHerald:
             )
         if path == "stop":
             return ok()
+        if path == "diagnostics" and method == "GET":
+            if self.diagnostics_oversized:
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "schema": "herald_diag_v1",
+                        "uptime_s": 1,
+                        "platform": {},
+                        "media_attempts": [],
+                        "last_probe": None,
+                        "pad": "x" * 20000,
+                    }
+                )
+            if self.diagnostics_payload is not None:
+                return web.json_response(deepcopy(self.diagnostics_payload))
+            return ok(
+                schema="herald_diag_v1",
+                uptime_s=42,
+                platform={
+                    "os": "android",
+                    "os_version": "14",
+                    "api_level": 34,
+                    "arch": "arm64",
+                    "edition": self.flags.get("edition", "remote_shortcut"),
+                    "webview_available": True,
+                    "webview_major": 120,
+                    "codecs": {"probed": True, "h264": True, "h264_hw": True},
+                    "surface_paths": ["TextureView", "WebView", "ImageView"],
+                },
+                media_attempts=deepcopy(self.diagnostics_attempts[-5:]),
+                last_probe=deepcopy(self.diagnostics_last_probe),
+            )
+        if path == "diagnostics/probe" and method == "POST":
+            if raw:
+                if not isinstance(body, dict):
+                    return fail(400, "bad json")
+                if body:
+                    return fail(400, "bad request")
+            mode = self.diagnostics_probe_mode
+            if mode == "busy":
+                return fail(409, "busy")
+            if mode == "oversized":
+                return web.json_response(
+                    {
+                        "ok": True,
+                        "schema": "herald_diag_v1",
+                        "probe": {
+                            "age_s": 0,
+                            "ok": True,
+                            "elapsed_ms": 5,
+                            "checks": {},
+                            "pad": "x" * 20000,
+                        },
+                    }
+                )
+            if isinstance(mode, dict):
+                probe_obj = deepcopy(mode)
+            elif mode == "failed":
+                probe_obj = {
+                    "age_s": 0,
+                    "ok": False,
+                    "elapsed_ms": 25,
+                    "failure_reason": "decode",
+                    "checks": {"decoder_h264": "failed", "webview": "ok", "error_code": -32},
+                }
+            elif mode == "skipped":
+                probe_obj = {
+                    "age_s": 0,
+                    "ok": True,
+                    "elapsed_ms": 0,
+                    "checks": {"ui_connected": False, "webrtc_offer": "skipped"},
+                }
+            else:
+                probe_obj = {
+                    "age_s": 0,
+                    "ok": True,
+                    "elapsed_ms": 14,
+                    "checks": {"decoder_h264": "hw", "webview": "ok"},
+                }
+            self.diagnostics_last_probe = deepcopy(probe_obj)
+            return ok(schema="herald_diag_v1", probe=probe_obj)
         return fail(404, "unknown path")
 
 

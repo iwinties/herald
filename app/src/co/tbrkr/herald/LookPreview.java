@@ -5,6 +5,9 @@ import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 /** A scaled TV scene. Both sizes contain the actual card and its decoration. */
 final class LookPreview extends FrameLayout {
@@ -15,6 +18,10 @@ final class LookPreview extends FrameLayout {
     private final CardMotion.Frame compact;
     private CardMotion.Frame current;
     private boolean expanded;
+    private ChipBar controls, statusBar;
+    private Runnable shiftFocus, dimLights;
+    private Map<String, ChipLayout.Group> samples;
+    private int selected;
     private android.animation.ValueAnimator animation;
 
     LookPreview(Context context, CardSpec spec, boolean thumbnail) {
@@ -143,7 +150,98 @@ final class LookPreview extends FrameLayout {
         CardMotion.Frame start = current, target = CardMotion.edge(start,kind,false,card.placement.startsWith("bottom"));
         play("none".equals(kind) ? 0 : 180,new android.view.animation.AccelerateInterpolator(),t -> apply(start.toward(target,t)),end);
     }
-    @Override protected void onDetachedFromWindow() { cancel(); super.onDetachedFromWindow(); }
+    @Override protected void onDetachedFromWindow() {
+        if (shiftFocus != null) removeCallbacks(shiftFocus);
+        if (dimLights != null) removeCallbacks(dimLights);
+        cancel();
+        super.onDetachedFromWindow();
+    }
+
+    boolean bannerAtTop() {
+        return compact.y + compact.height / 2f >= screenHeight / 2f;
+    }
+
+    // Reuse the receiver's own views. These rows exist only while the preview is
+    // open. They carry no callable action and never enter the service's ChipBoard.
+    void showSamples(Look look) { showSamples(look, false); }
+
+    void showTour(Look look) { showSamples(look, true); }
+
+    private void showSamples(Look look, boolean tour) {
+        if (thumbnail || expanded) return;
+        Settings scene = Settings.forLookPreview(look);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int inset = Math.round(.046f * screenHeight);
+        int corner = bannerAtTop() ? Gravity.TOP : Gravity.BOTTOM;
+        if (!tour && !LookMotif.isActive(look.style)) {
+            String[] labels = { "Washer done", "Dryer done", "Dishwasher done" };
+            String[] icons = { "mdi:washing-machine", "mdi:tumble-dryer", "mdi:dishwasher" };
+            for (int i = 0; i < labels.length; i++) {
+                // Inherit display.chip_look, as a normal reminder does.
+                rows.add(Json.fields("id", "preview" + i, "color", "#FFB300",
+                        "icon", icons[i], "text", labels[i], "variant", "chip",
+                        "button", Json.fields("label", i == 1 ? "Dryer emptied" : "Dismiss")));
+            }
+            samples = ChipLayout.groups(rows, "top_left");
+            selected = 1;
+            controls = addSample(scene, samples.get("top_left"), "top_left", screenWidth - 2 * inset,
+                    Gravity.CENTER_HORIZONTAL | corner, inset);
+            controls.highlight("preview1");
+            return;
+        }
+        String[] icons = { "mdi:lightbulb", "mdi:blinds", "mdi:fan", "mdi:speaker" };
+        String[] labels = { "Lamps", "Shades", "Fan", "Sound" };
+        String[] values = { "70%", "Open", "Off", "35%" };
+        for (int i = 0; i < labels.length; i++) {
+            Map<String, Object> row = Json.fields("id", "preview" + i, "look", look.id, "color", "#4FC3F7",
+                    "icon", icons[i], "text", labels[i], "sublabel", values[i], "variant", "quick_control",
+                    "state", i == 2 ? "off" : "on", "kind", "control", "indicator", "state");
+            if (i == 0 || i == 3) row.put("meter", Json.fields("value", i == 0 ? 70 : 35, "unit", "%"));
+            rows.add(row);
+        }
+        samples = ChipLayout.groups(rows, "bottom_left");
+        Map<String, Object> status = Json.fields("id", "status", "kind", "status", "look", look.id,
+                "variant", "chip", "icon", icons[0], "text", labels[0], "sublabel", values[0],
+                "color", "#4FC3F7", "meter", Json.fields("value", 70, "unit", "%"));
+        ChipLayout.Group group = ChipLayout.groups(java.util.Collections.singletonList(status), "top_left").get("top_left");
+        int side = compact.x + compact.width / 2f >= screenWidth / 2f ? Gravity.LEFT : Gravity.RIGHT;
+        int space = Math.round(screenWidth * .54f);
+        controls = addSample(scene, samples.get("bottom_left"), "bottom_left", space, side | Gravity.CENTER_VERTICAL, inset);
+        controls.highlight("preview0");
+        statusBar = addSample(scene, group, "top_left", space, (side == Gravity.LEFT ? Gravity.RIGHT : Gravity.LEFT) | corner, inset);
+        if (tour && android.animation.ValueAnimator.areAnimatorsEnabled() && !"still".equals(look.style.get("motif_motion"))) {
+            shiftFocus = () -> controls.highlight("preview1");
+            dimLights = () -> {
+                for (Map<String, Object> row : java.util.Arrays.asList(rows.get(0), status)) {
+                    row.put("sublabel", "15%");
+                    row.put("meter", Json.fields("value", 15, "unit", "%"));
+                }
+                controls.render(samples.get("bottom_left"), scene, null, new ChipPulse(), screenHeight, space, null, "bottom_left");
+                controls.highlight("preview0");
+                statusBar.render(group, scene, null, new ChipPulse(), screenHeight, space, null, "top_left");
+            };
+            postDelayed(shiftFocus, 1000);
+            postDelayed(dimLights, 2000);
+        }
+    }
+
+    private ChipBar addSample(Settings scene, ChipLayout.Group group, String position, int width, int gravity, int inset) {
+        ChipBar bar = new ChipBar(getContext());
+        bar.render(group, scene, null, new ChipPulse(), screenHeight, width, null, position);
+        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, gravity);
+        lp.setMargins(inset, inset * 2, inset, inset * 2);
+        stage.addView(bar, lp);
+        return bar;
+    }
+
+    boolean moveSample(int key, Look look) {
+        if (controls == null) return false;
+        boolean panel = samples.containsKey("bottom_left");
+        List<Map<String, Object>> rows = samples.get(panel ? "bottom_left" : "top_left").all;
+        selected = ChipLayout.moveWithNav(samples, rows, selected, key, panel ? "look" : "row", look.style);
+        controls.highlight((String) rows.get(selected).get("id"));
+        return true;
+    }
 
     private void place(View child, int x, int y, int width, int height) {
         LayoutParams params = new LayoutParams(width, height, Gravity.TOP | Gravity.LEFT);

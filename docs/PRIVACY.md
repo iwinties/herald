@@ -7,7 +7,8 @@ Herald shows cards and plays announcements on your TV. You can use it without an
 Herald Companion talks directly to the TVs you pair over your local network or an optional private route using HTTPS pinned to each TV’s certificate. The companion apps have no accounts, no cloud relay, and no tracking or analytics (Apple App Privacy: **Data Not Collected**). They contact `herald.tbrkr.co` only to verify a [Google Play](#google-play-purchases) or [App Store](#apple-app-store-purchases) purchase of Herald Pro. Shared theme codes are looked up by the paired TV on demand, not by the phone.
 
 - **Local pairings & QR code camera:** Tokens and certificate pins are stored only in device-local iOS Keychain (never synced to iCloud or other-device backups) or Android Keystore (never backed up to cloud). Optional camera permission is used exclusively on-device to scan the pairing QR code displayed on your TV (which holds the TV’s local IPv4 address, port, certificate fingerprint prefix, requested role, and 6-digit code, expiring in two minutes). No camera video is recorded, stored, or uploaded.
-- **Private connections and replies** — A saved private address and mobile data preference stay with the pairing. Any paired action can use that route. Your network or VPN provider may see connection metadata. A display receipt means the card reached the display. Only a reply button records a choice. By default the phone holds results in memory. The reply inbox and optional saving require Herald Pro. If Pro ends, saving pauses and the phone hides earlier replies. You can still erase them by turning saving off. With saving enabled, up to 20 answers per TV with a short preview and receipt time stay in the device-protected pairing store. Clear them in the TV’s settings on the phone, switch saving off or forget the TV.
+- **Headless bootstrap and remote pairing invites:** When you opt into headless first-run pairing during a local sideload install (`--bootstrap`), the installer generates a one-time secret locally and sends only its one-way SHA-256 hash, a nonce, and a short expiry (at most 10 minutes) to an unpaired TV, never the plaintext secret, and never through any cloud service. Once the TV has a paired client, bootstrap pairing stops working permanently. Delegated remote pairing invites (`POST /v1/clients/invite`) are minted locally between a paired Admin or Manager client and the TV, stored only as SHA-256 hashes in TV memory (never written to disk), expire in 30–600 seconds, and involve zero cloud relay or accounts.
+- **Private connections and replies:** A saved private address and mobile data preference stay with the pairing. Any paired action can use that route. Your network or VPN provider may see connection metadata. A display receipt means the card reached the display. Only a reply button records a choice. By default the phone holds results in memory. The reply inbox and optional saving require Herald Pro. If Pro ends, saving pauses and the phone hides earlier replies. You can still erase them by turning saving off. With saving enabled, up to 20 answers per TV with a short preview and receipt time stay in the device-protected pairing store. Clear them in the TV’s settings on the phone, switch saving off or forget the TV.
 - **Messages, photos, timers, and voice notes:** Cards, live countdown timers, and announcements travel only between your phone and the paired TV. Remote replies return privately to the sending phone and stay out of Home Assistant, MQTT, and Studio. Photos selected from your library or Android Share Sheet are downscaled and EXIF/GPS-stripped on-device before uploading directly to your TV over pinned HTTPS; the TV keeps up to four photos per phone in private cache for ten minutes, isolates them to the uploading phone, and deletes them on restart or phone removal. The microphone is on only while recording a voice note, and the clip is deleted from the phone once sent or discarded.
 - **Cameras and Manager access:** *Household* phones see only camera names chosen by the TV owner, never URLs or video frames. If you explicitly pair a phone as *Manager*, it can manage TV settings, remote/app playback, and timer chips; fetched TV secrets (MQTT password, ntfy token, camera source URLs, and exported Pro tokens) remain masked in screen memory only, are never written to phone disk or logs, and are cleared when leaving the screen or backgrounding the app.
 - **Optional phone alert forwarding & call pause:** Off by default. Android uses Android’s standard Notification Listener (never Accessibility) with a default-deny app list, plus an opt-in incoming-call rule that can pause a Manager-paired TV locally when your phone rings. iOS never reads notifications in the background; it only receives text passed by an iOS Shortcuts automation you configure. Filters run strictly on-device, sign-in codes and passwords are skipped automatically, and no message history is retained.
@@ -16,7 +17,7 @@ Herald Companion talks directly to the TVs you pair over your local network or a
 
 **TV API.** The [standalone request editor](STANDALONE.md#design-a-tv-request) keeps its drafts in this tab. TV API drafts, exports and original pattern images from that workspace stay out of private Studio examples, even when sharing is enabled in another mode. General usage counts can still apply. The TV API editor does not connect to a TV or broker. Add real camera addresses and credentials only in your own client.
 
-**TV recipes.** [Remote Studio, Follow motion, Live Looks and I’ll get it](STUDIO_RECIPES.md) build examples in this browser tab. The page uses sample pictures. It doesn’t connect to your home, send usage events or submit edits to the Studio example service. Copied or downloaded YAML can include private entity names. Check it before sharing.
+**TV recipes.** [Remote Studio, Follow motion, Live Looks and I’ll get it](STUDIO_RECIPES.md) build examples in this browser tab. The builders use sample pictures. The website measures page visits. The simulations don’t connect to your home or submit your edits. The compatibility checker uses your selections locally. The gallery builds its sample YAML in this tab and keeps your TV entity name out of requests. Copied or downloaded YAML can include private entity names. Check it before sharing.
 
 **Editing.** Design Studio creates previews, full design codes and QR links in your browser. Reloading closes the draft. Anyone with the full link can read the design and labels in its URL fragment. You can paste a full design code into Home Assistant without an online lookup.
 
@@ -110,7 +111,16 @@ On Android 12 or later, Herald asks for **Nearby devices** when you turn this on
 
 While Herald is receiving, devices on your network can discover the service and port. Even before pairing, anyone who can reach `GET /v1/info` over HTTPS can read the TV’s name, identifier, model, version, pairing availability and public certificate fingerprints. This request needs no code or token.
 
-Compare the certificate fingerprint on the TV before pairing a client. The native API uses HTTPS. Full-access clients can send cards and announcements, read status and settings, and receive events such as button presses.
+Compare the certificate fingerprint on the TV before pairing a client. The native API uses HTTPS. Full-access clients can send cards and announcements, read status and settings, and receive events such as button presses. On every platform, five wrong pairing codes or secrets start a 60-second lockout.
+
+| TV | What Herald can use on the TV | What it never does |
+|---|---|---|
+| **Android TV and Google TV** | Overlay permission. Optional Accessibility, Usage Access and Notification Access on the Remote shortcut edition or the add-on, as described below. Google Play billing on the Play edition. | No `QUERY_ALL_PACKAGES`, no `REQUEST_INSTALL_PACKAGES`, no screen reading, no notification text. |
+| **Amazon Fire TV** | The same as Android TV. Overlay access and Accessibility are granted over local ADB when the TV has no settings screen for them. | No Amazon In-App Purchasing and no Amazon account data. |
+| **Samsung Tizen** | Local storage for its identity, settings, client token hashes, caches and the free custom Look receipt. Samsung TV control for the app list and launch where the TV allows it. | No Android permissions, no Apple Bluetooth (ANCS) alerts, no contact with Samsung servers. The installer, not the TV, holds your Samsung certificate. |
+| **LG webOS** | A local Node.js service with the same stored data. TV control where the TV’s permissions allow it, and remote keys only on rooted TVs. | No Android permissions and no Apple Bluetooth (ANCS) alerts. Developer Mode renewal runs in the installer, not on the TV. |
+
+Samsung and LG TVs keep a small receipt of their one free custom Look (`_look_import`, the Look ID, first save time and a style hash) in their settings, including after the Look is deleted, so the allowance can’t be reset.
 
 ### TV apps and media
 
@@ -154,7 +164,7 @@ After your TV confirms activation, you can optionally choose where you first hea
 
 ### Website data and retention
 
-The site keeps daily totals for visits, referrer domains, countries, downloads, App Store and beta link clicks, update checks, pricing and button visibility, guide links, activation and checkout steps, purchases and refunds. These counts use no cookies and store no IP addresses. All public pages, including activation, Design Studio and the privacy policy, use cookieless Cloudflare Web Analytics to measure page visits and performance. The beacon omits URL query strings and fragments. We do not pass it TV codes, checkout IDs, license keys, designs or survey answers. Herald TV and Herald Companion contain no analytics.
+The site keeps daily totals for visits, referrer domains, countries, downloads, App Store and beta link clicks, update checks, pricing and button visibility, guide views and clicks on setup, download and blueprint import links, activation and checkout steps, purchases and refunds. Blueprint filters run in your browser. These counts use no cookies and store no IP addresses. All public pages, including activation, Design Studio and the privacy policy, use cookieless Cloudflare Web Analytics to measure page visits and performance. The beacon omits URL query strings and fragments. We do not pass it TV codes, checkout IDs, license keys, designs or survey answers. Herald TV and Herald Companion contain no analytics.
 
 Herald keeps temporary records to complete activation and prevent abuse. The service automatically removes expired records.
 
@@ -210,9 +220,13 @@ The TV stores its identity, settings, paired client names and token hashes. Opti
 
 ### Remote buttons over ADB
 
-When you enable this separate Home Assistant option, Home Assistant uses a local ADB key to check the TV’s input device names and button capabilities. It saves the TV address, ADB port, selected input number, a fingerprint of its name and capabilities, and selected button names. A filter on the TV forwards press and release signals for those buttons only. Home Assistant events include the TV and entry identifiers, button and gesture. Your automations, logs and history can retain those events.
+This Home Assistant option starts off. When you turn it on for a TV:
 
-Network debugging grants shell access beyond these buttons. Traditional TCP ADB traffic can be unencrypted. Use only a trusted network. Turn off **Remote buttons (ADB)** in TV settings to stop listening and remove the selection. That leaves the shared ADB key and TV authorization in place for other uses. You can revoke debugging access on the TV.
+- Home Assistant uses a local ADB key to read the TV’s input device names and button capabilities, discards keyboards inside Home Assistant, and keeps only non-keyboard remote inputs.
+- When you detect a button, a 20-second filter on the TV listens on those remote inputs only for supported non-typing buttons (color, Back, Menu, volume, and media) and closes as soon as one is pressed.
+- Home Assistant saves the TV address, ADB port, and each selected input’s device number, name, capability fingerprint, and chosen buttons. While the TV screen is on, a filter on the TV forwards only press and release signals for those buttons.
+- Each button creates a Home Assistant button event entity and fires `herald_adb_remote` (TV and entry IDs, button, and gesture), which your automations, logs, and history can retain. Home Assistant diagnostics include connection status, counts, and the last button pressed, without TV addresses or input device names.
+- Network debugging grants shell access beyond these buttons, and TCP ADB can be unencrypted, so use only a trusted network. Remove all buttons or turn monitoring off under **Port and monitoring** in TV settings to stop listening and delete saved buttons. Revoke debugging on the TV separately if you no longer need ADB.
 
 ### Remote shortcut and Accessibility
 
@@ -238,15 +252,34 @@ Herald Remote Keys (`co.tbrkr.herald.remote`, `herald-<version>-remote-keys.apk`
 
 ### Camera diagnostics
 
-Camera performance sampling starts off. If enabled, local Android logs record stage names, elapsed times, slot numbers and numeric media counters. Home Assistant can log preparation and signaling times separately through its camera performance debug logger. A short-lived digest and attempt number can link both sides of a relayed session.
+Herald separates two layers of camera diagnostics:
 
-These records exclude camera names, URLs, credentials, raw session tokens, signaling content, images and audio. Herald uses each host’s existing logs and keeps no separate copy. Restore the previous log levels to stop collecting new samples. Each host controls access and retention for saved or exported logs.
+- **In-memory support summary (`herald_diag_v1`).** Always kept in memory only (up to 5 recent playback attempts, cleared on receiver restart, never written to disk) and served only to authenticated management clients over `GET /v1/diagnostics` (and included in Home Assistant's **Download diagnostics** and admin-only `herald.collect_diagnostics`). Records strictly allowlisted platform capabilities, stage timings, codec/decoder flags, frame/packet/stall counts, and normalized failure codes. Optional offline media self-test probes (`POST /v1/diagnostics/probe`) perform zero external network or camera traffic.
+- **Verbose performance debug logs (`cam_perf_v1`).** Starts off by default. If enabled, local Android logs record stage names, elapsed times, slot numbers and numeric media counters, and Home Assistant can log preparation and signaling times separately through its camera performance debug logger. A short-lived digest and attempt number can link both sides of a relayed session. Restore the previous log levels to stop collecting new samples.
+
+Neither layer records camera names, Home Assistant entity IDs, card IDs, stream URLs, IP addresses, hostnames, credentials, raw session tokens, signaling SDP content, images, or audio. Home Assistant diagnostics also summarize learned remote keys as counts, revision, and flags only (omitting key IDs, labels, and remote device names). If you call `herald.collect_diagnostics` for a GitHub issue, share only the sanitized `diagnostics` object for the chosen TV after reviewing it (not the outer Home Assistant device ID keys). Each host controls access and retention for saved or exported logs.
+
+<a id="lg-webos-installer-and-receiver-preview"></a>
+
+### Samsung Tizen and LG webOS installers (Preview)
+
+The installers run on your Home Assistant host (as add-ons) or on your own computer. They talk to the TV over your local network and download releases only from `github.com/iwinties/herald` after checking SHA-256 checksums. They have no accounts, analytics or cloud relay.
+
+| | Herald Tizen Installer | Herald webOS Installer |
+|---|---|---|
+| **Stored on the installer host** | Your Samsung certificate profile (`author.p12`, `distributor.p12`, its key and `profile.json`) in folders limited to your user (`0700`, files `0600`), and the TV addresses you add. Download the backup `.zip` to keep a copy. | Per TV: its address, the Developer Mode SSH key (`webos_rsa.key`), pinned SSH host key and Developer Mode session token, in `0700` folders with `0600` files. Rooted mode uses SSH on port 22. |
+| **Never stored** | Your Samsung sign-in. The OAuth token stays in memory during certificate creation and is cleared right after. | The 6-character Developer Mode passphrase. It decrypts the TV’s key in memory only. |
+| **Outside services** | Samsung’s sign-in and certificate service while you create a certificate. Your browser shows Samsung’s page. | `developer.lge.com`, every 24 hours by default while the add-on, container or `serve` runs, to renew the Developer Mode timer. It sends only the session token over HTTPS and follows no redirects. |
+| **Web wizard access** | Home Assistant Ingress only, or `127.0.0.1:8799` when standalone. | Home Assistant Ingress only, or `127.0.0.1:8798` when standalone. |
+| **Headless pairing** | Optional. Only a one-way hash of the one-time `hb_` secret goes into the signed package. | Optional. Only a one-way hash goes to the TV, which deletes the file at startup. |
+
+On the TV, Herald stores its TLS identity, settings, paired client token hashes and optional media and font caches, and contacts outside servers only when you activate Herald Pro, choose a Google Font, configure MQTT or ntfy, or look up a theme code. To remove stored keys and certificates, uninstall the add-on or delete the installer’s data folder. Keep a certificate backup first if you will update Herald later.
 
 ### Stop or erase Herald
 
 - To stop receiving, choose **Setup → Stop receiving**.
 - To revoke access, remove a client under **Pairing & clients**.
-- To erase settings, credentials and cached files, clear Herald’s app data in Android settings or uninstall it.
+- To erase settings, credentials and cached files, clear Herald’s app data in Android settings or uninstall it. On Samsung and LG TVs, uninstall Herald with its installer or from the TV’s app list.
 - Manage copies on clients, Home Assistant and other servers separately, including retained MQTT messages.
 
 Open **Privacy** in Setup or About to find this policy. For questions, contact the maintainer through [Herald issues](https://github.com/iwinties/herald/issues). Issues are public. Leave out private messages and credentials.

@@ -190,14 +190,20 @@ final class Settings {
     synchronized Map<String, Object> display() { return object(groups.get("display"), "display"); }
     synchronized String videoDecoder() { return (String) display().get("video_decoder"); }
 
+    static boolean isProChipLayout(Object value) {
+        return "grid".equals(value) || "look".equals(value) || "radial".equals(value) || "paged".equals(value);
+    }
+
     synchronized String chipLayout(String position) {
         Map<String, Object> d = display();
         Object raw = d.get("chip_layouts");
+        String resolved = (String) d.get("chip_layout");
         if (raw instanceof Map && position != null) {
             Object perPos = ((Map<?, ?>) raw).get(position);
-            if (perPos instanceof String) return (String) perPos;
+            if (perPos instanceof String) resolved = (String) perPos;
         }
-        return (String) d.get("chip_layout");
+        if (!entitlements.isPro() && isProChipLayout(resolved)) return "row";
+        return resolved;
     }
 
     synchronized String chipDock(String position) {
@@ -301,6 +307,21 @@ final class Settings {
     }
 
     synchronized boolean hasLook(String id) { return look(id) != null; }
+
+    /** A gallery scene owns its own display settings. It cannot persist or dispatch an action. */
+    static Settings forLookPreview(Look look) {
+        Settings scene = new Settings("Herald", null, null, null);
+        if (Look.builtin(look.id) == null) scene.customLooks = Collections.singletonMap(look.id, look);
+        Map<String, Object> display = new LinkedHashMap<>(scene.display());
+        display.put("chip_look", look.id);
+        display.put("chip_layouts", Json.fields("bottom_left", "look"));
+        display.put("chip_docks", Json.fields("bottom_left", "panel"));
+        display.put("chip_dock_titles", Json.fields("bottom_left", "Living room"));
+        display.put("chip_dock_clocks", Json.fields("bottom_left", true));
+        scene.groups = new LinkedHashMap<>(scene.groups);
+        scene.groups.put("display", Collections.unmodifiableMap(display));
+        return scene;
+    }
 
     synchronized Map<String, Object> chipVisual(String lookOrNull) {
         return chipVisual(lookOrNull, null);
@@ -594,7 +615,7 @@ final class Settings {
                 v = "".equals(next.get("token")) ? "" : next.get("server");
             } else if (field.equals("display.chip_layouts")) {
                 Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
-                v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "row column grid") : base;
+                v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "row column grid look radial paged") : base;
             } else if (field.equals("display.chip_docks")) {
                 Map<String, Object> base = replaceFull ? Collections.emptyMap() : object(old, field);
                 v = patch.containsKey(key) ? validatePositionMap(base, patch.get(key), field, "none scrim panel") : base;
@@ -642,7 +663,7 @@ final class Settings {
                     case "display.clock_format": v = choice(v, field, "system 12h 24h"); break;
                     case "display.clock_date": v = choice(v, field, "none short full"); break;
                     case "display.chip_max_visible": v = integer(v, field, 1, 10); break;
-                    case "display.chip_layout": v = choice(v, field, "row column grid"); break;
+                    case "display.chip_layout": v = choice(v, field, "row column grid look radial paged"); break;
                     case "display.hud_idle_timeout": v = integer(v, field, 0, 600); break;
                     case "display.clock_font": v = FontNames.validate(v, field); break;
                     case "display.clock_weight": v = FontNames.weight(v, field); break;
@@ -1092,14 +1113,14 @@ final class Settings {
                     entitlements.requirePro("the " + cl + " look");
                 }
             }
-            if ("grid".equals(dp.get("chip_layout")) && !"grid".equals(curDisp.get("chip_layout"))) {
-                entitlements.requirePro("grid layout");
+            if (isProChipLayout(dp.get("chip_layout")) && !dp.get("chip_layout").equals(curDisp.get("chip_layout"))) {
+                entitlements.requirePro("grid".equals(dp.get("chip_layout")) ? "grid layout" : dp.get("chip_layout") + " navigation");
             }
             if (dp.get("chip_layouts") instanceof Map) {
                 Map<?, ?> curMap = curDisp.get("chip_layouts") instanceof Map ? (Map<?, ?>) curDisp.get("chip_layouts") : Collections.emptyMap();
                 for (Map.Entry<?, ?> e : ((Map<?, ?>) dp.get("chip_layouts")).entrySet()) {
-                    if ("grid".equals(e.getValue()) && !"grid".equals(curMap.get(e.getKey()))) {
-                        entitlements.requirePro("grid layout");
+                    if (isProChipLayout(e.getValue()) && !e.getValue().equals(curMap.get(e.getKey()))) {
+                        entitlements.requirePro("grid".equals(e.getValue()) ? "grid layout" : e.getValue() + " navigation");
                     }
                 }
             }

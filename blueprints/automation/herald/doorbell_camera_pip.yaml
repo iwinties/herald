@@ -1,11 +1,12 @@
 blueprint:
   name: "Herald · Doorbell or motion camera"
   description: >-
-    Open a camera on a ring, motion or learned remote key. Use Herald 0.8.0 in HA.
+    Open a camera on a ring, motion or learned remote key. Use Herald integration 0.8.0+ in HA
+    (with Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+ receivers).
     Free fits three replies and Dismiss. With up to two replies, you also get Expand.
     Pro fits four replies and both controls. A new ring can interrupt the view while a reply continues.
-    Expand and Dismiss come before replies. TV 0.8.0 shows a check when HA finishes the steps.
-    Older TVs fit two replies and Dismiss. Each automation controls its own view.
+    Expand and Dismiss come before replies. Supported receivers show a check when HA finishes the steps.
+    Older Android TV builds fit two replies and Dismiss. Each automation controls its own view.
 
     For a quiet first test, select one TV, turn off the chime and set Button 1
     to create a persistent notification in Home Assistant. Give it a short
@@ -46,7 +47,7 @@ blueprint:
           multiple: true
     first_reply:
       name: One reply across TVs (Pro)
-      description: Select two or more Herald Pro TVs with version 0.8.0 or later and set up at least one reply. Only the first button press runs the reply. Other TVs show the answering TV’s Home Assistant area, if set. The camera closes after the reply or after 90 seconds at most. After 15 seconds without confirmation, the TV shows “Reply unconfirmed”. The action may still run. Check the automation trace before trying again. Use a sensor or doorbell event, not a remote.
+      description: Select two or more Herald Pro TVs (Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+) and set up at least one reply. Only the first button press runs the reply. Other TVs show the answering TV’s Home Assistant area, if set. The camera closes after the reply or after 90 seconds at most. After 15 seconds without confirmation, the TV shows “Reply unconfirmed”. The action may still run. Check the automation trace before trying again. Use a sensor or doorbell event, not a remote.
       default: false
       selector:
         boolean: {}
@@ -89,7 +90,7 @@ blueprint:
       name: Pause playback while the camera is on screen
       description: >-
         Most players stay paused until the card closes, even after the chime ends.
-        Requires Herald 0.7.5 or later on the TV.
+        Requires Android/Fire TV 0.7.5+, Samsung Tizen 0.3+, or LG webOS 0.1+ where supported.
       default: false
       selector:
         boolean: {}
@@ -108,7 +109,7 @@ blueprint:
           domain: camera
     framing:
       name: Frame the camera
-      description: Keep the full image on Expand. Use Studio to try a crop first. Requires TV 0.7.8.
+      description: Keep the full image on Expand. Use Studio to try a crop first. Requires a receiver with camera framing support (Android/Fire TV 0.7.8+, Samsung Tizen 9.0+ 0.3+, or LG webOS 0.1+).
       collapsed: true
       input:
         crop_enabled:

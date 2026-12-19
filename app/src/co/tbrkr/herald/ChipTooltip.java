@@ -95,7 +95,7 @@ final class ChipTooltip extends FrameLayout {
         face.setGravity(hasMeter ? Gravity.START : Gravity.CENTER_VERTICAL);
         face.setBaselineAligned(false);
 
-        foreground = ink((String) style.get("chip_tooltip_text_color"));
+        foreground = SurfaceStyle.stateInk(color, ink((String) style.get("chip_tooltip_text_color")));
         String size = (String) style.get("chip_tooltip_size");
         float textSize = h * ("small".equals(size) ? .020f : "medium".equals(size) ? .025f : .028f);
         Typeface typeface = Fonts.face((String) style.get("chip_tooltip_font"),
@@ -211,8 +211,8 @@ final class ChipTooltip extends FrameLayout {
             double step = meter.get("step") instanceof Number ? ((Number) meter.get("step")).doubleValue() : 10d;
             String unit = meter.get("unit") instanceof String ? (String) meter.get("unit") : "";
             int stepCount = (int) Math.round((max - min) / Math.max(0.01d, step));
-            int trackBg = lightBg ? 0x26000000 : 0x33FFFFFF;
-            int thumbRing = lightBg ? 0xFFFFFFFF : 0xFF101520;
+            int trackBg = SurfaceStyle.withAlpha(accentRgb, 56);
+            int thumbRing = SurfaceStyle.withAlpha(color, 255);
 
             meterBar = new MeterBar(context, mStyle, stepCount, accentRgb, trackBg, thumbRing, h);
             meterBar.setFraction(ChipSpec.meterFraction(meter, val), false);
@@ -288,10 +288,7 @@ final class ChipTooltip extends FrameLayout {
         String hex = meter != null && meter.get("color") instanceof String
                 ? (String) meter.get("color") : fallbackColorHex;
         int argb = Style.validColor(hex) ? ink(hex) : defaultInk;
-        int rgb = argb & 0xffffff;
-        if (lightBg && SurfaceStyle.luminance(rgb) >= 165) rgb = SurfaceStyle.mixRgb(rgb, 0x000000, .35f);
-        else if (!lightBg && SurfaceStyle.luminance(rgb) < 70) rgb = SurfaceStyle.mixRgb(rgb, 0xFFFFFF, .35f);
-        return SurfaceStyle.withAlpha(rgb, argb >>> 24); // ARGB: keeps the meter colour's alpha
+        return SurfaceStyle.stateInk(color, argb);
     }
 
     void updateInPlace(String label, Map<?, ?> nextMeter, String fallbackColorHex, boolean animate) {
@@ -405,6 +402,7 @@ final class ChipTooltip extends FrameLayout {
             if ("segmented".equals(style)) {
                 int count = Math.max(4, Math.min(12, steps));
                 float gap = Math.max(2f, w * .022f);
+                gap = Math.min(gap, Math.max(0f, w / (float) count - 1f));
                 float segW = (w - gap * (count - 1)) / count;
                 float barH = Math.max(4f, h * .44f);
                 float top = (h - barH) / 2f;
@@ -421,7 +419,7 @@ final class ChipTooltip extends FrameLayout {
                 return;
             }
             float thumbR = Math.max(4f, Math.min(h * .36f, heightPx * .0065f));
-            float trackH = Math.max(3f, h * .28f);
+            float trackH = Math.max(4f, h * .36f);
             float cy = h / 2f;
             float left = thumbR, right = w - thumbR;
             float span = Math.max(1f, right - left);
@@ -433,7 +431,7 @@ final class ChipTooltip extends FrameLayout {
 
             if (fraction > 0f) {
                 fillPaint.setColor(accentRgb);
-                rect.set(left, cy - trackH / 2f, Math.max(left + trackH, fillEnd), cy + trackH / 2f);
+                rect.set(left, cy - trackH / 2f, fillEnd, cy + trackH / 2f);
                 canvas.drawRoundRect(rect, trackH / 2f, trackH / 2f, fillPaint);
             }
 
@@ -447,9 +445,7 @@ final class ChipTooltip extends FrameLayout {
                 }
             }
 
-            // Soft halo + crisp thumb dot.
-            thumbPaint.setColor(Style.scaleAlpha(SurfaceStyle.withAlpha(accentRgb, 72), accentRgb >>> 24));
-            canvas.drawCircle(fillEnd, cy, thumbR * 1.45f, thumbPaint);
+            // Keep the marker fully inside the track area at either limit.
             thumbPaint.setColor(thumbRingColor);
             canvas.drawCircle(fillEnd, cy, thumbR, thumbPaint);
             thumbPaint.setColor(accentRgb);

@@ -1,0 +1,110 @@
+name: Installer images
+
+# Publishes the Samsung Tizen and LG webOS sideload installer images that the Home Assistant
+# add-ons (herald_tizen_installer/, herald_webos_installer/) pull through config.yaml `image:`,
+# plus multi-arch images for standalone Docker users:
+#   ghcr.io/iwinties/herald-<platform>-installer-amd64    (--target ha-addon, linux/amd64)
+#   ghcr.io/iwinties/herald-<platform>-installer-aarch64  (--target ha-addon, linux/arm64)
+#   ghcr.io/iwinties/herald-<platform>-installer          (--target standalone, linux/amd64 + linux/arm64)
+# Every image is tagged :latest and :<add-on version> from the add-on's config.yaml.
+'on':
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  images:
+    # Only the public repository owns these package names.
+    if: github.repository == 'iwinties/herald'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [tizen, webos]
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Read the add-on version
+        id: addon
+        run: |
+          addon="herald_${PLATFORM}_installer"
+          # The Supervisor-discoverable copy must match the add-on source the image is built from.
+          diff -r "$addon" "$PLATFORM/installer/ha-addon/$addon"
+          version=$(sed -n 's/^version: "\([^"]*\)"$/\1/p' "$addon/config.yaml")
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid add-on version: $version" >&2; exit 1; }
+          image=$(sed -n 's/^image: "\([^"]*\)"$/\1/p' "$addon/config.yaml")
+          [[ $image == "ghcr.io/iwinties/herald-$PLATFORM-installer-{arch}" ]] \
+            || { echo "unexpected add-on image: $image" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/iwinties/herald-$PLATFORM-installer" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Home Assistant add-on image (amd64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.platform }}/installer
+          file: ${{ matrix.platform }}/installer/Dockerfile
+          target: ha-addon
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          sbom: false
+          labels: |
+            io.hass.type=addon
+            io.hass.arch=amd64
+            io.hass.version=${{ steps.addon.outputs.version }}
+            org.opencontainers.image.source=https://github.com/iwinties/herald
+          tags: |
+            ${{ steps.addon.outputs.image }}-amd64:latest
+            ${{ steps.addon.outputs.image }}-amd64:${{ steps.addon.outputs.version }}
+      - name: Home Assistant add-on image (aarch64)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.platform }}/installer
+          file: ${{ matrix.platform }}/installer/Dockerfile
+          target: ha-addon
+          platforms: linux/arm64
+          push: true
+          provenance: false
+          sbom: false
+          labels: |
+            io.hass.type=addon
+            io.hass.arch=aarch64
+            io.hass.version=${{ steps.addon.outputs.version }}
+            org.opencontainers.image.source=https://github.com/iwinties/herald
+          tags: |
+            ${{ steps.addon.outputs.image }}-aarch64:latest
+            ${{ steps.addon.outputs.image }}-aarch64:${{ steps.addon.outputs.version }}
+      - name: Standalone Docker image (multi-arch)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.platform }}/installer
+          file: ${{ matrix.platform }}/installer/Dockerfile
+          target: standalone
+          platforms: linux/amd64,linux/arm64
+          push: true
+          labels: |
+            org.opencontainers.image.source=https://github.com/iwinties/herald
+            org.opencontainers.image.version=${{ steps.addon.outputs.version }}
+          tags: |
+            ${{ steps.addon.outputs.image }}:latest
+            ${{ steps.addon.outputs.image }}:${{ steps.addon.outputs.version }}

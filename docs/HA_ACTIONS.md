@@ -19,7 +19,7 @@ Expanding a section only changes the editor. Keep the same keys under `data` in 
 
 ### Common options
 
-**Look** on a card, status chip or camera monitor and **Chip Look** in **Change TV display** offer all 44 built-in Looks. You can also type a saved Look’s exact name or ID. Home Assistant checks each selected TV separately. For example, `Movie Night` can use different colors on two TVs. An exact ID takes precedence. If two Looks have the same name, the error lists the IDs so you can choose one.
+**Look** on a card, status chip or camera monitor and **Chip Look** in **Change TV display** offer all 74 built-in Looks. You can also type a saved Look’s exact name or ID. Home Assistant checks each selected TV separately. For example, `Movie Night` can use different colors on two TVs. An exact ID takes precedence. If two Looks have the same name, the error lists the IDs so you can choose one.
 
 [Move artwork on a card](EXAMPLES.md#move-the-artwork) with `style.effect_x`, `style.effect_y` and `style.effect_scale`. For patterns on cards or chips, use `pattern_x`, `pattern_y`, `pattern_scale` and `pattern_mode` under `style`. Coordinates use 0 to 100, or -1 for Auto. Sizes use 40 to 600 in steps of 10. The new visual options require 0.8.0 and Pro on the TV. [Style reference](API.md#position-effects-and-patterns)
 
@@ -95,7 +95,18 @@ If the hardware decoder fails or shows no picture, Herald tries software once. L
 
 If the camera lacks a stream source or the TV can’t play or reach the stream, Herald can use WebRTC. Set `video.transport` to `stream` or `webrtc` to force a path. TV app 0.6.2 and later support direct `rtsps`. For a self-signed URL you enter yourself, `verify_ssl: false` disables certificate checks. Review [rtsps cameras](HOME_ASSISTANT.md#rtsps-cameras) first.
 
-[Download diagnostics](HOME_ASSISTANT.md#sharing-diagnostics) from the affected TV or **Herald settings**.
+[Download diagnostics](HOME_ASSISTANT.md#sharing-diagnostics) from the affected TV or **Herald settings**, or call the admin-only `herald.collect_diagnostics` action (with `run_probe: true` when no camera is currently showing on the TV) to collect a sanitized bundle in **Developer Tools → Actions**:
 
-- For slow video, compare Home Assistant preparation time with the TV’s first-frame time. A missing still may mean the snapshot was stale or live video arrived first.
+```yaml
+action: herald.collect_diagnostics
+data:
+  device_id:
+    - <your_herald_tv_device_id>
+  run_probe: true
+response_variable: herald_diag
+```
+
+Share only the nested `diagnostics` object for the affected TV after reviewing it.
+
+- For slow video, compare Home Assistant preparation time with the TV’s first-frame time and `receiver_diagnostics.media_attempts[].stages_ms`. A missing still may mean the snapshot was stale or live video arrived first.
 - For a missed announcement, check which targets accepted it, any skip reasons and whether a target reported playback.

@@ -1,7 +1,10 @@
 """Offline Home Assistant + fake transport, never a live ADB connection."""
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, patch
+
+from homeassistant.helpers import entity_registry as er
 
 from fake_herald import pair, run, until
 
@@ -17,13 +20,35 @@ add device 2: /dev/input/event4
                 KEY_A KEY_B KEY_BLUE KEY_BACK
 """
 
+SPLIT_CAPS = b"""add device 1: /dev/input/event32
+  name:     "SecretRemoteNav"
+  events:
+    KEY (0001): KEY_UP KEY_LEFT KEY_RIGHT KEY_DOWN
+                KEY_BACK KEY_POWER
+add device 2: /dev/input/event33
+  name:     "SecretConsumerControl"
+  events:
+    KEY (0001): KEY_MENU KEY_VOLUMEUP KEY_MUTE KEY_RED
+add device 3: /dev/input/event5
+  name:     "USB Keyboard"
+  events:
+    KEY (0001): KEY_MUTE KEY_VOLUMEUP
+add device 4: /dev/input/event6
+  name:     "Typing Pad"
+  events:
+    KEY (0001): KEY_A KEY_BACK
+"""
+
 
 class Device:
-    def __init__(self):
+    def __init__(self, inventory=CAPS, port=5557):
         self.commands = []
         self.queue = asyncio.Queue()
         self.closed = False
-        self.inventory = CAPS
+        self.closing = asyncio.Event()
+        self.close_gate = None
+        self.inventory = inventory
+        self.port = port
 
     async def streaming_shell(self, command, **kwargs):
         self.commands.append(command)
@@ -35,27 +60,68 @@ class Device:
             yield chunk
 
     async def close(self):
+        self.closing.set()
+        if self.close_gate is not None:
+            await self.close_gate.wait()
         self.closed = True
 
 
 async def exercise(hass, east, west, root):
     from custom_components.herald import adb_remote as remote, adb_updater
+    from custom_components.herald.const import DOMAIN
+    from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
+
+    assert len(remote.KEY_LABELS) == 17 and remote.KEYS == frozenset(remote.KEY_LABELS)
+    assert remote.key_slug("KEY_VOLUMEUP") == "volumeup"
+    try:
+        remote.key_slug("KEY_A")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("invalid key slug accepted")
 
     found = remote.sources(CAPS.decode())
     assert list(found) == ["event32"]
     assert found["event32"].keys == {"KEY_RED", "KEY_VOLUMEUP", "KEY_MENU", "KEY_BACK"}
+    assert found["event32"].has_dpad is True
+
+    split_found = remote.sources(SPLIT_CAPS.decode())
+    assert list(split_found) == ["event32", "event33"]
+    assert split_found["event32"].has_dpad is True
+    assert split_found["event32"].keys == {"KEY_BACK"}
+    assert split_found["event33"].has_dpad is False
+    assert split_found["event33"].keys == {"KEY_MENU", "KEY_VOLUMEUP", "KEY_MUTE", "KEY_RED"}
+
+    # 16 eligible nodes pass; 17 fail closed.
+    def make_nodes(count):
+        return "".join(
+            f'add device {i}: /dev/input/event{i}\n  name: "R{i}"\n  events:\n    KEY (0001): KEY_MENU\n'
+            for i in range(1, count + 1)
+        )
+
+    assert len(remote.sources(make_nodes(16))) == 16
+    assert remote.sources(make_nodes(17)) == {}
     assert not remote.sources(CAPS.decode() * 2)
     assert not remote.sources("x" * 65537)
     assert not remote.sources("getevent: Permission denied")
-    for node, keys in [("event32;id", ["KEY_RED"]), ("event0", ["KEY_A"]),
-                       ("event0", ["KEY_POWER"]), ("event0", []), ("event0", ["KEY_ASSIST"])]:
+
+    for node, keys in [
+        ("event32;id", ["KEY_RED"]),
+        ("event0", ["KEY_A"]),
+        ("event0", ["KEY_POWER"]),
+        ("event0", []),
+        ("event0", ["KEY_ASSIST"]),
+    ]:
         try:
             remote.command(node, keys)
         except ValueError:
             continue
         raise AssertionError("unsafe remote selector accepted")
-    # Execute the same device-side filter with a fixture producer in place of Android.
+
+    # Single-node 2-arg and 1-arg command parity and TV-side shell filter.
     script = remote.command("event32", ["KEY_RED", "KEY_BACK"])
+    b_single = remote.Binding("event32", found["event32"].identity, frozenset({"KEY_RED", "KEY_BACK"}), "Remote")
+    assert remote.command([b_single]) == script
     assert "getevent -ql /dev/input/event32 " in script
     proc = await asyncio.create_subprocess_exec(
         "/bin/sh", "-c", "cat | " + script.split(" | ", 1)[1],
@@ -66,15 +132,105 @@ async def exercise(hass, east, west, root):
         b"EV_KEY KEY_BLUE UP\nEV_REL KEY_BACK UP\nEV_KEY KEY_RED UP\n"
     )
     assert proc.returncode == 0 and output == b"KEY_RED DOWN\nKEY_RED UP\n"
-    print("PASS dedicated remote discovery, restricted commands and TV-side filtering")
+
+    # Multi-node command filters each node strictly to its own keys.
+    b_nav = remote.Binding("event32", split_found["event32"].identity, frozenset({"KEY_BACK"}), "SecretRemoteNav")
+    b_cc = remote.Binding("event33", split_found["event33"].identity, frozenset({"KEY_MENU"}), "SecretConsumerControl")
+    multi_script = remote.command([b_cc, b_nav])
+    assert "getevent -ql 2>/dev/null |" in multi_script
+    proc = await asyncio.create_subprocess_exec(
+        "/bin/sh", "-c", "cat | " + multi_script.split(" | ", 1)[1],
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+    )
+    output, _ = await proc.communicate(
+        b"/dev/input/event32: EV_KEY KEY_BACK DOWN\n"
+        b"/dev/input/event32: EV_KEY KEY_MENU DOWN\n"
+        b"/dev/input/event33: EV_KEY KEY_MENU DOWN\n"
+        b"/dev/input/event33: EV_KEY KEY_MENU REPEAT\n"
+        b"/dev/input/event33: EV_KEY KEY_A DOWN\n"
+        b"/dev/input/event99: EV_KEY KEY_BACK DOWN\n"
+        b"/dev/input/event33: EV_KEY KEY_MENU DOWN extra\n"
+        b"/dev/input/event32: EV_KEY KEY_BACK UP\n"
+        b"/dev/input/event33: EV_KEY KEY_MENU UP\n"
+    )
+    assert proc.returncode == 0 and output == b"KEY_BACK DOWN\nKEY_MENU DOWN\nKEY_BACK UP\nKEY_MENU UP\n"
+
+    # Reject overlapping keys across bindings.
+    try:
+        remote.command([
+            remote.Binding("event32", split_found["event32"].identity, frozenset({"KEY_BACK"})),
+            remote.Binding("event33", split_found["event33"].identity, frozenset({"KEY_BACK"})),
+        ])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("overlapping keys accepted")
+
+    # Single-node and multi-node detect_command shell execution via /bin/sh.
+    det_single = remote.detect_command({"event32": found["event32"]}, timeout_s=20)
+    assert "timeout 20 getevent -ql /dev/input/event32 " in det_single
+    proc = await asyncio.create_subprocess_exec(
+        "/bin/sh", "-c", "cat | " + det_single.split(" | ", 1)[1],
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+    )
+    output, _ = await proc.communicate(
+        b"EV_KEY KEY_BACK UP\nEV_KEY KEY_A DOWN\nEV_KEY KEY_BACK REPEAT\n"
+        b"EV_KEY KEY_BACK DOWN\nEV_KEY KEY_RED DOWN\n"
+    )
+    assert proc.returncode == 0 and output == b"event32 KEY_BACK\n"
+
+    det_multi = remote.detect_command(split_found, timeout_s=15)
+    assert "timeout 15 getevent -ql 2>/dev/null |" in det_multi
+    proc = await asyncio.create_subprocess_exec(
+        "/bin/sh", "-c", "cat | " + det_multi.split(" | ", 1)[1],
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+    )
+    output, _ = await proc.communicate(
+        b"/dev/input/event32: EV_KEY KEY_MENU DOWN\n"
+        b"/dev/input/event33: EV_KEY KEY_MENU UP\n"
+        b"/dev/input/event33: EV_KEY KEY_MENU DOWN\n"
+        b"/dev/input/event32: EV_KEY KEY_BACK DOWN\n"
+    )
+    assert proc.returncode == 0 and output == b"event33 KEY_MENU\n"
+
+    for bad_timeout in (0, 61, True, "20"):
+        try:
+            remote.detect_command(split_found, timeout_s=bad_timeout)
+        except ValueError:
+            continue
+        raise AssertionError("invalid detect timeout accepted")
+
+    # Binding merge & remove helpers.
+    merged = remote.merge_detected_binding((), remote.DetectedButton("event32", "Nav", split_found["event32"].identity, "KEY_BACK"))
+    merged = remote.merge_detected_binding(merged, remote.DetectedButton("event33", "CC", split_found["event33"].identity, "KEY_MENU"))
+    assert len(merged) == 2 and merged[0].keys == {"KEY_BACK"} and merged[1].keys == {"KEY_MENU"}
+    moved = remote.merge_detected_binding(merged, remote.DetectedButton("event33", "CC", split_found["event33"].identity, "KEY_BACK"))
+    assert len(moved) == 1 and moved[0].node == "event33" and moved[0].keys == {"KEY_MENU", "KEY_BACK"}
+    reset = remote.merge_detected_binding(moved, remote.DetectedButton("event33", "CC2", "f" * 64, "KEY_MUTE"))
+    assert len(reset) == 1 and reset[0].keys == {"KEY_MUTE"} and reset[0].name == "CC2"
+    assert remote.remove_keys_from_bindings(moved, {"KEY_MENU"})[0].keys == {"KEY_BACK"}
+    assert remote.remove_keys_from_bindings(moved, {"KEY_MENU", "KEY_BACK"}) == ()
+    print("PASS split-node discovery, multi-node shell filters, detect_command and binding helpers")
 
     east.flags.update(edition="play", remote_keys_v1=False)
     entry = await pair(hass, east)
     box = entry.runtime_data
+    assert box.adb_remote.state == "off"
+    init_diag = await async_get_config_entry_diagnostics(hass, entry)
+    assert "adb_remote" not in init_diag
+
     events = []
     cancel = hass.bus.async_listen(remote.EVENT, lambda event: events.append(event.data))
     devices = []
+    expected_port = [5557]
+    next_inventory = [SPLIT_CAPS]
+    next_connect_error = [None]
+    on_connect_hook = [None]
     manager = hass.config_entries.options
+    registry = er.async_get(hass)
+
+    def adb_entity_id(slug):
+        return registry.async_get_entity_id("event", DOMAIN, f"{entry.entry_id}_adb_remote_{slug}")
 
     async def open_options():
         flow = await manager.async_init(entry.entry_id)
@@ -83,69 +239,377 @@ async def exercise(hass, east, west, root):
         return await manager.async_configure(flow["flow_id"], {"next_step_id": "adb_remote"})
 
     async def connect(hass, host, port, path):
-        assert host == entry.data["host"] and port == 5557
-        device = Device()
+        assert host == entry.data["host"] and port == expected_port[0]
+        if on_connect_hook[0] is not None:
+            on_connect_hook[0]()
+        if next_connect_error[0] is not None:
+            err = next_connect_error[0]
+            next_connect_error[0] = None
+            raise err
+        device = Device(inventory=next_inventory[0], port=port)
         devices.append(device)
         return device
 
-    with patch.object(adb_updater, "ensure_adb_key", new=AsyncMock(return_value=("fixture", "test"))) as key, \
+    with patch.object(adb_updater, "read_existing_key_fingerprint", new=AsyncMock(return_value="11:22:33:44")), \
+         patch.object(adb_updater, "ensure_adb_key", new=AsyncMock(return_value=("fixture", "11:22:33:44"))) as key, \
          patch.object(adb_updater, "_connect_adb", side_effect=connect):
+        # 1. First-time consent -> error re-render preserves fingerprint -> press-to-detect across 2 split nodes -> Save buttons.
         form = await open_options()
+        assert form["step_id"] == "adb_remote"
+        assert form["description_placeholders"]["fingerprint"] == "11:22:33:44"
         assert not key.called and not devices
         opts = dict(entry.options)
+
+        next_connect_error[0] = adb_updater.AdbUpdateError("adb_auth_required", "auth")
         flow = await manager.async_configure(form["flow_id"], {"enabled": True, "port": 5557})
-        assert flow["step_id"] == "adb_remote_source" and devices[0].closed
-        flow = await manager.async_configure(flow["flow_id"], {"node": "event32"})
-        assert flow["step_id"] == "adb_remote_keys" and not entry.options.get(remote.OPTION)
-        flow = await manager.async_configure(flow["flow_id"], {"keys": ["KEY_RED", "KEY_BACK"]})
+        assert flow["step_id"] == "adb_remote"
+        assert flow["errors"] == {"base": "adb_auth_required"}
+        assert flow["description_placeholders"]["fingerprint"] == "11:22:33:44"
+
+        flow = await manager.async_configure(flow["flow_id"], {"enabled": True, "port": 5557})
+        assert flow["step_id"] == "adb_remote_detect" and devices[0].closed
+        assert flow["description_placeholders"]["buttons"] == "—"
+        assert remote.OPTION not in entry.options
+
+        # Screen-off form error on adb_remote_detect.
+        box.data["screen_on"] = False
+        flow = await manager.async_configure(flow["flow_id"], {})
+        assert flow["step_id"] == "adb_remote_detect" and flow["errors"] == {"base": "tv_screen_off"}
+        box.data["screen_on"] = True
+
+        # Clean-EOF (20s timeout) form error on adb_remote_detect.
+        before_devs = len(devices)
+
+        async def feed_eof():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(None)
+
+        feeder = asyncio.create_task(feed_eof())
+        flow = await manager.async_configure(flow["flow_id"], {})
+        await feeder
+        assert flow["step_id"] == "adb_remote_detect" and flow["errors"] == {"base": "no_adb_button"}
+        assert devices[-1].closed
+
+        # Detect button 1 on node A (event32, KEY_BACK).
+        before_devs = len(devices)
+
+        async def feed_back():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(b"event32 KEY_BACK\n")
+
+        feeder = asyncio.create_task(feed_back())
+        flow = await manager.async_configure(flow["flow_id"], {})
+        await feeder
+        assert flow["step_id"] == "adb_remote_detected"
+        assert flow["description_placeholders"] == {
+            "button": "Back",
+            "remote": "SecretRemoteNav",
+            "buttons": "Back",
+        }
+        assert flow["menu_options"] == ["adb_remote_save", "adb_remote_detect", "tv_settings"]
+        assert remote.OPTION not in entry.options and devices[-1].closed
+
+        # Detect another button on Consumer Control node B (event33, KEY_MENU).
+        flow = await manager.async_configure(flow["flow_id"], {"next_step_id": "adb_remote_detect"})
+        assert flow["step_id"] == "adb_remote_detect"
+        assert flow["description_placeholders"]["buttons"] == "Back"
+        before_devs = len(devices)
+
+        async def feed_menu():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(b"event33 KE")
+            await devices[-1].queue.put(b"Y_MENU\n")
+
+        feeder = asyncio.create_task(feed_menu())
+        flow = await manager.async_configure(flow["flow_id"], {})
+        await feeder
+        assert flow["step_id"] == "adb_remote_detected"
+        assert flow["description_placeholders"] == {
+            "button": "Menu",
+            "remote": "SecretConsumerControl",
+            "buttons": "Back, Menu",
+        }
+
+        # Save buttons -> both AdbRemoteButton entities active and Monitor streams multi-node filter.
+        flow = await manager.async_configure(flow["flow_id"], {"next_step_id": "adb_remote_save"})
         assert flow["type"] == "create_entry", flow
-        cfg = entry.options[remote.OPTION]
         assert {k: v for k, v in entry.options.items() if k != remote.OPTION} == opts
-        await until(lambda: len(devices) == 2 and len(devices[-1].commands) == 2)
+        assert len(entry.options[remote.OPTION]["bindings"]) == 2
+        await until(lambda: len(devices[-1].commands) == 2 and devices[-1].commands[-1] == multi_script)
+        await until(lambda: adb_entity_id("back") is not None and adb_entity_id("menu") is not None)
+        back_eid = adb_entity_id("back")
+        menu_eid = adb_entity_id("menu")
+        assert hass.states.get(menu_eid).attributes["device_class"] == "button"
+        assert hass.states.get(menu_eid).attributes["icon"] == "mdi:remote-tv"
+        assert hass.states.get(menu_eid).attributes["event_types"] == [
+            "single_press", "long_press_start", "long_press_end"
+        ]
+        assert box.adb_remote.state == "listening" and box.adb_remote.connects == 1
+
+        # Deliver split-packet short tap + long hold over the active multi-node stream.
         dev = devices[-1]
-        assert dev.commands[-1] == script
-        await dev.queue.put(b"KEY_RED DOWN\r\nKEY_RED DOWN\nKEY_R")
-        await dev.queue.put(b"ED UP\nKEY_BACK UP\nKEY_BACK DOWN\n")
+        await dev.queue.put(b"KEY_MENU DOWN\r\nKEY_MENU DOWN\nKEY_ME")
+        await dev.queue.put(b"NU UP\nKEY_BACK UP\nKEY_BACK DOWN\n")
         await until(lambda: len(events) >= 2)
         await dev.queue.put(b"KEY_BACK UP\n")
         await until(lambda: len(events) >= 3)
         assert [e["gesture"] for e in events] == ["single_press", "long_press_start", "long_press_end"]
-        assert [e["key"] for e in events] == ["red", "back", "back"]
+        assert [e["key"] for e in events] == ["menu", "back", "back"]
         assert all(e["device_id"] == box.device_id and e["entry_id"] == entry.entry_id for e in events)
-        print("PASS Play without Accessibility, separate opt-in, paired short and held events")
-        await dev.queue.put(b"KEY_RED DOWN\nKEY_A DOWN\n")
-        await until(lambda: dev.closed)
-        await until(lambda: len(devices) == 3 and len(devices[-1].commands) == 2)
-        assert len(events) == 3
+        await until(lambda: hass.states.get(menu_eid).attributes.get("event_type") == "single_press")
+        await until(lambda: hass.states.get(back_eid).attributes.get("event_type") == "long_press_end")
+        print("PASS press-to-detect multi-node flow, screen-off/timeout errors and EventEntity triggers")
+
+        # 2. adb_remote_menu live status/entity/last-press readout + redacted diagnostics.
+        menu_flow = await open_options()
+        assert menu_flow["step_id"] == "adb_remote_menu"
+        assert menu_flow["menu_options"] == [
+            "adb_remote_detect", "adb_remote_remove", "adb_remote_manual", "adb_remote_setup", "tv_settings"
+        ]
+        status_text = menu_flow["description_placeholders"]["status"]
+        status_lines = status_text.splitlines()
+        assert status_lines[0] == "Listening"
+        assert f"Back (SecretRemoteNav · `{back_eid}`)" in status_lines[1]
+        assert f"Menu (SecretConsumerControl · `{menu_eid}`)" in status_lines[1]
+        assert status_lines[2].startswith("Last press · Back (long_press_end, ")
+        await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "tv_settings"})
+
+        diag = await async_get_config_entry_diagnostics(hass, entry)
+        assert diag["adb_remote"]["configured"] is True
+        assert diag["adb_remote"]["state"] == "listening"
+        assert diag["adb_remote"]["source_count"] == 2
+        assert diag["adb_remote"]["keys"] == ["back", "menu"]
+        assert diag["adb_remote"]["events_fired"] == 3
+        assert diag["adb_remote"]["last_event"]["key"] == "back"
+        assert diag["adb_remote"]["last_event"]["gesture"] == "long_press_end"
+        diag_json = json.dumps(diag)
+        assert "SecretRemoteNav" not in diag_json and "SecretConsumerControl" not in diag_json
+        assert entry.data["host"] not in json.dumps(diag["adb_remote"])
+        print("PASS adb_remote_menu live status/entity/last-press readout and redacted diagnostics")
+
+        # 3. Monitor.suspend() closes active ADB device BEFORE detect_button opens a new connection.
+        active_dev = devices[-1]
+        assert not active_dev.closed
+        suspended_verified = []
+
+        def check_suspended():
+            if not suspended_verified:
+                assert active_dev.closed, "active monitor device was not closed before detect_button connected"
+                assert box.adb_remote.state == "paused_setup"
+                suspended_verified.append(True)
+
+        on_connect_hook[0] = check_suspended
+        before_devs = len(devices)
+
+        async def feed_vol():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(b"event33 KEY_VOLUMEUP\n")
+
+        feeder = asyncio.create_task(feed_vol())
+        det = await remote.detect_button(box, 5557, timeout_s=5)
+        await feeder
+        on_connect_hook[0] = None
+        assert suspended_verified == [True]
+        assert det == remote.DetectedButton(
+            "event33", "SecretConsumerControl", split_found["event33"].identity, "KEY_VOLUMEUP"
+        )
+        # Monitor automatically resumes listening after suspend() exits.
+        await until(lambda: not devices[-1].closed and box.adb_remote.state == "listening")
+
+        # Cancelling a detect_button() caller mid-suspend teardown resets _suspended and resumes Monitor.
+        slow_dev = devices[-1]
+        slow_dev.close_gate = asyncio.Event()
+        cancelled_caller = asyncio.create_task(remote.detect_button(box, 5557, timeout_s=5))
+        await slow_dev.closing.wait()
+        assert box.adb_remote._suspended == 1 and box.adb_remote.state == "paused_setup"
+        cancelled_caller.cancel()
+        try:
+            await cancelled_caller
+        except asyncio.CancelledError:
+            pass
+        else:
+            raise AssertionError("expected CancelledError from cancelled detect_button caller")
+        slow_dev.close_gate.set()
+        assert box.adb_remote._suspended == 0
+        await until(
+            lambda: devices[-1] is not slow_dev
+            and not devices[-1].closed
+            and box.adb_remote.state == "listening"
+        )
+
+        # detect_button() propagates AdbUpdateError('adb_auth_required') unchanged and resumes Monitor.
+        next_connect_error[0] = adb_updater.AdbUpdateError("adb_auth_required", "auth")
+        try:
+            await remote.detect_button(box, 5557, timeout_s=5)
+        except adb_updater.AdbUpdateError as exc:
+            assert exc.code == "adb_auth_required"
+        else:
+            raise AssertionError("expected AdbUpdateError('adb_auth_required') from detect_button")
+        assert box.adb_remote._suspended == 0
+        await until(lambda: not devices[-1].closed and box.adb_remote.state == "listening")
+
+        # detect_button() error precedence: remote_unavailable beats tv_screen_off.
+        with patch.dict(box.data, {"screen_on": False, "pro": False}):
+            try:
+                await remote.detect_button(box, 5557, timeout_s=5)
+            except remote.AdbRemoteDetectError as exc:
+                assert exc.code == "remote_unavailable"
+            else:
+                raise AssertionError("expected remote_unavailable over tv_screen_off")
+        print("PASS Monitor.suspend() socket release and detect_button error precedence")
+
+        # 4. adb_remote_remove partial and last-button removal.
+        menu_flow = await open_options()
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_remove"})
+        assert flow["step_id"] == "adb_remote_remove"
+        flow = await manager.async_configure(flow["flow_id"], {"keys": []})
+        assert flow["step_id"] == "adb_remote_remove" and flow["errors"] == {"base": "select_adb_button"}
+        flow = await manager.async_configure(flow["flow_id"], {"keys": ["KEY_BACK"]})
+        assert flow["type"] == "create_entry"
+        await until(lambda: adb_entity_id("back") is None and adb_entity_id("menu") is not None)
+        assert len(entry.options[remote.OPTION]["bindings"]) == 1
+
+        menu_flow = await open_options()
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_remove"})
+        flow = await manager.async_configure(flow["flow_id"], {"keys": ["KEY_MENU"]})
+        assert flow["type"] == "create_entry" and remote.OPTION not in entry.options
+        await until(lambda: adb_entity_id("menu") is None and box.adb_remote.state == "off")
+        print("PASS adb_remote_remove partial and last-button removal")
+
+        # 5. adb_remote_manual friendly-label fallback, multi-node merge, and port update via adb_remote_setup.
+        seed_cfg = remote.serialize_config(entry.data["host"], 5557, [b_nav])
+        hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: seed_cfg})
+        await until(lambda: adb_entity_id("back") is not None and box.adb_remote.state == "listening")
+
+        menu_flow = await open_options()
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_manual"})
+        assert flow["step_id"] == "adb_remote_source"
+        flow = await manager.async_configure(flow["flow_id"], {"node": "event33"})
+        assert flow["step_id"] == "adb_remote_keys"
+        # Verify friendly labels are offered instead of raw KEY_* codes.
+        keys_selector = next(iter(flow["data_schema"].schema.values()))
+        offered_labels = {opt["value"]: opt["label"] for opt in keys_selector.config["options"]}
+        assert offered_labels["KEY_MENU"] == "Menu" and offered_labels["KEY_VOLUMEUP"] == "Volume up"
+        flow = await manager.async_configure(flow["flow_id"], {"keys": ["KEY_MENU", "KEY_VOLUMEUP"]})
+        assert flow["type"] == "create_entry"
+        await until(
+            lambda: adb_entity_id("back") is not None
+            and adb_entity_id("menu") is not None
+            and adb_entity_id("volumeup") is not None
+        )
+
+        # Updating port via adb_remote_setup keeps matching bindings and saves immediately.
+        expected_port[0] = 5558
+        menu_flow = await open_options()
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_setup"})
+        assert flow["step_id"] == "adb_remote_setup"
+        flow = await manager.async_configure(flow["flow_id"], {"enabled": True, "port": 5558})
+        assert flow["type"] == "create_entry" and entry.options[remote.OPTION]["port"] == 5558
+        await until(lambda: devices[-1].port == 5558 and box.adb_remote.state == "listening")
+
+        # Mid-flow eligibility drop before adb_remote_save routes back to adb_remote_setup with error.
+        menu_flow = await open_options()
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_detect"})
+        before_devs = len(devices)
+
+        async def feed_mute():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(b"event33 KEY_MUTE\n")
+
+        feeder = asyncio.create_task(feed_mute())
+        flow = await manager.async_configure(flow["flow_id"], {})
+        await feeder
+        assert flow["step_id"] == "adb_remote_detected"
+        box.data["pro"] = False
+        box.async_update_listeners()
+        await until(lambda: box.adb_remote.state == "paused_ineligible")
+        flow = await manager.async_configure(flow["flow_id"], {"next_step_id": "adb_remote_save"})
+        assert flow["step_id"] == "adb_remote_setup" and flow["errors"] == {"base": "remote_unavailable"}
+        assert "KEY_MUTE" not in remote.configured(box).keys
+        print("PASS adb_remote_manual friendly labels, port update and mid-flow eligibility guard")
+
+        # 6. Post-downgrade disable via adb_remote_menu -> adb_remote_setup (entities stay unavailable until disabled).
+        menu_eid = adb_entity_id("menu")
+        assert menu_eid is not None and hass.states.get(menu_eid).state == "unavailable"
+        menu_flow = await open_options()
+        assert menu_flow["step_id"] == "adb_remote_menu"
+        assert menu_flow["menu_options"] == ["adb_remote_setup", "tv_settings"]
+        assert menu_flow["description_placeholders"]["status"].startswith(
+            "Paused · Herald Pro or TV connection unavailable"
+        )
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_setup"})
+        assert flow["step_id"] == "adb_remote_setup"
+        result = await manager.async_configure(flow["flow_id"], {"enabled": False, "port": 5558})
+        assert result["type"] == "create_entry" and remote.OPTION not in entry.options
+        await until(lambda: adb_entity_id("menu") is None and adb_entity_id("back") is None)
+        assert box.adb_remote.state == "off"
+        print("PASS post-downgrade disable via adb_remote_menu -> adb_remote_setup")
+
+        # 7. Legacy v0.9.4 dict compatibility, malformed edge, stale timer, standby availability, source errors and unload.
+        box.data["pro"] = True
+        expected_port[0] = 5557
+        next_inventory[0] = CAPS
+        legacy_cfg = {
+            "host": entry.data["host"],
+            "port": 5557,
+            "node": "event32",
+            "identity": found["event32"].identity,
+            "keys": ["KEY_BACK", "KEY_RED"],
+        }
+        hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: legacy_cfg})
+        await until(lambda: len(devices[-1].commands) == 2 and devices[-1].commands[-1] == script)
+        await until(lambda: adb_entity_id("red") is not None and adb_entity_id("back") is not None)
+        red_eid = adb_entity_id("red")
+        menu_flow = await open_options()
+        assert f"Red (`{red_eid}`)" in menu_flow["description_placeholders"]["status"]
+        assert "()" not in menu_flow["description_placeholders"]["status"]
+        await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "tv_settings"})
+
+        cur_dev = devices[-1]
+        pre_events = len(events)
+        await cur_dev.queue.put(b"KEY_RED DOWN\nKEY_A DOWN\n")
+        await until(lambda: cur_dev.closed)
+        await until(lambda: devices[-1] is not cur_dev and len(devices[-1].commands) == 2)
+        assert len(events) == pre_events
+
         await devices[-1].queue.put(b"KEY_RED DOWN\n")
         await asyncio.sleep(0.06)
         box.data["screen_on"] = False
         box.async_update_listeners()
-        await until(lambda: devices[-1].closed)
+        await until(lambda: devices[-1].closed and box.adb_remote.state == "paused_screen_off")
+        # Standby keeps entity available without churn.
+        assert hass.states.get(red_eid).state != "unavailable"
         await asyncio.sleep(0.55)
-        assert len(events) == 3
+        assert len(events) == pre_events
+
         box.data["screen_on"] = True
         for field, value in [("pro", False), ("edition", "tizen"), ("edition", "unknown")]:
             with patch.dict(box.data, {field: value}):
                 assert remote.selection(box) is None
         box.async_update_listeners()
-        await until(lambda: len(devices) == 4 and len(devices[-1].commands) == 2)
-        box.data["pro"] = False
-        box.async_update_listeners()
-        await until(lambda: devices[-1].closed)
-        form = await open_options()
-        result = await manager.async_configure(form["flow_id"], {"enabled": False, "port": 5557})
-        assert result["type"] == "create_entry" and remote.OPTION not in entry.options
-        box.data["pro"] = True
-        hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: dict(cfg, identity="0"*64)})
-        await until(lambda: len(devices) == 5 and devices[-1].closed)
-        assert len(devices[-1].commands) == 1
-        hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: cfg})
-        await until(lambda: len(devices) == 6 and len(devices[-1].commands) == 2)
+        await until(lambda: not devices[-1].closed and len(devices[-1].commands) == 2)
+
+        before = len(devices)
+        hass.config_entries.async_update_entry(
+            entry, options={**opts, remote.OPTION: dict(legacy_cfg, identity="0" * 64)}
+        )
+        await until(lambda: len(devices) > before and devices[-1].closed and box.adb_remote.last_error == "source_changed")
+        assert box.adb_remote.state == "error" and len(devices[-1].commands) == 1
+
+        before = len(devices)
+        hass.config_entries.async_update_entry(
+            entry, options={**opts, remote.OPTION: dict(legacy_cfg, node="event99")}
+        )
+        await until(lambda: len(devices) > before and devices[-1].closed and box.adb_remote.last_error == "source_missing")
+        assert box.adb_remote.state == "error"
+
+        before = len(devices)
+        hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: legacy_cfg})
+        await until(lambda: len(devices) > before and len(devices[-1].commands) == 2 and box.adb_remote.state == "listening")
         assert await hass.config_entries.async_unload(entry.entry_id)
         await until(lambda: devices[-1].closed)
         cancel()
-        print("PASS reconnect, malformed edge, stale timer, screen, tier, downgrade disable, source change and unload")
+        print("PASS legacy v0.9.4 compat, reconnect, malformed edge, stale timer, standby, source errors and unload")
 
 
 if __name__ == "__main__":

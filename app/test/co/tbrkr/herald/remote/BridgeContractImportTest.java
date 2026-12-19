@@ -74,8 +74,8 @@ public final class BridgeContractImportTest {
         eq(false, g.held(), "released");
         eq(null, g.down(3000), "first press");
         eq(null, g.up(3050), "waits for a second press");
-        eq("multi_press", g.down(3200), "double press");
-        eq(null, g.up(3250), "second up");
+        eq(null, g.down(3200), "double press still cancelable");
+        eq("multi_press", g.up(3250), "second up");
     }
 
     private static void policy() {

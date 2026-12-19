@@ -25,12 +25,17 @@ final class CameraPerf {
         final long ordinal = WINDOWS.incrementAndGet();
         final LongSupplier clock;
         final Consumer<String> log;
+        final MediaDiagnostics diagnostics;
         final long admit;
         long attached;
         boolean attachmentLogged;
         Window(LongSupplier clock, Consumer<String> log) {
+            this(clock, log, null);
+        }
+        Window(LongSupplier clock, Consumer<String> log, MediaDiagnostics diagnostics) {
             this.clock = clock;
             this.log = log;
+            this.diagnostics = diagnostics;
             admit = attached = clock.getAsLong();
             windowStage("admit", admit);
         }
@@ -41,6 +46,7 @@ final class CameraPerf {
             windowStage("attach", attached);
         }
         private void windowStage(String stage, long now) {
+            if (log == null) return;
             log.accept(Json.stringify(Json.fields("schema", "cam_perf_v1", "kind", "window",
                     "process", PROCESS, "window", ordinal, "stage", stage, "ms", now - admit)));
 
@@ -51,18 +57,33 @@ final class CameraPerf {
         final Window window;
         final int page, slot, source;
         final String transport, mode;
+        final String diagMode, diagTransport;
         int serial;
         long arrival = -1, retryScheduled = -1;
         Tile(Window window, int page, int slot, int source, String transport, String mode) {
+            this(window, page, slot, source, transport, mode, null, null);
+        }
+        Tile(Window window, int page, int slot, int source, String transport, String mode,
+                String diagMode, String diagTransport) {
             this.window = window;
             this.page = page;
             this.slot = slot;
             this.source = source;
             this.mode = Arrays.asList("wall", "rotate", "card").contains(mode) ? mode : "card";
             this.transport = Arrays.asList("broker", "whep", "url").contains(transport) ? transport : "url";
+            this.diagMode = diagMode != null ? diagMode : this.mode;
+            this.diagTransport = diagTransport != null ? diagTransport
+                    : "broker".equals(this.transport) ? "webrtc"
+                    : "whep".equals(this.transport) ? "whep" : "direct";
         }
         CameraPerf start() {
-            CameraPerf perf = new CameraPerf(this, ++serial);
+            return start(diagTransport, "other");
+        }
+        CameraPerf start(String transportOverride, String engine) {
+            MediaDiagnostics.Attempt attempt = window.diagnostics == null ? null
+                    : window.diagnostics.startAttempt(diagMode,
+                            transportOverride != null ? transportOverride : diagTransport, engine);
+            CameraPerf perf = new CameraPerf(this, ++serial, attempt);
             long now = window.clock.getAsLong();
             if (arrival < 0) arrival = now;
             perf.stageAt("admit", window.admit);
@@ -77,6 +98,7 @@ final class CameraPerf {
 
     private final Tile tile;
     private final int serial;
+    private final MediaDiagnostics.Attempt attempt;
     private final Set<String> seen = new HashSet<>();
     private final long start, retryWait;
     private long lastSample = -1;
@@ -84,15 +106,32 @@ final class CameraPerf {
     private long brokerAttempt;
     private boolean closed;
 
-    private CameraPerf(Tile tile, int serial) {
+    private CameraPerf(Tile tile, int serial, MediaDiagnostics.Attempt attempt) {
         this.tile = tile;
         this.serial = serial;
+        this.attempt = attempt;
         start = tile.window.clock.getAsLong();
         retryWait = tile.retryScheduled < 0 ? -1 : start - tile.retryScheduled;
     }
 
+    MediaDiagnostics.Attempt attempt() { return attempt; }
+
+    int diagSeq() { return attempt == null ? 0 : attempt.seq; }
+
+    boolean wantsSamples() {
+        return !closed && (tile.window.log != null || (attempt != null && attempt.isActive()));
+    }
+
+    boolean hasStage(String name) { return seen.contains(name); }
+
+    void firstFrame() {
+        if (!closed && attempt != null && !attempt.hasFirstFrame()) {
+            attempt.stageAt("first_frame", tile.window.clock.getAsLong());
+        }
+    }
+
     void bind(String raw, long attempt) {
-        if (closed || raw == null || !raw.matches("[A-Za-z0-9_-]{22,64}")) return;
+        if (closed || tile.window.log == null || raw == null || !raw.matches("[A-Za-z0-9_-]{22,64}")) return;
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256")
                     .digest(("herald.perf.v1/" + raw).getBytes(StandardCharsets.UTF_8));
@@ -110,7 +149,11 @@ final class CameraPerf {
     void stage(String name) { stageAt(name, tile.window.clock.getAsLong()); }
 
     private void stageAt(String name, long now) {
-        if (!closed && STAGES.contains(name) && seen.add(name)) emit("stage", name, now, null);
+        if (closed || !STAGES.contains(name)) return;
+        if (attempt != null && !"admit".equals(name) && !"attach".equals(name) && !"arrive".equals(name)) {
+            attempt.stageAt(name, now);
+        }
+        if (seen.add(name)) emit("stage", name, now, null);
     }
 
     /** Reject malformed input as a whole; never stringify untrusted values or keys. */
@@ -126,15 +169,20 @@ final class CameraPerf {
         // Fixed monotonic buckets tolerate normal Handler/bridge delivery jitter.
         if (lastSample >= 0 && now / 1000 == lastSample / 1000) return;
         lastSample = now;
+        if (attempt != null) attempt.sample(metrics);
         emit("interval", null, now, metrics);
     }
 
     void close() {
-        if (!closed) emit("end", null, tile.window.clock.getAsLong(), null);
+        if (!closed) {
+            emit("end", null, tile.window.clock.getAsLong(), null);
+            if (attempt != null) attempt.complete(hasFirst() ? "ended" : "cancelled", null);
+        }
         closed = true;
     }
 
     private void emit(String kind, String stage, long now, Map<String, Object> metrics) {
+        if (tile.window.log == null) return;
         Map<String,Object> row = Json.fields("schema", "cam_perf_v1", "kind", kind, "process", PROCESS,
                 "window", tile.window.ordinal, "page", tile.page, "slot", tile.slot, "source", tile.source,
                 "attempt", serial, "mode", tile.mode, "transport", tile.transport, "ms", now - tile.window.admit);

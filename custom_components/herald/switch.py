@@ -1,5 +1,6 @@
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.const import EntityCategory
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 
 from .client import ApiError
@@ -71,6 +72,49 @@ class HeraldHudSwitch(BoxEntity, SwitchEntity):
         await self._set(False)
 
 
+def _paused(box):
+    data = box.data or {}
+    shortcut = data.get("remote_shortcut")
+    if data.get("remote_keys_v1") is True and isinstance(shortcut, dict):
+        value = shortcut.get("paused")
+        if isinstance(value, bool):
+            return value
+    return None
+
+
+class RemotePauseSwitch(BoxEntity, SwitchEntity):
+    """Suspend remote shortcuts without disabling Android Accessibility."""
+
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:pause-circle-outline"
+
+    def __init__(self, box):
+        super().__init__(box, "pause_remote_shortcuts")
+
+    @property
+    def available(self):
+        return super().available and _paused(self.coordinator) is not None
+
+    @property
+    def is_on(self):
+        return _paused(self.coordinator)
+
+    async def _set(self, value):
+        try:
+            result = await self.coordinator.request("PUT", "remote_keys/pause", {"paused": value})
+        except ApiError as exc:
+            raise HomeAssistantError(exc.error) from None
+        if result.get("paused") is not value:
+            raise HomeAssistantError("TV did not confirm the shortcut setting")
+        await self.coordinator.async_refresh()
+
+    async def async_turn_on(self, **kwargs):
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self._set(False)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     box = entry.runtime_data
     async_add_entities(
@@ -80,3 +124,16 @@ async def async_setup_entry(hass, entry, async_add_entities):
             HeraldHudSwitch(box),
         ]
     )
+    # An add-on or a receiver update can add pause support after initial pairing.
+    added = False
+
+    @callback
+    def discover_pause():
+        nonlocal added
+        if not added and _paused(box) is not None:
+            added = True
+            async_add_entities([RemotePauseSwitch(box)])
+
+    discover_pause()
+    if not added:
+        entry.async_on_unload(box.async_add_listener(discover_pause))

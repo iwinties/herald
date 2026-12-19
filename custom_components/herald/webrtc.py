@@ -70,7 +70,7 @@ def prepare_span(stage, started, source):
 # The TV holds at most 256 tokens across clients; idle bindings beyond that are leftovers.
 MAX_TOKENS = 256
 SENDING_LIMIT = 120
-TRANSPORTS = ("auto", "stream", "webrtc", "hls", "mjpeg", "snapshot")
+TRANSPORTS = ("auto", "stream", "webrtc", "hls", "push", "mjpeg", "snapshot")
 # Video transports supported by every TV app; mjpeg/snapshot require TV advertising them in video_transports.
 BASE_TRANSPORTS = ("direct", "webrtc", "whep")
 IMAGE_TRANSPORTS = ("mjpeg", "snapshot")
@@ -325,23 +325,26 @@ def transports_of(boxes):
     if not found:
         return BASE_TRANSPORTS
     return tuple(
-        t for t in ("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback") if t in found
+        t for t in ("direct", "webrtc", "whep", "push", "mjpeg", "snapshot", "fallback") if t in found
     ) or BASE_TRANSPORTS
 
 
 def add_fallback(hass, entity_id, resolved, transport, transports, signed_ttl):
-    """A timed card's direct url gets a backup MJPEG view (PLAN-20261209-camera-icons-and-rtsp-setup T06).
+    """Attach a backup stream for timed auto cards when the TV advertises fallback.
 
-    HA's camera_proxy_stream serves any camera: the integration's own MJPEG, or HA's base stream of
-    async_camera_image every frame_interval (0.5 s). Only TVs that list fallback receive it.
+    Prefers outbound push fallback (fallback.push) on both url and webrtc sources whenever the TV
+    supports push + fallback (works across strict IoT VLANs without TV -> HA access). Falls back
+    to HA's signed camera_proxy_stream MJPEG backup for url sources on older receivers.
     """
     if (
         transport != "auto"
-        or "url" not in resolved
-        or "mjpeg" not in transports
         or "fallback" not in transports
         or signed_ttl is None
     ):
+        return resolved
+    if "push" in transports and ("url" in resolved or "webrtc" in resolved):
+        return {**resolved, "fallback": {"push": {"camera": entity_id}}}
+    if "url" not in resolved or "mjpeg" not in transports:
         return resolved
     try:
         backup = _signed_camera_url(hass, entity_id, "mjpeg", ttl=signed_ttl)["mjpeg"]
@@ -547,11 +550,25 @@ async def resolve(
     supported there.
     """
     if transport not in TRANSPORTS:
-        raise ServiceValidationError("Select transport auto, stream, webrtc, hls, mjpeg or snapshot")
+        raise ServiceValidationError("Select transport auto, stream, webrtc, hls, push, mjpeg or snapshot")
     if not allow_ephemeral and transport in EPHEMERAL_TRANSPORTS:
         raise ServiceValidationError(
             f"Camera entity {transport} streams expire on idle or Home Assistant restart; "
-            "use a timed or capped show_card, transport webrtc, or a direct stream/mjpeg/snapshot URL"
+            "use a timed or capped show_card, transport webrtc or push, or a direct stream/mjpeg/snapshot URL"
+        )
+    if transport == "push":
+        if "push" not in transports:
+            raise ServiceValidationError("Update the TV app to play push camera streams")
+        try:
+            entity = get_camera_from_entity_id(hass, entity_id)
+        except Exception:  # noqa: BLE001
+            entity = None
+        if entity is None and hass.states.get(entity_id) is None:
+            raise ServiceValidationError(f"{entity_id} is unavailable")
+        return {"push": {"camera": entity_id}}
+    if transport == "webrtc" and "webrtc" not in transports:
+        raise ServiceValidationError(
+            "This TV does not support WebRTC; use transport auto or push"
         )
     if transport == "hls":
         try:
@@ -601,7 +618,8 @@ async def resolve(
         entity = None
         has_webrtc = False
         has_hls = False
-    if not has_webrtc:
+    tv_has_webrtc = "webrtc" in transports
+    if not has_webrtc or not tv_has_webrtc:
         if transport == "webrtc":
             raise ServiceValidationError(f"{entity_id} does not support WebRTC in Home Assistant")
         if allow_ephemeral and has_hls:
@@ -614,6 +632,8 @@ async def resolve(
                 return _signed_camera_url(hass, entity_id, "mjpeg", ttl=signed_ttl)
             except ServiceValidationError as err:
                 _LOGGER.debug("MJPEG fallback skipped for %s: %s", entity_id, err)
+        if "push" in transports:
+            return {"push": {"camera": entity_id}}
         if playable:
             host = urlsplit(source).hostname
             if (entity_id, host) not in _WARNED:
@@ -631,6 +651,10 @@ async def resolve(
         if unreadable:
             raise ServiceValidationError(
                 f"{unreadable} for {entity_id}, and Home Assistant offers no WebRTC for it"
+            )
+        if has_webrtc and not tv_has_webrtc:
+            raise ServiceValidationError(
+                f"This TV does not support WebRTC and has no compatible fallback transport for {entity_id}"
             )
         raise ServiceValidationError(
             f"The TV cannot play the {_scheme(source)} stream of {entity_id}, and Home Assistant offers no WebRTC for it"

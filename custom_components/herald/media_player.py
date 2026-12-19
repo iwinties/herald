@@ -175,11 +175,17 @@ class HeraldMediaPlayer(BoxEntity, MediaPlayerEntity):
         if self._data().get("tv_control_v1") is not True:
             return MediaPlayerEntityFeature(0)
         tv = self._tv()
-        features = _BASE_CONTROL_FEATURES
+        features = MediaPlayerEntityFeature(0)
+        if tv.get("media_control_supported") is not False:
+            features |= _BASE_CONTROL_FEATURES
         if tv.get("app_launch_supported") is not False:
             features |= _LAUNCH_FEATURES
         options = self.coordinator.entry.options or {}
-        if options.get("tv_volume_enabled") is True and tv.get("volume_fixed") is not True:
+        if (
+            options.get("tv_volume_enabled") is True
+            and tv.get("volume_fixed") is not True
+            and tv.get("volume_supported") is not False
+        ):
             features |= _VOLUME_FEATURES
         return features
 

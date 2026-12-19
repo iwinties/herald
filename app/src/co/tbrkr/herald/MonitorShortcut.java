@@ -21,9 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 
 /** Local opt-in shortcut. No accessibility events or window content are requested. */
 public final class MonitorShortcut extends AccessibilityService {
@@ -31,14 +29,22 @@ public final class MonitorShortcut extends AccessibilityService {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile MonitorShortcut connected;
     /** One capture for the learn API or local test, guarded by MonitorShortcut.class. */
-    private static CompletableFuture<Map<String, Object>> learning;
-    private static boolean testing;
+    private static volatile CompletableFuture<Map<String, Object>> learning;
+    private static volatile boolean testing;
+    private int classicMode;
+    private boolean paused;
+    private volatile String filterReason = "idle";
     private final Handler main = new Handler(Looper.getMainLooper());
     private int heldKey = KeyEvent.KEYCODE_UNKNOWN, heldDevice, shortAction, replayKey;
     private long heldDown, replayUntil;
     /** The key a learn took: its repeats and up are consumed too. */
     private int learnedKey;
     private long learnedDown;
+    private final Runnable expireCapture = () -> {
+        learnedKey = 0;
+        refresh();
+    };
+    private final Runnable expireClassic = this::resetGesture;
     /** A held volume key whose repeats key filtering swallows (T09); main thread only. */
     private int volumeKey;
     private long volumeDown, volumeSteps;
@@ -108,6 +114,7 @@ public final class MonitorShortcut extends AccessibilityService {
         return Json.fields("enabled", enabled, "bound", service != null, "mode", KeyPolicy.shortcutModeKey(mode(c)),
                 "target", targetsHud(c) ? "hud" : "monitor",
                 "filtering", service != null && Boolean.TRUE.equals(service.listening),
+                "filter_reason", service == null ? "disconnected" : service.filterReason,
                 "keys", herald == null ? 0 : herald.storedRemoteKeys().size(),
                 "active", herald == null ? 0 : herald.activeRemoteKeys().size(), "provider", "builtin");
     }
@@ -128,10 +135,16 @@ public final class MonitorShortcut extends AccessibilityService {
         if (Looper.myLooper() != Looper.getMainLooper()) { MAIN.post(MonitorShortcut::refresh); return; }
         MonitorShortcut service = connected;
         if (service == null) return;
-        int setting = mode(service);
-        boolean listen = service.heldKey != 0 || setting != 0 && supported(setting)
-                && (targetsHud(service) ? hudReady() : parked() != null)
-                || service.learnedKey != 0 || learning() || !activeKeys().isEmpty();
+        boolean paused = RemoteShortcutHost.paused(service);
+        if (paused && !service.paused) service.clearInput(RemoteKeys.PAUSED);
+        service.paused = paused;
+        service.classicMode = mode(service);
+        boolean classic = !paused && service.classicMode != 0 && supported(service.classicMode)
+                && (targetsHud(service) ? hudReady() : parked() != null);
+        service.filterReason = paused ? "paused" : RemoteKeys.filterReason(learning(), classic,
+                !activeKeys().isEmpty(), service.heldKey != 0 || service.learnedKey != 0);
+        boolean listen = !paused && !"idle".equals(service.filterReason);
+        if (!listen) service.stopVolumeRepeat();
         if (service.listening != null && service.listening == listen) return;
         AccessibilityServiceInfo info = service.getServiceInfo();
         if (info == null) return;
@@ -163,23 +176,31 @@ public final class MonitorShortcut extends AccessibilityService {
 
     @Override public void onSystemActionsChanged() { refresh(); }
 
-    @Override public boolean onUnbind(Intent intent) {
+    private void clearInput(String reason) {
+        main.removeCallbacks(expireClassic);
         main.removeCallbacks(focus);
-        heldKey = 0;
+        main.removeCallbacks(expireCapture);
+        heldKey = learnedKey = replayKey = 0;
         target = null;
-        learnedKey = 0;
+        for (Live live : gestures.values()) live.press.cancel();
         clearGestures();
         stopVolumeRepeat();
-        if (connected == this) connected = null;
         synchronized (MonitorShortcut.class) {
-            if (learning != null) learning.completeExceptionally(new IllegalStateException("shortcut off"));
+            if (learning != null) learning.completeExceptionally(new IllegalStateException(reason));
         }
+    }
+
+    @Override public boolean onUnbind(Intent intent) {
+        if (connected == this) connected = null;
+        clearInput("shortcut off");
         return super.onUnbind(intent);
     }
 
     @Override protected boolean onKeyEvent(KeyEvent event) {
+        if (paused || connected != this || !Boolean.TRUE.equals(listening)) return false;
         int key = event.getKeyCode();
-        if (testingButton()) {
+        if (volumeKey != 0 && event.getAction() == KeyEvent.ACTION_UP && key == volumeKey) stopVolumeRepeat();
+        if (testing) {
             // Leave Cancel reachable even if the user has assigned Back or OK.
             if (RemoteKeys.testNavigation(key)) return false;
             // A pressed shortcut (including classic Mute) must not open the HUD.
@@ -189,17 +210,24 @@ public final class MonitorShortcut extends AccessibilityService {
             Boolean classic = classicKey(event, key);
             if (classic != null) return classic;
         }
-        if (learnKey(event, key)) return true;
-        if ((key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN) && !mappedCode(key)) {
-            volumeKey(event, key);
-            return false; // Android keeps handling the key, CEC included; this only adds the missing repeats.
+        if ((learning != null || learnedKey != 0) && learnKey(event, key)) return true;
+        HeraldService herald = HeraldService.instance();
+        HeraldService.RemoteKeySet set = herald == null ? null : herald.remoteKeySet();
+        boolean volume = key == KeyEvent.KEYCODE_VOLUME_UP || key == KeyEvent.KEYCODE_VOLUME_DOWN;
+        if (set == null || !set.index.contains(key)) {
+            if (volume) volumeKey(event, key);
+            return false;
         }
-        return learnedMapping(event, key);
-    }
-
-    private static boolean mappedCode(int key) {
-        for (RemoteKeys.Mapping m : activeKeys()) if (m.keyCode == key) return true;
-        return false;
+        List<RemoteKeys.Mapping> active = herald.activeRemoteKeys(set);
+        if (volume) {
+            boolean mapped = false;
+            for (RemoteKeys.Mapping m : active) if (m.keyCode == key) mapped = true;
+            if (!mapped) {
+                volumeKey(event, key);
+                return false;
+            }
+        }
+        return learnedMapping(event, key, active, set.index);
     }
 
     /**
@@ -232,7 +260,12 @@ public final class MonitorShortcut extends AccessibilityService {
     private final Runnable volumeRepeat = new Runnable() {
         @Override public void run() {
             if (volumeKey == 0) return;
-            long due = KeyPolicy.volumeRepeat(volumeDown, SystemClock.uptimeMillis(),
+            long now = SystemClock.uptimeMillis();
+            if (now - volumeDown >= RemoteKeys.PRESS_TIMEOUT_MS) {
+                stopVolumeRepeat();
+                return;
+            }
+            long due = KeyPolicy.volumeRepeat(volumeDown, now,
                     ViewConfiguration.getKeyRepeatTimeout(), ViewConfiguration.getKeyRepeatDelay(), volumeSawRepeat);
             AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
             int direction = volumeKey == KeyEvent.KEYCODE_VOLUME_UP ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER;
@@ -255,6 +288,10 @@ public final class MonitorShortcut extends AccessibilityService {
         if (heldKey == key && heldDevice == event.getDeviceId() && heldDown != event.getDownTime()
                 && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) resetGesture();
         if (heldKey == key && heldDevice == event.getDeviceId() && heldDown == event.getDownTime()) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0) {
+                main.removeCallbacks(expireClassic);
+                main.postDelayed(expireClassic, RemoteKeys.PRESS_TIMEOUT_MS);
+            }
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 main.removeCallbacks(focus);
                 if (!tookFocus && !event.isCanceled() && shortAction != 0) {
@@ -265,14 +302,12 @@ public final class MonitorShortcut extends AccessibilityService {
                         performGlobalAction(shortAction);
                     }
                 }
-                heldKey = 0;
-                target = null;
-                refresh();
+                resetGesture();
             }
             return true;
         }
         if (event.getAction() != KeyEvent.ACTION_DOWN || event.getRepeatCount() != 0 || heldKey != 0) return null;
-        int setting = mode(this);
+        int setting = classicMode;
         if (!(setting == 1 && key == KeyEvent.KEYCODE_VOLUME_MUTE
                 || setting == 2 && key == KeyEvent.KEYCODE_BACK
                 || setting == 3 && key == KeyEvent.KEYCODE_DPAD_CENTER) || !supported(setting)) return null;
@@ -282,6 +317,7 @@ public final class MonitorShortcut extends AccessibilityService {
         heldKey = key;
         heldDevice = event.getDeviceId();
         heldDown = event.getDownTime();
+        main.postDelayed(expireClassic, RemoteKeys.PRESS_TIMEOUT_MS);
         shortAction = setting == 2 ? GLOBAL_ACTION_BACK : setting == 3 ? GLOBAL_ACTION_DPAD_CENTER : 0;
         tookFocus = false;
         if (setting == 1) focus.run();
@@ -300,13 +336,15 @@ public final class MonitorShortcut extends AccessibilityService {
     static void keysChanged() {
         MAIN.post(() -> {
             MonitorShortcut service = connected;
-            if (service != null) service.clearGestures();
+            if (service != null) {
+                service.clearGestures();
+                service.stopVolumeRepeat();
+            }
             refresh();
         });
     }
 
     static synchronized boolean learning() { return learning != null; }
-    private static synchronized boolean testingButton() { return testing; }
 
     /**
      * POST /v1/remote_keys/learn: waits for the next remote key that is not reserved and answers
@@ -315,28 +353,19 @@ public final class MonitorShortcut extends AccessibilityService {
     static Map<String, Object> learn(Context context, long timeoutMs) {
         CompletableFuture<Map<String, Object>> pending = beginCapture(false);
         Context app = context.getApplicationContext();
-        try {
-            MAIN.post(() -> {
-                if (!pending.isDone()) Toast.makeText(app, "Press the remote button you want to add.", Toast.LENGTH_LONG).show();
-            });
-            return pending.get(timeoutMs, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException late) {
-            throw new Api.Failure(408, "no key");
-        } catch (InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-            throw new Api.Failure(408, "no key");
-        } catch (ExecutionException unbound) {
-            throw new Api.Failure(409, "shortcut off");
-        } finally {
-            pending.cancel(false);
-        }
+        MAIN.post(() -> {
+            if (!pending.isDone()) Toast.makeText(app, "Press the remote button you want to add.", Toast.LENGTH_LONG).show();
+        });
+        return Api.awaitRemoteKey(pending, timeoutMs);
     }
 
     /** Both Add and Test own exactly one capture until completion or cancellation. */
     static CompletableFuture<Map<String, Object>> beginCapture(boolean test) {
         CompletableFuture<Map<String, Object>> pending = new CompletableFuture<>();
         synchronized (MonitorShortcut.class) {
-            if (connected == null) throw new Api.Failure(409, "shortcut off");
+            MonitorShortcut service = connected;
+            if (service == null) throw new Api.Failure(409, "shortcut off");
+            if (RemoteShortcutHost.paused(service)) throw new Api.Failure(409, RemoteKeys.PAUSED);
             if (learning != null) throw new Api.Failure(409, "learning");
             learning = pending;
             testing = test;
@@ -358,7 +387,12 @@ public final class MonitorShortcut extends AccessibilityService {
     /** Takes the first learnable key down (RemoteKeys.learnable) while a learn waits, then its repeats and up. */
     private boolean learnKey(KeyEvent event, int key) {
         if (learnedKey != 0 && key == learnedKey && event.getDownTime() == learnedDown) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0) {
+                main.removeCallbacks(expireCapture);
+                main.postDelayed(expireCapture, RemoteKeys.PRESS_TIMEOUT_MS);
+            }
             if (event.getAction() == KeyEvent.ACTION_UP) {
+                main.removeCallbacks(expireCapture);
                 learnedKey = 0;
                 refresh();
             }
@@ -366,6 +400,7 @@ public final class MonitorShortcut extends AccessibilityService {
         }
         if (learnedKey != 0 && event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
             // A new press means the learned key's up never came (remote gone): stop holding filtering on for it.
+            main.removeCallbacks(expireCapture);
             learnedKey = 0;
             refresh();
         }
@@ -381,6 +416,7 @@ public final class MonitorShortcut extends AccessibilityService {
         if (!pending.complete(learned)) return false;
         learnedKey = key;
         learnedDown = event.getDownTime();
+        main.postDelayed(expireCapture, RemoteKeys.PRESS_TIMEOUT_MS);
         return true;
     }
 
@@ -399,70 +435,53 @@ public final class MonitorShortcut extends AccessibilityService {
         return name.isEmpty() ? null : name;
     }
 
-    /** One learned key's gesture machine; rebuilt when the key's shape changes. */
-    private static final class Live {
-        final String shape;
-        final RemoteKeys.KeyGesture gesture;
-        final int key;
-        RemoteKeys.Mapping mapping;
-        Runnable tick;
+    /** Immutable mappings keep the same identity until an edit or an entitlement change. */
+    private final class Live implements Runnable {
+        final RemoteKeys.Press press;
 
-        Live(String shape, RemoteKeys.Mapping mapping) {
-            this.shape = shape;
-            this.mapping = mapping;
-            this.key = mapping.keyCode;
-            gesture = new RemoteKeys.KeyGesture(!mapping.hold.equals("none"), !mapping.dbl.equals("none"),
-                    ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout());
+        Live(RemoteKeys.Mapping mapping) {
+            press = new RemoteKeys.Press(mapping, ViewConfiguration.getLongPressTimeout(),
+                    ViewConfiguration.getDoubleTapTimeout(), type -> fire(mapping, type));
+        }
+
+        @Override public void run() {
+            press.tick(SystemClock.uptimeMillis());
+            schedule();
+        }
+
+        void schedule() {
+            main.removeCallbacksAndMessages(this);
+            long at = press.nextTimer();
+            if (at >= 0) main.postAtTime(this, this, at);
         }
     }
 
-    private boolean learnedMapping(KeyEvent event, int key) {
-        List<RemoteKeys.Mapping> active = activeKeys();
-        boolean mapped = false, bound = false;
-        for (RemoteKeys.Mapping m : active) {
-            if (m.keyCode != key) continue;
-            mapped = true;
-            if (m.device != null) bound = true;
-        }
-        if (!mapped) return false;
+    private boolean learnedMapping(KeyEvent event, int key, List<RemoteKeys.Mapping> active, RemoteKeys.KeyIndex index) {
         String device = null;
-        if (bound) {
+        if (index.needsDevice(key)) {
             InputDevice input = event.getDevice();
             device = input == null ? null : input.getDescriptor();
         }
         RemoteKeys.Mapping m = RemoteKeys.match(active, key, device);
         if (m == null) return false;
-        Live live = live(m);
-        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-            fire(live, live.gesture.down(event.getEventTime()));
-        } else if (event.getAction() == KeyEvent.ACTION_UP) {
-            fire(live, live.gesture.up(event.getEventTime()));
-        }
-        schedule(live);
-        return !passes(m);
-    }
-
-    private Live live(RemoteKeys.Mapping m) {
-        String shape = m.keyCode + "|" + m.device + "|" + m.hold.equals("none") + "|" + m.dbl.equals("none");
         Live live = gestures.get(m.id);
-        if (live == null || !live.shape.equals(shape)) {
+        if (live == null || live.press.mapping != m) {
             if (live != null) main.removeCallbacksAndMessages(live);
-            Live fresh = new Live(shape, m);
-            fresh.tick = () -> {
-                fire(fresh, fresh.gesture.timer(SystemClock.uptimeMillis()));
-                schedule(fresh);
-            };
-            gestures.put(m.id, fresh);
-            live = fresh;
+            live = new Live(m);
+            gestures.put(m.id, live);
         }
-        live.mapping = m;
-        return live;
-    }
-
-    private void schedule(Live live) {
-        main.removeCallbacksAndMessages(live);
-        long at = live.gesture.nextTimer();
-        if (at >= 0) main.postAtTime(live.tick, live, at);
+        if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+            live.press.down(event.getDeviceId(), event.getDownTime(), event.getEventTime(), SystemClock.uptimeMillis());
+            live.schedule();
+        } else if (live.press.matches(event.getDeviceId(), event.getDownTime())) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                live.press.up(event.getEventTime(), event.isCanceled());
+                live.schedule();
+            } else if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                live.press.repeat(SystemClock.uptimeMillis());
+            }
+        }
+        return !passes(m);
     }
 
     private void clearGestures() {
@@ -486,17 +505,16 @@ public final class MonitorShortcut extends AccessibilityService {
         return 0;
     }
 
-    private void fire(Live live, String type) {
-        if (type == null) return;
-        RemoteKeys.Mapping m = live.mapping;
+    private void fire(RemoteKeys.Mapping m, String type) {
+        if (!activeKeys().contains(m)) return;
         String action = m.actionFor(type);
         switch (action) {
             case "none":
                 // A consumed Back or OK still does its normal job on a short press.
                 if (type.equals("single_press") && !passes(m)) {
-                    int global = replayAction(live.key);
+                    int global = replayAction(m.keyCode);
                     if (global != 0) {
-                        replayKey = live.key;
+                        replayKey = m.keyCode;
                         replayUntil = SystemClock.uptimeMillis() + 500;
                         performGlobalAction(global);
                     }
@@ -536,10 +554,11 @@ public final class MonitorShortcut extends AccessibilityService {
 
     @Override public void onAccessibilityEvent(AccessibilityEvent unused) {}
     private void resetGesture() {
+        main.removeCallbacks(expireClassic);
         main.removeCallbacks(focus);
         heldKey = 0;
         target = null;
         refresh();
     }
-    @Override public void onInterrupt() { learnedKey = 0; resetGesture(); clearGestures(); stopVolumeRepeat(); }
+    @Override public void onInterrupt() { clearInput("shortcut off"); refresh(); }
 }

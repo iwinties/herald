@@ -1,0 +1,16 @@
+services:
+  herald-webos-installer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: herald-webos-installer
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      HERALD_WEBOS_DATA_DIR: /data
+    volumes:
+      - herald_webos_data:/data
+    command: ["serve", "--bind", "127.0.0.1", "--port", "8798", "--data-dir", "/data"]
+
+volumes:
+  herald_webos_data:

@@ -1,0 +1,12 @@
+bin/
+obj/
+*.tpk
+*.p12
+*.pfx
+*.pem
+*.key
+*.cer
+*.crt
+*.user
+profiles.xml
+device-profile.xml

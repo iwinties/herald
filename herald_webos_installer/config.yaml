@@ -1,0 +1,25 @@
+name: "Herald webOS Installer"
+version: "0.1.0"
+slug: "herald_webos_installer"
+description: "Discover LG webOS TVs, sync Developer Mode SSH keys, keep the 999-hour DevMode timer renewed automatically, and install or update Herald .ipk packages from Home Assistant."
+url: "https://github.com/iwinties/herald"
+image: "ghcr.io/iwinties/herald-webos-installer-{arch}"
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: false
+ingress: true
+ingress_port: 8098
+panel_icon: "mdi:television-classic"
+panel_title: "Herald webOS"
+host_network: true
+options:
+  log_level: "info"
+  release_repo: "iwinties/herald"
+  devmode_renew_interval_hours: 24
+schema:
+  log_level: "list(debug|info|warning|error)"
+  release_repo: "str"
+  devmode_renew_interval_hours: "int(1,168)"

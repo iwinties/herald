@@ -187,11 +187,16 @@ final class WebRtcWall {
             s.whepUrl = targetUrl;
             s.whepAuth = WebRtcSessions.basicAuth(split[1]);
         }
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().engine("webview");
+            perf.attempt().surfacePath("WebView");
+            perf.attempt().transport(brokered != null ? "webrtc" : "whep");
+        }
         String call = "startSlot(" + index + "," + s.gen + "," + Json.stringify(brokered != null ? "webrtc" : "whep")
                 + "," + Json.stringify(targetUrl)
                 + "," + Json.stringify(brokered == null ? new ArrayList<>() : brokered.getOrDefault("ice_servers", new ArrayList<>()))
                 + "," + Json.stringify(brokered == null ? "" : brokered.getOrDefault("data_channel", ""))
-                + ",true," + (perf != null) + "," + Json.stringify(s.whepAuth) + ")";
+                + ",true," + (perf != null && perf.wantsSamples()) + "," + Json.stringify(s.whepAuth) + ")";
         if (pageReady) {
             if (perf != null) perf.stage("page");
             deliver(call);
@@ -204,6 +209,9 @@ final class WebRtcWall {
         SlotState s = slots[index];
         s.active = false;
         s.pendingStart = null;
+        s.perf = null;
+        s.state = null;
+        s.callbacks = null;
         if (web != null && pageReady) deliver("stopSlot(" + index + ")");
         if (s.session != null) {
             WebRtcSessions.remove(s.session);
@@ -272,14 +280,14 @@ final class WebRtcWall {
             if (stage == null || stage.length() > 24) return;
             main.post(() -> {
                 SlotState s = liveSlot(slot, gen);
-                if (s != null && s.perf != null) s.perf.stage(stage);
+                if (s != null && s.perf != null && s.perf.wantsSamples()) s.perf.stage(stage);
             });
         }
         @JavascriptInterface public void perfSample(int slot, long gen, String data) {
             if (data == null || data.length() > 1024) return;
             main.post(() -> {
                 SlotState s = liveSlot(slot, gen);
-                if (s == null || s.perf == null) return;
+                if (s == null || s.perf == null || !s.perf.wantsSamples()) return;
                 try { s.perf.sample(Json.parse(data)); }
                 catch (IllegalArgumentException invalid) { /* Discard malformed diagnostics. */ }
             });
@@ -287,7 +295,10 @@ final class WebRtcWall {
         @JavascriptInterface public void firstFrame(int slot, long gen) {
             main.post(() -> {
                 SlotState s = liveSlot(slot, gen);
-                if (s != null) s.state.firstFrame(gen);
+                if (s != null) {
+                    if (s.perf != null) s.perf.firstFrame();
+                    s.state.firstFrame(gen);
+                }
             });
         }
         @JavascriptInterface public void failed(int slot, long gen, String reason) {
@@ -347,7 +358,10 @@ final class WebRtcWall {
         @JavascriptInterface public void size(int slot, long gen, int width, int height) {
             main.post(() -> {
                 SlotState s = liveSlot(slot, gen);
-                if (s != null && s.callbacks != null) s.callbacks.size(width, height);
+                if (s != null) {
+                    if (s.perf != null && s.perf.attempt() != null) s.perf.attempt().size(width, height);
+                    if (s.callbacks != null) s.callbacks.size(width, height);
+                }
             });
         }
         @JavascriptInterface public void log(int slot, long gen, String text) {

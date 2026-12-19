@@ -29,6 +29,10 @@ final class VideoCard implements MediaState.Output {
     private final CameraPerf.Tile tile;
     private CameraPerf perf;
     private VideoCard.DecoderSample perfPoll;
+    private int lastDiagSeq;
+    private String primaryTransport;
+    private boolean softwareRetryPending;
+    private boolean mutedRetryPending;
     private final CardView view;
     private final CardBoard cards;
     private MediaState state;
@@ -111,6 +115,8 @@ final class VideoCard implements MediaState.Output {
         software = "software".equals(MediaState.resolveDecoder(view.spec.video, backend.videoDecoder()));
         retried = false;
         mutedFallback = false;
+        softwareRetryPending = false;
+        mutedRetryPending = false;
     }
 
     static ExoPlayer create(android.content.Context context, CardSpec spec, boolean muted) {
@@ -223,6 +229,13 @@ final class VideoCard implements MediaState.Output {
         framed = false;
         frames.set(0);
         perf = tile == null ? null : tile.start();
+        lastDiagSeq = perf == null ? 0 : perf.diagSeq();
+        primaryTransport = MediaDiagnostics.transportForVideo(spec.video);
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().transport(primaryTransport);
+            if (softwareRetryPending) perf.attempt().softwareRetry(true);
+            if (mutedRetryPending) perf.attempt().mutedRetry(true);
+        }
         if (CardSpec.web(spec)) { startWeb(generation); return; }
         if (CardSpec.imageStream(spec)) { startMjpeg(generation, null, null, null, null); return; }
         String url = (String) spec.video.get("url");
@@ -263,7 +276,11 @@ final class VideoCard implements MediaState.Output {
         forgetSetup();
         framed = false;
         frames.set(0);
-        perf = tile == null ? null : tile.start();
+        perf = tile == null ? null : tile.start("fallback", "mjpeg");
+        lastDiagSeq = perf == null ? 0 : perf.diagSeq();
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().fallbackFrom(primaryTransport);
+        }
         startMjpeg(state.generation, null, null, null, url);
     }
 
@@ -271,9 +288,22 @@ final class VideoCard implements MediaState.Output {
     private void startMjpeg(long generation, java.net.HttpURLConnection existing, String existingCt,
             MjpegParser.Kind probedKind, String targetOverride) {
         CardSpec spec = view.spec;
+        final CameraPerf curPerf = perf;
         try {
             boolean snapshotOnly = targetOverride == null
                     && (spec.video.containsKey("snapshot") || probedKind == MjpegParser.Kind.IMAGE);
+            if (curPerf != null && curPerf.attempt() != null) {
+                if (targetOverride != null) {
+                    curPerf.attempt().transport("fallback");
+                    curPerf.attempt().engine("mjpeg");
+                    curPerf.attempt().codec("mjpeg");
+                } else {
+                    curPerf.attempt().transport(snapshotOnly ? "snapshot" : "mjpeg");
+                    curPerf.attempt().engine(snapshotOnly ? "snapshot" : "mjpeg");
+                    curPerf.attempt().codec(snapshotOnly ? "jpeg" : "mjpeg");
+                }
+                curPerf.attempt().surfacePath("ImageView");
+            }
             String targetUrl = targetOverride != null ? targetOverride
                     : spec.video.containsKey("mjpeg") ? (String) spec.video.get("mjpeg")
                     : spec.video.containsKey("snapshot") ? (String) spec.video.get("snapshot")
@@ -283,9 +313,15 @@ final class VideoCard implements MediaState.Output {
                     snapshotOnly, 1280, 40, state,
                     new MjpegPlayer.Surface() {
                         @Override public void attach(android.widget.ImageView img) { view.addImageVideoView(img); }
-                        @Override public void size(int width, int height) { view.videoSize(width, height, 1f); }
+                        @Override public void size(int width, int height) {
+                            view.videoSize(width, height, 1f);
+                            if (curPerf != null && curPerf.attempt() != null) curPerf.attempt().size(width, height);
+                        }
                         @Override public void frames(long count) {
-                            if (perf != null && !perf.hasFirst()) perf.stage("first_release");
+                            if (curPerf != null) {
+                                if (!curPerf.hasFirst()) curPerf.stage("first_release");
+                                if (curPerf.attempt() != null) curPerf.attempt().frames(count);
+                            }
                             VideoCard.this.frames.set(count);
                             watchFrames(state.generation);
                         }
@@ -302,6 +338,12 @@ final class VideoCard implements MediaState.Output {
 
     private void startExo(long generation, ExoPlayer prepared) {
         CardSpec spec = view.spec;
+        final CameraPerf curPerf = perf;
+        if (curPerf != null && curPerf.attempt() != null) {
+            curPerf.attempt().engine("exoplayer");
+            curPerf.attempt().surfacePath("TextureView");
+            curPerf.attempt().transport(primaryTransport);
+        }
         try {
             boolean effectiveMuted = MediaState.muted(spec) || mutedFallback;
             Object attempt = new Object();
@@ -309,7 +351,7 @@ final class VideoCard implements MediaState.Output {
             setupPaused = false;
             player = prepared == null
                     ? create(view.getContext(), spec, effectiveMuted, software, !view.isExpanded(),
-                            setupListener(generation, attempt))
+                            setupListener(generation, attempt, curPerf))
                     : prepared;
             if (prepared != null) {
                 audio(player, effectiveMuted);
@@ -318,13 +360,15 @@ final class VideoCard implements MediaState.Output {
             view.onExpandedChanged = this::updateTrackCap;
             listener = new Player.Listener() {
                 @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) {
-                    if (listener == this && state.owns(generation) && size.height > 0)
+                    if (listener == this && state.owns(generation) && size.height > 0) {
                         view.videoSize(size.width,size.height,size.pixelWidthHeightRatio);
+                        if (curPerf != null && curPerf.attempt() != null) curPerf.attempt().size(size.width, size.height);
+                    }
                 }
                 @Override public void onRenderedFirstFrame() {
                     if (listener != this) return;
                     framed = true;
-                    if (perf != null) perf.stage("first_release");
+                    if (curPerf != null) curPerf.stage("first_release");
                     if (stall != null) main.removeCallbacks(stall);
                     if (state.owns(generation)) {
                         state.firstFrame(generation);
@@ -333,7 +377,7 @@ final class VideoCard implements MediaState.Output {
                 }
                 @Override public void onPlayerError(PlaybackException error) {
                     if (listener != this || !state.owns(generation)) return;
-                    if (perf != null) perf.stage("failure");
+                    if (curPerf != null) curPerf.stage("failure");
                     int code = error.errorCode;
                     String rendererName = error instanceof ExoPlaybackException
                             ? ((ExoPlaybackException) error).rendererName : null;
@@ -344,6 +388,7 @@ final class VideoCard implements MediaState.Output {
                     } else if (!isAudio && !retried && code == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED
                             && shedStandbys.getAsBoolean()) {
                         retried = true;
+                        if (curPerf != null && curPerf.attempt() != null) curPerf.attempt().complete("fallback", "decode");
                         releasePlayer(false);
                         view.replaceVideoTexture();
                         start(null);
@@ -357,6 +402,9 @@ final class VideoCard implements MediaState.Output {
                 }
                 @Override public void onPlaybackStateChanged(int playbackState) {
                     if (listener != this || !state.owns(generation)) return;
+                    if (playbackState == Player.STATE_READY && curPerf != null && curPerf.attempt() != null) {
+                        curPerf.attempt().stage("prepared");
+                    }
                     if (playbackState == Player.STATE_READY && !framed && !software && stall != null) {
                         main.removeCallbacks(stall);
                         main.postDelayed(stall, STALL_AFTER_READY_MS);
@@ -367,7 +415,7 @@ final class VideoCard implements MediaState.Output {
             player.addListener(listener);
             frameCounter = (presentationTimeUs, releaseTimeNs, format, mediaFormat) -> frames.incrementAndGet();
             player.setVideoFrameMetadataListener(frameCounter);
-            if (perf != null) perfPoll = VideoCard.sampleDecoder(player, frames, main, perf);
+            if (curPerf != null && curPerf.wantsSamples()) perfPoll = VideoCard.sampleDecoder(player, frames, main, curPerf);
             audioListener = new AnalyticsListener() {
                 @Override public void onAudioPositionAdvancing(EventTime time, long startMs) {
                     if (audioListener == this) state.audioAdvancing(generation);
@@ -375,7 +423,10 @@ final class VideoCard implements MediaState.Output {
             };
             player.addAnalyticsListener(audioListener);
             androidx.media3.common.VideoSize size = player.getVideoSize();
-            if (size.height > 0) view.videoSize(size.width,size.height,size.pixelWidthHeightRatio);
+            if (size.height > 0) {
+                view.videoSize(size.width,size.height,size.pixelWidthHeightRatio);
+                if (curPerf != null && curPerf.attempt() != null) curPerf.attempt().size(size.width, size.height);
+            }
             player.setVideoTextureView(view.videoTexture);
             main.postDelayed(timeout, (int) spec.video.get("timeout") * 1000L);
             // The software attempt reuses this card's MediaState, whose timeout ends after the first
@@ -391,6 +442,11 @@ final class VideoCard implements MediaState.Output {
     /** whep or HA-brokered webrtc in the WebView (PLAN-20261201-webrtc-via-ha). */
     private void startWeb(long generation) {
         CardSpec spec = view.spec;
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().engine("webview");
+            perf.attempt().surfacePath("WebView");
+            perf.attempt().transport(spec.video.containsKey("webrtc") ? "webrtc" : "whep");
+        }
         try {
             WebRtcPlayer page = new WebRtcPlayer(view.getContext(), spec, state, backend, new WebRtcPlayer.Surface() {
                 @Override public void attach(android.webkit.WebView web) { view.addVideoView(web); }
@@ -419,6 +475,7 @@ final class VideoCard implements MediaState.Output {
         final Handler handler;
         final CameraPerf perf;
         Integer hardware;
+        private boolean closed;
 
         DecoderSample(ExoPlayer player, java.util.concurrent.atomic.AtomicLong releases, Handler handler, CameraPerf perf) {
             this.player = player;
@@ -432,10 +489,14 @@ final class VideoCard implements MediaState.Output {
         }
 
         @Override public void onVideoDecoderInitialized(EventTime time, String name, long initializedMs, long durationMs) {
+            if (closed) return;
             hardware = DecoderPolicy.isHardware(name);
+            if (hardware != null && perf.attempt() != null) perf.attempt().hwDecoder(hardware == 1);
         }
 
         void close() {
+            if (closed) return;
+            closed = true;
             handler.removeCallbacks(this);
             player.removeAnalyticsListener(this);
         }
@@ -444,6 +505,10 @@ final class VideoCard implements MediaState.Output {
         int rendered, dropped;
         long count, last;
         @Override public void run() {
+            if (closed || !perf.wantsSamples()) {
+                close();
+                return;
+            }
             long now = android.os.SystemClock.elapsedRealtime(), current = releases.get();
             androidx.media3.exoplayer.DecoderCounters counters = player.getVideoDecoderCounters();
             androidx.media3.common.Format format = player.getVideoFormat();
@@ -467,7 +532,8 @@ final class VideoCard implements MediaState.Output {
                 dropped = counters.droppedBufferCount;
             }
             last = now; count = current;
-            handler.postDelayed(this, 1000);
+            if (!closed && perf.wantsSamples()) handler.postDelayed(this, 1000);
+            else close();
         }
     }
 
@@ -475,6 +541,10 @@ final class VideoCard implements MediaState.Output {
         if (web != null || mjpeg != null || probe != null) {
             close();
             return null;
+        }
+        if (perfPoll != null) {
+            perfPoll.close();
+            perfPoll = null;
         }
         ExoPlayer saved = player;
         if (saved != null) {
@@ -516,7 +586,11 @@ final class VideoCard implements MediaState.Output {
     private void softwareRetry(long generation, String reason, boolean fastTeardown) {
         if (software || !state.owns(generation)) return;
         software = true;
+        softwareRetryPending = true;
         Log.i("Herald", "video " + view.spec.id + " software decoder retry (" + reason + ")");
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().complete("fallback", "no frame".equals(reason) ? "no_picture" : "decode");
+        }
         releasePlayer(fastTeardown);
         view.replaceVideoTexture();
         start(null);
@@ -525,11 +599,30 @@ final class VideoCard implements MediaState.Output {
     private void mutedRetry(long generation, String reason) {
         if (mutedFallback || !state.owns(generation)) return;
         mutedFallback = true;
+        mutedRetryPending = true;
         state.releaseAudio(generation);
         Log.i("Herald", "video " + view.spec.id + " audio playback failed (" + reason + "); retrying muted");
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().complete("fallback", "audio");
+        }
         releasePlayer(false);
         view.replaceVideoTexture();
         start(null);
+    }
+
+    @Override public void diagOutcome(String outcome, String failure, String fallback) {
+        CameraPerf cur = perf;
+        if (cur == null || cur.attempt() == null) return;
+        String resolved = outcome;
+        String resolvedFailure = failure;
+        if ("failed_before_frame".equals(outcome) && cur.hasStage("timeout")) {
+            resolved = "timeout";
+            if (resolvedFailure == null) resolvedFailure = "no_picture";
+        } else if ("failed_after_frame".equals(outcome) && cur.hasStage("stall_end")) {
+            resolved = "stall";
+            if (resolvedFailure == null) resolvedFailure = "timeout";
+        }
+        cur.attempt().complete(resolved, resolvedFailure);
     }
 
     @Override public void releasePlayer() {
@@ -538,7 +631,7 @@ final class VideoCard implements MediaState.Output {
 
     /** Time spent reading a missing setup from the stream does not count toward the card's timeout or the
      *  stall watch: both stop when a probe starts and start again in full when the setup is done. */
-    private RtspSetup.Listener setupListener(long generation, Object attempt) {
+    private RtspSetup.Listener setupListener(long generation, Object attempt, CameraPerf curPerf) {
         return new RtspSetup.Listener() {
             @Override public void probing() {
                 main.post(() -> {
@@ -558,6 +651,9 @@ final class VideoCard implements MediaState.Output {
                         main.postDelayed(timeout, cardTimeout);
                         if (stall != null) main.postDelayed(stall, software ? cardTimeout : STALL_BEFORE_READY_MS);
                     }
+                    if (curPerf != null && curPerf.attempt() != null && result != null) {
+                        curPerf.attempt().rtspSetup(result.outcome);
+                    }
                     cards.videoSetup(view.spec, result);
                 });
             }
@@ -568,7 +664,10 @@ final class VideoCard implements MediaState.Output {
         setupAttempt = null;
         setupPaused = false;
         view.onExpandedChanged = null;
-        if (perf != null) perf.close();
+        if (perf != null) {
+            perf.close();
+            perf = null;
+        }
         if (perfPoll != null) perfPoll.close();
         perfPoll = null;
         main.removeCallbacks(timeout);
@@ -610,6 +709,7 @@ final class VideoCard implements MediaState.Output {
                         || CameraTls.secure((String) url)));
         view.showVideo(playing, liveStream, caption);
         if (playing) {
+            if (perf != null) perf.firstFrame();
             failures = 0;
             ready.run();
             // WebRTC and MJPEG players start the watch with their first frame report.
@@ -665,7 +765,7 @@ final class VideoCard implements MediaState.Output {
         }
         // Retries report only a recovery, not every failed attempt.
         if (!first && !"playing".equals(status)) return;
-        long ms = cards.videoMedia(view.spec, status, afterFirstFrame, failure, fallback);
+        long ms = cards.videoMedia(view.spec, status, afterFirstFrame, failure, fallback, lastDiagSeq);
         if (ms >= 0) Log.i("Herald", "video " + view.spec.id + " " + (afterFirstFrame ? "ended" : status) + " " + ms);
     }
 }

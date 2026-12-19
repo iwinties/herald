@@ -23,7 +23,7 @@ from homeassistant.helpers.storage import Store
 
 from .client import ApiError
 from .const import DOMAIN, SPEAKERS
-from .editor_fields import DETAILS, EFFECTS, PRO_BUTTONS, TYPOGRAPHY
+from .editor_fields import DETAILS, EFFECTS, MOTIFS, PRO_BUTTONS, TYPOGRAPHY
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -73,6 +73,17 @@ DETAIL_LOOKS = frozenset({
     "ridgeline", "soundcheck", "atlas", "orbit", "weave", "aurora-glass",
     "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate",
 })
+FIRST_SET_LOOKS = frozenset({
+    "fanfare", "porcelain", "index", "canopy", "whisper",
+    "stereo", "odeon", "koi", "departures", "aperture",
+    "bonbon", "extra-life", "cutout", "louver", "form-club",
+})
+SECOND_SET_LOOKS = frozenset({
+    "thread", "sidecar", "proof", "lowlight", "bookmark",
+    "selvedge", "mist", "terrazzo", "reserve", "cove",
+    "sprint", "cobalt", "halftone", "fringe", "satsuma",
+})
+MOTIF_LOOKS = FIRST_SET_LOOKS | SECOND_SET_LOOKS
 PRO_BUILTIN_LOOKS = frozenset(
     {
         "terminal",
@@ -90,11 +101,13 @@ PRO_BUILTIN_LOOKS = frozenset(
         "vfd",
         "quick-controls",
         *DETAIL_LOOKS,
+        *MOTIF_LOOKS,
     }
 )
 PRO_STYLE_DEFAULTS = {
     **{key: spec[0] for key, spec in DETAILS.items()},
     **{key: spec[0] for key, spec in EFFECTS.items()},
+    **{key: spec[0] for key, spec in MOTIFS.items()},
     **{key: spec[0] for key, spec in TYPOGRAPHY.items()},
     "blur": "none",
     "surface": "flat",
@@ -195,13 +208,28 @@ def _token_should_replace(current: dict | None, new: dict) -> bool:
 
 def _box_needs_license(box, claims: dict) -> bool:
     """Return True when a household license would unlock, renew or upgrade this TV."""
-    if box.data.get("pro") is not True:
+    data = box.data if isinstance(box.data, dict) else {}
+    if data.get("pro") is not True:
         return True
-    expires = box.data.get("pro_expires_at")
+    claims_companion = bool(
+        claims["companion_pro"] if "companion_pro" in claims else claims.get("companion")
+    )
+    expires = data.get("pro_expires_at")
     if isinstance(expires, (int, float)) and not isinstance(expires, bool):
-        return "exp" not in claims or claims["exp"] > expires
+        if "exp" not in claims:
+            return True
+        new_exp = claims["exp"]
+        if new_exp > expires:
+            return True
+        return (
+            claims_companion
+            and not bool(data.get("companion_pro"))
+            and isinstance(new_exp, int)
+            and not isinstance(new_exp, bool)
+            and new_exp >= int(expires)
+        )
     # TVs before 0.9 don't report companion_pro, so only an explicit False counts.
-    return box.data.get("companion_pro") is False and "exp" not in claims and claims["companion_pro"]
+    return data.get("companion_pro") is False and "exp" not in claims and claims_companion
 
 
 def _number(value) -> bool:

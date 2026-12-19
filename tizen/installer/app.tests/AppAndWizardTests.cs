@@ -1,0 +1,1832 @@
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Security;
+using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using Herald.TizenInstaller.Cert;
+using Herald.TizenInstaller.Cert.Tests;
+using Herald.TizenInstaller.Sdb;
+using Herald.TizenInstaller.Sdb.Tests;
+using Herald.TizenInstaller.Signing;
+
+namespace Herald.TizenInstaller.App.Tests;
+
+public static class AppAndWizardTests
+{
+    public static async Task<int> RunAllAsync()
+    {
+        var tests = new (string Name, Func<Task> Run)[]
+        {
+            ("CLI_StatusCertLoginExportImportSignLaunchUninstall", TestCliLifecycleAsync),
+            ("CLI_InstallFromMockGitHubReleaseAndLocalTpk", TestCliInstallFlowsAsync),
+            ("Workflow_AuthorMismatchRetryAndTvTooOldAndMissingDuid", TestWorkflowBlockersAndRetryAsync),
+            ("WebWizard_EmbeddedAssetsIngressRelativeUrlsAndZeroCdn", TestWebWizardEmbeddedAssetsAsync),
+            ("WebWizard_CsrfHeaderAndIngressIpAllowlistEnforcement", TestWebWizardSecurityGuardsAsync),
+            ("WebWizard_FullFourStepFlowLoopbackOAuthCertBackupAndUploads", TestWebWizardFullFlowAsync),
+            ("HaAddon_StructureYamlContextAuditAndIconByteIdentity", TestHaAddonArtifactsAsync),
+            ("ReviewRegressions_SecuritySigningWorkflowWizardAndUpload", TestReviewRegressionsAsync),
+            ("Workflow_Tizen4DeviceProfilePermitToInstallAndGuard", TestTizen4DeviceProfileWorkflowAsync),
+            ("Workflow_DualReleaseAutoSelectionTizen40And90", TestDualReleaseAutoSelectionAsync),
+            ("BootstrapProvisioning_CliWorkflowAndWizardOneTimeRead", TestBootstrapProvisioningCliWorkflowAndWizardAsync),
+        };
+
+        int passed = 0;
+        int failed = 0;
+
+        Console.WriteLine("Running Herald.TizenInstaller.App.Tests...");
+        foreach (var (name, run) in tests)
+        {
+            try
+            {
+                await run().ConfigureAwait(false);
+                Console.WriteLine($"  PASS {name}");
+                passed++;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"  FAIL {name}: {ex}");
+                failed++;
+            }
+        }
+
+        Console.WriteLine($"Summary: {passed} passed, {failed} failed ({tests.Length} total).");
+        return failed == 0 ? 0 : 1;
+    }
+
+    private static async Task TestCliLifecycleAsync()
+    {
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+        await using var restServer = new MockTvRestServer("QN65TEST", developerMode: "1", developerIp: "10.0.50.10");
+        await using var heraldServer = new MockHeraldHttpsServer("0.5.0");
+
+        string dataDir = Path.Combine(env.Dir, "data");
+        string unsignedTpk = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldReceiver-0.5.0-unsigned.tpk"));
+
+        // 1. status --tv 127.0.0.1 --json
+        var (statusCode, statusOut, statusErr) = await RunCliAsync(
+            new[]
+            {
+                "status", "--tv", "127.0.0.1",
+                "--rest-port", restServer.Port.ToString(),
+                "--herald-port", heraldServer.Port.ToString(),
+                "--sdb-port", sdbd.Port.ToString(),
+                "--json"
+            },
+            new CliRuntimeOptions
+            {
+                LocalLanIpsOverride = new[] { "10.0.50.10" }
+            }).ConfigureAwait(false);
+        AssertEqual(0, statusCode, $"status failed: {statusErr}");
+        using (var doc = JsonDocument.Parse(statusOut))
+        {
+            AssertEqual("Ready", doc.RootElement.GetProperty("tv").GetProperty("readiness").GetProperty("state").GetString(), "status readiness");
+            AssertEqual("TESTDUID0001", doc.RootElement.GetProperty("tv").GetProperty("duid").GetString(), "status DUID");
+            AssertEqual(heraldServer.CertSha256Hex, doc.RootElement.GetProperty("tv").GetProperty("heraldInfo").GetProperty("certSha256").GetString(), "status TLS pin");
+        }
+
+        // 2. cert login --manual-callback
+        const string fakeOAuthToken = "CLI_TRANSIENT_TOKEN_98765";
+        string callbackUrl = $"http://localhost:4794/signin/callback?access_token={fakeOAuthToken}&userId=uid_cli_1&inputEmailID=user%40example.com";
+        var (loginCode, loginOut, loginErr) = await RunCliAsync(
+            new[]
+            {
+                "cert", "login",
+                "--tv", "127.0.0.1",
+                "--sdb-port", sdbd.Port.ToString(),
+                "--data-dir", dataDir,
+                "--profile", "default",
+                "--author-name", "HeraldTest",
+                "--manual-callback", callbackUrl,
+                "--json"
+            },
+            new CliRuntimeOptions
+            {
+                CertEndpoints = certServer.CreateEndpoints()
+            }).ConfigureAwait(false);
+        AssertEqual(0, loginCode, $"cert login failed: {loginErr}");
+        AssertTrue(!loginOut.Contains(fakeOAuthToken, StringComparison.Ordinal), "cert login output must never echo OAuth token");
+
+        // Verify zero token persistence anywhere under dataDir.
+        foreach (string file in Directory.EnumerateFiles(dataDir, "*", SearchOption.AllDirectories))
+        {
+            byte[] raw = File.ReadAllBytes(file);
+            string text = Encoding.UTF8.GetString(raw);
+            AssertTrue(!text.Contains(fakeOAuthToken, StringComparison.Ordinal), $"OAuth token leaked into {file}");
+        }
+
+        // 3. cert status --json
+        var (certStCode, certStOut, certStErr) = await RunCliAsync(
+            new[] { "cert", "status", "--data-dir", dataDir, "--profile", "default", "--tv-duid", "TESTDUID0001", "--json" },
+            new CliRuntimeOptions()).ConfigureAwait(false);
+        AssertEqual(0, certStCode, $"cert status failed: {certStErr}");
+        using (var doc = JsonDocument.Parse(certStOut))
+        {
+            AssertEqual("Valid", doc.RootElement.GetProperty("status").GetString(), "cert status should be Valid");
+        }
+
+        // 4. cert export + cert import into fresh data dir
+        string backupZip = Path.Combine(env.Dir, "backup.zip");
+        var (expCode, _, expErr) = await RunCliAsync(
+            new[] { "cert", "export", "--data-dir", dataDir, "--profile", "default", "--out", backupZip },
+            new CliRuntimeOptions()).ConfigureAwait(false);
+        AssertEqual(0, expCode, $"cert export failed: {expErr}");
+        AssertTrue(File.Exists(backupZip), "backup.zip should exist");
+
+        string restoredDir = Path.Combine(env.Dir, "restored");
+        var (impCode, _, impErr) = await RunCliAsync(
+            new[] { "cert", "import", "--data-dir", restoredDir, "--file", backupZip },
+            new CliRuntimeOptions()).ConfigureAwait(false);
+        AssertEqual(0, impCode, $"cert import failed: {impErr}");
+
+        // 5. sign <unsigned.tpk> -o <signed.tpk> --duid TESTDUID0001
+        string signedTpk = Path.Combine(env.Dir, "HeraldReceiver-signed.tpk");
+        var (signCode, _, signErr) = await RunCliAsync(
+            new[] { "sign", unsignedTpk, "-o", signedTpk, "--data-dir", restoredDir, "--profile", "default", "--duid", "TESTDUID0001", "--json" },
+            new CliRuntimeOptions()).ConfigureAwait(false);
+        AssertEqual(0, signCode, $"sign failed: {signErr}");
+        TizenSignatureVerificationResult verify = TizenSignatureVerifier.VerifyPackage(signedTpk, expectedDuid: "TESTDUID0001");
+        AssertTrue(verify.IsValid && verify.CoversExpectedDuid, "signed TPK should pass independent verifier");
+
+        // 6. launch + uninstall
+        var (launchCode, launchOut, launchErr) = await RunCliAsync(
+            new[] { "launch", "--tv", "127.0.0.1", "--sdb-port", sdbd.Port.ToString(), "--json" },
+            new CliRuntimeOptions()).ConfigureAwait(false);
+        AssertEqual(0, launchCode, $"launch failed: {launchErr}");
+        AssertTrue(launchOut.Contains("4242", StringComparison.Ordinal), "launch should report PID 4242");
+
+        var (uninstCode, _, uninstErr) = await RunCliAsync(
+            new[] { "uninstall", "--tv", "127.0.0.1", "--sdb-port", sdbd.Port.ToString(), "--json" },
+            new CliRuntimeOptions()).ConfigureAwait(false);
+        AssertEqual(0, uninstCode, $"uninstall failed: {uninstErr}");
+    }
+
+    private static async Task TestCliInstallFlowsAsync()
+    {
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+        await using var heraldServer = new MockHeraldHttpsServer("0.5.0");
+
+        string dataDir = Path.Combine(env.Dir, "data");
+        string unsignedTpk = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldReceiver-0.5.0-unsigned.tpk"));
+        byte[] tpkBytes = File.ReadAllBytes(unsignedTpk);
+        await using var releaseServer = new MockGitHubReleaseServer("v0.5.0", "HeraldReceiver-0.5.0-unsigned.tpk", tpkBytes);
+
+        // Provision profile for TESTDUID0001
+        await ProvisionProfileAsync(dataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+
+        // 1. CLI install via Mock GitHub Release (with SHA-256 verification)
+        var (rc, stdout, stderr) = await RunCliAsync(
+            new[]
+            {
+                "install", "--tv", "127.0.0.1",
+                "--data-dir", dataDir,
+                "--sdb-port", sdbd.Port.ToString(),
+                "--herald-port", heraldServer.Port.ToString(),
+                "--repo", "iwinties/herald",
+                "--json"
+            },
+            new CliRuntimeOptions
+            {
+                ReleaseApiBaseUrl = releaseServer.BaseUrl,
+                AllowLoopbackReleaseHttp = true,
+                HeraldProbeTimeout = TimeSpan.FromSeconds(2)
+            }).ConfigureAwait(false);
+        AssertEqual(0, rc, $"CLI release install failed: {stderr}\n{stdout}");
+
+        using (var doc = JsonDocument.Parse(stdout))
+        {
+            AssertTrue(doc.RootElement.GetProperty("success").GetBoolean(), "install result should succeed");
+            AssertEqual("co.tbrkr.herald", doc.RootElement.GetProperty("packageId").GetString(), "packageId");
+            AssertEqual("co.tbrkr.herald.tv", doc.RootElement.GetProperty("appId").GetString(), "appId");
+            AssertEqual("v0.5.0", doc.RootElement.GetProperty("releaseTag").GetString(), "releaseTag");
+            AssertEqual(4242, doc.RootElement.GetProperty("launchedPid").GetInt32(), "launchedPid");
+            AssertEqual(heraldServer.CertSha256Hex, doc.RootElement.GetProperty("heraldInfo").GetProperty("certSha256").GetString(), "heraldInfo TLS pin");
+        }
+
+        // Verify pushed TPK in MockSdbdServer is validly signed for TESTDUID0001 and remote temp was cleaned.
+        AssertTrue(sdbd.PushedFiles.Count == 1, $"Expected 1 pushed TPK, got {sdbd.PushedFiles.Count}");
+        byte[] pushedBytes = sdbd.PushedFiles.Values.First();
+        using (var ms = new MemoryStream(pushedBytes))
+        {
+            TizenSignatureVerificationResult check = TizenSignatureVerifier.VerifyPackage(ms, expectedDuid: "TESTDUID0001");
+            AssertTrue(check.IsValid && check.CoversExpectedDuid, "Pushed TPK on TV must pass independent XMLDSIG verification");
+        }
+        AssertTrue(sdbd.RemovedFiles.Count >= 1, "Remote temp TPK must be cleaned up via SDB");
+
+        // 2. CLI install via local --tpk
+        var (rc2, stdout2, stderr2) = await RunCliAsync(
+            new[]
+            {
+                "install", "--tv", "127.0.0.1",
+                "--tpk", unsignedTpk,
+                "--data-dir", dataDir,
+                "--sdb-port", sdbd.Port.ToString(),
+                "--herald-port", heraldServer.Port.ToString(),
+                "--no-launch",
+                "--json"
+            },
+            new CliRuntimeOptions
+            {
+                HeraldProbeTimeout = TimeSpan.FromSeconds(1)
+            }).ConfigureAwait(false);
+        AssertEqual(0, rc2, $"CLI local --tpk install failed: {stderr2}\n{stdout2}");
+    }
+
+    private static async Task TestWorkflowBlockersAndRetryAsync()
+    {
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+        string dataDir = Path.Combine(env.Dir, "data");
+        string unsignedTpk = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldReceiver-0.5.0-unsigned.tpk"));
+
+        var store = new CertificateProfileStore(dataDir);
+        var workflow = new InstallerWorkflow(store);
+
+        // 1. Missing certificate -> NeedsCertificate
+        InstallResult noCert = await workflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            LocalTpkPath = unsignedTpk,
+            SdbPort = sdbd.Port,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+        AssertTrue(!noCert.Success, "Missing cert should fail");
+        AssertEqual(InstallerWorkflow.BlockerNeedsCertificate, noCert.Blocker, "BlockerNeedsCertificate");
+
+        // 2. Missing DUID -> NeedsDuidExpansion
+        await ProvisionProfileAsync(dataDir, "default", "OTHERDUID999", certServer).ConfigureAwait(false);
+        InstallResult wrongDuid = await workflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            LocalTpkPath = unsignedTpk,
+            SdbPort = sdbd.Port,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+        AssertTrue(!wrongDuid.Success, "Missing DUID should fail");
+        AssertEqual(InstallerWorkflow.BlockerNeedsDuidExpansion, wrongDuid.Blocker, "BlockerNeedsDuidExpansion");
+
+        // 3. Expand profile with TESTDUID0001, then simulate TV too old (8.0 vs 9.0) -> TvTooOld before push
+        await ProvisionProfileAsync(dataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+        sdbd.Capabilities["platform_version"] = "8.0";
+        InstallResult tooOld = await workflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            LocalTpkPath = unsignedTpk,
+            SdbPort = sdbd.Port,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+        AssertTrue(!tooOld.Success, "Tizen 8.0 TV must fail fast for api-version 9.0 TPK");
+        AssertEqual(InstallerWorkflow.BlockerTvTooOld, tooOld.Blocker, "BlockerTvTooOld");
+        AssertEqual(0, sdbd.PushedFiles.Count, "No file should be pushed when TV Tizen OS is too old");
+
+        // 4. Author cert mismatch ([118, -22]): fail closed by default, succeed with ReinstallOnAuthorMismatch
+        sdbd.Capabilities["platform_version"] = "9.0";
+        int installCalls = 0;
+        bool uninstalled = false;
+        sdbd.CustomShellHandler = cmd =>
+        {
+            if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+            {
+                installCalls++;
+                return uninstalled
+                    ? "install completed\n"
+                    : "processing result : Author certificate not match [118, -22] failed\n";
+            }
+            if (cmd.StartsWith("0 vd_appuninstall ", StringComparison.Ordinal))
+            {
+                uninstalled = true;
+                return "uninstall completed\n";
+            }
+            return string.Empty;
+        };
+
+        InstallResult failMismatch = await workflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            LocalTpkPath = unsignedTpk,
+            SdbPort = sdbd.Port,
+            NoLaunch = true,
+            ReinstallOnAuthorMismatch = false,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+        AssertTrue(!failMismatch.Success, "Author mismatch without opt-in flag must fail closed");
+        AssertEqual(InstallerWorkflow.BlockerAuthorCertMismatch, failMismatch.Blocker, "BlockerAuthorCertMismatch");
+        AssertTrue(!uninstalled, "Uninstall must NOT run when ReinstallOnAuthorMismatch is false");
+
+        InstallResult retryOk = await workflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            LocalTpkPath = unsignedTpk,
+            SdbPort = sdbd.Port,
+            NoLaunch = true,
+            ReinstallOnAuthorMismatch = true,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+        AssertTrue(retryOk.Success, $"Author mismatch with opt-in flag should uninstall & retry: {retryOk.Error}");
+        AssertTrue(retryOk.ReinstalledAfterAuthorMismatch, "Should record ReinstalledAfterAuthorMismatch=true");
+        AssertTrue(uninstalled && installCalls >= 3, "Should have uninstalled and retried install");
+    }
+
+    private static async Task TestWebWizardEmbeddedAssetsAsync()
+    {
+        using var env = new TempTestDir();
+        await using var server = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = Path.Combine(env.Dir, "data"),
+            IngressMode = false
+        });
+        server.Start();
+
+        using var http = new HttpClient();
+        string html = await http.GetStringAsync($"{server.BaseUrl}/").ConfigureAwait(false);
+        string js = await http.GetStringAsync($"{server.BaseUrl}/app.js").ConfigureAwait(false);
+        string css = await http.GetStringAsync($"{server.BaseUrl}/style.css").ConfigureAwait(false);
+
+        AssertTrue(html.Contains("./style.css", StringComparison.Ordinal), "HTML must load relative ./style.css");
+        AssertTrue(html.Contains("./app.js", StringComparison.Ordinal), "HTML must load relative ./app.js");
+        AssertTrue(!html.Contains("https://", StringComparison.OrdinalIgnoreCase), "HTML must have zero external CDNs");
+        AssertTrue(!css.Contains("https://", StringComparison.OrdinalIgnoreCase), "CSS must have zero external CDNs");
+        AssertTrue(js.Contains("./api/info", StringComparison.Ordinal), "JS must use relative ./api/info");
+        AssertTrue(js.Contains("./api/install", StringComparison.Ordinal), "JS must use relative ./api/install");
+        AssertTrue(!js.Contains("\"/api/", StringComparison.Ordinal) && !js.Contains("'/api/", StringComparison.Ordinal) && !js.Contains("`/api/", StringComparison.Ordinal),
+            "JS must never use leading-slash /api/ URLs (breaks HA Ingress)");
+        AssertTrue(js.Contains("X-Herald-Wizard", StringComparison.Ordinal), "JS must attach X-Herald-Wizard CSRF header");
+    }
+
+    private static async Task TestWebWizardSecurityGuardsAsync()
+    {
+        using var env = new TempTestDir();
+
+        // 1. Standalone server rejects POST without X-Herald-Wizard: 1
+        await using (var standalone = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = Path.Combine(env.Dir, "data1"),
+            IngressMode = false
+        }))
+        {
+            standalone.Start();
+            using var http = new HttpClient();
+
+            using var noCsrfResp = await http.PostAsync(
+                $"{standalone.BaseUrl}/api/oauth/start",
+                new StringContent("{}", Encoding.UTF8, "application/json")).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.Forbidden, noCsrfResp.StatusCode, "POST without X-Herald-Wizard must return 403");
+
+            using var wrongCsrfReq = new HttpRequestMessage(HttpMethod.Post, $"{standalone.BaseUrl}/api/oauth/start")
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            };
+            wrongCsrfReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "0");
+            using var wrongCsrfResp = await http.SendAsync(wrongCsrfReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.Forbidden, wrongCsrfResp.StatusCode, "POST with wrong X-Herald-Wizard must return 403");
+        }
+
+        // 2. Ingress mode rejects requests from non-allowlisted remote IPs (simulate by allowing only 172.30.32.2 while calling from 127.0.0.1)
+        await using (var ingressBlocked = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = Path.Combine(env.Dir, "data2"),
+            IngressMode = true,
+            IngressAllowedRemoteIps = new[] { "172.30.32.2" }
+        }))
+        {
+            ingressBlocked.Start();
+            using var http = new HttpClient();
+            using var respInfo = await http.GetAsync($"{ingressBlocked.BaseUrl}/api/info").ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.Forbidden, respInfo.StatusCode, "Ingress mode must return 403 for non-proxy client IP");
+            using var respRoot = await http.GetAsync($"{ingressBlocked.BaseUrl}/").ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.Forbidden, respRoot.StatusCode, "Ingress mode must return 403 on / for non-proxy client IP");
+        }
+
+        // 3. Ingress mode allows allowlisted client IP and reports mode == "ha_ingress"
+        await using (var ingressAllowed = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = Path.Combine(env.Dir, "data3"),
+            IngressMode = true,
+            IngressAllowedRemoteIps = new[] { "172.30.32.2", "127.0.0.1" }
+        }))
+        {
+            ingressAllowed.Start();
+            using var http = new HttpClient();
+            string infoJson = await http.GetStringAsync($"{ingressAllowed.BaseUrl}/api/info").ConfigureAwait(false);
+            using var doc = JsonDocument.Parse(infoJson);
+            AssertEqual("ha_ingress", doc.RootElement.GetProperty("mode").GetString(), "Ingress mode string");
+            AssertTrue(doc.RootElement.GetProperty("ingressMode").GetBoolean(), "ingressMode=true");
+            AssertTrue(!doc.RootElement.GetProperty("loopbackOAuthSupported").GetBoolean(), "loopbackOAuthSupported=false in Ingress");
+        }
+    }
+
+    private static async Task TestWebWizardFullFlowAsync()
+    {
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+        await using var restServer = new MockTvRestServer("QN65WIZARD", developerMode: "1", developerIp: "10.0.50.10");
+        await using var heraldServer = new MockHeraldHttpsServer("0.5.0");
+
+        string unsignedTpk = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldReceiver-0.5.0-unsigned.tpk"));
+        byte[] tpkBytes = File.ReadAllBytes(unsignedTpk);
+        await using var releaseServer = new MockGitHubReleaseServer("v0.5.0", "HeraldReceiver-0.5.0-unsigned.tpk", tpkBytes);
+
+        int oauthLoopbackPort = MockSamsungCertServer.AllocateFreePort();
+        string dataDir = Path.Combine(env.Dir, "wizard-data");
+
+        await using var server = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = dataDir,
+            IngressMode = false,
+            CertEndpoints = certServer.CreateEndpoints($"http://localhost:{oauthLoopbackPort}/signin/callback"),
+            ReleaseApiBaseUrl = releaseServer.BaseUrl,
+            AllowLoopbackReleaseHttp = true,
+            OAuthLoopbackPortOverride = oauthLoopbackPort,
+            DefaultRestPort = restServer.Port,
+            DefaultHeraldPort = heraldServer.Port,
+            DefaultSdbPort = sdbd.Port,
+            HeraldProbeTimeout = TimeSpan.FromSeconds(2),
+            LocalLanIpsOverride = new[] { "10.0.50.10" }
+        });
+        server.Start();
+
+        using var http = new HttpClient();
+
+        // Step 1: Probe TV
+        using (var probeDoc = await PostWizardJsonAsync(http, $"{server.BaseUrl}/api/probe", new { ip = "127.0.0.1", probeSdb = true }).ConfigureAwait(false))
+        {
+            AssertEqual("Ready", probeDoc.RootElement.GetProperty("tv").GetProperty("readiness").GetProperty("state").GetString(), "Step 1 Ready");
+            AssertEqual("TESTDUID0001", probeDoc.RootElement.GetProperty("tv").GetProperty("duid").GetString(), "Step 1 DUID");
+        }
+
+        // Step 2: Start loopback OAuth -> simulate browser callback -> verify status never leaks token -> complete provisioning
+        const string secretWizardToken = "WIZARD_SECRET_OAUTH_TOKEN_ABC999";
+        string fullFlowId;
+        using (var startDoc = await PostWizardJsonAsync(http, $"{server.BaseUrl}/api/oauth/start", new { mode = "loopback" }).ConfigureAwait(false))
+        {
+            AssertTrue(startDoc.RootElement.GetProperty("loopbackListening").GetBoolean(), "Loopback OAuth listener must be active");
+            fullFlowId = startDoc.RootElement.GetProperty("flowId").GetString()!;
+        }
+
+        using (var cbResp = await http.GetAsync(
+            $"http://127.0.0.1:{oauthLoopbackPort}/signin/callback?access_token={secretWizardToken}&userId=uid_wiz&inputEmailID=wiz%40example.com").ConfigureAwait(false))
+        {
+            AssertEqual(HttpStatusCode.OK, cbResp.StatusCode, "Simulated Samsung callback should return 200 HTML");
+        }
+
+        string statusJson = string.Empty;
+        for (int i = 0; i < 30; i++)
+        {
+            statusJson = await http.GetStringAsync($"{server.BaseUrl}/api/oauth/status?flowId={fullFlowId}").ConfigureAwait(false);
+            if (statusJson.Contains("\"captured\"", StringComparison.Ordinal))
+                break;
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+        AssertTrue(statusJson.Contains("\"captured\"", StringComparison.Ordinal), $"Expected captured OAuth status, got: {statusJson}");
+        AssertTrue(!statusJson.Contains(secretWizardToken, StringComparison.Ordinal), "GET /api/oauth/status MUST NOT expose access_token");
+
+        // Re-review regression: status and complete WITHOUT flowId must NOT observe or consume captured login.
+        string noFlowStatus = await http.GetStringAsync($"{server.BaseUrl}/api/oauth/status").ConfigureAwait(false);
+        AssertTrue(noFlowStatus.Contains("\"hasToken\":false", StringComparison.Ordinal),
+            $"GET /api/oauth/status without flowId must not expose captured login, got: {noFlowStatus}");
+
+        using (var noFlowCompleteReq = new HttpRequestMessage(HttpMethod.Post, $"{server.BaseUrl}/api/oauth/complete")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                profile = "default",
+                authorName = "HeraldWizard",
+                tvIp = "127.0.0.1",
+                useCaptured = true
+            }), Encoding.UTF8, "application/json")
+        })
+        {
+            noFlowCompleteReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using var noFlowResp = await http.SendAsync(noFlowCompleteReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.BadRequest, noFlowResp.StatusCode, "POST /api/oauth/complete without flowId must return 400");
+        }
+
+        string completeRaw;
+        using (var req = new HttpRequestMessage(HttpMethod.Post, $"{server.BaseUrl}/api/oauth/complete")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                profile = "default",
+                authorName = "HeraldWizard",
+                tvIp = "127.0.0.1",
+                flowId = fullFlowId,
+                useCaptured = true
+            }), Encoding.UTF8, "application/json")
+        })
+        {
+            req.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using var resp = await http.SendAsync(req).ConfigureAwait(false);
+            completeRaw = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.OK, resp.StatusCode, $"OAuth complete failed: {completeRaw}");
+        }
+        AssertTrue(!completeRaw.Contains(secretWizardToken, StringComparison.Ordinal), "POST /api/oauth/complete MUST NOT expose access_token");
+        AssertTrue(completeRaw.Contains("TESTDUID0001", StringComparison.Ordinal), "Provisioned profile must include TESTDUID0001");
+
+        // Verify /api/certs + POST export (GET must fail 405, missing CSRF must fail 403) + import roundtrip
+        string certsJson = await http.GetStringAsync($"{server.BaseUrl}/api/certs?duid=TESTDUID0001").ConfigureAwait(false);
+        AssertTrue(certsJson.Contains("\"Valid\"", StringComparison.Ordinal), $"Expected Valid cert status, got {certsJson}");
+
+        using (var getExpResp = await http.GetAsync($"{server.BaseUrl}/api/certs/export?profile=default").ConfigureAwait(false))
+        {
+            AssertEqual(HttpStatusCode.MethodNotAllowed, getExpResp.StatusCode, "GET /api/certs/export must return 405");
+        }
+
+        using (var noCsrfExpResp = await http.PostAsync($"{server.BaseUrl}/api/certs/export?profile=default", null).ConfigureAwait(false))
+        {
+            AssertEqual(HttpStatusCode.Forbidden, noCsrfExpResp.StatusCode, "POST /api/certs/export without CSRF header must return 403");
+        }
+
+        byte[] exportedZip;
+        using (var expReq = new HttpRequestMessage(HttpMethod.Post, $"{server.BaseUrl}/api/certs/export?profile=default"))
+        {
+            expReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using var expResp = await http.SendAsync(expReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.OK, expResp.StatusCode, "POST /api/certs/export with CSRF header should return 200");
+            exportedZip = await expResp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+        }
+        AssertTrue(exportedZip.Length > 100, "Exported cert zip should be non-empty");
+
+        using (var impReq = new HttpRequestMessage(HttpMethod.Post, $"{server.BaseUrl}/api/certs/import?overwrite=true")
+        {
+            Content = new ByteArrayContent(exportedZip)
+        })
+        {
+            impReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            impReq.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using var impResp = await http.SendAsync(impReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.OK, impResp.StatusCode, "Cert backup import should succeed");
+        }
+
+        // Step 3a: Install from GitHub Release JSON -> poll job to completion
+        string jobId;
+        using (var instDoc = await PostWizardJsonAsync(http, $"{server.BaseUrl}/api/install", new
+        {
+            tvIp = "127.0.0.1",
+            profile = "default",
+            repo = "iwinties/herald"
+        }, expectedStatus: HttpStatusCode.Accepted).ConfigureAwait(false))
+        {
+            jobId = instDoc.RootElement.GetProperty("jobId").GetString()!;
+        }
+
+        using (var doneSnap = await PollJobUntilDoneAsync(http, server.BaseUrl, jobId).ConfigureAwait(false))
+        {
+            AssertEqual("done", doneSnap.RootElement.GetProperty("status").GetString(), "Release install job should complete with done");
+            AssertEqual(heraldServer.CertSha256Hex,
+                doneSnap.RootElement.GetProperty("result").GetProperty("heraldInfo").GetProperty("certSha256").GetString(),
+                "Step 4 pairing fingerprint must match mock Herald TLS cert");
+        }
+
+        // Step 3b: Install via raw binary .tpk upload
+        string uploadJobId;
+        using (var upReq = new HttpRequestMessage(HttpMethod.Post, $"{server.BaseUrl}/api/install?tvIp=127.0.0.1&profile=default&noLaunch=true")
+        {
+            Content = new ByteArrayContent(tpkBytes)
+        })
+        {
+            upReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            upReq.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using var upResp = await http.SendAsync(upReq).ConfigureAwait(false);
+            string body = await upResp.Content.ReadAsStringAsync().ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.Accepted, upResp.StatusCode, $"Binary TPK upload install failed: {body}");
+            using var upDoc = JsonDocument.Parse(body);
+            uploadJobId = upDoc.RootElement.GetProperty("jobId").GetString()!;
+        }
+
+        using (var upDone = await PollJobUntilDoneAsync(http, server.BaseUrl, uploadJobId).ConfigureAwait(false))
+        {
+            AssertEqual("done", upDone.RootElement.GetProperty("status").GetString(), "Uploaded TPK install job should complete with done");
+        }
+
+        // Step 4: Launch & Uninstall endpoints
+        using (var launchDoc = await PostWizardJsonAsync(http, $"{server.BaseUrl}/api/tv/launch", new { tvIp = "127.0.0.1" }).ConfigureAwait(false))
+        {
+            AssertEqual(4242, launchDoc.RootElement.GetProperty("pid").GetInt32(), "Launch endpoint PID");
+        }
+
+        using (var uninstDoc = await PostWizardJsonAsync(http, $"{server.BaseUrl}/api/tv/uninstall", new { tvIp = "127.0.0.1" }).ConfigureAwait(false))
+        {
+            AssertTrue(uninstDoc.RootElement.GetProperty("result").GetProperty("success").GetBoolean(), "Uninstall endpoint success");
+        }
+    }
+
+    private static Task TestHaAddonArtifactsAsync()
+    {
+        string repoRoot = FindRepoRoot();
+        string haAddonDir = Path.Combine(repoRoot, "tizen", "installer", "ha-addon");
+        string addonDir = Path.Combine(haAddonDir, "herald_tizen_installer");
+
+        string[] requiredFiles =
+        {
+            Path.Combine(haAddonDir, "repository.yaml"),
+            Path.Combine(addonDir, "config.yaml"),
+            Path.Combine(addonDir, "build.yaml"),
+            Path.Combine(addonDir, "Dockerfile"),
+            Path.Combine(addonDir, "run.sh"),
+            Path.Combine(addonDir, "DOCS.md"),
+            Path.Combine(addonDir, "README.md"),
+            Path.Combine(addonDir, "translations", "en.yaml"),
+            Path.Combine(addonDir, "icon.png"),
+        };
+
+        foreach (string path in requiredFiles)
+        {
+            AssertTrue(File.Exists(path) && new FileInfo(path).Length > 0, $"Missing or empty HA add-on file: {path}");
+        }
+
+        byte[] brandIcon = File.ReadAllBytes(Path.Combine(repoRoot, "custom_components", "herald", "brand", "icon.png"));
+        byte[] addonIcon = File.ReadAllBytes(Path.Combine(addonDir, "icon.png"));
+        AssertTrue(brandIcon.SequenceEqual(addonIcon), "HA add-on icon.png must be byte-identical to custom_components/herald/brand/icon.png");
+
+        string configYaml = File.ReadAllText(Path.Combine(addonDir, "config.yaml"));
+        AssertTrue(configYaml.Contains("image: \"ghcr.io/iwinties/herald-tizen-installer-{arch}\"", StringComparison.Ordinal), "config.yaml must declare prebuilt per-arch image");
+        AssertTrue(configYaml.Contains("ingress: true", StringComparison.Ordinal), "config.yaml must set ingress: true");
+        AssertTrue(configYaml.Contains("ingress_port: 8099", StringComparison.Ordinal), "config.yaml must set ingress_port: 8099");
+        AssertTrue(configYaml.Contains("host_network: true", StringComparison.Ordinal), "config.yaml must set host_network: true");
+        AssertTrue(configYaml.Contains("boot: manual", StringComparison.Ordinal), "config.yaml must set boot: manual");
+
+        // H1: Audit EVERY local COPY instruction in both Dockerfiles against its actual build context.
+        AuditDockerfileCopyContext(Path.Combine(addonDir, "Dockerfile"), addonDir);
+        AuditDockerfileCopyContext(Path.Combine(repoRoot, "tizen", "installer", "Dockerfile"), Path.Combine(repoRoot, "tizen", "installer"));
+
+        string runSh = File.ReadAllText(Path.Combine(addonDir, "run.sh"));
+        AssertTrue(runSh.Contains("--ingress", StringComparison.Ordinal), "run.sh must launch with --ingress");
+        AssertTrue(runSh.Contains("--port 8099", StringComparison.Ordinal), "run.sh must bind port 8099");
+
+        return Task.CompletedTask;
+    }
+
+    private static void AuditDockerfileCopyContext(string dockerfilePath, string contextDir)
+    {
+        string fullContext = Path.GetFullPath(contextDir);
+        string[] lines = File.ReadAllLines(dockerfilePath);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            string trimmed = lines[i].Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#'))
+                continue;
+            if (!trimmed.StartsWith("COPY ", StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            string[] parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            bool hasFrom = false;
+            var operands = new List<string>();
+            for (int p = 1; p < parts.Length; p++)
+            {
+                if (parts[p].StartsWith("--from=", StringComparison.OrdinalIgnoreCase))
+                    hasFrom = true;
+                else if (parts[p].StartsWith("--", StringComparison.Ordinal))
+                    continue;
+                else
+                    operands.Add(parts[p]);
+            }
+
+            if (hasFrom)
+                continue;
+
+            AssertTrue(operands.Count >= 2, $"{dockerfilePath}:{i + 1}: malformed COPY '{trimmed}'");
+            for (int s = 0; s < operands.Count - 1; s++)
+            {
+                string src = operands[s].TrimEnd('/');
+                string resolved = Path.GetFullPath(Path.Combine(fullContext, src));
+                AssertTrue(
+                    resolved.StartsWith(fullContext + Path.DirectorySeparatorChar, StringComparison.Ordinal) ||
+                    string.Equals(resolved, fullContext, StringComparison.Ordinal),
+                    $"{dockerfilePath}:{i + 1}: COPY source '{operands[s]}' escapes build context '{fullContext}'");
+                AssertTrue(
+                    File.Exists(resolved) || Directory.Exists(resolved),
+                    $"{dockerfilePath}:{i + 1}: COPY source '{operands[s]}' does not exist in build context '{fullContext}'");
+            }
+        }
+    }
+
+    private static async Task TestReviewRegressionsAsync()
+    {
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+        string dataDir = Path.Combine(env.Dir, "data");
+        string unsignedTpk = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldReceiver-0.5.0-unsigned.tpk"));
+        byte[] originalTpkBytes = File.ReadAllBytes(unsignedTpk);
+
+        await ProvisionProfileAsync(dataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+
+        // 1. H2 & Low #1: Standalone server rejects non-loopback bind (0.0.0.0) and unsupported IPv6 literal binds (::1, [::1])
+        foreach (string rejectedBind in new[] { "0.0.0.0", "::1", "[::1]" })
+        {
+            bool bindRejected = false;
+            try
+            {
+                await using var badServer = new WebWizardServer(new WebWizardOptions
+                {
+                    BindAddress = rejectedBind,
+                    Port = 0,
+                    DataDir = dataDir,
+                    IngressMode = false
+                });
+                badServer.Start();
+            }
+            catch (ArgumentException)
+            {
+                bindRejected = true;
+            }
+            AssertTrue(bindRejected, $"Standalone WebWizardServer MUST reject bind '{rejectedBind}'");
+        }
+
+        // 2. H6: In-place `sign foo.tpk -o foo.tpk --duid WRONG_DUID` must fail closed AND preserve foo.tpk byte-for-byte
+        string inPlaceTpk = Path.Combine(env.Dir, "in-place.tpk");
+        File.Copy(unsignedTpk, inPlaceTpk, overwrite: true);
+        var (badSignRc, _, _) = await RunCliAsync(
+            new[]
+            {
+                "sign", inPlaceTpk, "-o", inPlaceTpk,
+                "--data-dir", dataDir, "--profile", "default",
+                "--duid", "WRONG_DUID_99999"
+            },
+            new CliRuntimeOptions()).ConfigureAwait(false);
+        AssertEqual(1, badSignRc, "H6: sign with mismatched DUID must exit 1");
+        AssertTrue(File.Exists(inPlaceTpk), "H6: Original input file MUST NOT be deleted on failed in-place sign");
+        AssertTrue(File.ReadAllBytes(inPlaceTpk).SequenceEqual(originalTpkBytes),
+            "H6: Original input file bytes MUST be preserved untouched on failed in-place sign");
+
+        // 3. M3: Local --tpk install with wrong, empty, or bare --sha256 must fail closed BEFORE SDB push
+        foreach (string[] badShaArgs in new[]
+        {
+            new[] { "install", "--tv", "127.0.0.1", "--tpk", unsignedTpk, "--sha256", new string('0', 64), "--data-dir", dataDir, "--sdb-port", sdbd.Port.ToString(), "--no-launch" },
+            new[] { "install", "--tv", "127.0.0.1", "--tpk", unsignedTpk, "--sha256", "", "--data-dir", dataDir, "--sdb-port", sdbd.Port.ToString(), "--no-launch" },
+            new[] { "install", "--tv", "127.0.0.1", "--tpk", unsignedTpk, "--sha256=", "--data-dir", dataDir, "--sdb-port", sdbd.Port.ToString(), "--no-launch" },
+            new[] { "install", "--tv", "127.0.0.1", "--tpk", unsignedTpk, "--data-dir", dataDir, "--sdb-port", sdbd.Port.ToString(), "--no-launch", "--sha256" }
+        })
+        {
+            var (badShaRc, _, badShaErr) = await RunCliAsync(
+                badShaArgs,
+                new CliRuntimeOptions { HeraldProbeTimeout = TimeSpan.Zero }).ConfigureAwait(false);
+            AssertEqual(1, badShaRc, $"M3: invalid/empty --sha256 must fail closed ({string.Join(" ", badShaArgs)}): {badShaErr}");
+            AssertEqual(0, sdbd.PushedFiles.Count, "M3: zero files may be pushed when --sha256 fails");
+        }
+
+        // 4. M5: Failed upload (sync FAIL) must STILL attempt remote cleanup via CleanTempAsync
+        sdbd.SyncFailMessage = "No space left on device";
+        var store = new CertificateProfileStore(dataDir);
+        var workflow = new InstallerWorkflow(store);
+        InstallResult failUpload = await workflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            LocalTpkPath = unsignedTpk,
+            SdbPort = sdbd.Port,
+            NoLaunch = true,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+        sdbd.SyncFailMessage = null;
+        AssertTrue(!failUpload.Success, "M5: sync FAIL upload must fail");
+        AssertTrue(sdbd.RemovedFiles.Count >= 1, "M5: failed upload MUST still run remote CleanTempAsync cleanup");
+
+        // 5. L2: Multipart boundary parser must not truncate binary payloads containing `abc--samplexyz`
+        byte[] trickyBinary = Encoding.UTF8.GetBytes("abc--samplexyz\r\nmore-bytes\0\xFF--sample_not_end");
+        string multipartStr =
+            "--sample\r\n" +
+            "Content-Disposition: form-data; name=\"file\"; filename=\"a.tpk\"\r\n" +
+            "Content-Type: application/octet-stream\r\n\r\n";
+        byte[] head = Encoding.ASCII.GetBytes(multipartStr);
+        byte[] tail = Encoding.ASCII.GetBytes("\r\n--sample--\r\n");
+        byte[] fullMultipart = new byte[head.Length + trickyBinary.Length + tail.Length];
+        Buffer.BlockCopy(head, 0, fullMultipart, 0, head.Length);
+        Buffer.BlockCopy(trickyBinary, 0, fullMultipart, head.Length, trickyBinary.Length);
+        Buffer.BlockCopy(tail, 0, fullMultipart, head.Length + trickyBinary.Length, tail.Length);
+        byte[] extracted = WebWizardServer.ExtractUploadedPayload("multipart/form-data; boundary=sample", fullMultipart, out _);
+        AssertTrue(extracted.SequenceEqual(trickyBinary),
+            $"L2: multipart payload was corrupted/truncated (got {extracted.Length} bytes, expected {trickyBinary.Length})");
+
+        // 6. M2 (token expiry + flowId isolation), M6 (409 overlap + task cleanup), L1 (stale DUID vs tvIp), Nit (logLevel)
+        int oauthPort = MockSamsungCertServer.AllocateFreePort();
+        await using var wizard = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = dataDir,
+            IngressMode = false,
+            LogLevel = "debug",
+            CertEndpoints = certServer.CreateEndpoints($"http://localhost:{oauthPort}/signin/callback"),
+            OAuthLoopbackPortOverride = oauthPort,
+            DefaultSdbPort = sdbd.Port,
+            HeraldProbeTimeout = TimeSpan.Zero
+        });
+        wizard.Start();
+        using var http = new HttpClient();
+
+        // Nit: logLevel exposed on /api/info
+        string infoJson = await http.GetStringAsync($"{wizard.BaseUrl}/api/info").ConfigureAwait(false);
+        using (var infoDoc = JsonDocument.Parse(infoJson))
+        {
+            AssertEqual("debug", infoDoc.RootElement.GetProperty("logLevel").GetString(), "Nit: /api/info logLevel");
+        }
+
+        // L1 frontend: app.js clears selectedTv on manualIp edits
+        string appJs = await http.GetStringAsync($"{wizard.BaseUrl}/app.js").ConfigureAwait(false);
+        AssertTrue(appJs.Contains("state.selectedTv = null", StringComparison.Ordinal),
+            "L1: app.js must clear state.selectedTv when manualIp is edited");
+
+        // L1 backend: POST /api/oauth/complete rejects mismatched tvIp + stale duid
+        using (var staleReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/oauth/complete")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                profile = "default",
+                authorName = "HeraldTest",
+                tvIp = "127.0.0.1",
+                duid = "STALE_OTHER_TV_DUID",
+                callbackInput = "http://localhost:4794/signin/callback?access_token=TOK_L1&userId=u1&inputEmailID=a%40b.com"
+            }), Encoding.UTF8, "application/json")
+        })
+        {
+            staleReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using var staleResp = await http.SendAsync(staleReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.BadRequest, staleResp.StatusCode, "L1: mismatched tvIp + stale duid must return 400");
+        }
+
+        // M2: 1-second captured OAuth token expires cleanly & mismatched flowId cannot see it
+        string flowId;
+        using (var startDoc = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/oauth/start", new { mode = "loopback" }).ConfigureAwait(false))
+        {
+            flowId = startDoc.RootElement.GetProperty("flowId").GetString()!;
+        }
+        using (var cbResp = await http.GetAsync(
+            $"http://127.0.0.1:{oauthPort}/signin/callback?access_token=SHORT_LIVED_TOK&userId=u_exp&expires_in=1").ConfigureAwait(false))
+        {
+            AssertEqual(HttpStatusCode.OK, cbResp.StatusCode, "Short-lived OAuth callback");
+        }
+        for (int i = 0; i < 30; i++)
+        {
+            string s = await http.GetStringAsync($"{wizard.BaseUrl}/api/oauth/status?flowId={flowId}").ConfigureAwait(false);
+            if (s.Contains("\"captured\"", StringComparison.Ordinal)) break;
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+        string wrongFlowStatus = await http.GetStringAsync($"{wizard.BaseUrl}/api/oauth/status?flowId=other-flow-id").ConfigureAwait(false);
+        AssertTrue(wrongFlowStatus.Contains("\"hasToken\":false", StringComparison.Ordinal),
+            "M2: another flowId must NOT see captured token");
+
+        await Task.Delay(1200).ConfigureAwait(false);
+        string expiredStatus = await http.GetStringAsync($"{wizard.BaseUrl}/api/oauth/status?flowId={flowId}").ConfigureAwait(false);
+        AssertTrue(expiredStatus.Contains("\"expired\"", StringComparison.Ordinal) &&
+                   expiredStatus.Contains("\"hasToken\":false", StringComparison.Ordinal),
+            $"M2: 1s token must expire after 1.2s, got: {expiredStatus}");
+
+        using (var expCompleteReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/oauth/complete")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                profile = "default",
+                tvIp = "127.0.0.1",
+                useCaptured = true,
+                flowId
+            }), Encoding.UTF8, "application/json")
+        })
+        {
+            expCompleteReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using var expCompleteResp = await http.SendAsync(expCompleteReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.BadRequest, expCompleteResp.StatusCode, "M2: completing expired OAuth token must return 400");
+        }
+
+        // M6: Overlapping install against the same TV returns 409 Conflict, and background task count drains to 0
+        var gate = new ManualResetEventSlim(false);
+        sdbd.CustomShellHandler = cmd =>
+        {
+            if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+            {
+                gate.Wait(TimeSpan.FromSeconds(5));
+                return "install completed\n";
+            }
+            return string.Empty;
+        };
+
+        string firstJobId;
+        using (var req1 = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/install?tvIp=127.0.0.1&profile=default&noLaunch=true")
+        {
+            Content = new ByteArrayContent(originalTpkBytes)
+        })
+        {
+            req1.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            req1.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using var resp1 = await http.SendAsync(req1).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.Accepted, resp1.StatusCode, "M6: first TV install should return 202");
+            using var d1 = JsonDocument.Parse(await resp1.Content.ReadAsStringAsync().ConfigureAwait(false));
+            firstJobId = d1.RootElement.GetProperty("jobId").GetString()!;
+        }
+
+        // M6 & Medium #3: Overlapping installs using identical OR equivalent TV address representations return 409 Conflict
+        foreach (string equivTvIp in new[] { "127.0.0.1", "::ffff:127.0.0.1", "[::ffff:127.0.0.1]", "localhost", "127.1" })
+        {
+            using var req2 = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/install?tvIp={Uri.EscapeDataString(equivTvIp)}&profile=default&noLaunch=true")
+            {
+                Content = new ByteArrayContent(originalTpkBytes)
+            };
+            req2.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            req2.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using var resp2 = await http.SendAsync(req2).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.Conflict, resp2.StatusCode, $"M6: overlapping install for equivalent TV '{equivTvIp}' must return 409 Conflict");
+        }
+
+        gate.Set();
+        using (var done1 = await PollJobUntilDoneAsync(http, wizard.BaseUrl, firstJobId).ConfigureAwait(false))
+        {
+            AssertEqual("done", done1.RootElement.GetProperty("status").GetString(), "M6: gated install completes cleanly");
+        }
+        sdbd.CustomShellHandler = null;
+
+        // Medium #2: Completing an older OAuth flow A while newer flow B is captured must NOT clear flow B!
+        var flowAHitCert = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFlowA = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int heldOnce = 0;
+        certServer.OnRequestAsync = async _ =>
+        {
+            if (Interlocked.Exchange(ref heldOnce, 1) == 0)
+            {
+                flowAHitCert.TrySetResult();
+                await releaseFlowA.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            }
+        };
+
+        string flowA;
+        using (var docA = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/oauth/start", new { mode = "loopback" }).ConfigureAwait(false))
+        {
+            flowA = docA.RootElement.GetProperty("flowId").GetString()!;
+        }
+        using (var cbA = await http.GetAsync($"http://127.0.0.1:{oauthPort}/signin/callback?access_token=TOK_FLOW_A&userId=u_a&inputEmailID=a%40example.com").ConfigureAwait(false))
+        {
+            AssertEqual(HttpStatusCode.OK, cbA.StatusCode, "Flow A callback");
+        }
+        for (int i = 0; i < 30; i++)
+        {
+            string s = await http.GetStringAsync($"{wizard.BaseUrl}/api/oauth/status?flowId={flowA}").ConfigureAwait(false);
+            if (s.Contains("\"captured\"", StringComparison.Ordinal)) break;
+            await Task.Delay(30).ConfigureAwait(false);
+        }
+
+        Task<HttpResponseMessage> completeATask = Task.Run(async () =>
+        {
+            using var reqA = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/oauth/complete")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new
+                {
+                    profile = "default",
+                    authorName = "HeraldTest",
+                    tvIp = "127.0.0.1",
+                    useCaptured = true,
+                    flowId = flowA
+                }), Encoding.UTF8, "application/json")
+            };
+            reqA.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            return await http.SendAsync(reqA).ConfigureAwait(false);
+        });
+
+        await flowAHitCert.Task.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+
+        // Start & capture Flow B while Flow A is still provisioning!
+        string flowB;
+        using (var docB = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/oauth/start", new { mode = "loopback" }).ConfigureAwait(false))
+        {
+            flowB = docB.RootElement.GetProperty("flowId").GetString()!;
+        }
+        using (var cbB = await http.GetAsync($"http://127.0.0.1:{oauthPort}/signin/callback?access_token=TOK_FLOW_B&userId=u_b&inputEmailID=b%40example.com").ConfigureAwait(false))
+        {
+            AssertEqual(HttpStatusCode.OK, cbB.StatusCode, "Flow B callback");
+        }
+        for (int i = 0; i < 30; i++)
+        {
+            string s = await http.GetStringAsync($"{wizard.BaseUrl}/api/oauth/status?flowId={flowB}").ConfigureAwait(false);
+            if (s.Contains("\"captured\"", StringComparison.Ordinal)) break;
+            await Task.Delay(30).ConfigureAwait(false);
+        }
+
+        // Release Flow A and let it finish; Flow B MUST remain captured and complete with 200!
+        releaseFlowA.TrySetResult();
+        using (HttpResponseMessage respA = await completeATask.ConfigureAwait(false))
+        {
+            AssertEqual(HttpStatusCode.OK, respA.StatusCode, "Flow A complete should succeed");
+        }
+        certServer.OnRequestAsync = null;
+
+        string statusBAfterA = await http.GetStringAsync($"{wizard.BaseUrl}/api/oauth/status?flowId={flowB}").ConfigureAwait(false);
+        AssertTrue(statusBAfterA.Contains("\"captured\"", StringComparison.Ordinal) &&
+                   statusBAfterA.Contains("\"hasToken\":true", StringComparison.Ordinal),
+            $"M2: completing Flow A MUST NOT clear newer captured Flow B, got: {statusBAfterA}");
+
+        using (var reqB = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/oauth/complete")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                profile = "default",
+                authorName = "HeraldTest",
+                tvIp = "127.0.0.1",
+                useCaptured = true,
+                flowId = flowB
+            }), Encoding.UTF8, "application/json")
+        })
+        {
+            reqB.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using var respB = await http.SendAsync(reqB).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.OK, respB.StatusCode, "M2: Flow B completion after Flow A finishes MUST return 200");
+        }
+
+        // Correction 4: Completing a loopback OAuth flow via manual paste with matching flowId MUST mark it completed and close listener
+        string manualFlow;
+        using (var docM = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/oauth/start", new { mode = "loopback" }).ConfigureAwait(false))
+        {
+            manualFlow = docM.RootElement.GetProperty("flowId").GetString()!;
+        }
+        using (var reqM = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/oauth/complete")
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                profile = "default",
+                authorName = "HeraldTest",
+                tvIp = "127.0.0.1",
+                useCaptured = false,
+                flowId = manualFlow,
+                callbackInput = "http://localhost:4794/signin/callback?access_token=TOK_MANUAL_M&userId=u_m&inputEmailID=m%40example.com"
+            }), Encoding.UTF8, "application/json")
+        })
+        {
+            reqM.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using var respM = await http.SendAsync(reqM).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.OK, respM.StatusCode, "Manual fallback with matching flowId should return 200");
+        }
+        string manualStatusAfter = await http.GetStringAsync($"{wizard.BaseUrl}/api/oauth/status?flowId={manualFlow}").ConfigureAwait(false);
+        AssertTrue(manualStatusAfter.Contains("\"completed\"", StringComparison.Ordinal) &&
+                   manualStatusAfter.Contains("\"hasToken\":false", StringComparison.Ordinal),
+            $"Matching manual completion MUST mark flow completed and close listener, got: {manualStatusAfter}");
+
+        // Correction 3 & M3: HTTP boundary rejects bare &sha256, empty &sha256=, duplicate/ambiguous sha256 queries, and JSON sha256:null / query conflicts with 400
+        string validShaA = new('a', 64);
+        string validShaB = new('b', 64);
+        foreach (string badUploadQuery in new[]
+        {
+            "tvIp=127.0.0.1&profile=default&noLaunch=true&sha256",
+            "tvIp=127.0.0.1&profile=default&noLaunch=true&sha256=",
+            $"tvIp=127.0.0.1&profile=default&noLaunch=true&sha256={validShaA}&sha256=",
+            $"tvIp=127.0.0.1&profile=default&noLaunch=true&sha256={validShaA}&sha256=invalid",
+            $"tvIp=127.0.0.1&profile=default&noLaunch=true&sha256={validShaA}&sha256={validShaB}",
+            $"tvIp=127.0.0.1&profile=default&noLaunch=true&sha256={validShaA}&sha256"
+        })
+        {
+            using var badQReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}/api/install?{badUploadQuery}")
+            {
+                Content = new ByteArrayContent(originalTpkBytes)
+            };
+            badQReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            badQReq.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using var badQResp = await http.SendAsync(badQReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.BadRequest, badQResp.StatusCode, $"HTTP upload with '{badUploadQuery}' must return 400");
+        }
+
+        foreach (var (urlSuffix, jsonPayload, label) in new[]
+        {
+            ("/api/install", "{\"tvIp\":\"127.0.0.1\",\"profile\":\"default\",\"sha256\":null}", "JSON sha256:null"),
+            ("/api/install?sha256", "{\"tvIp\":\"127.0.0.1\",\"profile\":\"default\"}", "JSON install with bare ?sha256"),
+            ("/api/install?sha256=", "{\"tvIp\":\"127.0.0.1\",\"profile\":\"default\"}", "JSON install with empty ?sha256="),
+            ($"/api/install?sha256={validShaA}", $"{{\"tvIp\":\"127.0.0.1\",\"profile\":\"default\",\"sha256\":\"{validShaB}\"}}", "JSON install with both query and JSON sha256"),
+            ($"/api/install?sha256={validShaA}&sha256={validShaB}", "{\"tvIp\":\"127.0.0.1\",\"profile\":\"default\"}", "JSON install with duplicate ?sha256")
+        })
+        {
+            using var badJsonReq = new HttpRequestMessage(HttpMethod.Post, $"{wizard.BaseUrl}{urlSuffix}")
+            {
+                Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
+            };
+            badJsonReq.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+            using var badJsonResp = await http.SendAsync(badJsonReq).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.BadRequest, badJsonResp.StatusCode, $"{label} must return 400");
+        }
+
+        // Wait briefly for removal of completed background tasks
+        for (int i = 0; i < 40 && wizard.ActiveBackgroundTaskCount > 0; i++)
+        {
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+        AssertEqual(0, wizard.ActiveBackgroundTaskCount, "M6: completed background tasks must self-remove");
+
+        // Re-review regression: stress fast-finishing TrackBackgroundTask calls so TryRemove can never race ahead of add
+        for (int i = 0; i < 500; i++)
+        {
+            wizard.TrackBackgroundTask(() => Task.CompletedTask);
+        }
+        for (int i = 0; i < 100 && wizard.ActiveBackgroundTaskCount > 0; i++)
+        {
+            await Task.Delay(20).ConfigureAwait(false);
+        }
+        AssertEqual(0, wizard.ActiveBackgroundTaskCount, "M6: 500 fast-finishing background tasks must all drain to 0");
+    }
+
+    private static async Task<JsonDocument> PostWizardJsonAsync(
+        HttpClient http,
+        string url,
+        object payload,
+        HttpStatusCode expectedStatus = HttpStatusCode.OK)
+    {
+        using var req = new HttpRequestMessage(HttpMethod.Post, url)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json")
+        };
+        req.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+        using var resp = await http.SendAsync(req).ConfigureAwait(false);
+        string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+        AssertEqual(expectedStatus, resp.StatusCode, $"POST {url} unexpected status {(int)resp.StatusCode}: {body}");
+        return JsonDocument.Parse(body);
+    }
+
+    private static async Task<JsonDocument> PollJobUntilDoneAsync(HttpClient http, string baseUrl, string jobId)
+    {
+        for (int i = 0; i < 100; i++)
+        {
+            string raw = await http.GetStringAsync($"{baseUrl}/api/jobs/{jobId}").ConfigureAwait(false);
+            var doc = JsonDocument.Parse(raw);
+            string? status = doc.RootElement.GetProperty("status").GetString();
+            if (status is "done" or "failed")
+            {
+                return doc;
+            }
+            doc.Dispose();
+            await Task.Delay(50).ConfigureAwait(false);
+        }
+
+        throw new TimeoutException($"Timed out waiting for install job {jobId} to finish.");
+    }
+
+    private static async Task ProvisionProfileAsync(
+        string dataDir,
+        string profileName,
+        string duid,
+        MockSamsungCertServer certServer)
+    {
+        var endpoints = certServer.CreateEndpoints();
+        var store = new CertificateProfileStore(dataDir);
+        using var http = new HttpClient();
+        var caStore = new SamsungCaStore(endpoints);
+        var certClient = new SamsungCertClient(http, endpoints);
+        var oauth = new SamsungOAuthResult("MOCK_TOKEN_PROVISION", "uid_mock", "mock@example.com");
+        await store.ProvisionOrExpandAsync(
+            profileName,
+            oauth,
+            "HeraldTest",
+            new[] { duid },
+            SamsungPrivilegeLevel.Public,
+            certClient,
+            caStore,
+            http).ConfigureAwait(false);
+    }
+
+    private static async Task<(int ExitCode, string StdOut, string StdErr)> RunCliAsync(
+        string[] args,
+        CliRuntimeOptions runtime)
+    {
+        using var outWriter = new StringWriter();
+        using var errWriter = new StringWriter();
+        int rc = await CliCommandRouter.RunAsync(
+            args,
+            runtime with { Out = outWriter, Error = errWriter }).ConfigureAwait(false);
+        return (rc, outWriter.ToString(), errWriter.ToString());
+    }
+
+    private static async Task TestTizen4DeviceProfileWorkflowAsync()
+    {
+        AssertTrue(InstallerWorkflow.RequiresDeviceProfileXml("4.0"), "Tizen 4.0 requires device-profile.xml");
+        AssertTrue(InstallerWorkflow.RequiresDeviceProfileXml("3.0"), "Tizen 3.0 requires device-profile.xml");
+        AssertTrue(InstallerWorkflow.RequiresDeviceProfileXml("2.4"), "Tizen 2.4 requires device-profile.xml");
+        AssertTrue(!InstallerWorkflow.RequiresDeviceProfileXml("5.0"), "Tizen 5.0 does not require device-profile.xml");
+        AssertTrue(!InstallerWorkflow.RequiresDeviceProfileXml("9.0"), "Tizen 9.0 does not require device-profile.xml");
+        AssertTrue(!InstallerWorkflow.RequiresDeviceProfileXml(null), "Null platform does not require device-profile.xml");
+
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        sdbd.Capabilities["platform_version"] = "4.0";
+        await using var certServer = new MockSamsungCertServer();
+        string dataDir = Path.Combine(env.Dir, "data");
+        string unsignedTpk4 = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldElm4-unsigned.tpk"), apiVersion: "4.0");
+
+        await ProvisionProfileAsync(dataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+        var store = new CertificateProfileStore(dataDir);
+        string deviceProfilePath = store.GetDeviceProfileXmlPath("default");
+        AssertTrue(File.Exists(deviceProfilePath), "Provisioning must write device-profile.xml");
+
+        var workflow = new InstallerWorkflow(store);
+        InstallResult okResult = await workflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            SdbPort = sdbd.Port,
+            ProfileName = "default",
+            LocalTpkPath = unsignedTpk4,
+            NoLaunch = true,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+
+        AssertTrue(okResult.Success, $"Tizen 4.0 install with device-profile.xml failed: {okResult.Error}");
+        AssertTrue(
+            sdbd.PushedFiles.ContainsKey("/home/owner/share/tmp/sdk_tools/device-profile.xml"),
+            "Tizen 4.0 install must push device-profile.xml to sdk_tools");
+        AssertTrue(
+            !sdbd.RemovedFiles.Contains("/home/owner/share/tmp/sdk_tools/device-profile.xml"),
+            "device-profile.xml must remain on TV after install");
+
+        // Deleting device-profile.xml must fail fast before pushing the package on Tizen 4.0
+        File.Delete(deviceProfilePath);
+        int pushesBefore = sdbd.PushedFiles.Count;
+        InstallResult missingResult = await workflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            SdbPort = sdbd.Port,
+            ProfileName = "default",
+            LocalTpkPath = unsignedTpk4,
+            NoLaunch = true,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+
+        AssertTrue(!missingResult.Success, "Tizen 4.0 install without device-profile.xml must fail");
+        AssertEqual(InstallerWorkflow.BlockerNeedsCertificate, missingResult.Blocker, "Missing device-profile.xml blocker");
+        AssertEqual(pushesBefore, sdbd.PushedFiles.Count, "No package bytes pushed when device-profile.xml is missing");
+    }
+
+    private static async Task TestBootstrapProvisioningCliWorkflowAndWizardAsync()
+    {
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+        await using var restServer = new MockTvRestServer("QN65TEST", developerMode: "1", developerIp: "10.0.50.10");
+        await using var heraldServer = new MockHeraldHttpsServer("0.5.0");
+
+        string dataDir = Path.Combine(env.Dir, "data");
+        string unsignedTpk = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldReceiver-0.5.0-unsigned.tpk"));
+        await ProvisionProfileAsync(dataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+
+        // 1. Workflow install with EnableBootstrap=true -> hash-only res/bootstrap.json, zero secret in progress logs or .tpk
+        var store = new CertificateProfileStore(dataDir);
+        var workflow = new InstallerWorkflow(store);
+        var progressMessages = new List<string>();
+        InstallResult wfResult = await workflow.RunInstallAsync(
+            new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                SdbPort = sdbd.Port,
+                RestPort = restServer.Port,
+                HeraldPort = heraldServer.Port,
+                ProfileName = "default",
+                LocalTpkPath = unsignedTpk,
+                EnableBootstrap = true,
+                BootstrapClient = "Home Assistant",
+                HeraldProbeTimeout = TimeSpan.FromSeconds(5)
+            },
+            onProgress: evt => progressMessages.Add(evt.Message)).ConfigureAwait(false);
+
+        AssertTrue(wfResult.Success, $"Bootstrap workflow install failed: {wfResult.Error}");
+        AssertTrue(!string.IsNullOrEmpty(wfResult.BootstrapSecret) && wfResult.BootstrapSecret!.StartsWith("hb_", StringComparison.Ordinal) && wfResult.BootstrapSecret.Length == 46,
+            "Workflow must return 46-char hb_ bootstrap secret");
+        string wfSecret = wfResult.BootstrapSecret!;
+        AssertEqual(600, wfResult.BootstrapExpiresInSeconds ?? 0, "BootstrapExpiresInSeconds");
+        AssertEqual("Home Assistant", wfResult.BootstrapClient, "BootstrapClient");
+
+        foreach (string msg in progressMessages)
+        {
+            AssertTrue(!msg.Contains(wfSecret, StringComparison.Ordinal),
+                "Plaintext bootstrap secret must NEVER appear in InstallProgressEvent messages");
+        }
+
+        KeyValuePair<string, byte[]> pushedTpk = sdbd.PushedFiles.First(kv => kv.Key.EndsWith(".tpk", StringComparison.Ordinal));
+        string expectedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("bootstrap\0" + wfSecret))).ToLowerInvariant();
+        using (var ms = new MemoryStream(pushedTpk.Value))
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
+        {
+            ZipArchiveEntry? bsEntry = zip.GetEntry("res/bootstrap.json");
+            AssertTrue(bsEntry is not null, "Uploaded signed .tpk must contain res/bootstrap.json");
+            using var reader = new StreamReader(bsEntry!.Open(), Encoding.UTF8);
+            string bsJson = reader.ReadToEnd();
+            AssertTrue(!bsJson.Contains(wfSecret, StringComparison.Ordinal),
+                "Plaintext bootstrap secret must NEVER appear inside signed .tpk");
+            using var bsDoc = JsonDocument.Parse(bsJson);
+            AssertEqual(1, bsDoc.RootElement.GetProperty("v").GetInt32(), "bootstrap.json version");
+            AssertEqual(expectedHash, bsDoc.RootElement.GetProperty("hash").GetString(), "bootstrap.json SHA-256 hash");
+            AssertEqual("Home Assistant", bsDoc.RootElement.GetProperty("client").GetString(), "bootstrap.json bound client");
+        }
+
+        // 2. CLI install --bootstrap --bootstrap-client --json returns bootstrapSecret
+        var (cliCode, cliOut, cliErr) = await RunCliAsync(
+            new[]
+            {
+                "install", "--tv", "127.0.0.1",
+                "--data-dir", dataDir,
+                "--tpk", unsignedTpk,
+                "--sdb-port", sdbd.Port.ToString(),
+                "--rest-port", restServer.Port.ToString(),
+                "--herald-port", heraldServer.Port.ToString(),
+                "--bootstrap", "--bootstrap-client", "Home Assistant",
+                "--json"
+            },
+            new CliRuntimeOptions { HeraldProbeTimeout = TimeSpan.FromSeconds(5) }).ConfigureAwait(false);
+        AssertEqual(0, cliCode, $"CLI --bootstrap failed: {cliErr}");
+        using (var cliDoc = JsonDocument.Parse(cliOut))
+        {
+            string? cliSecret = cliDoc.RootElement.GetProperty("bootstrapSecret").GetString();
+            AssertTrue(!string.IsNullOrEmpty(cliSecret) && cliSecret!.StartsWith("hb_", StringComparison.Ordinal) && cliSecret.Length == 46,
+                "CLI --json must return 46-char hb_ bootstrapSecret");
+        }
+
+        // 3. Web Wizard POST /api/install with bootstrap=true returns bootstrapSecret ONCE on first completed poll and wipes it on second poll
+        int wizardPort = MockSamsungCertServer.AllocateFreePort();
+        await using var wizard = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = wizardPort,
+            DataDir = dataDir,
+            DefaultSdbPort = sdbd.Port,
+            DefaultRestPort = restServer.Port,
+            DefaultHeraldPort = heraldServer.Port,
+            HeraldProbeTimeout = TimeSpan.FromSeconds(5)
+        });
+        wizard.Start();
+
+        using var http = new HttpClient();
+        string baseUrl = wizard.BaseUrl;
+        byte[] tpkBytes = await File.ReadAllBytesAsync(unsignedTpk).ConfigureAwait(false);
+        using var form = new MultipartFormDataContent();
+        form.Add(new StringContent("127.0.0.1"), "tvIp");
+        form.Add(new StringContent("default"), "profile");
+        form.Add(new StringContent("true"), "bootstrap");
+        form.Add(new StringContent("Home Assistant"), "bootstrapClient");
+        form.Add(new ByteArrayContent(tpkBytes), "file", "Herald.tpk");
+        using var uploadReq = new HttpRequestMessage(HttpMethod.Post, $"{baseUrl}/api/install") { Content = form };
+        uploadReq.Headers.Add("X-Herald-Wizard", "1");
+        using HttpResponseMessage uploadResp = await http.SendAsync(uploadReq).ConfigureAwait(false);
+        AssertEqual(HttpStatusCode.Accepted, uploadResp.StatusCode, "Wizard bootstrap install must return 202");
+        using var startDoc = JsonDocument.Parse(await uploadResp.Content.ReadAsStringAsync().ConfigureAwait(false));
+        string jobId = startDoc.RootElement.GetProperty("jobId").GetString()!;
+
+        using JsonDocument firstDone = await PollJobUntilDoneAsync(http, baseUrl, jobId).ConfigureAwait(false);
+        AssertEqual("done", firstDone.RootElement.GetProperty("status").GetString(), "Wizard bootstrap job status");
+        string? wizSecret = firstDone.RootElement.GetProperty("result").GetProperty("bootstrapSecret").GetString();
+        AssertTrue(!string.IsNullOrEmpty(wizSecret) && wizSecret!.StartsWith("hb_", StringComparison.Ordinal) && wizSecret.Length == 46,
+            "First completed GET /api/jobs/<id> poll must return one-time bootstrapSecret");
+
+        // Second poll MUST NOT re-return bootstrapSecret (wiped on first read)
+        string secondRaw = await http.GetStringAsync($"{baseUrl}/api/jobs/{jobId}").ConfigureAwait(false);
+        using var secondDoc = JsonDocument.Parse(secondRaw);
+        AssertTrue(!secondDoc.RootElement.GetProperty("result").TryGetProperty("bootstrapSecret", out JsonElement secondProp)
+            || secondProp.ValueKind == JsonValueKind.Null,
+            "Second GET /api/jobs/<id> poll must wipe bootstrapSecret");
+        AssertTrue(!secondRaw.Contains(wizSecret!, StringComparison.Ordinal),
+            "Second poll payload must not contain bootstrapSecret anywhere");
+    }
+
+    private static string CreateSyntheticHeraldTpk(string destPath, string apiVersion = "9.0")
+    {
+        string manifestXml = $$"""
+            <?xml version="1.0" encoding="UTF-8"?>
+            <manifest xmlns="http://tizen.org/ns/packages" package="co.tbrkr.herald" version="0.5.0" api-version="{{apiVersion}}">
+              <profile name="tv"/>
+              <ui-application appid="co.tbrkr.herald.tv" exec="Herald.Receiver.Tizen.dll" type="dotnet" multiple="false" taskmanage="true">
+                <label>Herald</label>
+                <icon>Herald.png</icon>
+              </ui-application>
+              <privileges>
+                <privilege>http://tizen.org/privilege/window.priority.set</privilege>
+                <privilege>http://tizen.org/privilege/internet</privilege>
+                <privilege>http://tizen.org/privilege/appmanager.launch</privilege>
+              </privileges>
+            </manifest>
+            """;
+
+        using var fs = File.Create(destPath);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Create, leaveOpen: false);
+        WriteZipText(zip, "tizen-manifest.xml", manifestXml);
+        WriteZipText(zip, "Herald.Receiver.Tizen.deps.json", "{\"libraries\":{}}");
+        WriteZipBytes(zip, "bin/Herald.Receiver.Tizen.dll", Encoding.ASCII.GetBytes("MZ_SYNTHETIC_HERALD_DLL"));
+        WriteZipBytes(zip, "shared/res/Herald.png", new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+        WriteZipBytes(zip, "res/fonts/mdi.ttf", Encoding.ASCII.GetBytes("SYNTHETIC_FONT"));
+        WriteZipText(zip, "res/licenses/mdi_license.txt", "Apache-2.0\n");
+        WriteZipText(zip, "res/web/webrtc.html", "<!doctype html><title>Herald</title>\n");
+        return destPath;
+    }
+
+    private static void WriteZipText(ZipArchive zip, string name, string text) =>
+        WriteZipBytes(zip, name, Encoding.UTF8.GetBytes(text));
+
+    private static void WriteZipBytes(ZipArchive zip, string name, byte[] bytes)
+    {
+        ZipArchiveEntry entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        entry.ExternalAttributes = unchecked((int)(0x81A4u << 16));
+        using Stream s = entry.Open();
+        s.Write(bytes, 0, bytes.Length);
+    }
+
+    private static string FindRepoRoot()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (Directory.Exists(Path.Combine(dir.FullName, "tizen", "installer", "ha-addon")) &&
+                File.Exists(Path.Combine(dir.FullName, "custom_components", "herald", "brand", "icon.png")))
+            {
+                return dir.FullName;
+            }
+            dir = dir.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate herald repository root from test base directory.");
+    }
+
+    private static void AssertTrue(bool condition, string message)
+    {
+        if (!condition)
+            throw new InvalidOperationException($"Assertion failed: {message}");
+    }
+
+    private static void AssertEqual<T>(T expected, T actual, string label)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+            throw new InvalidOperationException($"Assertion failed ({label}): expected '{expected}', got '{actual}'.");
+    }
+
+    private sealed class TempTestDir : IDisposable
+    {
+        public string Dir { get; }
+
+        public TempTestDir()
+        {
+            Dir = Path.Combine(Path.GetTempPath(), $"herald-app-tests-{Guid.NewGuid():N}");
+            Directory.CreateDirectory(Dir);
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                if (Directory.Exists(Dir))
+                    Directory.Delete(Dir, recursive: true);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    private sealed class MockTvRestServer : IAsyncDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _loop;
+        private readonly string _payloadJson;
+
+        public int Port { get; }
+
+        public MockTvRestServer(string modelName, string developerMode, string developerIp)
+        {
+            Port = MockSamsungCertServer.AllocateFreePort();
+            _payloadJson = JsonSerializer.Serialize(new
+            {
+                device = new
+                {
+                    name = $"[TV] {modelName}",
+                    modelName,
+                    OS = "Tizen",
+                    developerMode,
+                    developerIP = developerIp,
+                    PowerState = "on",
+                    id = "uuid:mock-tv-1"
+                }
+            });
+
+            _listener.Prefixes.Add($"http://127.0.0.1:{Port}/");
+            _listener.Start();
+            _loop = Task.Run(ServeAsync);
+        }
+
+        private async Task ServeAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await _listener.GetContextAsync().ConfigureAwait(false); }
+                catch { break; }
+
+                byte[] bytes = Encoding.UTF8.GetBytes(_payloadJson);
+                ctx.Response.StatusCode = 200;
+                ctx.Response.ContentType = "application/json";
+                ctx.Response.ContentLength64 = bytes.Length;
+                await ctx.Response.OutputStream.WriteAsync(bytes).ConfigureAwait(false);
+                ctx.Response.Close();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _cts.Cancel();
+            try { _listener.Stop(); _listener.Close(); } catch { }
+            try { await _loop.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+            _cts.Dispose();
+        }
+    }
+
+    private sealed class MockHeraldHttpsServer : IAsyncDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _loop;
+        private readonly X509Certificate2 _cert;
+        private readonly string _bodyJson;
+
+        public int Port { get; }
+        public string CertSha256Hex { get; }
+
+        public MockHeraldHttpsServer(string version)
+        {
+            using var rsa = RSA.Create(2048);
+            var req = new CertificateRequest("CN=HeraldMockTV", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var ephemeral = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+            byte[] pfx = ephemeral.Export(X509ContentType.Pfx);
+            _cert = new X509Certificate2(pfx, (string?)null, X509KeyStorageFlags.Exportable);
+            CertSha256Hex = Convert.ToHexString(SHA256.HashData(_cert.RawData)).ToLowerInvariant();
+
+            _bodyJson = JsonSerializer.Serialize(new
+            {
+                app = "herald",
+                version,
+                edition = "tizen",
+                api = 1,
+                cert_sha256 = CertSha256Hex,
+                id = "herald-mock-tv",
+                name = "Living Room TV",
+                model = "QN65TEST",
+                pairing = true,
+                companion_v1 = true
+            });
+
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _loop = Task.Run(AcceptLoopAsync);
+        }
+
+        private async Task AcceptLoopAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                TcpClient client;
+                try { client = await _listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false); }
+                catch { break; }
+
+                _ = Task.Run(async () =>
+                {
+                    using var ownedClient = client;
+                    await using var ssl = new SslStream(ownedClient.GetStream(), leaveInnerStreamOpen: false);
+                    try
+                    {
+                        await ssl.AuthenticateAsServerAsync(_cert, false, SslProtocols.Tls12 | SslProtocols.Tls13, false).ConfigureAwait(false);
+                        byte[] buf = new byte[2048];
+                        _ = await ssl.ReadAsync(buf, _cts.Token).ConfigureAwait(false);
+                        byte[] payload = Encoding.UTF8.GetBytes(_bodyJson);
+                        string header = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {payload.Length}\r\nConnection: close\r\n\r\n";
+                        await ssl.WriteAsync(Encoding.ASCII.GetBytes(header)).ConfigureAwait(false);
+                        await ssl.WriteAsync(payload).ConfigureAwait(false);
+                        await ssl.FlushAsync().ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                    }
+                });
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _cts.Cancel();
+            try { _listener.Stop(); } catch { }
+            try { await _loop.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+            _cert.Dispose();
+            _cts.Dispose();
+        }
+    }
+
+    private static async Task TestDualReleaseAutoSelectionAsync()
+    {
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+
+        string tpk90Path = Path.Combine(env.Dir, "HeraldReceiver-0.3.0-unsigned.tpk");
+        string tpk40Path = Path.Combine(env.Dir, "HeraldReceiver-0.3.0-tizen40-unsigned.tpk");
+        CreateSyntheticHeraldTpk(tpk90Path, apiVersion: "9.0");
+        CreateSyntheticHeraldTpk(tpk40Path, apiVersion: "4.0");
+        byte[] bytes90 = File.ReadAllBytes(tpk90Path);
+        byte[] bytes40 = File.ReadAllBytes(tpk40Path);
+        string sha90 = Convert.ToHexString(SHA256.HashData(bytes90)).ToLowerInvariant();
+        string sha40 = Convert.ToHexString(SHA256.HashData(bytes40)).ToLowerInvariant();
+
+        int port = MockSamsungCertServer.AllocateFreePort();
+        string baseUrl = $"http://127.0.0.1:{port}";
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"{baseUrl}/");
+        listener.Start();
+        using var cts = new CancellationTokenSource();
+        Task serverTask = Task.Run(async () =>
+        {
+            while (!cts.IsCancellationRequested)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync().ConfigureAwait(false); }
+                catch { break; }
+                string p = ctx.Request.Url?.AbsolutePath ?? "/";
+                byte[] body;
+                string ct = "application/octet-stream";
+                if (p.EndsWith("/releases", StringComparison.Ordinal))
+                {
+                    ct = "application/json";
+                    body = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new[]
+                    {
+                        new
+                        {
+                            tag_name = "v0.3.0-tizen",
+                            name = "Herald 0.3.0",
+                            draft = false,
+                            prerelease = false,
+                            published_at = "2026-12-18T00:00:00Z",
+                            assets = new[]
+                            {
+                                new { name = "HeraldReceiver-0.3.0-unsigned.tpk", size = bytes90.Length, browser_download_url = $"{baseUrl}/dl/HeraldReceiver-0.3.0-unsigned.tpk" },
+                                new { name = "HeraldReceiver-0.3.0-unsigned.tpk.sha256", size = 100, browser_download_url = $"{baseUrl}/dl/HeraldReceiver-0.3.0-unsigned.tpk.sha256" },
+                                new { name = "HeraldReceiver-0.3.0-tizen40-unsigned.tpk", size = bytes40.Length, browser_download_url = $"{baseUrl}/dl/HeraldReceiver-0.3.0-tizen40-unsigned.tpk" },
+                                new { name = "HeraldReceiver-0.3.0-tizen40-unsigned.tpk.sha256", size = 100, browser_download_url = $"{baseUrl}/dl/HeraldReceiver-0.3.0-tizen40-unsigned.tpk.sha256" }
+                            }
+                        }
+                    }));
+                }
+                else if (p.EndsWith("tizen40-unsigned.tpk", StringComparison.Ordinal)) body = bytes40;
+                else if (p.EndsWith("tizen40-unsigned.tpk.sha256", StringComparison.Ordinal)) { ct = "text/plain"; body = Encoding.UTF8.GetBytes($"{sha40}  HeraldReceiver-0.3.0-tizen40-unsigned.tpk\n"); }
+                else if (p.EndsWith("-unsigned.tpk", StringComparison.Ordinal)) body = bytes90;
+                else { ct = "text/plain"; body = Encoding.UTF8.GetBytes($"{sha90}  HeraldReceiver-0.3.0-unsigned.tpk\n"); }
+                ctx.Response.StatusCode = 200;
+                ctx.Response.ContentType = ct;
+                ctx.Response.ContentLength64 = body.Length;
+                await ctx.Response.OutputStream.WriteAsync(body).ConfigureAwait(false);
+                ctx.Response.Close();
+            }
+        });
+
+        try
+        {
+            string dataDir = Path.Combine(env.Dir, "data");
+            await ProvisionProfileAsync(dataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+            var store = new CertificateProfileStore(dataDir);
+            var workflow = new InstallerWorkflow(
+                store,
+                releaseClientFactory: () => new HeraldReleaseClient(apiBaseUrl: baseUrl, allowLoopbackHttp: true));
+
+            // 1. Tizen 4.0 TV -> auto-selects api-version="4.0" TPK and uploads device-profile.xml
+            sdbd.Capabilities["platform_version"] = "4.0";
+            InstallResult res40 = await workflow.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                SdbPort = sdbd.Port,
+                NoLaunch = true,
+                HeraldProbeTimeout = TimeSpan.Zero
+            }).ConfigureAwait(false);
+            AssertTrue(res40.Success, $"Tizen 4.0 dual-release install should succeed (err={res40.Error})");
+            AssertEqual("4.0", res40.PackageApiVersion, "Auto-selected api-version=4.0 TPK");
+            AssertTrue(sdbd.PushedFiles.Keys.Any(k => k.EndsWith("/device-profile.xml", StringComparison.Ordinal)),
+                "Tizen 4.0 install must push device-profile.xml");
+
+            // 2. Tizen 9.0 TV -> auto-selects api-version="9.0" TPK without pushing device-profile.xml
+            sdbd.PushedFiles.Clear();
+            sdbd.Capabilities["platform_version"] = "9.0";
+            InstallResult res90 = await workflow.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                SdbPort = sdbd.Port,
+                NoLaunch = true,
+                HeraldProbeTimeout = TimeSpan.Zero
+            }).ConfigureAwait(false);
+            AssertTrue(res90.Success, $"Tizen 9.0 dual-release install should succeed (err={res90.Error})");
+            AssertEqual("9.0", res90.PackageApiVersion, "Auto-selected api-version=9.0 TPK");
+            AssertTrue(!sdbd.PushedFiles.Keys.Any(k => k.EndsWith("/device-profile.xml", StringComparison.Ordinal)),
+                "Tizen 9.0 install must not push device-profile.xml");
+        }
+        finally
+        {
+            cts.Cancel();
+            try { listener.Stop(); listener.Close(); } catch { }
+            try { await serverTask.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+        }
+    }
+
+    private sealed class MockGitHubReleaseServer : IAsyncDisposable
+    {
+        private readonly HttpListener _listener = new();
+        private readonly CancellationTokenSource _cts = new();
+        private readonly Task _loop;
+        private readonly string _tag;
+        private readonly string _assetName;
+        private readonly byte[] _tpkBytes;
+        private readonly string _sha256Sidecar;
+
+        public int Port { get; }
+        public string BaseUrl => $"http://127.0.0.1:{Port}";
+
+        public MockGitHubReleaseServer(string tag, string assetName, byte[] tpkBytes)
+        {
+            _tag = tag;
+            _assetName = assetName;
+            _tpkBytes = tpkBytes;
+            string hex = Convert.ToHexString(SHA256.HashData(tpkBytes)).ToLowerInvariant();
+            _sha256Sidecar = $"{hex}  {assetName}\n";
+
+            Port = MockSamsungCertServer.AllocateFreePort();
+            _listener.Prefixes.Add($"{BaseUrl}/");
+            _listener.Start();
+            _loop = Task.Run(ServeAsync);
+        }
+
+        private async Task ServeAsync()
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await _listener.GetContextAsync().ConfigureAwait(false); }
+                catch { break; }
+
+                string path = ctx.Request.Url?.AbsolutePath ?? "/";
+                byte[] body;
+                string contentType;
+                if (path.EndsWith("/releases", StringComparison.Ordinal))
+                {
+                    string json = JsonSerializer.Serialize(new[]
+                    {
+                        new
+                        {
+                            tag_name = _tag,
+                            name = $"Herald {_tag}",
+                            draft = false,
+                            prerelease = false,
+                            published_at = "2026-12-17T00:00:00Z",
+                            assets = new[]
+                            {
+                                new
+                                {
+                                    name = _assetName,
+                                    size = _tpkBytes.Length,
+                                    browser_download_url = $"{BaseUrl}/download/{_assetName}"
+                                },
+                                new
+                                {
+                                    name = $"{_assetName}.sha256",
+                                    size = _sha256Sidecar.Length,
+                                    browser_download_url = $"{BaseUrl}/download/{_assetName}.sha256"
+                                }
+                            }
+                        }
+                    });
+                    body = Encoding.UTF8.GetBytes(json);
+                    contentType = "application/json";
+                }
+                else if (path.EndsWith(".sha256", StringComparison.Ordinal))
+                {
+                    body = Encoding.UTF8.GetBytes(_sha256Sidecar);
+                    contentType = "text/plain";
+                }
+                else
+                {
+                    body = _tpkBytes;
+                    contentType = "application/octet-stream";
+                }
+
+                ctx.Response.StatusCode = 200;
+                ctx.Response.ContentType = contentType;
+                ctx.Response.ContentLength64 = body.Length;
+                await ctx.Response.OutputStream.WriteAsync(body).ConfigureAwait(false);
+                ctx.Response.Close();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            _cts.Cancel();
+            try { _listener.Stop(); _listener.Close(); } catch { }
+            try { await _loop.WaitAsync(TimeSpan.FromSeconds(1)).ConfigureAwait(false); } catch { }
+            _cts.Dispose();
+        }
+    }
+}

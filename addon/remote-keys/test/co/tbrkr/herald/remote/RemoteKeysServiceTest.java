@@ -51,6 +51,9 @@ public final class RemoteKeysServiceTest {
         endToEndNavigation();
         endToEndClassic();
         endToEndCapture();
+        learnedReleases();
+        missingRelease();
+        pauseAndResume();
         endToEndRevision();
         endToEndPendingGestureReplaced();
         delayedAddonClassicDeadline();
@@ -407,7 +410,128 @@ public final class RemoteKeysServiceTest {
         return a;
     }
 
-    /** DelayedCheck: Home/Back that reaches the add-on after Herald gave up runs nothing; a late ack is ignored. */
+    private static void learnedReleases() {
+        HeraldService[] h = new HeraldService[1];
+        String hold = RED.replace("\"hold\":\"none\"", "\"hold\":\"event\"");
+        String dbl = RED.replace("\"double\":\"none\"", "\"double\":\"event\"");
+        for (String keys : List.of(RED, dbl, RED.replace("\"press\":\"event\"", "\"press\":\"hud\""))) {
+            Addon a = connected(h, keys);
+            for (int presses : new int[]{1, 2}) {
+                if (presses == 2 && !keys.equals(dbl)) continue;
+                if (presses == 2) a.tap(183);
+                long at = SystemClock.uptimeMillis();
+                check(a.down(183), "mapped down consumed");
+                Handler.advance(60);
+                check(a.s.keyForTest(new KeyEvent(at, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP,
+                        183, 0, 0, REMOTE, 0, KeyEvent.FLAG_CANCELED)), "canceled up consumed");
+                Handler.advance(600);
+                pump();
+                eq(0, h[0].remoteKeyEventsForTest().size(), "canceled press must not emit");
+                eq(0, h[0].hudOpened, "canceled press must not open HUD");
+            }
+        }
+        for (boolean delayed : new boolean[]{true, false}) {
+            Addon a = connected(h, hold);
+            long at = SystemClock.uptimeMillis();
+            a.down(183);
+            if (delayed) SystemClock.setUptimeForTest(at + 550);
+            else Handler.advance(550);
+            a.up(183, at);
+            Handler.advance(600);
+            pump();
+            eq(List.of("long_press_start", "long_press_end"),
+                    h[0].remoteKeyEventsForTest().stream().map(v -> v.get("gesture")).toList(),
+                    "hold must survive delayed handler " + delayed);
+        }
+        System.out.println("PASS learned keys: canceled clicks and delayed hold release");
+    }
+
+    private static void missingRelease() {
+        HeraldService[] h = new HeraldService[1];
+        Addon a = connected(h, null);
+        long at = SystemClock.uptimeMillis();
+        check(a.down(4), "Back down consumed");
+        Handler.advance(100);
+        h[0].parkedKey = null;
+        pushConfig();
+        pump();
+        check(a.filtering(), "still waiting for Back up");
+        Handler.advance(20000);
+        pump();
+        check(!a.filtering(), "lost Back up must not strand the filter");
+        check(!a.up(4, at), "orphan release passes");
+        eq(List.of(), a.actions(), "never replay a lost press");
+        System.out.println("PASS lost Back release drops filtering without replay");
+    }
+
+    private static void pauseAndResume() throws Exception {
+        HeraldService[] h = new HeraldService[1];
+        String dbl = RED.replace("\"double\":\"none\"", "\"double\":\"event\"");
+        Addon a = connected(h, dbl);
+        eq("shortcut_and_keys", statusField("filter_reason"), "classic and learned keys");
+        check(!a.down(22), "unrelated D-pad passes");
+        a.tap(183); // single waiting for its double window
+        long at = SystemClock.uptimeMillis();
+        a.down(4);
+        CompletableFuture<Map<String, Object>> pending = capture(true);
+        pump();
+        eq("capture", statusField("filter_reason"), "capture reason changes while still filtering");
+        pause(true);
+        pump();
+        check(pending.isCompletedExceptionally() && !learning(), "pause releases capture");
+        check(bound() && !a.filtering(), "service bound without filtering");
+        eq(false, statusField("filtering"), "pause acknowledged by the real add-on");
+        check(!a.up(4, at) && !a.down(183) && !a.down(4), "paused keys pass through");
+        Handler.advance(1000);
+        pump();
+        eq(0, h[0].remoteKeyEventsForTest().size(), "pause drops pending single");
+        eq(List.of(), a.actions(), "pause drops queued Back");
+        CompletableFuture<String> nav = CompletableFuture.supplyAsync(() -> navigate(GLOBAL_ACTION_HOME, 5000));
+        await(MSG_NAVIGATE, 0);
+        pump();
+        eq("OK", nav.get(5, TimeUnit.SECONDS), "Home works while paused");
+        pause(false);
+        pump();
+        check(a.filtering(), "resume restores mappings");
+        a.tap(183);
+        Handler.advance(600);
+        pump();
+        eq(1, h[0].remoteKeyEventsForTest().size(), "first press after resume");
+        eq(1, h[0].revisionForTest(), "saved revision stays the same");
+
+        a = connected(h, RED.replace("\"hold\":\"none\"", "\"hold\":\"event\""));
+        at = SystemClock.uptimeMillis();
+        a.down(183);
+        Handler.advance(550);
+        pump();
+        pause(true);
+        pump();
+        a.up(183, at);
+        Handler.advance(11000);
+        pump();
+        eq(List.of("long_press_start", "long_press_end"),
+                h[0].remoteKeyEventsForTest().stream().map(v -> v.get("gesture")).toList(),
+                "pause balances an announced hold exactly once");
+
+        a = connected(h, null);
+        h[0].parkedKey = null;
+        pushConfig();
+        pump();
+        check(!a.filtering(), "starts idle");
+        pending = capture(false);
+        pump();
+        check(a.down(183), "captured button");
+        pump();
+        check(pending.isDone(), "capture completed on down");
+        eq("finishing_press", statusField("filter_reason"), "awaiting capture release");
+        Handler.advance(20000);
+        pump();
+        check(!a.filtering(), "lost capture release drops filtering");
+        eq("idle", statusField("filter_reason"), "idle reason");
+        System.out.println("PASS pause clears pending input, retains navigation and resumes saved keys");
+    }
+
+    /** Home/Back delivery is bounded by the request deadline. */
     private static void endToEndNavigation() throws Exception {
         Addon a = connected(new HeraldService[1], null);
         CompletableFuture<String> ok = CompletableFuture.supplyAsync(() -> navigate(GLOBAL_ACTION_BACK, 5_000));

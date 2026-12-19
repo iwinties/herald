@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.9.4";
+    static final String VERSION = "0.10.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -235,6 +235,10 @@ public class HeraldService extends Service implements Backend {
     private String deviceId;
     private Api api;
     private EventLog events;
+    private MediaDiagnostics mediaDiagnostics;
+    private MediaDiagnostics.ProbeGate diagnosticsProbeGate;
+
+    MediaDiagnostics mediaDiagnostics() { return mediaDiagnostics; }
 
     boolean canOpenHud() { return overlay != null && overlay.cards.canOpenHud(); }
 
@@ -383,6 +387,16 @@ public class HeraldService extends Service implements Backend {
         if (tryStart(c, cause)) return true;
         p.edit().putBoolean("receiving", Setup.afterStart(before, true)).commit();
         return false;
+    }
+
+    static boolean armBootstrap(Context context, String hashHex, String nonceHex, int ttlSeconds, String boundClient) {
+        HeraldService svc = instance;
+        if (svc == null || !svc.running) return false;
+        Auth current = svc.auth;
+        if (current == null) return false;
+        boolean armed = current.armBootstrap(hashHex, nonceHex, ttlSeconds, boundClient);
+        if (armed) Log.i(TAG, "bootstrap pairing armed");
+        return armed;
     }
 
     Auth auth() { return auth; }
@@ -584,6 +598,20 @@ public class HeraldService extends Service implements Backend {
         }
         ImageStore images = new ImageStore(new File(getCacheDir(), "images"), Overlay::decodes);
         WebRtcSessions.reset(); // A new receiver run: no camera keys from a previous board survive.
+        WebViewInfo wv = inspectWebView();
+        String primaryAbi = Build.SUPPORTED_ABIS != null && Build.SUPPORTED_ABIS.length > 0
+                ? Build.SUPPORTED_ABIS[0] : null;
+        mediaDiagnostics = new MediaDiagnostics(SystemClock::elapsedRealtime,
+                MediaDiagnostics.platform("android",
+                        MediaDiagnostics.normalizeAndroidRelease(Build.VERSION.RELEASE),
+                        Build.VERSION.SDK_INT,
+                        MediaDiagnostics.normalizeArch(primaryAbi),
+                        edition(),
+                        wv.available,
+                        wv.major,
+                        java.util.Arrays.asList("TextureView", "WebView", "ImageView")),
+                DecoderPolicy::codecSummary);
+        diagnosticsProbeGate = new MediaDiagnostics.ProbeGate(mediaDiagnostics, SystemClock::elapsedRealtime);
         overlay = new Overlay(this, settings, events, chips, images);
         api = new Api(this, auth, events, settings, this::rebind, id, Build.MODEL, VERSION, overlay.cards, chips, images, requestIds, entitlements);
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
@@ -648,6 +676,7 @@ public class HeraldService extends Service implements Backend {
         if (prefs != null) prefs.edit().putBoolean("service_running", false).commit();
         RemoteShortcutHost.refresh(this); // The add-on, if bound, now gets inactive_reason "stopped".
         running = false;
+        if (diagnosticsProbeGate != null) diagnosticsProbeGate.cancel();
         if (ntfy != null) ntfy.close();
         if (ancs != null) ancs.close();
         if (mqtt != null) mqtt.close();
@@ -706,6 +735,101 @@ public class HeraldService extends Service implements Backend {
     }
 
     // ---- Backend (called on request threads) ----
+
+    private static final class WebViewInfo {
+        final boolean available;
+        final Integer major;
+        WebViewInfo(boolean available, Integer major) {
+            this.available = available;
+            this.major = major;
+        }
+    }
+
+    private static WebViewInfo inspectWebView() {
+        try {
+            android.content.pm.PackageInfo pkg = android.webkit.WebView.getCurrentWebViewPackage();
+            if (pkg == null) return new WebViewInfo(false, null);
+            return new WebViewInfo(true, MediaDiagnostics.parseMajorVersion(pkg.versionName));
+        } catch (RuntimeException | LinkageError unavailable) {
+            return new WebViewInfo(false, null);
+        }
+    }
+
+    @Override public Map<String, Object> diagnostics() {
+        MediaDiagnostics diag = mediaDiagnostics;
+        return diag == null ? null : diag.snapshot();
+    }
+
+    @Override public Map<String, Object> runDiagnosticsProbe() {
+        MediaDiagnostics diag = mediaDiagnostics;
+        MediaDiagnostics.ProbeGate gate = diagnosticsProbeGate;
+        Overlay currentOverlay = overlay;
+        if (diag == null || gate == null || currentOverlay == null) {
+            throw new Api.Failure(503, "service stopped");
+        }
+        return gate.run(5000L, deadlineMs -> {
+            long startedMs = SystemClock.elapsedRealtime();
+            Map<String, Object> checks = new java.util.LinkedHashMap<>();
+            WebViewInfo wv = inspectWebView();
+            diag.updateWebView(wv.available, wv.major);
+            checks.put("webview", wv.available ? "ok" : "unavailable");
+
+            long policyWaitMs = Math.min(2500L, Math.max(0L, deadlineMs - SystemClock.elapsedRealtime()));
+            boolean codecsProbed = DecoderPolicy.awaitProbed(policyWaitMs);
+            boolean ok;
+            String failureReason = null;
+            if (!codecsProbed) {
+                checks.put("decoder_h264", "skipped");
+                ok = false;
+                failureReason = DecoderPolicy.probeFinished() ? "decode" : "timeout";
+            } else {
+                Map<String, Object> codecs = DecoderPolicy.codecSummary();
+                boolean hasH264 = Boolean.TRUE.equals(codecs.get("h264"));
+                if (Build.VERSION.SDK_INT < 29) {
+                    // Capability-only on API < 29 to avoid MediaTek Android 8 decoder allocation deadlocks.
+                    checks.put("decoder_h264", "skipped");
+                    ok = hasH264;
+                    if (!hasH264) failureReason = "unsupported";
+                } else if (!hasH264) {
+                    checks.put("decoder_h264", "unavailable");
+                    ok = false;
+                    failureReason = "unsupported";
+                } else if (SystemClock.elapsedRealtime() >= deadlineMs) {
+                    checks.put("decoder_h264", "skipped");
+                    ok = false;
+                    failureReason = "timeout";
+                } else {
+                    if (currentOverlay.cards.hasActiveVideo()) throw new Api.Failure(409, "busy");
+                    android.media.MediaCodec codec = null;
+                    try {
+                        codec = android.media.MediaCodec.createDecoderByType("video/avc");
+                        android.media.MediaCodecInfo info = codec.getCodecInfo();
+                        String mode;
+                        if (info != null && info.isHardwareAccelerated()) mode = "hw";
+                        else if (info != null && info.isSoftwareOnly()) mode = "sw";
+                        else {
+                            Integer hw = DecoderPolicy.isHardware(codec.getName());
+                            mode = hw == null ? "ok" : (hw == 1 ? "hw" : "sw");
+                        }
+                        checks.put("decoder_h264", mode);
+                        ok = true;
+                    } catch (IOException | RuntimeException failed) {
+                        checks.put("decoder_h264", "failed");
+                        ok = false;
+                        failureReason = "decode";
+                    } finally {
+                        if (codec != null) {
+                            try { codec.release(); } catch (RuntimeException ignored) {}
+                        }
+                    }
+                }
+            }
+            long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - startedMs);
+            Map<String, Object> result = Json.fields("ok", ok, "elapsed_ms", elapsed, "checks", checks);
+            if (!ok && failureReason != null) result.put("failure_reason", failureReason);
+            return result;
+        });
+    }
 
     @Override public Map<String, Object> statusFields() {
         String[] speech = speechDir.list();
@@ -786,11 +910,14 @@ public class HeraldService extends Service implements Backend {
      */
     static final class RemoteKeySet {
         final int revision;
-        final List<RemoteKeys.Mapping> keys;
+        final List<RemoteKeys.Mapping> keys, freeKeys;
+        final RemoteKeys.KeyIndex index;
 
         RemoteKeySet(int revision, List<RemoteKeys.Mapping> keys) {
             this.revision = revision;
-            this.keys = keys;
+            this.keys = java.util.Collections.unmodifiableList(new ArrayList<>(keys));
+            freeKeys = java.util.Collections.unmodifiableList(RemoteKeys.active(this.keys, false));
+            index = new RemoteKeys.KeyIndex(this.keys);
         }
     }
 
@@ -819,7 +946,7 @@ public class HeraldService extends Service implements Backend {
     /** set's keys that run now, with Pro checked at this moment. */
     List<RemoteKeys.Mapping> activeRemoteKeys(RemoteKeySet set) {
         Entitlements e = entitlements;
-        return RemoteKeys.active(set.keys, e != null && e.isPro());
+        return e != null && e.isPro() ? set.keys : set.freeKeys;
     }
 
     Map<String, Object> remoteKeysDocument() {
@@ -831,6 +958,22 @@ public class HeraldService extends Service implements Backend {
     }
 
     @Override public Map<String, Object> remoteKeys() { return remoteKeysDocument(); }
+
+    /** Serialize API writes with the TV toggle, key handling and bridge generations. */
+    @Override public void pauseRemoteKeys(boolean paused) {
+        FutureTask<Void> task = new FutureTask<>(() -> RemoteShortcutHost.setPaused(this, paused), null);
+        main.post(task);
+        try {
+            task.get(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Api.Failure(503, "shortcut unavailable");
+        } catch (ExecutionException | TimeoutException e) {
+            throw new Api.Failure(503, "shortcut unavailable");
+        } finally {
+            task.cancel(false);
+        }
+    }
 
     @Override public Map<String, Object> putRemoteKeys(Map<String, Object> body) {
         for (String key : body.keySet())

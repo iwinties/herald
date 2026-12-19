@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Herald · Samsung Tizen Installer</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <h1>Herald Tizen Installer</h1>
+        <p class="subtitle">Local Samsung TV discovery, certificate signing, and one-click sideloading</p>
+      </div>
+      <div class="badges">
+        <span id="modeBadge" class="badge">Loading…</span>
+        <span id="hostIpBadge" class="badge badge-muted">Host IP: …</span>
+      </div>
+    </header>
+
+    <main class="steps">
+      <!-- STEP 1: DISCOVER TV & DEVELOPER MODE -->
+      <section class="card" id="step1">
+        <div class="card-head">
+          <span class="step-num">1</span>
+          <div>
+            <h2>Find Your Samsung TV &amp; Check Developer Mode</h2>
+            <p class="muted">Scan your local network or enter your TV's IP directly.</p>
+          </div>
+        </div>
+
+        <div class="row">
+          <button id="scanBtn" class="btn btn-primary" type="button">Scan LAN for Samsung TVs</button>
+          <input id="manualIp" class="input" type="text" placeholder="TV IP address (e.g. 192.0.2.50)" autocomplete="off">
+          <button id="probeBtn" class="btn" type="button">Check TV</button>
+        </div>
+
+        <div id="tvList" class="tv-list"></div>
+        <div id="readinessPanel" class="callout hidden"></div>
+      </section>
+
+      <!-- STEP 2: SAMSUNG ACCOUNT & CERTIFICATE -->
+      <section class="card" id="step2">
+        <div class="card-head">
+          <span class="step-num">2</span>
+          <div>
+            <h2>Samsung Developer Certificate</h2>
+            <p class="muted">Free Samsung Account sign-in mints a local certificate covering up to 50 TVs. Tokens are never saved to disk.</p>
+          </div>
+        </div>
+
+        <div id="certStatusBox" class="callout hidden"></div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Profile name</span>
+            <input id="profileName" class="input" type="text" value="default">
+          </label>
+          <label class="field">
+            <span>Author name</span>
+            <input id="authorName" class="input" type="text" value="Herald">
+          </label>
+          <label class="field">
+            <span>Privilege tier</span>
+            <select id="privilegeLevel" class="input">
+              <option value="public" selected>Public (standard, recommended for Herald)</option>
+              <option value="partner">Partner (requires Samsung Partner Seller account)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Samsung Account email (optional fallback)</span>
+            <input id="accountEmail" class="input" type="email" placeholder="you@example.com">
+          </label>
+        </div>
+
+        <div class="row">
+          <button id="oauthStartBtn" class="btn btn-primary" type="button">Sign in with Samsung Account</button>
+          <a id="oauthLink" class="btn hidden" target="_blank" rel="noopener noreferrer">Open Samsung Sign-In</a>
+          <button id="refreshCertsBtn" class="btn" type="button">Refresh Certificates</button>
+        </div>
+
+        <div id="oauthManualBox" class="subpanel hidden">
+          <p class="muted" id="oauthHint">
+            After signing in with Samsung, your browser will redirect to <code>http://localhost:4794/signin/callback?...</code>.
+            Copy the full URL from your browser's address bar (even if the page shows "unable to connect") and paste it below:
+          </p>
+          <div class="row">
+            <input id="callbackInput" class="input" type="text" placeholder="Paste redirected http://localhost:4794/signin/callback?... URL" autocomplete="off">
+            <button id="oauthCompleteBtn" class="btn btn-primary" type="button">Provision Certificate</button>
+          </div>
+        </div>
+
+        <div id="oauthStatusMsg" class="status-line"></div>
+
+        <div class="divider"></div>
+        <div class="row row-wrap">
+          <button id="exportCertBtn" class="btn" type="button">Download Backup (.zip)</button>
+          <label class="btn file-btn">
+            Import Backup (.zip)
+            <input id="importCertInput" type="file" accept=".zip" hidden>
+          </label>
+          <label class="check">
+            <input id="importOverwrite" type="checkbox">
+            Overwrite existing profile
+          </label>
+        </div>
+      </section>
+
+      <!-- STEP 3: INSTALL OR UPDATE HERALD -->
+      <section class="card" id="step3">
+        <div class="card-head">
+          <span class="step-num">3</span>
+          <div>
+            <h2>Install or Update Herald on TV</h2>
+            <p class="muted">Downloads the latest SHA-256 verified release (or signs a local unsigned <code>.tpk</code>), verifies XMLDSIG locally, and installs over SDB.</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Release repository</span>
+            <input id="releaseRepo" class="input" type="text" value="iwinties/herald">
+          </label>
+          <label class="field">
+            <span>Release tag (leave blank for latest)</span>
+            <input id="releaseTag" class="input" type="text" placeholder="latest">
+          </label>
+        </div>
+
+        <div class="row row-wrap">
+          <label class="check">
+            <input id="reinstallMismatch" type="checkbox">
+            Reinstall if existing TV app has a different Author certificate ([118, -22])
+          </label>
+          <label class="check">
+            <input id="noLaunch" type="checkbox">
+            Do not auto-launch after install
+          </label>
+        </div>
+
+        <div class="row row-wrap">
+          <button id="installReleaseBtn" class="btn btn-primary" type="button">Install / Update Latest Release</button>
+          <label class="btn file-btn">
+            Install Local Unsigned .tpk…
+            <input id="localTpkInput" type="file" accept=".tpk,.wgt" hidden>
+          </label>
+        </div>
+
+        <div id="progressWrap" class="progress-wrap hidden">
+          <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+          <div id="progressLabel" class="status-line"></div>
+          <pre id="progressLog" class="log"></pre>
+        </div>
+      </section>
+
+      <!-- STEP 4: PAIR TV -->
+      <section class="card" id="step4">
+        <div class="card-head">
+          <span class="step-num">4</span>
+          <div>
+            <h2>Pair Herald TV</h2>
+            <p class="muted">Verify Herald's self-signed TLS fingerprint and finish pairing.</p>
+          </div>
+        </div>
+
+        <div id="pairPanel" class="callout">
+          <p class="muted">Install or check a TV with Herald running to verify its TLS fingerprint here.</p>
+        </div>
+
+        <div class="row">
+          <button id="launchBtn" class="btn" type="button">Launch Herald on TV</button>
+          <button id="uninstallBtn" class="btn btn-danger" type="button">Uninstall Herald</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

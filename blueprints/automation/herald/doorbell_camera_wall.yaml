@@ -3,7 +3,8 @@ blueprint:
   description: >-
     Show 2–4 cameras together or browse them individually on a ring or motion.
     Each trigger restarts the same timer. Optional actions use the camera order below.
-    Use Herald 0.8.0 in HA. On TV 0.8.0 a check means HA finished the steps. Free includes framing and three actions
+    Use Herald integration 0.8.0+ in HA (with Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+ receivers).
+    On supported receivers a check means HA finished the steps. Free includes framing and three actions
     with Dismiss. With up to two actions, you also get Expand. Pro fits four
     actions and both controls, or separate buttons when browsing one camera at a time.
     Navigation comes first so a reply takes a deliberate press.
@@ -44,7 +45,7 @@ blueprint:
           multiple: true
     first_reply:
       name: One reply across TVs (Pro)
-      description: Select two or more Herald Pro TVs with version 0.8.0 or later and set up at least one reply. Only the first button press runs the reply. Other TVs show the answering TV’s Home Assistant area, if set. The camera closes after the reply or after 90 seconds at most. After 15 seconds without confirmation, the TV shows “Reply unconfirmed”. The action may still run. Check the automation trace before trying again.
+      description: Select two or more Herald Pro TVs (Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+) and set up at least one reply. Only the first button press runs the reply. Other TVs show the answering TV’s Home Assistant area, if set. The camera closes after the reply or after 90 seconds at most. After 15 seconds without confirmation, the TV shows “Reply unconfirmed”. The action may still run. Check the automation trace before trying again.
       default: false
       selector:
         boolean: {}

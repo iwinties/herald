@@ -46,6 +46,7 @@ final class Entitlements {
         values.putAll(Style.TYPOGRAPHY_DEFAULTS);
         values.putAll(SurfaceDetails.DEFAULTS);
         values.putAll(SurfaceDetails.CARD);
+        values.putAll(Style.MOTIF_DEFAULTS);
         PRO_DEFAULTS = Collections.unmodifiableMap(values);
     }
     static final Set<String> PRO_STYLE_KEYS = PRO_DEFAULTS.keySet();
@@ -210,6 +211,7 @@ final class Entitlements {
             if (value == null || same(def.getValue(), value)) continue;
             if (existing != null && same(existing.get(key), value)) continue;
             requirePro(Style.TYPOGRAPHY_DEFAULTS.containsKey(key) ? "individual typography"
+                    : Style.MOTIF_DEFAULTS.containsKey(key) ? "sculpted look motifs"
                     : SurfaceDetails.CARD.containsKey(key) ? "background effects"
                     : SurfaceDetails.DEFAULTS.containsKey(key) ? "patterns and stripes" : feature);
         }

@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.10.0
+
+<!-- release:v0.10.0 -->
+### 30 new sculpted Looks
+
+Herald now has **74 built-in Looks**: 10 Free and 64 Pro. The 30 new sculpted Pro Looks, such as Aperture, Index, Porcelain, Stereo, Satsuma and Whisper, give cards, status chips and Quick Controls their own shapes. Recolor them, keep them still, or use their radial and paged Quick Controls. They work on Android TV, Google TV, Fire TV, Samsung and LG TVs. Preview any Look for free in Design Studio.
+
+[Try the Looks in Studio](https://herald.tbrkr.co/editor?ref=release) · [Browse all 74](https://github.com/iwinties/herald/blob/v0.10.0/docs/STYLES.md#browse-all-74) · [Recolor a sculpted Look](https://github.com/iwinties/herald/blob/v0.10.0/docs/EXAMPLES.md#recolor-a-sculpted-look-or-use-radial-quick-controls)
+
+### Samsung and LG TVs (Preview)
+
+Samsung Tizen `0.3.0` runs on Tizen 4.0 and later. LG webOS `0.1.0` runs with LG’s Developer Mode app or on a rooted TV, and has not yet been tested on a physical LG TV. [Add the Herald add-on repository to Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald) in one click for **Herald Tizen Installer** (port 8099) and **Herald webOS Installer** (port 8098). For Samsung TVs you can also use the single-file desktop installer for Linux, macOS or Windows below.
+
+[Samsung setup](https://herald.tbrkr.co/samsung-tizen-tv-notifications?ref=release) · [LG setup](https://herald.tbrkr.co/lg-webos-tv-notifications?ref=release) · [All platforms](https://github.com/iwinties/herald/blob/v0.10.0/docs/SETUP.md)
+
+**Updating** · Install 0.10.0 in Home Assistant, restart Home Assistant and update the TV app to match. Existing pairings carry over. A custom Look that shares its ID with a new built-in Look is kept as `<id>_custom`.
+
+**TV Downloader codes** · **`7352769`** Standard · **`9414112`** Remote shortcut · **`9247254`** Remote Keys add-on
+<!-- /release -->
+
+Herald now runs on Samsung and LG smart TVs as a preview, alongside Android TV, Google TV and Fire TV. Each platform has its own version family: Android TV and Fire TV `0.10.x`, Samsung Tizen `0.3.x` and LG webOS `0.1.x`. [Install guides by platform](docs/SETUP.md)
+
+### 74 Looks across every TV
+
+- **30 sculpted Pro Looks (`look_motifs_v1`).** Fanfare, Porcelain, Index, Canopy, Whisper, Stereo, Odeon, Koi, Departures, Aperture, Bonbon, Extra Life, Cutout, Louver, Form Club, Thread, Sidecar, Proof, Lowlight, Bookmark, Selvedge, Mist, Terrazzo, Reserve, Cove, Sprint, Cobalt, Halftone, Fringe and Satsuma, in Design Studio, Home Assistant, Android TV, Samsung Tizen 9.0+ and 4.0-8.x, and LG webOS. That makes 74 built-in Looks: 10 Free and 64 Pro.
+- **Editable motifs.** `motif_color`, `motif_secondary_color`, `motif_surface_color` and `motif_motion` (`auto`, `still`, `normal`) adjust each sculpted Look. `motif_navigation` (`look`, `radial`, `paged`) opts Quick Controls into the Look’s own navigation. Without it, navigation, hold-to-adjust and confirmations are unchanged. [API reference](docs/API.md)
+- **Featured order.** Studio, the gallery and the homepage open with Aperture, Aurora Glass, Index, Porcelain, Stereo, Satsuma and Whisper, and preview every Look for free.
+- **Upgrade-safe custom Looks.** A custom Look whose ID matches a new built-in Look moves to `<id>_custom` on Android TV, Samsung Tizen and LG webOS.
+
+### Samsung Tizen (`0.3.x`, Preview)
+
+- **Two packages, one installer.** A native receiver for Tizen 9.0 and later and a `tizen40` package for Tizen 4.0-8.x. The installer reads the TV’s Tizen version, not its model year, and picks the right one.
+- **Full Look parity on older TVs.** Tizen 4.0-8.x draws all 16 background light effects with an anti-aliased software renderer. Live cameras stay above the card surface, and camera framing reports `camera_crop_v1: false` there so senders show the full picture.
+- **Gallery and Design Studio.** The on-TV Gallery lists built-in and custom Looks, applies them to General, Doorbell, Camera, Alert or HUD Chips, and shows a **Design Studio** QR code for making your own.
+- **Steadier overlays.** Messages sit flush left, camera wall cells keep 16:9, and the receiver reuses overlay windows instead of creating new ones for every card.
+
+### LG webOS (`0.1.x`, Preview)
+
+- **Overlay receiver and Store Preview.** The sideloaded overlay `.ipk` is the full receiver. The Store Preview build is a card-only Look Gallery without the background receiver.
+- **Gallery apply and Design Studio.** The Gallery lists custom Looks, applies the selected Look to general cards over the overlay receiver, and shows a Design Studio QR code. Without the receiver it is marked **Preview only**. Settings adds **Chip position** and **Card position**.
+- **HUD and cameras.** Free TVs no longer show paid HUD styles, the **LIVE** badge appears only once video plays, and the D-pad moves through every HUD position.
+
+### Installers and Home Assistant add-ons
+
+- **One-click add-on repository.** [Add the Herald add-on repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald) to install **Herald Tizen Installer** (port 8099) and **Herald webOS Installer** (port 8098) side by side, with prebuilt `amd64` and `aarch64` images on GHCR.
+- **Samsung desktop installer.** Single-file `herald-tizen-installer` apps for Linux x64, macOS Apple silicon and Windows x64, each with a `.sha256`. Run `serve` and open `http://127.0.0.1:8799`.
+- **LG Developer Mode renewal.** The webOS add-on renews LG’s Developer Mode timer every 24 hours while it runs. Rooted `webosbrew` TVs can opt into boot persistence. `install`, `update` and `status` report installation, renewal and boot persistence on separate lines.
+
+### Across every platform
+
+- **One free custom Look per Samsung or LG TV.** Without Pro, `PUT /v1/looks/<id>` and the `looks` list in `PUT /v1/settings` accept one custom Look per TV, editable for 24 hours, with free identical retries. Android TV and Fire TV are unchanged. [Free import and custom Look policy](docs/QUICK_CONTROLS.md#free-import-and-custom-look-policy)
+- **Same pairing rules.** Five wrong codes start a 60-second lockout on every TV.
+- **Monitor stream keys.** Android TV now accepts `fallback`, `tls_insecure` and `push` in monitor streams, like the other receivers.
+- **Herald Pro copy.** The Android TV Pro screen names Samsung Tizen and LG webOS among the TVs your household license covers, and shows one **Preview Pro Looks** button.
+
 ## 0.9.4
 
 <!-- release:v0.9.4 -->
@@ -137,14 +192,14 @@ TV pairing, permissions, shared replies and Pro previews now follow your TV lang
 ### Clearer cards on Android 12+ and standalone smart-home support
 
 - **Fixed: faded cards on Android 12 and later.** With an edge glow or dimmed background on screen, cards and chips could drop to ~30% opacity. The edge glow now renders as four thin edge strips so cards stay close to the highest opacity Android allows over other apps, and apps under the center keep receiving taps.
-- **Use Herald without Home Assistant.** Design Studio’s **TV API** workspace produces JSON, Bash and MQTT examples, and new guides cover [standalone smart-home hubs over MQTT](https://github.com/iwinties/herald/blob/v0.9.0/docs/WITHOUT_HOME_ASSISTANT.md) (Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat — written from each hub’s docs and not yet tested on live hubs), [Google Home, Apple Home and local cameras](https://github.com/iwinties/herald/blob/v0.9.0/docs/GOOGLE_APPLE_HOME.md), and expanded [TvOverlay and PiPup compatibility](https://github.com/iwinties/herald/blob/v0.9.0/docs/COMPAT.md).
+- **Use Herald without Home Assistant.** Design Studio’s **TV API** workspace produces JSON, Bash and MQTT examples, and new guides cover [standalone smart-home hubs over MQTT](https://github.com/iwinties/herald/blob/v0.9.0/docs/WITHOUT_HOME_ASSISTANT.md) (Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat, written from each hub’s docs and not yet tested on live hubs), [Google Home, Apple Home and local cameras](https://github.com/iwinties/herald/blob/v0.9.0/docs/GOOGLE_APPLE_HOME.md), and expanded [TvOverlay and PiPup compatibility](https://github.com/iwinties/herald/blob/v0.9.0/docs/COMPAT.md).
 
-### Herald Companion apps for iOS & Android — coming soon
+### Herald Companion apps for iOS & Android: coming soon
 
-Dedicated iOS and Android Companion apps are on the way for **local-only TV control outside the Home Assistant ecosystem** — QR pairing, cards with remote replies, Photo Throw, voice notes with audio options, network camera discovery, remote/app control, timers and 1-tap Design Studio Look imports. Herald TV 0.9.0 ships the local TV-side Companion protocol, QR pairing, photo inbox, announcement audio controls, network camera search, theme short-code resolver and optional experimental iPhone Bluetooth alerts (ANCS, off by default; untested on a real TV + iPhone).
+Dedicated iOS and Android Companion apps are on the way for **local-only TV control outside the Home Assistant ecosystem**: QR pairing, cards with remote replies, Photo Throw, voice notes with audio options, network camera discovery, remote/app control, timers and 1-tap Design Studio Look imports. Herald TV 0.9.0 ships the local TV-side Companion protocol, QR pairing, photo inbox, announcement audio controls, network camera search, theme short-code resolver and optional experimental iPhone Bluetooth alerts (ANCS, off by default; untested on a real TV + iPhone).
 
 - **Join the beta & launch waitlist:** **[Sign up at herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)** to get notified when the iOS and Android apps launch fully.
-- **Herald Pro & early-buyer grandfathering:** Herald Pro continues to work exactly as-is today at **$5.99 once for your whole household** (and $19.99 Supporter Edition). When the mobile apps launch, some mobile features may introduce a slight pricing model change — **all existing Herald Pro and Supporter Edition purchasers are grandfathered in with full access across TV and mobile**, so jump in at the current **$5.99** price while you can!
+- **Herald Pro & early-buyer grandfathering:** Herald Pro continues to work exactly as-is today at **$5.99 once for your whole household** (and $19.99 Supporter Edition). When the mobile apps launch, some mobile features may introduce a slight pricing model change. **All existing Herald Pro and Supporter Edition purchasers are grandfathered in with full access across TV and mobile**, so jump in at the current **$5.99** price while you can!
 <!-- /release -->
 
 ### Full 0.9.0 changes
@@ -154,7 +209,7 @@ Dedicated iOS and Android Companion apps are on the way for **local-only TV cont
 - **Use Herald without Home Assistant.** [Standalone setup](docs/STANDALONE.md) and Design Studio’s **TV API** workspace produce JSON, Bash and MQTT examples for your own controller. New guides cover [Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat over MQTT](docs/WITHOUT_HOME_ASSISTANT.md) (following each project’s docs; not yet tested on a real hub) and [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md).
 - **TvOverlay and PiPup add-ons.** Herald now answers the status requests that the Homey app, openHAB binding and Jeedom plugin use to find the TV. It also reads the field names, short durations, colors and empty values they send, and PiPup’s `position` and `media`. The listener stays off until you turn it on and allow a sender. [Every field](docs/COMPAT.md)
 - **Fixed: faded cards on Android 12 and later.** With an edge glow or a dimmed background on screen, every other card and chip could drop to about 30% opacity. Cards now stay close to the most Android allows over other apps. The glow stays at the edges of the screen, so apps under the middle keep receiving taps.
-- **TV-side [Herald Companion protocol](docs/COMPANION.md) (iOS & Android apps coming soon — [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)).**
+- **TV-side [Herald Companion protocol](docs/COMPANION.md) (iOS & Android apps coming soon: [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)).**
   - Restricted phone pairing (`sender`, `household` and opt-in `manager` roles) with a [pairing QR code](docs/COMPANION.md#pairing-qr-code) alongside the six-digit code.
   - [Photo cards](docs/COMPANION.md#photos) uploaded directly to the TV and deleted automatically after ten minutes.
   - [Announcement audio options](docs/COMPANION.md#announcement-audio-options) for output, volume, chime, audio focus/ducking and urgency.

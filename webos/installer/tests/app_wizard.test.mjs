@@ -1,0 +1,1879 @@
+/**
+ * Offline node:test verification suite for `webos/installer/app/*`, `wwwroot/*`,
+ * `ha-addon/*`, and container packaging (T03).
+ *
+ * Pure Node.js (>= 20) built-ins only; zero external dependencies or network access.
+ */
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
+import zlib from "node:zlib";
+
+import { parseCliArgs, resolveDefaultDataDir, runCli } from "../app/cli.mjs";
+import {
+  DEFAULT_INGRESS_PORT,
+  DEFAULT_STANDALONE_PORT,
+  WebWizardServer,
+  isAllowedIngressRemote,
+  isLoopbackRemote,
+  parseRawQuerySha256,
+} from "../app/wizard_server.mjs";
+import { InstallerWorkflow, canonicalizeTvLockKey, summarizeInstallerState } from "../app/workflow.mjs";
+import { TvProfileStore } from "../devmode/key_store.mjs";
+import { DevModeRenewalScheduler, DevModeSessionClient } from "../devmode/session_renewer.mjs";
+import { HERALD_APP_ID, HERALD_SERVICE_ID } from "../transport/homebrew_scripts.mjs";
+import { MAX_IPK_BYTES } from "../transport/ipk_inspector.mjs";
+import { HeraldWebosReleaseClient } from "../transport/release_client.mjs";
+import { WebosSshTransport } from "../transport/ssh_transport.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const INSTALLER_ROOT = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(INSTALLER_ROOT, "../..");
+const CLI_PATH = path.join(INSTALLER_ROOT, "app/cli.mjs");
+
+// ---------------------------------------------------------------------------
+// Synthetic deterministic .ipk builder & self-signed X.509 cert generator
+// ---------------------------------------------------------------------------
+
+function makeTarHeader({ name, size = 0, typeflag = "0", mode = 0o644 }) {
+  const header = Buffer.alloc(512, 0);
+  Buffer.from(name, "utf8").copy(header, 0, 0, 100);
+  Buffer.from(`${mode.toString(8).padStart(7, "0")}\0`, "ascii").copy(header, 100);
+  Buffer.from("0000000\0", "ascii").copy(header, 108);
+  Buffer.from("0000000\0", "ascii").copy(header, 116);
+  Buffer.from(`${size.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
+  Buffer.from("00000000000\0", "ascii").copy(header, 136);
+  header.fill(0x20, 148, 156);
+  header[156] = typeflag.charCodeAt(0);
+  Buffer.from("ustar\0", "ascii").copy(header, 257);
+  Buffer.from("00", "ascii").copy(header, 263);
+
+  let sum = 0;
+  for (let i = 0; i < 512; i += 1) {
+    sum += header[i];
+  }
+  Buffer.from(`${sum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(header, 148);
+  return header;
+}
+
+function buildTar(entries) {
+  const blocks = [];
+  for (const e of entries) {
+    const data = e.data ? Buffer.from(e.data) : Buffer.alloc(0);
+    blocks.push(makeTarHeader({ name: e.name, size: data.length, typeflag: e.typeflag || "0" }));
+    if (data.length > 0) {
+      blocks.push(data);
+      const pad = (512 - (data.length % 512)) % 512;
+      if (pad > 0) {
+        blocks.push(Buffer.alloc(pad, 0));
+      }
+    }
+  }
+  blocks.push(Buffer.alloc(1024, 0));
+  return Buffer.concat(blocks);
+}
+
+function buildAr(members) {
+  const parts = [Buffer.from("!<arch>\n", "ascii")];
+  for (const m of members) {
+    const data = Buffer.from(m.data);
+    const hdr = Buffer.alloc(60, 0x20);
+    Buffer.from(m.name, "ascii").copy(hdr, 0, 0, 16);
+    Buffer.from("0", "ascii").copy(hdr, 16);
+    Buffer.from("0", "ascii").copy(hdr, 28);
+    Buffer.from("0", "ascii").copy(hdr, 34);
+    Buffer.from("100644", "ascii").copy(hdr, 40);
+    Buffer.from(String(data.length), "ascii").copy(hdr, 48);
+    hdr[58] = 0x60;
+    hdr[59] = 0x0a;
+    parts.push(hdr, data);
+    if (data.length % 2 === 1) {
+      parts.push(Buffer.from("\n", "ascii"));
+    }
+  }
+  return Buffer.concat(parts);
+}
+
+function createSyntheticOverlayIpk(version = "0.1.0") {
+  const controlText = [
+    `Package: ${HERALD_APP_ID}`,
+    `Version: ${version}`,
+    "Architecture: all",
+    "Maintainer: Herald Maintainers",
+    "Description: Herald webOS Receiver",
+    "",
+  ].join("\n");
+
+  const appinfo = JSON.stringify({
+    id: HERALD_APP_ID,
+    version,
+    vendor: "Herald",
+    type: "web",
+    main: "index.html",
+    title: "Herald",
+    defaultWindowType: "overlay",
+    transparent: true,
+  });
+
+  const servicesJson = JSON.stringify({
+    id: HERALD_SERVICE_ID,
+    description: "Herald webOS Service",
+    services: [{ name: HERALD_SERVICE_ID }],
+  });
+
+  const controlTarGz = zlib.gzipSync(buildTar([{ name: "./control", data: controlText }]));
+  const dataTarGz = zlib.gzipSync(
+    buildTar([
+      { name: `./usr/palm/applications/${HERALD_APP_ID}/appinfo.json`, data: appinfo },
+      { name: `./usr/palm/applications/${HERALD_APP_ID}/index.html`, data: "<html></html>" },
+      { name: `./usr/palm/services/${HERALD_SERVICE_ID}/services.json`, data: servicesJson },
+      { name: `./usr/palm/services/${HERALD_SERVICE_ID}/service.js`, data: "// service\n" },
+    ]),
+  );
+
+  const ipkBuf = buildAr([
+    { name: "debian-binary", data: "2.0\n" },
+    { name: "control.tar.gz", data: controlTarGz },
+    { name: "data.tar.gz", data: dataTarGz },
+  ]);
+  const sha256 = crypto.createHash("sha256").update(ipkBuf).digest("hex").toLowerCase();
+  return { ipkBuf, sha256 };
+}
+
+function derLength(len) {
+  if (len < 0x80) {
+    return Buffer.from([len]);
+  }
+  const bytes = [];
+  let n = len;
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n = Math.floor(n / 256);
+  }
+  bytes.unshift(0x80 | bytes.length);
+  return Buffer.from(bytes);
+}
+
+function derTag(tag, content) {
+  const body = Buffer.isBuffer(content) ? content : Buffer.from(content);
+  return Buffer.concat([Buffer.from([tag]), derLength(body.length), body]);
+}
+
+function derSequence(items) {
+  return derTag(0x30, Buffer.concat(items));
+}
+
+function derSet(items) {
+  return derTag(0x31, Buffer.concat(items));
+}
+
+function derInteger(bufOrNum) {
+  let buf = Buffer.isBuffer(bufOrNum) ? bufOrNum : Buffer.from([bufOrNum]);
+  let start = 0;
+  while (start < buf.length - 1 && buf[start] === 0) {
+    start += 1;
+  }
+  let trimmed = buf.subarray(start);
+  if ((trimmed[0] & 0x80) !== 0) {
+    trimmed = Buffer.concat([Buffer.from([0x00]), trimmed]);
+  }
+  return derTag(0x02, trimmed);
+}
+
+function derOid(oidStr) {
+  const parts = oidStr.split(".").map((p) => Number.parseInt(p, 10));
+  const out = [parts[0] * 40 + parts[1]];
+  for (let i = 2; i < parts.length; i += 1) {
+    let arc = parts[i];
+    if (arc < 0x80) {
+      out.push(arc);
+    } else {
+      const stack = [arc & 0x7f];
+      arc = Math.floor(arc / 128);
+      while (arc > 0) {
+        stack.unshift((arc & 0x7f) | 0x80);
+        arc = Math.floor(arc / 128);
+      }
+      out.push(...stack);
+    }
+  }
+  return derTag(0x06, Buffer.from(out));
+}
+
+function generateSelfSignedCert() {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", {
+    namedCurve: "prime256v1",
+  });
+  const spkiDer = publicKey.export({ type: "spki", format: "der" });
+  const keyPem = privateKey.export({ type: "pkcs8", format: "pem" });
+  const sigAlg = derSequence([derOid("1.2.840.10045.4.3.2")]);
+  const serial = derInteger(crypto.randomBytes(8));
+  const cnAttr = derSequence([derOid("2.5.4.3"), derTag(0x0c, Buffer.from("Herald Test TV", "utf8"))]);
+  const name = derSequence([derSet([cnAttr])]);
+  const now = new Date(Date.now() - 60_000);
+  const later = new Date(Date.now() + 86_400_000 * 30);
+  const utc = (d) => {
+    const p = (n) => String(n).padStart(2, "0");
+    return derTag(
+      0x17,
+      Buffer.from(
+        `${p(d.getUTCFullYear() % 100)}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}Z`,
+        "ascii",
+      ),
+    );
+  };
+  const tbs = derSequence([
+    derTag(0xa0, derInteger(2)),
+    serial,
+    sigAlg,
+    name,
+    derSequence([utc(now), utc(later)]),
+    name,
+    spkiDer,
+  ]);
+  const signature = crypto.sign("sha256", tbs, privateKey);
+  const certDer = derSequence([tbs, sigAlg, derTag(0x03, Buffer.concat([Buffer.from([0x00]), signature]))]);
+  const certPem = [
+    "-----BEGIN CERTIFICATE-----",
+    certDer.toString("base64").replace(/(.{64})/g, "$1\n"),
+    "-----END CERTIFICATE-----",
+    "",
+  ].join("\n");
+  const certSha256 = crypto.createHash("sha256").update(certDer).digest("hex").toLowerCase();
+  return { certPem, keyPem, certSha256 };
+}
+
+function listenServer(server, host = "127.0.0.1") {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, host, () => {
+      const addr = server.address();
+      resolve(addr.port);
+    });
+  });
+}
+
+function closeServer(server) {
+  if (!server) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    if (typeof server.closeIdleConnections === "function") {
+      server.closeIdleConnections();
+    }
+  });
+}
+
+function httpRequestRaw(port, { method = "GET", path: reqPath = "/", headers = {}, body = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: "127.0.0.1",
+      port,
+      method,
+      path: reqPath,
+      headers,
+    });
+    req.on("response", (res) => {
+      const chunks = [];
+      res.on("data", (c) => chunks.push(c));
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        let json = null;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = null;
+        }
+        resolve({ status: res.statusCode, headers: res.headers, text, json });
+      });
+    });
+    req.on("error", reject);
+    if (body !== null && body !== undefined) {
+      req.write(body);
+    }
+    req.end();
+  });
+}
+
+function buildMultipartPayload(boundary, parts) {
+  const bufs = [];
+  for (const part of parts) {
+    bufs.push(Buffer.from(`--${boundary}\r\n`, "ascii"));
+    const disp = part.filename !== undefined
+      ? `Content-Disposition: form-data; name="${part.name}"; filename="${part.filename}"\r\n`
+      : `Content-Disposition: form-data; name="${part.name}"\r\n`;
+    bufs.push(Buffer.from(disp, "utf8"));
+    if (part.contentType) {
+      bufs.push(Buffer.from(`Content-Type: ${part.contentType}\r\n`, "utf8"));
+    }
+    bufs.push(Buffer.from("\r\n", "ascii"));
+    bufs.push(Buffer.isBuffer(part.data) ? part.data : Buffer.from(String(part.data), "utf8"));
+    bufs.push(Buffer.from("\r\n", "ascii"));
+  }
+  bufs.push(Buffer.from(`--${boundary}--\r\n`, "ascii"));
+  return Buffer.concat(bufs);
+}
+
+// ---------------------------------------------------------------------------
+// Mock SSH / SFTP executables for offline end-to-end tests
+// ---------------------------------------------------------------------------
+
+function createMockSshBinaries(binDir, { sessionToken, stateFile, delayFile }) {
+  const sftpBin = path.join(binDir, "mock-sftp");
+  const sshBin = path.join(binDir, "mock-ssh");
+
+  const sftpScript = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const stateFile = ${JSON.stringify(stateFile)};
+const chunks = [];
+process.stdin.on("data", (c) => chunks.push(c));
+process.stdin.on("end", () => {
+  const script = Buffer.concat(chunks).toString("utf8");
+  const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  state.timeline = state.timeline || [];
+  state.sftpCalls.push({ argv: process.argv.slice(2), script });
+  const putMatch = /put\\s+"([^"]+)"\\s+"([^"]+)"/.exec(script);
+  if (putMatch) {
+    const localPath = putMatch[1];
+    const remotePath = putMatch[2];
+    const data = fs.readFileSync(localPath);
+    state.uploadedFiles[remotePath] = {
+      size: data.length,
+      sha256: require("node:crypto").createHash("sha256").update(data).digest("hex"),
+      text: data.length <= 2048 ? data.toString("utf8") : null
+    };
+    state.timeline.push("sftp:put:" + remotePath);
+  }
+  fs.writeFileSync(stateFile, JSON.stringify(state));
+  process.exit(0);
+});
+`;
+
+  const sshScript = `#!/usr/bin/env node
+const fs = require("node:fs");
+const stateFile = ${JSON.stringify(stateFile)};
+const delayFile = ${JSON.stringify(delayFile)};
+const sessionToken = ${JSON.stringify(sessionToken)};
+
+const argv = process.argv.slice(2);
+const sepIdx = argv.indexOf("--");
+const target = sepIdx >= 0 ? argv[sepIdx + 1] : "";
+const remoteCmd = sepIdx >= 0 ? argv[sepIdx + 2] : "";
+
+const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+state.timeline = state.timeline || [];
+state.sshCalls.push({ argv, target, remoteCmd });
+state.timeline.push("ssh:" + remoteCmd);
+fs.writeFileSync(stateFile, JSON.stringify(state));
+
+const delayMs = fs.existsSync(delayFile) ? Number.parseInt(fs.readFileSync(delayFile, "utf8").trim(), 10) || 0 : 0;
+
+function run() {
+  if (remoteCmd.includes("/var/luna/preferences/devmode_enabled")) {
+    process.stdout.write(sessionToken + "\\n");
+    process.exit(0);
+  }
+  if (remoteCmd.includes(".herald-webos") && remoteCmd.includes("mkdir -p")) {
+    const remoteHome = target.startsWith("root@") ? "/home/root" : "/media/developer";
+    process.stdout.write(remoteHome + "/.herald-webos\\n");
+    process.exit(0);
+  }
+  if (remoteCmd.includes("chmod 0600") && remoteCmd.includes("bootstrap.json")) {
+    process.exit(0);
+  }
+  if (remoteCmd.includes("com.webos.appInstallService/dev/install")) {
+    process.stdout.write(JSON.stringify({ subscribed: true, returnValue: true }) + "\\n");
+    setTimeout(() => {
+      process.stdout.write(JSON.stringify({ statusValue: 30, details: { state: "installed" } }) + "\\n");
+      setTimeout(() => process.exit(0), 250);
+    }, Math.max(15, delayMs));
+    return;
+  }
+  if (remoteCmd.includes("com.webos.appInstallService/dev/remove")) {
+    process.stdout.write(JSON.stringify({ subscribed: true, returnValue: true }) + "\\n");
+    process.stdout.write(JSON.stringify({ statusValue: 30, details: { state: "removed" } }) + "\\n");
+    process.exit(0);
+  }
+  if (remoteCmd.includes("com.webos.applicationManager/launch")) {
+    process.stdout.write(JSON.stringify({ returnValue: true, processId: "1001" }) + "\\n");
+    process.exit(0);
+  }
+  if (remoteCmd.includes("rm -f --")) {
+    process.exit(0);
+  }
+  if (remoteCmd.includes("elevate-service")) {
+    process.stdout.write("elevated ok\\n");
+    process.exit(0);
+  }
+  if (remoteCmd.includes("herald-receiver") && remoteCmd.includes("restart")) {
+    process.stdout.write("herald-receiver: running (pid 4242)\\n");
+    process.exit(0);
+  }
+  if (remoteCmd.includes("herald-receiver") && remoteCmd.includes("status")) {
+    process.stdout.write("herald-receiver: running (pid 4242)\\n");
+    process.exit(0);
+  }
+  process.stderr.write("Unsupported mock command: " + remoteCmd + "\\n");
+  process.exit(1);
+}
+
+run();
+`;
+
+  fs.writeFileSync(sftpBin, sftpScript, { mode: 0o755 });
+  fs.writeFileSync(sshBin, sshScript, { mode: 0o755 });
+  return { sshBin, sftpBin };
+}
+
+// ---------------------------------------------------------------------------
+// Browser-free Web Wizard harness: runs wwwroot/app.js against a minimal fake DOM.
+// ---------------------------------------------------------------------------
+
+function createFakeElement(tagName, id = null) {
+  const classes = new Set();
+  const element = {
+    tagName,
+    id,
+    children: [],
+    attributes: {},
+    style: {},
+    textContent: "",
+    value: "",
+    get className() {
+      return Array.from(classes).join(" ");
+    },
+    set className(value) {
+      classes.clear();
+      for (const name of String(value).split(/\s+/)) {
+        if (name) {
+          classes.add(name);
+        }
+      }
+    },
+    classList: {
+      add: (...names) => names.forEach((name) => classes.add(name)),
+      remove: (...names) => names.forEach((name) => classes.delete(name)),
+      contains: (name) => classes.has(name),
+      toggle: (name, force) => {
+        const on = force === undefined ? !classes.has(name) : Boolean(force);
+        if (on) {
+          classes.add(name);
+        } else {
+          classes.delete(name);
+        }
+        return on;
+      },
+    },
+    get firstChild() {
+      return element.children[0] || null;
+    },
+    appendChild(child) {
+      element.children.push(child);
+      return child;
+    },
+    removeChild(child) {
+      element.children.splice(element.children.indexOf(child), 1);
+      return child;
+    },
+    setAttribute(name, value) {
+      element.attributes[name] = String(value);
+    },
+    addEventListener() {},
+  };
+  return element;
+}
+
+function loadWizardScript({ responses = {} } = {}) {
+  const elements = new Map();
+  const document = {
+    createElement: (tagName) => createFakeElement(tagName),
+    getElementById: (id) => {
+      if (!elements.has(id)) {
+        elements.set(id, createFakeElement("div", id));
+      }
+      return elements.get(id);
+    },
+    addEventListener() {},
+  };
+  const sandbox = {
+    module: { exports: {} },
+    setInterval: () => 1,
+    clearInterval: () => {},
+    fetch: async (relPath) => {
+      assert.ok(Object.hasOwn(responses, relPath), `unexpected wizard request ${relPath}`);
+      return { ok: true, status: 200, text: async () => JSON.stringify(responses[relPath]) };
+    },
+  };
+  const source = fs.readFileSync(path.join(INSTALLER_ROOT, "app/wwwroot/app.js"), "utf8");
+  // Load without a document so init() never runs, then attach the fake DOM for rendering.
+  vm.runInNewContext(source, sandbox, { filename: "app.js" });
+  sandbox.document = document;
+  return { ...sandbox.module.exports, document, element: (id) => document.getElementById(id) };
+}
+
+const renderedLines = (container) => container.children.map((row) => row.textContent);
+
+// ---------------------------------------------------------------------------
+// 1. Unit tests: canonicalizeTvLockKey, peer IP guards, parseRawQuerySha256, CLI parser
+// ---------------------------------------------------------------------------
+
+describe("T03 unit helpers & security parsers", () => {
+  test("canonicalizeTvLockKey normalizes loopback aliases and IPv4-mapped IPv6", () => {
+    const expected = "127.0.0.1:9922";
+    for (const host of [
+      "127.0.0.1",
+      "localhost",
+      "LOCALHOST",
+      "localhost.",
+      "::1",
+      "[::1]",
+      "0:0:0:0:0:0:0:1",
+      "::ffff:127.0.0.1",
+      "[::ffff:127.0.0.1]",
+      "127.1",
+    ]) {
+      assert.equal(canonicalizeTvLockKey(host, 9922), expected, `Failed for ${host}`);
+    }
+    assert.equal(canonicalizeTvLockKey("::ffff:192.0.2.50", 22), "192.0.2.50:22");
+    assert.equal(canonicalizeTvLockKey("192.0.2.50", 22), "192.0.2.50:22");
+  });
+
+  test("isLoopbackRemote and isAllowedIngressRemote enforce strict trust boundaries", () => {
+    assert.equal(isLoopbackRemote("127.0.0.1"), true);
+    assert.equal(isLoopbackRemote("::1"), true);
+    assert.equal(isLoopbackRemote("::ffff:127.0.0.1"), true);
+    assert.equal(isLoopbackRemote("172.30.32.2"), false);
+    assert.equal(isLoopbackRemote("192.0.2.10"), false);
+    assert.equal(isLoopbackRemote(null), false);
+
+    assert.equal(isAllowedIngressRemote("172.30.32.2"), true);
+    assert.equal(isAllowedIngressRemote("::ffff:172.30.32.2"), true);
+    assert.equal(isAllowedIngressRemote("127.0.0.1"), true);
+    assert.equal(isAllowedIngressRemote("::ffff:127.0.0.1"), true);
+    assert.equal(isAllowedIngressRemote("::1"), true);
+    assert.equal(isAllowedIngressRemote("172.30.32.99"), false);
+    assert.equal(isAllowedIngressRemote("192.0.2.50"), false);
+  });
+
+  test("parseRawQuerySha256 accepts valid 64-hex and fails closed on bare/empty/duplicate", () => {
+    const valid = "a".repeat(64);
+    assert.deepEqual(parseRawQuerySha256(""), { present: false, value: null });
+    assert.deepEqual(parseRawQuerySha256("tv=127.0.0.1"), { present: false, value: null });
+    assert.deepEqual(parseRawQuerySha256(`tv=127.0.0.1&sha256=${valid.toUpperCase()}`), {
+      present: true,
+      value: valid,
+    });
+
+    for (const bad of [
+      "tv=127.0.0.1&sha256",
+      "sha256",
+      "tv=127.0.0.1&sha256=",
+      "tv=127.0.0.1&sha256=%20",
+      "tv=127.0.0.1&sha256=deadbeef",
+      `tv=127.0.0.1&sha256=${valid}&sha256=${valid}`,
+    ]) {
+      assert.throws(() => parseRawQuerySha256(bad), { code: "INVALID_SHA256" }, `Should reject: ${bad}`);
+    }
+  });
+
+  test("parseCliArgs fails closed on bare/empty/duplicate --sha256 and resolves data-dir priority", () => {
+    assert.equal(
+      resolveDefaultDataDir({ HERALD_WEBOS_DATA_DIR: "/custom/data" }, () => true),
+      "/custom/data",
+    );
+    assert.equal(resolveDefaultDataDir({}, (p) => p === "/data/options.json"), "/data");
+    assert.equal(
+      resolveDefaultDataDir({}, () => false),
+      path.join(os.homedir(), ".config", "herald-webos-installer"),
+    );
+
+    for (const badArgv of [
+      ["install", "--tv", "127.0.0.1", "--sha256"],
+      ["install", "--tv", "127.0.0.1", "--sha256", "--no-launch"],
+      ["install", "--tv", "127.0.0.1", "--sha256="],
+      ["install", "--tv", "127.0.0.1", "--sha256", ""],
+      ["install", "--tv", "127.0.0.1", "--sha256", "not-a-sha"],
+      ["install", "--tv", "127.0.0.1", "--sha256", "a".repeat(64), "--sha256", "b".repeat(64)],
+    ]) {
+      assert.throws(() => parseCliArgs(badArgv), { code: "INVALID_SHA256", exitCode: 2 });
+    }
+
+    // Verify direct process execution fails closed with exit code 2.
+    const proc = spawnSync(process.execPath, [CLI_PATH, "install", "--tv", "127.0.0.1", "--sha256"], {
+      encoding: "utf8",
+    });
+    assert.equal(proc.status, 2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2. Full offline CLI + WebWizardServer E2E suite against mock servers
+// ---------------------------------------------------------------------------
+
+describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
+  const TEST_PASSPHRASE = "AB12CD";
+  const TEST_SESSION_TOKEN = "MockDevModeToken_9876543210ABCDEF";
+
+  let tmpRoot;
+  let ipkPath;
+  let ipkBuf;
+  let ipkSha256;
+  let sshBin;
+  let sftpBin;
+  let stateFile;
+  let delayFile;
+
+  let keyServer;
+  let keyServerPort;
+  let devModeTcpServer;
+  let devModeSshPort;
+  let rootTcpServer;
+  let rootSshPort;
+  let heraldServer;
+  let heraldPort;
+  let heraldCertSha256;
+  let lgeServer;
+  let lgePort;
+  let releaseServer;
+  let releasePort;
+
+  let lgeStats;
+
+  before(async () => {
+    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "herald-webos-t03-"));
+    const binDir = path.join(tmpRoot, "bin");
+    fs.mkdirSync(binDir, { mode: 0o700 });
+
+    const synth = createSyntheticOverlayIpk("0.1.0");
+    ipkBuf = synth.ipkBuf;
+    ipkSha256 = synth.sha256;
+    ipkPath = path.join(tmpRoot, "co.tbrkr.herald_0.1.0_all.ipk");
+    fs.writeFileSync(ipkPath, ipkBuf);
+
+    stateFile = path.join(tmpRoot, "ssh-state.json");
+    delayFile = path.join(tmpRoot, "ssh-delay.txt");
+    fs.writeFileSync(stateFile, JSON.stringify({ sshCalls: [], sftpCalls: [], uploadedFiles: {} }));
+
+    ({ sshBin, sftpBin } = createMockSshBinaries(binDir, {
+      sessionToken: TEST_SESSION_TOKEN,
+      stateFile,
+      delayFile,
+    }));
+
+    // 1. Mock LG Developer Mode Key Server (:9991) serving AES-128-CBC encrypted RSA key.
+    const { privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const encryptedPem = privateKey.export({
+      type: "pkcs1",
+      format: "pem",
+      cipher: "aes-128-cbc",
+      passphrase: TEST_PASSPHRASE,
+    });
+    keyServer = http.createServer((req, res) => {
+      if (req.url === "/webos_rsa") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(encryptedPem);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    keyServerPort = await listenServer(keyServer);
+
+    // 2. Mock TCP SSH banner servers for DevMode (:9922) and Homebrew Root (:22).
+    devModeTcpServer = net.createServer((sock) => {
+      sock.write("SSH-2.0-dropbear_2022.83\r\n");
+      sock.end();
+    });
+    devModeSshPort = await listenServer(devModeTcpServer);
+
+    rootTcpServer = net.createServer((sock) => {
+      sock.write("SSH-2.0-OpenSSH_9.6\r\n");
+      sock.end();
+    });
+    rootSshPort = await listenServer(rootTcpServer);
+
+    // 3. Mock Herald webOS HTTPS Receiver (:7979/v1/info) with matching leaf cert_sha256.
+    const certInfo = generateSelfSignedCert();
+    heraldCertSha256 = certInfo.certSha256;
+    heraldServer = https.createServer({ cert: certInfo.certPem, key: certInfo.keyPem }, (req, res) => {
+      if (req.url === "/v1/info") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify({
+            app: "herald",
+            edition: "webos",
+            version: "0.1.0",
+            id: "herald-webos-test",
+            name: "Test LG OLED",
+            cert_sha256: heraldCertSha256,
+          }),
+        );
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    heraldPort = await listenServer(heraldServer);
+
+    // 4. Mock developer.lge.com Check/ResetDevModeSession.dev server.
+    lgeStats = { checks: 0, resets: 0 };
+    lgeServer = http.createServer((req, res) => {
+      const parsed = new URL(req.url, "http://127.0.0.1");
+      const token = parsed.searchParams.get("sessionToken");
+      if (token !== TEST_SESSION_TOKEN) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ result: "fail", errorCode: "401", errorMsg: "Session expired" }));
+        return;
+      }
+      if (parsed.pathname === "/secure/CheckDevModeSession.dev") {
+        lgeStats.checks += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ result: "success", errorCode: "200", errorMsg: "999:58:40" }));
+        return;
+      }
+      if (parsed.pathname === "/secure/ResetDevModeSession.dev") {
+        lgeStats.resets += 1;
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ result: "success", errorCode: "200", errorMsg: "GNL" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    lgePort = await listenServer(lgeServer);
+
+    // 5. Mock GitHub Release API + asset server.
+    releaseServer = http.createServer((req, res) => {
+      if (req.url === "/repos/iwinties/herald/releases") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(
+          JSON.stringify([
+            {
+              tag_name: "v0.1.0",
+              name: "Herald webOS 0.1.0",
+              draft: false,
+              prerelease: false,
+              published_at: "2026-12-17T00:00:00Z",
+              assets: [
+                {
+                  name: "co.tbrkr.herald_0.1.0_all.ipk",
+                  size: ipkBuf.length,
+                  browser_download_url: `http://127.0.0.1:${releasePort}/dl/co.tbrkr.herald_0.1.0_all.ipk`,
+                },
+                {
+                  name: "co.tbrkr.herald_0.1.0_all.ipk.sha256",
+                  size: 100,
+                  browser_download_url: `http://127.0.0.1:${releasePort}/dl/co.tbrkr.herald_0.1.0_all.ipk.sha256`,
+                },
+              ],
+            },
+          ]),
+        );
+        return;
+      }
+      if (req.url === "/dl/co.tbrkr.herald_0.1.0_all.ipk") {
+        res.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": String(ipkBuf.length) });
+        res.end(ipkBuf);
+        return;
+      }
+      if (req.url === "/dl/co.tbrkr.herald_0.1.0_all.ipk.sha256") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(`${ipkSha256}  co.tbrkr.herald_0.1.0_all.ipk\n`);
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    releasePort = await listenServer(releaseServer);
+  });
+
+  after(async () => {
+    await Promise.all([
+      closeServer(keyServer),
+      closeServer(devModeTcpServer),
+      closeServer(rootTcpServer),
+      closeServer(heraldServer),
+      closeServer(lgeServer),
+      closeServer(releaseServer),
+    ]);
+    if (tmpRoot) {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  function buildTestWorkflow(dataDir) {
+    const store = new TvProfileStore(dataDir);
+    const sessionClient = new DevModeSessionClient({
+      checkUrl: `http://127.0.0.1:${lgePort}/secure/CheckDevModeSession.dev`,
+      resetUrl: `http://127.0.0.1:${lgePort}/secure/ResetDevModeSession.dev`,
+      allowLoopbackHttp: true,
+    });
+    const scheduler = new DevModeRenewalScheduler({
+      store,
+      client: sessionClient,
+      intervalMs: 86_400_000,
+    });
+    const releaseClient = new HeraldWebosReleaseClient({
+      apiBaseUrl: `http://127.0.0.1:${releasePort}`,
+      allowLoopbackHttp: true,
+    });
+    return new InstallerWorkflow({
+      dataDir,
+      store,
+      sessionClient,
+      scheduler,
+      releaseClient,
+      transportFactory: (opts) => new WebosSshTransport({ ...opts, sshBin, sftpBin }),
+      probeOptions: {
+        ssapHttpPort: null,
+        ssapHttpsPort: null,
+        keyServerPort,
+        devModeSshPort,
+        homebrewSshPort: rootSshPort,
+        heraldPort,
+      },
+      heraldProbeRetryAttempts: 2,
+      heraldProbeRetryDelayMs: 50,
+      heraldProbeMaxTotalMs: 2000,
+    });
+  }
+
+  function assertNoSecrets(serialized) {
+    assert.equal(serialized.includes(TEST_PASSPHRASE), false, "Response leaked passphrase!");
+    assert.equal(serialized.includes(TEST_SESSION_TOKEN), false, "Response leaked session token!");
+    assert.equal(serialized.includes("-----BEGIN"), false, "Response leaked private key PEM!");
+  }
+
+  test("CLI subcommands (status, pair-key, renew-devmode, install local & release, update, elevate, launch, uninstall)", async () => {
+    const cliDataDir = path.join(tmpRoot, "cli-data");
+    const workflow = buildTestWorkflow(cliDataDir);
+
+    const execCli = async (argv) => {
+      let out = "";
+      let err = "";
+      const code = await runCli(argv, {
+        workflow,
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: (s) => { err += s; } },
+      });
+      assertNoSecrets(out);
+      assertNoSecrets(err);
+      return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+    };
+
+    // 1. pair-key (fetches encrypted RSA key, decrypts with passphrase, syncs DevMode token)
+    const pairRes = await execCli([
+      "pair-key",
+      "--host",
+      "127.0.0.1",
+      "--tv-id",
+      "living-room",
+      "--passphrase",
+      TEST_PASSPHRASE,
+      "--key-port",
+      String(keyServerPort),
+      "--ssh-port",
+      String(devModeSshPort),
+      "--json",
+    ]);
+    assert.equal(pairRes.code, 0, pairRes.err);
+    assert.equal(pairRes.json.ok, true);
+    assert.equal(pairRes.json.tvId, "living-room");
+    assert.equal(pairRes.json.tokenSynced, true);
+    assert.equal(pairRes.json.devMode.remainTimeText, "999:58:40");
+
+    // 2. status
+    const statusRes = await execCli(["status", "--tv", "living-room", "--json"]);
+    assert.equal(statusRes.code, 0, statusRes.err);
+    assert.equal(statusRes.json.readinessState, "herald_installed");
+    assert.equal(statusRes.json.herald.certSha256, heraldCertSha256);
+    // A one-shot CLI command reports install state separately from renewal and boot persistence.
+    assert.equal(statusRes.json.installed, true);
+    assert.equal(statusRes.json.autoRenewalActive, false);
+    assert.equal(statusRes.json.bootPersistenceEnabled, false);
+
+    const statusText = await execCli(["status", "--tv", "living-room"]);
+    assert.equal(statusText.code, 0, statusText.err);
+    assert.match(statusText.out, /^Installed: yes \(Herald answered on :7979\)$/m);
+    assert.match(statusText.out, /^Automatic DevMode renewal: inactive \(this one-shot command does not renew/m);
+    assert.match(statusText.out, /^Boot persistence: off \(rooted webOS opt-in only\)$/m);
+
+    // Web Wizard users see the exact three lines the CLI prints for the same TV.
+    const wizard = loadWizardScript();
+    wizard.renderReadiness({ host: "127.0.0.1", ...statusRes.json });
+    const statusSummary = wizard.element("readinessPanel").children.find((c) => c.className === "status-summary");
+    assert.ok(statusSummary, "readiness panel must include the status summary");
+    assert.deepEqual(renderedLines(statusSummary), statusText.out.trimEnd().split("\n").slice(1));
+
+    // Renewal is active only while this process keeps the scheduler running (Web Wizard / add-on daemon).
+    workflow.scheduler.start();
+    try {
+      const daemonStatus = await execCli(["status", "--tv", "living-room", "--json"]);
+      assert.equal(daemonStatus.json.autoRenewalActive, true);
+      assert.ok(
+        daemonStatus.json.statusLines.includes(
+          "Automatic DevMode renewal: active (every 24 h while this Web Wizard or the Home Assistant add-on keeps running)",
+        ),
+      );
+    } finally {
+      workflow.scheduler.stop();
+    }
+
+    // 3. renew-devmode
+    const renewRes = await execCli(["renew-devmode", "--tv", "living-room", "--json"]);
+    assert.equal(renewRes.code, 0, renewRes.err);
+    assert.equal(renewRes.json.ok, true);
+    assert.equal(renewRes.json.status.lastStatus, "ok");
+    assert.ok(lgeStats.resets >= 1);
+
+    // 4. install local .ipk with verified --sha256
+    const localInstallRes = await execCli([
+      "install",
+      "--tv",
+      "living-room",
+      "--ipk",
+      ipkPath,
+      "--sha256",
+      ipkSha256,
+      "--json",
+    ]);
+    assert.equal(localInstallRes.code, 0, localInstallRes.err);
+    assert.equal(localInstallRes.json.ok, true);
+    assert.equal(localInstallRes.json.package.id, HERALD_APP_ID);
+    assert.equal(localInstallRes.json.herald.certSha256, heraldCertSha256);
+    assert.equal(localInstallRes.json.installed, true);
+    assert.equal(localInstallRes.json.autoRenewalActive, false);
+    assert.equal(localInstallRes.json.bootPersistenceEnabled, false);
+    assert.equal(localInstallRes.json.statusLines.length, 3);
+
+    // 5. install release mode (GitHub Release mock + sidecar SHA-256)
+    const releaseInstallRes = await execCli([
+      "update",
+      "--tv",
+      "living-room",
+      "--repo",
+      "iwinties/herald",
+      "--profile",
+      "overlay",
+      "--json",
+    ]);
+    assert.equal(releaseInstallRes.code, 0, releaseInstallRes.err);
+    assert.equal(releaseInstallRes.json.ok, true);
+    assert.equal(releaseInstallRes.json.release.tag, "v0.1.0");
+
+    // 6. launch & uninstall
+    const launchRes = await execCli(["launch", "--tv", "living-room", "--json"]);
+    assert.equal(launchRes.code, 0, launchRes.err);
+    assert.equal(launchRes.json.launch.ok, true);
+
+    const uninstallRes = await execCli(["uninstall", "--tv", "living-room", "--json"]);
+    assert.equal(uninstallRes.code, 0, uninstallRes.err);
+    assert.equal(uninstallRes.json.uninstall.ok, true);
+
+    // 7. Rooted Homebrew enrollment + elevate + init.d
+    await workflow.enrollRootedTv({
+      host: "127.0.0.1",
+      tvId: "rooted-tv",
+      sshPort: rootSshPort,
+      authMode: "root_none",
+    });
+    const elevateRes = await execCli(["elevate", "--tv", "rooted-tv", "--json"]);
+    assert.equal(elevateRes.code, 0, elevateRes.err);
+    assert.equal(elevateRes.json.elevate.ok, true);
+    assert.equal(elevateRes.json.initd.ok, true);
+
+    // A rooted TV never uses the DevMode timer; a status probe cannot see init.d without root SSH.
+    const rootedStatus = await execCli(["status", "--tv", "rooted-tv", "--json"]);
+    assert.equal(rootedStatus.code, 0, rootedStatus.err);
+    assert.equal(rootedStatus.json.autoRenewalActive, false);
+    assert.equal(rootedStatus.json.bootPersistenceEnabled, null);
+    assert.ok(rootedStatus.json.statusLines.includes(
+      "Automatic DevMode renewal: not needed (rooted Homebrew Channel TVs do not use the Developer Mode timer)",
+    ));
+    assert.ok(rootedStatus.json.statusLines.some((line) => line.startsWith("Boot persistence: not checked")));
+  });
+
+  test("summarizeInstallerState keeps installed, renewal and boot persistence separate", () => {
+    const oneShot = summarizeInstallerState({
+      installed: true,
+      installedDetail: "co.tbrkr.herald v0.1.0",
+      mode: "devmode",
+      hasSessionToken: true,
+      renewalRunning: false,
+    });
+    assert.deepEqual(
+      { installed: oneShot.installed, autoRenewalActive: oneShot.autoRenewalActive, boot: oneShot.bootPersistenceEnabled },
+      { installed: true, autoRenewalActive: false, boot: false },
+    );
+    assert.equal(oneShot.statusLines[0], "Installed: yes (co.tbrkr.herald v0.1.0)");
+    assert.match(oneShot.statusLines[1], /^Automatic DevMode renewal: inactive \(this one-shot command/);
+    assert.equal(oneShot.statusLines[2], "Boot persistence: off (rooted webOS opt-in only)");
+
+    const daemon = summarizeInstallerState({
+      installed: true,
+      mode: "devmode",
+      hasSessionToken: true,
+      renewalRunning: true,
+      renewalIntervalHours: 12,
+    });
+    assert.equal(daemon.autoRenewalActive, true);
+    assert.match(daemon.statusLines[1], /every 12 h while this Web Wizard/);
+
+    const unpaired = summarizeInstallerState({ mode: "devmode", hasSessionToken: false, renewalRunning: true });
+    assert.equal(unpaired.autoRenewalActive, false);
+    assert.equal(unpaired.statusLines[0], "Installed: not detected");
+    assert.match(unpaired.statusLines[1], /no enrolled Developer Mode session/);
+
+    const rooted = summarizeInstallerState({
+      installed: true,
+      mode: "homebrew_root",
+      renewalRunning: true,
+      bootPersistenceEnabled: true,
+    });
+    assert.equal(rooted.autoRenewalActive, false);
+    assert.equal(rooted.bootPersistenceEnabled, true);
+    assert.equal(rooted.statusLines[2], "Boot persistence: on (rooted webosbrew init.d starts Herald at boot)");
+
+    const rootedNoInitd = summarizeInstallerState({ installed: true, mode: "homebrew_root", bootPersistenceEnabled: false });
+    assert.match(rootedNoInitd.statusLines[2], /^Boot persistence: off \(rooted webOS opt-in; run `elevate`/);
+  });
+
+  test("Web Wizard defaults: standalone 8798, Home Assistant Ingress 8098 (Tizen add-on keeps 8099)", () => {
+    const workflow = buildTestWorkflow(path.join(tmpRoot, "port-defaults-data"));
+    assert.equal(DEFAULT_STANDALONE_PORT, 8798);
+    assert.equal(DEFAULT_INGRESS_PORT, 8098);
+    assert.equal(new WebWizardServer({ workflow, ingress: false }).port, 8798);
+    assert.equal(new WebWizardServer({ workflow, ingress: true }).port, 8098);
+    assert.equal(new WebWizardServer({ workflow, ingress: true, port: 0 }).port, 0);
+  });
+
+  test("WebWizardServer rejects non-loopback standalone bind and enforces --ingress 403 peer IP guard", async () => {
+    const workflow = buildTestWorkflow(path.join(tmpRoot, "bind-guard-data"));
+
+    assert.throws(
+      () => new WebWizardServer({ workflow, ingress: false, bindHost: "0.0.0.0", port: 0 }),
+      { code: "INVALID_BIND_HOST" },
+    );
+    assert.throws(
+      () => new WebWizardServer({ workflow, ingress: false, bindHost: "192.0.2.10", port: 0 }),
+      { code: "INVALID_BIND_HOST" },
+    );
+
+    // Ingress server restricted strictly to HA Supervisor IP 172.30.32.2 must reject 127.0.0.1 with 403.
+    const ingressServer = new WebWizardServer({
+      workflow,
+      ingress: true,
+      bindHost: "127.0.0.1",
+      port: 0,
+      allowedIngressIps: ["172.30.32.2"],
+    });
+    const addr = await ingressServer.start();
+    try {
+      const blockedGet = await httpRequestRaw(addr.port, { method: "GET", path: "/api/info" });
+      assert.equal(blockedGet.status, 403);
+      assert.equal(blockedGet.json.code, "FORBIDDEN_ORIGIN");
+
+      const blockedUi = await httpRequestRaw(addr.port, { method: "GET", path: "/" });
+      assert.equal(blockedUi.status, 403);
+    } finally {
+      await ingressServer.close();
+    }
+  });
+
+  test("WebWizardServer full 4-step HTTP API, CSRF 403, 405, 400 sha256, 409 lock conflict, 413 cap, zero secret echo", async () => {
+    const wizardDataDir = path.join(tmpRoot, "wizard-data");
+    const workflow = buildTestWorkflow(wizardDataDir);
+    const server = new WebWizardServer({
+      workflow,
+      ingress: false,
+      bindHost: "127.0.0.1",
+      port: 0,
+    });
+    const addr = await server.start();
+    const csrf = { "X-Herald-Wizard": "1" };
+    const jsonCsrf = { "X-Herald-Wizard": "1", "Content-Type": "application/json" };
+    const allResponses = [];
+
+    const req = async (opts) => {
+      const r = await httpRequestRaw(addr.port, opts);
+      allResponses.push(r.text);
+      return r;
+    };
+
+    try {
+      // Security headers on static UI & API
+      const uiRes = await req({ method: "GET", path: "/" });
+      assert.equal(uiRes.status, 200);
+      assert.equal(uiRes.headers["x-content-type-options"], "nosniff");
+      assert.equal(
+        uiRes.headers["content-security-policy"],
+        "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'",
+      );
+
+      const infoRes = await req({ method: "GET", path: "/api/info" });
+      assert.equal(infoRes.status, 200);
+      assert.equal(infoRes.headers["cache-control"], "no-store");
+      assert.equal(infoRes.headers["x-content-type-options"], "nosniff");
+      assert.equal(infoRes.json.mode, "standalone");
+      assert.equal(infoRes.json.devModeRenewal.running, true);
+
+      // 405 Method Not Allowed checks
+      assert.equal((await req({ method: "POST", path: "/api/info", headers: csrf })).status, 405);
+      assert.equal((await req({ method: "GET", path: "/api/install" })).status, 405);
+      assert.equal((await req({ method: "GET", path: "/api/tvs/living-room" })).status, 405);
+      assert.equal((await req({ method: "POST", path: "/" })).status, 405);
+
+      // 403 CSRF header guard across EVERY POST and DELETE route
+      const mutatingRoutes = [
+        ["POST", "/api/scan"],
+        ["POST", "/api/probe"],
+        ["POST", "/api/tvs/pair-key"],
+        ["POST", "/api/tvs/enroll-root"],
+        ["POST", "/api/tvs/reset-host-key"],
+        ["DELETE", "/api/tvs/tv-1"],
+        ["POST", "/api/devmode/renew"],
+        ["POST", "/api/install"],
+        ["POST", "/api/tv/elevate"],
+        ["POST", "/api/tv/launch"],
+        ["POST", "/api/tv/uninstall"],
+      ];
+      for (const [method, routePath] of mutatingRoutes) {
+        const resNoCsrf = await req({ method, path: routePath });
+        assert.equal(resNoCsrf.status, 403, `Expected 403 without CSRF on ${method} ${routePath}`);
+        assert.equal(resNoCsrf.json.code, "CSRF_HEADER_REQUIRED");
+      }
+
+      // Step 1: Probe TV
+      const probeRes = await req({
+        method: "POST",
+        path: "/api/probe",
+        headers: jsonCsrf,
+        body: JSON.stringify({ host: "127.0.0.1" }),
+      });
+      assert.equal(probeRes.status, 200);
+      assert.equal(probeRes.json.readinessState, "herald_installed");
+
+      // Step 2: Pair DevMode key + check DevMode status + manual renew
+      const pairRes = await req({
+        method: "POST",
+        path: "/api/tvs/pair-key",
+        headers: jsonCsrf,
+        body: JSON.stringify({
+          host: "127.0.0.1",
+          tvId: "wizard-tv",
+          passphrase: TEST_PASSPHRASE,
+          keyServerPort,
+          sshPort: devModeSshPort,
+        }),
+      });
+      assert.equal(pairRes.status, 200);
+      assert.equal(pairRes.json.tvId, "wizard-tv");
+      assert.equal(pairRes.json.tokenSynced, true);
+
+      const tvsRes = await req({ method: "GET", path: "/api/tvs" });
+      assert.equal(tvsRes.status, 200);
+      assert.equal(tvsRes.json.tvs.length, 1);
+
+      const dmStatus = await req({ method: "GET", path: "/api/devmode/status" });
+      assert.equal(dmStatus.status, 200);
+      assert.equal(dmStatus.json.tvs[0].devMode.hasSessionToken, true);
+
+      const dmRenew = await req({
+        method: "POST",
+        path: "/api/devmode/renew",
+        headers: jsonCsrf,
+        body: JSON.stringify({ tv: "wizard-tv" }),
+      });
+      assert.equal(dmRenew.status, 200);
+      assert.equal(dmRenew.json.ok, true);
+
+      // Helper to poll job to completion
+      const pollJobDone = async (jobId) => {
+        for (let i = 0; i < 60; i += 1) {
+          const jr = await req({ method: "GET", path: `/api/jobs/${encodeURIComponent(jobId)}` });
+          assert.equal(jr.status, 200);
+          if (jr.json.job.status === "done" || jr.json.job.status === "failed") {
+            return jr.json.job;
+          }
+          await new Promise((r) => setTimeout(r, 30));
+        }
+        throw new Error(`Timed out polling job ${jobId}`);
+      };
+
+      // Step 3a: Install from mock GitHub Release (JSON body)
+      const relStart = await req({
+        method: "POST",
+        path: "/api/install",
+        headers: jsonCsrf,
+        body: JSON.stringify({ tv: "wizard-tv", repo: "iwinties/herald", profile: "overlay" }),
+      });
+      assert.equal(relStart.status, 202);
+      const relJob = await pollJobDone(relStart.json.jobId);
+      assert.equal(relJob.status, "done", relJob.error);
+      assert.equal(relJob.result.herald.ok, true);
+      assert.equal(relJob.result.herald.certSha256, heraldCertSha256);
+
+      // Step 3b: Raw octet-stream .ipk upload with valid query sha256
+      const rawStart = await req({
+        method: "POST",
+        path: `/api/install?tv=wizard-tv&sha256=${ipkSha256}`,
+        headers: { ...csrf, "Content-Type": "application/octet-stream" },
+        body: ipkBuf,
+      });
+      assert.equal(rawStart.status, 202);
+      const rawJob = await pollJobDone(rawStart.json.jobId);
+      assert.equal(rawJob.status, "done", rawJob.error);
+
+      // Step 3c: Multipart/form-data .ipk upload with strict RFC 7578 boundary + sha256
+      const boundary = "----HeraldWebosTestBoundary77";
+      const mpBody = buildMultipartPayload(boundary, [
+        { name: "tv", data: "wizard-tv" },
+        { name: "sha256", data: ipkSha256 },
+        { name: "ipk", filename: "co.tbrkr.herald_0.1.0_all.ipk", contentType: "application/octet-stream", data: ipkBuf },
+      ]);
+      const mpStart = await req({
+        method: "POST",
+        path: "/api/install",
+        headers: { ...csrf, "Content-Type": `multipart/form-data; boundary=${boundary}` },
+        body: mpBody,
+      });
+      assert.equal(mpStart.status, 202);
+      const mpJob = await pollJobDone(mpStart.json.jobId);
+      assert.equal(mpJob.status, "done", mpJob.error);
+
+      // Strict 400 checks on bare/empty/null/duplicate sha256
+      for (const badQuery of [
+        "/api/install?tv=wizard-tv&sha256",
+        "/api/install?tv=wizard-tv&sha256=",
+        `/api/install?tv=wizard-tv&sha256=${ipkSha256}&sha256=${ipkSha256}`,
+      ]) {
+        const badRes = await req({
+          method: "POST",
+          path: badQuery,
+          headers: { ...csrf, "Content-Type": "application/octet-stream" },
+          body: ipkBuf,
+        });
+        assert.equal(badRes.status, 400, `Expected 400 for ${badQuery}`);
+        assert.equal(badRes.json.code, "INVALID_SHA256");
+      }
+
+      const nullShaJson = await req({
+        method: "POST",
+        path: "/api/install",
+        headers: jsonCsrf,
+        body: JSON.stringify({ tv: "wizard-tv", sha256: null }),
+      });
+      assert.equal(nullShaJson.status, 400);
+      assert.equal(nullShaJson.json.code, "INVALID_SHA256");
+
+      const dupShaJson = await req({
+        method: "POST",
+        path: "/api/install",
+        headers: jsonCsrf,
+        body: `{"tv":"wizard-tv","sha256":"${ipkSha256}","sha256":"${ipkSha256}"}`,
+      });
+      assert.equal(dupShaJson.status, 400);
+      assert.equal(dupShaJson.json.code, "INVALID_SHA256");
+
+      const dupMpBody = buildMultipartPayload(boundary, [
+        { name: "tv", data: "wizard-tv" },
+        { name: "sha256", data: ipkSha256 },
+        { name: "sha256", data: ipkSha256 },
+        { name: "ipk", filename: "test.ipk", data: ipkBuf },
+      ]);
+      const dupMpRes = await req({
+        method: "POST",
+        path: "/api/install",
+        headers: { ...csrf, "Content-Type": `multipart/form-data; boundary=${boundary}` },
+        body: dupMpBody,
+      });
+      assert.equal(dupMpRes.status, 400);
+      assert.equal(dupMpRes.json.code, "INVALID_SHA256");
+
+      // 409 Conflict on overlapping jobs targeting 127.0.0.1 vs localhost
+      fs.writeFileSync(delayFile, "350");
+      try {
+        const firstJobStart = await req({
+          method: "POST",
+          path: "/api/install",
+          headers: jsonCsrf,
+          body: JSON.stringify({ tv: "127.0.0.1" }),
+        });
+        assert.equal(firstJobStart.status, 202);
+
+        const conflictingStart = await req({
+          method: "POST",
+          path: "/api/install",
+          headers: jsonCsrf,
+          body: JSON.stringify({ tv: "localhost" }),
+        });
+        assert.equal(conflictingStart.status, 409);
+        assert.equal(conflictingStart.json.code, "TV_JOB_CONFLICT");
+
+        const finished = await pollJobDone(firstJobStart.json.jobId);
+        assert.equal(finished.status, "done");
+      } finally {
+        fs.rmSync(delayFile, { force: true });
+      }
+
+      // 413 Payload Too Large on > 64 MiB upload and > 256 KiB JSON
+      const oversizeUpload = await req({
+        method: "POST",
+        path: "/api/install?tv=wizard-tv",
+        headers: {
+          ...csrf,
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(MAX_IPK_BYTES + 1),
+        },
+        body: Buffer.alloc(16),
+      });
+      assert.equal(oversizeUpload.status, 413);
+      assert.equal(oversizeUpload.json.code, "PAYLOAD_TOO_LARGE");
+
+      const oversizeJson = await req({
+        method: "POST",
+        path: "/api/probe",
+        headers: jsonCsrf,
+        body: JSON.stringify({ host: "127.0.0.1", pad: "x".repeat(270_000) }),
+      });
+      assert.equal(oversizeJson.status, 413);
+      assert.equal(oversizeJson.json.code, "PAYLOAD_TOO_LARGE");
+
+      // Step 4 actions + Rooted enrollment & elevation + host key reset + delete
+      assert.equal(
+        (await req({ method: "POST", path: "/api/tv/launch", headers: jsonCsrf, body: JSON.stringify({ tv: "wizard-tv" }) })).status,
+        200,
+      );
+      assert.equal(
+        (await req({ method: "POST", path: "/api/tv/uninstall", headers: jsonCsrf, body: JSON.stringify({ tv: "wizard-tv" }) })).status,
+        200,
+      );
+      assert.equal(
+        (await req({ method: "POST", path: "/api/tv/elevate", headers: jsonCsrf, body: JSON.stringify({ tv: "wizard-tv" }) })).status,
+        403,
+      );
+      assert.equal(
+        (await req({ method: "POST", path: "/api/tvs/reset-host-key", headers: jsonCsrf, body: JSON.stringify({ tv: "wizard-tv" }) })).status,
+        200,
+      );
+
+      const rootEnroll = await req({
+        method: "POST",
+        path: "/api/tvs/enroll-root",
+        headers: jsonCsrf,
+        body: JSON.stringify({ host: "127.0.0.1", tvId: "wizard-root", sshPort: rootSshPort }),
+      });
+      assert.equal(rootEnroll.status, 200);
+
+      const rootElevate = await req({
+        method: "POST",
+        path: "/api/tv/elevate",
+        headers: jsonCsrf,
+        body: JSON.stringify({ tv: "wizard-root", installInitd: true }),
+      });
+      assert.equal(rootElevate.status, 200);
+      assert.equal(rootElevate.json.elevate.ok, true);
+      assert.equal(rootElevate.json.initd.ok, true);
+
+      const delRes = await req({ method: "DELETE", path: "/api/tvs/wizard-root", headers: csrf });
+      assert.equal(delRes.status, 200);
+      assert.equal(delRes.json.deleted, true);
+
+      // Confirm ZERO secrets appeared in ANY response body across the entire session.
+      assertNoSecrets(allResponses.join("\n"));
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("T04 remote_pairing_v1 SFTP bootstrap: workflow, CLI, WebWizard one-time read-and-wipe, expiry, and receiver interop", async () => {
+    const bootDataDir = path.join(tmpRoot, "bootstrap-data");
+    const workflow = buildTestWorkflow(bootDataDir);
+
+    const execCli = async (argv) => {
+      let out = "";
+      let err = "";
+      const code = await runCli(argv, {
+        workflow,
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: (s) => { err += s; } },
+      });
+      assertNoSecrets(out);
+      assertNoSecrets(err);
+      return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+    };
+
+    // Pair DevMode TV and enroll rooted TV.
+    const pairRes = await execCli([
+      "pair-key",
+      "--host",
+      "127.0.0.1",
+      "--tv-id",
+      "boot-devmode",
+      "--passphrase",
+      TEST_PASSPHRASE,
+      "--key-port",
+      String(keyServerPort),
+      "--ssh-port",
+      String(devModeSshPort),
+      "--json",
+    ]);
+    assert.equal(pairRes.code, 0, pairRes.err);
+
+    await workflow.enrollRootedTv({
+      host: "127.0.0.1",
+      tvId: "boot-rooted",
+      sshPort: rootSshPort,
+      authMode: "root_none",
+    });
+
+    // --bootstrap-client without --bootstrap fails closed with exit code 2.
+    const badFlagRes = await execCli([
+      "install",
+      "--tv",
+      "boot-devmode",
+      "--ipk",
+      ipkPath,
+      "--bootstrap-client",
+      "Home Assistant",
+    ]);
+    assert.equal(badFlagRes.code, 2);
+
+    // 1. Workflow install with bootstrap=true + progress event redaction check + ordering check.
+    fs.writeFileSync(stateFile, JSON.stringify({ sshCalls: [], sftpCalls: [], uploadedFiles: {}, timeline: [] }));
+    const progressEvents = [];
+    const wfRes = await workflow.install({
+      tv: "boot-devmode",
+      ipkPath,
+      expectedSha256: ipkSha256,
+      bootstrap: true,
+      bootstrapClient: "Home Assistant",
+      onProgress: (ev) => progressEvents.push(ev),
+    });
+
+    assert.match(wfRes.bootstrapSecret, /^hb_[A-Za-z0-9_-]{43}$/);
+    assert.equal(wfRes.bootstrapExpiresInSeconds, 600);
+    assert.equal(wfRes.bootstrapClient, "Home Assistant");
+
+    // Plaintext secret MUST NOT appear in any progress event or SSH/SFTP log or uploaded file.
+    assert.equal(JSON.stringify(progressEvents).includes(wfRes.bootstrapSecret), false);
+    const sshState = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    assert.equal(JSON.stringify(sshState).includes(wfRes.bootstrapSecret), false);
+
+    const uploadedBoot = sshState.uploadedFiles["/media/developer/.herald-webos/bootstrap.json"];
+    assert.ok(uploadedBoot, "Expected SFTP upload to /media/developer/.herald-webos/bootstrap.json");
+    assert.ok(uploadedBoot.size <= 1024);
+    assert.equal(uploadedBoot.text.includes(wfRes.bootstrapSecret), false);
+
+    const parsedManifest = JSON.parse(uploadedBoot.text);
+    const expectedHash = crypto
+      .createHash("sha256")
+      .update(Buffer.from(`bootstrap\0${wfRes.bootstrapSecret}`, "utf8"))
+      .digest("hex");
+    assert.equal(parsedManifest.v, 1);
+    assert.equal(parsedManifest.hash, expectedHash);
+    assert.match(parsedManifest.nonce, /^[0-9a-f]{32}$/);
+    assert.equal(parsedManifest.expires_at - parsedManifest.issued_at, 600);
+    assert.equal(parsedManifest.client, "Home Assistant");
+
+    // Verify SFTP upload + chmod 0600 happen BEFORE applicationManager/launch.
+    const putIdx = sshState.timeline.findIndex((e) => e === "sftp:put:/media/developer/.herald-webos/bootstrap.json");
+    const chmodIdx = sshState.timeline.findIndex((e) => e.includes("chmod 0600") && e.includes("bootstrap.json"));
+    const launchIdx = sshState.timeline.findIndex((e) => e.includes("com.webos.applicationManager/launch"));
+    assert.ok(putIdx >= 0 && chmodIdx > putIdx && launchIdx > chmodIdx, `Unexpected order: ${JSON.stringify(sshState.timeline)}`);
+
+    // Cryptographic interop: feed the exact SFTP-uploaded bootstrap.json into the real webOS receiver AuthStore!
+    const { createRequire } = await import("node:module");
+    const cjsRequire = createRequire(import.meta.url);
+    const { AuthStore } = cjsRequire("../../receiver/core/auth_store.js");
+    const receiverAuth = new AuthStore({ clockMs: () => parsedManifest.issued_at * 1000 });
+    assert.equal(receiverAuth.armBootstrapFromJson(uploadedBoot.text), true);
+    const redeemed = receiverAuth.redeemRemoteSecret("Home Assistant", wfRes.bootstrapSecret);
+    assert.equal(redeemed.method, "bootstrap");
+    assert.equal(redeemed.role, "admin");
+    assert.equal(receiverAuth.authorize(`Bearer ${redeemed.token}`).name, "Home Assistant");
+
+    // 2. CLI install --bootstrap (human output includes one-time secret and TLS fingerprint; JSON output includes fields).
+    const cliHumanRes = await execCli([
+      "install",
+      "--tv",
+      "boot-devmode",
+      "--ipk",
+      ipkPath,
+      "--bootstrap",
+      "--bootstrap-client",
+      "Home Assistant",
+    ]);
+    assert.equal(cliHumanRes.code, 0, cliHumanRes.err);
+    assert.match(cliHumanRes.out, /One-time pairing secret: hb_[A-Za-z0-9_-]{43}/);
+    assert.ok(cliHumanRes.out.includes(heraldCertSha256));
+
+    // Rooted install with --elevate --install-initd --bootstrap uploads to /home/root/.herald-webos BEFORE init.d restart.
+    fs.writeFileSync(stateFile, JSON.stringify({ sshCalls: [], sftpCalls: [], uploadedFiles: {}, timeline: [] }));
+    const cliRootRes = await execCli([
+      "install",
+      "--tv",
+      "boot-rooted",
+      "--ipk",
+      ipkPath,
+      "--elevate",
+      "--install-initd",
+      "--bootstrap",
+      "--json",
+    ]);
+    assert.equal(cliRootRes.code, 0, cliRootRes.err);
+    assert.match(cliRootRes.json.bootstrapSecret, /^hb_[A-Za-z0-9_-]{43}$/);
+    const rootState = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    const rootPutIdx = rootState.timeline.findIndex((e) => e === "sftp:put:/home/root/.herald-webos/bootstrap.json");
+    const rootChmodIdx = rootState.timeline.findIndex((e) => e.includes("chmod 0600") && e.includes("bootstrap.json"));
+    const rootInitdIdx = rootState.timeline.findIndex((e) => e.includes("herald-receiver") && e.includes("restart"));
+    assert.ok(rootPutIdx >= 0 && rootChmodIdx > rootPutIdx && rootInitdIdx > rootChmodIdx);
+
+    // 3. WebWizardServer one-time read-and-wipe & 10-minute expiry & input validation.
+    let fakeNowMs = 1_797_600_000_000;
+    const server = new WebWizardServer({
+      workflow,
+      ingress: false,
+      bindHost: "127.0.0.1",
+      port: 0,
+      clockMs: () => fakeNowMs,
+    });
+    const addr = await server.start();
+    const csrf = { "X-Herald-Wizard": "1" };
+    const jsonCsrf = { "X-Herald-Wizard": "1", "Content-Type": "application/json" };
+
+    const pollJobDone = async (jobId) => {
+      for (let i = 0; i < 60; i += 1) {
+        const jr = await httpRequestRaw(addr.port, { method: "GET", path: `/api/jobs/${encodeURIComponent(jobId)}` });
+        assert.equal(jr.status, 200);
+        if (jr.json.job.status === "done" || jr.json.job.status === "failed") {
+          return jr.json.job;
+        }
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      throw new Error(`Timed out polling job ${jobId}`);
+    };
+
+    try {
+      // Validation errors return 400 immediately.
+      const badClientRes = await httpRequestRaw(addr.port, {
+        method: "POST",
+        path: "/api/install",
+        headers: jsonCsrf,
+        body: JSON.stringify({ tv: "boot-devmode", bootstrap: true, bootstrapClient: "x".repeat(65) }),
+      });
+      assert.equal(badClientRes.status, 400);
+      assert.equal(badClientRes.json.code, "INVALID_ARGUMENT");
+
+      const clientWithoutBootRes = await httpRequestRaw(addr.port, {
+        method: "POST",
+        path: "/api/install",
+        headers: jsonCsrf,
+        body: JSON.stringify({ tv: "boot-devmode", bootstrap: false, bootstrapClient: "Home Assistant" }),
+      });
+      assert.equal(clientWithoutBootRes.status, 400);
+      assert.equal(clientWithoutBootRes.json.code, "INVALID_ARGUMENT");
+
+      // JSON POST /api/install with bootstrap=true returns secret ONCE on first done poll, then wipes it.
+      const bootStart = await httpRequestRaw(addr.port, {
+        method: "POST",
+        path: "/api/install",
+        headers: jsonCsrf,
+        body: JSON.stringify({
+          tv: "boot-devmode",
+          repo: "iwinties/herald",
+          profile: "overlay",
+          bootstrap: true,
+          bootstrapClient: "Home Assistant",
+        }),
+      });
+      assert.equal(bootStart.status, 202);
+      const firstDone = await pollJobDone(bootStart.json.jobId);
+      assert.equal(firstDone.status, "done", firstDone.error);
+      assert.match(firstDone.result.bootstrapSecret, /^hb_[A-Za-z0-9_-]{43}$/);
+      assert.equal(firstDone.result.bootstrapExpiresInSeconds, 600);
+      assert.equal(firstDone.result.bootstrapClient, "Home Assistant");
+      // Secret must NEVER appear in job progress events.
+      assert.equal(JSON.stringify(firstDone.events).includes(firstDone.result.bootstrapSecret), false);
+
+      // Second GET /api/jobs/<id> MUST NOT return bootstrapSecret.
+      const secondPoll = await httpRequestRaw(addr.port, {
+        method: "GET",
+        path: `/api/jobs/${encodeURIComponent(bootStart.json.jobId)}`,
+      });
+      assert.equal(secondPoll.status, 200);
+      assert.equal(secondPoll.json.job.status, "done");
+      assert.equal(Object.hasOwn(secondPoll.json.job.result, "bootstrapSecret"), false);
+      assert.equal(secondPoll.text.includes(firstDone.result.bootstrapSecret), false);
+
+      // Multipart upload with bootstrap=true also returns secret once and wipes.
+      const boundary = "----HeraldWebosBootBoundary99";
+      const mpBody = buildMultipartPayload(boundary, [
+        { name: "tv", data: "boot-devmode" },
+        { name: "bootstrap", data: "true" },
+        { name: "bootstrapClient", data: "Wizard HA" },
+        { name: "ipk", filename: "co.tbrkr.herald_0.1.0_all.ipk", contentType: "application/octet-stream", data: ipkBuf },
+      ]);
+      const mpStart = await httpRequestRaw(addr.port, {
+        method: "POST",
+        path: "/api/install",
+        headers: { ...csrf, "Content-Type": `multipart/form-data; boundary=${boundary}` },
+        body: mpBody,
+      });
+      assert.equal(mpStart.status, 202);
+      const mpFirst = await pollJobDone(mpStart.json.jobId);
+      assert.equal(mpFirst.status, "done", mpFirst.error);
+      assert.match(mpFirst.result.bootstrapSecret, /^hb_[A-Za-z0-9_-]{43}$/);
+      assert.equal(mpFirst.result.bootstrapClient, "Wizard HA");
+      const mpSecond = await httpRequestRaw(addr.port, {
+        method: "GET",
+        path: `/api/jobs/${encodeURIComponent(mpStart.json.jobId)}`,
+      });
+      assert.equal(Object.hasOwn(mpSecond.json.job.result, "bootstrapSecret"), false);
+
+      // Unread bootstrapSecret expires and is wiped after 10 minutes.
+      const expStart = await httpRequestRaw(addr.port, {
+        method: "POST",
+        path: "/api/install",
+        headers: jsonCsrf,
+        body: JSON.stringify({
+          tv: "boot-devmode",
+          repo: "iwinties/herald",
+          profile: "overlay",
+          bootstrap: true,
+        }),
+      });
+      assert.equal(expStart.status, 202);
+      // Wait for background job to finish WITHOUT polling /api/jobs/<id>.
+      for (let i = 0; i < 60; i += 1) {
+        const rec = server.jobs.get(expStart.json.jobId);
+        if (rec && rec.status === "done") {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      assert.equal(server.jobs.get(expStart.json.jobId).status, "done");
+      assert.equal(server._bootstrapSecrets.has(expStart.json.jobId), true);
+      // Advance clock by 10 minutes -> first poll MUST NOT return bootstrapSecret.
+      fakeNowMs += 600_000;
+      const expiredPoll = await httpRequestRaw(addr.port, {
+        method: "GET",
+        path: `/api/jobs/${encodeURIComponent(expStart.json.jobId)}`,
+      });
+      assert.equal(expiredPoll.status, 200);
+      assert.equal(Object.hasOwn(expiredPoll.json.job.result, "bootstrapSecret"), false);
+      assert.equal(server._bootstrapSecrets.has(expStart.json.jobId), false);
+    } finally {
+      await server.close();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 3. Static wwwroot zero-CDN/Ingress safety & HA Add-on packaging audits
+// ---------------------------------------------------------------------------
+
+describe("T03 wwwroot zero-CDN & HA Add-on packaging invariants", () => {
+  test("wwwroot assets have zero external URLs, zero leading /api/ paths, and zero inline scripts/styles", () => {
+    const wwwroot = path.join(INSTALLER_ROOT, "app/wwwroot");
+    for (const filename of ["index.html", "app.js", "style.css"]) {
+      const content = fs.readFileSync(path.join(wwwroot, filename), "utf8");
+      assert.equal(/https?:\/\//i.test(content), false, `${filename} contains forbidden external URL`);
+      assert.equal(/["'`]\/api\//.test(content), false, `${filename} contains leading /api/ path (breaks HA Ingress)`);
+    }
+
+    const html = fs.readFileSync(path.join(wwwroot, "index.html"), "utf8");
+    assert.match(html, /href="\.\/style\.css"/);
+    assert.match(html, /src="\.\/app\.js"/);
+    assert.equal(/<style\b/i.test(html), false, "index.html must not contain inline <style>");
+    assert.equal(/\son[a-z]+\s*=/i.test(html), false, "index.html must not contain inline event handlers");
+    assert.equal(/<script(?![^>]*\bsrc="\.\/app\.js")/i.test(html), false, "index.html must not contain inline <script>");
+  });
+
+  test("HA add-on metadata, icon byte-identity, and Dockerfile COPY contexts are valid", () => {
+    const addonDir = path.join(INSTALLER_ROOT, "ha-addon/herald_webos_installer");
+    const repoIcon = fs.readFileSync(path.join(REPO_ROOT, "custom_components/herald/brand/icon.png"));
+    const addonIcon = fs.readFileSync(path.join(addonDir, "icon.png"));
+    assert.equal(Buffer.compare(repoIcon, addonIcon), 0, "Add-on icon.png must match brand icon.png byte-for-byte");
+
+    const configYaml = fs.readFileSync(path.join(addonDir, "config.yaml"), "utf8");
+    for (const required of [
+      'slug: "herald_webos_installer"',
+      'image: "ghcr.io/iwinties/herald-webos-installer-{arch}"',
+      "boot: auto",
+      "ingress: true",
+      "ingress_port: 8098",
+      "host_network: true",
+      "devmode_renew_interval_hours: 24",
+    ]) {
+      assert.ok(configYaml.includes(required), `config.yaml missing: ${required}`);
+    }
+    // The Samsung Tizen installer add-on owns 8099; both use host_network on one Home Assistant host.
+    assert.equal(configYaml.includes("ingress_port: 8099"), false);
+    const runSh = fs.readFileSync(path.join(addonDir, "run.sh"), "utf8");
+    assert.ok(runSh.includes("--port 8098"), "run.sh must listen on the Ingress port 8098");
+    const tizenConfig = fs.readFileSync(
+      path.join(REPO_ROOT, "tizen/installer/ha-addon/herald_tizen_installer/config.yaml"),
+      "utf8",
+    );
+    assert.ok(tizenConfig.includes("ingress_port: 8099"), "Tizen add-on keeps 8099");
+
+    // The Supervisor-discoverable top-level copy must match the add-on source byte for byte.
+    const publicAddonDir = path.join(REPO_ROOT, "herald_webos_installer");
+    const listFiles = (dir) => fs.readdirSync(dir, { recursive: true })
+      .filter((rel) => fs.statSync(path.join(dir, rel)).isFile())
+      .sort();
+    assert.deepEqual(listFiles(publicAddonDir), listFiles(addonDir));
+    for (const rel of listFiles(addonDir)) {
+      assert.equal(
+        Buffer.compare(fs.readFileSync(path.join(addonDir, rel)), fs.readFileSync(path.join(publicAddonDir, rel))),
+        0,
+        `herald_webos_installer/${rel} differs from ha-addon/herald_webos_installer/${rel}`,
+      );
+    }
+
+    // Verify Supervisor-context Dockerfile only COPYs local paths within ha-addon/herald_webos_installer/
+    const addonDockerfile = fs.readFileSync(path.join(addonDir, "Dockerfile"), "utf8");
+    const copyLines = addonDockerfile
+      .split("\n")
+      .map((l) => l.trim())
+      .filter((l) => /^COPY\s+/i.test(l) && !/--from=/i.test(l));
+    assert.ok(copyLines.length >= 1);
+    for (const line of copyLines) {
+      const tokens = line.split(/\s+/).slice(1).filter((t) => !t.startsWith("--"));
+      for (const src of tokens.slice(0, -1)) {
+        const resolved = path.resolve(addonDir, src);
+        assert.ok(resolved.startsWith(addonDir + path.sep), `COPY escapes context: ${line}`);
+        assert.ok(fs.existsSync(resolved), `COPY source missing: ${src}`);
+      }
+    }
+
+    // Verify zero node_modules and zero npm deps
+    assert.equal(fs.existsSync(path.join(INSTALLER_ROOT, "node_modules")), false);
+    const pkg = JSON.parse(fs.readFileSync(path.join(INSTALLER_ROOT, "package.json"), "utf8"));
+    assert.equal(Object.keys(pkg.dependencies || {}).length, 0);
+    assert.equal(Object.keys(pkg.devDependencies || {}).length, 0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 4. Web Wizard readiness and install result show the CLI's three status lines
+// ---------------------------------------------------------------------------
+
+describe("Web Wizard 3-line status summary", () => {
+  const daemon = summarizeInstallerState({
+    installed: true,
+    installedDetail: "co.tbrkr.herald v0.1.0",
+    mode: "devmode",
+    hasSessionToken: true,
+    renewalRunning: true,
+    renewalIntervalHours: 24,
+  });
+
+  test("statusSummaryLines keeps workflow lines verbatim and falls back to the three booleans", () => {
+    const { statusSummaryLines } = loadWizardScript();
+    assert.deepEqual(Array.from(statusSummaryLines(daemon)), daemon.statusLines);
+    assert.deepEqual(Array.from(statusSummaryLines({ statusLines: ["", 3, ...daemon.statusLines] })), daemon.statusLines);
+
+    assert.deepEqual(Array.from(statusSummaryLines({ installed: true, autoRenewalActive: true, bootPersistenceEnabled: false })), [
+      "Installed: yes",
+      "Automatic DevMode renewal: active",
+      "Boot persistence: off",
+    ]);
+    assert.deepEqual(
+      Array.from(statusSummaryLines({ installed: false, autoRenewalActive: false, bootPersistenceEnabled: null, profile: { mode: "homebrew_root" } })),
+      ["Installed: not detected", "Automatic DevMode renewal: not needed", "Boot persistence: not checked"],
+    );
+    assert.deepEqual(Array.from(statusSummaryLines({ installed: true, autoRenewalActive: false, mode: "devmode" }))[1], "Automatic DevMode renewal: inactive");
+
+    // Scan results and errors carry no install facts, so nothing is rendered.
+    for (const empty of [null, undefined, "x", {}, { readinessState: "devmode_ready", host: "192.0.2.50" }]) {
+      assert.equal(statusSummaryLines(empty).length, 0);
+    }
+  });
+
+  test("readiness panel renders the three lines after the port grid and hides them when absent", () => {
+    const wizard = loadWizardScript();
+    wizard.renderReadiness({ host: "192.0.2.50", readinessState: "herald_installed", herald: { ok: true }, ...daemon });
+    const panel = wizard.element("readinessPanel");
+    assert.equal(panel.classList.contains("hidden"), false);
+    assert.equal(panel.children[0].textContent, "192.0.2.50 · Herald Installed");
+    assert.equal(panel.children[1].className, "port-grid");
+    const summary = panel.children[2];
+    assert.equal(summary.className, "status-summary");
+    assert.equal(summary.attributes["aria-label"], "Installer status");
+    assert.deepEqual(renderedLines(summary), daemon.statusLines);
+    assert.ok(summary.children.every((row) => row.className === "status-line"));
+
+    wizard.renderReadiness({ host: "192.0.2.51", readinessState: "devmode_ready" });
+    assert.equal(panel.children.some((c) => c.className === "status-summary"), false);
+    assert.equal(/\u2014/.test(panel.children[0].textContent), false);
+  });
+
+  test("a finished install job shows its three lines; a later failed job clears them", async () => {
+    const rooted = summarizeInstallerState({
+      installed: true,
+      installedDetail: "co.tbrkr.herald v0.1.0",
+      mode: "homebrew_root",
+      bootPersistenceEnabled: true,
+    });
+    const job = (status, extra) => ({ ok: true, job: { id: "job-1", status, events: [{ stage: "done", message: "Completed" }], ...extra } });
+    const settle = async () => {
+      for (let i = 0; i < 10; i += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+
+    const wizard = loadWizardScript({
+      responses: {
+        "./api/jobs/job-1": job("done", { result: { ok: true, host: "192.0.2.60", mode: "homebrew_root", ...rooted } }),
+        "./api/tvs": { ok: true, tvs: [] },
+        "./api/devmode/status": { ok: true, running: true, intervalHours: 24, tvs: [] },
+      },
+    });
+    const lines = wizard.element("installStatusLines");
+    lines.classList.add("hidden");
+    wizard.pollJob("job-1");
+    await settle();
+    assert.equal(wizard.element("progressLabel").textContent, "Install completed successfully.");
+    assert.equal(lines.classList.contains("hidden"), false);
+    assert.deepEqual(renderedLines(lines), rooted.statusLines);
+    assert.deepEqual(renderedLines(lines), [
+      "Installed: yes (co.tbrkr.herald v0.1.0)",
+      "Automatic DevMode renewal: not needed (rooted Homebrew Channel TVs do not use the Developer Mode timer)",
+      "Boot persistence: on (rooted webosbrew init.d starts Herald at boot)",
+    ]);
+
+    const failing = loadWizardScript({
+      responses: { "./api/jobs/job-1": job("failed", { errorCode: "SSH_FAILED", error: "boom" }) },
+    });
+    const stale = failing.element("installStatusLines");
+    failing.renderStatusSummary(stale, daemon);
+    assert.equal(stale.children.length, 3);
+    failing.pollJob("job-1");
+    await settle();
+    assert.match(failing.element("progressLabel").textContent, /^Install failed \(SSH_FAILED\)/);
+    assert.equal(stale.children.length, 0);
+    assert.equal(stale.classList.contains("hidden"), true);
+  });
+
+  test("index.html reserves the install status block next to the progress label", () => {
+    const html = fs.readFileSync(path.join(INSTALLER_ROOT, "app/wwwroot/index.html"), "utf8");
+    assert.match(
+      html,
+      /id="progressLabel"[^>]*><\/div>\s*<div id="installStatusLines" class="status-summary hidden" role="status" aria-label="Installer status"><\/div>/,
+    );
+  });
+});

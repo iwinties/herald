@@ -88,6 +88,7 @@ public final class BridgeHostTest {
         queuedThenBye();
         byeAloneEndsSession();
         builtinAndPro();
+        pausedGeneration();
         staleRevision();
         staleClassicGeneration();
         classicDeadline();
@@ -104,7 +105,7 @@ public final class BridgeHostTest {
         String copy = new String(Files.readAllBytes(Paths.get(root, "app/test/bridge/co/tbrkr/herald/MonitorShortcut.java")),
                 StandardCharsets.UTF_8);
         String helpers = real.substring(real.indexOf("    static String descriptor(String raw)"),
-                real.indexOf("    /** One learned key"));
+                real.indexOf("\n    }", real.indexOf("    static String shown(String raw)")) + 6);
         check(copy.contains(helpers.trim()), "the MonitorShortcut double carries the real descriptor and shown");
     }
 
@@ -184,6 +185,30 @@ public final class BridgeHostTest {
         eq(1, h.remoteKeyEventsForTest().size(), "control: Pro back, remote.key");
         System.out.println("PASS bridge host: queued triggers run nothing once the built-in shortcut is declared"
                 + " (remote.key=0 focus=0, took_focus=false) or Pro has expired (remote.key=0)");
+    }
+
+    private static void pausedGeneration() {
+        HeraldService h = herald();
+        Peer p = new Peer(61);
+        p.hello();
+        long gen = p.gen(), rev = p.rev();
+        p.key("red", gen, rev);
+        p.classic(17, gen, "A", SystemClock.elapsedRealtime() + CLASSIC_ACK_TIMEOUT_MS);
+        pause(true);
+        check(p.config().getBoolean(KEY_PAUSED, false), "pause in bridge config");
+        check(p.config().getBoolean(KEY_ACTIVE, false), "navigation stays available");
+        eq(0, p.config().getInt(KEY_MODE, -1), "legacy add-on mode off");
+        eq("[]", p.config().getString(KEY_KEYS_JSON), "no learned keys for legacy add-on");
+        eq(null, p.config().getString(KEY_PARKED_MONITOR_KEY), "no legacy target");
+        eq("409 shortcuts paused", learn(100), "pause refuses capture");
+        pause(false);
+        check(p.gen() > gen, "rapid pause/resume invalidates in-flight gestures");
+        eq(rev, p.rev(), "pause never replaces mappings");
+        Handler.runDue();
+        eq(0, h.remoteKeyEventsForTest().size(), "stale key after resume");
+        eq(0, h.focused.size(), "stale classic after resume");
+        eq(Boolean.FALSE, p.took(17), "stale classic refused");
+        System.out.println("PASS pause preserves navigation and assignments and rejects in-flight triggers");
     }
 
     /** A learned trigger decided on revision N runs nothing once the same id names another key (N+1). */
@@ -289,11 +314,30 @@ public final class BridgeHostTest {
         eq(false, learning(), "refused: pending");
 
         capture = capture(true);
+        pause(true);
+        pause(false);
+        checkCaptureReason(capture, "shortcuts paused");
+
+        capture = capture(true);
         unbind();
+        pause(true);
+        checkCaptureReason(capture, "shortcut off");
         eq(true, capture.isCompletedExceptionally(), "unbind: capture failed");
         eq(false, learning(), "unbind: learning");
         System.out.println("PASS bridge host: a cancelled capture sends MSG_LEARN_CANCEL, MSG_LEARN_REFUSED fails"
                 + " learn with 409 at once, and unbind fails a waiting capture");
+    }
+
+    /** Delay delivery until a preference change would hide the original reason. */
+    private static void checkCaptureReason(CompletableFuture<Map<String, Object>> capture, String reason) {
+        eq(reason, capture.handle((result, error) -> RemoteKeys.captureReason(error)).join(), "TV capture reason");
+        try {
+            Api.awaitRemoteKey(capture, 100);
+            throw new AssertionError("canceled capture succeeded");
+        } catch (Api.Failure error) {
+            eq(409, error.status, "capture conflict");
+            eq(reason, error.getMessage(), "delayed learn response");
+        }
     }
 
     /** HostCheck and DelayedCheck: Home/Back with no answer, a late answer, and unbind while waiting. */

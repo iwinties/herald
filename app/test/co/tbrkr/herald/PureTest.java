@@ -255,6 +255,24 @@ public final class PureTest {
                 + "\"press\":\"monitor\",\"hold\":\"none\",\"double\":\"event\",\"keep_normal\":true}]";
         List<RemoteKeys.Mapping> keys = RemoteKeys.parse(js.apply(twoText));
         eq(2, keys.size(), "two keys parsed");
+        RemoteKeys.KeyIndex index = new RemoteKeys.KeyIndex(keys);
+        eq(true, index.contains(191), "unbound mapping indexed");
+        eq(false, index.needsDevice(191), "no descriptor lookup for unbound key");
+        eq(true, index.needsDevice(183), "bound mapping requires descriptor");
+        for (int code : new int[]{-1, 0, 22, 400, 401, Integer.MAX_VALUE})
+            eq(false, index.contains(code), "unassigned key " + code);
+        List<String> releases = new java.util.ArrayList<>();
+        RemoteKeys.Press press = new RemoteKeys.Press(keys.get(0), 500, 300, releases::add);
+        press.down(7, 100, 100, 100);
+        eq(false, press.matches(8, 100), "another remote cannot finish this hold");
+        eq(false, press.matches(7, 90), "stale up cannot finish a new hold");
+        press.tick(600);
+        press.repeat(9000);
+        press.tick(10100);
+        eq(List.of("long_press_start"), releases, "repeat extends a real hold");
+        press.tick(19000);
+        eq(List.of("long_press_start", "long_press_end"), releases, "abandoned hold stops once");
+        eq(-1L, press.nextTimer(), "expiry never schedules a tap");
         eq(twoText, Json.stringify(RemoteKeys.toJson(keys)), "round trip");
         eq(twoText, Json.stringify(RemoteKeys.toJson(RemoteKeys.parse(js.apply(Json.stringify(RemoteKeys.toJson(keys)))))),
                 "round trip twice");
@@ -301,6 +319,14 @@ public final class PureTest {
         eq(false, RemoteKeys.testNavigation(164), "mute can be tested without triggering classic shortcut");
         String beforeTest = keys.get(1).id;
         String bound = RemoteKeys.testResult(keys, 183, "abc123", "Prog Red");
+        for (String provider : List.of("Remote shortcut", "Herald Remote Keys")) {
+            eq("Turn off Pause remote shortcuts to add or test a button.",
+                    RemoteKeys.testStartError("shortcuts paused", provider), "paused Test again gives resume guidance");
+            eq(provider + " is disconnected.", RemoteKeys.testStartError("shortcut off", provider),
+                    "connection failure still names the provider");
+            eq("Already waiting for another button.", RemoteKeys.testStartError("learning", provider),
+                    "busy capture still explains the wait");
+        }
         eq(true, bound.contains("183") && bound.contains(keys.get(1).name) && !bound.contains("abc123"), "test reports assignment without device");
         eq(true, RemoteKeys.testResult(keys, 183, "other", "Prog Red").contains("Add key"), "test respects device scope");
         eq(true, RemoteKeys.testResult(keys, 191, null, "Button 4").contains("unchanged"), "test recognizes any remote");
@@ -321,8 +347,8 @@ public final class PureTest {
         eq("single_press", g.timer(1400), "single after the window");
         eq(null, g.down(2000), "first of two");
         eq(null, g.up(2080), "first up");
-        eq("multi_press", g.down(2200), "second press inside the window");
-        eq(null, g.up(2280), "second up");
+        eq(null, g.down(2200), "second press can still be canceled");
+        eq("multi_press", g.up(2280), "second up inside the window");
         eq(-1L, g.nextTimer(), "no timer after a double");
         g = new RemoteKeys.KeyGesture(true, false, 500, 300);
         eq(null, g.down(1000), "hold down");
@@ -335,6 +361,20 @@ public final class PureTest {
         eq(null, g.down(1000), "long press without hold");
         eq(-1L, g.nextTimer(), "no hold timer");
         eq("single_press", g.up(2500), "long press counts as a press");
+        List<String> emitted = new java.util.ArrayList<>();
+        g = new RemoteKeys.KeyGesture(true, true, 500, 300);
+        g.down(1000);
+        g.release(1500, true, emitted::add);
+        eq(List.of(), emitted, "a canceled overdue hold never starts");
+        eq(-1L, g.nextTimer(), "canceled press clears the timer");
+        g.down(2000);
+        eq("long_press_start", g.timer(2500), "hold started");
+        g.release(2600, true, emitted::add);
+        eq(List.of("long_press_end"), emitted, "balance an announced hold on cancel");
+        g.down(3000);
+        g.release(3500, false, emitted::add);
+        eq(List.of("long_press_end", "long_press_start", "long_press_end"), emitted, "exact hold deadline");
+        eq(-1L, g.nextTimer(), "hold release clears double-tap timer");
         pass("remote keys: model, free rule, ids and gestures");
 
         // Review fixes (T02, T03): Free moves its one action between gestures; learn takes only codes a mapping may use.
@@ -641,10 +681,10 @@ public final class PureTest {
                 eq(75, new SettingsModel.DemoRoom(edition, remoteKeys).brightness(), "fresh demo");
             }
         }
-        eq(5, SettingsModel.PRO_SHOWCASE.size(), "pro showcase count");
+        eq(12, SettingsModel.PRO_SHOWCASE.size(), "pro showcase count");
         Settings showcaseSettings = new Settings("Herald", null, null, null);
         List<String> expectedShowcaseIds = Arrays.asList(
-                "aurora-glass", "glass-orchid", "northern-lights", "marquee", "levitate");
+                "aperture", "aurora-glass", "index", "porcelain", "stereo", "satsuma", "whisper", "departures", "glass-orchid", "louver", "canopy", "extra-life");
         for (int i = 0; i < SettingsModel.PRO_SHOWCASE.size(); i++) {
             SettingsModel.ProShowcaseItem item = SettingsModel.PRO_SHOWCASE.get(i);
             eq(expectedShowcaseIds.get(i), item.lookId, "pro showcase order " + i);
@@ -657,7 +697,7 @@ public final class PureTest {
             check(item.category != null && !item.category.trim().isEmpty(), "pro showcase category: " + item.lookId);
             check(item.title != null && !item.title.trim().isEmpty(), "pro showcase title: " + item.lookId);
             check(item.message != null && !item.message.trim().isEmpty(), "pro showcase message: " + item.lookId);
-            check(item.buttons != null && item.buttons.size() >= 3 && item.buttons.size() <= 5,
+            check(item.buttons != null && item.buttons.size() == 2,
                     "pro showcase buttons count: " + item.lookId);
             check(item.localized(new String[0]) == item, "English showcase fallback");
             String[] translated = new String[3 + item.buttons.size()];
@@ -679,35 +719,26 @@ public final class PureTest {
                     "title", item.title,
                     "message", item.message,
                     "buttons", specButtons), showcaseSettings);
-            eq(builtin.style.get("background_effect"), spec.style.fields.get("background_effect"),
+            eq(builtin.style.getOrDefault("background_effect", "none"), spec.style.fields.get("background_effect"),
                     "pro showcase renders full animated effect: " + item.lookId);
         }
-        eq("aurora-glass", SettingsModel.proShowcaseAt(0).lookId, "proShowcaseAt 0");
-        eq("levitate", SettingsModel.proShowcaseAt(4).lookId, "proShowcaseAt 4");
-        eq("aurora-glass", SettingsModel.proShowcaseAt(5).lookId, "proShowcaseAt wraps positive");
-        eq("northern-lights", SettingsModel.proShowcaseAt(7).lookId, "proShowcaseAt wraps positive +2");
-        eq("levitate", SettingsModel.proShowcaseAt(-1).lookId, "proShowcaseAt wraps -1");
-        eq("aurora-glass", SettingsModel.proShowcaseAt(-5).lookId, "proShowcaseAt wraps -5");
-        eq("levitate", SettingsModel.proShowcaseAt(-6).lookId, "proShowcaseAt wraps -6");
+        for (int i = 0; i < expectedShowcaseIds.size(); i++) {
+            String id = expectedShowcaseIds.get(i);
+            eq(id, SettingsModel.proShowcaseAt(i - 12).lookId, "wrap backward");
+            eq(id, SettingsModel.proShowcaseAt(i + 12).lookId, "wrap forward");
+            eq(i, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the " + id + " look (" +
+                    Entitlements.PRO_BASE_URL + ")"), "matches Look ID");
+            eq(i, SettingsModel.proShowcaseIndexForReason(Look.builtin(id).name + " is a Herald Pro Look"), "matches Look name");
+        }
         eq(0, SettingsModel.proShowcaseIndexForReason(null), "proShowcaseIndexForReason null");
         eq(0, SettingsModel.proShowcaseIndexForReason(""), "proShowcaseIndexForReason empty");
-        eq(0, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the aurora-glass look (" + Entitlements.PRO_BASE_URL + ")"),
-                "proShowcaseIndexForReason aurora-glass");
-        eq(1, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the glass-orchid look"),
-                "proShowcaseIndexForReason glass-orchid");
-        eq(2, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the northern-lights look (" + Entitlements.PRO_BASE_URL + ")"),
-                "proShowcaseIndexForReason northern-lights");
-        eq(3, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the marquee look"),
-                "proShowcaseIndexForReason marquee");
-        eq(4, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the levitate look"),
-                "proShowcaseIndexForReason levitate");
-        eq(1, SettingsModel.proShowcaseIndexForReason("Glass Orchid is a Herald Pro Look"),
-                "proShowcaseIndexForReason look display name");
         eq(0, SettingsModel.proShowcaseIndexForReason("Herald Pro required for the terminal look"),
                 "proShowcaseIndexForReason non-showcase look defaults to 0");
         eq(0, SettingsModel.proShowcaseIndexForReason("Herald Pro required for advanced visual effects"),
                 "proShowcaseIndexForReason generic feature defaults to 0");
         tvControl();
+        firstSetMotifs();
+        lookMotionAndFocusFidelity();
         mediaHeaders();
         animatedGifInspection();
         focusRingStyle();
@@ -803,6 +834,8 @@ public final class PureTest {
         pass("auth two simultaneous finishes issue at most one token");
         authRestart();
         pass("auth an active code does not survive a restart");
+        remotePairing();
+        testDiagnostics();
         eventsPoll();
         pass("events long-poll returns newer events at once and waits otherwise");
         eventsGap();
@@ -1172,12 +1205,10 @@ public final class PureTest {
         Map<Look,List<String>> tiles = SettingsModel.lookTiles(tileSettings);
         List<String> tileIds = new ArrayList<>();
         for (Look look : tiles.keySet()) tileIds.add(look.id);
-        eq(Arrays.asList("classic", "glass", "minimal", "banner", "alert", "pill", "paper-note", "night-shift", "on-air",
-                "viewport", "terminal", "daylight", "spotlight", "turntable", "ember", "editorial", "chyron", "ambient-glow",
-                "blueprint", "swiss", "terracotta", "subtitle", "vfd", "quick-controls",
-                "pit-lane", "pink-press", "lunar-tide", "mint-grid", "northern-lights", "marquee", "prism", "after-rain", "golden-hour",
-                "ridgeline", "soundcheck", "atlas", "orbit", "weave", "aurora-glass",
-                "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate", "kids"), tileIds, "tile order");
+        eq(75, tileIds.size(), "all Looks plus one custom design");
+        eq(SettingsModel.BROWSE_ORDER, tileIds.subList(0, 74), "display order");
+        eq("kids", tileIds.get(74), "custom preserved");
+        eq(new java.util.HashSet<>(Look.BUILTIN_IDS), new java.util.HashSet<>(tileIds.subList(0, 74)), "every builtin exactly once");
         eq(Arrays.asList("Doorbell", "Camera"), tiles.get(tileSettings.look("classic")), "classic uses");
         eq(Arrays.asList("Media"), tiles.get(tileSettings.look("kids")), "custom uses");
         eq(Arrays.asList(), tiles.get(tileSettings.look("pill")), "unused look");
@@ -2248,7 +2279,7 @@ public final class PureTest {
                 "button_shape", "pill", "button_background", "#282D38", "button_text_color", "#E4E8F0",
                 "button_focus_background", "#FFFFFF", "button_focus_text_color", "#14171E",
                 "chip_focus_background", "#FFFFFF", "chip_focus_text_color", "#14171E", "chip_focus_border_color", "#FFFFFF"));
-        String[] ids = "classic glass minimal banner alert pill paper-note night-shift on-air viewport terminal daylight spotlight turntable ember editorial chyron ambient-glow blueprint swiss terracotta subtitle vfd quick-controls pit-lane pink-press lunar-tide mint-grid northern-lights marquee prism after-rain golden-hour ridgeline soundcheck atlas orbit weave aurora-glass tidal-glass fluted-glass glass-orchid liquid-pearl levitate".split(" ");
+        String[] ids = "classic glass minimal banner alert pill paper-note night-shift on-air viewport terminal daylight spotlight turntable ember editorial chyron ambient-glow blueprint swiss terracotta subtitle vfd quick-controls pit-lane pink-press lunar-tide mint-grid northern-lights marquee prism after-rain golden-hour ridgeline soundcheck atlas orbit weave aurora-glass tidal-glass fluted-glass glass-orchid liquid-pearl levitate fanfare porcelain index canopy whisper stereo odeon koi departures aperture bonbon extra-life cutout louver form-club thread sidecar proof lowlight bookmark selvedge mist terrazzo reserve cove sprint cobalt halftone fringe satsuma".split(" ");
         List<?> rows = (List<?>) ok(f.route("GET", "looks", Json.fields())).get("looks");
         eq(ids.length, rows.size(), "all built-in Looks");
         for (int i = 0; i < ids.length; i++) {
@@ -2269,7 +2300,11 @@ public final class PureTest {
                         "outline", "solid", "solid", "outline", "outline", "solid",
                         "solid", "solid", "raised", "solid", "glass", "neon", "cut", "keycap", "ticket",
                         "glass", "neon", "ticket", "keycap", "cut", "glass",
-                        "glass", "glass", "glass", "glass", "glass").get(pos),
+                        "glass", "glass", "glass", "glass", "glass",
+                        "solid", "raised", "solid", "solid", "solid", "raised", "outline", "solid",
+                        "solid", "solid", "raised", "raised", "solid", "solid", "outline",
+                        "outline", "solid", "outline", "outline", "outline", "solid", "solid", "solid",
+                        "underline", "solid", "solid", "outline", "outline", "solid", "solid").get(pos),
                         overrides.get("button_style"), "new Look finish for " + ids[i]);
             }
             Map<String, Object> fields = Json.parse(Json.stringify(f.settings.resolve("general", ids[i], null).fields));
@@ -2573,8 +2608,54 @@ public final class PureTest {
         Entitlements tier = Entitlements.memory(false);
         f.settings.setEntitlements(tier);
         f.chips.setEntitlements(tier);
-        eq(44, Look.BUILTIN_IDS.size(), "new Looks added to existing list");
+        eq(74, Look.BUILTIN_IDS.size(), "new Looks added to existing list");
         eq(10, Entitlements.FREE_LOOKS.size(), "preserves all ten Free Looks");
+        // Verify all 15 second-set sculpted Pro Looks, DrawLists, Cobalt #B73520 recolor, and collision migration
+        List<String> secondSetIds = List.of(
+                "thread", "sidecar", "proof", "lowlight", "bookmark",
+                "selvedge", "mist", "terrazzo", "reserve", "cove",
+                "sprint", "cobalt", "halftone", "fringe", "satsuma");
+        for (String sid : secondSetIds) {
+            Look sl = Look.builtin(sid);
+            check(sl != null, "missing second-set Look " + sid);
+            check(Entitlements.isProBuiltinLook(sid), sid + " is Pro");
+            check(LookMotif.isActive(sl.style), sid + " has active motif");
+            Look.validate("copy_" + sid.replace('-', '_'), Json.fields("style", sl.style), "look");
+            eq(402, f.route("POST", "cards", Json.fields("title", "A", "look", sid)).code, "Free refused Pro Look " + sid);
+            eq(402, f.route("PUT", "chips/paid_" + sid, Json.fields("text", "A", "look", sid)).code, "Free refused Pro chip Look " + sid);
+            LookMotif.DrawList cardDl = LookMotif.buildCard(LookMotif.MotifPalette.resolve(sl.style, "#4FC3F7", false), sl.style, 580f, 240f, new LookMotif.LiveLevel(70, true, false));
+            LookMotif.DrawList chipDl = LookMotif.buildChip(LookMotif.MotifPalette.resolve(sl.style, "#4FC3F7", true), sl.style, 220f, 56f, new LookMotif.LiveLevel(70, true, false));
+            LookMotif.DrawList dockDl = LookMotif.buildDock(LookMotif.MotifPalette.resolve(sl.style, "#4FC3F7", true), sl.style, 440f, 340f);
+            LookMotif.DrawList tileDl = LookMotif.buildTile(LookMotif.MotifPalette.resolve(sl.style, "#4FC3F7", true), sl.style, 240f, 120f, 0, true, new LookMotif.LiveLevel(70, true, false));
+            check(cardDl != null && !cardDl.ops.isEmpty(), sid + " card drawlist non-empty");
+            check(chipDl != null && !chipDl.ops.isEmpty(), sid + " chip drawlist non-empty");
+            check(dockDl != null && !dockDl.ops.isEmpty(), sid + " dock drawlist non-empty");
+            check(tileDl != null && !tileDl.ops.isEmpty(), sid + " tile drawlist non-empty");
+        }
+        // Cobalt #163BBF -> #B73520 independent background recolor
+        Map<String, Object> cobaltRecolor = new java.util.LinkedHashMap<>(Look.builtin("cobalt").style);
+        cobaltRecolor.put("background", "#B73520");
+        LookMotif.SecondPalette cp = LookMotif.resolvePalette(cobaltRecolor, 0x4fc3f7, false);
+        eq(0xB73520, cp.bg, "cobalt vermilion bg");
+        eq(0xF6F6EC, cp.accent, "cobalt keeps light accent independent");
+        check(cp.mid != 0x264BC9, "cobalt mid re-derives from vermilion");
+        check(LookMotif.contrastRatio(cp.bg, cp.ink) >= 5.5, "cobalt vermilion legible ink");
+        // Controls nav across 1, 3, 4, 10 items + still motion
+        eq("column", LookMotif.resolveNav("look", Look.builtin("thread").style).arrangement, "thread look nav");
+        eq("grid", LookMotif.resolveNav("look", Look.builtin("cobalt").style).arrangement, "cobalt look nav");
+        eq(false, LookMotif.resolveMotion(Json.fields("motif_motion", "still"), false), "still disables motion");
+        eq(false, LookMotif.resolveMotion(Json.fields("motif_motion", "auto"), true), "reduced motion disables motion");
+        // Existing custom Look ID colliding with newly added built-in 'cobalt' migrates safely on restore
+        String savedLegacy = "{\"schema\":2,\"revision\":1,"
+                + "\"display\":{\"chip_look\":\"cobalt\"},"
+                + "\"categories\":[{\"id\":\"general\",\"name\":\"General\",\"look\":\"cobalt\",\"announce\":false,\"style\":{}}],"
+                + "\"looks\":[{\"id\":\"cobalt\",\"name\":\"User Cobalt\",\"style\":{\"background\":\"#223344\",\"title_color\":\"#FFFFFF\"}}]}";
+        Settings migratedCobalt = new Settings("TV", savedLegacy, json -> {}, f.events);
+        migratedCobalt.setEntitlements(Entitlements.memory(true));
+        eq("cobalt_custom", migratedCobalt.migratedLook("cobalt"), "colliding custom cobalt migrated");
+        check(migratedCobalt.hasLook("cobalt_custom"), "custom cobalt preserved");
+        check(migratedCobalt.hasLook("cobalt"), "builtin cobalt still present");
+        eq("cobalt_custom", migratedCobalt.display().get("chip_look"), "chip_look rewritten to migrated custom id");
         CardSpec blank = new CardSpec(Json.fields("title", "Sample"), f.settings);
         for (String id : List.of("pit-lane", "pink-press", "lunar-tide", "mint-grid")) {
             Look built = Look.builtin(id);
@@ -4797,6 +4878,17 @@ public final class PureTest {
         }
         Map<String, Object> ancs;
         @Override public Map<String, Object> ancsStatus() { return ancs == null ? Backend.super.ancsStatus() : ancs; }
+        MediaDiagnostics diagnostics;
+        MediaDiagnostics.ProbeGate probeGate;
+        MediaDiagnostics.ProbeGate.Task probeTask;
+        long probeTimeoutMs = 5000L;
+        @Override public Map<String, Object> diagnostics() {
+            return diagnostics == null ? Backend.super.diagnostics() : diagnostics.snapshot();
+        }
+        @Override public Map<String, Object> runDiagnosticsProbe() {
+            if (probeGate == null || probeTask == null) return Backend.super.runDiagnosticsProbe();
+            return probeGate.run(probeTimeoutMs, probeTask);
+        }
         boolean enabled = true, screen = true, overlay = true, show = true, pairingShown;
         @Override public boolean pairingVisible() { return pairingShown; }
         int paintedConfirmations;
@@ -4834,6 +4926,8 @@ public final class PureTest {
         Map<String,Object> remoteKeysDoc = Json.fields("revision", 0, "keys", List.of(), "learning", false, "pro_required", false);
         final List<Map<String,Object>> remoteKeyPuts = new ArrayList<>();
         int learnSeconds;
+        boolean remotePaused;
+        public void pauseRemoteKeys(boolean paused) { remotePaused = paused; }
         public Map<String,Object> remoteKeys() { return remoteKeysDoc; }
         public Map<String,Object> putRemoteKeys(Map<String,Object> body) {
             RemoteKeys.parse(body.get("keys"));
@@ -5044,7 +5138,8 @@ public final class PureTest {
         Fake f = new Fake();
         eq(Json.fields("ok", true, "app", "herald", "version", "0.1.0", "edition", "standard", "api", 2.0,
                 "tls", true, "cert_sha256", f.certSha256(), "pin_sha256", f.pinSha256(),
-                "id", "device", "name", "Living Room", "model", "model", "pairing", true, "companion_v1", true),
+                "id", "device", "name", "Living Room", "model", "model", "pairing", true, "companion_v1", true,
+                "remote_pairing_v1", true),
                 ok(f.request("GET", "/v1/info", "", "")), "public info");
     }
 
@@ -5340,7 +5435,7 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 chip_alt_v1 tv_state_v1 tv_control_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 chip_alt_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
         eq(true, status.get("monitor_buttons_v1"), "per-feed button support");
@@ -5377,6 +5472,7 @@ public final class PureTest {
         eq(true, status.get("style_v2"), "style v2 capability");
         eq(true, status.get("typography_v1"), "role typography capability");
         eq(true, status.get("surface_detail_v1"), "pattern and stripe capability");
+        eq(true, status.get("look_motifs_v1"), "sculpted look motifs capability");
         eq(true, status.get("style_v3"), "style v3 capability");
         eq(List.of("http", "https", "rtsp", "rtsps"), status.get("video_schemes"), "playable video schemes");
         eq(1.0, status.get("event_seq"), "current cursor");
@@ -5387,10 +5483,23 @@ public final class PureTest {
         Fake f = new Fake();
         String auth = bearer(f.issue("client"));
         for (String[] route : new String[][]{{"GET", "/v1/remote_keys", ""}, {"PUT", "/v1/remote_keys", "{}"},
-                {"POST", "/v1/remote_keys/learn", "{}"}}) {
+                {"POST", "/v1/remote_keys/learn", "{}"}, {"PUT", "/v1/remote_keys/pause", "{}"}}) {
             error(f.request(route[0], route[1], auth, route[2]), 404, "not available");
         }
         f.fakeEdition = "remote_shortcut";
+        String pause = "/v1/remote_keys/pause";
+        error(f.request("PUT", pause, "", "{}"), 401, "unauthorized");
+        error(f.request("POST", pause, auth, "{}"), 405, "method not allowed");
+        for (String body : List.of("{}", "{\"paused\":null}", "{\"paused\":0}", "{\"paused\":\"true\"}",
+                "{\"paused\":true,\"keys\":[]}")) {
+            error(f.request("PUT", pause, auth, body), 400, "bad json");
+        }
+        eq(false, f.remotePaused, "malformed pause never changes the setting");
+        for (boolean paused : new boolean[]{true, true, false}) {
+            eq(Json.fields("ok", true, "paused", paused),
+                    ok(f.request("PUT", pause, auth, "{\"paused\":" + paused + "}")), "pause response");
+            eq(paused, f.remotePaused, "pause reaches receiver");
+        }
         eq(Json.fields("ok", true, "revision", 0.0, "keys", List.of(), "learning", false, "pro_required", false),
                 ok(f.request("GET", "/v1/remote_keys", auth, "")), "GET remote keys document");
         String key = "{\"id\":\"netflix\",\"name\":\"Netflix\",\"key_code\":191,\"press\":\"event\"}";
@@ -5423,7 +5532,7 @@ public final class PureTest {
         error(f.request("POST", "/v1/remote_keys/learn", auth, "{}"), 408, "no key");
         f.fakeRemoteKeysSupported = false;
         for (String[] route : new String[][]{{"GET", "/v1/remote_keys", ""}, {"PUT", "/v1/remote_keys", "{}"},
-                {"POST", "/v1/remote_keys/learn", "{}"}}) {
+                {"POST", "/v1/remote_keys/learn", "{}"}, {"PUT", "/v1/remote_keys/pause", "{}"}}) {
             error(f.request(route[0], route[1], auth, route[2]), 404, "not available");
         }
         eq(2, f.remoteKeyPuts.size(), "play without the add-on never reaches the backend");
@@ -5536,6 +5645,7 @@ public final class PureTest {
             expected.get(i).putAll(Style.VISUAL_PRIMITIVES_DEFAULTS);
             expected.get(i).putAll(SurfaceDetails.DEFAULTS);
             expected.get(i).putAll(SurfaceDetails.CARD);
+            expected.get(i).putAll(Style.MOTIF_DEFAULTS);
             expected.get(i).putAll(Look.builtin(Category.base(ids[i]).look).style);
             eq(expected.get(i), row.get("effective"), "resolved " + ids[i]);
             eq(Json.fields(), row.get("style"), "sparse " + ids[i]);
@@ -9290,6 +9400,33 @@ public final class PureTest {
                 Json.fields("snapshot", "http://cam.local/3"))), f.settings);
         check(!mon.wantsWarm(0, 1, 1) && !mon.wantsWarm(0, 1, 2), "mjpeg and snapshot are not preloaded");
 
+        // MonitorSpec stream field allowlist parity: fallback, tls_insecure, push, and unknown field rejection.
+        String monBackup = "http://cam.local/backup.mjpg";
+        MonitorSpec monFallback = new MonitorSpec(Json.fields("streams", List.of(
+                Json.fields("url", "rtsp://cam.local/1", "fallback", Json.fields("mjpeg", monBackup)),
+                Json.fields("url", "rtsp://cam.local/2", "tls_insecure", true),
+                Json.fields("url", "rtsp://cam.local/3", "push", Json.fields("key", "cam3")))), f.settings);
+        eq(Json.fields("mjpeg", monBackup), monFallback.streams.get(0).video.get("fallback"),
+                "MonitorSpec preserves stream fallback object");
+        eq("rtsp://cam.local/2", monFallback.streams.get(1).video.get("url"),
+                "MonitorSpec passes tls_insecure through to CardSpec");
+        eq("rtsp://cam.local/3", monFallback.streams.get(2).video.get("url"),
+                "MonitorSpec passes push through to CardSpec consistently with CardSpec");
+        MonitorSpec wallFallback = new MonitorSpec(Json.fields("mode", "wall", "streams", List.of(
+                Json.fields("url", "rtsp://cam.local/1", "fallback", Json.fields("mjpeg", monBackup)),
+                Json.fields("url", "rtsp://cam.local/2"))), f.settings);
+        eq(Json.fields("mjpeg", monBackup), wallFallback.streams.get(0).wall.get(0).video.get("fallback"),
+                "MonitorSpec wall preserves cell stream fallback");
+        failure(() -> new MonitorSpec(Json.fields("streams", List.of(
+                Json.fields("url", "rtsp://cam.local/1", "fallback", Json.fields("snapshot", monBackup)))), f.settings),
+                400, "bad video");
+        failure(() -> new MonitorSpec(Json.fields("streams", List.of(
+                Json.fields("push", Json.fields("key", "cam1")))), f.settings),
+                400, "bad video");
+        failure(() -> new MonitorSpec(Json.fields("streams", List.of(
+                Json.fields("url", "rtsp://cam.local/1", "unknown_field", true))), f.settings),
+                400, "bad streams");
+
         // WebRtcSessions credential splitting, origin, Basic auth, shared wall origin, slot routing
         String[] split = WebRtcSessions.splitUrlCredentials("http://admin:p%40ss+1@192.0.2.5:1984/api/webrtc?src=front");
         eq("http://192.0.2.5:1984/api/webrtc?src=front", split[0], "stripped whep url");
@@ -10026,6 +10163,1447 @@ public final class PureTest {
         eq(false, AnnounceSpec.isBrokenTtsEngine(null), "null not broken");
 
         pass("chooseTtsEngine: skips com.ivona.tts.oem, keeps healthy default, prefers Google then Pico, rotates on failure");
+    }
+
+    private static String sha256Hex(String input) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes(input));
+        StringBuilder hex = new StringBuilder(64);
+        for (byte b : digest) hex.append(String.format(java.util.Locale.ROOT, "%02x", b));
+        return hex.toString();
+    }
+
+    private static String randomBootstrapSecret(SecureRandom random) {
+        byte[] raw = new byte[32];
+        random.nextBytes(raw);
+        return "hb_" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+    }
+
+    private static String randomHex16(SecureRandom random) {
+        byte[] raw = new byte[16];
+        random.nextBytes(raw);
+        StringBuilder hex = new StringBuilder(32);
+        for (byte b : raw) hex.append(String.format(java.util.Locale.ROOT, "%02x", b));
+        return hex.toString();
+    }
+
+    /** PLAN-20261218-remote-pairing T03: remote_pairing_v1 bootstrap and admin-delegated invites. */
+    static void remotePairing() throws Exception {
+        Fake f = new Fake();
+        SecureRandom rng = new SecureRandom();
+
+        // (a) Capability flags on /v1/info (without leaking armed state) and route method guards.
+        Map<String, Object> infoBefore = ok(f.request("GET", "/v1/info", "", ""));
+        eq(true, infoBefore.get("remote_pairing_v1"), "info advertises remote_pairing_v1");
+        error(f.request("GET", "/v1/pair/redeem", "", ""), 401, "unauthorized");
+
+        // (b) armBootstrap validation bounds.
+        String secret1 = randomBootstrapSecret(rng);
+        String hash1 = sha256Hex("bootstrap\0" + secret1);
+        String nonce1 = randomHex16(rng);
+        eq(false, f.auth.armBootstrap(null, nonce1, 600, null), "null hash rejected");
+        eq(false, f.auth.armBootstrap(hash1.toUpperCase(java.util.Locale.ROOT), nonce1, 600, null), "uppercase hash rejected");
+        eq(false, f.auth.armBootstrap(hash1.substring(0, 63), nonce1, 600, null), "short hash rejected");
+        eq(false, f.auth.armBootstrap(hash1, null, 600, null), "null nonce rejected");
+        eq(false, f.auth.armBootstrap(hash1, nonce1.toUpperCase(java.util.Locale.ROOT), 600, null), "uppercase nonce rejected");
+        eq(false, f.auth.armBootstrap(hash1, nonce1.substring(0, 31), 600, null), "short nonce rejected");
+        eq(false, f.auth.armBootstrap(hash1, nonce1, 29, null), "ttl < 30 rejected");
+        eq(false, f.auth.armBootstrap(hash1, nonce1, 601, null), "ttl > 600 rejected");
+        eq(false, f.auth.armBootstrap(hash1, nonce1, 600, "   "), "blank bound client rejected");
+        eq(false, f.auth.armBootstrap(hash1, nonce1, 600, "a".repeat(65)), "overlong bound client rejected");
+
+        // (c) /v1/pair/redeem validation & error precedence before any bootstrap is armed.
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "  ", "secret", secret1))),
+                400, "bad client");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "HA", "secret", "hx_" + secret1.substring(3)))),
+                400, "bad secret");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "HA", "secret", "hb_short"))),
+                400, "bad secret");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "HA", "secret", secret1, "role", "owner"))),
+                400, "bad role");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "HA", "secret", secret1, "role", null))),
+                400, "bad role");
+        f.enabled = false;
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "HA", "secret", secret1))),
+                403, "pairing disabled");
+        f.enabled = true;
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "HA", "secret", secret1))),
+                404, "no pairing");
+
+        // (d) Bootstrap happy path (headless: screen off, overlay disallowed), bound client & role checks.
+        f.screen = false;
+        f.overlay = false;
+        eq(true, f.auth.armBootstrap(hash1, nonce1, 600, "  Home Assistant  "), "arm bootstrap");
+        eq(infoBefore, ok(f.request("GET", "/v1/info", "", "")), "info does not leak armed bootstrap");
+        String wrongHb = randomBootstrapSecret(rng);
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Home Assistant", "secret", wrongHb))),
+                403, "wrong secret");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Other", "secret", secret1))),
+                403, "wrong secret");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Home Assistant", "secret", secret1, "role", "sender"))),
+                403, "wrong secret");
+
+        long cursor = f.events.latest();
+        Map<String, Object> bootReply = ok(f.request("POST", "/v1/pair/redeem", "",
+                Json.stringify(Json.fields("client", "  Home Assistant  ", "secret", secret1))));
+        String adminToken = (String) bootReply.get("token");
+        check(adminToken != null && adminToken.matches("[A-Za-z0-9_-]{43}"), "bootstrap token format");
+        eq("device", bootReply.get("id"), "bootstrap reply device id");
+        eq("bootstrap", bootReply.get("method"), "bootstrap reply method");
+        eq(null, bootReply.get("role"), "admin bootstrap omits role");
+        eq("Home Assistant", f.paired, "headless showPaired called");
+        check(!f.saved.contains(secret1) && !f.saved.contains(adminToken), "no plaintext bootstrap or bearer token on disk");
+        List<?> bootEvents = f.since(cursor);
+        eq(1, bootEvents.size(), "bootstrap emitted one paired event");
+        Map<?, ?> bootEv = (Map<?, ?>) bootEvents.get(0);
+        eq("client.paired", bootEv.get("type"), "bootstrap event type");
+        eq("Home Assistant", bootEv.get("client"), "bootstrap event client");
+        eq("bootstrap", bootEv.get("method"), "bootstrap event method");
+        check(!Json.stringify(bootEvents).contains(secret1), "no bootstrap secret in events");
+
+        // Verify /v1/status remote_pairing_v1 and method guards on authenticated admin.
+        String adminAuth = bearer(adminToken);
+        eq(true, ok(f.request("GET", "/v1/status", adminAuth, "")).get("remote_pairing_v1"), "status remote_pairing_v1");
+        error(f.request("GET", "/v1/pair/redeem", adminAuth, ""), 405, "method not allowed");
+        error(f.request("GET", "/v1/clients/invite", adminAuth, ""), 405, "method not allowed");
+        error(f.request("POST", "/v1/clients/invites", adminAuth, "{}"), 405, "method not allowed");
+        error(f.request("GET", "/v1/clients/invites/deadbeef", adminAuth, ""), 405, "method not allowed");
+
+        // Already-paired TV rejects armBootstrap and hb_ redemption with 409 already paired.
+        String secret2 = randomBootstrapSecret(rng);
+        String hash2 = sha256Hex("bootstrap\0" + secret2);
+        String nonce2 = randomHex16(rng);
+        eq(false, f.auth.armBootstrap(hash2, nonce2, 600, null), "armBootstrap refused when already paired");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Other", "secret", secret2))),
+                409, "already paired");
+
+        // (e) auth.json round-trip & consumed nonce replay 410 after client unpairs and service restarts.
+        Map<String, Object> savedDoc = Json.parse(f.saved);
+        eq(List.of(nonce1), savedDoc.get("consumed_bootstrap_nonces"), "consumed nonce persisted in auth.json");
+        ok(f.request("DELETE", "/v1/clients/self", adminAuth, ""));
+        f.restart();
+        eq(false, f.auth.armBootstrap(hash1, nonce1, 600, null), "consumed nonce cannot re-arm after restart");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Home Assistant", "secret", secret1))),
+                410, "pairing expired");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Home Assistant", "secret", secret1))),
+                404, "no pairing");
+
+        // Bootstrap TTL expiry -> 410 pairing expired, then 404 no pairing.
+        eq(true, f.auth.armBootstrap(hash2, nonce2, 30, null), "arm fresh bootstrap");
+        f.now += 30000L;
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "HA", "secret", secret2))),
+                410, "pairing expired");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "HA", "secret", secret2))),
+                404, "no pairing");
+
+        // Malformed consumed_bootstrap_nonces in auth.json is ignored without breaking clients.
+        f.screen = true;
+        f.overlay = true;
+        adminToken = f.issue("Admin");
+        adminAuth = bearer(adminToken);
+        Map<String, Object> corrupted = Json.parse(f.saved);
+        corrupted.put("consumed_bootstrap_nonces", "not-a-list");
+        f.saved = Json.stringify(corrupted);
+        f.restart();
+        ok(f.request("GET", "/v1/status", adminAuth, ""));
+
+        // (f) Admin-delegated invites: validation, creation, list, revoke, max-4, all 4 roles, non-escalation.
+        error(f.request("POST", "/v1/clients/invite", "", Json.stringify(Json.fields("role", "sender"))), 401, "unauthorized");
+        error(f.request("POST", "/v1/clients/invite", adminAuth, "{}"), 400, "bad role");
+        error(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "root"))), 400, "bad role");
+        error(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender", "ttl", 29))), 400, "bad request");
+        error(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender", "ttl", 601))), 400, "bad request");
+        error(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender", "ttl", 60.5))), 400, "bad request");
+        error(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender", "ttl", "300"))), 400, "bad request");
+        error(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender", "client", "  "))), 400, "bad client");
+
+        cursor = f.events.latest();
+        Map<String, Object> inv1 = ok(f.request("POST", "/v1/clients/invite", adminAuth,
+                Json.stringify(Json.fields("role", "manager", "client", "  Phone Mgr  ", "ttl", 120))));
+        String inv1Id = (String) inv1.get("id");
+        String inv1Secret = (String) inv1.get("invite");
+        check(inv1Id != null && inv1Id.matches("[0-9a-f]{8}"), "invite id 8-hex");
+        check(inv1Secret != null && inv1Secret.matches("hi_[A-Za-z0-9_-]{43}"), "invite secret format");
+        eq("manager", inv1.get("role"), "invite role");
+        eq(120.0, inv1.get("expires_in"), "invite ttl");
+        eq("Phone Mgr", inv1.get("client"), "invite bound client");
+        eq(f.certSha256(), inv1.get("cert_sha256"), "invite cert_sha256");
+        eq(TlsIdentity.grouped(f.certSha256()), inv1.get("fingerprint"), "invite grouped fingerprint");
+        check(!f.saved.contains(inv1Secret) && !f.saved.contains(inv1Id), "invites stay memory-only");
+        List<?> invEvents = f.since(cursor);
+        eq(1, invEvents.size(), "invite created event emitted");
+        Map<?, ?> invEv = (Map<?, ?>) invEvents.get(0);
+        eq("client.invite_created", invEv.get("type"), "invite event type");
+        eq(inv1Id, invEv.get("id"), "invite event id");
+        eq("manager", invEv.get("role"), "invite event role");
+        eq("Admin", invEv.get("by"), "invite event creator");
+        eq(120, invEv.get("expires_in"), "invite event ttl");
+        check(!Json.stringify(invEvents).contains(inv1Secret), "no invite secret in events");
+
+        // Max 4 active invites -> 5th returns 409 too many invites.
+        Map<String, Object> inv2 = ok(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender"))));
+        Map<String, Object> inv3 = ok(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "household"))));
+        Map<String, Object> inv4 = ok(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "admin"))));
+        error(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender"))), 409, "too many invites");
+
+        // GET /v1/clients/invites returns metadata without secrets.
+        Map<String, Object> listed = ok(f.request("GET", "/v1/clients/invites", adminAuth, ""));
+        List<?> inviteRows = (List<?>) listed.get("invites");
+        eq(4, inviteRows.size(), "4 active invites listed");
+        String listedJson = Json.stringify(listed);
+        for (Object secret : List.of(inv1Secret, inv2.get("invite"), inv3.get("invite"), inv4.get("invite"))) {
+            check(!listedJson.contains((String) secret), "list invites never leaks secret");
+        }
+        eq(inv1Id, ((Map<?, ?>) inviteRows.get(0)).get("id"), "first listed invite id");
+        eq("Admin", ((Map<?, ?>) inviteRows.get(0)).get("created_by"), "created_by");
+        eq("Phone Mgr", ((Map<?, ?>) inviteRows.get(0)).get("client"), "bound client in list");
+        eq(null, ((Map<?, ?>) inviteRows.get(1)).get("client"), "unbound invite omits client");
+
+        // Revoke single invite by ID, unknown invite 404, bad ID format 404.
+        ok(f.request("DELETE", "/v1/clients/invites/" + inv2.get("id"), adminAuth, ""));
+        error(f.request("DELETE", "/v1/clients/invites/" + inv2.get("id"), adminAuth, ""), 404, "unknown invite");
+        error(f.request("DELETE", "/v1/clients/invites/not8hex", adminAuth, ""), 404, "unknown path");
+        eq(3, ((List<?>) ok(f.request("GET", "/v1/clients/invites", adminAuth, "")).get("invites")).size(), "3 invites left");
+
+        // Redeem manager invite (headless, checking bound client & role mismatch first).
+        f.screen = false;
+        f.overlay = false;
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Wrong", "secret", inv1Secret))),
+                403, "wrong secret");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Phone Mgr", "secret", inv1Secret, "role", "admin"))),
+                403, "wrong secret");
+        cursor = f.events.latest();
+        Map<String, Object> mgrPaired = ok(f.request("POST", "/v1/pair/redeem", "",
+                Json.stringify(Json.fields("client", "Phone Mgr", "secret", inv1Secret, "role", "manager"))));
+        String mgrToken = (String) mgrPaired.get("token");
+        eq("invite", mgrPaired.get("method"), "invite redeem method");
+        eq("manager", mgrPaired.get("role"), "invite redeem role");
+        eq("device", mgrPaired.get("id"), "invite redeem id");
+        Map<?, ?> mgrEv = (Map<?, ?>) f.since(cursor).get(0);
+        eq("client.paired", mgrEv.get("type"), "invite paired event");
+        eq("invite", mgrEv.get("method"), "invite paired event method");
+        eq("manager", mgrEv.get("role"), "invite paired event role");
+
+        // Redeem household & admin invites; single-use replay fails.
+        Map<String, Object> housePaired = ok(f.request("POST", "/v1/pair/redeem", "",
+                Json.stringify(Json.fields("client", "Tablet", "secret", inv3.get("invite")))));
+        eq("household", housePaired.get("role"), "household role");
+        String houseToken = (String) housePaired.get("token");
+        Map<String, Object> admin2Paired = ok(f.request("POST", "/v1/pair/redeem", "",
+                Json.stringify(Json.fields("client", "Admin2", "secret", inv4.get("invite")))));
+        eq(null, admin2Paired.get("role"), "admin invite omits role in reply");
+        eq("invite", admin2Paired.get("method"), "admin invite method");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Replay", "secret", inv4.get("invite")))),
+                404, "no pairing");
+
+        // (g) Manager non-escalation & Sender/Household 403 access denied.
+        String mgrAuth = bearer(mgrToken);
+        error(f.request("POST", "/v1/clients/invite", mgrAuth, Json.stringify(Json.fields("role", "admin"))),
+                403, "access denied");
+        Map<String, Object> mgrSenderInv = ok(f.request("POST", "/v1/clients/invite", mgrAuth,
+                Json.stringify(Json.fields("role", "sender", "ttl", 30))));
+        String senderToken = (String) ok(f.request("POST", "/v1/pair/redeem", "",
+                Json.stringify(Json.fields("client", "Phone Sender", "secret", mgrSenderInv.get("invite"))))).get("token");
+        for (String lowAuth : List.of(bearer(senderToken), bearer(houseToken))) {
+            error(f.request("POST", "/v1/clients/invite", lowAuth, Json.stringify(Json.fields("role", "sender"))), 403, "access denied");
+            error(f.request("GET", "/v1/clients/invites", lowAuth, ""), 403, "access denied");
+            error(f.request("DELETE", "/v1/clients/invites", lowAuth, ""), 403, "access denied");
+            error(f.request("DELETE", "/v1/clients/invites/deadbeef", lowAuth, ""), 403, "access denied");
+        }
+
+        // Manager can create, list, and bulk-revoke invites.
+        ok(f.request("POST", "/v1/clients/invite", mgrAuth, Json.stringify(Json.fields("role", "manager"))));
+        ok(f.request("POST", "/v1/clients/invite", mgrAuth, Json.stringify(Json.fields("role", "household"))));
+        eq(2.0, ok(f.request("DELETE", "/v1/clients/invites", mgrAuth, "")).get("revoked"), "bulk revoke count");
+        eq(0, ((List<?>) ok(f.request("GET", "/v1/clients/invites", mgrAuth, "")).get("invites")).size(), "empty after revoke all");
+
+        // Invite expiry -> 410 pairing expired, then 404 no pairing.
+        Map<String, Object> shortInv = ok(f.request("POST", "/v1/clients/invite", adminAuth,
+                Json.stringify(Json.fields("role", "sender", "ttl", 30))));
+        f.now += 30000L;
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Late", "secret", shortInv.get("invite")))),
+                410, "pairing expired");
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Late", "secret", shortInv.get("invite")))),
+                404, "no pairing");
+
+        // (h) Shared lockout: 5 wrong remote attempts clear pending invites + interactive code and lock for 60s.
+        f.screen = true;
+        f.overlay = true;
+        ok(f.start("Interactive"));
+        ok(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender"))));
+        String badHi = "hi_" + secret1.substring(3);
+        for (int i = 0; i < 5; i++) {
+            error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Attacker", "secret", badHi))),
+                    403, "wrong secret");
+        }
+        eq(null, f.displayed, "lockout clears pending interactive code");
+        eq(0, ((List<?>) ok(f.request("GET", "/v1/clients/invites", adminAuth, "")).get("invites")).size(), "lockout clears pending invites");
+        f.now += 59999L;
+        error(f.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Attacker", "secret", badHi))),
+                429, "try later");
+        error(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender"))),
+                429, "try later");
+        error(f.start("Interactive"), 429, "try later");
+        f.now += 1L;
+        ok(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender"))));
+
+        // (i) Atomic persist rollback for bootstrap and invite; removing all clients clears invites; closed -> 503.
+        boolean[] failPersist = {false};
+        Fake rollbackFake = new Fake();
+        EventLog rbEvents = new EventLog(() -> rollbackFake.now, rng);
+        Backend rbBackend = new Backend() {
+            public String certSha256() { return rollbackFake.certSha256(); }
+            public String pinSha256() { return rollbackFake.pinSha256(); }
+            public int tlsFailures() { return 0; }
+            public Map<String, Object> statusFields() { return rollbackFake.statusFields(); }
+            public EventLog events() { return rbEvents; }
+            public boolean soundPlaying() { return false; }
+            public void ownVideoAudio(long generation, boolean playing) {}
+            public void playCardSound(String sound, int volume) {}
+            public void testChime(int volume) {}
+            public boolean screenOn() { return false; }
+            public boolean overlayAllowed() { return false; }
+            public boolean pairingAllowed() { return true; }
+            public Map<String, Object> remoteKeys() { return rollbackFake.remoteKeys(); }
+            public void pauseRemoteKeys(boolean paused) {}
+            public Map<String, Object> putRemoteKeys(Map<String, Object> body) { return body; }
+            public Map<String, Object> learnRemoteKey(int timeoutSeconds) { throw new Api.Failure(408, "no key"); }
+            public boolean showPairingCode(String client, String code, int seconds, Auth.Role role) { return false; }
+            public void hidePairingCode() {}
+            public void showPaired(String client) { rollbackFake.paired = client; }
+            public void persistAuth(String json) {
+                if (failPersist[0]) throw new Api.Failure(500, "credential store failed");
+                rollbackFake.saved = json;
+            }
+            public long clipSize(String key) { return -1; }
+            public boolean putClip(String key, byte[] body) { return false; }
+            public Map<String, Object> announce(AnnounceSpec spec) { return Json.fields("ok", true); }
+            public Object admissionLock() { return rollbackFake.admission; }
+            public Object checkSpeech(AnnounceSpec spec, boolean journalFull) { return spec; }
+            public void queueSpeech(Object checked, String job, CardSpec owned, long generation) {}
+            public void stop() {}
+        };
+        Auth rbAuth = new Auth(rbBackend, rbEvents, () -> rollbackFake.now, rng);
+        String rbSecret = randomBootstrapSecret(rng);
+        String rbNonce = randomHex16(rng);
+        eq(true, rbAuth.armBootstrap(sha256Hex("bootstrap\0" + rbSecret), rbNonce, 600, null), "rollback arm");
+        failPersist[0] = true;
+        failure(() -> rbAuth.redeemRemoteSecret("HA", rbSecret, null), 500, "credential store failed");
+        eq(0, rbAuth.clients().size(), "bootstrap persist failure rolls back client");
+        failPersist[0] = false;
+        Auth.RedemptionResult rbOk = rbAuth.redeemRemoteSecret("HA", rbSecret, null);
+        eq("bootstrap", rbOk.method, "bootstrap succeeds after rollback");
+        Auth.Client rbAdmin = rbAuth.authorize("Bearer " + rbOk.token);
+        Map<String, Object> rbInv = rbAuth.createInvite(rbAdmin, "sender", null, 300);
+        failPersist[0] = true;
+        failure(() -> rbAuth.redeemRemoteSecret("Phone", rbInv.get("invite"), null), 500, "credential store failed");
+        eq(1, rbAuth.clients().size(), "invite persist failure rolls back client");
+        eq(1, rbAuth.listInvites().size(), "invite persist failure restores invite");
+        failPersist[0] = false;
+        // Removing all clients clears active invites.
+        rbAuth.remove(rbAdmin);
+        eq(0, rbAuth.listInvites().size(), "removing last client clears active invites");
+        // FIFO cap 16 for consumed_bootstrap_nonces.
+        String firstNonce = rbNonce;
+        String latestNonce = rbNonce;
+        for (int i = 0; i < 16; i++) {
+            String s = randomBootstrapSecret(rng);
+            latestNonce = randomHex16(rng);
+            eq(true, rbAuth.armBootstrap(sha256Hex("bootstrap\0" + s), latestNonce, 600, null), "fifo arm " + i);
+            Auth.RedemptionResult res = rbAuth.redeemRemoteSecret("HA" + i, s, null);
+            rbAuth.remove(rbAuth.authorize("Bearer " + res.token));
+        }
+        List<?> nonces = (List<?>) Json.parse(rollbackFake.saved).get("consumed_bootstrap_nonces");
+        eq(16, nonces.size(), "consumed_bootstrap_nonces capped at 16");
+        check(!nonces.contains(firstNonce) && nonces.contains(latestNonce), "oldest nonce evicted FIFO");
+        // Closed Auth returns 503 service stopped.
+        rbAuth.close();
+        failure(() -> rbAuth.redeemRemoteSecret("HA", rbSecret, null), 503, "service stopped");
+
+        // (j) Capacity 16 -> 409 too many clients (takes precedence over already paired on hb_).
+        Fake full = new Fake();
+        String fullAdmin = bearer(full.issue("admin0"));
+        for (int i = 1; i < 16; i++) full.issue("client" + i);
+        error(full.request("POST", "/v1/clients/invite", fullAdmin, Json.stringify(Json.fields("role", "sender"))),
+                409, "too many clients");
+        error(full.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Extra", "secret", secret1))),
+                409, "too many clients");
+        error(full.request("POST", "/v1/pair/redeem", "", Json.stringify(Json.fields("client", "Extra", "secret", badHi))),
+                409, "too many clients");
+
+        pass("remotePairing: remote_pairing_v1 bootstrap, invites, non-escalation, replay, lockout, rollback and auth.json round-trip");
+    }
+
+    /** PLAN-20261218-cross-platform-diagnostics T01: herald_diag_v1 Android TV receiver diagnostics. */
+    @SuppressWarnings("unchecked")
+    static void testDiagnostics() throws Exception {
+        // (1) Canonical golden privacy fixture & strict allowlist normalization.
+        long[] clock = {1_000_000L};
+        Map<String, Object> hostilePlatform = new LinkedHashMap<>();
+        hostilePlatform.put("os", "android");
+        hostilePlatform.put("os_version", "192.0.2.1");
+        hostilePlatform.put("arch", "arm64");
+        hostilePlatform.put("edition", "standard");
+        hostilePlatform.put("api_level", 34);
+        hostilePlatform.put("webview_available", true);
+        hostilePlatform.put("webview_major", 131);
+        hostilePlatform.put("surface_paths", Arrays.asList("TextureView", "WebView", "ImageView", "other", "evil"));
+        hostilePlatform.put("card_id", "front_door");
+        hostilePlatform.put("url", "rtsp://user:pass@10.0.0.5/live");
+        hostilePlatform.put("extra_secret", "tok_123");
+        MediaDiagnostics goldenDiag = new MediaDiagnostics(() -> clock[0], hostilePlatform,
+                () -> Json.fields("probed", true, "h264", true, "h264_hw", true, "h264_sw", true,
+                        "extra_secret", "tok_123", "card_id", "front_door"));
+        MediaDiagnostics.Attempt goldenAttempt = goldenDiag.startAttempt("card", "rtsp", "exoplayer");
+        goldenAttempt.surfacePath("TextureView");
+        goldenAttempt.stageAtOffset("start", 0);
+        goldenAttempt.stageAtOffset("offer", 42);
+        goldenAttempt.stageAtOffset("first_frame", 1250);
+        goldenAttempt.stageAtOffset("evil_stage", 5);
+        goldenAttempt.stageAtOffset("offer_neg", -1);
+        goldenAttempt.stageAtOffset("answer", -1);
+        goldenAttempt.sample(Json.fields(
+                "codec", "h264", "hw_decoder", true, "width", 1280, "height", 720, "fps", 25,
+                "card_id", "front_door", "url", "rtsp://user:pass@10.0.0.5/live", "extra_secret", "tok_123"));
+        goldenAttempt.complete("failed_after_frame", "rtsp://10.0.0.5 refused");
+
+        Map<String, Object> goldenSnap = goldenDiag.snapshot();
+        String goldenJson = Json.stringify(goldenSnap);
+        for (String forbidden : Arrays.asList("192.0.2.1", "front_door", "rtsp://", "user:pass",
+                "10.0.0.5", "evil_stage", "offer_neg", "tok_123")) {
+            check(!goldenJson.contains(forbidden), "golden fixture leaks " + forbidden + ": " + goldenJson);
+        }
+        eq("herald_diag_v1", goldenSnap.get("schema"), "golden schema");
+        eq(true, goldenSnap.get("ok"), "golden ok");
+        Map<String, Object> gPlatform = (Map<String, Object>) goldenSnap.get("platform");
+        eq("unknown", gPlatform.get("os_version"), "golden hostile os_version normalized");
+        eq(List.of("TextureView", "WebView", "ImageView"), gPlatform.get("surface_paths"), "surface_paths excludes other/evil");
+        List<Map<String, Object>> gAttempts = (List<Map<String, Object>>) goldenSnap.get("media_attempts");
+        eq(1, gAttempts.size(), "one golden attempt");
+        Map<String, Object> gAtt = gAttempts.get(0);
+        eq("unknown", gAtt.get("failure_reason"), "golden hostile failure_reason normalized");
+        eq(Json.fields("start", 0L, "offer", 42L, "first_frame", 1250L), gAtt.get("stages_ms"), "golden stages_ms");
+        eq("first_frame", gAtt.get("furthest_stage"), "golden furthest_stage");
+        eq(1250L, gAtt.get("first_frame_ms"), "golden first_frame_ms");
+        eq("h264", gAtt.get("codec"), "golden codec");
+        eq(true, gAtt.get("hw_decoder"), "golden hw_decoder");
+        eq(1280, gAtt.get("width"), "golden width");
+        eq(720, gAtt.get("height"), "golden height");
+        eq(25, gAtt.get("fps"), "golden fps");
+        eq(null, goldenSnap.get("last_probe"), "last_probe initially null");
+
+        // Helper normalizers.
+        eq("14", MediaDiagnostics.normalizeAndroidRelease("14"), "android release major");
+        eq("8.1", MediaDiagnostics.normalizeAndroidRelease("8.1.0"), "android release major.minor.patch");
+        eq("unknown", MediaDiagnostics.normalizeAndroidRelease("192.0.2.1"), "android release rejects ipv4");
+        eq("unknown", MediaDiagnostics.normalizeAndroidRelease("14-beta"), "android release rejects suffix");
+        eq("arm64", MediaDiagnostics.normalizeArch("arm64-v8a"), "arch arm64-v8a");
+        eq("arm", MediaDiagnostics.normalizeArch("armeabi-v7a"), "arch armeabi-v7a");
+        eq("x86_64", MediaDiagnostics.normalizeArch("x86_64"), "arch x86_64");
+        eq("unknown", MediaDiagnostics.normalizeArch("mips"), "arch unknown");
+        eq(131, MediaDiagnostics.parseMajorVersion("131.0.6778.200"), "webview major");
+        eq(null, MediaDiagnostics.parseMajorVersion("bad"), "webview bad version");
+        eq(null, MediaDiagnostics.parseMajorVersion(null), "webview null version");
+        eq("rtsps", MediaDiagnostics.transportForVideo(Json.fields("url", "rtsps://10.0.0.5:7441/s")), "transport rtsps");
+        eq("rtsp", MediaDiagnostics.transportForVideo(Json.fields("url", "rtsp://10.0.0.5:554/s")), "transport rtsp");
+        eq("hls", MediaDiagnostics.transportForVideo(Json.fields("url", "https://cam.local/live/index.m3u8?k=1")), "transport hls");
+        eq("direct", MediaDiagnostics.transportForVideo(Json.fields("url", "http://cam.local/stream.mp4")), "transport direct");
+        eq("webrtc", MediaDiagnostics.transportForVideo(Json.fields("webrtc", Json.fields("token", "1~abc"))), "transport webrtc");
+        eq("whep", MediaDiagnostics.transportForVideo(Json.fields("whep", "http://cam.local/whep")), "transport whep");
+
+        // (2) CameraPerf log==null (zero logcat/JSON/SHA-256 work), pre-attempt exclusion, milestone ladder,
+        //     stall counting before dedup, delta accumulation (reset==1 ignored, no hw/efficient inference,
+        //     no delta/absolute mixing), stage cap <= 24, and idempotent terminal complete().
+        clock[0] = 5_000L;
+        MediaDiagnostics lifeDiag = new MediaDiagnostics(() -> clock[0],
+                MediaDiagnostics.platform("android", "14", 34, "arm64", "standard", true, 130,
+                        List.of("TextureView", "WebView", "ImageView")));
+        CameraPerf.Window silentWindow = new CameraPerf.Window(() -> clock[0], null, lifeDiag);
+        clock[0] += 50;
+        silentWindow.attach();
+        CameraPerf.Tile silentTile = new CameraPerf.Tile(silentWindow, 0, 0, 0, "broker", "card", "monitor", "webrtc");
+        clock[0] += 100;
+        CameraPerf perf = silentTile.start();
+        perf.bind("SECRET_TOKEN_should_not_be_hashed_123456", 9);
+        MediaDiagnostics.Attempt att = perf.attempt();
+        att.engine("webview");
+        att.surfacePath("WebView");
+        clock[0] += 30; perf.stage("offer");
+        clock[0] += 20; perf.stage("gather_ready");
+        clock[0] += 10; perf.stage("gather_cap"); // equal rank: must not overwrite gather_ready
+        clock[0] += 40; perf.stage("answer");
+        clock[0] += 10; perf.stage("page"); // earlier rank: must not regress furthest_stage
+        clock[0] += 100; perf.stage("stall");
+        clock[0] += 200; perf.stage("stall"); // second stall increments counter before stages_ms dedup
+        // Reset interval: deltas ignored, instantaneous fields still applied; hw_decoder NOT inferred from efficient.
+        perf.sample(Json.fields("origin", 1, "reset", 1, "packets", 99, "lost", 9, "decoded", 50,
+                "dropped", 5, "keys", 3, "freezes", 2, "shown", 40, "codec", 1, "efficient", 1,
+                "width", 1920, "height", 1080, "fps", 30, "jitter_us", 12000, "decode_us", 3500, "buffer_us", 21000));
+        clock[0] += 1000;
+        perf.sample(Json.fields("origin", 1, "reset", 0, "packets", 10, "lost", 2, "decoded", 8,
+                "dropped", 1, "keys", 1, "freezes", 1, "shown", 7, "jitter_us", 15000, "decode_us", 4500, "buffer_us", 32000));
+        clock[0] += 1000;
+        perf.sample(Json.fields("origin", 1, "reset", 0, "packets", 20, "lost", 1, "decoded", 12,
+                "dropped", 0, "keys", 2, "freezes", 0, "shown", 11));
+        att.frames(9999); // Must NOT mix absolute count into delta mode!
+        clock[0] += 50; perf.stage("presented");
+        clock[0] += 50; perf.stage("failure"); // Must NOT overwrite furthest_stage!
+        att.complete("ended", null);
+        att.complete("timeout", "connect"); // Idempotent: ignored after terminal outcome
+        att.stage("first_frame"); // Ignored after terminal outcome
+
+        Map<String, Object> attRow = ((List<Map<String, Object>>) lifeDiag.snapshot().get("media_attempts")).get(0);
+        eq("monitor", attRow.get("mode"), "monitor mode normalized");
+        eq("webrtc", attRow.get("transport"), "webrtc transport");
+        eq("webview", attRow.get("engine"), "webview engine");
+        eq("ended", attRow.get("outcome"), "idempotent terminal ended");
+        eq(null, attRow.get("failure_reason"), "no failure reason after ended");
+        eq("presented", attRow.get("furthest_stage"), "furthest_stage monotonic and not overwritten by failure");
+        Map<String, Object> attStages = (Map<String, Object>) attRow.get("stages_ms");
+        check(!attStages.containsKey("admit") && !attStages.containsKey("attach") && !attStages.containsKey("arrive"),
+                "pre-attempt stages excluded from stages_ms");
+        eq(0L, attStages.get("start"), "start offset 0");
+        eq(0L, attStages.get("create"), "create offset 0");
+        eq(210L, attStages.get("stall"), "first stall offset kept");
+        eq(2L, attRow.get("stalls"), "stall counter incremented before dedup");
+        eq(30L, attRow.get("packets_received"), "reset==1 ignored, deltas accumulated");
+        eq(3L, attRow.get("packets_lost"), "packets_lost accumulated");
+        eq(20L, attRow.get("frames_decoded"), "frames_decoded accumulated");
+        eq(1L, attRow.get("frames_dropped"), "frames_dropped accumulated");
+        eq(3L, attRow.get("keyframes"), "keyframes accumulated");
+        eq(1L, attRow.get("freezes"), "freezes accumulated");
+        eq(18L, attRow.get("frames_rendered"), "WebRTC shown deltas accumulated without absolute mixing");
+        eq("h264", attRow.get("codec"), "codec 1 -> h264");
+        eq(null, attRow.get("hw_decoder"), "hw_decoder never inferred from power_efficient");
+        eq(true, attRow.get("power_efficient"), "power_efficient recorded independently");
+        eq(15, attRow.get("jitter_ms"), "jitter_us -> ms");
+        eq(4, attRow.get("decode_avg_ms"), "decode_us -> ms");
+        eq(32, attRow.get("buffer_avg_ms"), "buffer_us -> ms");
+
+        // ExoPlayer origin==3 released + fallback to output, and MJPEG absolute frames isolation.
+        MediaDiagnostics.Attempt exoAtt = lifeDiag.startAttempt("card", "rtsp", "exoplayer");
+        exoAtt.sample(Json.fields("origin", 3, "reset", 0, "released", 12, "output", 15, "dropped", 2, "codec", 5, "hw", 1));
+        exoAtt.sample(Json.fields("origin", 3, "reset", 0, "released", null, "output", 5, "dropped", 1));
+        exoAtt.rtspSetup("added");
+        exoAtt.softwareRetry(true);
+        exoAtt.mutedRetry(true);
+        exoAtt.complete("ended", null);
+        Map<String, Object> exoRow = ((List<Map<String, Object>>) lifeDiag.snapshot().get("media_attempts")).get(1);
+        eq(17L, exoRow.get("frames_rendered"), "exo released + fallback output");
+        eq(3L, exoRow.get("frames_dropped"), "exo dropped");
+        eq("h265", exoRow.get("codec"), "codec 5 -> h265");
+        eq(true, exoRow.get("hw_decoder"), "hw 1 -> true");
+        eq("added", exoRow.get("rtsp_setup"), "rtsp_setup");
+        eq(true, exoRow.get("software_retry"), "software_retry");
+        eq(true, exoRow.get("muted_retry"), "muted_retry");
+
+        MediaDiagnostics.Attempt mjpegAtt = lifeDiag.startAttempt("card", "fallback", "mjpeg");
+        mjpegAtt.fallbackFrom("rtsp");
+        mjpegAtt.frames(5);
+        mjpegAtt.frames(3);
+        mjpegAtt.frames(10);
+        mjpegAtt.sample(Json.fields("origin", 3, "reset", 0, "released", 50)); // must not mix delta into absolute
+        mjpegAtt.complete("ended", null);
+        Map<String, Object> mjpegRow = ((List<Map<String, Object>>) lifeDiag.snapshot().get("media_attempts")).get(2);
+        eq("rtsp", mjpegRow.get("fallback_from"), "fallback_from");
+        eq(10L, mjpegRow.get("frames_rendered"), "absolute latch without delta mixing");
+
+        // stages_ms <= 24 cap even when all 29 stage names are fed.
+        MediaDiagnostics.Attempt manyStages = lifeDiag.startAttempt("wall", "webrtc", "webview");
+        String[] all29 = {"start", "create", "page", "peer", "ice_gathering", "offer", "gather_ready", "gather_cap",
+                "dispatch", "answer", "ice_connected", "dtls_connected", "connected", "track", "first_rtp", "packet",
+                "first_keyframe", "received", "first_segment", "decoded", "prepared", "playing_estimate",
+                "first_release", "presented", "first_frame", "stall", "stall_end", "timeout", "failure"};
+        for (int i = 0; i < all29.length; i++) manyStages.stageAtOffset(all29[i], i * 10L);
+        List<Map<String, Object>> lifeList = (List<Map<String, Object>>) lifeDiag.snapshot().get("media_attempts");
+        Map<String, Object> manyRow = lifeList.get(lifeList.size() - 1);
+        eq(24, ((Map<?, ?>) manyRow.get("stages_ms")).size(), "stages_ms capped at 24");
+        eq("first_frame", manyRow.get("furthest_stage"), "furthest_stage still advances past 24-stage map cap");
+        eq(1L, manyRow.get("stalls"), "stall counter still increments even when stages_ms is full");
+
+        // (3) FIFO 5-attempt eviction + detached handle no-op + seq wraparound (10_000_000 -> 1).
+        MediaDiagnostics ringDiag = new MediaDiagnostics(() -> clock[0],
+                MediaDiagnostics.platform("android", "14", 34, "arm64", "standard", true, 130,
+                        List.of("TextureView", "WebView", "ImageView")));
+        List<MediaDiagnostics.Attempt> created = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            clock[0] += 1000;
+            MediaDiagnostics.Attempt a = ringDiag.startAttempt("card", "direct", "exoplayer");
+            for (int s = 0; s < 15; s++) a.stageAtOffset(all29[s], s * 10L);
+            a.sample(Json.fields("origin", 3, "reset", 0, "released", 100, "dropped", 2,
+                    "width", 1920, "height", 1080, "fps", 30, "codec", 1, "hw", 1, "efficient", 1,
+                    "jitter_us", 8000, "decode_us", 2000, "buffer_us", 15000));
+            created.add(a);
+        }
+        MediaDiagnostics.Attempt evicted = created.get(0);
+        eq(true, evicted.isDetached(), "oldest attempt marked detached on 6th start");
+        eq(false, evicted.isActive(), "detached attempt is not active");
+        evicted.stage("first_frame");
+        evicted.complete("timeout", "connect"); // no-op on detached handle
+
+        List<Map<String, Object>> ringRows = (List<Map<String, Object>>) ringDiag.snapshot().get("media_attempts");
+        eq(5, ringRows.size(), "FIFO ring capped at 5 attempts");
+        eq(2, ringRows.get(0).get("seq"), "oldest remaining seq is 2");
+        eq(6, ringRows.get(4).get("seq"), "newest seq is 6");
+
+        // (4) Full snapshot <= 16384 bytes AND maxBytes serializer cap drops oldest copy entries without mutating live ring.
+        ringDiag.recordProbe(Json.fields("ok", true, "elapsed_ms", 120,
+                "checks", Json.fields("decoder_h264", "hw", "webview", "ok")), 120);
+        Map<String, Object> fullSnap = ringDiag.snapshot();
+        byte[] fullBytes = Json.stringify(fullSnap).getBytes(StandardCharsets.UTF_8);
+        check(fullBytes.length <= MediaDiagnostics.MAX_SNAPSHOT_BYTES,
+                "full 5-attempt snapshot fits <= 16384 bytes, got " + fullBytes.length);
+        eq(5, ((List<?>) fullSnap.get("media_attempts")).size(), "all 5 attempts present at 16384 budget");
+
+        int tightBudget = fullBytes.length - 100;
+        Map<String, Object> trimmedSnap = ringDiag.snapshot(tightBudget);
+        byte[] trimmedBytes = Json.stringify(trimmedSnap).getBytes(StandardCharsets.UTF_8);
+        check(trimmedBytes.length <= tightBudget, "trimmed snapshot respects maxBytes");
+        List<Map<String, Object>> trimmedRows = (List<Map<String, Object>>) trimmedSnap.get("media_attempts");
+        check(trimmedRows.size() < 5 && !trimmedRows.isEmpty(), "oldest attempts dropped from copy");
+        eq(6, trimmedRows.get(trimmedRows.size() - 1).get("seq"), "newest attempt retained after maxBytes trim");
+        eq(5, ((List<?>) ringDiag.snapshot().get("media_attempts")).size(),
+                "maxBytes trim never mutates live ring buffer");
+
+        // seq wraparound from MAX_SEQ -> 1.
+        ringDiag.setNextSeqForTest(MediaDiagnostics.MAX_SEQ);
+        MediaDiagnostics.Attempt wrapped = ringDiag.startAttempt("card", "direct", "exoplayer");
+        eq(1, wrapped.seq, "seq wraps from 10000000 to 1");
+
+        // (5) GET /v1/status diagnostics_v1=true + unified 8-step route precedence on /v1/diagnostics & /v1/diagnostics/probe.
+        Fake f = new Fake();
+        f.diagnostics = new MediaDiagnostics(() -> f.now,
+                MediaDiagnostics.platform("android", "14", 34, "arm64", "standard", true, 130,
+                        List.of("TextureView", "WebView", "ImageView")),
+                () -> Json.fields("probed", true, "h264", true, "h264_hw", true, "h264_sw", true));
+        f.probeGate = new MediaDiagnostics.ProbeGate(f.diagnostics, System::currentTimeMillis);
+        f.probeTask = deadlineMs -> Json.fields("ok", true, "elapsed_ms", 12,
+                "checks", Json.fields("decoder_h264", "hw", "webview", "ok"));
+
+        String adminToken = f.issue("Admin");
+        String adminAuth = bearer(adminToken);
+        Map<String, Object> mgrInv = ok(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "manager"))));
+        Map<String, Object> sndInv = ok(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "sender"))));
+        Map<String, Object> hhdInv = ok(f.request("POST", "/v1/clients/invite", adminAuth, Json.stringify(Json.fields("role", "household"))));
+        String mgrAuth = bearer((String) ok(f.request("POST", "/v1/pair/redeem", "",
+                Json.stringify(Json.fields("client", "Mgr", "secret", mgrInv.get("invite"))))).get("token"));
+        String senderAuth = bearer((String) ok(f.request("POST", "/v1/pair/redeem", "",
+                Json.stringify(Json.fields("client", "Snd", "secret", sndInv.get("invite"))))).get("token"));
+        String houseAuth = bearer((String) ok(f.request("POST", "/v1/pair/redeem", "",
+                Json.stringify(Json.fields("client", "Hhd", "secret", hhdInv.get("invite"))))).get("token"));
+
+        eq(true, ok(f.request("GET", "/v1/status", adminAuth, "")).get("diagnostics_v1"), "status advertises diagnostics_v1");
+        check(!ok(f.request("GET", "/v1/info", "", "")).containsKey("diagnostics_v1"), "/v1/info stays unauthenticated/unchanged");
+
+        // Precedence 1: bad HTTP head -> 400 bad request
+        error(run(f.api, stream("BADLINE\r\n\r\n")), 400, "bad request");
+        // Precedence 2: 65537 body -> 413 body too large EVEN WITH bad auth (on both routes)
+        String big65537 = "x".repeat(65537);
+        String exact65536 = " ".repeat(65534) + "{}";
+        error(f.request("GET", "/v1/diagnostics", bearer("invalid"), big65537), 413, "body too large");
+        error(f.request("POST", "/v1/diagnostics/probe", bearer("invalid"), big65537), 413, "body too large");
+        // Exact 65536 body passes size gate and hits 401 unauthorized when auth is invalid
+        error(f.request("POST", "/v1/diagnostics/probe", bearer("invalid"), exact65536), 401, "unauthorized");
+        // Precedence 3: missing/bad bearer -> 401 unauthorized
+        error(f.request("GET", "/v1/diagnostics", "", ""), 401, "unauthorized");
+        error(f.request("POST", "/v1/diagnostics/probe", "", ""), 401, "unauthorized");
+        // Precedence 4: sender & household -> 403 access denied (before 405 method check!)
+        for (String lowAuth : List.of(senderAuth, houseAuth)) {
+            error(f.request("GET", "/v1/diagnostics", lowAuth, ""), 403, "access denied");
+            error(f.request("POST", "/v1/diagnostics", lowAuth, ""), 403, "access denied");
+            error(f.request("POST", "/v1/diagnostics/probe", lowAuth, ""), 403, "access denied");
+            error(f.request("GET", "/v1/diagnostics/probe", lowAuth, ""), 403, "access denied");
+        }
+        // Admin and manager both succeed on GET /v1/diagnostics and POST /v1/diagnostics/probe
+        for (String okAuth : List.of(adminAuth, mgrAuth)) {
+            Map<String, Object> d = ok(f.request("GET", "/v1/diagnostics", okAuth, ""));
+            eq("herald_diag_v1", d.get("schema"), "GET /v1/diagnostics schema");
+            Map<String, Object> p = ok(f.request("POST", "/v1/diagnostics/probe", okAuth, ""));
+            eq("herald_diag_v1", p.get("schema"), "POST /v1/diagnostics/probe empty body schema");
+            Map<String, Object> inner = (Map<String, Object>) p.get("probe");
+            eq(true, inner.get("ok"), "probe.ok true");
+            eq(0.0, inner.get("age_s"), "direct POST probe age_s is 0");
+            ok(f.request("POST", "/v1/diagnostics/probe", okAuth, "{}"));
+        }
+        // Precedence 5: wrong method -> 405 method not allowed
+        error(f.request("POST", "/v1/diagnostics", adminAuth, "{}"), 405, "method not allowed");
+        error(f.request("GET", "/v1/diagnostics/probe", adminAuth, ""), 405, "method not allowed");
+        error(f.request("DELETE", "/v1/diagnostics/probe", adminAuth, ""), 405, "method not allowed");
+        // Precedence 6: body validation on POST /v1/diagnostics/probe
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, "{"), 400, "bad json");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, "[]"), 400, "bad json");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, "123"), 400, "bad json");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, "null"), 400, "bad json");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, "{\"extra\":true}"), 400, "bad request");
+
+        // Precedence 7: active video guard (409 busy) — and verify 405/400 precede 409!
+        f.post("plain", "title", "Text only");
+        eq(false, f.cards.hasActiveVideo(), "text card is not active video");
+        ok(f.request("POST", "/v1/diagnostics/probe", adminAuth, ""));
+        CardSpec liveVideo = videoSpec(f, Json.fields("url", "rtsp://fixture.invalid/live"));
+        f.cards.post(liveVideo);
+        eq(true, f.cards.hasActiveVideo(), "showing video card is active video");
+        error(f.request("GET", "/v1/diagnostics/probe", adminAuth, ""), 405, "method not allowed");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, "{\"k\":1}"), 400, "bad request");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, "{"), 400, "bad json");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, ""), 409, "busy");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, "{}"), 409, "busy");
+        // Screen off -> video card not showing -> hasActiveVideo false
+        f.screen = false;
+        eq(false, f.cards.hasActiveVideo(), "screen off means no showing video");
+        f.screen = true;
+        f.cards.delete(liveVideo.id);
+        eq(false, f.cards.hasActiveVideo(), "deleted video clears active video");
+        // Wall monitor counts as active video
+        MonitorSpec wallMon = new MonitorSpec(Json.fields("id", "wall1", "mode", "wall",
+                "streams", List.of(Json.fields("url", "rtsp://fixture.invalid/a"), Json.fields("url", "rtsp://fixture.invalid/b"))),
+                f.settings);
+        f.cards.postMonitor(wallMon);
+        eq(true, f.cards.hasActiveVideo(), "showing wall monitor is active video");
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, ""), 409, "busy");
+        f.cards.delete("wall1");
+        eq(false, f.cards.hasActiveVideo(), "deleted wall clears active video");
+
+        // (6) ProbeGate concurrency, timeout, late-worker non-overwrite, admission held until worker exit, and cancel().
+        MediaDiagnostics gateDiag = new MediaDiagnostics(System::currentTimeMillis,
+                MediaDiagnostics.platform("android", "14", 34, "arm64", "standard", true, 130,
+                        List.of("TextureView", "WebView", "ImageView")));
+        MediaDiagnostics.ProbeGate gate = new MediaDiagnostics.ProbeGate(gateDiag, System::currentTimeMillis);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch releaseWorker = new CountDownLatch(1);
+        CountDownLatch workerDone = new CountDownLatch(1);
+
+        f.diagnostics = gateDiag;
+        f.probeGate = gate;
+        f.probeTimeoutMs = 120L;
+        f.probeTask = deadlineMs -> {
+            entered.countDown();
+            try {
+                while (releaseWorker.getCount() > 0) {
+                    try { releaseWorker.await(5, TimeUnit.SECONDS); }
+                    catch (InterruptedException ignored) { /* Stay blocked until test explicitly releases. */ }
+                }
+                return Json.fields("ok", true, "elapsed_ms", 25,
+                        "checks", Json.fields("decoder_h264", "hw", "webview", "ok"));
+            } finally {
+                workerDone.countDown();
+            }
+        };
+
+        FutureTask<Reply> slowHttp = new FutureTask<>(() -> f.request("POST", "/v1/diagnostics/probe", adminAuth, ""));
+        Thread callerThread = new Thread(slowHttp, "test-probe-caller");
+        callerThread.start();
+        check(entered.await(3, TimeUnit.SECONDS), "probe worker started");
+        // Precedence 8: concurrent POST /v1/diagnostics/probe returns 409 busy while worker runs
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, ""), 409, "busy");
+
+        // Wait for caller 1 to hit the 120 ms timeout
+        Reply timedOutReply = slowHttp.get(3, TimeUnit.SECONDS);
+        Map<String, Object> timedOutBody = ok(timedOutReply);
+        Map<String, Object> timedOutProbe = (Map<String, Object>) timedOutBody.get("probe");
+        eq(false, timedOutProbe.get("ok"), "timeout probe.ok is false");
+        eq("timeout", timedOutProbe.get("failure_reason"), "timeout failure_reason");
+        eq(0.0, timedOutProbe.get("age_s"), "timeout reply age_s is 0");
+
+        // Admission MUST STILL be held until the timed-out worker actually exits!
+        error(f.request("POST", "/v1/diagnostics/probe", adminAuth, ""), 409, "busy");
+
+        // Now release the stuck worker and wait for it to exit
+        releaseWorker.countDown();
+        check(workerDone.await(3, TimeUnit.SECONDS), "slow worker finished");
+        long waitUntil = System.currentTimeMillis() + 2000L;
+        while (gate.isRunning() && System.currentTimeMillis() < waitUntil) Thread.sleep(5);
+        check(!gate.isRunning(), "gate released once worker exited");
+
+        // Late worker MUST NOT have overwritten the timeout last_probe!
+        Map<String, Object> afterLateSnap = gateDiag.snapshot();
+        Map<String, Object> keptProbe = (Map<String, Object>) afterLateSnap.get("last_probe");
+        eq(false, keptProbe.get("ok"), "late worker did not overwrite timeout probe.ok");
+        eq("timeout", keptProbe.get("failure_reason"), "late worker did not overwrite timeout failure_reason");
+
+        // Subsequent probe now succeeds cleanly and replaces last_probe
+        f.probeTimeoutMs = 5000L;
+        f.probeTask = deadlineMs -> Json.fields("ok", true, "elapsed_ms", 18,
+                "checks", Json.fields("decoder_h264", "hw", "webview", "ok"));
+        Map<String, Object> freshReply = ok(f.request("POST", "/v1/diagnostics/probe", adminAuth, ""));
+        eq(true, ((Map<?, ?>) freshReply.get("probe")).get("ok"), "fresh probe after exit succeeds");
+        eq("hw", ((Map<?, ?>) ((Map<?, ?>) gateDiag.snapshot().get("last_probe")).get("checks")).get("decoder_h264"),
+                "fresh probe cached as last_probe");
+
+        // ProbeGate cancel() wakes blocked caller promptly with 503 service stopped
+        MediaDiagnostics.ProbeGate cancelGate = new MediaDiagnostics.ProbeGate(gateDiag, System::currentTimeMillis);
+        CountDownLatch cancelEntered = new CountDownLatch(1);
+        CountDownLatch cancelRelease = new CountDownLatch(1);
+        FutureTask<Integer> cancelCaller = new FutureTask<>(() -> {
+            try {
+                cancelGate.run(5000L, deadlineMs -> {
+                    cancelEntered.countDown();
+                    try { cancelRelease.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+                    return Json.fields("ok", true, "checks", Json.fields());
+                });
+                return 200;
+            } catch (Api.Failure ex) {
+                eq("service stopped", ex.getMessage(), "cancel error message");
+                return ex.status;
+            }
+        });
+        new Thread(cancelCaller, "test-probe-cancel").start();
+        check(cancelEntered.await(3, TimeUnit.SECONDS), "cancel worker entered");
+        cancelGate.cancel();
+        eq(503, cancelCaller.get(3, TimeUnit.SECONDS), "cancel wakes caller with 503");
+        cancelRelease.countDown();
+
+        // (7) MediaState pre-release diagOutcome() ordering (before releasePlayer(), no duplicate on failed->release).
+        String backupUrl = "http://fixture.invalid/backup.mjpg";
+        Map<String, Object> backupVideo = Json.fields("url", "rtsp://fixture.invalid/live",
+                "fallback", Json.fields("mjpeg", backupUrl));
+        PlaybackFailure connectErr = PlaybackFailure.of(2001, new java.net.ConnectException("refused"),
+                "rtsp://fixture.invalid/live");
+        final class TraceOutput implements MediaState.Output {
+            final List<String> trace = new ArrayList<>();
+            @Override public void diagOutcome(String outcome, String failure, String fallback) {
+                trace.add("diag:" + outcome + ":" + failure + ":" + fallback);
+            }
+            @Override public void releasePlayer() { trace.add("releasePlayer"); }
+            @Override public void show(boolean playing, String caption) {}
+            @Override public void receipt(String state, boolean afterFirstFrame, String failure, String fallback) {
+                trace.add("receipt:" + state + ":" + afterFirstFrame + ":" + failure + ":" + fallback);
+            }
+            @Override public boolean canFallBack() { return true; }
+            @Override public void startFallback(String url) { trace.add("startFallback"); }
+        }
+        TraceOutput t1 = new TraceOutput();
+        MediaState ms1 = new MediaState(videoSpec(f, backupVideo), f, t1);
+        ms1.failed(ms1.generation, connectErr);
+        eq(List.of("diag:fallback:connect:null", "releasePlayer", "startFallback"), t1.trace,
+                "primary->fallback calls diagOutcome before releasePlayer without public receipt");
+        t1.trace.clear();
+        ms1.timeout(ms1.generation);
+        eq(List.of("diag:failed_before_frame:no_picture:connect", "releasePlayer",
+                "receipt:failed:false:no_picture:connect"), t1.trace,
+                "backup failure calls diagOutcome once before releasePlayer, then receipt");
+
+        TraceOutput t2 = new TraceOutput();
+        MediaState ms2 = new MediaState(videoSpec(f, backupVideo), f, t2);
+        ms2.firstFrame(ms2.generation);
+        t2.trace.clear();
+        ms2.failed(ms2.generation, connectErr);
+        eq(List.of("diag:failed_after_frame:connect:null", "releasePlayer",
+                "receipt:failed:true:connect:null"), t2.trace,
+                "post-frame failure emits failed_after_frame before releasePlayer");
+
+        TraceOutput t3 = new TraceOutput();
+        MediaState ms3 = new MediaState(videoSpec(f, backupVideo), f, t3);
+        ms3.firstFrame(ms3.generation);
+        t3.trace.clear();
+        ms3.release();
+        ms3.release();
+        eq(List.of("diag:ended:null:null", "releasePlayer"), t3.trace,
+                "clean release after frame emits ended once before releasePlayer");
+
+        TraceOutput t4 = new TraceOutput();
+        MediaState ms4 = new MediaState(videoSpec(f, backupVideo), f, t4);
+        ms4.release();
+        eq(List.of("diag:cancelled:null:null", "releasePlayer"), t4.trace,
+                "release before frame emits cancelled before releasePlayer");
+
+        // (8) CardBoard video card.media diagnostic_seq emission.
+        Fake g = new Fake();
+        CardSpec seqSpec = videoSpec(g, Json.fields("url", "rtsp://fixture.invalid/seq"));
+        g.cards.post(seqSpec);
+        long evCursor = g.events.latest();
+        check(g.cards.videoMedia(seqSpec, "playing", false, null, null, 42) >= 0, "videoMedia playing with seq");
+        check(g.cards.videoMedia(seqSpec, "failed", false, "connect", null, 0) >= 0, "videoMedia failed with seq 0");
+        check(g.cards.videoMedia(seqSpec, "playing", false, null, "connect", 43) >= 0, "videoMedia backup playing with seq");
+        List<?> seqEvents = g.since(evCursor);
+        eq(3, seqEvents.size(), "three video card.media events");
+        Map<?, ?> ev1 = (Map<?, ?>) seqEvents.get(0);
+        eq(42, ev1.get("diagnostic_seq"), "diagnostic_seq emitted as integer");
+        Map<?, ?> ev2 = (Map<?, ?>) seqEvents.get(1);
+        check(!ev2.containsKey("diagnostic_seq"), "diagnostic_seq omitted when <= 0");
+        Map<?, ?> ev3 = (Map<?, ?>) seqEvents.get(2);
+        eq(43, ev3.get("diagnostic_seq"), "backup event emits its own diagnostic_seq");
+        eq("connect", ev3.get("fallback"), "backup event keeps fallback reason");
+
+        pass("diagnostics: herald_diag_v1 golden privacy, lifecycle, FIFO/maxBytes, route precedence, ProbeGate, MediaState ordering, and diagnostic_seq");
+    }
+
+    static void firstSetMotifs() throws IOException {
+        eq(74, Look.BUILTIN_IDS.size(), "74 built-in Looks");
+        eq(10, Entitlements.FREE_LOOKS.size(), "10 Free Looks unchanged");
+        List<String> firstIds = List.of("fanfare", "porcelain", "index", "canopy", "whisper", "stereo", "odeon",
+                "koi", "departures", "aperture", "bonbon", "extra-life", "cutout", "louver", "form-club");
+        for (String id : firstIds) {
+            Look look = Look.builtin(id);
+            check(look != null, "built-in exists: " + id);
+            check(Entitlements.isProBuiltinLook(id), id + " is Pro");
+            check(LookMotif.isActive(look.style), id + " has active motif");
+            LookMotif.MotifPalette pal = LookMotif.MotifPalette.resolve(look.style, (String) look.style.get("icon_color"), true);
+            LookMotif.LiveLevel lv = LookMotif.LiveLevel.fromMeterOrState(70.0, 0.0, 100.0, "on");
+            check(!LookMotif.buildCard(pal, look.style, 560, 244, lv).ops.isEmpty(), id + " card draw ops");
+            check(!LookMotif.buildChip(pal, look.style, 288, 84, lv).ops.isEmpty(), id + " chip draw ops");
+            check(!LookMotif.buildTile(pal, look.style, 200, 96, 0, true, lv).ops.isEmpty(), id + " tile draw ops");
+            LookMotif.DrawList dock = LookMotif.buildDock(pal, look.style, 414, 414);
+            if ("whisper".equals(id) || "cutout".equals(id)) check(dock.ops.isEmpty(), id + " transparent dock");
+            else check(!dock.ops.isEmpty(), id + " sculpted dock");
+        }
+        // Index #803AA6 plum recolor acceptance
+        Map<String, Object> idxPlum = new LinkedHashMap<>(Look.builtin("index").style);
+        idxPlum.put("motif_color", "#803AA6");
+        idxPlum.put("chip_focus_background", "#803AA6");
+        idxPlum.put("button_focus_background", "#803AA6");
+        LookMotif.MotifPalette pIdx = LookMotif.MotifPalette.resolve(idxPlum, "#803AA6", true);
+        eq("#803AA6", LookMotif.rgbHex(pIdx.primary), "Index plum primary");
+        check(LookMotif.contrastRgb(pIdx.primary, pIdx.onPrimary) >= 4.2, "Index plum legible foreground");
+        check(!LookMotif.rgbHex(pIdx.caseBg).equals("#132865"), "Index plum case re-derived");
+
+        // Whisper #153732 pine recolor & separate 85% opacity acceptance
+        Map<String, Object> wPine = new LinkedHashMap<>(Look.builtin("whisper").style);
+        wPine.put("background", "#153732");
+        LookMotif.MotifPalette pPine = LookMotif.MotifPalette.resolve(wPine, "#D9CEFF", true);
+        eq("#153732", LookMotif.rgbHex(pPine.bg), "Whisper pine bg");
+        check(pPine.bgChanged, "Whisper pine bgChanged");
+        check(!LookMotif.rgbHex(pPine.surface).equals("#14131F"), "Whisper pine drops charcoal");
+        eq(95, pPine.opacityPct, "Whisper pine keeps default 95% opacity");
+
+        Map<String, Object> w85 = new LinkedHashMap<>(Look.builtin("whisper").style);
+        w85.put("opacity", 85);
+        LookMotif.MotifPalette p85 = LookMotif.MotifPalette.resolve(w85, "#D9CEFF", true);
+        eq(85, p85.opacityPct, "Whisper separate 85% opacity");
+
+        // Odeon stillness and reduced-motion override
+        eq(false, LookMotif.resolveMotion(Look.builtin("odeon").style, false), "Odeon still by default");
+        Map<String, Object> idxPlumSynced = LookMotif.applyStyleSync(new java.util.LinkedHashMap<String, Object>(Look.builtin("index").style) {{ put("motif_color", "#803AA6"); }});
+        eq("#803AA6", idxPlumSynced.get("button_focus_background"), "Index plum sync updates default button_focus_background");
+        eq("#803AA6", idxPlumSynced.get("chip_focus_background"), "Index plum sync updates default chip_focus_background");
+        check(!"#172B66".equals(idxPlumSynced.get("chip_tooltip_background")), "Index plum sync updates default navy tooltip bg");
+        Map<String, Object> whPineSynced = LookMotif.applyStyleSync(new java.util.LinkedHashMap<String, Object>(Look.builtin("whisper").style) {{ put("background", "#153732"); }});
+        eq("#153732", whPineSynced.get("button_background"), "Whisper pine sync updates default charcoal button_background");
+        eq("#153732", whPineSynced.get("chip_tooltip_background"), "Whisper pine sync updates default charcoal tooltip_background");
+        eq(true, LookMotif.resolveMotion(Look.builtin("fanfare").style, false), "Fanfare animates by default");
+        eq(false, LookMotif.resolveMotion(Look.builtin("fanfare").style, true), "Reduced motion silences motifs");
+
+        // Four destinations per starting tile, in up/right/down/left order.
+        String[] navCases = {
+            "0010012112322333 fanfare index whisper odeon koi departures cutout louver thread sidecar proof lowlight bookmark reserve sprint halftone fringe",
+            "0100121023213332 stereo extra-life form-club",
+            "0120113003221332 porcelain canopy bonbon selvedge mist terrazzo cove cobalt satsuma",
+            "0123012301230123 aperture",
+        };
+        int[] directions = {KeyPolicy.UP, KeyPolicy.RIGHT, KeyPolicy.DOWN, KeyPolicy.LEFT};
+        ChipLayout.Group four = new ChipLayout.Group();
+        for (int k = 0; k < 4; k++) four.all.add(Json.fields("id", "qc" + k, "button", Json.fields("id", "toggle")));
+        Map<String, ChipLayout.Group> layoutGroups = new LinkedHashMap<>();
+        layoutGroups.put("bottom_right", four);
+        for (String entry : navCases) {
+            for (String name : entry.substring(17).split(" ")) {
+                for (int k = 0; k < 16; k++) {
+                    int result = ChipLayout.moveWithNav(layoutGroups, four.all, k / 4, directions[k % 4],
+                            "look", Look.builtin(name).style);
+                    eq(entry.charAt(k) - '0', result, "D-pad " + name + " step " + k);
+                }
+            }
+        }
+        ChipLayout.Group pages = new ChipLayout.Group();
+        for (int i = 0; i < 10; i++) pages.all.add(Json.fields("id", "qc" + i));
+        pages.revealPage("qc7", 4);
+        eq(4, pages.offset, "Middle panel page starts at 4");
+        pages.revealPage("qc9", 4);
+        eq(8, pages.offset, "Short panel page starts at 8");
+        eq(2, pages.visible.size(), "Only two visible controls on last page");
+        eq(3, ChipLayout.compassSlot(2, 0), "First of two targets is west");
+        eq(1, ChipLayout.compassSlot(2, 1), "Second of two targets is east");
+        eq(3, ChipLayout.compassSlot(3, 2), "Third of three targets is west");
+
+        List<String> states = Files.readAllLines(java.nio.file.Path.of(System.getProperty("herald.docs"),
+                "..", "tests", "fixtures", "look_states.csv"));
+        eq(75, states.size(), "all built-in state pairs");
+        int stateIndex = 0;
+        for (String id : Look.BUILTIN_IDS) {
+            String[] expected = states.get(++stateIndex).split(",");
+            eq(id, expected[0], "catalog state coverage");
+            Settings preview = Settings.forLookPreview(Look.builtin(id));
+            Map<String,Object> style = preview.chipVisual(null);
+            eq(preview.chipVisual(id), style, id + " inherits display chip Look without row overrides");
+            int bg = SurfaceStyle.rgb((String) style.get("chip_focus_background"));
+            int text = LookMotif.opaque(SurfaceStyle.rgb((String) style.get("chip_focus_text_color")));
+            int chosen = SurfaceStyle.stateInk(bg, text);
+            eq(expected[1], LookMotif.rgbHex(bg).toUpperCase(java.util.Locale.ROOT), id + " focus fill");
+            eq(expected[2], LookMotif.rgbHex(chosen).toUpperCase(java.util.Locale.ROOT), id + " focus text");
+            eq(true, LookMotif.contrastRatio(bg, chosen) >= 4.5, id + " focused chip contrast");
+            int plateRgb = SurfaceStyle.rgb((String) style.get("background"));
+            int labelRgb = SurfaceStyle.rgb((String) style.get("text_color"));
+            for (int tint : new int[]{0xffb300, plateRgb, 0xffffff, 0x10151c}) {
+                int rest = SurfaceStyle.chipTextColor(plateRgb, 90, tint, labelRgb);
+                int glyph = SurfaceStyle.chipIconColor(plateRgb, 90, tint, labelRgb);
+                check(LookMotif.contrastRatio(plateRgb, rest) >= 4.5
+                    && LookMotif.contrastRatio(plateRgb, glyph) >= 4.5, id + " resting action label and glyph");
+            }
+            int hint = SurfaceStyle.rgb((String) style.get("chip_tooltip_background"));
+            for (int tint : new int[]{0xffffffff, 0xff10151c, 0xffffb300, hint,
+                    SurfaceStyle.rgb((String) style.get("chip_tooltip_text_color"))}) {
+                int actual = SurfaceStyle.stateInk(hint, LookMotif.opaque(tint));
+                eq(true, LookMotif.contrastRatio(hint, actual) >= 4.5, id + " tooltip and meter");
+            }
+            for (boolean on : new boolean[]{false, true}) {
+                int[] colors = SurfaceStyle.quickControlTileColors(on, false, null, 0xffdd65, true, style);
+                eq(true, LookMotif.contrastRatio(colors[0], colors[1]) >= 4.5, id + " Quick Controls " + on);
+                eq(expected[on ? 3 : 5], LookMotif.rgbHex(colors[0]).toUpperCase(java.util.Locale.ROOT), id + " fill " + on);
+                eq(expected[on ? 4 : 6], LookMotif.rgbHex(colors[1]).toUpperCase(java.util.Locale.ROOT), id + " ink " + on);
+            }
+            if (!LookMotif.isActive(style)) continue;
+            LookMotif.MotifPalette pal = LookMotif.MotifPalette.resolve(style, "#4FC3F7", true);
+            int plate = "index".equals(id) ? pal.caseBg : "satsuma".equals(id)
+                    ? LookMotif.resolvePalette(style, pal.primary, true).accent : pal.bg;
+            int headerInk = SurfaceStyle.dockHeaderInk(pal.bg, true, style);
+            eq(true, LookMotif.contrastRatio(plate, headerInk) >= 4.5, id + " header contrast on actual plate");
+            if ("odeon".equals(id)) {
+                eq(3, LookMotif.buildDock(pal, style, 400, 360).ops.size(),
+                        "Odeon dock contains only the plate and two borders behind the heading");
+            }
+            LookMotif.Face chip = LookMotif.statusFace(style, "#4FC3F7");
+            eq(true, chip.ix > 0 && chip.x < chip.end && (chip.end < chip.vx || chip.y + chip.size <= chip.vy) && chip.vx < chip.right && chip.right < chip.w, id + " chip text bounds");
+            String layout = LookMotif.resolveNav("look", style).arrangement;
+            for (int n = 0; n < 4; n++) for (boolean focus : new boolean[]{false, true}) {
+                LookMotif.Face b = LookMotif.controlFace(style, "#4FC3F7", n, focus, n == 0 || n == 3, layout);
+                eq(true, b.ix <= b.w && b.iy < b.h && b.x < b.end && b.end <= b.w, id + " control bounds");
+                eq(true, !b.showValue || b.vx < b.right && b.right <= b.w && b.vy < b.h, id + " state bounds");
+            }
+        }
+        eq(0xffffffff, SurfaceStyle.stateInk(0xff163bbf, 0xff01293c), "dark ink on dark blue gets a readable fallback");
+        eq(0xff01293c, SurfaceStyle.stateInk(0xff78e8ff, 0xff01293c), "readable custom focus pair retained");
+
+        Settings gallery = Settings.forLookPreview(Look.builtin("aperture"));
+        eq("look", gallery.chipLayout("bottom_left"), "preview uses the Look navigation");
+        eq("row", gallery.chipLayout("top_left"), "passive preview stays outside the panel");
+        eq("aperture", gallery.chipVisual("aperture").get("motif"), "preview uses the real Look");
+        eq("panel", gallery.chipDock("bottom_left"), "preview contains a Quick Controls dock");
+        eq("none", gallery.chipDock("top_left"), "passive preview has no dock");
+        eq("row", new Settings("TV", null, null, null).chipLayout("bottom_left"), "preview leaves defaults unchanged");
+
+        // Optional navigation: default untouched vs radial/paged/look for 1, 3, 4, 10 controls
+        LookMotif.ControlsNav defNav = LookMotif.resolveNav("row", Look.builtin("aperture").style);
+        eq(false, defNav.optedIn, "default navigation preserved when not opted in");
+        LookMotif.ControlsNav rad = LookMotif.resolveNav("radial", Look.builtin("aperture").style);
+        eq(true, rad.optedIn, "radial opted in");
+        eq(1, LookMotif.stepNav(rad, 4, 0, "right", true).index, "radial East -> 1");
+        eq(2, LookMotif.stepNav(rad, 4, 1, "down", true).index, "radial South -> 2");
+        eq(3, LookMotif.stepNav(rad, 4, 2, "left", true).index, "radial West -> 3");
+        eq(0, LookMotif.stepNav(rad, 4, 3, "up", true).index, "radial North -> 0");
+        eq(4, LookMotif.stepNav(rad, 10, 1, "right", true).index, "radial 10-control page flip");
+        eq(2, LookMotif.stepNav(rad, 3, 0, "left", true).index, "radial 3-control West -> 2");
+        eq(0, LookMotif.stepNav(rad, 1, 0, "right", true).index, "radial 1-control clamps");
+
+        // Free tier downgrade & custom Look ID collision migration (e.g. pre-existing custom "fanfare")
+        Fake f = new Fake();
+        f.settings.setEntitlements(Entitlements.memory(false));
+        eq(402, f.route("PUT", "settings", Json.fields("display", Json.fields("chip_layout", "radial"))).code, "Free rejects radial layout");
+        eq(402, f.route("PUT", "looks/custom_m", Json.fields("style", Json.fields("motif", "fanfare"))).code, "Free rejects motif field");
+        Map<String, Object> legacyDoc = Json.fields("schema", 2, "revision", 1,
+                "looks", List.of(Json.fields("id", "fanfare", "name", "My Fanfare", "style", Json.fields("background", "#223344"))));
+        Settings migrated = new Settings("TV", Json.stringify(legacyDoc), json -> {},
+                new EventLog(() -> 1000L, new java.security.SecureRandom()));
+        String resolvedId = migrated.resolveExternalLookId("fanfare");
+        eq("fanfare_custom", resolvedId, "pre-existing custom 'fanfare' migrated off built-in ID");
+        check(migrated.look(resolvedId) != null, "migrated custom Look preserved");
+        pass("first-set motifs: 74 Looks, Index plum, Whisper pine & 85%, motion, radial/paged nav, Free gating & collision migration");
+    }
+
+    static void lookMotionAndFocusFidelity() throws IOException {
+        // 1. Easing curves match CSS cubic-bezier(0.2, 0.75, 0.25, 1) and ease-out.
+        check(Math.abs(LookMotif.easeMotif(0f)) < 1e-4f, "easeMotif(0) == 0");
+        check(Math.abs(LookMotif.easeMotif(1f) - 1f) < 1e-4f, "easeMotif(1) == 1");
+        float emMid = LookMotif.easeMotif(0.5f);
+        check(Math.abs(emMid - 0.9295f) < 0.002f, "easeMotif(0.5) exact CSS cubic-bezier(0.2,0.75,0.25,1): " + emMid);
+        check(LookMotif.easeMotif(0.25f) < emMid && emMid < LookMotif.easeMotif(0.75f), "easeMotif monotonic");
+        check(Math.abs(LookMotif.easeOut(0f)) < 1e-4f && Math.abs(LookMotif.easeOut(1f) - 1f) < 1e-4f, "easeOut endpoints");
+        float eoMid = LookMotif.easeOut(0.5f);
+        check(Math.abs(eoMid - 0.6845f) < 0.005f, "easeOut(0.5) exact CSS ease-out: " + eoMid);
+
+        LookMotif.LiveLevel lv70 = new LookMotif.LiveLevel(70, true, false);
+
+        // 2. First-set per-Look triggers, durations, part tags, origins, and evaluated keyframes.
+        // Fanfare: 230ms rays pop on focus & value; rays tagged only when focused.
+        Map<String, Object> fanfare = Look.builtin("fanfare").style;
+        eq(230, LookMotif.tileMotionDurationMs(fanfare, false, true, false), "fanfare focus 230ms");
+        eq(230, LookMotif.tileMotionDurationMs(fanfare, false, false, true), "fanfare value 230ms");
+        LookMotif.MotionPose f0 = LookMotif.evaluateTileMotion("fanfare", 0, 0f);
+        eq("rays", f0.part, "fanfare targets rays part");
+        check(Math.abs(f0.scaleX - 0.4f) < 1e-3f && Math.abs(f0.rotationDeg + 17f) < 1e-2f, "fanfare start pose");
+        check(Math.abs(f0.originX) < 1e-3f && Math.abs(f0.originY - 0.5f) < 1e-3f, "fanfare left-center origin");
+        LookMotif.MotionPose fPeak = LookMotif.evaluateTileMotion("fanfare", 0, 0.14f);
+        check(fPeak.scaleX > 1.02f && fPeak.rotationDeg > 0.5f, "fanfare ray fan overshoot peak: sc=" + fPeak.scaleX + " rot=" + fPeak.rotationDeg);
+        check(LookMotif.evaluateTileMotion("fanfare", 0, 1f).isIdentity(), "fanfare settles to identity");
+        LookMotif.MotifPalette fPal = LookMotif.MotifPalette.resolve(fanfare, "#FF6458", true);
+        check(LookMotif.buildTile(fPal, fanfare, 374, 74, 0, true, lv70).hasPart("rays"), "fanfare focused tile tags rays");
+        check(!LookMotif.buildTile(fPal, fanfare, 374, 74, 0, false, lv70).hasPart("rays"), "fanfare unfocused tile has no rays");
+
+        // Porcelain: 235ms cap settle with overshoot.
+        Map<String, Object> porcelain = Look.builtin("porcelain").style;
+        eq(235, LookMotif.tileMotionDurationMs(porcelain, false, true, false), "porcelain focus 235ms");
+        eq(235, LookMotif.tileMotionDurationMs(porcelain, false, false, true), "porcelain value 235ms");
+        LookMotif.MotionPose p0 = LookMotif.evaluateTileMotion("porcelain", 0, 0f);
+        eq(null, p0.part, "porcelain whole tile");
+        check(Math.abs(p0.scaleX - 0.964f) < 1e-3f, "porcelain starts at 0.964");
+        check(LookMotif.evaluateTileMotion("porcelain", 0, 0.14f).scaleX > 1.003f, "porcelain overshoot > 1.0");
+        check(LookMotif.evaluateTileMotion("porcelain", 0, 1f).isIdentity(), "porcelain ends at 1.0");
+
+        // Index: resting +-7.5px offset in look panel + 235ms 15px pull.
+        Map<String, Object> index = Look.builtin("index").style;
+        eq(235, LookMotif.tileMotionDurationMs(index, false, true, false), "index focus 235ms");
+        eq(235, LookMotif.tileMotionDurationMs(index, false, false, true), "index value 235ms");
+        check(Math.abs(LookMotif.restingTilePose("index", 0, true, true).tx + 7.5f) < 1e-3f, "index focused resting -7.5");
+        check(Math.abs(LookMotif.restingTilePose("index", 0, false, true).tx - 7.5f) < 1e-3f, "index unfocused resting +7.5");
+        check(LookMotif.restingTilePose("index", 0, true, false).isIdentity(), "index ordinary layout stays centered");
+        check(Math.abs(LookMotif.evaluateTileMotion("index", 0, 0f).tx - 15f) < 1e-3f, "index pull starts at +15");
+        check(LookMotif.evaluateTileMotion("index", 0, 1f).isIdentity(), "index pull settles at 0");
+
+        // Canopy: 230ms leaf unfurl from each quadrant's stem corner.
+        Map<String, Object> canopy = Look.builtin("canopy").style;
+        eq(230, LookMotif.tileMotionDurationMs(canopy, false, true, false), "canopy focus 230ms");
+        eq(230, LookMotif.tileMotionDurationMs(canopy, false, false, true), "canopy value 230ms");
+        float[][] stemOrigins = {{1f, 1f}, {0f, 1f}, {1f, 0f}, {0f, 0f}};
+        for (int q = 0; q < 4; q++) {
+            LookMotif.MotionPose c0 = LookMotif.evaluateTileMotion("canopy", q, 0f);
+            check(Math.abs(c0.originX - stemOrigins[q][0]) < 1e-3f && Math.abs(c0.originY - stemOrigins[q][1]) < 1e-3f,
+                    "canopy quadrant " + q + " stem origin");
+            check(Math.abs(c0.scaleX - 0.91f) < 1e-3f && Math.abs(c0.rotationDeg + 2f) < 1e-2f, "canopy start pose");
+        }
+
+        // Whisper: 220ms rail open on focus ONLY (0ms on value change); rail tagged separately from right icon circle.
+        Map<String, Object> whisper = Look.builtin("whisper").style;
+        eq(220, LookMotif.tileMotionDurationMs(whisper, false, true, false), "whisper focus 220ms");
+        eq(0, LookMotif.tileMotionDurationMs(whisper, false, false, true), "whisper still on value-only");
+        LookMotif.MotionPose w0 = LookMotif.evaluateTileMotion("whisper", 0, 0f);
+        eq("rail", w0.part, "whisper targets rail part");
+        check(Math.abs(w0.scaleX - 0.26f) < 1e-3f && Math.abs(w0.scaleY - 1f) < 1e-3f, "whisper rail starts 0.26x1");
+        check(Math.abs(w0.originX - 1f) < 1e-3f && Math.abs(w0.originY - 0.5f) < 1e-3f, "whisper right-center origin");
+        LookMotif.MotifPalette wPal = LookMotif.MotifPalette.resolve(whisper, "#AFA0EF", true);
+        LookMotif.DrawList wFocused = LookMotif.buildTile(wPal, whisper, 374, 74, 0, true, lv70);
+        check(wFocused.hasPart("rail"), "whisper focused tile tags rail");
+        check(wFocused.ops.get(wFocused.ops.size() - 1).part == null, "whisper right icon circle stays outside rail part");
+        check(!LookMotif.buildTile(wPal, whisper, 374, 74, 0, false, lv70).hasPart("rail"), "whisper unfocused has no rail");
+
+        // Stereo: 360ms ease-out VU needle with 5% overshoot on level change only.
+        Map<String, Object> stereo = Look.builtin("stereo").style;
+        eq(true, LookMotif.hasHero("stereo"), "stereo has hero");
+        eq(true, LookMotif.heroShowsCaption("stereo"), "stereo hero shows caption");
+        eq(0, LookMotif.tileMotionDurationMs(stereo, false, true, true), "stereo tiles do not tile-animate");
+        eq(360, LookMotif.heroMotionDurationMs(stereo, false, false, true, false), "stereo hero animates on level change");
+        eq(0, LookMotif.heroMotionDurationMs(stereo, false, true, false, false), "stereo hero stays still when level unchanged");
+        eq(360, LookMotif.statusChipPartDurationMs(stereo, false, true, false), "stereo chip needle animates on level change");
+        eq(0, LookMotif.statusChipPartDurationMs(stereo, false, false, true), "stereo chip needle still when level unchanged");
+        check(Math.abs(LookMotif.vuNeedleAngleDeg(70) - LookMotif.vuNeedleAngleDeg(100) + 27.3f) < .001f,
+                "stereo 70% -> open starts at -27.3 degrees");
+        LookMotif.MotionPose sn0 = LookMotif.evaluateHeroMotion("stereo", 0f, 40f, 0f);
+        eq("needle", sn0.part, "stereo targets needle");
+        check(Math.abs(sn0.rotationDeg - 40f) < 1e-2f, "stereo needle starts at delta");
+        LookMotif.MotionPose snLate = LookMotif.evaluateHeroMotion("stereo", 0.45f, 40f, 0f);
+        check(snLate.rotationDeg < 0f && snLate.rotationDeg >= -2.1f, "stereo needle overshoots past target: " + snLate.rotationDeg);
+        check(LookMotif.evaluateHeroMotion("stereo", 1f, 40f, 0f).isIdentity(), "stereo needle settles at 0");
+        LookMotif.MotifPalette sPal = LookMotif.MotifPalette.resolve(stereo, "#C78745", true);
+        check(LookMotif.buildHero(sPal, stereo, 374, 150, 0, lv70, 0, 1, 4).hasPart("needle"), "stereo hero tags needle");
+        check(LookMotif.buildChip(sPal, stereo, 288, 84, lv70).hasPart("needle"), "stereo chip tags needle");
+
+        // Odeon: completely still across every trigger and surface.
+        Map<String, Object> odeon = Look.builtin("odeon").style;
+        eq(false, LookMotif.resolveMotion(odeon, false), "odeon resolveMotion false");
+        eq(0, LookMotif.tileMotionDurationMs(odeon, false, true, true), "odeon tile 0ms");
+        eq(0, LookMotif.heroMotionDurationMs(odeon, false, true, true, true), "odeon hero 0ms");
+        eq(0, LookMotif.louverMotionDurationMs(odeon, false, true), "odeon louver 0ms");
+        eq(0, LookMotif.cardActionMotionDurationMs(odeon, false), "odeon card action 0ms");
+        eq(0, LookMotif.statusChipPulseDurationMs(odeon, false), "odeon status pulse 0ms");
+        eq(0, LookMotif.statusChipPartDurationMs(odeon, false, true, true), "odeon status part 0ms");
+
+        // Koi: header ornament hero (no caption) + 370ms tail flick on hero & status chip.
+        Map<String, Object> koi = Look.builtin("koi").style;
+        eq(true, LookMotif.hasHero("koi"), "koi has hero ornament");
+        eq(false, LookMotif.heroShowsCaption("koi"), "koi hero has no duplicate caption");
+        eq(370, LookMotif.heroMotionDurationMs(koi, false, true, false, false), "koi hero flicks on focus");
+        eq(370, LookMotif.heroMotionDurationMs(koi, false, false, true, false), "koi hero flicks on level");
+        eq(370, LookMotif.statusChipPartDurationMs(koi, false, false, true), "koi chip flicks on value");
+        LookMotif.MotionPose k0 = LookMotif.evaluateHeroMotion("koi", 0f, 0f, 0f);
+        eq("tail", k0.part, "koi targets tail");
+        check(Math.abs(k0.rotationDeg + 13f) < 1e-2f, "koi tail starts -13deg");
+        check(LookMotif.evaluateHeroMotion("koi", 1f, 0f, 0f).isIdentity(), "koi tail ends at 0");
+        LookMotif.MotifPalette kPal = LookMotif.MotifPalette.resolve(koi, "#52758A", true);
+        check(LookMotif.buildHero(kPal, koi, 374, 56, 0, lv70, 0, 1, 4).hasPart("tail"), "koi hero tags tail");
+        check(LookMotif.buildChip(kPal, koi, 288, 84, lv70).hasPart("tail"), "koi chip tags tail");
+
+        // Departures: value-only split-flap cells (<=6 chars), right-aligned diff, focus-only stillness, >6 fallback.
+        Map<String, Object> departures = Look.builtin("departures").style;
+        eq(0, LookMotif.tileMotionDurationMs(departures, false, true, true), "departures uses cell flap, not whole tile");
+        LookMotif.Face depFace = LookMotif.controlFace(departures, "#CD6831", 0, true, true, "column");
+        eq(212, depFace.vx, "departures wider cell strip vx");
+        eq(357, depFace.right, "departures cell strip right");
+        eq(3, LookMotif.splitFlapValueCells("70%").length, "departures 3-char cells");
+        eq(6, LookMotif.splitFlapValueCells("Closed").length, "departures 6-char max cells");
+        eq(null, LookMotif.splitFlapValueCells("Charging"), "departures >6 chars falls back to plain text");
+        eq(null, LookMotif.splitFlapValueCells("   "), "departures blank returns null");
+        eq(0, LookMotif.splitFlapTotalDurationMs(LookMotif.splitFlapDiffRightAligned("70%", "70%")),
+                "departures focus-only / unchanged value stays still");
+        boolean[] d70to65 = LookMotif.splitFlapDiffRightAligned("70%", "65%");
+        eq("[true, true, false]", Arrays.toString(d70to65), "departures 70%->65% keeps % still");
+        eq(209, LookMotif.splitFlapTotalDurationMs(d70to65), "departures 70%->65% 170ms + 39ms stagger");
+        boolean[] d70to40 = LookMotif.splitFlapDiffRightAligned("70%", "40%");
+        eq("[true, false, false]", Arrays.toString(d70to40), "departures 70%->40% flips only 7->4");
+        eq(209, LookMotif.splitFlapTotalDurationMs(d70to40), "departures leading cell staggered by three places");
+        boolean[] d100to70 = LookMotif.splitFlapDiffRightAligned("100%", "70%");
+        eq("[true, false, false]", Arrays.toString(d100to70), "departures right-aligned 100%->70% keeps 0% still");
+        LookMotif.SplitFlapFrame sfWait = LookMotif.evaluateSplitFlapCell(38L, 3, true);
+        check(sfWait == LookMotif.SplitFlapFrame.REST, "stagger before the leading cell opens");
+        LookMotif.SplitFlapFrame sfStart = LookMotif.evaluateSplitFlapCell(39L, 3, true);
+        check(Math.abs(sfStart.scaleY - .18f) < .001f && sfStart.alpha == .4f, "cell opens from 18% at 39ms");
+        LookMotif.SplitFlapFrame sfMid = LookMotif.evaluateSplitFlapCell(39L + 85L, 3, true);
+        check(Math.abs(sfMid.scaleY - .59f) < .001f && Math.abs(sfMid.alpha - .7f) < .001f, "half-open linear flap");
+        LookMotif.SplitFlapFrame sfDone = LookMotif.evaluateSplitFlapCell(209L, 3, true);
+        check(sfDone == LookMotif.SplitFlapFrame.REST, "cell finishes");
+        LookMotif.SplitFlapFrame sfUnchanged = LookMotif.evaluateSplitFlapCell(85L, 2, false);
+        check(Math.abs(sfUnchanged.scaleY - 1f) < 1e-3f, "unchanged cell never flaps");
+
+        // Aperture: 280ms iris blades step (+/-13deg, scale 0.92->1) on hero & status chip.
+        Map<String, Object> aperture = Look.builtin("aperture").style;
+        eq(true, LookMotif.hasHero("aperture"), "aperture has hero");
+        eq(280, LookMotif.heroMotionDurationMs(aperture, false, true, false, false), "aperture hero focus 280ms");
+        eq(280, LookMotif.heroMotionDurationMs(aperture, false, false, true, false), "aperture hero level 280ms");
+        eq(280, LookMotif.statusChipPartDurationMs(aperture, false, true, false), "aperture chip blades 280ms");
+        LookMotif.MotionPose aOpen = LookMotif.evaluateHeroMotion("aperture", 0f, -13f, 0f);
+        eq("blades", aOpen.part, "aperture targets blades");
+        check(Math.abs(aOpen.rotationDeg + 13f) < 1e-2f && Math.abs(aOpen.scaleX - 0.92f) < 1e-3f, "aperture opening start");
+        LookMotif.MotifPalette aPal = LookMotif.MotifPalette.resolve(aperture, "#C793FF", true);
+        check(LookMotif.buildHero(aPal, aperture, 140, 140, 0, lv70, 0, 1, 4).hasPart("blades"), "aperture hero tags blades");
+        check(LookMotif.buildChip(aPal, aperture, 288, 84, lv70).hasPart("blades"), "aperture chip tags blades");
+
+        // Bonbon: 310ms candy bounce squash-stretch.
+        Map<String, Object> bonbon = Look.builtin("bonbon").style;
+        eq(310, LookMotif.tileMotionDurationMs(bonbon, false, true, false), "bonbon focus 310ms");
+        eq(310, LookMotif.tileMotionDurationMs(bonbon, false, false, true), "bonbon value 310ms");
+        LookMotif.MotionPose b0 = LookMotif.evaluateTileMotion("bonbon", 0, 0f);
+        check(Math.abs(b0.scaleX - 1.035f) < 1e-3f && Math.abs(b0.scaleY - 0.92f) < 1e-3f, "bonbon start squash");
+        check(LookMotif.evaluateTileMotion("bonbon", 0, 1f).isIdentity(), "bonbon end identity");
+
+        // Extra Life: 240ms sprite hop on focus ONLY.
+        Map<String, Object> extraLife = Look.builtin("extra-life").style;
+        eq(true, LookMotif.hasHero("extra_life"), "extra_life has hero");
+        eq(240, LookMotif.heroMotionDurationMs(extraLife, false, true, false, false), "extra_life focus 240ms");
+        eq(0, LookMotif.heroMotionDurationMs(extraLife, false, false, true, true), "extra_life still on level/value-only");
+        LookMotif.MotionPose el0 = LookMotif.evaluateHeroMotion("extra_life", 0f, -90f, 16f);
+        eq("sprite", el0.part, "extra_life targets sprite");
+        check(Math.abs(el0.tx + 90f) < 1e-2f && Math.abs(el0.ty) < 1e-2f, "extra_life starts at previous slot X");
+        LookMotif.MotionPose elArc = LookMotif.evaluateHeroMotion("extra_life", 0.25f, -90f, 16f);
+        check(elArc.ty < -5f, "extra_life hops upward mid-flight: " + elArc.ty);
+        LookMotif.MotifPalette elPal = LookMotif.MotifPalette.resolve(extraLife, "#74E9AE", true);
+        check(LookMotif.buildHero(elPal, extraLife, 374, 140, 1, lv70, 0, 1, 4).hasPart("sprite"), "extra_life hero tags sprite");
+
+        // Cutout: resting +-1.5deg tilt unfocused, 0deg focused + 190ms straighten.
+        Map<String, Object> cutout = Look.builtin("cutout").style;
+        eq(190, LookMotif.tileMotionDurationMs(cutout, false, true, false), "cutout focus 190ms");
+        eq(190, LookMotif.tileMotionDurationMs(cutout, false, false, true), "cutout value 190ms");
+        check(Math.abs(LookMotif.restingTilePose("cutout", 0, false, true).rotationDeg - 1.5f) < 1e-3f, "cutout even +1.5deg");
+        check(Math.abs(LookMotif.restingTilePose("cutout", 1, false, true).rotationDeg + 1.5f) < 1e-3f, "cutout odd -1.5deg");
+        check(LookMotif.restingTilePose("cutout", 1, true, true).isIdentity(), "cutout focused straight");
+        LookMotif.MotionPose cu0 = LookMotif.evaluateTileMotion("cutout", 1, 0f);
+        check(Math.abs(cu0.tx + 3f) < 1e-3f && Math.abs(cu0.ty - 2f) < 1e-3f && Math.abs(cu0.rotationDeg + 3f) < 1e-2f, "cutout start pose");
+
+        List<String> cards = Files.readAllLines(java.nio.file.Path.of(System.getProperty("herald.docs"),
+                "..", "tests", "fixtures", "look_card_insets.csv"));
+        eq(31, cards.size(), "all 30 card references");
+        for (String row : cards.subList(1, cards.size())) {
+            String[] ref = row.split(",");
+            String motif = LookMotif.motifOf(Look.builtin(ref[0]).style);
+            int[] insets = LookMotif.cardInsets(motif, 520, 19, 19, 1);
+            for (int i = 0; i < 3; i++) eq(Integer.parseInt(ref[i+1]), insets[i], ref[0] + " card inset " + i);
+            int[] narrow = LookMotif.cardInsets(motif, 300, 27, 24, 1);
+            check(narrow[0] >= 27 && narrow[1] >= 24 && narrow[2] >= 27
+                    && 300 - narrow[0] - narrow[2] >= 150, ref[0] + " narrow card");
+        }
+
+        List<String> panels = Files.readAllLines(java.nio.file.Path.of(System.getProperty("herald.docs"),
+                "..", "tests", "fixtures", "look_panels.csv"));
+        eq(31, panels.size(), "all 30 reference panels");
+        for (String row : panels.subList(1, panels.size())) {
+            String[] ref = row.split(",");
+            Map<String,Object> visual = Settings.forLookPreview(Look.builtin(ref[0])).chipVisual(null);
+            String arrangement = LookMotif.resolveNav("look", visual).arrangement;
+            eq(ref[1], arrangement, ref[0] + " arrangement");
+            String motif = LookMotif.motifOf(visual);
+            int[] normal = LookMotif.panelMetrics(motif, arrangement, false);
+            eq(Integer.parseInt(ref[2]), normal[0], ref[0] + " width");
+            eq(Integer.parseInt(ref[3]), normal[1], ref[0] + " height");
+            eq(Integer.parseInt(ref[4]), LookMotif.panelMetrics(motif, arrangement, true)[1], ref[0] + " focus height");
+            eq(Integer.parseInt(ref[5]), normal[2], ref[0] + " gap");
+        }
+
+        // Louver: 66/141 focus reveal + 220ms zero-gap FLIP + mid-flight rapid D-pad interruption continuity.
+        Map<String, Object> louver = Look.builtin("louver").style;
+        eq(220, LookMotif.louverMotionDurationMs(louver, false, true), "louver focus 220ms");
+        eq(0, LookMotif.louverMotionDurationMs(louver, false, false), "louver still on non-focus");
+        eq(66, LookMotif.panelMetrics("louver", "column", false)[1], "louver closed slat 66");
+        eq(141, LookMotif.panelMetrics("louver", "column", true)[1], "louver open slat 141");
+        LookMotif.Face lvClosed = LookMotif.controlFace(louver, "#82A1AB", 0, false, true, "column");
+        LookMotif.Face lvOpen = LookMotif.controlFace(louver, "#82A1AB", 0, true, true, "column");
+        eq(66, lvClosed.h, "louver closed face h=66");
+        eq(false, lvClosed.showValue, "louver closed hides value");
+        eq(141, lvOpen.h, "louver open face h=141");
+        eq(true, lvOpen.showValue, "louver open reveals value");
+        eq(30, lvOpen.size, "louver open larger title");
+        float gap = 2f;
+        float[] startH = {141f, 66f, 66f, 66f};
+        float[] startTops = {0f, 143f, 211f, 279f};
+        float[] targetH = {66f, 66f, 141f, 66f};
+        LookMotif.LouverSlatTransition[] plan1 = LookMotif.planLouverTransition(startTops, startH, targetH, gap);
+        float[] layoutTops1 = {0f, 68f, 136f, 279f};
+        for (float t : new float[]{0f, 0.25f, 0.5f, 0.75f, 1f}) {
+            float expectedY = 0f;
+            for (int i = 0; i < 4; i++) {
+                float visTop = layoutTops1[i] + plan1[i].offsetYAt(t);
+                float visH = plan1[i].heightAt(t);
+                check(Math.abs(visTop - expectedY) < 0.05f, "louver zero-gap stack at t=" + t + " slot=" + i);
+                expectedY += visH + gap;
+            }
+        }
+        // Rapid mid-flight interruption at t=0.4 from (0->2) to focus slot 1: zero visual jump at t=0.
+        float[] midTops = new float[4], midH = new float[4];
+        for (int i = 0; i < 4; i++) {
+            midTops[i] = layoutTops1[i] + plan1[i].offsetYAt(0.4f);
+            midH[i] = plan1[i].heightAt(0.4f);
+        }
+        float[] targetH2 = {66f, 141f, 66f, 66f};
+        float[] layoutTops2 = {0f, 68f, 211f, 279f};
+        LookMotif.LouverSlatTransition[] plan2 = LookMotif.planLouverTransition(midTops, midH, targetH2, gap);
+        for (int i = 0; i < 4; i++) {
+            float resumedTop = layoutTops2[i] + plan2[i].offsetYAt(0f);
+            float resumedH = plan2[i].heightAt(0f);
+            check(Math.abs(resumedTop - midTops[i]) < 0.05f && Math.abs(resumedH - midH[i]) < 0.05f,
+                    "louver mid-flight interruption preserves exact visual position slot=" + i);
+            check(Math.abs((layoutTops2[i] + plan2[i].offsetYAt(1f)) - layoutTops2[i]) < 0.05f
+                    && Math.abs(plan2[i].heightAt(1f) - targetH2[i]) < 0.05f, "louver interruption lands on target");
+        }
+
+        // Form Club: 230ms hero shape banner on focus ONLY.
+        Map<String, Object> formClub = Look.builtin("form-club").style;
+        eq(true, LookMotif.hasHero("form_club"), "form_club has hero");
+        eq(230, LookMotif.heroMotionDurationMs(formClub, false, true, false, false), "form_club focus 230ms");
+        eq(0, LookMotif.heroMotionDurationMs(formClub, false, false, true, true), "form_club still on level/value-only");
+        LookMotif.MotionPose fc0 = LookMotif.evaluateHeroMotion("form_club", 0f, 0f, 0f);
+        eq("hero", fc0.part, "form_club targets hero");
+        check(Math.abs(fc0.scaleX - 0.36f) < 1e-3f && Math.abs(fc0.rotationDeg + 8f) < 1e-2f, "form_club start pose");
+        LookMotif.MotifPalette fcPal = LookMotif.MotifPalette.resolve(formClub, "#EC5134", true);
+        check(LookMotif.buildHero(fcPal, formClub, 374, 140, 2, lv70, 0, 1, 4).hasPart("hero"), "form_club hero tags hero");
+
+        // 3. All 15 Second-Set Looks: 145ms settle (scale 0.976->1, alpha 0.88->1) + Mist icon well alignment.
+        List<String> secondSetIds = List.of(
+                "thread", "sidecar", "proof", "lowlight", "bookmark",
+                "selvedge", "mist", "terrazzo", "reserve", "cove",
+                "sprint", "cobalt", "halftone", "fringe", "satsuma");
+        for (String sid : secondSetIds) {
+            Map<String, Object> st = Look.builtin(sid).style;
+            check(LookMotif.isSecondSet(sid), sid + " isSecondSet");
+            eq(false, LookMotif.hasHero(sid), sid + " has no hero");
+            eq(145, LookMotif.tileMotionDurationMs(st, false, true, false), sid + " focus 145ms");
+            eq(145, LookMotif.tileMotionDurationMs(st, false, false, true), sid + " value 145ms");
+            eq(130, LookMotif.cardActionMotionDurationMs(st, false), sid + " card action 130ms");
+            eq(320, LookMotif.statusChipPulseDurationMs(st, false), sid + " status pulse 320ms");
+            LookMotif.MotionPose sp0 = LookMotif.evaluateTileMotion(sid, 0, 0f);
+            check(sp0.part == null && Math.abs(sp0.scaleX - 0.976f) < 1e-3f && Math.abs(sp0.alpha - 0.88f) < 1e-3f,
+                    sid + " settle start");
+            check(LookMotif.evaluateTileMotion(sid, 0, 1f).isIdentity(), sid + " settle end");
+        }
+        for (String paper : new String[] {"proof", "reserve"}) {
+            Map<String, Object> paperStyle = Look.builtin(paper).style;
+            LookMotif.MotifPalette paperPal = LookMotif.MotifPalette.resolve(paperStyle, "#4FC3F7", true);
+            for (int header : new int[] {0, 55, 72}) {
+                LookMotif.DrawList plate = LookMotif.buildDock(paperPal, paperStyle, 400, 360, header);
+                boolean rule = false;
+                for (LookMotif.Op op : plate.ops)
+                    if (op.kind == LookMotif.OpKind.LINE && op.y == header && op.h == header) rule = true;
+                eq(header > 0, rule, paper + " rule follows measured header " + header);
+                if (header == 0) check(plate.ops.stream().noneMatch(op -> op.kind == LookMotif.OpKind.LINE),
+                        paper + " no rule without a header");
+            }
+        }
+        Map<String, Object> dialStyle = Look.builtin("lowlight").style;
+        LookMotif.MotifPalette dial = LookMotif.MotifPalette.resolve(dialStyle, "#4FC3F7", true);
+        for (String state : new String[] {"on", "off", "unavailable"}) {
+            LookMotif.LiveLevel toggle = LookMotif.LiveLevel.fromMeterOrState(null, null, null, state);
+            check(!toggle.hasMeter && LookMotif.controlFace(dialStyle, "#4FC3F7", 0, false, false, "column").ix > 0,
+                    "Lowlight unmetered row retains glyph " + state);
+            check(LookMotif.buildTile(dial, dialStyle, 364, 74, 0, false, toggle).ops.isEmpty(),
+                    "Lowlight never paints an arc over the icon " + state);
+        }
+        for (int pct : new int[] {0, 50, 100}) {
+            LookMotif.LiveLevel reading = LookMotif.LiveLevel.fromMeterOrState((double)pct, 0d, 100d, "on");
+            LookMotif.DrawList gauge = LookMotif.buildTile(dial, dialStyle, 364, 74, 0, false, reading);
+            check(reading.hasMeter && gauge.ops.get(0).sweepAngle == 180 &&
+                    gauge.ops.get(gauge.ops.size()-1).kind == LookMotif.OpKind.LINE, "Lowlight semicircle and needle " + pct);
+        }
+        for (int width : new int[] {300, 414, 640}) {
+            check(LookMotif.headerInset("halftone", width, true) >= Math.max(10f, Math.min(14f, width * .028f)) * 8 + 8,
+                    "Halftone clock clears dots " + width);
+            eq(0, LookMotif.headerInset("classic", width, true), "No header inset on Classic");
+        }
+        check(LookMotif.hasHero("odeon") && !LookMotif.heroShowsCaption("odeon"), "Odeon sun has its own artwork band");
+        Map<String, Object> mistStyle = Look.builtin("mist").style;
+        LookMotif.Face mistFace = LookMotif.controlFace(mistStyle, "#4FC3F7", 0, false, false, "grid");
+        eq(42, mistFace.ix, "mist icon x=42");
+        eq(45, mistFace.iy, "mist icon y=45");
+        LookMotif.DrawList mistTile = LookMotif.buildTile(
+                LookMotif.MotifPalette.resolve(mistStyle, "#4FC3F7", true), mistStyle, 180, 148, 0, false, lv70);
+        boolean mistWellAligned = false;
+        for (LookMotif.Op op : mistTile.ops) {
+            if (op.kind == LookMotif.OpKind.FILL_CIRCLE && Math.abs(op.x - 42f) < 0.5f && Math.abs(op.y - 45f) < 0.5f) {
+                mistWellAligned = true;
+                break;
+            }
+        }
+        check(mistWellAligned, "mist frosted bubble well centered at (42, 45) to match glyph");
+
+        // 4. Card action scale & status chip pulse curves.
+        check(Math.abs(LookMotif.evaluateCardActionScale(0f) - 0.965f) < 1e-3f, "card action scale start 0.965");
+        check(Math.abs(LookMotif.evaluateCardActionScale(1f) - 1f) < 1e-3f, "card action scale end 1.0");
+        check(Math.abs(LookMotif.evaluateStatusChipPulseScale(0f) - 1f) < 1e-3f, "status pulse start 1.0");
+        check(LookMotif.evaluateStatusChipPulseScale(0.25f) > 1.01f, "status pulse rises toward 1.035");
+        check(Math.abs(LookMotif.evaluateStatusChipPulseScale(1f) - 1f) < 1e-3f, "status pulse ends 1.0");
+
+        // 5. All 74 built-in Looks: 30 active motifs (29 animated + Odeon still) honor reduced motion & still;
+        //    all 44 existing Looks stay completely untouched (0ms motion, identity resting pose).
+        int activeMotifs = 0, existingLooks = 0;
+        for (String id : Look.BUILTIN_IDS) {
+            Map<String, Object> st = Look.builtin(id).style;
+            if (LookMotif.isActive(st)) {
+                activeMotifs++;
+                boolean isOdeon = "odeon".equals(LookMotif.motifOf(st));
+                eq(isOdeon ? 0 : 130, LookMotif.cardActionMotionDurationMs(st, false), id + " card action duration");
+                eq(isOdeon ? 0 : 320, LookMotif.statusChipPulseDurationMs(st, false), id + " chip pulse duration");
+                // Reduced motion silences everything.
+                eq(0, LookMotif.tileMotionDurationMs(st, true, true, true), id + " reduced tile 0");
+                eq(0, LookMotif.heroMotionDurationMs(st, true, true, true, true), id + " reduced hero 0");
+                eq(0, LookMotif.louverMotionDurationMs(st, true, true), id + " reduced louver 0");
+                eq(0, LookMotif.cardActionMotionDurationMs(st, true), id + " reduced card action 0");
+                eq(0, LookMotif.statusChipPulseDurationMs(st, true), id + " reduced chip pulse 0");
+                eq(0, LookMotif.statusChipPartDurationMs(st, true, true, true), id + " reduced chip part 0");
+                // motif_motion: "still" silences everything.
+                Map<String, Object> still = new LinkedHashMap<>(st);
+                still.put("motif_motion", "still");
+                eq(0, LookMotif.tileMotionDurationMs(still, false, true, true), id + " still tile 0");
+                eq(0, LookMotif.heroMotionDurationMs(still, false, true, true, true), id + " still hero 0");
+                eq(0, LookMotif.louverMotionDurationMs(still, false, true), id + " still louver 0");
+                eq(0, LookMotif.cardActionMotionDurationMs(still, false), id + " still card action 0");
+                eq(0, LookMotif.statusChipPulseDurationMs(still, false), id + " still chip pulse 0");
+                eq(0, LookMotif.statusChipPartDurationMs(still, false, true, true), id + " still chip part 0");
+            } else {
+                existingLooks++;
+                eq(0, LookMotif.tileMotionDurationMs(st, false, true, true), id + " existing tile 0");
+                eq(0, LookMotif.heroMotionDurationMs(st, false, true, true, true), id + " existing hero 0");
+                eq(0, LookMotif.louverMotionDurationMs(st, false, true), id + " existing louver 0");
+                eq(0, LookMotif.cardActionMotionDurationMs(st, false), id + " existing card action 0");
+                eq(0, LookMotif.statusChipPulseDurationMs(st, false), id + " existing chip pulse 0");
+                eq(0, LookMotif.statusChipPartDurationMs(st, false, true, true), id + " existing chip part 0");
+                check(LookMotif.restingTilePose(LookMotif.motifOf(st), 0, true, true).isIdentity(), id + " existing resting identity");
+            }
+        }
+        eq(30, activeMotifs, "30 sculpted Pro Looks");
+        eq(44, existingLooks, "44 existing Looks preserved untouched");
+        pass("lookMotionAndFocusFidelity: all 30 sculpted Looks, heroes, Louver FLIP, Departures cells, Odeon/still/reduced, 44 existing Looks");
     }
 
     static void deleteTree(File f) {

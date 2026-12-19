@@ -14,13 +14,26 @@ import java.util.function.LongSupplier;
 /** Pairing, credential lookups and their durable writes are serialized on this instance. */
 final class Auth {
     static final int LIFETIME = 120;
+    private static final int MAX_CLIENTS = 16;
+    private static final int MAX_INVITES = 4;
+    private static final int MAX_CONSUMED_NONCES = 16;
+    private static final int MIN_BOOTSTRAP_TTL = 30;
+    private static final int MAX_BOOTSTRAP_TTL = 600;
+    private static final int DEFAULT_INVITE_TTL = 300;
+    private static final long LOCKOUT_MS = 60000L;
     private final Backend backend;
     private final EventLog events;
     private final SecureRandom random;
     private final LongSupplier clock;
     private final List<Client> clients = new ArrayList<>();
+    private final List<String> consumedBootstrapNonces = new ArrayList<>();
+    private final List<Invite> invites = new ArrayList<>();
     private String code, boundName;
     private Role boundRole;
+    private byte[] bootstrapHash;
+    private String bootstrapNonce, bootstrapClient;
+    private long bootstrapDeadlineMs;
+    private boolean bootstrapExpired, inviteExpired;
 
     enum Role {
         ADMIN("admin", "Full access"), SENDER("sender", "Sender · Messages and speech"),
@@ -39,6 +52,44 @@ final class Auth {
             if (HOUSEHOLD.key.equals(doc.get("role"))) return HOUSEHOLD;
             if (MANAGER.key.equals(doc.get("role"))) return MANAGER;
             throw new Api.Failure(400, "bad role");
+        }
+
+        static Role parseExplicit(Object raw) {
+            if (ADMIN.key.equals(raw)) return ADMIN;
+            if (SENDER.key.equals(raw)) return SENDER;
+            if (HOUSEHOLD.key.equals(raw)) return HOUSEHOLD;
+            if (MANAGER.key.equals(raw)) return MANAGER;
+            throw new Api.Failure(400, "bad role");
+        }
+    }
+
+    static final class RedemptionResult {
+        final String token;
+        final Role role;
+        final String method;
+
+        RedemptionResult(String token, Role role, String method) {
+            this.token = token;
+            this.role = role;
+            this.method = method;
+        }
+    }
+
+    private static final class Invite {
+        final String id;
+        final byte[] hash;
+        final Role role;
+        final String boundClient;
+        final String createdBy;
+        final long expiresMs;
+
+        Invite(String id, byte[] hash, Role role, String boundClient, String createdBy, long expiresMs) {
+            this.id = id;
+            this.hash = hash;
+            this.role = role;
+            this.boundClient = boundClient;
+            this.createdBy = createdBy;
+            this.expiresMs = expiresMs;
         }
     }
     private long expires, lockedUntil;
@@ -121,6 +172,14 @@ final class Auth {
                 auth.clients.subList(legacy, auth.clients.size()).clear();
             }
         }
+        Object rawNonces = saved.get("consumed_bootstrap_nonces");
+        if (rawNonces instanceof List<?>) {
+            for (Object item : (List<?>) rawNonces) {
+                if (item instanceof String && ((String) item).matches("[0-9a-f]{32}")) {
+                    auth.recordConsumedNonce((String) item);
+                }
+            }
+        }
         return auth;
     }
 
@@ -153,6 +212,9 @@ final class Auth {
         // Pre-0.9 builds read "clients" as all-powerful. They must never see a phone credential.
         Map<String,Object> saved = Json.fields("clients", rows, "locked_until", lockedUntil);
         if (!phones.isEmpty()) saved.put("companions", phones);
+        if (!consumedBootstrapNonces.isEmpty()) {
+            saved.put("consumed_bootstrap_nonces", new ArrayList<>(consumedBootstrapNonces));
+        }
         return Json.stringify(saved);
     }
 
@@ -193,7 +255,6 @@ final class Auth {
         boundName = name;
         boundRole = role;
         expires = clock.getAsLong() + LIFETIME * 1000L;
-        wrong = 0;
         expired = false;
     }
 
@@ -228,6 +289,7 @@ final class Auth {
             throw e;
         }
         clear();
+        wrong = 0;
         events.add("client.paired", Json.fields("client", name));
         pairedName = name;
         confirmationUntil = clock.getAsLong() + 5000;
@@ -235,8 +297,320 @@ final class Auth {
         return token;
     }
 
+    synchronized boolean armBootstrap(String hashHex, String nonceHex, int ttlSeconds, String boundClient) {
+        if (closed || !clients.isEmpty()) return false;
+        if (hashHex == null || !hashHex.matches("[0-9a-f]{64}")) return false;
+        if (nonceHex == null || !nonceHex.matches("[0-9a-f]{32}")) return false;
+        if (ttlSeconds < MIN_BOOTSTRAP_TTL || ttlSeconds > MAX_BOOTSTRAP_TTL) return false;
+        String trimmedClient = null;
+        if (boundClient != null) {
+            trimmedClient = boundClient.trim();
+            if (trimmedClient.isEmpty() || trimmedClient.codePointCount(0, trimmedClient.length()) > 64) return false;
+        }
+        if (consumedBootstrapNonces.contains(nonceHex)) {
+            clearBootstrap();
+            bootstrapExpired = true;
+            return false;
+        }
+        bootstrapHash = parseHex32(hashHex);
+        bootstrapNonce = nonceHex;
+        bootstrapClient = trimmedClient;
+        bootstrapDeadlineMs = clock.getAsLong() + ttlSeconds * 1000L;
+        bootstrapExpired = false;
+        return true;
+    }
+
+    synchronized Map<String, Object> createInvite(Client requester, Object roleObj, Object clientObj, Object ttlObj) {
+        checkOpen();
+        if (requester == null || !requester.role.canManage()) throw new Api.Failure(403, "access denied");
+        Role role = Role.parseExplicit(roleObj);
+        if (requester.role == Role.MANAGER && role == Role.ADMIN) throw new Api.Failure(403, "access denied");
+        String bound = clientObj == null ? null : clientName(clientObj);
+        int ttl = parseInviteTtl(ttlObj);
+        if (!backend.pairingAllowed()) throw new Api.Failure(403, "pairing disabled");
+        long now = clock.getAsLong();
+        if (now < lockedUntil) throw new Api.Failure(429, "try later");
+        checkCapacity();
+        purgeExpiredInvites(now);
+        if (invites.size() >= MAX_INVITES) throw new Api.Failure(409, "too many invites");
+
+        String secret, inviteId;
+        byte[] inviteHash;
+        do {
+            byte[] raw = new byte[32];
+            random.nextBytes(raw);
+            secret = "hi_" + Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+            inviteHash = sha256("invite\0" + secret);
+            inviteId = inviteOpaqueId(inviteHash);
+        } while (hasInviteId(inviteId));
+
+        invites.add(new Invite(inviteId, inviteHash, role, bound, requester.name, now + ttl * 1000L));
+        events.add("client.invite_created", Json.fields("id", inviteId, "role", role.key, "by", requester.name, "expires_in", ttl));
+
+        String certSha256 = backend.certSha256();
+        if (certSha256 == null) certSha256 = "";
+        String fingerprint = certSha256.length() >= 16 ? TlsIdentity.grouped(certSha256) : "";
+        Map<String, Object> response = Json.fields(
+                "ok", true,
+                "id", inviteId,
+                "invite", secret,
+                "role", role.key,
+                "expires_in", ttl,
+                "cert_sha256", certSha256,
+                "fingerprint", fingerprint);
+        if (bound != null) response.put("client", bound);
+        return response;
+    }
+
+    synchronized List<Map<String, Object>> listInvites() {
+        checkOpen();
+        long now = clock.getAsLong();
+        purgeExpiredInvites(now);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (Invite invite : invites) {
+            long remainingMs = Math.max(0L, invite.expiresMs - now);
+            int expiresIn = (int) ((remainingMs + 999L) / 1000L);
+            Map<String, Object> row = Json.fields(
+                    "id", invite.id,
+                    "role", invite.role.key,
+                    "created_by", invite.createdBy,
+                    "expires_in", expiresIn);
+            if (invite.boundClient != null) row.put("client", invite.boundClient);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    synchronized int revokeAllInvites() {
+        checkOpen();
+        purgeExpiredInvites(clock.getAsLong());
+        int revoked = invites.size();
+        invites.clear();
+        inviteExpired = false;
+        return revoked;
+    }
+
+    synchronized boolean revokeInvite(String id) {
+        checkOpen();
+        purgeExpiredInvites(clock.getAsLong());
+        if (id == null || !id.matches("[0-9a-f]{8}")) return false;
+        for (int i = 0; i < invites.size(); i++) {
+            if (invites.get(i).id.equals(id)) {
+                invites.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    synchronized RedemptionResult redeemRemoteSecret(Object clientObj, Object secretObj, Object roleObj) {
+        checkOpen();
+        String name = clientName(clientObj);
+        if (!(secretObj instanceof String) || !((String) secretObj).matches("h[bi]_[A-Za-z0-9_-]{43}")) {
+            throw new Api.Failure(400, "bad secret");
+        }
+        String secret = (String) secretObj;
+        Role requestedRole = roleObj == null ? null : Role.parseExplicit(roleObj);
+        if (!backend.pairingAllowed()) throw new Api.Failure(403, "pairing disabled");
+        long now = clock.getAsLong();
+        if (now < lockedUntil) throw new Api.Failure(429, "try later");
+        checkCapacity();
+
+        if (secret.startsWith("hb_")) {
+            if (!clients.isEmpty()) throw new Api.Failure(409, "already paired");
+            expireBootstrap(now);
+            if (bootstrapHash == null) {
+                if (bootstrapExpired) {
+                    bootstrapExpired = false;
+                    throw new Api.Failure(410, "pairing expired");
+                }
+                throw new Api.Failure(404, "no pairing");
+            }
+            byte[] submittedHash = sha256("bootstrap\0" + secret);
+            boolean hashMatch = MessageDigest.isEqual(bootstrapHash, submittedHash);
+            if (!hashMatch || (requestedRole != null && requestedRole != Role.ADMIN)
+                    || (bootstrapClient != null && !bootstrapClient.equals(name))) {
+                if (++wrong >= 5) triggerLockout();
+                throw new Api.Failure(403, "wrong secret");
+            }
+
+            byte[] bytes = new byte[32];
+            random.nextBytes(bytes);
+            String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+            long seconds = now / 1000;
+            Client entry = new Client(hash(token, Role.ADMIN), name, seconds, seconds, Role.ADMIN);
+
+            List<String> prevNonces = new ArrayList<>(consumedBootstrapNonces);
+            byte[] prevHash = bootstrapHash;
+            String prevNonce = bootstrapNonce;
+            String prevClient = bootstrapClient;
+            long prevDeadline = bootstrapDeadlineMs;
+
+            clients.add(entry);
+            recordConsumedNonce(bootstrapNonce);
+            clearBootstrap();
+            bootstrapExpired = false;
+            try {
+                backend.persistAuth(toJson());
+            } catch (RuntimeException e) {
+                clients.remove(entry);
+                consumedBootstrapNonces.clear();
+                consumedBootstrapNonces.addAll(prevNonces);
+                bootstrapHash = prevHash;
+                bootstrapNonce = prevNonce;
+                bootstrapClient = prevClient;
+                bootstrapDeadlineMs = prevDeadline;
+                throw e;
+            }
+            wrong = 0;
+            events.add("client.paired", Json.fields("client", name, "method", "bootstrap"));
+            pairedName = name;
+            confirmationUntil = now + 5000;
+            backend.showPaired(name);
+            return new RedemptionResult(token, Role.ADMIN, "bootstrap");
+        }
+
+        purgeExpiredInvites(now);
+        if (invites.isEmpty()) {
+            if (inviteExpired) {
+                inviteExpired = false;
+                throw new Api.Failure(410, "pairing expired");
+            }
+            throw new Api.Failure(404, "no pairing");
+        }
+
+        byte[] submittedHash = sha256("invite\0" + secret);
+        Invite matched = null;
+        int matchedIndex = -1;
+        for (int i = 0; i < invites.size(); i++) {
+            Invite invite = invites.get(i);
+            if (MessageDigest.isEqual(invite.hash, submittedHash)) {
+                matched = invite;
+                matchedIndex = i;
+            }
+        }
+        if (matched == null || (requestedRole != null && requestedRole != matched.role)
+                || (matched.boundClient != null && !matched.boundClient.equals(name))) {
+            if (++wrong >= 5) triggerLockout();
+            throw new Api.Failure(403, "wrong secret");
+        }
+
+        invites.remove(matchedIndex);
+        byte[] bytes = new byte[32];
+        random.nextBytes(bytes);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+        long seconds = now / 1000;
+        Client entry = new Client(hash(token, matched.role), name, seconds, seconds, matched.role);
+        clients.add(entry);
+        try {
+            backend.persistAuth(toJson());
+        } catch (RuntimeException e) {
+            clients.remove(entry);
+            invites.add(matchedIndex, matched);
+            throw e;
+        }
+        wrong = 0;
+        events.add("client.paired", Json.fields("client", name, "method", "invite", "role", matched.role.key));
+        pairedName = name;
+        confirmationUntil = now + 5000;
+        backend.showPaired(name);
+        return new RedemptionResult(token, matched.role, "invite");
+    }
+
+    private static int parseInviteTtl(Object ttlObj) {
+        if (ttlObj == null) return DEFAULT_INVITE_TTL;
+        if (!(ttlObj instanceof Number)) throw new Api.Failure(400, "bad request");
+        double d = ((Number) ttlObj).doubleValue();
+        if (!Double.isFinite(d) || d != Math.floor(d) || d < MIN_BOOTSTRAP_TTL || d > MAX_BOOTSTRAP_TTL) {
+            throw new Api.Failure(400, "bad request");
+        }
+        return (int) d;
+    }
+
+    private void recordConsumedNonce(String nonce) {
+        if (consumedBootstrapNonces.contains(nonce)) return;
+        consumedBootstrapNonces.add(nonce);
+        while (consumedBootstrapNonces.size() > MAX_CONSUMED_NONCES) {
+            consumedBootstrapNonces.remove(0);
+        }
+    }
+
+    private void clearBootstrap() {
+        bootstrapHash = null;
+        bootstrapNonce = null;
+        bootstrapClient = null;
+        bootstrapDeadlineMs = 0L;
+    }
+
+    private void expireBootstrap(long now) {
+        if (bootstrapHash != null && (consumedBootstrapNonces.contains(bootstrapNonce) || now >= bootstrapDeadlineMs)) {
+            clearBootstrap();
+            bootstrapExpired = true;
+        }
+    }
+
+    private boolean purgeExpiredInvites(long now) {
+        boolean purged = false;
+        for (int i = invites.size() - 1; i >= 0; i--) {
+            if (now >= invites.get(i).expiresMs) {
+                invites.remove(i);
+                purged = true;
+            }
+        }
+        if (purged) inviteExpired = true;
+        return purged;
+    }
+
+    private boolean hasInviteId(String id) {
+        for (Invite invite : invites) {
+            if (invite.id.equals(id)) return true;
+        }
+        return false;
+    }
+
+    private static byte[] sha256(String input) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(input.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static String inviteOpaqueId(byte[] inviteHash) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            digest.update("invite_id/".getBytes(StandardCharsets.UTF_8));
+            byte[] bytes = digest.digest(inviteHash);
+            StringBuilder hex = new StringBuilder(8);
+            for (int i = 0; i < 4; i++) {
+                hex.append(Character.forDigit((bytes[i] & 255) >>> 4, 16))
+                        .append(Character.forDigit(bytes[i] & 15, 16));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static byte[] parseHex32(String hex) {
+        byte[] bytes = new byte[32];
+        for (int i = 0; i < 32; i++) {
+            bytes[i] = (byte) Integer.parseInt(hex.substring(2 * i, 2 * i + 2), 16);
+        }
+        return bytes;
+    }
+
+    private void triggerLockout() {
+        clear();
+        invites.clear();
+        inviteExpired = false;
+        wrong = 0;
+        lockedUntil = clock.getAsLong() + LOCKOUT_MS;
+        backend.persistAuth(toJson());
+    }
+
     private void checkCapacity() {
-        if (clients.size() >= 16) throw new Api.Failure(409, "too many clients");
+        if (clients.size() >= MAX_CLIENTS) throw new Api.Failure(409, "too many clients");
     }
 
     private void checkOpen() {
@@ -250,10 +624,13 @@ final class Auth {
     }
 
     synchronized void expire() {
-        if (code != null && clock.getAsLong() >= expires) {
+        long now = clock.getAsLong();
+        if (code != null && now >= expires) {
             clear();
             expired = true;
         }
+        expireBootstrap(now);
+        purgeExpiredInvites(now);
     }
 
     // Local settings UI only. Never include a code in the public client/status projections.
@@ -272,14 +649,16 @@ final class Auth {
     synchronized void cancel() {
         expire();
         if (code == null) return;
-        clear();
-        lockedUntil = clock.getAsLong() + 60000;
-        backend.persistAuth(toJson());
+        triggerLockout();
     }
 
     synchronized void close() {
         closed = true;
         clear();
+        clearBootstrap();
+        bootstrapExpired = false;
+        invites.clear();
+        inviteExpired = false;
     }
 
     private static byte[] hash(String token, Role role) {
@@ -360,6 +739,10 @@ final class Auth {
         } catch (RuntimeException e) {
             clients.add(index, entry);
             throw e;
+        }
+        if (clients.isEmpty()) {
+            invites.clear();
+            inviteExpired = false;
         }
         events.add("client.removed", Json.fields("client", entry.name));
     }

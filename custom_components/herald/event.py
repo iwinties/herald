@@ -3,6 +3,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
+from . import adb_remote
 from .const import DOMAIN
 from .coordinator import BoxEntity, remote_keys_signal
 
@@ -91,6 +92,45 @@ class RemoteKey(BoxEntity, EventEntity):
         self.async_write_ha_state()
 
 
+class AdbRemoteButton(BoxEntity, EventEntity):
+    _attr_device_class = EventDeviceClass.BUTTON
+    _attr_icon = "mdi:remote-tv"
+    _attr_event_types = ["single_press", "long_press_start", "long_press_end"]
+
+    def __init__(self, box, key_code: str):
+        slug = adb_remote.key_slug(key_code)
+        super().__init__(box, f"adb_remote_{slug}")
+        self._slug = slug
+        self._attr_unique_id = f"{box.entry.entry_id}_adb_remote_{slug}"
+        self._attr_name = f"{adb_remote.KEY_LABELS[key_code]} (ADB)"
+
+    @property
+    def available(self):
+        return (
+            super().available
+            and adb_remote.eligible(self.coordinator)
+            and adb_remote.configured(self.coordinator) is not None
+        )
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+        self.async_on_remove(self.hass.bus.async_listen(adb_remote.EVENT, self.handle))
+
+    @callback
+    def handle(self, event):
+        data = event.data
+        if (
+            data.get("entry_id") != self.coordinator.entry.entry_id
+            or data.get("key") != self._slug
+        ):
+            return
+        gesture = data.get("gesture")
+        if gesture not in self._attr_event_types:
+            return
+        self._trigger_event(gesture)
+        self.async_write_ha_state()
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     box = entry.runtime_data
     async_add_entities([Button(box, "button")])
@@ -149,3 +189,44 @@ async def async_setup_entry(hass, entry, async_add_entities):
     entry.async_on_unload(
         async_dispatcher_connect(hass, remote_keys_signal(entry.entry_id), sync_remote_keys)
     )
+
+    adb_entities: dict[str, AdbRemoteButton] = {}
+    adb_prefix = f"{entry.entry_id}_adb_remote_"
+
+    @callback
+    def sync_adb_remote():
+        cfg = adb_remote.configured(box)
+        wanted_keys = sorted(cfg.keys) if cfg is not None else []
+        wanted_by_slug = {adb_remote.key_slug(k): k for k in wanted_keys}
+        to_add = []
+        for slug, key_code in wanted_by_slug.items():
+            if slug in adb_entities:
+                ent = adb_entities[slug]
+                if ent.hass is not None and ent.entity_id is not None:
+                    ent.async_write_ha_state()
+            else:
+                entity = AdbRemoteButton(box, key_code)
+                adb_entities[slug] = entity
+                to_add.append(entity)
+        if to_add:
+            async_add_entities(to_add)
+        registry = er.async_get(hass)
+        for slug in [s for s in adb_entities if s not in wanted_by_slug]:
+            ent = adb_entities.pop(slug)
+            entity_id = ent.entity_id or registry.async_get_entity_id(
+                "event", DOMAIN, ent.unique_id
+            )
+            if entity_id and registry.async_get(entity_id) is not None:
+                registry.async_remove(entity_id)
+        for reg_entry in list(
+            er.async_entries_for_config_entry(registry, entry.entry_id)
+        ):
+            if (
+                reg_entry.domain == "event"
+                and reg_entry.unique_id.startswith(adb_prefix)
+                and reg_entry.unique_id[len(adb_prefix) :] not in wanted_by_slug
+            ):
+                registry.async_remove(reg_entry.entity_id)
+
+    sync_adb_remote()
+    entry.async_on_unload(box.async_add_listener(sync_adb_remote))

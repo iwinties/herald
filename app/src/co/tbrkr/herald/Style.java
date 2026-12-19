@@ -38,6 +38,10 @@ final class Style {
             "text_align", "start", "progress_bar", "none"));
     static final Map<String, Object> CHIP_STYLE_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "chip_size", "medium", "chip_padding", "normal", "chip_gap", "normal"));
+    static final String MOTIF_CHOICES = "none fanfare porcelain index canopy whisper stereo odeon koi departures aperture bonbon extra_life cutout louver form_club thread sidecar proof lowlight bookmark selvedge mist terrazzo reserve cove sprint cobalt halftone fringe satsuma";
+    static final Map<String, Object> MOTIF_DEFAULTS = Collections.unmodifiableMap(Json.fields(
+            "motif", "none", "motif_color", "auto", "motif_secondary_color", "auto",
+            "motif_surface_color", "auto", "motif_motion", "auto", "motif_navigation", "default"));
     static final Map<String, Object> VISUAL_PRIMITIVES_DEFAULTS = Collections.unmodifiableMap(Json.fields(
             "blur", "none", "surface", "flat", "gradient_stops", "auto", "frame_accent", "none", "edge_glow", "none"));
     final Map<String, Object> fields;
@@ -70,6 +74,7 @@ final class Style {
         values.putAll(VISUAL_PRIMITIVES_DEFAULTS);
         values.putAll(SurfaceDetails.DEFAULTS);
         values.putAll(SurfaceDetails.CARD);
+        values.putAll(MOTIF_DEFAULTS);
         values.put("edge_margin",3);
         values.put("sticky_cap", "inherit");
         values.putAll(MotionPresets.DEFAULTS);
@@ -218,6 +223,12 @@ final class Style {
                 case "title_weight": v = Settings.choice(v, field, "bold normal"); break;
                 case "chip_tooltip_font": case "font": v = FontNames.validate(v, field); break;
                 case "chip_tooltip_font_weight": case "font_weight": v = FontNames.weight(v, field); break;
+                case "motif": v = Settings.choice(v, field, MOTIF_CHOICES); break;
+                case "motif_color": case "motif_secondary_color": case "motif_surface_color":
+                    if (!"auto".equals(v) && !validColor(v)) throw new Settings.Invalid(field);
+                    break;
+                case "motif_motion": v = Settings.choice(v, field, "auto still normal"); break;
+                case "motif_navigation": v = Settings.choice(v, field, "default look radial paged"); break;
                 case "label": v = Settings.choice(v, field, "none category"); break;
                 default:
                     if (SurfaceDetails.DEFAULTS.containsKey(key) || SurfaceDetails.CARD.containsKey(key)) {

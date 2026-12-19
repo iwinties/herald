@@ -6,7 +6,7 @@ from homeassistant.loader import async_get_integration
 
 from . import adb_updater
 from .const import DOMAIN
-from .coordinator import BoxEntity
+from .coordinator import BoxEntity, is_non_android_edition
 
 RELEASE_URL = "https://github.com/iwinties/herald/releases/tag/v{}"
 
@@ -23,16 +23,32 @@ class AppUpdate(BoxEntity, UpdateEntity):
         self._attr_in_progress = False
         self._install_lock = asyncio.Lock()
 
+    def _is_independently_versioned(self) -> bool:
+        return is_non_android_edition(self.coordinator.data)
+
     @property
     def installed_version(self):
-        version = self.coordinator.data.get("version")
+        data = self.coordinator.data if isinstance(self.coordinator.data, dict) else {}
+        version = data.get("version")
         return version if isinstance(version, str) else None
+
+    @property
+    def latest_version(self):
+        if self._is_independently_versioned():
+            return self.installed_version
+        return self._attr_latest_version
+
+    @property
+    def release_url(self):
+        if self._is_independently_versioned():
+            return None
+        return self._attr_release_url
 
     @property
     def supported_features(self) -> UpdateEntityFeature:
         opts = self.coordinator.entry.options or {}
         data = self.coordinator.data if isinstance(self.coordinator.data, dict) else {}
-        if opts.get("adb_update_enabled") is True and data.get("edition") not in ("play", "tizen"):
+        if opts.get("adb_update_enabled") is True and data.get("edition") not in ("play", "tizen", "webos"):
             return UpdateEntityFeature.INSTALL | UpdateEntityFeature.PROGRESS
         return UpdateEntityFeature(0)
 
@@ -58,6 +74,10 @@ class AppUpdate(BoxEntity, UpdateEntity):
         if isinstance(self.coordinator.data, dict) and self.coordinator.data.get("edition") == "tizen":
             raise HomeAssistantError(
                 "Herald for Tizen updates with Tizen tools, not LAN ADB."
+            )
+        if isinstance(self.coordinator.data, dict) and self.coordinator.data.get("edition") == "webos":
+            raise HomeAssistantError(
+                "Herald for webOS updates with webOS tools, not LAN ADB."
             )
         if self._install_lock.locked():
             raise HomeAssistantError("An update is already in progress for this TV.")

@@ -92,47 +92,21 @@ final class SettingsModel {
         }
     }
 
-    static final List<ProShowcaseItem> PRO_SHOWCASE = Collections.unmodifiableList(Arrays.asList(
-            new ProShowcaseItem(
-                    "aurora-glass",
-                    "Aurora Glass",
-                    "Frosted aurora glass + glass buttons",
-                    "doorbell",
-                    "Front Porch",
-                    "Delivery driver placing a brown box by the front steps.",
-                    Arrays.asList("Coming", "Leave it", "Snooze 30m", "Dismiss")),
-            new ProShowcaseItem(
-                    "glass-orchid",
-                    "Glass Orchid",
-                    "Animated glass bloom + serif title",
-                    "general",
-                    "Living Room",
-                    "Evening scene ready. Lamps dimmed to 25% and porch light on.",
-                    Arrays.asList("Movie mode", "Brighten", "All off")),
-            new ProShowcaseItem(
-                    "northern-lights",
-                    "Northern Lights",
-                    "Drifting aurora backdrop + pill buttons",
-                    "reminder",
-                    "Package arrived",
-                    "Courier left two parcels at the side gate and closed the latch.",
-                    Arrays.asList("Porch camera", "Unlock side", "Remind 15m", "Dismiss")),
-            new ProShowcaseItem(
-                    "marquee",
-                    "Marquee",
-                    "Chase light frame + neon buttons",
-                    "media",
-                    "Movie night",
-                    "Theater lights dimmed, blinds closed and silent mode armed.",
-                    Arrays.asList("Intermission", "Lights 40%", "Subtitles", "Audio", "Dismiss")),
-            new ProShowcaseItem(
-                    "levitate",
-                    "Levitate",
-                    "Floating glass layers + monospace header",
-                    "system",
-                    "Solar & battery",
-                    "Roof array generating 4.8 kW. Home battery at 94% and exporting.",
-                    Arrays.asList("Energy view", "Charge car", "Dismiss"))));
+    // Display order only. Stored Look IDs, categories and custom designs are independent.
+    static final List<String> BROWSE_ORDER = Collections.unmodifiableList(Arrays.asList(
+            "glass viewport aurora-glass aperture porcelain stereo index satsuma whisper paper-note night-shift classic pill minimal banner on-air alert golden-hour glass-orchid northern-lights levitate ridgeline tidal-glass marquee fluted-glass after-rain liquid-pearl soundcheck atlas prism orbit weave louver departures extra-life lowlight sidecar cove thread mist proof bookmark bonbon form-club cutout cobalt halftone sprint fanfare fringe odeon koi canopy terrazzo reserve selvedge pit-lane pink-press lunar-tide mint-grid vfd terminal blueprint swiss daylight chyron subtitle spotlight ambient-glow ember terracotta editorial turntable quick-controls".split(" ")));
+    private static final String TOUR = "aperture aurora-glass index porcelain stereo satsuma whisper departures glass-orchid louver canopy extra-life";
+    static final List<ProShowcaseItem> PRO_SHOWCASE = buildTour();
+
+    private static List<ProShowcaseItem> buildTour() {
+        List<ProShowcaseItem> items = new ArrayList<>();
+        for (String id : TOUR.split(" ")) {
+            Look look = Look.builtin(id);
+            if (look != null) items.add(new ProShowcaseItem(id, look.name, "Live preview", "general",
+                    "Lamps", "Living room", Arrays.asList("Dim", "Turn off")));
+        }
+        return Collections.unmodifiableList(items);
+    }
 
     static ProShowcaseItem proShowcaseAt(int index) {
         return PRO_SHOWCASE.get(Math.floorMod(index, PRO_SHOWCASE.size()));
@@ -278,6 +252,12 @@ final class SettingsModel {
             case "chip_gap": return "Chip spacing";
             case "chip_max_visible": return "Visible chips per bar";
             case "chip_layout": return "Chip bar layout";
+            case "motif": return "Sculpted motif";
+            case "motif_color": return "Motif accent";
+            case "motif_secondary_color": return "Motif highlight";
+            case "motif_surface_color": return "Motif surface";
+            case "motif_motion": return "Motif motion";
+            case "motif_navigation": return "Controls navigation";
             case "clock_pill": return "Clock pill background";
             case "clock_date": return "Clock date";
             case "clock_seconds": return "Clock seconds";
@@ -356,7 +336,13 @@ final class SettingsModel {
             case "chip_padding": return "Inner padding for status chips.";
             case "chip_gap": return "Space between neighboring status chips.";
             case "chip_max_visible": return "Limit the chips at each position. A counter shows how many are hidden.";
-            case "chip_layout": return "Arrange chips in a row, column or grid.";
+            case "chip_layout": return "Arrange chips in a row, column, grid, Look layout, radial dial, or paged controls.";
+            case "motif": return "Choose a sculpted Look silhouette and ornament style.";
+            case "motif_color": return "Set the primary motif accent color, or use Auto to follow focus colors.";
+            case "motif_secondary_color": return "Set the secondary motif highlight color, or use Auto.";
+            case "motif_surface_color": return "Set the recessed motif surface color, or use Auto to follow the background.";
+            case "motif_motion": return "Control motif micro-motion. Auto keeps Odeon still and respects reduced motion.";
+            case "motif_navigation": return "Optionally use the Look's native radial or paged Quick Controls navigation.";
             case "hud_idle_timeout": return "Close the HUD after this many idle seconds. The timer pauses while a monitor is open.";
             case "clock_pill": return "Match the clock background to the chip Look.";
             case "clock_date": return "Show a short or full date under the clock.";
@@ -432,8 +418,12 @@ final class SettingsModel {
     static Map<Look,List<String>> lookTiles(Settings settings) {
         synchronized (settings) {
             Map<Look,List<String>> tiles = new LinkedHashMap<>();
+            for (String id : BROWSE_ORDER) {
+                Look builtIn = Look.builtin(id);
+                if (builtIn != null) tiles.put(builtIn, new ArrayList<>());
+            }
             for (Map<String,Object> row : settings.looks())
-                tiles.put(settings.look((String)row.get("id")), new ArrayList<>());
+                tiles.putIfAbsent(settings.look((String)row.get("id")), new ArrayList<>());
             for (Map<String,Object> row : settings.categories())
                 tiles.get(settings.look((String)row.get("look"))).add((String)row.get("name"));
             return tiles;

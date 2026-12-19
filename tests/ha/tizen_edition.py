@@ -49,12 +49,16 @@ def test_tizen_edition():
         box = entry.runtime_data
         assert is_tizen_edition(box.data) is True
 
-        # 3. Diagnostics and connection summary preserve 'tizen' / 'Tizen'.
+        # 3. Diagnostics and connection summary preserve 'tizen' / 'Tizen' without Android wording.
         status_report = diagnostics.receiver_status(box.data)
         assert status_report.get("edition") == "tizen", status_report
         box.probe_report = status_report
-        summary = camera_test.setup_summary(box, "0.9.3")
+        summary = camera_test.setup_summary(box, "0.9.4")
         assert "**TV** · Tizen 0.3.0" in summary, summary
+        assert "**TV screen** · On" in summary, summary
+        assert "**Overlay** · Unavailable" in summary, summary
+        assert "Android screen" not in summary, summary
+        assert "Allow display over other apps" not in summary, summary
 
         # 4. Enable adb_update_enabled in options to prove every Android/ADB repair stays suppressed.
         hass.config_entries.async_update_entry(
@@ -116,23 +120,45 @@ def test_tizen_edition():
                 assert res["reason"] == "unsupported_edition", (flow_cls.__name__, res)
             mock_key.assert_not_awaited()
 
-        # 6. AppUpdate hides INSTALL|PROGRESS and refuses async_install.
-        app_update = update.AppUpdate(box, "0.9.3")
+        # 6. AppUpdate reports installed_version as latest_version (no false update prompt),
+        #    hides INSTALL|PROGRESS, and refuses async_install.
+        update_state = hass.states.get("update.east_herald_app")
+        assert update_state is not None, "update.east_herald_app missing"
+        assert update_state.state == "off", (update_state.state, update_state.attributes)
+        assert update_state.attributes["installed_version"] == "0.3.0", update_state.attributes
+        assert update_state.attributes["latest_version"] == "0.3.0", update_state.attributes
+        assert update_state.attributes.get("release_url") is None, update_state.attributes
+        app_update = update.AppUpdate(box, "0.9.4")
+        assert app_update.installed_version == "0.3.0"
+        assert app_update.latest_version == "0.3.0"
+        assert app_update.release_url is None
         assert app_update.supported_features == UpdateEntityFeature(0)
         try:
-            await app_update.async_install("0.9.3", False)
+            await app_update.async_install("0.9.4", False)
         except HomeAssistantError as exc:
             assert "Tizen" in str(exc), str(exc)
         else:
             raise AssertionError("AppUpdate.async_install should fail on tizen")
 
-        # 7. SpeakerOptions._tv_settings omits adb_updates and adb_recovery; adb_updates step fails closed.
+        # 7. SpeakerOptions._tv_settings omits adb_updates and adb_recovery; adb_updates step fails closed;
+        #    tv_control uses Tizen guidance even when tv_state_v1=True.
         opts = config_flow.SpeakerOptions()
         opts.hass = hass
         opts.handler = entry.entry_id
         menu = opts._tv_settings()
         assert "adb_updates" not in menu, menu
         assert "adb_recovery" not in menu, menu
+        assert "offline_warnings" in menu, menu
+        east.flags["tv_state_v1"] = True
+        east.flags["tv_control_v1"] = True
+        await box.async_refresh()
+        tv_control_form = await opts.async_step_tv_control(None)
+        assert tv_control_form["type"] == "form", tv_control_form
+        tizen_note = tv_control_form["description_placeholders"]["edition_note"]
+        assert "Herald for Tizen" in tizen_note and "Remote shortcut" not in tizen_note, tizen_note
+        east.flags["tv_state_v1"] = False
+        east.flags["tv_control_v1"] = False
+        await box.async_refresh()
         adb_form = await opts.async_step_adb_updates(None)
         assert adb_form["type"] == "form"
         assert adb_form["errors"].get("base") == "unsupported_edition", adb_form

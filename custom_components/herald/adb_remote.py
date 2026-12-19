@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import hashlib
 import re
+import time
 
 from homeassistant.core import callback
 
@@ -14,16 +16,60 @@ from . import adb_updater, pro
 
 OPTION = "adb_remote"
 EVENT = "herald_adb_remote"
-KEYS = frozenset({
-    "KEY_RED", "KEY_GREEN", "KEY_YELLOW", "KEY_BLUE", "KEY_BACK", "KEY_MENU",
-    "KEY_VOLUMEUP", "KEY_VOLUMEDOWN", "KEY_MUTE", "KEY_PLAYPAUSE",
-    "KEY_PLAY", "KEY_PAUSE", "KEY_STOP", "KEY_NEXTSONG", "KEY_PREVIOUSSONG",
-    "KEY_FASTFORWARD", "KEY_REWIND",
-})
+KEY_LABELS: dict[str, str] = {
+    "KEY_RED": "Red",
+    "KEY_GREEN": "Green",
+    "KEY_YELLOW": "Yellow",
+    "KEY_BLUE": "Blue",
+    "KEY_BACK": "Back",
+    "KEY_MENU": "Menu",
+    "KEY_VOLUMEUP": "Volume up",
+    "KEY_VOLUMEDOWN": "Volume down",
+    "KEY_MUTE": "Mute",
+    "KEY_PLAYPAUSE": "Play/pause",
+    "KEY_PLAY": "Play",
+    "KEY_PAUSE": "Pause",
+    "KEY_STOP": "Stop",
+    "KEY_NEXTSONG": "Next track",
+    "KEY_PREVIOUSSONG": "Previous track",
+    "KEY_FASTFORWARD": "Fast-forward",
+    "KEY_REWIND": "Rewind",
+}
+KEYS = frozenset(KEY_LABELS)
+MAX_REPORT_BYTES = 65536
+MAX_SOURCES = 16
+ADB_REMOTE_STATES = (
+    "off",
+    "paused_ineligible",
+    "paused_screen_off",
+    "paused_setup",
+    "connecting",
+    "listening",
+    "error",
+)
+ADB_REMOTE_ERRORS = (
+    "adb_auth_required",
+    "adb_connect_failed",
+    "invalid_adb_key",
+    "source_missing",
+    "source_changed",
+    "stream_error",
+)
 _NODE = re.compile(r"event[0-9]{1,3}")
+_IDENTITY = re.compile(r"[0-9a-f]{64}")
 _HEADER = re.compile(r"^add device [0-9]+: /dev/input/(\S+)\s*$", re.M)
 _HOLD = 0.5
 _EXPIRY = 10.0
+
+
+def key_slug(code: str) -> str:
+    if not isinstance(code, str) or code not in KEYS:
+        raise ValueError("invalid remote key")
+    return code[4:].lower()
+
+
+def _clean_title(raw: str) -> str:
+    return "".join(c for c in raw if c.isprintable()).strip()
 
 
 @dataclass(frozen=True)
@@ -31,30 +77,71 @@ class Source:
     name: str
     identity: str
     keys: frozenset[str]
+    has_dpad: bool = False
+
+
+@dataclass(frozen=True)
+class Binding:
+    node: str
+    identity: str
+    keys: frozenset[str]
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class Config:
+    host: str
+    port: int
+    bindings: tuple[Binding, ...]
+
+    @property
+    def keys(self) -> frozenset[str]:
+        return frozenset().union(*(b.keys for b in self.bindings))
+
+
+@dataclass(frozen=True)
+class DetectedButton:
+    node: str
+    name: str
+    identity: str
+    key: str
+
+
+class AdbRemoteDetectError(Exception):
+    """Structured error raised during press-to-detect ADB button discovery."""
+
+    def __init__(self, code: str, message: str | None = None) -> None:
+        super().__init__(message or code)
+        self.code = code
 
 
 def sources(report: str) -> dict[str, Source]:
     """Parse capability metadata only. Refuse keyboards and ambiguous nodes."""
-    if len(report) > 65536:
+    if len(report) > MAX_REPORT_BYTES:
         return {}
-    result = {}
+    result: dict[str, Source] = {}
+    seen_nodes: set[str] = set()
     blocks = _HEADER.split(report)
     for node, block in zip(blocks[1::2], blocks[2::2], strict=True):
         if not _NODE.fullmatch(node):
             continue
+        if node in seen_nodes:
+            return {}
+        seen_nodes.add(node)
         name = re.search(r'^\s*name:\s*"([^"\r\n]{1,100})"\s*$', block, re.M)
         labels = frozenset(re.findall(r"\bKEY_[A-Z0-9_]+\b", block))
-        if not name or not labels & KEYS or not {"KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT"} <= labels:
+        if not name or not (labels & KEYS):
             continue
         if any(len(label) == 5 and label[-1].isalpha() for label in labels):
             continue
-        title = "".join(c for c in name[1] if c.isprintable()).strip()
+        title = _clean_title(name[1])
         if not title or "keyboard" in title.casefold():
             continue
-        if node in result:
-            return {}
         identity = hashlib.sha256("\n".join([title, *sorted(labels)]).encode()).hexdigest()
-        result[node] = Source(title, identity, labels & KEYS)
+        has_dpad = {"KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT"} <= labels
+        result[node] = Source(title, identity, labels & KEYS, has_dpad=has_dpad)
+        if len(result) > MAX_SOURCES:
+            return {}
     return result
 
 
@@ -66,6 +153,16 @@ def eligible(box):
         and data.get("tv_control_v1") is True and not box.auth_failed
         and bool(box.entry.data.get("cert_sha256")) and bool(box.entry.data.get("host"))
     )
+
+
+@asynccontextmanager
+async def _maybe_suspend(box):
+    monitor = getattr(box, "adb_remote", None)
+    if monitor is not None and hasattr(monitor, "suspend"):
+        async with monitor.suspend():
+            yield
+    else:
+        yield
 
 
 @asynccontextmanager
@@ -85,7 +182,7 @@ async def inventory(dev):
     metadata = bytearray()
     async with asyncio.timeout(8):
         async for chunk in dev.streaming_shell("getevent -lp 2>/dev/null | tr -d '*'", decode=False):
-            if len(metadata) + len(chunk) > 65536:
+            if len(metadata) + len(chunk) > MAX_REPORT_BYTES:
                 return {}
             metadata.extend(chunk)
     return sources(metadata.decode("utf-8", "replace"))
@@ -94,48 +191,340 @@ async def inventory(dev):
 async def discover(box, port):
     if not eligible(box) or type(port) is not int or not 1 <= port <= 65535:
         return {}
-    async with connection(box, box.entry.data["host"], port) as dev:
-        return await inventory(dev)
+    async with _maybe_suspend(box):
+        async with connection(box, box.entry.data["host"], port) as dev:
+            return await inventory(dev)
 
 
-def command(node, keys):
-    # Only the selected, fixed key names leave the TV. No keys from any other device.
-    if not _NODE.fullmatch(node) or not keys or not set(keys) <= KEYS:
+def _validate_bindings(bindings: Iterable[Binding]) -> tuple[Binding, ...]:
+    if isinstance(bindings, (str, bytes)):
         raise ValueError("invalid remote")
-    allowed = "|".join(sorted(set(keys)))
+    try:
+        raw = list(bindings)
+    except TypeError as exc:
+        raise ValueError("invalid remote") from exc
+    if not 1 <= len(raw) <= MAX_SOURCES:
+        raise ValueError("invalid remote")
+    seen_nodes: set[str] = set()
+    seen_keys: set[str] = set()
+    validated: list[Binding] = []
+    for item in raw:
+        if not isinstance(item, Binding):
+            raise ValueError("invalid remote")
+        if (
+            not isinstance(item.node, str)
+            or not _NODE.fullmatch(item.node)
+            or item.node in seen_nodes
+            or not isinstance(item.identity, str)
+            or not _IDENTITY.fullmatch(item.identity)
+            or not isinstance(item.name, str)
+        ):
+            raise ValueError("invalid remote")
+        clean_name = _clean_title(item.name)
+        if len(clean_name) > 100:
+            raise ValueError("invalid remote")
+        if isinstance(item.keys, (str, bytes)):
+            raise ValueError("invalid remote")
+        try:
+            key_set = frozenset(item.keys)
+        except TypeError as exc:
+            raise ValueError("invalid remote") from exc
+        if (
+            not 1 <= len(key_set) <= len(KEYS)
+            or not all(isinstance(k, str) and k in KEYS for k in key_set)
+            or bool(seen_keys & key_set)
+        ):
+            raise ValueError("invalid remote")
+        seen_nodes.add(item.node)
+        seen_keys.update(key_set)
+        validated.append(Binding(item.node, item.identity, key_set, clean_name))
+    validated.sort(key=lambda b: b.node)
+    return tuple(validated)
+
+
+def command(target, keys=None) -> str:
+    # Only the selected, fixed key names leave the TV. No keys from any other device.
+    if keys is not None:
+        if (
+            not isinstance(target, str)
+            or not _NODE.fullmatch(target)
+            or isinstance(keys, (str, bytes))
+            or not keys
+        ):
+            raise ValueError("invalid remote")
+        try:
+            key_set = frozenset(keys)
+        except TypeError as exc:
+            raise ValueError("invalid remote") from exc
+        if not key_set or not all(isinstance(k, str) and k in KEYS for k in key_set):
+            raise ValueError("invalid remote")
+        bindings = (Binding(target, "0" * 64, key_set),)
+    else:
+        raw_bindings = target.bindings if isinstance(target, Config) else target
+        bindings = _validate_bindings(raw_bindings)
+
+    if len(bindings) == 1:
+        b = bindings[0]
+        allowed = "|".join(sorted(b.keys))
+        return (
+            f"timeout 1800 getevent -ql /dev/input/{b.node} 2>/dev/null | "
+            "while read -r kind button edge extra; do "
+            '[ "$kind" = EV_KEY ] && [ -z "$extra" ] || continue; '
+            f'case "$button" in {allowed}) '
+            'case "$edge" in DOWN|UP) echo "$button $edge";; esac;; esac; done'
+        )
+    branches = " ".join(
+        f'/dev/input/{b.node}:) case "$button" in {"|".join(sorted(b.keys))}) '
+        'case "$edge" in DOWN|UP) echo "$button $edge";; esac;; esac;;'
+        for b in bindings
+    )
     return (
-        f"timeout 1800 getevent -ql /dev/input/{node} 2>/dev/null | "
-        "while read -r kind button edge extra; do "
+        "timeout 1800 getevent -ql 2>/dev/null | "
+        "while read -r dev kind button edge extra; do "
         '[ "$kind" = EV_KEY ] && [ -z "$extra" ] || continue; '
-        f'case "$button" in {allowed}) '
-        'case "$edge" in DOWN|UP) echo "$button $edge";; esac;; esac; done'
+        f'case "$dev" in {branches} esac; done'
     )
 
 
-@dataclass(frozen=True)
-class Selection:
-    host: str
-    port: int
-    node: str
-    identity: str
-    keys: frozenset[str]
-
-
-def selection(box):
-    cfg = box.entry.options.get(OPTION)
-    if not isinstance(cfg, dict) or not eligible(box) or box.data.get("screen_on") is not True:
-        return None
-    host, port, node = cfg.get("host"), cfg.get("port"), cfg.get("node")
-    keys, identity = cfg.get("keys"), cfg.get("identity")
+def detect_command(found: Mapping[str, Source], timeout_s: int = 20) -> str:
     if (
-        host != box.entry.data["host"] or type(port) is not int or not 1 <= port <= 65535
-        or not isinstance(node, str) or not _NODE.fullmatch(node)
-        or not isinstance(identity, str) or not re.fullmatch(r"[0-9a-f]{64}", identity)
-        or not isinstance(keys, list) or not 1 <= len(keys) <= len(KEYS)
-        or not all(isinstance(k, str) and k in KEYS for k in keys)
+        type(timeout_s) is not int
+        or not 1 <= timeout_s <= 60
+        or not isinstance(found, Mapping)
+        or not 1 <= len(found) <= MAX_SOURCES
+    ):
+        raise ValueError("invalid remote")
+    items: list[tuple[str, Source]] = []
+    for node, src in sorted(found.items()):
+        if (
+            not isinstance(node, str)
+            or not _NODE.fullmatch(node)
+            or not isinstance(src, Source)
+            or not src.keys
+            or not all(isinstance(k, str) and k in KEYS for k in src.keys)
+        ):
+            raise ValueError("invalid remote")
+        items.append((node, src))
+    if len(items) == 1:
+        node, src = items[0]
+        allowed = "|".join(sorted(src.keys))
+        return (
+            f"timeout {timeout_s} getevent -ql /dev/input/{node} 2>/dev/null | "
+            "while read -r kind button edge extra; do "
+            '[ "$kind" = EV_KEY ] && [ "$edge" = DOWN ] && [ -z "$extra" ] || continue; '
+            f'case "$button" in {allowed}) echo "{node} $button"; break;; esac; done'
+        )
+    branches = " ".join(
+        f'/dev/input/{n}:) case "$button" in {"|".join(sorted(s.keys))}) '
+        f'echo "{n} $button"; break;; esac;;'
+        for n, s in items
+    )
+    return (
+        f"timeout {timeout_s} getevent -ql 2>/dev/null | "
+        "while read -r dev kind button edge extra; do "
+        '[ "$kind" = EV_KEY ] && [ "$edge" = DOWN ] && [ -z "$extra" ] || continue; '
+        f'case "$dev" in {branches} esac; done'
+    )
+
+
+async def detect_button(box, port: int, timeout_s: int = 20) -> DetectedButton:
+    if (
+        not eligible(box)
+        or type(port) is not int
+        or not 1 <= port <= 65535
+        or type(timeout_s) is not int
+        or not 1 <= timeout_s <= 60
+    ):
+        raise AdbRemoteDetectError("remote_unavailable")
+    data = getattr(box, "data", None)
+    if not isinstance(data, dict) or data.get("screen_on") is not True:
+        raise AdbRemoteDetectError("tv_screen_off")
+    host = box.entry.data["host"]
+    async with _maybe_suspend(box):
+        try:
+            async with connection(box, host, port) as dev:
+                found = await inventory(dev)
+                if not found:
+                    raise AdbRemoteDetectError("remote_unavailable")
+                script = detect_command(found, timeout_s)
+                buffer = b""
+                try:
+                    async with asyncio.timeout(timeout_s + 5):
+                        async for chunk in dev.streaming_shell(
+                            script,
+                            transport_timeout_s=timeout_s + 10,
+                            read_timeout_s=timeout_s + 10,
+                            decode=False,
+                        ):
+                            if len(chunk) > 4096:
+                                raise AdbRemoteDetectError("remote_unavailable")
+                            *lines, buffer = (buffer + chunk).split(b"\n")
+                            if len(buffer) > 64:
+                                raise AdbRemoteDetectError("remote_unavailable")
+                            for line in lines:
+                                if len(line) > 64:
+                                    raise AdbRemoteDetectError("remote_unavailable")
+                                parts = line.rstrip(b"\r").split(b" ")
+                                if len(parts) != 2:
+                                    raise AdbRemoteDetectError("remote_unavailable")
+                                try:
+                                    node = parts[0].decode("ascii")
+                                    key = parts[1].decode("ascii")
+                                except UnicodeDecodeError:
+                                    raise AdbRemoteDetectError("remote_unavailable") from None
+                                src = found.get(node)
+                                if src is None or key not in src.keys:
+                                    raise AdbRemoteDetectError("remote_unavailable")
+                                return DetectedButton(node, src.name, src.identity, key)
+                except TimeoutError:
+                    raise AdbRemoteDetectError("no_adb_button") from None
+                raise AdbRemoteDetectError("no_adb_button")
+        except (AdbRemoteDetectError, adb_updater.AdbUpdateError):
+            raise
+        except OSError:
+            raise AdbRemoteDetectError("adb_connect_failed") from None
+        except ValueError:
+            raise AdbRemoteDetectError("remote_unavailable") from None
+
+
+def configured(box) -> Config | None:
+    options = getattr(box.entry, "options", None)
+    cfg = options.get(OPTION) if isinstance(options, Mapping) else None
+    if not isinstance(cfg, dict):
+        return None
+    host = cfg.get("host")
+    port = cfg.get("port")
+    entry_host = box.entry.data.get("host")
+    if (
+        not isinstance(host, str)
+        or not host
+        or host != entry_host
+        or type(port) is not int
+        or not 1 <= port <= 65535
     ):
         return None
-    return Selection(host, port, node, identity, frozenset(keys))
+    if "bindings" in cfg:
+        raw_rows = cfg["bindings"]
+        if not isinstance(raw_rows, list) or not 1 <= len(raw_rows) <= MAX_SOURCES:
+            return None
+    else:
+        row: dict = {
+            "node": cfg.get("node"),
+            "identity": cfg.get("identity"),
+            "keys": cfg.get("keys"),
+        }
+        if "name" in cfg:
+            row["name"] = cfg["name"]
+        raw_rows = [row]
+
+    seen_nodes: set[str] = set()
+    seen_keys: set[str] = set()
+    parsed: list[Binding] = []
+    for row in raw_rows:
+        if not isinstance(row, dict):
+            return None
+        node = row.get("node")
+        identity = row.get("identity")
+        keys = row.get("keys")
+        raw_name = row["name"] if "name" in row else ""
+        if not isinstance(raw_name, str):
+            return None
+        clean_name = _clean_title(raw_name)
+        if (
+            len(clean_name) > 100
+            or not isinstance(node, str)
+            or not _NODE.fullmatch(node)
+            or node in seen_nodes
+            or not isinstance(identity, str)
+            or not _IDENTITY.fullmatch(identity)
+            or not isinstance(keys, list)
+            or not 1 <= len(keys) <= len(KEYS)
+            or not all(isinstance(k, str) and k in KEYS for k in keys)
+        ):
+            return None
+        key_set = frozenset(keys)
+        if seen_keys & key_set:
+            return None
+        seen_nodes.add(node)
+        seen_keys.update(key_set)
+        parsed.append(Binding(node, identity, key_set, clean_name))
+    parsed.sort(key=lambda b: b.node)
+    return Config(host, port, tuple(parsed))
+
+
+def selection(box) -> Config | None:
+    if not eligible(box):
+        return None
+    data = getattr(box, "data", None)
+    if not isinstance(data, dict) or data.get("screen_on") is not True:
+        return None
+    return configured(box)
+
+
+def serialize_config(host: str, port: int, bindings: Iterable[Binding]) -> dict:
+    if not isinstance(host, str) or not host or type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("invalid remote config")
+    sorted_bindings = _validate_bindings(bindings)
+    return {
+        "host": host,
+        "port": port,
+        "bindings": [
+            {
+                "node": b.node,
+                "name": b.name,
+                "identity": b.identity,
+                "keys": sorted(b.keys),
+            }
+            for b in sorted_bindings
+        ],
+    }
+
+
+def merge_detected_binding(
+    bindings: Iterable[Binding], detected: DetectedButton
+) -> tuple[Binding, ...]:
+    if (
+        not isinstance(detected, DetectedButton)
+        or not isinstance(detected.node, str)
+        or not _NODE.fullmatch(detected.node)
+        or not isinstance(detected.identity, str)
+        or not _IDENTITY.fullmatch(detected.identity)
+        or not isinstance(detected.key, str)
+        or detected.key not in KEYS
+        or not isinstance(detected.name, str)
+    ):
+        raise ValueError("invalid detected button")
+    det_name = _clean_title(detected.name)
+    if len(det_name) > 100:
+        raise ValueError("invalid detected button")
+    others: list[Binding] = []
+    same_node: Binding | None = None
+    for b in bindings:
+        if b.node == detected.node:
+            same_node = b
+        else:
+            remaining = b.keys - {detected.key}
+            if remaining:
+                others.append(Binding(b.node, b.identity, remaining, b.name))
+    if same_node is not None and same_node.identity == detected.identity:
+        merged_keys = same_node.keys | {detected.key}
+    else:
+        merged_keys = frozenset({detected.key})
+    upserted = Binding(detected.node, detected.identity, merged_keys, det_name)
+    return _validate_bindings([*others, upserted])
+
+
+def remove_keys_from_bindings(
+    bindings: Iterable[Binding], keys_to_remove: Iterable[str]
+) -> tuple[Binding, ...]:
+    remove_set = frozenset(keys_to_remove)
+    kept: list[Binding] = []
+    for b in bindings:
+        remaining = b.keys - remove_set
+        if remaining:
+            kept.append(Binding(b.node, b.identity, remaining, b.name))
+    kept.sort(key=lambda b: b.node)
+    return tuple(kept)
 
 
 class Gestures:
@@ -185,11 +574,12 @@ class Gestures:
         self.long.clear()
 
 
-async def edges(dev, selected):
+async def edges(dev, selected: Config):
     # ADB packet boundaries can split one line or combine many lines.
     buffer = b""
+    allowed_keys = selected.keys
     async for chunk in dev.streaming_shell(
-        command(selected.node, selected.keys),
+        command(selected),
         transport_timeout_s=1810, read_timeout_s=1810, decode=False,
     ):
         if len(chunk) > 65536:
@@ -202,7 +592,7 @@ async def edges(dev, selected):
             if len(pair) != 2 or len(line) > 48 or pair[1] not in (b"DOWN", b"UP"):
                 raise ValueError("unexpected remote edge")
             key = pair[0].decode("ascii")
-            if key not in selected.keys:
+            if key not in allowed_keys:
                 raise ValueError("unexpected remote button")
             yield key, pair[1].decode("ascii")
 
@@ -210,51 +600,168 @@ async def edges(dev, selected):
 class Monitor:
     def __init__(self, box):
         self.box = box
-        self.selected = None
-        self.task = None
+        self.selected: Config | None = None
+        self.task: asyncio.Task | None = None
         self.closed = False
+        self._suspended = 0
+        self.state: str = "off"
+        self.last_error: str | None = None
+        self.connects: int = 0
+        self.reconnects: int = 0
+        self.events_fired: int = 0
+        self._connected_at: float | None = None
+        self._last_event: tuple[str, str, float] | None = None
+
+    def _inactive_state(self) -> str:
+        cfg = configured(self.box)
+        if cfg is None:
+            return "off"
+        if self._suspended > 0:
+            return "paused_setup"
+        if not eligible(self.box):
+            return "paused_ineligible"
+        data = getattr(self.box, "data", None)
+        if not isinstance(data, dict) or data.get("screen_on") is not True:
+            return "paused_screen_off"
+        return "off"
+
+    @asynccontextmanager
+    async def suspend(self):
+        self._suspended += 1
+        try:
+            self.selected = None
+            task = self.task
+            self.task = None
+            self._connected_at = None
+            if not self.closed:
+                self.state = "paused_setup" if configured(self.box) is not None else "off"
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            yield
+        finally:
+            self._suspended = max(0, self._suspended - 1)
+            self.refresh()
 
     @callback
     def refresh(self):
+        if self.closed:
+            return
+        if self._suspended > 0:
+            self.selected = None
+            if self.task:
+                self.task.cancel()
+                self.task = None
+            self._connected_at = None
+            self.state = "paused_setup" if configured(self.box) is not None else "off"
+            return
         new = selection(self.box)
-        if self.closed or self.selected == new:
+        if new is None:
+            self.selected = None
+            if self.task:
+                self.task.cancel()
+                self.task = None
+            self._connected_at = None
+            self.state = self._inactive_state()
+            return
+        if self.selected == new and self.task is not None and not self.task.done():
             return
         self.selected = new
         if self.task:
             self.task.cancel()
             self.task = None
-        if new:
-            self.task = self.box.entry.async_create_background_task(
-                self.box.hass, self._run(new), "Herald ADB remote buttons"
-            )
+        self._connected_at = None
+        self.state = "connecting"
+        self.task = self.box.entry.async_create_background_task(
+            self.box.hass, self._run(new), "Herald ADB remote buttons"
+        )
 
     @callback
     def stop(self):
         self.closed = True
         self.selected = None
+        self._connected_at = None
+        self.state = "off"
         if self.task:
             self.task.cancel()
+            self.task = None
 
-    async def _run(self, selected):
+    def status_snapshot(self) -> dict:
+        cfg = configured(self.box)
+        now = time.monotonic()
+        snap: dict = {
+            "configured": cfg is not None,
+            "state": self.state if self.state in ADB_REMOTE_STATES else "off",
+            "custom_port": bool(cfg and cfg.port != 5555),
+            "source_count": len(cfg.bindings) if cfg else 0,
+            "keys": sorted(key_slug(k) for k in cfg.keys) if cfg else [],
+            "connects": self.connects,
+            "reconnects": self.reconnects,
+            "events_fired": self.events_fired,
+        }
+        if self.last_error is not None and self.last_error in ADB_REMOTE_ERRORS:
+            snap["last_error"] = self.last_error
+        if self.state == "listening" and self._connected_at is not None:
+            snap["connected_age_s"] = max(0, int(now - self._connected_at))
+        if self._last_event is not None:
+            slug, gesture, ts = self._last_event
+            snap["last_event"] = {
+                "key": slug,
+                "gesture": gesture,
+                "age_s": max(0, int(now - ts)),
+            }
+        return snap
+
+    async def _run(self, selected: Config):
         box = self.box
 
-        def current():
-            return self.selected is selected and selection(box) == selected
+        def current() -> bool:
+            return (
+                not self.closed
+                and self._suspended == 0
+                and self.selected is selected
+                and selection(box) == selected
+            )
 
-        def emit(key, gesture):
+        def emit(key: str, gesture: str):
             if current():
+                slug = key_slug(key)
+                self.events_fired += 1
+                self._last_event = (slug, gesture, time.monotonic())
                 box.hass.bus.async_fire(EVENT, {
-                    "device_id": box.device_id, "entry_id": box.entry.entry_id,
-                    "key": key[4:].lower(), "gesture": gesture,
+                    "device_id": box.device_id,
+                    "entry_id": box.entry.entry_id,
+                    "key": slug,
+                    "gesture": gesture,
                 })
 
         delay = 2
         while current():
+            self.state = "connecting"
+            self._connected_at = None
             try:
                 async with connection(box, selected.host, selected.port) as dev:
-                    remote = (await inventory(dev)).get(selected.node)
-                    if (remote and remote.identity == selected.identity
-                            and selected.keys <= remote.keys and current()):
+                    if not current():
+                        return
+                    inv = await inventory(dev)
+                    if not current():
+                        return
+                    if any(b.node not in inv for b in selected.bindings):
+                        self.state = "error"
+                        self.last_error = "source_missing"
+                        self.reconnects += 1
+                    elif any(
+                        inv[b.node].identity != b.identity or not (b.keys <= inv[b.node].keys)
+                        for b in selected.bindings
+                    ):
+                        self.state = "error"
+                        self.last_error = "source_changed"
+                        self.reconnects += 1
+                    else:
+                        self.state = "listening"
+                        self.last_error = None
+                        self._connected_at = time.monotonic()
+                        self.connects += 1
                         gestures = Gestures(emit)
                         try:
                             async for key, edge in edges(dev, selected):
@@ -264,15 +771,40 @@ class Monitor:
                                 gestures.edge(key, edge)
                         finally:
                             gestures.close()
+                        if current():
+                            self._connected_at = None
+                            self.reconnects += 1
+                            self.state = "error"
+                            self.last_error = "stream_error"
+            except adb_updater.AdbUpdateError as exc:
+                if current():
+                    self._connected_at = None
+                    self.state = "error"
+                    self.last_error = (
+                        exc.code
+                        if exc.code in ("adb_auth_required", "adb_connect_failed", "invalid_adb_key")
+                        else "adb_connect_failed"
+                    )
+                    self.reconnects += 1
             except Exception:
                 # No device output or auth details in logs. CancelledError propagates.
-                pass
+                if current():
+                    self._connected_at = None
+                    self.state = "error"
+                    self.last_error = "stream_error"
+                    self.reconnects += 1
+            if not current():
+                return
             await asyncio.sleep(delay)
             delay = min(60, delay * 2)
 
 
 def setup(box):
-    monitor = Monitor(box)
+    monitor = getattr(box, "adb_remote", None)
+    if monitor is None:
+        monitor = Monitor(box)
+        box.adb_remote = monitor
     box.entry.async_on_unload(box.async_add_listener(monitor.refresh))
     box.entry.async_on_unload(monitor.stop)
     monitor.refresh()
+    return monitor

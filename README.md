@@ -1,12 +1,20 @@
 # Herald
 
-See the doorbell camera while your show keeps playing. Send a question from your phone and get an answer from the TV remote. Herald puts alerts and controls over other apps on Android TV, Google TV and compatible Fire TV devices.
+See the doorbell camera while your show keeps playing. Send a question from your phone and get an answer from the TV remote. Herald puts alerts and controls over other apps on Android TV, Google TV and compatible Fire TV devices, with previews for Samsung Tizen and LG webOS TVs.
 
 **[Install on your TV](https://herald.tbrkr.co/?ref=github#install)** · [Watch the 90-second demo](https://youtu.be/QezYU7b5qIc) · [See real examples](docs/EXAMPLES.md)
 
 [![Four Herald overlays on one TV. A package alert, a live porch camera, home energy readings and Quick Controls with a brightness slider.](docs/images/hero-showcase.webp)](docs/EXAMPLES.md)
 
 ## Get started
+
+| Platform | Status | Version | Install |
+|---|---|---|---|
+| **Android TV / Google TV** (Android 8+) | Stable | `0.10.x` | [Downloader, APK or ADB](docs/SETUP.md#android-tv-and-fire-tv) |
+| **Amazon Fire TV** (Fire OS 7 and 8) | Stable | `0.10.x` | [Fire TV steps](docs/SETUP.md#amazon-fire-tv) |
+| **Samsung Tizen 9.0+** | Preview | `0.3.x` | [Home Assistant add-on, desktop app or Docker](docs/SETUP.md#samsung-tizen) |
+| **Samsung Tizen 4.0-8.x** (2018 and newer) | Preview | `0.3.x` | [Same installer, `tizen40` package](docs/SETUP.md#samsung-tizen) |
+| **LG webOS** (Overlay & Store Preview) | Preview, not yet tested on LG TVs | `0.1.x` | [Home Assistant add-on, Docker or rooted TV](docs/SETUP.md#lg-webos) |
 
 **Android TV or Google TV** (Android 8 or later) · Install **Downloader by AFTVnews** from Google Play on the TV. Enter **`7352769`** for Standard and choose **Install**. If asked, allow Downloader to install apps. You can turn that permission off after installation.
 
@@ -17,6 +25,8 @@ You can also [download the APK](https://herald.tbrkr.co/dl/standard) or [install
 3. Pick a sender below. The TV and sender need to be on the same local network.
 
 **Fire TV** · [Follow the Fire TV steps](https://herald.tbrkr.co/fire-tv-notifications?ref=github) or [watch the walkthrough](https://youtu.be/048NN7V6bC0). Fire OS 7 and 8 need a separate permission step. Fire OS 6 and earlier and Vega OS cannot run Herald.
+
+**Samsung Tizen and LG webOS (Preview)** · Install Herald with a free installer. In Home Assistant, [add the Herald add-on repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald) in one click, then install **Herald Tizen Installer** or **Herald webOS Installer**. Without Home Assistant, use the [Tizen desktop app or Docker](docs/SETUP.md#samsung-tizen) or the [webOS CLI or Docker](docs/SETUP.md#lg-webos).
 
 [Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github)
 
@@ -88,11 +98,11 @@ Keep your current edition when updating. In Downloader, use **`9414112`** for Re
 | Quick Controls | Up to 3 entities per TV | Up to 10, a two-column grid, custom panels and live adjustments |
 | Remote keys | One shortcut to Quick Controls or a camera monitor | Up to 16 keys with press, hold and double-press actions, including Home Assistant triggers |
 | TV in Home Assistant | A local `media_player` and app list. Remote shortcut can also report the current app and what’s playing. | Open apps and deep links, control playback or change volume |
-| Cards and Looks | 10 built-in Looks, custom Looks, Google Fonts and colors with transparency | 34 more Looks, [16 background effects and five button finishes](docs/STYLES.md#background-light), [patterns and stripes](docs/STYLES.md#patterns-and-stripes), [drawn or imported tiles](docs/STYLES.md#draw-or-import-a-pattern), gradients, blur, edge glow, dashboards, web pages and live Metrics cards with up to 6 rows |
+| [Try all 74 Looks](https://herald.tbrkr.co/#looks) | 10 built-in Looks, custom Looks, Google Fonts and colors with transparency | 64 more Looks including [30 sculpted Looks](docs/STYLES.md#sculpted-looks), [16 background effects and five button finishes](docs/STYLES.md#background-light), [patterns and stripes](docs/STYLES.md#patterns-and-stripes), [drawn or imported tiles](docs/STYLES.md#draw-or-import-a-pattern), gradients, blur, edge glow, dashboards, web pages and live Metrics cards with up to 6 rows |
 | [Typography](docs/STYLES.md#individual-typography) | Shared font, weight and size, the Google Fonts picker and tooltip settings | Separate fonts, weights and sizes for titles, messages, button labels and chip text |
-| Design Studio | Unlimited previews and YAML copies. One free import per Home Assistant installation, shared across TVs | Unlimited imports on Pro TVs and theme sharing |
+| Design Studio | Unlimited previews and YAML copies. One free custom Look import per Home Assistant installation, per Samsung or LG TV, and per Companion phone pairing | Unlimited imports on Pro TVs and theme sharing |
 
-Remote keys and the Home and Back commands need Android Accessibility, either in the Remote shortcut edition or in the [Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on) next to Standard or Google Play. Every edition can [open the HUD or focus a camera from a remote mapper](docs/SETUP.md#open-the-hud-from-a-remote-mapper) without Accessibility. Your first successful import of a Free design includes 24 hours of adjustments on the same TV. Keep its name and type the same. [How imports work after an update](docs/QUICK_CONTROLS.md#apply-to-one-tv).
+Remote keys and the Home and Back commands need Android Accessibility, either in the Remote shortcut edition or in the [Herald Remote Keys add-on](docs/SETUP.md#herald-remote-keys-add-on) next to Standard or Google Play. Every edition can [open the HUD or focus a camera from a remote mapper](docs/SETUP.md#open-the-hud-from-a-remote-mapper) without Accessibility. Your first successful import of a Free design includes 24 hours of adjustments on the same TV. Keep its name and type the same. [Free import and custom Look policy](docs/QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 
 </details>
 
@@ -102,6 +112,6 @@ Remote keys and the Home and Back commands need Android Accessibility, either in
 - **Other setups** · [Use Herald on its own](docs/STANDALONE.md) · [Google Home and Apple Home](docs/GOOGLE_APPLE_HOME.md) · [ntfy](docs/NTFY.md) · [Switch from TvOverlay, PiPup or Notifications for Android TV](docs/MIGRATION.md)
 - **MQTT** · [Topics and replies](docs/MQTT.md) · [Recipes for Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat](docs/WITHOUT_HOME_ASSISTANT.md). These follow the hubs’ documentation and haven’t been tested on real hubs.
 - **Build your own** · [Make a request in Studio](https://herald.tbrkr.co/editor.html?mode=direct&ref=github) · [Shell examples](examples/curl.md) · [Local HTTPS API](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [0.9.4 changes and upgrade notes](CHANGELOG.md#094) · [Companion apps](https://herald.tbrkr.co/companion?ref=github) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [0.10.0 changes and upgrade notes](CHANGELOG.md#0100) · [Companion apps](https://herald.tbrkr.co/companion?ref=github) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

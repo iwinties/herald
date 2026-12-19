@@ -196,10 +196,10 @@
     <string name="pro_controls_info">До 10 плиток, по два действия, сетка и своя панель. Для настройки удерживайте ОК.</string>
     <string name="pro_remote">Кнопки и сцены</string>
     <string name="pro_remote_info">Запускайте действия Home Assistant с 16 кнопок пульта (нажатие, удержание или двойное нажатие), а также «Домой» и «Назад».</string>
-    <string name="pro_looks">44 стиля и шрифты</string>
-    <string name="pro_looks_info">34 стиля Pro, анимированные фоны, узоры, свои шрифты и пять стилей кнопок.</string>
+    <string name="pro_looks">74 стилей и шрифты</string>
+    <string name="pro_looks_info">64 стилей Pro, объёмные мотивы, анимированные фоны, узоры, свои шрифты и пять стилей кнопок.</string>
     <string name="pro_whole">Один раз на весь дом</string>
-    <string name="pro_whole_info">Home Assistant передаёт Pro на подключённые устройства Android TV, Google TV и Fire TV без интернета.</string>
+    <string name="pro_whole_info">Home Assistant передаёт Pro на подключённые устройства Android TV, Google TV, Fire TV, Samsung Tizen и LG webOS без интернета.</string>
     <string name="pro_free">В бесплатной версии нет лимита уведомлений. Доступны до 4 кнопок, прямой эфир и сетка камер, объявления Cast, 10 стилей и свои стили, 3 быстрые команды, подключение Companion и 1 сочетание кнопок пульта.</string>
     <string name="pro_license">Домашняя лицензия</string>
     <string name="pro_on_tv">На этом ТВ активирован Herald Pro.</string>

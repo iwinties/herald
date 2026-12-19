@@ -164,6 +164,24 @@ class Allowance:
         self.lock = asyncio.Lock()
         self.store = Store(hass, 1, "herald.studio_imports")
         self.rows = None
+        self._dirty = False
+
+    async def _persist(self):
+        if self.rows is None:
+            return
+        try:
+            await self.store.async_save({"rows": self.rows})
+        except (OSError, HomeAssistantError):
+            self._dirty = True
+            # The design is already saved. Keep the in-memory count and do not
+            # turn a persistence failure into an instruction to repeat the save.
+            _LOGGER.warning("Could not persist Studio import count. Retaining in memory and will retry")
+        else:
+            self._dirty = False
+
+    async def _flush_dirty(self):
+        if self._dirty and self.rows is not None:
+            await self._persist()
 
     async def load(self):
         if self.rows is None:
@@ -195,6 +213,7 @@ class Allowance:
     async def review(self, target, fingerprint, *, needs_bindings=False):
         async with self.lock:
             await self.load()
+            await self._flush_dirty()
             mode, row = self.check(target, fingerprint)
             if mode == "adjust":
                 end = dt_util.as_local(dt_util.utc_from_timestamp(row["until"]))
@@ -215,6 +234,7 @@ class Allowance:
 
     async def apply(self, target, fingerprint, reviewed, is_pro, save):
         async with self.lock:
+            await self._flush_dirty()
             if await is_pro():
                 await save()
                 return None
@@ -234,10 +254,6 @@ class Allowance:
                 row = {"target": target, "until": int(time.time()) + WINDOW}
                 self.rows.append(row)
             row["last"] = fingerprint
-            try:
-                await self.store.async_save({"rows": self.rows})
-            except (OSError, HomeAssistantError):
-                # The design is already saved. Keep the in-memory count and do not
-                # turn a persistence failure into an instruction to repeat the save.
-                _LOGGER.warning("Could not persist Studio import count. Retaining it until restart")
+            self._dirty = True
+            await self._persist()
             return None

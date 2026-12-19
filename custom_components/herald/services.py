@@ -18,7 +18,7 @@ from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import camera, media_source, tts
 from homeassistant.const import CONF_VERIFY_SSL
 from homeassistant.core import SupportsResponse, valid_entity_id
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -26,13 +26,13 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import camera_actions, camera_health, panel_action, pro, webrtc
+from . import camera_actions, camera_health, panel_action, pro, push_stream, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
 from .editor_fields import (
-    BUTTONS, CHIP_TYPOGRAPHY, DETAILS, EFFECTS, PRO_BUTTONS, TYPOGRAPHY,
-    uses_card_effects, valid_detail, valid_stops,
+    BUTTONS, CHIP_TYPOGRAPHY, DETAILS, EFFECTS, MOTIFS, NAV_LAYOUTS, PRO_BUTTONS, TYPOGRAPHY,
+    uses_card_effects, uses_motifs, valid_detail, valid_stops,
 )
 from .preview import prepare_preview
 from .quick_controls import BUILTIN_LOOKS
@@ -144,12 +144,13 @@ def _detail_field(key):
 
 
 STYLE_DETAILS = {k: _detail_field(k) for k in DETAILS}
+STYLE_MOTIFS = {k: _detail_field(k) for k in MOTIFS}
 CARD_EFFECTS = {
     **{k: _detail_field(k) for k in EFFECTS},
     "button_style": vol.In([*BUTTONS.split(), *PRO_BUTTONS]),
 }
 STYLE_TYPOGRAPHY = {k: _type_field(k, rule) for k, (_, rule) in TYPOGRAPHY.items()}
-CARD_STYLE = {**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING, **STYLE_TYPOGRAPHY, **STYLE_DETAILS, **CARD_EFFECTS}
+CARD_STYLE = {**STYLE_V2, **STYLE_V3, **STYLE_V4, **STYLE_V6, **STYLE_FOCUS_RING, **STYLE_TYPOGRAPHY, **STYLE_DETAILS, **STYLE_MOTIFS, **CARD_EFFECTS}
 CHIP_STYLE_V2 = {k: STYLE_V2[k] for k in ("chip_size", "chip_padding")}
 CHIP_STYLE_V3 = {k: STYLE_V3[k] for k in ("blur", "surface", "gradient_stops")}
 DISPLAY_V2_KEYS = {"clock_pill", "clock_date", "clock_seconds", "chip_max_visible", "chip_layout", "hud_on_card"}
@@ -295,8 +296,8 @@ FIELDS = {
         "clock_seconds": bool,
         "chip_look": str,
         "chip_max_visible": vol.All(integer, vol.Range(min=1, max=10)),
-        "chip_layout": vol.In(["row", "column", "grid"]),
-        "chip_layouts": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.In(["row", "column", "grid"]))}),
+        "chip_layout": vol.In(["row", "column", "grid", "look", "radial", "paged"]),
+        "chip_layouts": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.In(["row", "column", "grid", "look", "radial", "paged"]))}),
         "chip_docks": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, vol.In(["none", "scrim", "panel"]))}),
         "chip_dock_titles": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, "", _single_line(40, "dock title"))}),
         "chip_dock_clocks": vol.Schema({vol.In(CHIP_POSITIONS): vol.Any(None, bool)}),
@@ -356,6 +357,7 @@ FIELDS = {
             **CHIP_STYLE_V2,
             **CHIP_STYLE_V3,
             **STYLE_DETAILS,
+            **STYLE_MOTIFS,
             **{k: STYLE_TYPOGRAPHY[k] for k in CHIP_TYPOGRAPHY},
             **STYLE_FOCUS_RING,
             "chip_shape": vol.In(["auto", "pill", "rounded", "rectangle", "circle"]),
@@ -386,6 +388,17 @@ FIELDS = {
     "play_sound": {**AUDIO, "media": str, "path": str},
     "stop": {},
     "restore_settings": {"snapshot": str},
+    "create_pairing_invite": {
+        "role": vol.In(["sender", "household", "manager", "admin"]),
+        "client": vol.All(str, vol.Length(min=1, max=64)),
+        "ttl": vol.All(integer, vol.Range(min=30, max=600)),
+    },
+    "revoke_pairing_invites": {
+        "invite_id": vol.Match(r"^[0-9a-f]{8}\Z"),
+    },
+    "collect_diagnostics": {
+        "run_probe": bool,
+    },
 }
 
 
@@ -554,10 +567,16 @@ async def prepare_card(hass, box, data):
             except ServiceValidationError as exc:
                 raise Failure("prepare", str(exc)) from None
             try:
-                video.update(webrtc.bind(box, resolved))
-            except webrtc.Full:
+                bound = webrtc.bind(box, resolved)
+                try:
+                    bound = push_stream.bind(box, bound)
+                except Exception:
+                    webrtc.sent(box, bound, "refused")
+                    raise
+                video.update(bound)
+            except (webrtc.Full, push_stream.Full):
                 raise Failure("prepare", "too many cameras") from None
-            except webrtc.Closed:
+            except (webrtc.Closed, push_stream.Closed):
                 raise Failure("prepare", "TV unloaded") from None
         else:
             try:
@@ -645,6 +664,8 @@ def _video_transport_kind(v):
         return "webrtc"
     if "whep" in v:
         return "whep"
+    if "push" in v:
+        return "push"
     if "mjpeg" in v:
         return "mjpeg"
     if "snapshot" in v:
@@ -706,6 +727,7 @@ async def send_bound(box, path, body, retry=False):
         raise AssertionError("unreachable")
     finally:
         webrtc.sent(box, body, outcome)
+        push_stream.sent(box, body, outcome)
 
 
 async def require_style_v2(box):
@@ -821,6 +843,20 @@ async def _resolve_look(box, data, field="look"):
     return data if resolved == data[field] else {**data, field: resolved}
 
 
+MOTIF_MESSAGE = "update the TV app to use sculpted Look motifs and Look navigation"
+
+
+async def _require_motifs(box, data):
+    look = data.get("look") or data.get("chip_look")
+    named = (isinstance(look, str) and look in pro.MOTIF_LOOKS
+             and look not in getattr(box, "custom_look_ids", frozenset()))
+    style = data.get("style") or {}
+    layouts = data.get("chip_layouts") if isinstance(data.get("chip_layouts"), dict) else {}
+    uses_nav = data.get("chip_layout") in NAV_LAYOUTS or any(v in NAV_LAYOUTS for v in layouts.values())
+    if named or uses_motifs(style) or uses_nav:
+        await require_flag(box, "look_motifs_v1", MOTIF_MESSAGE)
+
+
 async def _require_details(box, data):
     look = data.get("look") or data.get("chip_look")
     named = (isinstance(look, str) and look in pro.DETAIL_LOOKS
@@ -855,6 +891,7 @@ async def _require_style(box, style, *, persistent=False):
 async def _prepare_card_payload(hass, box, data, preview):
     data = await _resolve_look(box, data)
     await _require_details(box, data)
+    await _require_motifs(box, data)
     try:
         data = camera_actions.prepare(data, box.data or {})
     except ValueError as exc:
@@ -923,6 +960,7 @@ async def simple(hass, box, name, data, preview):
         data = await _resolve_look(box, data, "chip_look" if name == "set_display" else "look")
     if name in ("show_monitor", "save_look", "set_chip", "set_display"):
         await _require_details(box, data)
+        await _require_motifs(box, data)
     needs_hud = (name == "set_hud" or name == "show_monitor" and "visibility" in data
                  or name == "set_display" and bool({"clock_visibility", "chip_visibility"} & data.keys()))
     if needs_hud:
@@ -937,7 +975,7 @@ async def simple(hass, box, name, data, preview):
         await require_style_v5(box)
     if name == "show_monitor" and _uses_media_headers(data):
         await require_flag(box, "media_headers_v1", MEDIA_HEADERS_MESSAGE)
-    if name == "set_display" and (bool(DISPLAY_V3_KEYS & data.keys()) or data.get("chip_layout") == "grid"):
+    if name == "set_display" and (bool(DISPLAY_V3_KEYS & data.keys()) or data.get("chip_layout") in ("grid", *NAV_LAYOUTS)):
         await require_style_v3(box, "the new display, HUD dock, and Quick Controls options")
     if name == "set_display" and "hud_close_visibility" in data:
         current = await request(box, "prepare", "GET", "settings")
@@ -959,16 +997,22 @@ async def simple(hass, box, name, data, preview):
     if name == "show_monitor":
         try:
             prepared = camera_actions.prepare(data, box.data or {}, monitor=True)
-            result = await send_bound(box, "monitors", webrtc.bind_monitor(box, prepared))
+            bound_mon = webrtc.bind_monitor(box, prepared)
+            try:
+                bound_mon = push_stream.bind_monitor(box, bound_mon)
+            except Exception:
+                webrtc.sent(box, bound_mon, "refused")
+                raise
+            result = await send_bound(box, "monitors", bound_mon)
             box.camera_controls.sent(data, result)
             if "reply_session" in data:
                 await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
             return result
         except ValueError as exc:
             raise Failure("prepare", str(exc)) from None
-        except webrtc.Full:
+        except (webrtc.Full, push_stream.Full):
             raise Failure("prepare", "too many cameras") from None
-        except webrtc.Closed:
+        except (webrtc.Closed, push_stream.Closed):
             raise Failure("prepare", "TV unloaded") from None
         except Failure as exc:
             if exc.reply["status"] == 404:
@@ -1048,6 +1092,70 @@ async def simple(hass, box, name, data, preview):
         return result
     if name == "stop":
         return await request(box, "request", "POST", "stop", {})
+    if name == "create_pairing_invite":
+        await require_flag(
+            box,
+            "remote_pairing_v1",
+            "update the TV app to create remote pairing invites",
+        )
+        payload = {
+            "role": data.get("role", "sender"),
+            "ttl": data.get("ttl", 300),
+        }
+        if "client" in data:
+            payload["client"] = data["client"]
+        return await request(box, "request", "POST", "clients/invite", payload)
+    if name == "revoke_pairing_invites":
+        await require_flag(
+            box,
+            "remote_pairing_v1",
+            "update the TV app to revoke remote pairing invites",
+        )
+        path = (
+            "clients/invites/" + data["invite_id"]
+            if "invite_id" in data
+            else "clients/invites"
+        )
+        return await request(box, "request", "DELETE", path)
+    if name == "collect_diagnostics":
+        from . import diagnostics as diag
+
+        run_probe = data.get("run_probe") is True
+        reply = {"ok": True}
+        if run_probe:
+            probe_result = None
+            if (box.data or {}).get("diagnostics_v1") is not True:
+                probe_status = "unsupported"
+            else:
+                try:
+                    raw_probe = await box.request("POST", "diagnostics/probe", {})
+                except ApiError as exc:
+                    if exc.status == 409 and exc.error == "busy":
+                        probe_status = "busy"
+                    elif exc.status == 404:
+                        probe_status = "unsupported"
+                    else:
+                        probe_status = "error"
+                except Exception:  # noqa: BLE001
+                    probe_status = "error"
+                else:
+                    probe_result = diag.receiver_probe(raw_probe)
+                    if probe_result is None:
+                        probe_status = "error"
+                    elif probe_result.get("ok") is False:
+                        probe_status = "failed"
+                    elif (
+                        probe_result.get("checks", {}).get("ui_connected") is False
+                        and probe_result.get("checks", {}).get("webrtc_offer") == "skipped"
+                    ):
+                        probe_status = "skipped"
+                    else:
+                        probe_status = "ok"
+            reply["probe_status"] = probe_status
+            if probe_result is not None:
+                reply["probe"] = probe_result
+        reply["diagnostics"] = await diag.async_get_config_entry_diagnostics(hass, box.entry)
+        return reply
     if name == "restore_settings":
         rows = [
             s
@@ -1396,6 +1504,10 @@ def register(hass):
     camera_locks = WeakValueDictionary()
 
     async def handle(call):
+        if call.service == "collect_diagnostics" and call.context.user_id:
+            user = await hass.auth.async_get_user(call.context.user_id)
+            if not user or not user.is_admin:
+                raise Unauthorized(context=call.context, permission="admin")
         key = call.data.get("id")
         camera = call.service in ("show_card", "show_monitor") and (
             "camera_controls" in call.data or call.data.get("camera_toggle")
@@ -1522,6 +1634,13 @@ def register(hass):
             for box in boxes.values():
                 box.camera_prepare = dict(mon_report)
             data["streams"] = prepared_streams
+        if call.service == "create_pairing_invite" and len(boxes) != 1:
+            raise ServiceValidationError("Select exactly one connected Herald TV")
+        if call.service == "collect_diagnostics":
+            if data.get("run_probe") is True and not ids:
+                raise ServiceValidationError("Select at least one TV target when run_probe is true")
+            if not boxes:
+                raise ServiceValidationError("No loaded Herald TVs were selected")
         if data.pop("first_reply", False):
             hass.data[DOMAIN]["shared_replies"].start(data, boxes, bool(ids), call.service == "show_monitor")
         if call.service in ("announce", "play_sound") or (
@@ -1583,5 +1702,9 @@ def register(hass):
             name,
             handle,
             schema=vol.Schema(schema),
-            supports_response=SupportsResponse.OPTIONAL,
+            supports_response=(
+                SupportsResponse.ONLY
+                if name in ("create_pairing_invite", "collect_diagnostics")
+                else SupportsResponse.OPTIONAL
+            ),
         )

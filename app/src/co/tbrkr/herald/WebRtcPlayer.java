@@ -96,13 +96,18 @@ final class WebRtcPlayer {
             whepAuth = WebRtcSessions.basicAuth(split[1]);
             baseUrl = WebRtcSessions.originOf(targetUrl);
         }
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().engine("webview");
+            perf.attempt().surfacePath("WebView");
+            perf.attempt().transport(brokered != null ? "webrtc" : "whep");
+        }
         String html;
         try (InputStream in = context.getResources().openRawResource(R.raw.webrtc)) { html = read(in); }
         String call = "start(" + Json.stringify(brokered != null ? "webrtc" : "whep")
                 + "," + Json.stringify(targetUrl)
                 + "," + Json.stringify(brokered == null ? new ArrayList<>() : brokered.getOrDefault("ice_servers", new ArrayList<>()))
                 + "," + Json.stringify(brokered == null ? "" : brokered.getOrDefault("data_channel", ""))
-                + "," + muted + "," + (perf != null) + "," + Json.stringify(whepAuth) + ")";
+                + "," + muted + "," + (perf != null && perf.wantsSamples()) + "," + Json.stringify(whepAuth) + ")";
         WebView page = new WebView(context);
         web = page;
         WebSettings settings = page.getSettings();
@@ -202,19 +207,24 @@ final class WebRtcPlayer {
 
     private final class Bridge {
         @JavascriptInterface public void perfStage(String stage) {
-            if (perf == null || stage == null || stage.length() > 24) return;
-            main.post(() -> { if (!released && state.owns(generation)) perf.stage(stage); });
+            if (perf == null || !perf.wantsSamples() || stage == null || stage.length() > 24) return;
+            main.post(() -> { if (!released && state.owns(generation) && perf.wantsSamples()) perf.stage(stage); });
         }
         @JavascriptInterface public void perfSample(String data) {
-            if (perf == null || data == null || data.length() > 1024) return;
+            if (perf == null || !perf.wantsSamples() || data == null || data.length() > 1024) return;
             main.post(() -> {
-                if (released || !state.owns(generation)) return;
+                if (released || !state.owns(generation) || !perf.wantsSamples()) return;
                 try { perf.sample(Json.parse(data)); }
                 catch (IllegalArgumentException invalid) { /* Discard malformed diagnostics. */ }
             });
         }
         @JavascriptInterface public void firstFrame() {
-            main.post(() -> { if (state.owns(generation)) state.firstFrame(generation); });
+            main.post(() -> {
+                if (state.owns(generation)) {
+                    if (perf != null) perf.firstFrame();
+                    state.firstFrame(generation);
+                }
+            });
         }
         @JavascriptInterface public void failed(String reason) {
             Log.w("Herald", "webrtc " + spec.id + " failed: " + reason);
@@ -267,7 +277,12 @@ final class WebRtcPlayer {
             if (frame != null) main.post(() -> { if (state.owns(generation)) surface.still(frame); });
         }
         @JavascriptInterface public void size(int width, int height) {
-            main.post(() -> { if (state.owns(generation)) surface.size(width, height); });
+            main.post(() -> {
+                if (state.owns(generation)) {
+                    if (perf != null && perf.attempt() != null) perf.attempt().size(width, height);
+                    surface.size(width, height);
+                }
+            });
         }
         @JavascriptInterface public void log(String text) { Log.i("Herald", "webrtc " + spec.id + " " + text); }
     }

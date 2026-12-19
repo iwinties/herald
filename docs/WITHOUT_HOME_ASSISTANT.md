@@ -9,15 +9,15 @@ Herald can show cards from Homey, openHAB, ioBroker, Node-RED, Jeedom, Hubitat o
 | Cards with buttons that do something | MQTT, the rest of this page |
 | To keep a TvOverlay add-on you already use | [Keep your TvOverlay add-on](#keep-your-tvoverlay-add-on). It can’t receive button presses. |
 | Simple alerts from phones, scripts or services | [ntfy](NTFY.md). It can’t receive button presses. |
-| Messages, replies and saved cameras from a phone | [Herald Companion preview](COMPANION.md), with the 0.9 receiver |
+| Messages, replies and saved cameras from a phone | [Herald Companion preview](COMPANION.md), with Herald 0.9 on Android TV or the Samsung and LG receivers |
 | A styled request from Design Studio or a Frigate example | [The standalone guide](STANDALONE.md) |
 
 ## Turn on MQTT
 
 You need an MQTT broker that your TV and your hub can both reach. [Mosquitto](https://mosquitto.org/download/) is a common free choice. Some systems below include one.
 
-1. [Install Herald](SETUP.md#sideload-the-tv-app) on the TV. Open **Herald → Setup** and turn on **Show cards over other apps**.
-2. Open **Integrations → MQTT**. Enter the broker’s address, port, username and password, then enable MQTT.
+1. Install Herald on the TV: [Android TV and Fire TV](SETUP.md#android-tv-and-fire-tv), [Samsung Tizen](SETUP.md#samsung-tizen) or the [LG webOS](SETUP.md#lg-webos) overlay receiver. On Android TV, open **Herald → Setup** and turn on **Show cards over other apps**.
+2. Open **Integrations → MQTT**. Enter the broker’s address, port, username and password, then enable MQTT. Samsung and LG TVs have no MQTT screen: set the `mqtt` group with [`PUT /v1/settings`](API.md#put-v1settings) from a paired client.
 3. In your MQTT tool, subscribe to `herald/+/availability`. The TV answers `online`. The long text between the slashes is your TV’s ID.
 
 Replace `<TV ID>` with that ID in every example. Each TV has its own.

@@ -196,10 +196,10 @@
     <string name="pro_controls_info">Jusqu’à 10 tuiles, deux actions par tuile, grille et panneau personnalisé. Maintenez OK pour régler.</string>
     <string name="pro_remote">Touches et scènes</string>
     <string name="pro_remote_info">Pilotez Home Assistant avec 16 touches au maximum (appui simple, long ou double), plus Accueil et Retour.</string>
-    <string name="pro_looks">44 Looks et polices</string>
-    <string name="pro_looks_info">34 Looks Pro, fonds animés, motifs, polices personnalisées et cinq styles de boutons.</string>
+    <string name="pro_looks">74 Looks et polices</string>
+    <string name="pro_looks_info">64 Looks Pro, motifs sculptés, fonds animés, motifs, polices personnalisées et cinq styles de boutons.</string>
     <string name="pro_whole">Un achat par foyer</string>
-    <string name="pro_whole_info">Home Assistant partage Pro hors ligne avec les appareils Android TV, Google TV et Fire TV associés.</string>
+    <string name="pro_whole_info">Home Assistant partage Pro hors ligne avec les appareils Android TV, Google TV, Fire TV, Samsung Tizen et LG webOS associés.</string>
     <string name="pro_free">La version gratuite comprend les alertes illimitées, jusqu’à 4 boutons, les caméras en direct et en mosaïque, les annonces Cast, 10 Looks, les Looks personnalisés, 3 commandes rapides, l’association avec Companion et 1 raccourci de télécommande.</string>
     <string name="pro_license">Licence du foyer</string>
     <string name="pro_on_tv">Herald Pro est actif sur cette télé.</string>

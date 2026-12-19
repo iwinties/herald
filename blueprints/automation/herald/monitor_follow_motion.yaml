@@ -3,9 +3,10 @@ blueprint:
   description: >-
     Show the camera that detected motion. After the quiet period, return to the
     home camera or close the monitor this automation opened. Update the Herald
-    integration to 0.7.8 first. Switching an existing monitor needs TV app 0.7.5
-    or later. Automatic opening and restoration need TV app 0.7.8 or later and
-    selected TVs.
+    integration to 0.8.0+ (or 0.7.8+ minimum) first. Switching an existing monitor
+    needs Android/Fire TV 0.7.5+, Samsung Tizen 0.3+, or LG webOS 0.1+. Automatic
+    opening and restoration need Android/Fire TV 0.7.8+, Samsung Tizen 0.3+, or
+    LG webOS 0.1+ and selected TVs.
 
     For a first test, choose one TV. If you use Switch an existing monitor,
     open a single or rotating monitor on that TV first. Use Show only during

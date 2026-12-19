@@ -32,13 +32,23 @@
         "title": "Add a TV",
         "data": {
           "host": "TV address",
-          "port": "Port"
+          "port": "Port",
+          "pairing_secret": "Pairing secret (optional)"
         },
-        "description": "Open Herald → Setup on your TV. Enter the host and port in separate fields."
+        "description": "Open Herald → Setup on your TV. Enter the host and port in separate fields.",
+        "data_description": {
+          "pairing_secret": "Paste a one-time installer bootstrap or admin invite secret (hb_… or hi_…) to pair without reading a code off the TV. Leave blank to show a 6-digit code."
+        }
       },
       "confirm": {
         "title": "Pair {name}",
-        "description": "Wake the TV at {host}. Continue to show a six-digit pairing code on the TV."
+        "description": "Wake the TV at {host}. Continue to show a six-digit pairing code on the TV.",
+        "data": {
+          "pairing_secret": "Pairing secret (optional)"
+        },
+        "data_description": {
+          "pairing_secret": "Paste a one-time installer bootstrap or admin invite secret (hb_… or hi_…) to pair without reading a code off the TV. Leave blank to show a 6-digit code."
+        }
       },
       "code": {
         "title": "Enter the TV pairing code",
@@ -58,7 +68,10 @@
       "other_app": "Another app answered without HTTPS. PiPup also uses port 7979. On your TV, open Herald → Setup, select Use port and enter the new port here.",
       "existing_code": "Your TV already shows a code. Use it only if you started pairing on the TV or in Home Assistant. Otherwise, wait two minutes and start again.",
       "overlay_required": "On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, choose Pairing & clients → Pair an app or script in Herald, then try again here with the code on your TV.",
-      "pairing_locked": "Pairing is temporarily locked. Try again in one minute."
+      "pairing_locked": "Pairing is temporarily locked. Try again in one minute.",
+      "wrong_secret": "This pairing secret wasn’t accepted. Check it and try again.",
+      "already_paired": "This TV is already paired. Use a remote invite from an existing paired Admin or pair with a 6-digit code on the TV.",
+      "remote_pairing_unsupported": "Update Herald on this TV to use remote pairing secrets."
     },
     "abort": {
       "wrong_device": "This TV doesn’t match the one you paired.",
@@ -109,14 +122,16 @@
           "adb_updates": "TV app updates (ADB)",
           "adb_recovery": "Remote shortcut recovery (ADB)",
           "init": "Back to Herald",
-          "adb_remote": "Remote buttons (ADB)"
+          "adb_remote": "Remote buttons (ADB)",
+          "offline_warnings": "Offline warnings"
         },
         "menu_option_descriptions": {
           "remote_keys": "Assign a press or hold.",
           "tv_control": "Allow control from Home Assistant.",
           "adb_updates": "Set up updates and recovery.",
           "adb_recovery": "Turn remote keys back on over ADB.",
-          "adb_remote": "Run automations alongside normal TV actions."
+          "adb_remote": "Run automations alongside normal TV actions.",
+          "offline_warnings": "Warn when this TV stops answering."
         }
       },
       "studio": {
@@ -297,6 +312,17 @@
         },
         "submit": "Save settings"
       },
+      "offline_warnings": {
+        "title": "Offline warnings",
+        "description": "Home Assistant raises a repair if **{name}** stops answering for 15 minutes while the screen was on. Turn this off if this TV or streaming stick loses power completely when turned off, such as from a projector, TV USB port or smart plug.",
+        "data": {
+          "offline_warnings_enabled": "Warn when this TV stops answering"
+        },
+        "data_description": {
+          "offline_warnings_enabled": "Turn off to disable the stopped answering warning for this TV. Any active warning clears right away."
+        },
+        "submit": "Save settings"
+      },
       "adb_updates": {
         "title": "TV app updates (ADB)",
         "submit": "Save settings",
@@ -471,21 +497,69 @@
       },
       "adb_remote": {
         "title": "Remote buttons (ADB)",
-        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Herald checks available buttons, then listens for selected buttons while the TV is on. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
+        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Detected buttons create Home Assistant button event entities on this TV for automations — they do not open the HUD without an automation, and Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Allow ADB remote monitoring",
           "port": "ADB TCP port"
         }
       },
-      "adb_remote_source": {
+      "adb_remote_setup": {
         "title": "Remote buttons (ADB)",
+        "description": "Use only on a trusted network. ADB grants shell access and can send data unencrypted. Detected buttons create Home Assistant button event entities on this TV for automations — they do not open the HUD without an automation, and Android still performs each button’s normal action. Turn this off to stop.\n\nADB · MD5 · {fingerprint}",
+        "data": {
+          "enabled": "Allow ADB remote monitoring",
+          "port": "ADB TCP port"
+        }
+      },
+      "adb_remote_menu": {
+        "title": "Remote buttons (ADB)",
+        "description": "{status}\n\nDetected buttons create Home Assistant button event entities on this TV for automations. Android still performs each button’s normal action.",
+        "menu_options": {
+          "adb_remote_detect": "Detect a button",
+          "adb_remote_remove": "Remove buttons",
+          "adb_remote_manual": "Choose buttons manually",
+          "adb_remote_setup": "Port and monitoring",
+          "tv_settings": "Back to TV settings"
+        },
+        "menu_option_descriptions": {
+          "adb_remote_detect": "Press a button on your remote within 20 seconds.",
+          "adb_remote_remove": "Stop monitoring one or more saved buttons.",
+          "adb_remote_manual": "Pick from reported input capabilities when away from the TV.",
+          "adb_remote_setup": "Change the ADB port or turn monitoring off."
+        }
+      },
+      "adb_remote_detect": {
+        "title": "Detect a remote button (ADB)",
+        "description": "Keep the TV screen on. Select Start listening, then press a button on your remote within 20 seconds (such as Back, Menu, volume, media, or a color button if your remote has one). Android still performs the button’s normal action.\n\nSelected buttons: {buttons}",
+        "submit": "Start listening"
+      },
+      "adb_remote_detected": {
+        "title": "Button detected",
+        "description": "Detected **{button}** on {remote}.\n\nSelected buttons: {buttons}",
+        "menu_options": {
+          "adb_remote_save": "Save buttons",
+          "adb_remote_detect": "Detect another button",
+          "tv_settings": "Cancel"
+        }
+      },
+      "adb_remote_remove": {
+        "title": "Remove remote buttons (ADB)",
+        "description": "Select the buttons to stop monitoring. Removing every button turns ADB remote monitoring off.",
+        "data": {
+          "keys": "Buttons to remove"
+        },
+        "submit": "Remove selected"
+      },
+      "adb_remote_source": {
+        "title": "Choose a remote input (ADB)",
+        "description": "Select the remote input device reported by Android.",
         "data": {
           "node": "Remote control"
         }
       },
       "adb_remote_keys": {
-        "title": "Remote buttons (ADB)",
-        "description": "Choose at least one button. Android still performs its usual action, including Back.",
+        "title": "Choose buttons manually (ADB)",
+        "description": "Choose at least one button. Bluetooth remotes often advertise color or media buttons the physical remote does not have — use Detect a button if unsure. Android still performs each button’s normal action, including Back.",
         "data": {
           "keys": "Buttons"
         }
@@ -508,6 +582,7 @@
       "design_lookup": "Can’t open this theme. Check the code and connection, or paste the full code from Design Studio.",
       "design_recheck": "Your adjustment period or Pro status changed. Review the import before confirming again.",
       "design_update_detail": "Update Herald on the TV to 0.8.0 or later for patterns, stripes, background effects or premium buttons. You can also use Free settings in Studio.",
+      "design_update_motifs": "Update Herald on your TV for sculpted Look motifs or Look navigation, or choose Use Free settings in Studio.",
       "design_update_typography": "Update Herald on your TV for individual text settings, or use the Free version of this design in Studio.",
       "design_update_icons": "Update Herald on your TV to 0.8.0 or later for always-visible corner icons, or choose When focused in Studio.",
       "design_update_stops": "Update Herald on your TV for custom gradient stops, or choose Reset stops in Studio.",
@@ -533,6 +608,7 @@
       "pro_required": "Home Assistant triggers and more than one key need Herald Pro.",
       "revision_changed": "The remote keys changed on the TV. Reopen this step.",
       "invalid_key": "The TV did not accept this key.",
+      "shortcuts_paused": "Remote shortcuts are paused. Turn off Pause remote shortcuts on the TV or in Home Assistant, then try again.",
       "learning": "The TV is already waiting for a button. Try again in a moment.",
       "tv_unreachable": "Can’t reach Herald. Check that your TV is on and Herald is receiving, then try again.",
       "monitor_id": "Use 1–64 letters, numbers, underscores, periods or hyphens. Don’t start with a period.",
@@ -540,7 +616,10 @@
       "monitor_duplicate": "Choose a different entity for the second camera or sensor.",
       "monitor_conflict": "Choose an unused ID for a managed monitor.",
       "monitor_seconds": "Use whole seconds from 10 to 3600.",
-      "remote_unavailable": "No compatible remote found. Check the connection, Herald Pro and ADB input access."
+      "remote_unavailable": "No compatible remote found. Check the connection, Herald Pro and ADB input access.",
+      "tv_screen_off": "Turn on the TV screen before detecting remote buttons.",
+      "no_adb_button": "No supported button press detected in 20 seconds. Some buttons (such as Power, Home, arrows, OK, or TV-only IR buttons) aren’t supported or don’t reach Android. Try another button.",
+      "select_adb_button": "Choose at least one button."
     }
   },
   "issues": {
@@ -550,7 +629,13 @@
         "step": {
           "init": {
             "title": "Check Herald on {name} again?",
-            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. If ADB updates and restart are on, Home Assistant will also ask Herald to restart. Still no reply? Open Herald on the TV. It should resume receiving. If Setup shows Start receiving, select it. Check Status → Last stop for the reason."
+            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. If ADB updates and restart are on, Home Assistant will also ask Herald to restart. Still no reply? Open Herald on the TV. It should resume receiving. If Setup shows Start receiving, select it. Check Status → Last stop for the reason.",
+            "data": {
+              "disable_offline_warnings": "Disable offline warnings for this TV"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Use this if this TV or streaming stick powers off completely (for example from a projector or USB port). You can turn warnings back on under Configure → TV settings → Offline warnings."
+            }
           }
         },
         "error": {
@@ -608,7 +693,7 @@
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant.",
-          "unsupported_edition": "This TV runs Herald for Tizen and does not use Android ADB repairs."
+          "unsupported_edition": "This TV does not use Android ADB repairs."
         }
       }
     },
@@ -627,7 +712,7 @@
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant.",
-          "unsupported_edition": "This TV runs Herald for Tizen and does not use Android ADB repairs."
+          "unsupported_edition": "This TV does not use Android ADB repairs."
         }
       }
     },
@@ -646,7 +731,7 @@
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant.",
-          "unsupported_edition": "This TV runs Herald for Tizen and does not use Android ADB repairs."
+          "unsupported_edition": "This TV does not use Android ADB repairs."
         }
       }
     },
@@ -665,7 +750,7 @@
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant.",
-          "unsupported_edition": "This TV runs Herald for Tizen and does not use Android ADB repairs."
+          "unsupported_edition": "This TV does not use Android ADB repairs."
         }
       }
     },

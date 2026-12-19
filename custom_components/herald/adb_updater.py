@@ -129,6 +129,11 @@ def resolve_edition(configured: str, tv_edition: str | None) -> str:
             "unsupported_edition",
             "This TV runs Herald for Tizen. Update Herald with Tizen tools rather than LAN ADB.",
         )
+    if tv_edition == "webos":
+        raise AdbUpdateError(
+            "unsupported_edition",
+            "This TV runs Herald for webOS. Update Herald with webOS tools rather than LAN ADB.",
+        )
     if configured in ("standard", "remote_shortcut"):
         return configured
     if configured == "auto":

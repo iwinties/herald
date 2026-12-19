@@ -80,7 +80,7 @@ show_card:
       fields:
         video:
           name: Video
-          description: "Use url, camera, whep, mjpeg or snapshot. You can set transport (auto, stream, webrtc, hls, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100–10000) preview_camera and crop (x/y 0–100, zoom 100–300). Expand shows the full frame. Direct mjpeg and snapshot URLs accept a headers map. For rtsps, verify_ssl: false turns off certificate checks."
+          description: "Use url, camera, whep, mjpeg or snapshot. You can set transport (auto, stream, webrtc, hls, push, mjpeg, snapshot), decoder (auto, hardware, software), buffer_ms (100–10000) preview_camera and crop (x/y 0–100, zoom 100–300). Expand shows the full frame. Direct mjpeg and snapshot URLs accept a headers map. For rtsps, verify_ssl: false turns off certificate checks."
           selector:
             object: {}
         image:
@@ -120,7 +120,7 @@ show_card:
             object: {}
         first_reply: &herald_first_reply
           name: One reply across TVs (Pro)
-          description: Select at least two Herald Pro TVs running 0.8.0 or later. Use a dedicated ID and Camera controls. Your automation must claim the first reply before acting and confirm it afterward. The view closes after a reply or 90 seconds at most.
+          description: Select at least two Herald Pro TVs (Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+). Use a dedicated ID and Camera controls. Your automation must claim the first reply before acting and confirm it afterward. The view closes after a reply or 90 seconds at most.
           selector:
             boolean: {}
         camera_navigation_first: &herald_camera_navigation_first
@@ -187,6 +187,36 @@ show_card:
               - glass-orchid
               - liquid-pearl
               - levitate
+              - fanfare
+              - porcelain
+              - index
+              - canopy
+              - whisper
+              - stereo
+              - odeon
+              - koi
+              - departures
+              - aperture
+              - bonbon
+              - extra-life
+              - cutout
+              - louver
+              - form-club
+              - thread
+              - sidecar
+              - proof
+              - lowlight
+              - bookmark
+              - selvedge
+              - mist
+              - terrazzo
+              - reserve
+              - cove
+              - sprint
+              - cobalt
+              - halftone
+              - fringe
+              - satsuma
               custom_value: true
         icon:
           name: Icon
@@ -324,6 +354,12 @@ show_card:
                 stripe: &herald_stripe {"label": "Stripe edge (Pro)", "selector": {"select": {"options": ["none", "left", "right", "top", "bottom"]}}}
                 stripe_color: &herald_stripe_color {"label": "Stripe color (Pro)", "selector": {"text": {}}}
                 stripe_width: &herald_stripe_width {"label": "Stripe width (Pro)", "selector": {"select": {"options": ["fine", "normal", "bold", "double"]}}}
+                motif: &herald_motif {"label": "Look motif (Pro)", "selector": {"select": {"options": ["none", "fanfare", "porcelain", "index", "canopy", "whisper", "stereo", "odeon", "koi", "departures", "aperture", "bonbon", "extra_life", "cutout", "louver", "form_club", "thread", "sidecar", "proof", "lowlight", "bookmark", "selvedge", "mist", "terrazzo", "reserve", "cove", "sprint", "cobalt", "halftone", "fringe", "satsuma"]}}}
+                motif_color: &herald_motif_color {"label": "Motif primary color (Pro)", "selector": {"text": {}}}
+                motif_secondary_color: &herald_motif_secondary_color {"label": "Motif secondary color (Pro)", "selector": {"text": {}}}
+                motif_surface_color: &herald_motif_surface_color {"label": "Motif surface color (Pro)", "selector": {"text": {}}}
+                motif_motion: &herald_motif_motion {"label": "Motif motion (Pro)", "selector": {"select": {"options": ["auto", "still", "normal"]}}}
+                motif_navigation: &herald_motif_navigation {"label": "Motif Quick Controls navigation (Pro)", "selector": {"select": {"options": ["default", "look", "radial", "paged"]}}}
                 frame_accent: &herald_frame_accent {"label": "Frame accent (Pro)", "selector": {"select": {"options": ["none", "brackets"]}}}
                 edge_glow: &herald_edge_glow {"label": "Screen edge glow (Pro)", "selector": {"select": {"options": ["none", "top", "edges", "frame"]}}}
                 audio_focus: &herald_audio_focus {"label": "Audio focus", "selector": {"select": {"options": ["none", "duck", "pause"]}}}
@@ -734,6 +770,12 @@ set_chip:
                 stripe: *herald_stripe
                 stripe_color: *herald_stripe_color
                 stripe_width: *herald_stripe_width
+                motif: *herald_motif
+                motif_color: *herald_motif_color
+                motif_secondary_color: *herald_motif_secondary_color
+                motif_surface_color: *herald_motif_surface_color
+                motif_motion: *herald_motif_motion
+                motif_navigation: *herald_motif_navigation
                 transition_in: *herald_transition_in
                 transition_out: *herald_transition_out
                 font: *herald_style_font
@@ -1238,6 +1280,12 @@ save_look:
             stripe: *herald_stripe
             stripe_color: *herald_stripe_color
             stripe_width: *herald_stripe_width
+            motif: *herald_motif
+            motif_color: *herald_motif_color
+            motif_secondary_color: *herald_motif_secondary_color
+            motif_surface_color: *herald_motif_surface_color
+            motif_motion: *herald_motif_motion
+            motif_navigation: *herald_motif_navigation
             frame_accent: *herald_frame_accent
             edge_glow: *herald_edge_glow
             accent_style: *herald_accent_style
@@ -1354,6 +1402,9 @@ set_quick_controls:
           - {label: Horizontal row, value: row}
           - {label: Vertical column, value: column}
           - {label: Two-column grid, value: grid}
+          - {label: Look navigation, value: look}
+          - {label: Radial compass, value: radial}
+          - {label: Paged groups, value: paged}
     dock:
       name: Dock backdrop
       selector:
@@ -1515,18 +1566,21 @@ set_display:
               - {label: Horizontal row, value: row}
               - {label: Vertical column, value: column}
               - {label: Multi-row / 2-column grid, value: grid}
+              - {label: Look navigation, value: look}
+              - {label: Radial compass, value: radial}
+              - {label: Paged groups, value: paged}
         chip_layouts:
           name: Chip layout by position
-          description: Choose row, column or grid for each position. For example, use grid at bottom_left and row at top_right. Set a position to null in YAML to clear it.
+          description: Choose row, column, grid, look, radial or paged for each position. For example, use grid at bottom_left and row at top_right. Set a position to null in YAML to clear it.
           selector:
             object:
               fields:
-                top_left: {label: Top left, selector: {select: {options: [row, column, grid]}}}
-                top: {label: Top, selector: {select: {options: [row, column, grid]}}}
-                top_right: {label: Top right, selector: {select: {options: [row, column, grid]}}}
-                bottom_left: {label: Bottom left, selector: {select: {options: [row, column, grid]}}}
-                bottom: {label: Bottom, selector: {select: {options: [row, column, grid]}}}
-                bottom_right: {label: Bottom right, selector: {select: {options: [row, column, grid]}}}
+                top_left: {label: Top left, selector: {select: {options: [row, column, grid, look, radial, paged]}}}
+                top: {label: Top, selector: {select: {options: [row, column, grid, look, radial, paged]}}}
+                top_right: {label: Top right, selector: {select: {options: [row, column, grid, look, radial, paged]}}}
+                bottom_left: {label: Bottom left, selector: {select: {options: [row, column, grid, look, radial, paged]}}}
+                bottom: {label: Bottom, selector: {select: {options: [row, column, grid, look, radial, paged]}}}
+                bottom_right: {label: Bottom right, selector: {select: {options: [row, column, grid, look, radial, paged]}}}
     panels:
       name: Panels by position
       collapsed: true
@@ -1896,7 +1950,7 @@ select_monitor_feed:
 
 launch_app:
   name: Launch TV app or deep link
-  description: Open an installed app by package name or follow a deep link on the selected TVs. Requires Herald Pro.
+  description: Open an installed app by app identifier or follow a deep link on the selected TVs where supported. Requires Herald Pro.
   fields:
     device_id:
       name: TVs
@@ -1914,21 +1968,21 @@ launch_app:
           domain: notify
           multiple: true
     package:
-      name: Package name
+      name: App identifier
       example: com.google.android.youtube.tv
-      description: Open this Android package or limit a deep link to it. Enter package, uri or both.
+      description: Open this TV app identifier (Android package name, or platform app ID where supported) or limit a deep link to it. Enter package, uri or both.
       selector:
         text: {}
     uri:
       name: Deep-link URI
       example: https://www.youtube.com/watch?v=dQw4w9WgXcQ
-      description: Open an http, https or app link. Enter package, uri or both.
+      description: Open an http, https or app link where supported. Enter package, uri or both.
       selector:
         text: {}
 
 media_command:
   name: Send TV media command
-  description: Control playback, volume or navigation on the selected TVs with Herald Pro. Home and Back also need the Remote shortcut edition or the Herald Remote Keys add-on, turned on in Android Accessibility.
+  description: Control playback, volume or navigation on the selected TVs where supported with Herald Pro. On Android TV, Home and Back also need the Remote shortcut edition or the Herald Remote Keys add-on, turned on in Android Accessibility.
   fields:
     device_id:
       name: TVs
@@ -1964,8 +2018,101 @@ media_command:
           - {label: Home, value: home}
           - {label: Back, value: back}
     package:
-      name: Target package
+      name: Target app identifier
       example: com.google.android.youtube.tv
-      description: Limit playback to this Android package. Requires TV app 0.7.8 or later. Leave blank to allow system media keys. Volume and navigation always affect the TV.
+      description: Limit playback to this app identifier where supported (Android/Fire TV 0.7.8+). Leave blank to allow system media keys. Volume and navigation always affect the TV.
       selector:
         text: {}
+
+create_pairing_invite:
+  name: Create remote pairing invite
+  description: Mint a single-use remote pairing invite secret on one paired TV so another client can pair without reading a code off the screen.
+  fields:
+    device_id:
+      name: TV
+      selector:
+        device:
+          integration: herald
+          multiple: false
+      description: Paired TV that will issue the one-time invite secret.
+    entity_id:
+      name: TV notification entity
+      description: Alternatively select one paired TV by its notification entity.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: false
+    role:
+      name: Role
+      default: sender
+      description: Access level granted to the client that redeems the invite.
+      selector:
+        select:
+          options:
+          - {label: Sender, value: sender}
+          - {label: Household, value: household}
+          - {label: Manager, value: manager}
+          - {label: Admin, value: admin}
+    client:
+      name: Bound client name
+      description: Optional client name required when redeeming the invite.
+      selector:
+        text: {}
+    ttl:
+      name: Lifetime
+      default: 300
+      description: Seconds before the one-time invite expires (30 to 600).
+      selector:
+        number: {min: 30, max: 600, unit_of_measurement: s}
+
+revoke_pairing_invites:
+  name: Revoke remote pairing invites
+  description: Revoke one or all pending remote pairing invites on the selected TVs.
+  fields:
+    device_id:
+      name: TVs
+      selector:
+        device:
+          integration: herald
+          multiple: true
+      description: Leave targets empty for all connected TVs.
+    entity_id:
+      name: TV notification entities
+      description: Select TVs by entity name.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
+    invite_id:
+      name: Invite ID
+      description: Optional 8-character hex invite ID to revoke; leave blank to revoke all pending invites.
+      selector:
+        text: {}
+
+collect_diagnostics:
+  name: Collect diagnostics
+  description: Collect privacy-safe Herald support diagnostics for one or more paired TVs, with an optional offline receiver media self-test probe. Admin only.
+  fields:
+    device_id:
+      name: TVs
+      description: Leave both TV fields empty to collect diagnostics from all loaded TVs (required when run_probe is enabled).
+      selector:
+        device:
+          integration: herald
+          multiple: true
+    entity_id:
+      name: TV notification entities
+      description: Select TVs by notification entity.
+      selector:
+        entity:
+          integration: herald
+          domain: notify
+          multiple: true
+    run_probe:
+      name: Run media self-test probe
+      default: false
+      description: Run the receiver's offline media self-test probe before collecting diagnostics. Requires selecting at least one TV target.
+      selector:
+        boolean: {}

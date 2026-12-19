@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import RETRYABLE, ApiError, HeraldClient
-from . import button_receipts, camera_actions, camera_health, const, pro, webrtc
+from . import adb_remote, button_receipts, camera_actions, camera_health, const, pro, push_stream, webrtc
 from .const import DOMAIN
 from .diagnostics import receiver_status, visible_tv
 from .monitor_setup import MonitorReport
@@ -27,14 +27,27 @@ from .support import AudioReceipts, CameraEvents, ConnectionHealth
 _LOGGER = logging.getLogger(__name__)
 
 
+NON_ANDROID_EDITIONS = ("tizen", "webos")
+
+
+def is_non_android_edition(data):
+    """True when the receiver status reports a non-Android edition (Tizen or webOS)."""
+    return isinstance(data, dict) and data.get("edition") in NON_ANDROID_EDITIONS
+
+
 def is_tizen_edition(data):
     """True when the receiver status reports the non-Android Samsung Tizen edition."""
     return isinstance(data, dict) and data.get("edition") == "tizen"
 
 
+def offline_warnings_enabled(entry) -> bool:
+    """True unless this TV's options explicitly turn offline warnings off."""
+    return (getattr(entry, "options", None) or {}).get("offline_warnings_enabled") is not False
+
+
 def shortcut_in_use(shortcut):
     """True while a classic shortcut mode is set or a learned remote key runs: both need the TV's service."""
-    if not isinstance(shortcut, dict):
+    if not isinstance(shortcut, dict) or shortcut.get("paused") is True:
         return False
     active = shortcut.get("active")
     return shortcut.get("mode") not in (None, "off") or (isinstance(active, int) and active > 0)
@@ -125,12 +138,19 @@ class Box(DataUpdateCoordinator):
         self.adb_restart = None
         self._adb_restart_at = None
         self._adb_restart_task = None
+        self.adb_remote = adb_remote.Monitor(self)
         self.webrtc = webrtc.tokens()
         self.webrtc_stats = webrtc.stats()
         self.webrtc_store = webrtc.store_for(hass, entry.unique_id)
         self.webrtc_tasks = set()
         self.event_stream = None
         self.webrtc_closed = False
+        push_stream.ensure(self)
+        self.last_receiver_diagnostics = None
+        self.last_receiver_diagnostics_at = None
+        self.last_receiver_diagnostics_stream = None
+        if hasattr(entry, "async_on_unload"):
+            entry.async_on_unload(self.clear_receiver_diagnostics)
         self.quick_controls = None
         self.remote_keys = None
         self._remote_keys_task = None
@@ -163,6 +183,15 @@ class Box(DataUpdateCoordinator):
         self._tv_apps_task = None
         self._last_pro = None
 
+    def clear_receiver_diagnostics(self):
+        self.last_receiver_diagnostics = None
+        self.last_receiver_diagnostics_at = None
+        self.last_receiver_diagnostics_stream = None
+
+    async def async_shutdown(self):
+        self.clear_receiver_diagnostics()
+        await super().async_shutdown()
+
     @property
     def display(self):
         if self._live_display is not None:
@@ -192,7 +221,7 @@ class Box(DataUpdateCoordinator):
         """Record an ADB outcome: success clears adb_unavailable; ADB refused or unauthorized on a TV still on the network raises it."""
         from . import adb_updater
 
-        if exc is None or is_tizen_edition(self.data):
+        if exc is None or is_non_android_edition(self.data):
             ir.async_delete_issue(self.hass, DOMAIN, self.adb_issue_id())
             return
         options = self.entry.options or {}
@@ -228,7 +257,7 @@ class Box(DataUpdateCoordinator):
 
     def _maybe_restart_over_adb(self, now):
         """Ask an unreachable TV to start Herald again over ADB (PLAN-20261209-reliability-pack T03)."""
-        if is_tizen_edition(self.data):
+        if is_non_android_edition(self.data):
             return
         options = self.entry.options or {}
         if not (options.get("adb_update_enabled") and options.get("adb_restart_enabled", True)):
@@ -276,6 +305,14 @@ class Box(DataUpdateCoordinator):
     def _apply_status(self, seq, data):
         if seq > self._applied_status_seq:
             self._applied_status_seq = seq
+            if data.get("diagnostics_v1") is not True:
+                self.clear_receiver_diagnostics()
+            elif (
+                self.last_receiver_diagnostics_stream is not None
+                and isinstance(data.get("stream"), str)
+                and data.get("stream") != self.last_receiver_diagnostics_stream
+            ):
+                self.clear_receiver_diagnostics()
             self._track_remote_capability(data, seq)
             self._check_shortcut(data)
             return True
@@ -407,7 +444,7 @@ class Box(DataUpdateCoordinator):
 
     def shortcut_fixable(self, data):
         """Whether this TV's options allow Home Assistant to turn the shortcut on over ADB."""
-        if is_tizen_edition(data):
+        if is_non_android_edition(data):
             return False
         options = self.entry.options or {}
         # Play TVs never take APK updates over ADB; their repair-only ADB recovery option allows just this fix.
@@ -487,7 +524,7 @@ class Box(DataUpdateCoordinator):
 
     def _check_overlay(self, data):
         """Raise overlay_missing while the TV reports no overlay permission (Fire TV has no setting for it)."""
-        if not isinstance(data, dict) or is_tizen_edition(data) or data.get("overlay_allowed") is not False:
+        if not isinstance(data, dict) or is_non_android_edition(data) or data.get("overlay_allowed") is not False:
             ir.async_delete_issue(self.hass, DOMAIN, self.overlay_issue_id())
             return
         fixable = bool((self.entry.options or {}).get("adb_update_enabled"))
@@ -514,7 +551,7 @@ class Box(DataUpdateCoordinator):
         options = self.entry.options or {}
         eligible = (
             isinstance(data, dict)
-            and not is_tizen_edition(data)
+            and not is_non_android_edition(data)
             and data.get("tv_state_v1") is True
             and data.get("edition") != "play"
             and bool(options.get("adb_update_enabled"))
@@ -610,10 +647,14 @@ class Box(DataUpdateCoordinator):
             self.health.observe(path, started, exc)
             if exc.requires_reauth and not self.auth_failed:
                 self.auth_failed = True
+                self.last_receiver_diagnostics = None
+                self.last_receiver_diagnostics_at = None
+                self.last_receiver_diagnostics_stream = None
                 if self.event_task and self.event_task is not asyncio.current_task():
                     self.event_task.cancel()
                 # Without pairing no answer, close or retirement can reach this integration.
                 webrtc.close_all(self)
+                push_stream.close_all(self)
                 # HA handles ConfigEntryAuthFailed during setup. A loaded entry
                 # can also lose auth in an action or long poll, outside refresh.
                 if self.event_task is not None:
@@ -634,7 +675,7 @@ class Box(DataUpdateCoordinator):
                     return self.data
             self._check_overlay(data)
             self._check_tv_grants(data)
-            if is_tizen_edition(data) or not (self.entry.options or {}).get("adb_update_enabled"):
+            if is_non_android_edition(data) or not (self.entry.options or {}).get("adb_update_enabled"):
                 ir.async_delete_issue(self.hass, DOMAIN, self.adb_issue_id())
             if "pro" in data:
                 observed_pro = bool(data.get("pro"))
@@ -664,7 +705,8 @@ class Box(DataUpdateCoordinator):
                 self.unreachable_since = now
             self._maybe_restart_over_adb(now)
             if (
-                now - self.unreachable_since >= const.NOT_RECEIVING_AFTER
+                offline_warnings_enabled(self.entry)
+                and now - self.unreachable_since >= const.NOT_RECEIVING_AFTER
                 and (self.data or {}).get("screen_on") is True
             ):
                 ir.async_create_issue(
@@ -787,9 +829,11 @@ class Box(DataUpdateCoordinator):
                         self.camera_events = CameraEvents()
                         self.camera_controls = camera_actions.CameraControls()
                         self.button_receipts = button_receipts.ButtonReceipts()
+                        self.clear_receiver_diagnostics()
                         # A restarted receiver has no players: no close event will come for them.
                         # Requests it accepted since starting keep their tokens; reconcile finds them.
                         webrtc.receiver_restarted(self)
+                        push_stream.receiver_restarted(self)
                         # A new receiver run (or this integration's first look at it) forgot every card,
                         # monitor and HUD definition: automations can set them up again.
                         self.hass.bus.async_fire(
@@ -817,6 +861,7 @@ class Box(DataUpdateCoordinator):
                     reconcile_due = True
                 if reconcile_due:
                     await webrtc.reconcile(self)
+                    await push_stream.reconcile(self)
                     pro_retry = await pro.async_reconcile_box(self.hass, self)
                     pro_retry_at = (time.monotonic() + 30.0) if pro_retry else 0.0
                     if self.quick_controls:
@@ -868,6 +913,15 @@ class Box(DataUpdateCoordinator):
         if kind == "video.retired":
             webrtc.handle_retired(self, event)
             return
+        if kind == "stream.opened":
+            push_stream.start_opened(self, event)
+            return
+        if kind == "stream.closed":
+            push_stream.handle_closed(self, event)
+            return
+        if kind == "stream.retired":
+            push_stream.handle_retired(self, event)
+            return
         if kind == "license.changed":
             self._last_pro = bool(event.get("pro"))
             await pro.async_on_license_changed(self.hass, self, event)
@@ -880,6 +934,8 @@ class Box(DataUpdateCoordinator):
             await self.snapshot()
             if self.quick_controls:
                 self.quick_controls.async_on_display_changed()
+        if kind == "remote_shortcut.changed":
+            await self.async_refresh()
         if kind == "remote_keys.changed":
             await self.async_refresh_remote_keys()
         data = dict(self.data)

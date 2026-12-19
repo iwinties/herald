@@ -45,9 +45,11 @@ Studio hosts Latin samples. It may substitute fonts for unlisted families, missi
 
 ### Choose a starting point
 
-Browse the [theme gallery](https://herald.tbrkr.co/themes.html) or enter a code such as `HT-XXXX-XXXX`. Select a thumbnail to see the placement. **Edit a copy** opens your own draft.
+Browse the [theme gallery](https://herald.tbrkr.co/themes.html) or enter a code such as `HT-XXXX-XXXX`. Select a Look and choose **Full TV** to check placement or **Close-up** for detail. The first page of **Featured** shows Aperture, Aurora Glass, Index, Porcelain, Stereo and Satsuma. Whisper opens the next page. **Edit a copy** opens your own draft.
 
-**Free TV Looks** includes all 10 Free Looks. Editable copies leave out Pro effects such as blur, just as copies on the TV do. Selecting the original on your TV uses no import. **New TV Looks** lets you edit 20 of the 34 Pro Looks. The [16 light effects and five button finishes](STYLES.md#background-light) appear on cards. Their colors and typography carry over to controls. In Quick Controls, **Try a tile style** applies those colors, patterns and text settings to your existing layout. It keeps your labels, tile order and individual overrides.
+For a new panel, try **Index**, **Aperture**, **Stereo**, **Louver**, **Whisper** or **Departures** in **Try a tile style**. Choose **Follow Look** to use its suggested arrangement. With a left dock, Whisper keeps the icons on the left and opens the selected control to the right. Cove shows a flat line at zero. Sprint uses a straight tab for an idle control. Focus and the current value are separate.
+
+**Free TV Looks** includes all 10 Free Looks. Editable copies leave out Pro effects such as blur, just as copies on the TV do. Selecting the original on your TV uses no import. **TV Looks** offers all 64 Pro presets, including 30 sculpted designs with motif colors, stillness controls and optional `look`, `radial` or `paged` Quick Controls navigation. The [16 light effects and five button finishes](STYLES.md#background-light) appear on cards. Their colors and typography carry over to controls. In Quick Controls, **Try a tile style** applies those colors, patterns and text settings to your existing layout. It keeps your labels, tile order and individual overrides.
 
 Use **Colors & frame** to change the group palette or mix a custom accent. This updates the background, text, focus, tooltips and state colors. Your per-tile overrides still win. Chips and panels stay still. [Glass edge](STYLES.md#glass-edge) and animated backgrounds are for cards.
 
@@ -60,6 +62,19 @@ Choose [Draw or import a pattern](STYLES.md#draw-or-import-a-pattern) for the ba
 Try Pro settings in Studio without a key. Studio shows which features need Pro and never reads your license. **Use Free settings** removes paid effects and keeps the first 3 controls. **Undo** restores the draft.
 
 To practice on a Free TV, open **Herald Pro → Try a sample room**. Press **OK** to try the sample lamp, fan, motion camera or scene. **Back** discards the sample.
+
+### Free import and custom Look policy
+
+This is the one place that lists what a Free TV allows. Herald Pro on the TV lifts every limit below, up to 32 custom Looks per TV. Previews, YAML copies, failed saves and choosing a built-in Look on the TV never count.
+
+| Path | Where | Free allowance | After the allowance |
+|---|---|---|---|
+| **On-TV editor** (Android TV, Fire TV) | **Looks → New Look** copies a built-in Look | Up to 32 custom Looks with Free settings. Nothing is counted. | Pro settings in a Look need Herald Pro. |
+| **Samsung Tizen and LG webOS** | The on-TV **Gallery** shows a **Design Studio** QR code for `https://herald.tbrkr.co/editor.html`. Imports save with `PUT /v1/looks/<id>` or the `looks` list in `PUT /v1/settings`. | 1 custom Look per TV. For 24 hours after the first save you can change that same Look ID. Identical retries are free. | 402 for a second custom Look or for changes after 24 hours. Deleting the Look doesn’t reset the allowance. |
+| **Home Assistant Studio import** | **Configure → Design Studio → Import a design** | 1 import per Home Assistant installation, shared across TVs, for a Free Look or a Quick Controls panel. 24 hours of edits to the same design on the same TV. Identical retries are free. | **Free import already used**. Studio imports need Pro on the selected TV. |
+| **Companion phone import** | **TVs → Import a Look** on a Household phone, approved with the TV remote | 1 import per TV, separate from Home Assistant. 24 hours to adjust the same named Look. | The TV answers `requires_pro`. Deleting the Look doesn’t reset the allowance. |
+
+On Samsung Tizen, the phone import and the `/v1/looks` import share the TV’s one free Look. On LG webOS they are counted separately. [API details](API.md#looks) · [Phone imports](COMPANION.md#send-a-studio-look-to-a-tv)
 
 ### Apply to one TV
 
@@ -111,7 +126,14 @@ Short codes need an online lookup. Full design codes work locally. Gallery count
 2. Under **Entities to show**, choose up to 3 entities with Free or 10 with [Herald Pro](https://herald.tbrkr.co/#pro). The TV keeps your order.
 3. Choose **Control appearance**, **HUD position** (default **Bottom right**), **Bar layout** and **Look**. Open **Panel and dock**, **HUD behavior and labels** or **Advanced YAML overrides** for more options.
 4. Choose **Save controls**. To shorten names, select **Customize entity labels next** before saving, then edit the names and choose **Save labels**.
-5. Open the HUD. With the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), enable **Hold Back** and set **Remote → Shortcut opens → HUD**, then hold Back. On every edition, call `herald.set_hud` with `state: open`, toggle `switch.<tv>_hud` or [map a remote button](SETUP.md#open-the-hud-from-a-remote-mapper) to Herald’s **Open HUD** shortcut.
+5. Open the HUD:
+
+| TV | Open the HUD with the remote |
+|---|---|
+| Android TV, Fire TV | With the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), enable **Hold Back**, set **Remote → Shortcut opens → HUD**, then hold Back. Or [map a remote button](SETUP.md#open-the-hud-from-a-remote-mapper) to Herald’s **Open HUD** shortcut. |
+| LG webOS | Assign Herald to a Quick Access number (`1`-`8`) and long-press it. Rooted `webosbrew` TVs also support learned remote keys and `inputhook` → `triggerShortcut`. |
+| Samsung Tizen | A learned remote key, when the TV reports `remote_keys_v1`. |
+| Every TV | Call `herald.set_hud` with `state: open` or toggle `switch.<tv>_hud`. |
 
 With a Quick Controls drawer or `hud_close_visibility: never`, the HUD focuses the first control. Press **OK** to use it.
 
@@ -151,7 +173,7 @@ These settings apply to Quick Controls separately from your other status chips.
 
 | Option | Values | Default |
 |---|---|---|
-| **Look** | Match TV status chips, pick one of [44 built-in Looks](STYLES.md#named-looks) or use a custom Look. It sets the dock background, border, title, tiles, focus ring, corners, font and tooltips. With Pro, try `quick-controls` for slate and ice blue. | Match TV status chips |
+| **Look** | Match TV status chips, pick one of [74 built-in Looks](STYLES.md#named-looks) or use a custom Look. It sets the dock background, border, title, tiles, focus ring, corners, font and tooltips. With Pro, try `quick-controls` for slate and ice blue or one of the 30 sculpted Looks. | Match TV status chips |
 | **HUD position** | `bottom_right`, `bottom`, `bottom_left`, `top_right`, `top`, `top_left` | `bottom_right` |
 | **Bar layout** | `row`, `column`, `auto` or `grid` (Pro). A grid has two columns on the sides or two rows at the top and bottom. | `row` (Free) or `grid` (Pro) |
 | **Dock backdrop** | `scrim` (dark backdrop), `none` (floating) or `panel` (rounded panel, Pro) | `scrim` (Free) or `panel` (Pro) |
@@ -414,4 +436,5 @@ sequence:
 | A lock or garage door doesn’t respond | Press **OK** again within 3.5 seconds while the confirmation appears. |
 | No mode or track arrows | Hold **OK** on the tile. They need Pro, a TV app that reports `chip_alt_v1` and an entity with two or more modes or track skipping. |
 | Only a few controls appear | Check **Display → Visible chips per bar** (`chip_max_visible`). On older versions, look for a 12-chip limit warning in the Home Assistant logs. |
+| A design import says Herald Pro is required | Check the [Free import and custom Look policy](#free-import-and-custom-look-policy). Samsung and LG TVs keep one free custom Look each. |
 | A title or color stayed on the TV | Open **Configure → Quick Controls**, clear the field or choose **Auto** for opacity, then select **Save controls**. Herald checks the live settings and clears removed fields even after a restart. |

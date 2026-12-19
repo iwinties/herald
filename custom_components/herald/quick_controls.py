@@ -17,8 +17,8 @@ from .camera_actions import validate_crop
 from .client import ApiError
 from .colors import without_alpha
 from .const import DOMAIN
-from .editor_fields import CHIP_TYPOGRAPHY, DETAILS, valid_detail, valid_stops, valid_typography
-from .pro import DETAIL_LOOKS, FREE_QUICK_CONTROLS, PRO_BUILTIN_LOOKS, is_pro_style_override
+from .editor_fields import CHIP_TYPOGRAPHY, DETAILS, MOTIFS, NAV_LAYOUTS, valid_detail, valid_stops, valid_typography
+from .pro import DETAIL_LOOKS, FREE_QUICK_CONTROLS, MOTIF_LOOKS, PRO_BUILTIN_LOOKS, is_pro_style_override
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ DEFAULT_POSITION = "bottom_right"
 DEFAULT_LAYOUT = "grid"
 DEFAULT_APPEARANCE = "square"
 DEFAULT_DOCK = "panel"
-VALID_LAYOUTS = ("auto", "row", "column", "grid")
+VALID_LAYOUTS = ("auto", "row", "column", "grid", "look", "radial", "paged")
 VALID_APPEARANCES = ("quick_control", "square", "tile", "icon", "chip", "compact")
 VALID_DOCKS = ("none", "scrim", "panel")
 VALID_TRANSITIONS = ("auto", "slide", "fade", "none")
@@ -97,8 +97,50 @@ BUILTIN_LOOKS = (
     "northern-lights", "marquee", "prism", "after-rain", "golden-hour",
     "ridgeline", "soundcheck", "atlas", "orbit", "weave", "aurora-glass",
     "tidal-glass", "fluted-glass", "glass-orchid", "liquid-pearl", "levitate",
+    "fanfare", "porcelain", "index", "canopy", "whisper",
+    "stereo", "odeon", "koi", "departures", "aperture",
+    "bonbon", "extra-life", "cutout", "louver", "form-club",
+    "thread", "sidecar", "proof", "lowlight", "bookmark",
+    "selvedge", "mist", "terrazzo", "reserve", "cove",
+    "sprint", "cobalt", "halftone", "fringe", "satsuma",
 )
+# Presentation only. Keep saved IDs and the receiver catalog independent.
+FEATURED_LOOKS = (
+    "aperture", "aurora-glass", "index", "porcelain", "stereo", "satsuma",
+    "whisper", "departures", "glass-orchid", "louver", "canopy", "extra-life",
+)
+PICKER_LOOKS = FEATURED_LOOKS + tuple(key for key in BUILTIN_LOOKS if key not in FEATURED_LOOKS)
 BUILTIN_LOOK_LABELS = {
+    "fanfare": "Fanfare (navy, gold & coral rays)",
+    "porcelain": "Porcelain (ceramic cream & pine glaze)",
+    "index": "Index (cobalt & white folder tabs)",
+    "canopy": "Canopy (deep green leaves & lime)",
+    "whisper": "Whisper (dark plum & lavender icons)",
+    "stereo": "Stereo (walnut cabinet & amber VU dial)",
+    "odeon": "Odeon (stepped teal & brass sunburst)",
+    "koi": "Koi (vermilion fish on cream)",
+    "departures": "Departures (split-flap board & amber)",
+    "aperture": "Aperture (mint & violet camera iris)",
+    "bonbon": "Bonbon (plum, gold stars & rounded keys)",
+    "extra-life": "Extra Life (indigo & gold pixel art)",
+    "cutout": "Cutout (tilted paper & coral stickers)",
+    "louver": "Louver (charcoal slats & mint)",
+    "form-club": "Form Club (cream & geometric keycaps)",
+    "thread": "Thread (slate & mint hairline)",
+    "sidecar": "Sidecar (cool white & teal icon block)",
+    "proof": "Proof (black & ivory, numbered rows)",
+    "lowlight": "Lowlight (dark wine & apricot dial)",
+    "bookmark": "Bookmark (midnight navy & gold ribbon)",
+    "selvedge": "Selvedge (indigo denim & warm stitching)",
+    "mist": "Mist (pale lavender & violet)",
+    "terrazzo": "Terrazzo (warm cream & mineral flecks)",
+    "reserve": "Reserve (plum & gold seal)",
+    "cove": "Cove (deep bay & seafoam waves)",
+    "sprint": "Sprint (graphite & signal orange)",
+    "cobalt": "Cobalt (ultramarine & ivory emblem)",
+    "halftone": "Halftone (sunflower yellow & black dots)",
+    "fringe": "Fringe (ink, cyan & magenta edges)",
+    "satsuma": "Satsuma (burnt orange & cream split header)",
     "pit-lane": "Pit Lane (graphite & lime, double stripe)",
     "pink-press": "Pink Press (blush paper & raspberry dots)",
     "lunar-tide": "Lunar Tide (blue violet & orbit rings)",
@@ -175,7 +217,7 @@ _FALLBACK_BUILTIN_ICON = {
     "binary_sensor": "info",
 }
 _CHIP_STYLE_KEYS = frozenset({
-    *CHIP_TYPOGRAPHY, *DETAILS,
+    *CHIP_TYPOGRAPHY, *DETAILS, *MOTIFS,
     "icon_color", "text_color", "background", "opacity", "border", "border_color", "chip_shape",
     "chip_size", "chip_padding", "transition_in", "transition_out", "font", "font_weight", "blur", "surface", "gradient_stops",
     "chip_focus_background", "chip_focus_text_color", "chip_focus_border_color",
@@ -405,7 +447,7 @@ def normalize_style(raw) -> dict:
             if k in ("opacity", "chip_tooltip_opacity"):
                 if isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= 100 and v % 5 == 0:
                     clean[k] = v
-            elif k in DETAILS:
+            elif k in DETAILS or k in MOTIFS:
                 if valid_detail(k, v):
                     clean[k] = v
             elif k in CHIP_TYPOGRAPHY:
@@ -1860,7 +1902,15 @@ class QuickControls:
             for ov in overrides.values():
                 if ov.get("look") in DETAIL_LOOKS and ov["look"] not in custom_looks:
                     ov.pop("look")
-        for flag, keys in (("surface_detail_v1", DETAILS), ("focus_ring_v1", ("focus_ring",)), ("gradient_stops_v1", ("gradient_stops",)),
+        if (self.box.data or {}).get("look_motifs_v1") is not True:
+            if look in MOTIF_LOOKS and look not in custom_looks:
+                look = None
+            for ov in overrides.values():
+                if ov.get("look") in MOTIF_LOOKS and ov["look"] not in custom_looks:
+                    ov.pop("look")
+            if layout in NAV_LAYOUTS:
+                layout = "grid"
+        for flag, keys in (("surface_detail_v1", DETAILS), ("look_motifs_v1", MOTIFS), ("focus_ring_v1", ("focus_ring",)), ("gradient_stops_v1", ("gradient_stops",)),
                            ("typography_v1", CHIP_TYPOGRAPHY)):
             if (self.box.data or {}).get(flag) is True:
                 continue
@@ -1898,7 +1948,7 @@ class QuickControls:
             d for d in raw_ac_doms if isinstance(d, str) and d in AUTO_CLOSE_ELIGIBLE_DOMAINS
         }
         if not is_pro:
-            if layout == "grid":
+            if layout in ("grid", *NAV_LAYOUTS):
                 layout = "row"
             if appearance == "quick_control":
                 appearance = "square"
@@ -2105,7 +2155,7 @@ class QuickControls:
         display_patch: dict = {}
         active = bool(self._entities)
         desired_map: dict[str, tuple[str, object] | None] = {
-            "chip_layouts": (self._position, self._layout) if (active and self._layout in ("row", "column", "grid")) else None,
+            "chip_layouts": (self._position, self._layout) if (active and self._layout in ("row", "column", "grid", *NAV_LAYOUTS)) else None,
             "chip_docks": (self._position, self._dock) if (active and self._dock in ("scrim", "panel")) else None,
             "chip_dock_titles": (self._position, self._title) if (active and self._title) else None,
             "chip_dock_clocks": (self._position, True) if (active and self._show_clock) else None,
@@ -2129,7 +2179,7 @@ class QuickControls:
                 and desired[0] == old_pos
                 and expected_val is not _UNKNOWN_OWNED
                 and expected_val != desired[1]
-                and expected_val in ("grid", "panel")
+                and expected_val in ("grid", "panel", *NAV_LAYOUTS)
             ):
                 needs_live_check = True
                 downgrade_replaces.add(key)

@@ -433,11 +433,13 @@ final class Overlay implements CardBoard.Display {
             if (inGrid && ChipLayout.moveGridSpatial(groups, actions, index, key) < 0) {
                 if (hopToMonitorInDirection(key, selectedChip)) return true;
             }
-            int moved = ChipLayout.move(groups,actions,index,key,layoutMode);
+            int moved = ChipLayout.moveWithNav(groups, actions, index, key, layoutMode,
+                    currentBar != null ? currentBar.panelStyle() : settings.chipVisual(null));
             if (moved == index) {
                 if (hopToMonitorInDirection(key, selectedChip)) return true;
             }
-            if ((vertical || inGrid) && key == KeyPolicy.UP && moved == index) {
+            if ((vertical || inGrid) && key == KeyPolicy.UP && moved == index
+                    && (currentBar == null || !"radial".equals(LookMotif.resolveNav(layoutMode, currentBar.panelStyle()).arrangement))) {
                 if (!lockedOnHudClose) leaveChips();
                 return true;
             }
@@ -858,6 +860,14 @@ final class Overlay implements CardBoard.Display {
         return "top";
     }
 
+    private boolean revealLookPage(String position, ChipLayout.Group group, String selectedId) {
+        LookMotif.ControlsNav nav = LookMotif.resolveNav(settings.chipLayout(position),
+                settings.chipVisual(group.panelLook(), group.panelOptions()));
+        if (!nav.optedIn) return false;
+        group.revealPage(selectedId, nav.pageSize);
+        return true;
+    }
+
     private void autoSelectFirstChip(HudClose owner) {
         List<Map<String,Object>> actions = ChipLayout.actions(groups);
         int preferred = ChipLayout.preferredAutoSelect(actions);
@@ -872,7 +882,8 @@ final class Overlay implements CardBoard.Display {
         if (group != null) {
             int maxChips = (int) settings.display().get("chip_max_visible");
             int stride = "grid".equals(settings.chipLayout(pos)) ? ChipLayout.gridColumns(pos, group) : 1;
-            group.reveal((String) selectedChip.get("id"), chipOffsets.getOrDefault(pos, 0), maxChips, stride);
+            if (!revealLookPage(pos, group, (String) selectedChip.get("id")))
+                group.reveal((String) selectedChip.get("id"), chipOffsets.getOrDefault(pos, 0), maxChips, stride);
             chipOffsets.put(pos, group.offset);
         }
         String selId = (String) selectedChip.get("id");
@@ -935,11 +946,12 @@ final class Overlay implements CardBoard.Display {
         final long position;
         CameraPerf.Window perf;
 
-        CameraPerf.Tile tile(int page, int slot, int source, CardSpec spec, String mode) {
+        CameraPerf.Tile tile(int page, int slot, int source, CardSpec spec, String mode, String diagMode) {
             if (perf == null) return null;
             String transport = spec.video.containsKey("webrtc") ? "broker" :
                     spec.video.containsKey("whep") ? "whep" : "url";
-            return new CameraPerf.Tile(perf, page, slot, source, transport, mode);
+            return new CameraPerf.Tile(perf, page, slot, source, transport, mode,
+                    diagMode, MediaDiagnostics.transportForVideo(spec.video));
         }
 
         CardView view;
@@ -1750,9 +1762,11 @@ final class Overlay implements CardBoard.Display {
                 Window w = windows.computeIfAbsent(e.spec.id, id -> new Window(service, e.position));
                 if (w.view == null || w.view.spec != e.spec) {
                     w.perf = (e.spec.video != null || e.spec.wall != null)
-                            && android.util.Log.isLoggable(CameraPerf.TAG, android.util.Log.DEBUG)
                             ? new CameraPerf.Window(android.os.SystemClock::elapsedRealtime,
-                                    line -> android.util.Log.d(CameraPerf.TAG, line)) : null;
+                                    android.util.Log.isLoggable(CameraPerf.TAG, android.util.Log.DEBUG)
+                                            ? line -> android.util.Log.d(CameraPerf.TAG, line) : null,
+                                    service.mediaDiagnostics())
+                            : null;
                     boolean switching = w.preload != null && w.preload.monitor == e.monitor;
                     CardView previous = switching ? w.view : null;
                     if (!switching) {
@@ -1855,17 +1869,21 @@ final class Overlay implements CardBoard.Display {
                     if (fresh) cards.attached(e.spec, System.currentTimeMillis());
                     if (e.spec.video != null && w.video == null) {
                         MonitorPreload pool = w.preload;
+                        String diagMode = e.monitor == null ? "card"
+                                : ("rotate".equals(e.monitor.mode) && e.monitor.streams.size() > 1 ? "rotate" : "monitor");
                         VideoCard card = new VideoCard(w.view, cards, service,
                                 () -> { if (pool != null) pool.ready(); }, this::shedStandbys,
-                                w.tile(e.streamIndex, 0, e.streamIndex, e.spec, e.monitor == null ? "card" : "rotate"));
+                                w.tile(e.streamIndex, 0, e.streamIndex, e.spec, e.monitor == null ? "card" : "rotate", diagMode));
                         w.video = card;
                         int index = e.streamIndex;
                         w.whenArrived(() -> { if (w.video == card) card.start(pool == null ? null : pool.take(index)); });
                     }
                     if (e.spec.wall != null && w.wall == null) {
                         CardSpec page = e.spec;
-                        WallCell.Report report = new WallCell.Report(() -> cards.videoMedia(page, "playing", false),
-                                failure -> cards.videoMedia(page, "failed", false, failure), page.wall.size());
+                        WallCell.Report report = new WallCell.Report(
+                                seq -> cards.videoMedia(page, "playing", false, null, null, seq),
+                                (failure, seq) -> cards.videoMedia(page, "failed", false, failure, null, seq),
+                                page.wall.size());
                         WebRtcWall shared = null;
                         String sharedOrigin = WebRtcSessions.sharedWallOrigin(page.wall);
                         if (sharedOrigin != null && w.view.wallGrid != null) {
@@ -1886,7 +1904,7 @@ final class Overlay implements CardBoard.Display {
                                 w.view.wallGrid.still(i, w.wallStills.get(e.streamIndex * e.monitor.max + i));
                             WallCell c = new WallCell(w.view, i, page.wall.get(i), service, report,
                                     w.tile(e.streamIndex, i, e.streamIndex * (e.monitor == null ? page.wall.size() : e.monitor.max) + i,
-                                            page.wall.get(i), "wall"), shared);
+                                            page.wall.get(i), "wall", "wall"), shared);
                             w.wall.add(c);
                         }
                         List<WallCell> cells = w.wall;
@@ -2196,7 +2214,8 @@ final class Overlay implements CardBoard.Display {
                         String position = ChipLayout.positionOf(updated,selectedChip);
                         ChipLayout.Group group = updated.get(position);
                         int stride = "grid".equals(settings.chipLayout(position)) ? ChipLayout.gridColumns(position, group) : 1;
-                        group.reveal(nextId,chipOffsets.getOrDefault(position,0), maxChips, stride);
+                        if (!revealLookPage(position, group, nextId))
+                            group.reveal(nextId,chipOffsets.getOrDefault(position,0), maxChips, stride);
                         chipOffsets.put(position,group.offset);
                         int nextVisIdx = -1;
                         for (int i = 0; i < group.visible.size(); i++) {
@@ -2211,6 +2230,11 @@ final class Overlay implements CardBoard.Display {
                             hideTip();
                         }
                     }
+                }
+                for (Map.Entry<String, ChipLayout.Group> entry : updated.entrySet()) {
+                    ChipLayout.Group panel = entry.getValue();
+                    if (selectedChip == null || !panel.all.contains(selectedChip))
+                        revealLookPage(entry.getKey(), panel, null);
                 }
                 groups = updated;
                 if (clockPosition != null) groups.computeIfAbsent(clockPosition, k -> new ChipLayout.Group());

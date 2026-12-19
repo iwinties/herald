@@ -56,6 +56,9 @@ public final class RemoteBridgeContract {
     public static final String KEY_CONFIG_GEN = "config_gen";
     public static final String KEY_SUPPORTED_MODES = "supported_modes";
     public static final String KEY_FILTERING = "filtering";
+    /** Optional v1 extensions. A paused host also sends an empty key list and mode Off. */
+    public static final String KEY_PAUSED = "paused";
+    public static final String KEY_FILTER_REASON = "filter_reason";
     public static final String KEY_ACTIVE = "active";
     public static final String KEY_INACTIVE_REASON = "inactive_reason";
     public static final String KEY_MODE = "mode";

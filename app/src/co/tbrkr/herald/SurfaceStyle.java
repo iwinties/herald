@@ -202,23 +202,26 @@ final class SurfaceStyle {
      * pale/white chip colors fall back to the look's dark text color so labels never wash out.
      */
     static int chipTextColor(int chipBaseRgb, int chipOpacity, int chipTintRgb, int lookTextRgb) {
-        if (chipOpacity < 40 || !isLight(chipBaseRgb)) return chipTintRgb;
-        if (luminance(chipTintRgb) >= 150) return lookTextRgb;
-        return chipTintRgb;
+        if (chipOpacity < 40) return chipTintRgb;
+        int rgb = isLight(chipBaseRgb) && luminance(chipTintRgb) >= 150 ? lookTextRgb : chipTintRgb;
+        return chipInk(chipBaseRgb, rgb, lookTextRgb);
     }
 
-    /**
-     * Pick a readable foreground RGB for chip icons on the chip's surface. On opaque light surfaces,
-     * near-white tints fall back to the look's dark text color, while bright saturated tints are
-     * deepened slightly so they pop cleanly without losing their hue.
-     */
     static int chipIconColor(int chipBaseRgb, int chipOpacity, int chipTintRgb, int lookTextRgb) {
-        if (chipOpacity < 40 || !isLight(chipBaseRgb)) return chipTintRgb;
-        int r = (chipTintRgb >> 16) & 0xFF, g = (chipTintRgb >> 8) & 0xFF, b = chipTintRgb & 0xFF;
-        int spread = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
-        if (spread < 28 && luminance(chipTintRgb) >= 150) return lookTextRgb;
-        if (luminance(chipTintRgb) >= 155) return mixRgb(chipTintRgb, 0x000000, .38f);
-        return chipTintRgb;
+        if (chipOpacity < 40) return chipTintRgb;
+        int rgb = chipTintRgb;
+        if (isLight(chipBaseRgb)) {
+            int r = (rgb >> 16) & 255, g = (rgb >> 8) & 255, b = rgb & 255;
+            int spread = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+            if (spread < 28 && luminance(rgb) >= 150) rgb = lookTextRgb;
+            else if (luminance(rgb) >= 155) rgb = mixRgb(rgb, 0, .38f);
+        }
+        return chipInk(chipBaseRgb, rgb, lookTextRgb);
+    }
+
+    private static int chipInk(int bg, int tint, int lookText) {
+        if (LookMotif.contrastRatio(bg, tint) >= 4.5) return tint;
+        return stateInk(bg, LookMotif.opaque(lookText)) & 0xffffff;
     }
 
     /**
@@ -264,6 +267,14 @@ final class SurfaceStyle {
 
     /** Resolve ARGB ink color for dock panel title and embedded header clock. */
     static int dockHeaderInk(int dockRgb, boolean themedLook, java.util.Map<String, Object> lookStyle) {
+        if (themedLook && LookMotif.isActive(lookStyle)) {
+            LookMotif.MotifPalette p = LookMotif.MotifPalette.resolve(lookStyle, "#4FC3F7", true);
+            if ("satsuma".equals(p.motif)) {
+                return LookMotif.opaque(LookMotif.resolvePalette(lookStyle, p.primary, true).onA);
+            }
+            int plate = "index".equals(p.motif) ? p.caseBg : p.bg;
+            return stateInk(LookMotif.opaque(plate), LookMotif.opaque(p.ink));
+        }
         if (themedLook && lookStyle != null && lookStyle.get("title_color") instanceof String) {
             String hex = (String) lookStyle.get("title_color");
             if (Style.validColor(hex)) {
@@ -285,7 +296,25 @@ final class SurfaceStyle {
     }
 
     /** As above; tintAlpha is the chip colour's alpha. Every colour keeps its own alpha (255 for #RRGGBB). */
+    // Test the actual foreground over its state fill, including foreground
+    // opacity. Keep a readable custom color, otherwise use the stronger pole.
+    static int stateInk(int fillArgb, int preferredArgb) {
+        int bg = fillArgb & 0xffffff;
+        int visible = over(bg, preferredArgb & 0xffffff, preferredArgb >>> 24);
+        if (LookMotif.contrastRatio(bg, visible) >= 4.5) return preferredArgb;
+        if (LookMotif.contrastRatio(bg, preferredArgb & 0xffffff) >= 4.5) return preferredArgb | 0xff000000;
+        return LookMotif.contrastRatio(bg, 0xffffff) >= LookMotif.contrastRatio(bg, 0)
+                ? 0xffffffff : 0xff000000;
+    }
+
     static int[] quickControlTileColors(boolean lit, boolean unavailable, String onColorHex, int tintRgb, int tintAlpha,
+            boolean themedLook, java.util.Map<String, Object> lookStyle) {
+        int[] pair = tilePalette(lit, unavailable, onColorHex, tintRgb, tintAlpha, themedLook, lookStyle);
+        if (!unavailable) pair[1] = stateInk(pair[0], pair[1]);
+        return pair;
+    }
+
+    private static int[] tilePalette(boolean lit, boolean unavailable, String onColorHex, int tintRgb, int tintAlpha,
             boolean themedLook, java.util.Map<String, Object> lookStyle) {
         if (lit) {
             if (Style.validColor(onColorHex)) {

@@ -180,6 +180,13 @@ public final class BridgeWire {
 
     public static void pushConfig() { RemoteBridgeHost.pushConfig(HERALD, false); }
 
+    public static void pause(boolean paused) {
+        RemoteShortcutHost.paused = paused;
+        RemoteBridgeHost.pauseChanged(HERALD, paused);
+    }
+
+    public static Object statusField(String field) { return RemoteBridgeHost.status(HERALD).get(field); }
+
     /** Herald's /v1/navigate through the add-on with a short wait; "OK", "TIMEOUT", ... */
     public static String navigate(int globalAction, long timeoutMs) {
         return RemoteBridgeHost.performNavigation(globalAction, timeoutMs).name();

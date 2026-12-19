@@ -15,31 +15,35 @@ import androidx.media3.exoplayer.ExoPlayer;
 final class WallCell implements MediaState.Output {
     /** Reports the page once: playing on the first rendered cell, failed when every cell failed first. */
     static final class Report {
-        private final Runnable played;
-        private final java.util.function.Consumer<String> failedAll;
+        private final java.util.function.IntConsumer played;
+        private final java.util.function.BiConsumer<String, Integer> failedAll;
         private final int cells;
         private int failures;
         private String firstFailure;
+        private int firstFailureSeq;
         private boolean done;
 
-        /** failedAll receives the first cell's failure reason, or null. */
-        Report(Runnable played, java.util.function.Consumer<String> failedAll, int cells) {
+        /** failedAll receives the first cell's failure reason (or null) and diagnostic seq (or 0). */
+        Report(java.util.function.IntConsumer played, java.util.function.BiConsumer<String, Integer> failedAll, int cells) {
             this.played = played;
             this.failedAll = failedAll;
             this.cells = cells;
         }
 
-        void cell(String status, String failure) {
+        void cell(String status, String failure, int diagSeq) {
             if (done) return;
             if ("playing".equals(status)) {
                 done = true;
-                played.run();
+                played.accept(diagSeq);
                 return;
             }
-            if (firstFailure == null) firstFailure = failure;
+            if (firstFailure == null) {
+                firstFailure = failure;
+                firstFailureSeq = diagSeq;
+            }
             if (++failures >= cells) {
                 done = true;
-                failedAll.accept(firstFailure);
+                failedAll.accept(firstFailure, firstFailureSeq);
             }
         }
     }
@@ -47,6 +51,7 @@ final class WallCell implements MediaState.Output {
     private final CameraPerf.Tile tile;
     private CameraPerf perf;
     private VideoCard.DecoderSample perfPoll;
+    private int lastDiagSeq;
     private final CardView view;
     private final int index;
     private final CardSpec cell;
@@ -96,6 +101,10 @@ final class WallCell implements MediaState.Output {
         };
         frames.set(0);
         perf = tile == null ? null : tile.start();
+        lastDiagSeq = perf == null ? 0 : perf.diagSeq();
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().transport(MediaDiagnostics.transportForVideo(cell.video));
+        }
         if (CardSpec.web(cell)) {
             startWeb(generation);
             return;
@@ -134,8 +143,15 @@ final class WallCell implements MediaState.Output {
 
     private void startMjpeg(long generation, java.net.HttpURLConnection existing, String existingCt,
             MjpegParser.Kind probedKind) {
+        final CameraPerf curPerf = perf;
         try {
             boolean snapshotOnly = cell.video.containsKey("snapshot") || probedKind == MjpegParser.Kind.IMAGE;
+            if (curPerf != null && curPerf.attempt() != null) {
+                curPerf.attempt().transport(snapshotOnly ? "snapshot" : "mjpeg");
+                curPerf.attempt().engine(snapshotOnly ? "snapshot" : "mjpeg");
+                curPerf.attempt().surfacePath("ImageView");
+                curPerf.attempt().codec(snapshotOnly ? "jpeg" : "mjpeg");
+            }
             String targetUrl = cell.video.containsKey("mjpeg") ? (String) cell.video.get("mjpeg")
                     : cell.video.containsKey("snapshot") ? (String) cell.video.get("snapshot")
                     : (String) cell.video.get("url");
@@ -143,9 +159,15 @@ final class WallCell implements MediaState.Output {
                     snapshotOnly, 640, 100, state,
                     new MjpegPlayer.Surface() {
                         @Override public void attach(android.widget.ImageView img) { view.wallAttachImage(index, img); }
-                        @Override public void size(int width, int height) { view.wallVideoSize(index, width, height, 1f); }
+                        @Override public void size(int width, int height) {
+                            view.wallVideoSize(index, width, height, 1f);
+                            if (curPerf != null && curPerf.attempt() != null) curPerf.attempt().size(width, height);
+                        }
                         @Override public void frames(long count) {
-                            if (perf != null && !perf.hasFirst()) perf.stage("first_release");
+                            if (curPerf != null) {
+                                if (!curPerf.hasFirst()) curPerf.stage("first_release");
+                                if (curPerf.attempt() != null) curPerf.attempt().frames(count);
+                            }
                             WallCell.this.frames.set(count);
                             watchFrames(state.generation);
                         }
@@ -162,6 +184,12 @@ final class WallCell implements MediaState.Output {
     }
 
     private void startExo(long generation) {
+        final CameraPerf curPerf = perf;
+        if (curPerf != null && curPerf.attempt() != null) {
+            curPerf.attempt().engine("exoplayer");
+            curPerf.attempt().surfacePath("TextureView");
+            curPerf.attempt().transport(MediaDiagnostics.transportForVideo(cell.video));
+        }
         try {
             view.wallShowTexture(index);
             String policy = MediaState.resolveDecoder(cell.video, backend.videoDecoder());
@@ -170,29 +198,38 @@ final class WallCell implements MediaState.Output {
             listener = new Player.Listener() {
                 @Override public void onRenderedFirstFrame() {
                     if (listener == this) {
-                        if (perf != null) perf.stage("first_release");
+                        if (curPerf != null) curPerf.stage("first_release");
                         state.firstFrame(generation);
                     }
                 }
                 @Override public void onVideoSizeChanged(androidx.media3.common.VideoSize size) {
-                    if (listener == this && state.owns(generation))
+                    if (listener == this && state.owns(generation)) {
                         view.wallVideoSize(index, size.width, size.height, size.pixelWidthHeightRatio);
+                        if (curPerf != null && curPerf.attempt() != null && size.height > 0) {
+                            curPerf.attempt().size(size.width, size.height);
+                        }
+                    }
                 }
                 @Override public void onPlayerError(PlaybackException error) {
                     if (listener == this) {
-                        if (perf != null) perf.stage("failure");
+                        if (curPerf != null) curPerf.stage("failure");
                         RtspSetup.forget(VideoCard.rtspSessionUrl((String) cell.video.get("url")));
                         state.failed(generation, PlaybackFailure.of(error.errorCode, error, (String) cell.video.get("url")));
                     }
                 }
                 @Override public void onPlaybackStateChanged(int playbackState) {
-                    if (listener == this && playbackState == Player.STATE_ENDED) state.failed(generation);
+                    if (listener == this) {
+                        if (playbackState == Player.STATE_READY && curPerf != null && curPerf.attempt() != null) {
+                            curPerf.attempt().stage("prepared");
+                        }
+                        if (playbackState == Player.STATE_ENDED) state.failed(generation);
+                    }
                 }
             };
             player.addListener(listener);
             frameCounter = (presentationTimeUs, releaseTimeNs, format, mediaFormat) -> frames.incrementAndGet();
             player.setVideoFrameMetadataListener(frameCounter);
-            if (perf != null) perfPoll = VideoCard.sampleDecoder(player, frames, main, perf);
+            if (curPerf != null && curPerf.wantsSamples()) perfPoll = VideoCard.sampleDecoder(player, frames, main, curPerf);
             player.setVideoTextureView(view.wallTexture(index));
             main.postDelayed(timeout, (int) cell.video.get("timeout") * 1000L);
             player.prepare();
@@ -201,6 +238,11 @@ final class WallCell implements MediaState.Output {
     }
 
     private void startWeb(long generation) {
+        if (perf != null && perf.attempt() != null) {
+            perf.attempt().engine("webview");
+            perf.attempt().surfacePath("WebView");
+            perf.attempt().transport(cell.video.containsKey("webrtc") ? "webrtc" : "whep");
+        }
         try {
             if (sharedWall != null && !sharedWall.isDead()) {
                 usingSharedWall = true;
@@ -244,8 +286,26 @@ final class WallCell implements MediaState.Output {
         if (state != null) state.release();
     }
 
+    @Override public void diagOutcome(String outcome, String failure, String fallback) {
+        CameraPerf cur = perf;
+        if (cur == null || cur.attempt() == null) return;
+        String resolved = outcome;
+        String resolvedFailure = failure;
+        if ("failed_before_frame".equals(outcome) && cur.hasStage("timeout")) {
+            resolved = "timeout";
+            if (resolvedFailure == null) resolvedFailure = "no_picture";
+        } else if ("failed_after_frame".equals(outcome) && cur.hasStage("stall_end")) {
+            resolved = "stall";
+            if (resolvedFailure == null) resolvedFailure = "timeout";
+        }
+        cur.attempt().complete(resolved, resolvedFailure);
+    }
+
     @Override public void releasePlayer() {
-        if (perf != null) perf.close();
+        if (perf != null) {
+            perf.close();
+            perf = null;
+        }
         if (perfPoll != null) perfPoll.close();
         perfPoll = null;
         main.removeCallbacks(timeout);
@@ -280,7 +340,10 @@ final class WallCell implements MediaState.Output {
     }
 
     @Override public void show(boolean playing, String caption) {
-        if (playing) failures = 0;
+        if (playing) {
+            if (perf != null) perf.firstFrame();
+            failures = 0;
+        }
         String detail = PlaybackFailure.detailOf(caption);
         String head = closed ? "Unavailable" : "Reconnecting…";
         view.wallCell(index, playing, playing ? "" : detail.isEmpty() ? head : head + "\n" + detail);
@@ -346,6 +409,6 @@ final class WallCell implements MediaState.Output {
             scheduleRetry();
         }
         // The page report counts each cell once: a retry reports only that it plays.
-        if (!afterFirstFrame && (first || "playing".equals(status))) report.cell(status, failure);
+        if (!afterFirstFrame && (first || "playing".equals(status))) report.cell(status, failure, lastDiagSeq);
     }
 }

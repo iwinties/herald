@@ -8,13 +8,14 @@ from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt
 
-from . import services
+from . import diagnostics, services
 from .const import DOMAIN
 
 _TRANSPORT = {
     "direct": "Direct stream",
     "webrtc": "WebRTC",
     "whep": "WHEP",
+    "push": "Push stream",
     "mjpeg": "MJPEG",
     "snapshot": "Snapshot stream",
     "hls": "HLS",
@@ -26,6 +27,7 @@ ROUTES = {
     "stream": "Direct stream",
     "software": "Direct stream with software decoding",
     "webrtc": "WebRTC through Home Assistant",
+    "push": "Push stream through Home Assistant",
     "mjpeg": "MJPEG through Home Assistant",
 }
 _PREVIEW = {
@@ -46,6 +48,89 @@ def _valid_ms(value):
     return type(value) is int and 0 <= value <= 60000
 
 
+def _valid_seq(value):
+    return type(value) is int and 1 <= value <= 10000000
+
+
+_PLAYING_OUTCOMES = frozenset(("playing", "ended"))
+_FAILED_OUTCOMES = frozenset(
+    ("failed_before_frame", "failed_after_frame", "timeout", "stall", "fallback", "cancelled")
+)
+
+
+def _find_attempt(wire, seq):
+    if not isinstance(wire, dict) or not _valid_seq(seq):
+        return None
+    for attempt in wire.get("media_attempts") or ():
+        if isinstance(attempt, dict) and attempt.get("seq") == seq:
+            return attempt
+    return None
+
+
+def _compatible_primary(check, attempt):
+    if not isinstance(attempt, dict) or attempt.get("fallback_from") is not None:
+        return False
+    outcome = attempt.get("outcome")
+    if outcome is None or outcome == "in_progress":
+        return False
+    if check.backup:
+        return outcome in _FAILED_OUTCOMES
+    if check.failed:
+        return outcome in _FAILED_OUTCOMES
+    if check.played:
+        return outcome in _PLAYING_OUTCOMES
+    return False
+
+
+def _compatible_fallback(check, attempt):
+    if not isinstance(attempt, dict):
+        return False
+    outcome = attempt.get("outcome")
+    if outcome is None or outcome == "in_progress":
+        return False
+    if check.failed and not check.played:
+        return outcome in _FAILED_OUTCOMES
+    if check.played and not check.failed:
+        return outcome in _PLAYING_OUTCOMES
+    return outcome in (_PLAYING_OUTCOMES | _FAILED_OUTCOMES)
+
+
+def _media_detail(attempt):
+    parts = []
+    codec = attempt.get("codec")
+    if isinstance(codec, str) and codec != "other":
+        parts.append(codec)
+    w, h = attempt.get("width"), attempt.get("height")
+    if type(w) is int and type(h) is int and w > 0 and h > 0:
+        parts.append(f"{w}x{h}")
+    hw = attempt.get("hw_decoder")
+    if hw is True:
+        parts.append("hw")
+    elif hw is False:
+        parts.append("sw")
+    return ", ".join(parts)
+
+
+def _failure_detail(attempt):
+    parts = []
+    stage = attempt.get("furthest_stage")
+    if isinstance(stage, str):
+        parts.append(f"stage: {stage}")
+    reason = attempt.get("failure_reason")
+    if isinstance(reason, str):
+        parts.append(f"reason: {reason}")
+    return ", ".join(parts)
+
+
+def _box_stream(box):
+    stream = getattr(box, "event_stream", None)
+    if isinstance(stream, str) and stream:
+        return stream
+    data = getattr(box, "data", None)
+    data_stream = data.get("stream") if isinstance(data, dict) else None
+    return data_stream if isinstance(data_stream, str) and data_stream else None
+
+
 def last_screen_summary(box):
     """A failed test cannot establish that the TV is asleep."""
     health = box.health.snapshot()
@@ -59,11 +144,14 @@ def last_screen_summary(box):
 def setup_summary(box, integration_version):
     """Use only the filtered reply from this probe, never the full status."""
     status = box.probe_report
+    raw_edition = status.get("edition")
+    non_android = raw_edition in ("tizen", "webos")
     edition = {
-        "standard": "Standard", "remote_shortcut": "Remote shortcut", "play": "Google Play", "tizen": "Tizen"
-    }.get(status.get("edition"), "Unknown edition")
+        "standard": "Standard", "remote_shortcut": "Remote shortcut", "play": "Google Play", "tizen": "Tizen", "webos": "webOS"
+    }.get(raw_edition, "Unknown edition")
     tv = status.get("tv", {})
-    overlay = {True: "Allowed", False: "Allow display over other apps"}.get(
+    overlay_denied = "Unavailable" if non_android else "Allow display over other apps"
+    overlay = {True: "Allowed", False: overlay_denied}.get(
         status.get("overlay_allowed"), "Unknown"
     )
     lines = [
@@ -77,7 +165,8 @@ def setup_summary(box, integration_version):
         if "screen_changed_s" in status:
             change = "woke" if on else "turned off"
             timing = f" · {change} {status['screen_changed_s']} s ago"
-        lines.append(f"**Android screen** · {'On' if on else 'Off'}{timing}")
+        screen_label = "TV screen" if non_android else "Android screen"
+        lines.append(f"**{screen_label}** · {'On' if on else 'Off'}{timing}")
     if (health := getattr(box, "health", None)) is not None:
         latest = next((row for row in reversed(health.snapshot()["recent"])
                        if row["outcome"] not in ("recovered", "receiver restarted")), None)
@@ -124,6 +213,8 @@ class Observation:
         self.first_ms = self.still_ms = self.prepare_ms = None
         self.preview = "not_requested"
         self.played = self.failed = self.backup = self.skipped = False
+        self.diagnostic_seq = None
+        self.fallback_diagnostic_seq = None
 
     def record(self, event):
         kind = event.get("type")
@@ -160,6 +251,12 @@ class Observation:
             if details.get("state") == "failed":
                 self.failed = True
                 self.played |= details.get("after_first_frame") is True
+            seq = details.get("diagnostic_seq")
+            if _valid_seq(seq):
+                if details.get("fallback"):
+                    self.fallback_diagnostic_seq = seq
+                else:
+                    self.diagnostic_seq = seq
             ms = details.get("ms") if playing else None
         else:
             return
@@ -184,7 +281,7 @@ class Observation:
         timing = "Unknown" if self.first_ms is None else f"{self.first_ms} ms"
         backup = "Not offered for this stream"
         if self.backup:
-            backup = "MJPEG backup attempted"
+            backup = "Backup stream attempted"
         elif offered:
             backup = "Available. The TV didn’t report a switch."
         return {
@@ -206,6 +303,7 @@ async def run(hass, entry, camera, user_id, route="auto", still=None):
         return None
     card_id = "check_" + uuid4().hex
     check = Observation()
+    start_stream = _box_stream(box)
 
     @callback
     def receive(event):
@@ -249,6 +347,48 @@ async def run(hass, entry, camera, user_id, route="auto", still=None):
         result = check.report(services._video_transport_kind(video), "fallback" in video)
         if route == "software":
             result["transport"] += " (software requested)"
+        has_diag_seq = _valid_seq(check.diagnostic_seq) or _valid_seq(check.fallback_diagnostic_seq)
+        if (
+            (box.data or {}).get("diagnostics_v1") is True
+            and not check.skipped
+            and has_diag_seq
+            and _box_stream(box) == start_stream
+        ):
+            try:
+                wire, meta = await diagnostics.fetch_receiver_diagnostics(box, timeout=3.0)
+                if (
+                    wire is not None
+                    and meta.get("source") == "live"
+                    and _box_stream(box) == start_stream
+                ):
+                    primary = _find_attempt(wire, check.diagnostic_seq)
+                    if not _compatible_primary(check, primary):
+                        primary = None
+                    fallback = _find_attempt(wire, check.fallback_diagnostic_seq)
+                    if not _compatible_fallback(check, fallback):
+                        fallback = None
+                    if primary is not None:
+                        if primary.get("outcome") in _PLAYING_OUTCOMES or (
+                            check.played and not check.backup
+                        ):
+                            detail = _media_detail(primary)
+                            if detail:
+                                result["transport"] += f" · {detail}"
+                        if check.failed:
+                            fdetail = _failure_detail(primary)
+                            if fdetail:
+                                result["outcome"] += f" ({fdetail})"
+                    if fallback is not None and check.backup:
+                        if check.played:
+                            fb_detail = _media_detail(fallback)
+                            if fb_detail:
+                                result["backup"] += f" · {fb_detail}"
+                        if check.failed and (primary is None or not _failure_detail(primary)):
+                            fdetail = _failure_detail(fallback)
+                            if fdetail:
+                                result["outcome"] += f" ({fdetail})"
+            except Exception:  # noqa: BLE001 - optional enrichment never breaks camera_test
+                pass
         result["previous"] = box.last_camera_test or "None since integration startup"
         if check.played and not check.failed and not check.skipped:
             stamp = dt.now().strftime("%Y-%m-%d %H:%M %Z")

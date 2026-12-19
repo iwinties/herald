@@ -4,33 +4,30 @@ Send a card to your TV, browse cameras with the remote or play an announcement o
 
 ### Install
 
-You’ll need Home Assistant 2026.10 or later. Use the same Herald version on each TV and in Home Assistant.
-
-1. [Install the TV app and start receiving](SETUP.md#sideload-the-tv-app).
-2. Install the integration using one of the methods below. If this is an update, follow [Updating Herald](SETUP.md#updating-herald).
+1. Install Herald on the TV: [Android TV and Fire TV](SETUP.md#android-tv-and-fire-tv), [Samsung Tizen](SETUP.md#samsung-tizen) or [LG webOS](SETUP.md#lg-webos).
+2. Install the integration (Home Assistant 2026.10 or later) with one of the methods below. If this is an update, follow [Updating Herald](SETUP.md#updating-herald).
 3. [Pair your TV and send a card](#add-a-box).
 
-**Home Assistant 2026.11 and later.** Open [Herald in Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) or go to **Settings → Marketplace**, search for **Herald** and select **Install**. Continue into setup. If Home Assistant asks for a restart, do that first. [About Marketplace](https://www.home-assistant.io/integrations/marketplace/)
+| Home Assistant | How |
+|---|---|
+| **2026.11 and later** | Open [Herald in Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) or go to **Settings → Marketplace**, search for **Herald** and select **Install**. Restart first if asked. [About Marketplace](https://www.home-assistant.io/integrations/marketplace/) |
+| **2026.10** | Open **HACS**, search for **Herald**, select **Download** and restart Home Assistant. |
+| **Search is empty** | Add `https://github.com/iwinties/herald` under **Add from link** in Marketplace or **⋮ → Custom repositories** in HACS. Choose **Integration** if prompted. Marketplace may ask you to connect GitHub. |
+| **Manual** | Copy `custom_components/herald` from the matching release tag into `<config>/custom_components/`. Check for `<config>/custom_components/herald/manifest.json` before restarting. |
 
-**Home Assistant 2026.10.** Open **HACS**, search for **Herald**, select **Download** and restart Home Assistant.
-
-**If search comes up empty**, try adding `https://github.com/iwinties/herald` under **Add from link** in Marketplace or **⋮ → Custom repositories** in HACS. Choose **Integration** if prompted. Marketplace may ask you to connect GitHub for a custom repository.
-
-**Manual installation.** Copy `custom_components/herald` from the matching release tag into `<config>/custom_components/`. Check for `<config>/custom_components/herald/manifest.json` before restarting.
-
-[Upgrade instructions for 0.9.1](../CHANGELOG.md#091).
+**Versions per platform.** Android TV and Fire TV (`0.10.x`) should match the integration. Samsung Tizen (`0.3.x`) and LG webOS (`0.1.x`) have their own versions: Home Assistant detects the edition (`tizen` or `webos`), pairs over the same pinned HTTPS API, hides Android-only ADB controls, and leaves updates to their [installers or add-ons](SETUP.md#samsung-tizen). They support live cameras, Quick Controls, household Pro sync, on-TV speech, Doorbell Answer Mode (`focus_hold_v1`), targeted playback (`media_target_v1`) and remote keys where the TV allows. [Upgrade instructions for 0.9.1](../CHANGELOG.md#091)
 
 <a id="add-a-box"></a>
 
 ### Add a TV
 
-1. Open **Herald → Setup** on the TV. Look for its receiving address.
-2. In **Settings → Devices & services**, find the TV by name and address. To add it manually, choose **Add integration → Herald → Add a TV**. Enter the host and port separately.
-3. Wake the TV and continue. Check that both screens show the same fingerprint before you enter the six-digit code. Home Assistant saves the pairing.
+1. Open Herald on the TV and look for its receiving address.
+2. In **Settings → Devices & services**, find the TV by name and address. To add it manually, choose **Add integration → Herald → Add a TV** and enter the host and port separately.
+3. Wake the TV. Check that both screens show the same fingerprint, then enter the six-digit code. Home Assistant saves the pairing.
 
-If another app answers, it may be using the same port. On your TV, open **Herald → Setup → Use port**. Enter the new port in Home Assistant. [Move PiPup automations to Herald](MIGRATION.md#moving-from-pipup)
+**Pairing secret (optional).** On TVs with `remote_pairing_v1`, paste a **Pairing secret** instead of a code in manual setup, discovery or reauthentication: a one-time `hb_…` secret from the Tizen, Android ADB or LG webOS installer on a fresh TV, or a `hi_…` invite from a paired admin client. Home Assistant pins the TV’s certificate and redeems it over HTTPS, even with the screen off, and never saves it.
 
-To try it, open **Developer tools → Actions** and send a message to your new TV notification entity.
+If another app answers, it may share the port: choose **Herald → Setup → Use port** on the TV and enter the new port. [Move PiPup automations](MIGRATION.md#moving-from-pipup). To try it, send a message to the new notification entity in **Developer tools → Actions**:
 
 ```yaml
 action: notify.send_message
@@ -42,93 +39,58 @@ data:
 
 ### Find a setting
 
-In **Settings → Devices & services → Herald**, choose **Configure** beside the TV you want. The name at the top tells you which TV you’re changing.
+In **Settings → Devices & services → Herald**, choose **Configure** beside the TV.
 
 | What you want to do | Choose |
 |---|---|
 | Check permissions or try a live feed | **Test connection** or **Test a camera** |
-| Build the on-screen panel or rename a control | **Quick Controls** or **Quick Controls labels** once you’ve added controls |
-| Copy an action or bring in a Look or panel | **Design Studio** |
-| Set up remote buttons, volume or app updates | **TV settings**. Available options depend on the TV app and edition. |
+| Build the on-screen panel or rename a control | **Quick Controls**, then **Quick Controls labels** |
+| Copy an action or bring in a Look or panel | **Design Studio** (TV recipes, Camera monitor, Starter YAML, Import a design) |
+| Set up remote buttons, volume or app updates | **TV settings**. Options depend on the TV app and edition. |
 | Check the household license | **Herald Pro** |
 
-For Cast speakers and the default voice, open the separate [Herald settings entry](#configure-cast-speakers).
-
-### TV recipes
-
-In **Configure → Design Studio**, choose [TV recipes](https://herald.tbrkr.co/recipes.html). Try a remote key, pair two sensors with two cameras, change a status chip after a delay or [answer from two rooms](STUDIO_RECIPES.md#reply). Enter your entities in the browser. The [setup guide](STUDIO_RECIPES.md) explains which code goes into an automation, a dashboard card or Developer tools. Copying YAML is free and keeps your included import available.
-
-### Camera monitor
-
-Select **Configure → Design Studio → Camera monitor**. Check the notification entity and the age of the last monitor report. Choose **Test connection** for another reading, or **Build monitor YAML** for two cameras on this TV. Add both sensors for optional Follow motion on Pro. [See the steps and motion modes](STUDIO_RECIPES.md#motion).
+Cast speakers and the default voice live in the separate [Herald settings entry](#configure-cast-speakers). In Design Studio, [TV recipes](https://herald.tbrkr.co/recipes.html) build a remote key, two sensors with two cameras, a delayed chip change or [an answer from two rooms](STUDIO_RECIPES.md#reply) ([guide](STUDIO_RECIPES.md)), and **Camera monitor** builds two-camera monitor YAML with optional Follow motion ([modes](STUDIO_RECIPES.md#motion)). Copying YAML is free.
 
 ### Starter YAML
 
-1. On the paired TV entry, choose **Configure → Design Studio → Starter YAML**. You’ll see an eight-second laundry card with this TV’s notification entity already filled in.
-2. For a camera instead, select one and choose **Continue**. Give each toggle its own card ID. Run it once to show a muted camera for up to 30 seconds. Run it again while open to close it.
-3. Copy the action into **Developer tools → Actions → YAML mode**. Check the TV, then choose **Perform action**.
+1. On the paired TV entry, choose **Configure → Design Studio → Starter YAML**. You’ll see an eight-second laundry card with this TV’s notification entity filled in.
+2. For a camera instead, select one and choose **Continue**. Give each toggle its own card ID. Run it once to show a muted camera for up to 30 seconds, again to close it.
+3. Copy the action into **Developer tools → Actions → YAML mode**, check the TV, then choose **Perform action**.
 
-Opening the example leaves the TV alone. It uses no imports and keeps your entity names in Home Assistant. If the TV’s notification entity is missing or disabled, enable it and reopen Starter YAML. Keep the target in the example. Removing it can send the card to every TV.
-
-To add buttons, [build an action in Studio](CAMERAS.md#generate-the-yaml). For triggers and replies, [copy a complete automation](../examples/automations.md).
+Opening it uses no imports. If the notification entity is missing or disabled, enable it and reopen. Keep the target, or the card can go to every TV. [Add buttons in Studio](CAMERAS.md#generate-the-yaml) · [Complete automations](../examples/automations.md)
 
 ### Test the TV connection
 
-In **Settings → Devices & services → Herald**, select the TV and choose **Configure → Test connection**. Home Assistant reads the TV’s status over the paired connection. You’ll see the response time or a troubleshooting tip. A successful check shows the app and integration versions, edition, permissions and last successful camera test since the integration started. The test sends no notification, opens no camera and skips ADB recovery.
-
-From 0.8.0, check **Android screen** and **Last connection issue**. Herald shows the time since wake or sleep if it saw the change. A streaming box can be awake while the TV panel is off. If the test fails, the last screen report is historical and can be missing.
-
-For a problem after sleep, try once with the TV awake and again with Herald open. Note which step restores contact. A successful check confirms the connection at that moment. It can’t tell you whether a monitor is open. After a connection loss, Follow motion checks status before changing feeds. A temporary read failure can trigger one retry, with three seconds per attempt. Herald never repeats a button action or feed switch as part of that check.
+**Configure → Test connection** reads the TV’s status and shows the response time or a tip, versions, edition, permissions and the last good camera test. It sends nothing, opens no camera and skips ADB recovery. From 0.8.0, check **Android screen** and **Last connection issue** (a box can be awake with the panel off; after a failure the report is historical). For sleep problems, test with the TV awake and again with Herald open. A failed read gets one 3-second retry, and Herald never repeats a button or feed switch.
 
 ### Test a camera on one TV
 
-In **Settings → Devices & services → Herald**, choose **Configure → Test a camera** on the paired TV. Check the TV name, choose a camera you can view and start with **Automatic**. Optionally choose a camera with a recent timestamped still. Select **Start camera test**. Herald requests a muted, 12-second camera card. Closing the dialog stops the test. A card already on screen can stay until its timer ends.
+1. Choose **Configure → Test a camera**, a camera you can view (optionally one with a recent still) and **Automatic**, then **Start camera test** for a muted 12-second card. Closing the dialog stops it.
+2. Compare **Automatic** with a direct stream, software decoding, WebRTC or MJPEG through Home Assistant while your usual app plays.
 
-Compare **Automatic** with a direct stream, software decoding for a direct stream, WebRTC or MJPEG through Home Assistant. The TV must be able to reach the source for direct playback. Test the same camera on the same TV while your usual app is playing.
-
-The result separates Home Assistant preparation time from the TV’s time to display a still or its first video frame. It also reports the playback path, any backup attempt and the previous successful test. A still by itself does not confirm live playback. If the TV reports no outcome, the result is unknown.
-
-Check that the camera plays in Home Assistant, the TV is awake and Herald can show overlays. Try the test while watching your usual app. It may already be using a video decoder. The test leaves settings unchanged and omits camera names, stream addresses and credentials from the summary.
+The result splits Home Assistant preparation from the TV’s time to a still or first frame, with the playback path, any backup and the previous success. A still alone doesn’t prove live video. The test changes no settings and omits camera names, addresses and credentials.
 
 ### Build an action in Studio
 
-[Open the front door example](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs). Enter one TV’s Herald notify entity and your camera. Choose **View YAML**. Save **Button automation** as a new automation, then run **Show on TV** in **Developer tools → Actions**. With the default settings, pressing **Coming** creates a notification in Home Assistant. **Clear from TV** removes the example.
+[Open the front door example](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs), enter a TV’s notify entity and camera, and choose **View YAML**. Save **Button automation**, then run **Show on TV** in Developer tools. **Coming** creates a Home Assistant notification; **Clear from TV** removes it. [Guide](CAMERAS.md#generate-the-yaml) · [More examples](EXAMPLES.md#try-herald-078)
 
-[Step-by-step guide](CAMERAS.md#generate-the-yaml) · [More examples](EXAMPLES.md#try-herald-078). Previewing and copying YAML use no design imports. The TV checks Pro features. Use the import steps below to save a reusable Look or Quick Controls panel.
+| Try | How | Needs |
+|---|---|---|
+| **Text on its own** | In **Show card**, **Show monitor** or **Save Look**, open **Style**, for example `style: {title_text_scale: 115, button_font_weight: medium}`. **Set chip** takes three chip settings; **Save Look** all four roles. [Typography](STYLES.md#individual-typography) | Pro, 0.8.0+ |
+| **A light effect** | [Preview Marquee](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.marquee); **Background light → Speed → Still** stops it and **Buttons** compares five Pro finishes. [Aurora Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aurora-glass) moves light over the picture: set **Main color** and **Highlight color**, compare Daylight and Night. [Quiet reminder](EXAMPLES.md#try-moving-light-and-buttons) | Pro, 0.8.0+ |
+| **Move the artwork** | **Glass Orchid** with **Effect X**/**Y** 50, **Effect size** 360%, **Effect strength** 40%. -1 restores an axis. [Glass Looks](STYLES.md#glass-looks) · [YAML](EXAMPLES.md#move-the-artwork) | Pro |
+| **A ticker or motion** | Select **On Air** with a blank title for a full-width scrolling message. **Style** sets how cards enter, leave or change camera. [Ticker recipe](../examples/home-assistant.md#run-a-full-width-ticker-along-the-bottom) · [Motion](STYLES.md#card-motion-and-the-on-air-ticker) | |
+| **A pattern or stripe** | **Pit Lane**, **Pink Press**, **Lunar Tide** or **Mint Grid** with **Compare with Free**, or `look: mint-grid` / `style: {pattern: grid, stripe: right}`. [Draw a tile or use a picture](STYLES.md#draw-or-import-a-pattern) with **Pattern layout → Single**, **Pattern X**/**Y** and **Pattern size** 40-600%. [Examples](EXAMPLES.md#try-the-new-looks) | 0.8.0+, [settings](STYLES.md#patterns-and-stripes) |
 
-### Adjust text on its own
-
-In **Show card**, **Show monitor** or **Save Look**, open **Style** and choose the font, weight or size for the text you want to change. For example, `style: {title_text_scale: 115, button_font_weight: medium}` makes just the heading larger and gives the buttons a medium weight. **Set chip** accepts the three chip settings. **Save Look** can store all four roles.
-
-[Try individual typography](STYLES.md#individual-typography) without a license in Studio. The receiving TV needs Pro for custom values. Update both parts to 0.8.0 or later, or choose **Use Free settings** in Studio. Copying the YAML uses no import.
-
-### Try a light effect
-
-[Preview Marquee](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.marquee) to see lights travel around a card. Choose **Colors & frame → Background light → Speed → Still** to stop movement. Under **Buttons**, compare five Pro finishes with and without focus. Switch to **HA YAML** to copy the action or [try a quiet reminder](EXAMPLES.md#try-moving-light-and-buttons). Use a Pro TV and update Herald on both ends to 0.8.0 or later.
-
-[Try Aurora Glass](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aurora-glass) for light that moves over the TV picture. Choose **Change colors** for a complete palette or set **Main color** and **Highlight color** in **Background light**. Compare Daylight and Night under **Preview lighting** before you copy the YAML. The TV uses the colors you picked. The preview scene stays in Studio.
-
-To start from a preset in HA, set **Look** to `aurora-glass`. For a Look you saved, type its exact name or ID. HA checks the name on each selected TV. If two Looks share that name, enter the ID. Its background effect uses `aurora_glass` with an underscore. [See the complete list](STYLES.md#named-looks)
-
-For a full-card design, choose **Glass Orchid**. In the card style set **Effect X** and **Effect Y** to 50, **Effect size** to 360% and **Effect strength** to 40%. Only the artwork moves. Use -1 for either axis to restore its original position. [See all five glass Looks](STYLES.md#glass-looks) or [copy the YAML](EXAMPLES.md#move-the-artwork).
-
-### Try a pattern or stripe
-
-In [Design Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs), select **Pit Lane**, **Pink Press**, **Lunar Tide** or **Mint Grid**. Choose **Compare with Free** to see which details need Pro. To try one on a card, set **Look** to `mint-grid` or add `style: {pattern: grid, stripe: right}`. The [examples](EXAMPLES.md#try-the-new-looks) use a card and a status chip.
-
-You can also [draw a tile or use a picture](STYLES.md#draw-or-import-a-pattern) in Studio. Choose **Pattern layout → Single** to show one motif. **Pattern X** and **Pattern Y** move its center. **Pattern size** changes the size from 40% to 600%. Copy the HA YAML or import the design. The TV uses the tile in the code and needs no picture URL.
-
-Update the integration and TV to 0.8.0 or later to use the new Looks and [pattern settings](STYLES.md#patterns-and-stripes). If Home Assistant asks you to update, you can also choose **Use Free settings** and copy a new code. A failed import does not use your allowance.
+Set **Look** to a preset such as `aurora-glass`, or a saved Look’s exact name or ID (the ID if names repeat). Its effect is `aurora_glass` with an underscore. [All Looks](STYLES.md#named-looks). If asked to update, choose **Use Free settings** in Studio and copy a new code.
 
 ### Import or share a Studio design
 
-1. In [Design Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs), choose **Apply or share → Copy design code**. In the [theme gallery](https://herald.tbrkr.co/themes.html), choose **Copy theme code**.
-2. Go to **Settings → Devices & services → Herald**. Select your TV and choose **Configure → Design Studio → Import a design**. Paste the code and choose **Review design**.
-3. Review the Look or choose a local entity for each control. Confirm the TV and design, then select **Apply to this TV**. A new panel replaces the current one.
+1. In [Design Studio](https://herald.tbrkr.co/editor.html?ref=ha_docs), choose **Apply or share → Copy design code**, or **Copy theme code** in the [theme gallery](https://herald.tbrkr.co/themes.html).
+2. Choose **Configure → Design Studio → Import a design**, paste the code and choose **Review design**.
+3. Review the Look or pick a local entity for each control, confirm, then select **Apply to this TV**. A new panel replaces the current one.
 
-Editing, previews and YAML are free. Each Home Assistant installation includes one free import across all TVs. Adjust the same design on the same TV for 24 hours. Keep its name and type the same. Earlier free imports count after an upgrade. Pro on the TV adds custom gradients, unlimited imports and **Design Studio → Share a design** for unlisted or public sharing. [Import and sharing guide](QUICK_CONTROLS.md#design-a-layout-in-your-browser)
-
-Reporting is optional and off for each attempt. If you opt in, Home Assistant can send one outcome to Herald (saved, restricted or failed), including a failure before review. The service sees your network address. Reporting never affects your allowance. Short theme codes still need an online lookup. [Privacy details](PRIVACY.md#design-studio-and-the-theme-gallery)
+The [Free import and custom Look policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy) lists every allowance: one free Home Assistant import per installation with 24 hours of same-design edits, and one free custom Look per Samsung or LG TV. Pro on the TV adds custom gradients, unlimited imports and **Design Studio → Share a design**. [Import and sharing guide](QUICK_CONTROLS.md#design-a-layout-in-your-browser). Reporting the outcome (saved, restricted or failed) to Herald is opt-in per attempt, reveals your network address and never affects your allowance. Short theme codes need an online lookup. [Privacy](PRIVACY.md#design-studio-and-the-theme-gallery)
 
 ### What the integration provides
 
@@ -140,142 +102,133 @@ Each paired TV gets a notification entity, a remote button event entity and sens
 | Chip visibility and screen dimming | `select.<tv>_chip_visibility`, `number.<tv>_screen_dim` |
 | Video decoder (TV app 0.7.1 or later) | `select.<tv>_video_decoder` |
 | TV app version and updates | `update.<tv>_herald_app` |
+| Remote shortcut state | `binary_sensor.<tv>_remote_shortcut` |
+| Pause remote shortcuts | `switch.<tv>_pause_remote_shortcuts` |
 
-When Herald starts after a reboot or update, the TV loses its cards and monitors, including the HUD monitor. Listen for `herald_event` with type `receiver.started` to restore them. The event also fires when Home Assistant first reaches the TV.
-
-For `webrtc` cameras, Home Assistant saves which camera each TV token belongs to. Monitor feeds reconnect when Home Assistant comes back after a restart.
+- **Restarts.** A reboot or update clears the TV’s cards and monitors, including the HUD monitor: restore them on `herald_event` type `receiver.started`, which also fires when Home Assistant first reaches the TV. `webrtc` monitor feeds reconnect after a Home Assistant restart.
+- **Chips.** If `chip_actions_v1` is true on the screen-state binary sensor, the TV supports chip actions, reminder windows, focus and tooltip styling. Send plain chips to older TVs.
+- **Style.** Home Assistant checks `style_v2` and prompts you to update before sending `camera_header`, `live_badge`, `camera_buttons`, `wall_labels`, `media_fit`, `padding`, `image_position`, `max_lines`, `text_align`, `progress_bar`, `chip_size`, `chip_padding`, `chip_gap`, `clock_pill`, `clock_date`, `clock_seconds`, `chip_max_visible`, `chip_layout`, `hud_close_visibility: never` or `hud_on_card`.
+- **Offline.** After 15 minutes without an answer from a TV that was on, a repair reports whether the TV is offline or Herald isn’t answering, can request an ADB restart, and clears when the TV answers. For TVs that lose power when off (projector, USB port, smart plug), choose **Disable offline warnings for this TV** there or in **Configure → TV settings → Offline warnings**.
+- **Overlay.** When `overlay_allowed` is false, **Overlay permission is missing** appears. With ADB updates on, its fix grants `SYSTEM_ALERT_WINDOW` and flushes `appops`. On Fire TV, start receiving and pair first. See [Amazon Fire TV](SETUP.md#amazon-fire-tv).
 
 #### Updates and recovery
 
-The update entity shows when the TV app is older than the integration. By default it only links to the GitHub release. For sideloaded TVs, turn on Network Debugging and choose **Configure → TV settings → TV app updates (ADB)** to allow one-click updates on that TV. This starts off and is unavailable on Google Play (`edition: play`).
+The update entity shows when the TV app is older than the integration and links to the release. One-click ADB installs work on sideloaded Android TV and Fire TV only, not on Google Play (`edition: play`), Samsung Tizen (`tizen`) or LG webOS (`webos`). Enable Network Debugging on the TV, then **Configure → TV settings → TV app updates (ADB)**:
 
-1. Leave **ADB private key path** blank to create `/config/.storage/herald_adbkey`. Compare the MD5 fingerprint in the form with the TV prompt before allowing access. You can reuse a trusted key such as `/config/.storage/androidtv_adbkey`.
-2. Choose **Match the TV** to detect `standard` or `remote_shortcut` from `/v1/status`. Home Assistant downloads the matching APK and `.sha256` only from `github.com/iwinties/herald/releases`. It checks the SHA-256 hash and the pinned Herald signing certificate before using local ADB (`pm install -r`).
-3. Home Assistant verifies the installed checksum, preserves the `MonitorShortcut` Accessibility permission and confirms the version over pinned HTTPS.
+1. Leave **ADB private key path** blank to create `/config/.storage/herald_adbkey` (or reuse a trusted key such as `/config/.storage/androidtv_adbkey`) and compare the MD5 fingerprint with the TV prompt.
+2. **Match the TV** detects `standard` or `remote_shortcut` from `/v1/status`. Home Assistant downloads the APK and `.sha256` only from `github.com/iwinties/herald/releases`, checks the hash and pinned Herald signing certificate, installs with local ADB (`pm install -r`), verifies the checksum, keeps the `MonitorShortcut` Accessibility permission and confirms the version over pinned HTTPS.
 
-**Restart Herald over ADB if it stops answering** defaults to on with ADB updates. After 2 minutes without a reply from a TV that was on, Home Assistant can request a restart, at most once every 15 minutes. Device diagnostics show the last attempt and result. If ADB fails while the TV is online, use the **Home Assistant cannot use ADB** repair to reconnect. Check the TV for **Allow USB debugging?**.
+**Restart Herald over ADB if it stops answering** is on with ADB updates: after 2 minutes without a reply from a TV that was on, Home Assistant can restart Herald, at most every 15 minutes (see device diagnostics). If ADB fails while the TV is online, run the **Home Assistant cannot use ADB** repair and accept **Allow USB debugging?**. **Google Play TVs with the Herald Remote Keys add-on** get **Remote shortcut recovery (ADB)** instead, which only lets the **Remote shortcut is off** repair turn the add-on back on. Home Assistant never installs apps there and tests ADB only when you turn it on or run the repair; you update the [add-on](SETUP.md#herald-remote-keys-add-on).
 
-**Google Play TVs with the Herald Remote Keys add-on** get **Configure → TV settings → Remote shortcut recovery (ADB)** instead of ADB updates. It only lets the **Remote shortcut is off** repair turn the add-on back on over local ADB. Home Assistant never installs or updates apps on that TV. Google Play keeps Herald up to date, and you update the [add-on](SETUP.md#herald-remote-keys-add-on) yourself. Turn on network debugging on the TV first. Leave the key path blank to create `/config/.storage/herald_adbkey` and compare its MD5 fingerprint with the TV prompt. Home Assistant tests the ADB connection when you turn recovery on and uses this recovery permission only when you run the repair.
+<details>
+<summary>Remote shortcut sensor, pause switch and the <b>Remote shortcut is off</b> repair</summary>
 
-On the Remote shortcut edition, or on Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), `binary_sensor.<tv>_remote_shortcut` turns on when Android enables and connects the shortcut. Home Assistant adds it when the TV first reports a shortcut, for example after you install the add-on. When the TV reports it, the `provider` attribute is `builtin` (Remote shortcut) or `addon` (Herald Remote Keys). The sensor is unavailable when the shortcut is off and there are no learned keys in use.
+`binary_sensor.<tv>_remote_shortcut` turns on when Android enables and connects the shortcut (Remote shortcut edition, or Standard or Google Play with the [add-on](SETUP.md#herald-remote-keys-add-on)). Attributes: `provider` (`builtin` or `addon`), `enabled`, `bound`, `paused`, `filter_reason`, `active` (active learned keys) and `keys`. It can be **on** with `filtering: false` while letting buttons through. **Pause remote shortcuts** (`switch.<tv>_pause_remote_shortcuts`) matches the TV’s [Remote](SETUP.md#pause-remote-shortcuts) setting, keeps assignments and Accessibility, and suppresses shortcut repairs. ADB button monitoring has separate controls.
 
-If a configured shortcut or key stays disconnected for 2 minutes while the TV is on, Home Assistant raises a **Remote shortcut is off** issue. For the add-on, an informational issue is raised only once Home Assistant has seen the add-on connected or Herald retains learned keys (so a newly installed add-on with no learned keys isn’t flagged before you turn it on). Turning the service back on over ADB (when ADB updates on sideloaded TVs or **Remote shortcut recovery (ADB)** on Google Play TVs is enabled) is offered only after Home Assistant has observed the current add-on connected (confirming someone agreed to its disclosure on the TV; provider changes or add-on reinstalls keep any learned-key issue informational until the add-on connects again). When fixable:
+If a configured shortcut or key stays disconnected for 2 minutes with the TV on, Home Assistant raises **Remote shortcut is off** (for the add-on, only once it has seen it connected or Herald keeps learned keys). The ADB fix needs ADB updates or recovery on and proof the current add-on connected (someone agreed to its disclosure). It reads the reported provider, finishes without ADB if the shortcut is already on, otherwise turns on **Herald** or **Herald Remote Keys** in Accessibility over local ADB (other services stay on) and checks for up to 8 seconds that it is enabled and connected. If nobody agreed to the add-on’s disclosure, open **Herald Remote Keys** on the TV and choose **Agree**; ADB can’t. **Cannot reach the TV over ADB** means check network debugging and **Allow USB debugging?**, then retry. Each key assigned to Home Assistant gets a button event entity, unavailable while the TV stops offering remote keys (for example after removing the add-on).
 
-1. It reads the TV’s current status and uses the provider the TV reports. If the shortcut is already on, it finishes without ADB.
-2. It turns on that provider’s Accessibility service over local ADB: **Herald** on Remote shortcut, **Herald Remote Keys** with the add-on. Other Accessibility services stay on.
-3. It checks the TV for up to 8 seconds. The repair succeeds only when the TV reports the shortcut both enabled and connected. Otherwise it says the shortcut is still off. Turn it on in the TV’s Accessibility settings, then try again. The add-on also stays idle until someone has agreed to its disclosure on the TV. If it never was, open **Herald Remote Keys** on the TV and choose **Agree**; ADB can’t do that for you.
-
-If ADB can’t connect, the repair shows **Cannot reach the TV over ADB**. On sideloaded TVs with ADB updates, Home Assistant can also offer the **Home Assistant cannot use ADB** repair. A Google Play TV with only Remote shortcut recovery on doesn’t get that repair. Check network debugging and the **Allow USB debugging?** prompt on the TV, then run the shortcut repair again.
-
-Each key assigned to Home Assistant gets its own named button event entity. If the TV stops offering remote keys, for example after you uninstall the add-on, those entities become unavailable until it offers them again.
+</details>
 
 #### Quick Controls
 
-Open **Configure → Quick Controls** on a paired TV. Select entities in the order you want them in the HUD. Choose lights, switches, fans, thermostats, cameras, locks, covers, alarm panels, media players, numbers, selects, scenes, scripts, buttons or read-only sensors.
+Open **Configure → Quick Controls** and select entities in HUD order: lights, switches, fans, thermostats, cameras, locks, covers, alarm panels, media players, numbers, selects, scenes, scripts, buttons or read-only sensors.
 
-- **Free** supports up to 3 entities in a row or column. Choose `square`, `tile`, `icon`, `chip` or `compact` with a `scrim` or floating dock.
-- **[Herald Pro](https://herald.tbrkr.co/#pro)** supports up to 10 entities. It adds filled `quick_control` cards, a two-column `grid`, custom `panel` docks, room titles, a clock, slide animations and 34 more Looks. Hold **OK** in a grid to adjust brightness, fan speed, temperature, volume, position or source, and [on any layout](QUICK_CONTROLS.md#a-second-action-on-one-tile) to change the HVAC mode or skip tracks.
-- A `camera` tile opens a live `viewport` monitor on that TV with `herald.show_monitor`. Edit names in **Configure → Quick Controls labels**. Use `quick_controls_overrides` for icons (`icon_on`, `icon_off`), actions (`tap_service`, `tap_target`, `tap_label`), adjustment sizes and confirmations.
-- By default, unlocking, operating a garage door or gate and arming a code-free alarm take two presses of **OK**.
+| | Free | [Herald Pro](https://herald.tbrkr.co/#pro) |
+|---|---|---|
+| Entities | Up to 3, in a row or column | Up to 10 |
+| Appearance | `square`, `tile`, `icon`, `chip` or `compact`, with a `scrim` or floating dock | Adds filled `quick_control` cards, a two-column `grid`, optional `look`, `radial` and `paged` layouts, custom `panel` docks, room titles, a clock, slide animations and 64 more Looks |
+| Hold **OK** | | Adjust brightness, fan speed, temperature, volume, position or source in a grid, and [on any layout](QUICK_CONTROLS.md#a-second-action-on-one-tile) change HVAC mode or skip tracks |
 
-See [Quick Controls](QUICK_CONTROLS.md) for screenshots, idle timers, button actions and all override keys.
-
-#### TV capabilities
-
-Check `chip_actions_v1` on the screen-state binary sensor. If true, the TV supports chip actions, reminder windows, focus and tooltip styling. Send plain chips to older TVs.
-
-Home Assistant checks `style_v2` and prompts you to update before sending unsupported options. These include `camera_header`, `live_badge`, `camera_buttons`, `wall_labels`, `media_fit`, `padding`, `image_position`, `max_lines`, `text_align`, `progress_bar`, `chip_size`, `chip_padding`, `chip_gap`, `clock_pill`, `clock_date`, `clock_seconds`, `chip_max_visible`, `chip_layout`, `hud_close_visibility: never` and `hud_on_card`.
-
-If a TV that was on stops answering for 15 minutes, Home Assistant offers a repair. It checks again and reports whether the TV is offline or Herald isn’t answering. With ADB restart enabled, it can request a restart. The repair clears when the TV answers.
-
-Whenever a paired TV reports `overlay_allowed` as false, Home Assistant immediately raises an **Overlay permission is missing** repair. When **Configure → TV settings → TV app updates (ADB)** is enabled for that TV, the repair offers a one-click fix over local ADB that grants `SYSTEM_ALERT_WINDOW` (and flushes `appops` settings) and clears once the TV confirms overlay access. On Fire TV, where no Settings toggle exists for overlays, users can start receiving and pair first via **Pairing & clients → Pair an app or script** before granting overlay permission through this repair; see [Amazon Fire TV](SETUP.md#amazon-fire-tv).
+A `camera` tile opens a `viewport` monitor via `herald.show_monitor`. `quick_controls_overrides` sets icons (`icon_on`, `icon_off`), actions (`tap_service`, `tap_target`, `tap_label`), step sizes and confirmations. Unlocks, garage doors, gates and code-free arming need two **OK** presses. [Quick Controls guide](QUICK_CONTROLS.md)
 
 #### TV state and control
 
-Every paired TV has a free `media_player.<tv>` and a list of installed apps (`source_list`).
+Every paired TV has a free `media_player.<tv>` with installed apps in `source_list`.
 
-- **Remote shortcut** can also report the current app (`app_id`, `app_name`, `sensor.<tv>_current_app`), playback state, title, artist, album, duration, position (`sensor.<tv>_now_playing`) and proxied JPEG artwork. Some apps hide metadata or artwork under DRM or ignore commands during previews or in custom players.
-- **Standard** (`edition: standard`) and **Google Play** (`edition: play`) omit Usage Access and Notification Access. They skip both extra sensors. The media player, app list, Pro app launch and `AudioManager` controls remain available.
-- **Pro on any edition** adds playback controls, app selection (`select_source`), deep links (`play_media`), `herald.launch_app` and `herald.media_command`. Free keeps state and artwork. Control calls return a Pro requirement. For playback, supply `package` only to control a specific app. If that session is unavailable, the command fails instead of affecting a different app. Leave it out for the TV’s usual media controls.
+| Edition | What it adds |
+|---|---|
+| **Remote shortcut** | The current app (`app_id`, `app_name`, `sensor.<tv>_current_app`), playback state, title, artist, album, duration, position (`sensor.<tv>_now_playing`) and proxied JPEG artwork. Some apps hide metadata under DRM or ignore commands in custom players. |
+| **Standard** (`edition: standard`), **Google Play** (`edition: play`) | No Usage Access or Notification Access, so neither extra sensor. The media player, app list, Pro app launch and `AudioManager` controls remain. |
+| **Pro on any edition** | Playback controls, `select_source`, deep links (`play_media`), `herald.launch_app` and `herald.media_command`. Free keeps state and artwork; control calls return a Pro requirement. Supply `package` only to control one app; if that session is gone, the command fails instead of affecting another app. |
 
-**Volume and mute** start off in the media player. With infrared volume control and HDMI-CEC volume off, Android may ignore volume requests even if `volume_fixed: false`. If Home Assistant can change TV volume, turn on **Configure → TV settings → Volume and mute → Allow volume and mute commands from Home Assistant**. For explicit calls, `herald.media_command` still offers `volume_up`, `volume_down` and `mute`.
+**Volume and mute** start off. Android may ignore them without infrared or HDMI-CEC volume, even with `volume_fixed: false`. To allow them, turn on **Configure → TV settings → Volume and mute → Allow volume and mute commands from Home Assistant**. `herald.media_command` still offers `volume_up`, `volume_down` and `mute`.
 
 #### Check app and playback access
 
-**The cameras work but Current app and Now playing say unknown.** Those readings use the paired Herald connection. MQTT subscriptions, Accessibility and a Pro license are optional and do not unlock these readings.
+Current app and Now playing use the paired connection; MQTT, Accessibility and Pro don’t unlock them.
 
-1. In Home Assistant, open **Settings → Devices & services → Herald**, choose the TV and select **Configure → Test connection**. Check the edition and the two access rows. If you installed Standard, [switch to Remote shortcut](SETUP.md#updating-herald) and reload the Herald integration entry after the TV reconnects so HA can add the sensors.
-2. On the Remote shortcut TV, start receiving. Open **Herald → Setup → Current app** for Usage access and **Setup → Now playing** for Notification access. Each is optional. Choose **Open settings** and select Herald if you want that reading. Menu names vary by TV. If the shortcuts cannot open, look under **Special app access** in TV settings.
-3. Leave Herald, open a streaming app and start a video. Wait for the next status poll (about 30 seconds), then check the entities and run **Test connection** again. Try a second app if the first one hides playback. Local TV inputs and some streaming apps may expose no Android media session.
+1. Run **Test connection** and check the edition and access rows. On Standard, [switch to Remote shortcut](SETUP.md#updating-herald) and reload the entry once the TV reconnects.
+2. On the TV, open **Herald → Setup → Current app** (Usage access) and **Now playing** (Notification access), choose **Open settings** and select Herald, or look under **Special app access**.
+3. Play a video, wait about 30 seconds for the next poll and test again. Local inputs and some apps expose no media session.
 
 | What you see | What to check |
 | --- | --- |
-| **Allowed** with no app or session | Access is on. Open an app and start playback, then test again. The permission alone cannot make an app share its activity. |
-| Current app is `unknown` | Look at `usage_stats_allowed` on the sensor. If true, switch apps while the screen is on. |
-| Now playing is `unknown` and the player is `on` | The TV is awake. If `notification_listener_connected` is false, Herald cannot see playback. Check Notification access. This combination could show `idle` before 0.7.8. |
-| **Allowed · waiting** on TV | Android has granted access but has not connected the listener. Reopen Herald and check again. A missing `notification_listener_allowed` value on an older TV leaves the permission status unknown. |
-| The player is `idle` with a connected listener | Herald sees no active playback. Try a different app and compare. |
+| **Allowed** with no app or session | Start playback in an app, then test again. |
+| Current app is `unknown` | If `usage_stats_allowed` is true, switch apps with the screen on. |
+| Now playing is `unknown` and the player is `on` | If `notification_listener_connected` is false, check Notification access. Before 0.7.8 this could show `idle`. |
+| **Allowed · waiting** on TV | Android hasn’t connected the listener. Reopen Herald. A missing `notification_listener_allowed` on an older TV means unknown. |
+| The player is `idle` with a connected listener | No active playback. Try another app. |
 
-If you need help, share the TV model, Android version, both Herald versions and just the access results. Keep app names, media titles and addresses private.
-
-**If your TV hides the settings.** On Remote shortcut TVs with ADB updates enabled, Home Assistant offers `usage_stats_missing` and `media_listener_missing` repairs for the current app and media details. Without ADB updates, grant access in TV settings or run `adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow` and `adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener`.
+Hidden settings? With ADB updates, use the `usage_stats_missing` and `media_listener_missing` repairs; otherwise run `adb shell appops set co.tbrkr.herald GET_USAGE_STATS allow` and `adb shell cmd notification allow_listener co.tbrkr.herald/co.tbrkr.herald.TvStateNotificationListener`. For help, share only the TV model, Android version, Herald versions and access results.
 
 ### Actions
 
-**Doorbell replies.** To let one room answer for the household, use [One reply across TVs](CAMERAS.md#one-reply-across-tvs) in either doorbell blueprint. A custom listener can [claim and confirm the press](HA_ACTIONS.md#one-reply-across-tvs). The default keeps each TV independent.
-
 | I want to… | Use |
 |---|---|
-| Show a notification, image, video, Metrics card or dashboard | `herald.show_card` supports `audio_focus` and `look`. [Herald Pro](https://herald.tbrkr.co/#pro) adds `metrics` and `web` with `lovelace_path`. The TV WebView opens without signing in, so dashboards need a trusted-network login bypass. [Doorbell automation](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings) |
-| Keep one or more cameras on screen | `herald.show_monitor` and `herald.focus_monitor` · [Monitor controls](#camera-monitors) |
-| Switch a monitor to another camera (Pro) | `herald.select_monitor_feed` with the monitor's ID and the feed's position, starting at 0 · [Follow motion setup](#follow-motion) · [Herald Pro](https://herald.tbrkr.co/#pro) |
-| Clear a card or monitor | `herald.clear_card` with its ID. You can also clear a category or all cards. |
-| Acknowledge a reminder or show a countdown | `herald.set_chip` with `button`, `countdown_until` or `timer_entity` for a Home Assistant `timer.*`. [Actionable reminder](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud) |
+| Show a notification, image, video, Metrics card or dashboard | `herald.show_card` with `audio_focus` and `look`. [Herald Pro](https://herald.tbrkr.co/#pro) adds `metrics` and `web` with `lovelace_path`. The TV WebView opens without signing in, so dashboards need a trusted-network login bypass. [Doorbell automation](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings) |
+| Keep one or more cameras on screen | `herald.show_monitor` and `herald.focus_monitor` · [Camera monitors](#camera-monitors) |
+| Switch a monitor to another camera (Pro) | `herald.select_monitor_feed` with the monitor’s ID and the feed position, starting at 0 · [Follow motion](#follow-motion) |
+| Clear a card or monitor | `herald.clear_card` with its ID, a category or all cards |
+| Acknowledge a reminder or show a countdown | `herald.set_chip` with `button`, `countdown_until` or `timer_entity` for a `timer.*`. [Actionable reminder](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud) |
 | Show a status until it changes | `herald.set_chip` and `herald.clear_chip` · [Garage door example](../examples/home-assistant.md#keep-a-garage-status-chip-visible-until-the-door-closes) |
 | Open or close the TV status overlay | `herald.set_hud` · [On-demand clock and cameras](../examples/home-assistant.md#open-the-tv-status-overlay) |
 | Change a TV’s Quick Controls panel (Pro) | `herald.set_quick_controls` with `appearance`, `position`, `layout`, `dock` or [panel details](QUICK_CONTROLS.md#change-the-panel-from-an-automation) |
-| Show a clock, adjust night hours, or tint the program | `herald.set_display` · [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip) |
+| Show a clock, adjust night hours or tint the program | `herald.set_display` · [Clock and chip example](../examples/home-assistant.md#put-a-clock-beside-a-status-chip) |
 | Speak text or play a recording | `herald.announce` · [Dinner button](../examples/home-assistant.md#call-everyone-to-dinner-from-a-dashboard) · [Voice note](../examples/home-assistant.md#play-a-recorded-voice-note) |
 | Play a sound or stop TV audio from Herald | `herald.play_sound` or `herald.stop` |
 | Reuse a card style | `herald.save_look` and `herald.delete_look` · [Looks and buttons](STYLES.md#named-looks) |
-| Restore a TV’s settings | `herald.restore_settings`. Choose one of the last three saved snapshots. If it uses individual fonts or always-visible corner icons, update the TV to 0.8.0 or later before restoring. |
+| Restore a TV’s settings | `herald.restore_settings` with one of the last three snapshots. Update the TV to 0.8.0+ first if it uses individual fonts or always-visible corner icons. |
 | Launch a TV app or open a deep link (Pro) | `herald.launch_app` with `package`, `uri` or both |
-| Control playback, volume or navigation (Pro) | `herald.media_command` with `command` (`play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`) and optional `package`. Home and Back also need Remote shortcut or the Herald Remote Keys add-on, with its Accessibility service on. |
+| Control playback, volume or navigation (Pro) | `herald.media_command` with `command` (`play`, `pause`, `play_pause`, `stop`, `next`, `previous`, `volume_up`, `volume_down`, `mute`, `home`, `back`) and optional `package`. Home and Back need Remote shortcut or the Herald Remote Keys add-on with Accessibility on. |
+| Create a short-lived remote pairing invite | `herald.create_pairing_invite` for one paired TV (`device_id`) with `role` (`sender`, `household`, `manager` or `admin`), optional `client` and optional `ttl` (`30`-`600` seconds, default `300`). Returns the one-time `hi_…` secret, opaque `id` and verified TLS fingerprint. |
+| Revoke pending remote pairing invites | `herald.revoke_pairing_invites` for one or more TVs, with an optional 8-hex `invite_id`, or none to cancel all pending invites |
+| Collect diagnostics on demand | `herald.collect_diagnostics` · [Sharing diagnostics](#sharing-diagnostics) |
 
-**Choose a target.** Use the TV’s Herald notify entity or device. For audio, select Cast speakers in `speakers`. With no targets, visual actions go to every paired TV. Announcements, sounds and explicitly spoken cards go to every paired TV and configured speaker.
+**Choose a target.** Use the TV’s notify entity or device, and Cast speakers in `speakers`. With no targets, visual actions go to every paired TV. Announcements, sounds and spoken cards go to every TV and configured speaker. **Doorbell replies:** to let one room answer for everyone, use [One reply across TVs](CAMERAS.md#one-reply-across-tvs) in either doorbell blueprint, or [claim and confirm the press](HA_ACTIONS.md#one-reply-across-tvs) in a custom listener. [Speech timing, retries, delivery results and other options](HA_ACTIONS.md)
 
-[Speech timing, retries, delivery results and other action options](HA_ACTIONS.md)
+<details>
+<summary>Direct URL headers, animated GIFs and the focus ring</summary>
 
-### Direct URL headers, animated GIFs, and remote focus ring
+- **Headers.** On TV app 0.7.5+, a `headers` map works for direct `image.url`, `video.mjpeg`, `video.snapshot`, `video.preview.url` and `herald.show_monitor` `mjpeg` and `snapshot` sources, for example `Authorization: Bearer ...` or `X-API-Key: ...`. Camera entities get signed proxy URLs automatically. Logs and diagnostics omit header values.
+- **GIFs.** Send an animated GIF with `herald.show_card` using `url`, `path`, `media`, `key` or `data`. Android 9+ plays it and pauses while hidden; Android 8 shows the first frame. Limits: 120 frames, 1920×1080 pixels, 2 MiB per upload or fetch, 1 MiB inline base64.
+- **Remote focus.** On 0.7.5+, set `style.focus_ring` to `normal` (default), `strong` or `large` in `herald.show_card`, `herald.show_monitor`, `herald.save_look` or `herald.set_chip` for a thicker double-contrast outline and slight lift.
 
-- **Headers.** On TV app 0.7.5 or later, use a `headers` map for direct `image.url`, `video.mjpeg`, `video.snapshot`, `video.preview.url` or `herald.show_monitor` `mjpeg` and `snapshot` sources. Examples include `Authorization: Bearer ...` and `X-API-Key: ...`. Camera entities get signed proxy URLs automatically. Logs and diagnostics omit header values.
-- **GIFs.** Send an animated GIF with `herald.show_card` using `url`, `path`, `media`, `key` or `data`. Android 9 and later play it and pause it while hidden. Android 8 shows the first frame. Limits are 120 frames, 1920×1080 pixels, 2 MiB per upload or fetch and 1 MiB for inline base64.
-- **Remote focus.** On TV app 0.7.5 or later, set `style.focus_ring` to `normal` (default), `strong` or `large` in `herald.show_card`, `herald.show_monitor`, `herald.save_look` or `herald.set_chip`. Stronger rings give focused buttons a thicker double-contrast outline and a slight lift.
+</details>
 
 ### WebRTC cameras
 
-Cameras without a stream source, such as Ring cameras in Home Assistant, use WebRTC. Home Assistant sets up the session through the paired TV API. The TV doesn’t need a route back to Home Assistant for this, but it needs internet access for cloud cameras.
-
-Set `transport` on a card’s `video` or a monitor source.
+Cameras without a stream source, such as Ring, use WebRTC when the TV lists `"webrtc"` in `video_transports`. Home Assistant negotiates through the paired TV API, so the TV needs no route back (cloud cameras need internet). Without `"webrtc"`, `auto` moves on to HLS, native MJPEG or `push` (`stream_push_v1`), and explicit `webrtc` fails validation. On TVs listing `"push"` and `"fallback"`, timed `auto` cards with a `url` or `webrtc` source attach `fallback.push`: if the stream fails (for example on an IoT VLAN), Home Assistant pushes bounded JPEG frames over the paired `:7979` connection with `ffmpeg` or throttled `camera.async_get_image`. Set `transport` on a card’s `video` or a monitor source:
 
 | Value | How it connects |
 |---|---|
-| `auto` (default) | Try a stream the TV can reach, then WebRTC. Short-lived cards can also try Home Assistant HLS or native MJPEG. From TV app 0.7.1, this includes ESPHome and ESP32-CAM MJPEG streams without polling still-only cameras. |
+| `auto` (default) | A stream the TV can reach, then WebRTC if listed. Short cards can also try Home Assistant HLS or native MJPEG, and `stream_push_v1` TVs fall back to `push`. From 0.7.1 this includes ESPHome and ESP32-CAM MJPEG without polling still-only cameras. |
 | `stream` | Require a direct stream source. |
-| `webrtc` | Require WebRTC. This can start faster on cameras that support both paths. |
-| `hls`, `mjpeg` or `snapshot` | For `herald.show_card` only. Use Home Assistant HLS, its signed MJPEG proxy without a video decoder, or stills at 1 fps. |
+| `webrtc` | Require WebRTC (refused if not listed). Can start faster on cameras that support both. |
+| `push` | Require outbound JPEG push over the paired `:7979` API (`stream_push_v1`). Works on `herald.show_card` and `herald.show_monitor` without inbound firewall rules. |
+| `hls`, `mjpeg` or `snapshot` | `herald.show_card` only: Home Assistant HLS, its signed MJPEG proxy without a video decoder, or 1 fps stills. |
 
-Signed proxy URLs cover the card duration or `sticky_cap`, with a 15-minute minimum and 24-hour maximum. Home Assistant HLS and signed proxy URLs can expire after inactivity or a restart. For unlimited sticky cards (`duration: 0` with `sticky_cap: 0`) and `herald.show_monitor`, use direct streams, WebRTC or direct local `mjpeg:`, `snapshot:`, `whep:` or `url:` sources.
+Signed proxy URLs last the card duration or `sticky_cap` (15 minutes to 24 hours) and can expire after inactivity or a restart, so unlimited sticky cards (`duration: 0`, `sticky_cap: 0`) and monitors should use direct streams, WebRTC, `push` or local `mjpeg:`, `snapshot:`, `whep:` or `url:` sources. `auto` relays unsupported schemes, `localhost`, loopback, Home Assistant’s app network (`172.30.32.0/23`) and dotless names such as `ccab4aaf-frigate`; use `transport: stream` if the TV can resolve them.
 
-`auto` uses a relay for unsupported schemes, `localhost`, loopback addresses, Home Assistant’s app network (`172.30.32.0/23`) or names without a dot, such as Frigate’s `ccab4aaf-frigate`. These names usually work only inside Home Assistant. Choose `transport: stream` if your TV can resolve the name.
+| TV | Camera notes |
+|---|---|
+| Android TV, Fire TV | Every transport. Hardware decoding with software fallback (`select.<tv>_video_decoder`). |
+| Samsung Tizen 9.0+ | Direct HTTP/HLS, `rtsp://` and pinned `rtsps://` (remuxed on the TV), WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). |
+| Samsung Tizen 4.0-8.x | As above, but WebRTC and WHEP go through Herald’s own bridge where the TV has no browser engine, with `fallback.push` as backup. Reports `camera_crop_v1: false`, so `streams[].crop` is ignored. |
+| LG webOS | Direct streams, WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). |
 
 ### rtsps cameras
 
-Herald 0.6.2 and later can play `rtsps` streams such as UniFi Protect directly over TLS. For older TVs, `auto` uses WebRTC. A monitor plays `rtsps` directly only if every target TV supports it.
-
-For a camera entity with TLS verification (`verify_ssl`), the TV requires a trusted certificate that names the camera host. Otherwise, Home Assistant reads the certificate and the TV accepts only that certificate. This supports self-signed cameras such as UniFi Protect.
-
-For an `rtsps` URL you enter directly, the TV checks the certificate by default. The following example turns off verification with `verify_ssl: false`.
+Herald 0.6.2+ plays `rtsps` (such as UniFi Protect) directly over TLS; older TVs use WebRTC, and a monitor plays it directly only if every target TV can. A camera entity with `verify_ssl` needs a trusted certificate naming the host; otherwise Home Assistant reads the certificate and the TV pins it, which supports self-signed cameras. For an `rtsps` URL you enter, the TV checks the certificate unless `verify_ssl: false`:
 
 ```yaml
 action: herald.show_monitor
@@ -289,57 +242,43 @@ The user running the action needs read access to every camera, including still `
 
 #### If a camera does not play
 
-Check live video in Home Assistant first. If it fails there, fix the camera integration. For Frigate, name the go2rtc stream after the camera or list it in `live.streams`. Put a lighter substream first to use it for WebRTC.
-
-With **Use Frigate-native WebRTC support** on, a different stream name can cause a 404. Herald tries Home Assistant’s built-in WebRTC provider (`go2rtc`) when available. You can also turn off that option, add a go2rtc alias matching the camera name or set Frigate’s **RTSP URL template** to a LAN address. The LAN route avoids WebRTC’s H.265 limitation.
-
-After 3 consecutive failures on Herald TVs, Home Assistant shows a repair with the camera name, the TV’s reason and a suggested fix. The repair clears when the camera plays.
-
-If the camera works in Home Assistant, check the caption on your TV.
+1. Check live video in Home Assistant and fix the camera integration if it fails there. For Frigate, name the go2rtc stream after the camera or list it in `live.streams`, lighter substream first. With **Use Frigate-native WebRTC support**, another stream name can 404: Herald tries the `go2rtc` provider, or turn the option off, add a go2rtc alias or set the **RTSP URL template** to a LAN address (avoiding WebRTC’s H.265 limit).
+2. Read the TV caption. After 3 failures in a row a repair names the camera, reason and fix, and clears when it plays.
 
 | Caption | Usual cause |
 |---|---|
-| Can't find *host* | The address names a host only Home Assistant can look up |
-| Can't connect to *host:port* | Another network or firewall, or the port is not published |
-| No answer from *host* | The camera or network is not answering |
-| Login refused | The address needs a user name and password |
-| Stream not found | The path names no stream, such as a go2rtc stream with another name |
-| Unsupported video format, Can't decode this video | Try a substream with a codec and resolution the TV supports. |
-| Stream is missing its video setup | H.264 or H.265 setup data is missing from both the description and video. Try the go2rtc fix below. |
-| No picture from the camera | Connected, but video didn’t arrive in time. |
+| Can't find *host* · Can't connect to *host:port* · No answer from *host* | Only Home Assistant can look up the host · another network, a firewall or an unpublished port · the camera or network isn’t answering |
+| Login refused · Stream not found | The address needs a user name and password · no stream at that path, such as a go2rtc stream with another name |
+| Unsupported video format, Can't decode this video · Stream is missing its video setup · No picture from the camera | Try a substream with a codec and resolution the TV supports · H.264 or H.265 setup data is missing (try the go2rtc copy below) · connected, but video didn’t arrive in time |
 | WebRTC connection failed, Home Assistant could not open the camera | The relay failed. Check the Home Assistant log. |
-| Camera certificate not trusted | The certificate is self-signed, names another host or changed after Home Assistant read it. See [rtsps cameras](#rtsps-cameras). |
-| Secure connection failed | The `rtsps` address answered without TLS. Check the camera’s TLS port or try `rtsp`. |
+| Camera certificate not trusted · Secure connection failed | Self-signed, another host name or changed since Home Assistant read it ([rtsps cameras](#rtsps-cameras)) · the `rtsps` address answered without TLS: check the TLS port or try `rtsp` |
 
-If the TV can’t reach the camera, set `transport: webrtc` so Home Assistant relays it. For `herald.show_card`, you can also try `hls` or `mjpeg`. If H.265 fails over WebRTC, use the camera’s H.264 stream.
+If the TV can’t reach the camera, set `transport: webrtc` so Home Assistant relays it, or try `hls` or `mjpeg` on `herald.show_card`. If H.265 fails over WebRTC, use the H.264 stream.
 
-**If video freezes or starts slowly**
+<details>
+<summary>If video freezes or starts slowly</summary>
 
-- **Decoder busy.** Live TV, Netflix or another app may hold the hardware decoder on Sony, MediaTek or Amlogic TVs. Both `auto` and `hardware` try hardware first, then software on errors or stalls. To skip the wait, set `select.<tv>_video_decoder` or **Display → More options → Video decoder** to **Software**. Direct `mjpeg:` or `snapshot:` sources and `transport: mjpeg` or `snapshot` on `show_card` need no video decoder.
-- **WebRTC stuck on a still.** A small UDP receive buffer (`rmem_max`) can drop large keyframes. Lower the bitrate or resolution, or put a lighter substream first in `live.streams`.
-- **Slow WHEP on a local network.** Check [local WebRTC startup](#local-webrtc-startup) if you manage go2rtc yourself.
-- **Missing H.264 or H.265 setup.** Some Reolink NVR and go2rtc streams omit `sprop-parameter-sets`. Herald reads the setup from the video. A card waits up to 10 seconds for a keyframe outside its `timeout`. Herald remembers the setup until a restart or playback failure. Check `last_camera` → `rtsp_setup` in diagnostics.
-- **No setup in the video either.** Copy the stream with ffmpeg in go2rtc, for example `front_fixed: ffmpeg:front#video=copy`. In Frigate, add this under `go2rtc` → `streams` and point the card at it. This also works around malformed H.264 setup in Frigate releases with go2rtc older than 1.10.0.
-- **Missing audio.** Herald retries muted if audio fails. It plays video without audio for incomplete AAC tracks. A muted card skips the audio request to Frigate’s WebRTC provider.
+- **Decoder busy.** Live TV or another app may hold the decoder on Sony, MediaTek or Amlogic TVs. `auto` and `hardware` try hardware, then software; set `select.<tv>_video_decoder` or **Display → More options → Video decoder** to **Software** to skip the wait. `mjpeg:`/`snapshot:` sources and `transport: mjpeg`/`snapshot` need no decoder.
+- **WebRTC stuck on a still.** A small UDP buffer (`rmem_max`) drops large keyframes. Lower the bitrate or put a lighter substream first. Slow local WHEP: see [local WebRTC startup](#local-webrtc-startup).
+- **Missing H.264 or H.265 setup** (`sprop-parameter-sets`, common on Reolink NVR and go2rtc). Herald reads it from the video, waiting up to 10 seconds for a keyframe outside `timeout`, until a restart or failure. Check `last_camera` → `rtsp_setup`. If the video lacks it too, copy the stream in go2rtc (`front_fixed: ffmpeg:front#video=copy` under `go2rtc` → `streams` in Frigate); this also fixes malformed setup with go2rtc before 1.10.0.
+- **Missing audio.** Herald retries muted and drops incomplete AAC tracks. Muted cards skip the audio request to Frigate’s WebRTC provider.
+- **Backup view.** On 0.7.3+, a timed `herald.show_card` camera entity that loses its direct stream before the first frame tries Home Assistant’s MJPEG once and shows **Backup view**. Unlimited sticky cards, monitors and explicit transports skip it.
 
-**Backup view.** On TV app 0.7.3 or later, if a timed `herald.show_card` camera entity loses its direct stream before the first frame, the TV tries Home Assistant’s MJPEG stream once. Look for **Backup view** in the corner. Without native MJPEG, you’ll see about two stills per second. Unlimited sticky cards, monitors and explicit transport choices skip this backup.
+</details>
 
 #### Local WebRTC startup
 
-For a LAN-only WHEP feed on a go2rtc server you manage, try removing the default external STUN servers. This can shorten startup when both ends can connect directly. In the server’s go2rtc configuration, merge the following into your existing `webrtc` section.
+For a LAN-only WHEP feed on your own go2rtc server, removing the default STUN servers can speed startup. Merge this into that server’s `webrtc` section (not a Herald field), keep STUN or TURN if other clients cross networks, and compare time to first video. [go2rtc WebRTC settings](https://github.com/AlexxIT/go2rtc/blob/master/internal/webrtc/README.md)
 
 ```yaml
 webrtc:
   ice_servers: []
 ```
 
-This applies to that go2rtc server. It is not a Herald action field. Keep your existing settings if other clients need STUN or TURN to connect across networks. Save the previous settings and compare the time to first video before keeping the change. [go2rtc WebRTC settings](https://github.com/AlexxIT/go2rtc/blob/master/internal/webrtc/README.md)
+<details>
+<summary>Diagnose a slow or uneven camera</summary>
 
-#### Diagnose a slow or uneven camera
-
-A wall’s first `playing` receipt means at least one cell showed video. Other cells may still be connecting or retrying. Start with card events and Home Assistant device diagnostics. For individual cells, use a generated video with continuous numbered motion.
-
-On an authorized TV with local ADB, save the current `log.tag.HeraldCameraPerf` value. Set it to `DEBUG` before opening the test video. Herald selects sampling when the camera opens. Filter logcat to that tag, close the test and restore the previous value. Compare a single stream with a wall using the same source, codec, dimensions and frame rate.
+A wall’s first `playing` receipt means one cell showed video. Start with card events and diagnostics, then test cells with a generated numbered-motion video. On an authorized TV with ADB, set `log.tag.HeraldCameraPerf` to `DEBUG` before opening the test and restore it after. Compare one stream with a wall of the same source, codec, size and frame rate.
 
 ```sh
 adb shell getprop log.tag.HeraldCameraPerf
@@ -349,45 +288,32 @@ adb logcat -v brief -s HeraldCameraPerf:D
 adb shell "setprop log.tag.HeraldCameraPerf ''"
 ```
 
-For Home Assistant, use `logger.set_level` with `custom_components.herald.camera_performance: debug`. Limit the change to that logger. Restore its previous level afterward (`notset` restores inheritance). TV and Home Assistant sampling work independently.
+In Home Assistant, set `logger.set_level` `custom_components.herald.camera_performance: debug` and restore it after (`notset` restores inheritance). Follow one page, slot and attempt: offer and answer, packets, complete, decoded and presented frames. Origin 0 or null means unavailable, 1 browser frame callbacks, 2 browser playback quality, 3 Media3 releases; all end before scanout and are limited by sampling. Match relayed WebRTC rows by digest and attempt, each on its own monotonic clock. If only the wall stutters, reduce `max` or use a lower-resolution source; resizing changes only on-screen size.
 
-Check one page, slot and attempt at a time. Follow the offer and answer, then packets, complete frames received, decoded frames and presented frames. First-packet and decode times are limited by the sampling interval.
-
-| Origin | Measurement |
-|---|---|
-| 0 or null counters | Unavailable |
-| 1 | Browser video-frame callback metadata |
-| 2 | Browser playback-quality estimate |
-| 3 | Media3 frame releases |
-
-Gaps can include missed callbacks. These measurements end before physical display scanout. Compare the first and last successful tiles and count timeouts as attempts. For relayed WebRTC, match the TV and Home Assistant rows by short-lived digest and attempt number. Compare elapsed times on each host’s own monotonic clock.
-
-If only the wall stutters, reduce `max` and compare again. Try a lower-resolution camera source to reduce the data the TV decodes. Resizing a card changes only its on-screen size. Capacity depends on encoded dimensions, codec, frame rate and other work on the TV.
+</details>
 
 ### Camera monitors
 
-Use `herald.show_monitor` for a persistent camera view.
+`herald.show_monitor` keeps cameras on screen until dismissed or cleared. Add cameras in **Streams**, direct links in **Stream URLs** (`urls`, so the editor doesn’t flag them), or both (16 total). Pick a path per camera with `{camera: camera.driveway, transport: webrtc}`. Reopen to refresh an expired URL.
+
+| Cameras | `mode: single` | `mode: rotate` | `mode: wall` |
+|---|---|---|---|
+| 1 | One full camera | One camera | One cell |
+| 2-4 | One camera. Left/Right switches. | Switches every `interval` (5-600 s) | One page, 2x1 or 2x2 |
+| 5-6 | One camera. Left/Right switches. | Switches every `interval` | Default `max: 4`: page 1 has 4 cells and page 2 has 1-2. Set `max: 6` for one 3x2 page. |
+
+Change wall pages with **Left**/**Right** at the edge of the button row, or **Channel Up/Down** on Samsung and LG TVs. [Page through more cameras](../examples/home-assistant.md#page-through-more-cameras-than-fit)
 
 | Setting | Options |
 |---|---|
-| `mode` | `single`, `rotate` or `wall` |
-| `interval` | 5–600 seconds |
-| `max` | 1–9 cameras per wall page |
-| `start` | `minimized` or `expanded` |
-| `buttons` | Replace the controls with up to 4 buttons on Free or 6 on Pro. Keep exactly one Dismiss and at most one Expand. Older apps accept up to 3. |
-| `streams[].buttons` | Give a feed its own controls on a single or rotating monitor (Pro, 0.7.8+). Other feeds inherit the monitor’s buttons. Walls use a shared layout. |
-| `camera_controls` | Give each reply an ID and a label, an icon or both. Herald adds Expand and Dismiss where supported. Set `camera_navigation_first: true` to focus navigation first. [Choose a layout](CAMERAS.md#choose-a-button-layout) or [confirm a button press](HA_ACTIONS.md#confirm-a-button-press). |
-| `streams[].crop` | [Frame each camera](CAMERAS.md#frame-a-camera) while minimized (0.7.8+). |
+| `max` | 1-9 cameras per wall page (default 4) |
+| `start` | `minimized` or `expanded`. `mode` and `interval` are in the table above. |
+| `buttons` | Up to 4 buttons on Free or 6 on Pro, with exactly one Dismiss and at most one Expand. Older apps accept 3. |
+| `streams[].buttons` | Per-feed controls on a single or rotating monitor (Pro, 0.7.8+). Walls share one layout. |
+| `camera_controls` | Replies with an ID and a label, icon or both. Herald adds Expand and Dismiss. `camera_navigation_first: true` focuses navigation first. [Choose a layout](CAMERAS.md#choose-a-button-layout) · [Confirm a press](HA_ACTIONS.md#confirm-a-button-press) |
+| `streams[].crop` | [Frame each camera](CAMERAS.md#frame-a-camera) while minimized (0.7.8+, needs `camera_crop_v1`) |
 
-An event button leaves the monitor open. It sends `herald_event` with type `card.button` and the monitor’s `mode`. The TV’s `event.<name>_button` entity includes `card`, `button`, `mode` and `stream_index`.
-
-For a minimal or frameless view, set these options in a Look, category or per-call `style`.
-
-- `style.camera_header` (`bar`, `overlay`, `brief`, `none`) and `style.camera_buttons` (`always`, `on_focus`, `floating`). [Try floating icons in Studio](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs) or [copy a two-button example](CAMERAS.md#floating-camera-icons).
-- `style.live_badge` (`show`, `dot`, `dot_live`, `hide`), `style.live_badge_color` and `style.wall_labels` (`show`, `top`, `hide`)
-- `style.media_fit` (`fit`, `crop`) and `style.padding` (`compact`, `normal`, `roomy`)
-
-[Cycle the monitor layout from your TV](../examples/home-assistant.md#cycle-a-monitor-between-single-rotating-and-wall)
+For a minimal view, set in a Look, category or per-call `style`: `camera_header` (`bar`, `overlay`, `brief`, `none`), `camera_buttons` (`always`, `on_focus`, `floating`; [try floating icons](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs) or [copy an example](CAMERAS.md#floating-camera-icons)), `live_badge` (`show`, `dot`, `dot_live`, `hide`), `live_badge_color`, `wall_labels` (`show`, `top`, `hide`), `media_fit` (`fit`, `crop`) and `padding` (`compact`, `normal`, `roomy`). [Cycle the layout from your TV](../examples/home-assistant.md#cycle-a-monitor-between-single-rotating-and-wall)
 
 ```yaml
 action: herald.show_monitor
@@ -399,106 +325,71 @@ data:
   streams: [camera.driveway, camera.front_door, camera.yard]
 ```
 
+An event button leaves the monitor open and sends `herald_event` type `card.button` with the monitor’s `mode`; `event.<name>_button` adds `card`, `button`, `mode` and `stream_index`. `preview_camera` shows a timestamped snapshot while a source connects. Returning stream URLs show the last frame; WebRTC and WHEP cells only a recent snapshot. The user running the action needs read access to each camera.
 
-Choose **Herald: Show camera monitor** and select the TV. Add cameras in **Streams**, direct links in **Stream URLs**, or both (16 total). Each feed needs a stream the TV can reach or WebRTC. By default the monitor stays until you dismiss or clear it. Reopen it to refresh an expired URL.
-
-In YAML, select a path per camera with `{camera: camera.driveway, transport: webrtc}`. Plain URLs in `streams` still work, but the visual editor flags them as unknown entities. Use `urls` (**Stream URLs**) to avoid that warning.
-
-If you have more cameras than `max`, press **Left** or **Right** to change pages or use `interval` to rotate them. Set `preview_camera` for a timestamped snapshot while a source connects. On a return visit, stream URLs show the last frame until playback resumes. WebRTC and WHEP cells show a snapshot only while it’s recent. [Page through more cameras](../examples/home-assistant.md#page-through-more-cameras-than-fit)
-
-Check that the user running the action has read access to each camera.
-
-| Remote | Result |
-|---|---|
-| Left / Right | Switch camera. The picture and title slide inside a steady frame. |
-| Down / Up | Move to Expand and Dismiss, or back to browsing. |
-| Back | Shrink a full-screen camera. From the corner, return to your program. Independent feeds stay visible. **With HUD** feeds hide. |
-| Focus camera monitor (Home Assistant action) | Return to the same camera. Give a monitor ID or leave it blank for the last visible monitor you used. |
-
-Every edition supports `herald.focus_monitor` and `herald.set_hud` without Accessibility. With the Remote shortcut edition or the Herald Remote Keys add-on, you can also use **Hold Back** to return to a parked monitor on supported TVs. [Remote shortcut settings](SETUP.md#focus-a-camera-monitor-with-the-remote)
-
-To hide and recall a monitor, select **Visibility → With HUD**. Use **TV status overlay → Open** or set **Shortcut opens** to **HUD** on Remote shortcut or with the add-on. **Back** hides the corner monitor and disconnects its cameras. Open the HUD to return to the same feed. **Dismiss monitor** or a receiver restart removes it.
-
-**Preload streams** defaults to **On demand**. **Next camera** warms one feed in the direction you’re browsing. **All cameras** tries to open every feed on each selected TV. Parking keeps those connections open, which can use bandwidth and camera battery. Dismissing the monitor or putting the receiver to sleep releases them.
+- **Remote:** **Left**/**Right** switches camera inside a steady frame, **Down**/**Up** moves to Expand and Dismiss, **Back** shrinks a full-screen camera, then returns to your program (independent feeds stay, **With HUD** feeds hide). `herald.focus_monitor` returns to the same camera (by ID, or the last visible monitor) on every edition without Accessibility, as does **Hold Back** with Remote shortcut or the add-on. [Remote shortcut](SETUP.md#focus-a-camera-monitor-with-the-remote)
+- **With HUD.** **Visibility → With HUD** hides a monitor until **TV status overlay → Open** or **Shortcut opens → HUD**. **Back** hides it and disconnects its cameras. **Dismiss monitor** or a restart removes it.
+- **Preload streams.** **On demand** (default), **Next camera** (warms one feed ahead) or **All cameras** (keeps every feed open while parked, using bandwidth and camera battery). Dismissing or sleep releases them.
 
 [Watch the camera switch](images/field-monitor.mp4) · [Show, focus and clear a monitor](../examples/home-assistant.md#browse-cameras-on-the-tv)
 
 ### Follow motion
 
-With Herald Pro, [import Follow motion](#blueprints) to switch to the camera that detects motion. Install integration 0.7.8 or later first.
-
-Already using the blueprint? Save any local edits. Open **Settings → Automations & scenes → Blueprints**, choose its three-dot menu and select **[Re-import blueprint](https://www.home-assistant.io/docs/automation/using_blueprints/)**. Review your automation afterward. Updating HACS alone leaves the imported copy unchanged.
+With Herald Pro, [import Follow motion](#blueprints) (integration 0.7.8+) to switch to the camera that detects motion. Updating HACS doesn’t change an imported copy: save edits and choose **[Re-import blueprint](https://www.home-assistant.io/docs/automation/using_blueprints/)**.
 
 | Monitor behavior | When a sensor turns on | After the quiet period | TV app |
 | --- | --- | --- | --- |
 | Switch an existing monitor (default) | Select that camera on an existing single or rotating monitor, including one hidden in the HUD | Return to the home camera | 0.7.5+ |
-| Open on motion and keep open | Open the monitor if missing or switch the active feed | Return home if the monitor is still open | 0.7.8+ |
-| Show only during motion | Open the monitor if missing or switch the active feed | Close only this automation's monitor | 0.7.8+ |
+| Open on motion and keep open | Open the monitor if missing or switch the active feed | Return home if still open | 0.7.8+ |
+| Show only during motion | Open the monitor if missing or switch the active feed | Close only this automation’s monitor | 0.7.8+ |
 
-1. Choose **Herald TVs**. Automatic modes require specific TVs. In existing mode, leaving this blank targets all loaded Herald TVs.
-2. For an existing monitor, run **Show camera monitor** (`herald.show_monitor`) on the same TV in single or rotate mode. Leave both IDs blank for `monitor` or enter matching IDs. If the blueprint ID is blank and `monitor` is missing, it also tries the older `follow` ID. If both exist, enter the one you want.
-3. For automatic opening, choose an unused ID and select cameras in the blueprint. It opens a single monitor on the requested feed without a separate Show action. Dismiss the old view before changing camera order, automation name or mode.
-4. Select 1–16 distinct sensors in camera order. For porch and driveway feeds, choose the porch sensor first. Automatic modes need a different camera per sensor. **Home camera** starts at `0`. **Quiet period** accepts 10–3600 seconds and defaults to 60.
-5. With the TV awake, trigger the second sensor. Check the second feed, clear all sensors and wait for the monitor to return home or close. New motion restarts the quiet period once the sensors clear again.
+1. Choose **Herald TVs** (automatic modes need specific TVs; blank in existing mode means all).
+2. Existing mode: run **Show camera monitor** in single or rotate mode on that TV, with both IDs blank for `monitor` (or the older `follow`) or matching. Automatic modes: choose an unused ID and cameras, and dismiss the old view before changing cameras, name or mode.
+3. Select 1-16 distinct sensors in camera order, a different camera per sensor in automatic modes. **Home camera** starts at `0`; **Quiet period** is 10-3600 seconds (default 60).
+4. With the TV awake, trigger the second sensor, check the feed, clear the sensors and wait for home or close.
 
-**After dismissal or restart.** Existing mode never opens a monitor. Run **Show camera monitor** again. Automatic modes can reopen a dismissed monitor on the next motion.
+Existing mode never opens a dismissed monitor; automatic modes reopen on motion, and **Restore when Herald starts** (off by default) restores views after a restart. If contact drops, motion-only views close after the quiet period plus 90 seconds (refreshed every minute during motion). Follow motion rechecks once after a failed poll and never repeats a monitor command.
 
-**Restore when Herald starts** is off by default. Turn it on to restore a view on the affected TV after a receiver restart or when Home Assistant first connects. A persistent view uses the first active sensor or the home feed. Motion-only views need active motion.
+<details>
+<summary>Follow motion troubleshooting</summary>
 
-**If the TV disconnects**, motion-only views have a local timer. Home Assistant refreshes it every minute during motion. If contact stops, the TV closes the view after the quiet period plus 90 seconds from the last opening, switch or refresh. A refresh can’t reopen a missing view. Existing and keep-open monitors have no such timer.
+Check `monitor_results` per TV in the trace; one TV’s failure leaves others running. `unknown monitor`: the ID is missing, expired, dismissed or a regular card. `monitor conflict`: another view uses the ID. `wall monitor`: choose single or rotate. `cannot connect`: [test the TV connection](#test-the-tv-connection) right away (refusal: Herald or port; timeout or lookup failure: power or network). On 0.7.8+ a trace can list the last polled monitor IDs (missing: not reported; empty: none). [Diagnostics](#sharing-diagnostics) alias custom IDs. Keep raw traces, names, addresses, URLs and credentials out of public reports.
 
-**Troubleshooting.** Check `monitor_results` for each TV in the automation trace. Expected failures on one TV leave other targets running. The direct `herald.select_monitor_feed` action keeps its usual error behavior.
-
-- `unknown monitor` means the requested ID was missing or belonged to a regular card. Check the target TV and both IDs. Check that the monitor was shown and has not expired or been dismissed.
-- `monitor conflict` means the requested ID is in use by a different view. Choose a free ID or dismiss the old view yourself.
-- `wall monitor` means the view uses camera pages. Choose single or rotate mode to switch individual feeds.
-- If you see `cannot connect` or a network error, [test the TV connection](#test-the-tv-connection) right away. Note the time and both versions. For a refusal, check Herald and the port. For a timeout, unreachable network or hostname lookup failure, check power and networking. If the connection dropped mid-reply, the result is uncertain.
-
-After a failed status poll, Follow motion checks the TV again before acting. This check and the manual test retry a transient failure once. Each read can take up to 3 seconds. The check never repeats a monitor command.
-
-On TVs running 0.7.8 or later, a failed action’s local trace can show the most recently polled monitor IDs. The list can lag behind the screen. A missing list means the TV hasn’t reported one. An empty list means no monitor was active at the last check.
-
-[Downloaded diagnostics](#sharing-diagnostics) show monitor availability and the last motion result. Aliases replace custom IDs. Keep raw traces, private names, addresses, URLs and credentials out of public reports.
+</details>
 
 ### Configure Cast speakers
 
-Open **Settings → Devices & services → Add integration → Herald**. Add **Herald settings (speakers, voice and Pro)** once. Choose **Configure → Cast speakers**, then set the players, announcement volume and night hours. Under **Settings → System → Network**, set an internal Home Assistant URL your speakers can reach.
-
-A busy speaker skips ordinary announcements. The night policy can allow all, urgent only, or none. Herald temporarily changes the speaker volume for playback, then restores it when available. To use the same voice across TVs and speakers, [choose a default voice](VOICE.md).
-
-### Motion and tickers
-
-Select **On Air** and leave the title blank for a full-width scrolling message. In **Style**, choose how cards enter, leave or change camera. [Ticker recipe](../examples/home-assistant.md#run-a-full-width-ticker-along-the-bottom) · [Motion settings](STYLES.md#card-motion-and-the-on-air-ticker)
+Add **Herald settings (speakers, voice and Pro)** once under **Add integration → Herald**, then set players, volume and night hours in **Configure → Cast speakers** and an internal URL the speakers can reach in **Settings → System → Network**. Busy speakers skip ordinary announcements; the night policy allows all, urgent only or none. Herald restores speaker volume after playback. [Default voice](VOICE.md)
 
 ### Message my TV
 
-Use your existing secure remote access to Home Assistant to ask one TV a question from the Home Assistant app. Home Assistant must be able to reach the TV at home. Keep the TV port private.
+Ask one TV a question from the Home Assistant app over your existing secure remote access. Home Assistant must reach the TV at home. Keep the TV port private.
 
-1. Pair the TV with the Herald integration. Confirm your phone has a working `notify.mobile_app_…` action in Developer tools. Copy your Home Assistant user ID from **Settings → People → Users**.
-2. Under **Settings → Devices & services → Helpers**, create a Text helper named **TV message** and a Button helper named **Send to TV**. Use a separate pair for each sender.
-3. Copy [the automation blueprint](../blueprints/automation/herald/message_my_tv.yaml) into `config/blueprints/automation/herald/` as `message_my_tv.yaml`. Reload automations. Create an automation from **Message my TV**, select both helpers and the TV, and enter the sender’s user ID and the full phone notification action.
-4. Add a Manual card on the dashboard and paste [the dashboard YAML](../examples/message-my-tv.yaml). Match the two helper IDs to yours. Enter a question, finish editing the text, then press **Send to TV** and confirm. Test from your own account.
+1. Pair the TV. Confirm a working `notify.mobile_app_…` action in Developer tools and copy your user ID from **Settings → People → Users**.
+2. Under **Settings → Devices & services → Helpers**, create a Text helper **TV message** and a Button helper **Send to TV**, one pair per sender.
+3. Copy [the blueprint](../blueprints/automation/herald/message_my_tv.yaml) to `config/blueprints/automation/herald/message_my_tv.yaml` and reload automations. Create an automation from **Message my TV** with both helpers, the TV, the sender’s user ID and the full phone notification action.
+4. Add a Manual card with [the dashboard YAML](../examples/message-my-tv.yaml), matching the helper IDs. Enter a question, press **Send to TV** and confirm.
 
-Only that user’s button press sends a nonblank draft. The TV shows **Yes**, **No** and **Call me** for 90 seconds. The automation waits up to two minutes for one matching TV, card and button, and sends only the answer to the chosen phone. Other presses during this wait are ignored. A timeout sends no notification.
-
-The helper keeps the draft until edited. Other Home Assistant users with access can read or edit it. Review the draft before sending and avoid sensitive text. The automation disables stored traces, but Home Assistant history, events and mobile notifications can still be visible. [Companion replies](COMPANION.md#send-from-away-and-check-replies) stay separate.
+Only that user’s press sends a nonblank draft. The TV shows **Yes**, **No** and **Call me** for 90 seconds; the automation waits two minutes for one matching answer and notifies only that phone (a timeout sends nothing). Other users can read the helper draft, and history, events and notifications can show it even with traces off, so avoid sensitive text. [Companion replies](COMPANION.md#send-from-away-and-check-replies) stay separate.
 
 ### Remote buttons over ADB
 
-Use **Configure → TV settings → Remote buttons (ADB)** with Herald Pro on a paired Android TV, including Standard and Play without Remote Keys. The TV must report TV controls and support network debugging and remote input access. This experimental feature is off by default and independent of app updates and repairs.
+With Herald Pro on a paired Android TV (including Standard and Google Play without Remote Keys), **Configure → TV settings → Remote buttons (ADB)** gives each button an event entity (such as `event.your_tv_menu_adb`) and fires `herald_adb_remote`. It doesn’t open the HUD by itself, and **Android still performs the button’s normal action**.
 
-1. Enable network debugging only on a trusted network. ADB grants shell access and traditional TCP ADB can carry data unencrypted. Choose the TV’s ADB port and turn on monitoring. Herald uses its default local ADB key. If the form shows no fingerprint yet, let the first authorization time out. Compare the MD5 fingerprint on the form with the TV prompt before authorizing and retry.
-2. Choose one remote, then select at least one button. Setup looks for devices with all four directional keys and rejects keyboards with letter keys. Supported choices include color buttons, Back, Menu, volume and media controls. Firmware may hide these or send them directly to another device.
-3. Listen for `herald_adb_remote` in Home Assistant’s event tools. Choose your own TV’s `device_id` or `entry_id` and a specific button and gesture for each automation. The key name drops `KEY_` and uses lower case. For example, to open the HUD with the red button, replace both placeholders below.
+1. **Turn on monitoring.** Enable network debugging only on a trusted network: ADB grants shell access and TCP ADB can be unencrypted. Set the port and turn monitoring on. If the fingerprint is empty, submit once, let the prompt time out, compare the MD5 fingerprint with **Allow USB debugging?**, authorize and submit again.
+2. **Press a button.** With the screen on, select **Start listening** and press Back, Menu, volume, media or a color button within 20 seconds; **Detect another button**, then **Save buttons**. Prefer this to **Choose buttons manually**, whose Bluetooth Consumer Control list includes buttons your remote may lack.
+3. **Create an automation** with the new entity (or in [`doorbell_camera_pip.yaml`](../blueprints/automation/herald/doorbell_camera_pip.yaml)). For example, open the HUD on Menu:
 
 ```yaml
 triggers:
-  - trigger: event
-    event_type: herald_adb_remote
-    event_data:
-      entry_id: YOUR_HERALD_ENTRY_ID
-      key: red
-      gesture: single_press
+  - trigger: state
+    entity_id: event.your_tv_menu_adb
+    not_from: unavailable
+conditions:
+  - condition: state
+    entity_id: event.your_tv_menu_adb
+    attribute: event_type
+    state: single_press
 actions:
   - action: herald.set_hud
     data:
@@ -506,28 +397,22 @@ actions:
       state: open
 ```
 
-**The TV still performs its usual action.** For a shortcut that consumes Back, use the Accessibility-based Hold Back option. Avoid configuring the same automation through both methods. A short tap fires on release. A hold fires `long_press_start` after 500 ms and `long_press_end` on release. Missing releases, long holds over 10 seconds and disconnects can leave a start without an end. Give any repeating automation its own timeout.
-
-Monitoring pauses when Herald reports the screen off, loses its connection or loses Pro. Reopen setup if the TV address, input number or remote changes. Turn monitoring off and submit the first form to forget the selection. Revoke the TV’s debugging authorization separately if you no longer need ADB. See [privacy details](PRIVACY.md#remote-buttons-over-adb).
+`single_press` fires on release; `long_press_start` after 500 ms and `long_press_end` on release (holds over 10 seconds or disconnects may omit it, so add a timeout). To consume Back, use Hold Back instead. Reopen the form for status and the last press, or listen to `herald_adb_remote` in **Developer tools → Events** for `entry_id` and `device_id`. Monitoring pauses with the screen off or without Pro or a connection. **Remove buttons** or turn monitoring off under **Port and monitoring**, and revoke debugging on the TV separately. [Privacy](PRIVACY.md#remote-buttons-over-adb)
 
 ### Events
 
-Use the TV’s **Button** event entity to act on a remote reply or dismissal. Match the card ID and button ID so another reminder cannot trigger the automation. [Mark laundry collected](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
+- **Card replies and dismissals:** use the TV’s **Button** event entity and match both card ID and button ID. [Mark laundry collected](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
+- **Chip presses:** listen for `herald_event` with `type: chip.button`, carrying the chip `id`, `button`, optional `occurrence`, `device_id` and `entry_id`. [Acknowledge a reminder in the HUD](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)
+- **Remote keys** (Pro, on Remote shortcut or with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on)): assign **Home Assistant** to **Press**, **Hold** or **Double press**. Each key gets an event entity with device class `button` and only the gestures you assigned: `single_press`, `multi_press` with `multi_press_count: 2`, `long_press_start` and `long_press_end`. Manage keys on the TV under **Remote → Remote keys** or in **Configure → TV settings → Remote keys → Add key → Start listening** (press within 20 seconds).
+- **Remote buttons (ADB)** create the same kind of `button` entity without Accessibility. See [Remote buttons over ADB](#remote-buttons-over-adb).
 
-To handle a **chip** press, listen for `herald_event` with `type: chip.button`. It carries the chip `id`, chosen `button`, optional `occurrence`, and the originating `device_id` and `entry_id`. The Button entity is for card replies and dismissals. Home Assistant drops presses older than 30 seconds. [Acknowledge a reminder in the HUD](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)
-
-**Remote keys** send Home Assistant events with Pro, on the Remote shortcut edition or on Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). Assign **Home Assistant** to **Press**, **Hold** or **Double press**. The key gets an event entity with device class `button` and only the gestures you assigned.
-
-- A press sends `single_press`. A double press sends `multi_press` with `multi_press_count: 2`.
-- A hold sends `long_press_start` and `long_press_end`.
-- Presses older than 30 seconds expire.
-
-Use a State trigger with a condition on `event_type`. If your version supports **Button pressed** and **Button held**, you can use those triggers too.
+Presses older than 30 seconds are dropped. Use a State trigger with a condition on `event_type`, or **Button pressed** and **Button held** triggers where supported.
 
 ```yaml
 triggers:
   - trigger: state
     entity_id: event.tv_red
+    not_from: unavailable
 conditions:
   - condition: state
     entity_id: event.tv_red
@@ -535,46 +420,27 @@ conditions:
     state: long_press_start
 ```
 
-Manage keys on the TV under **Remote → Remote keys** or in Home Assistant under **Configure → TV settings → Remote keys**. In Home Assistant, choose **Add key → Start listening** and press the button within 20 seconds.
-
 ### Blueprints
 
-Prefer writing your own automations and scripts? [Copy a complete example for any of the ten workflows](../examples/automations.md). There’s also a [door chip that follows a light’s color](../examples/automations.md#a-chip-for-an-open-door).
+Prefer your own? [Copy any of the ten workflows](../examples/automations.md) or the [door chip that follows a light](../examples/automations.md#a-chip-for-an-open-door). Otherwise select an import badge. [Compare the camera examples](EXAMPLES.md#try-herald-078). **Already using one?** Update both parts, save local edits, choose **Re-import blueprint** in **Settings → Automations & scenes → Blueprints**, and recheck TVs, cameras, labels and actions on one TV first. A blank target in the doorbell blueprints sends to all paired TVs.
 
-Choose a blueprint and select its import badge. Create an automation for a trigger such as a doorbell, or a script for a saved action such as a dashboard button. [Compare the camera examples](EXAMPLES.md#try-herald-078).
-
-**Already using one?** Update the Herald integration and TV app first. Save any local edits. In **Settings → Automations & scenes → Blueprints**, open the blueprint menu and choose **Re-import blueprint**. Check your existing automation’s TV selection, camera order, labels and actions before running it. Start with one TV. A blank target in the doorbell blueprints sends to all paired TVs.
-
-- **[`doorbell_camera_pip.yaml`](../blueprints/automation/herald/doorbell_camera_pip.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fdoorbell_camera_pip.yaml)  
-  **Doorbell or motion camera.** [Open a camera](CAMERAS.md#set-up-one-camera) from a binary sensor, event or assigned remote key. Choose a chime, doorbell audio or playback pause. Show a recent still while connecting. Free fits two replies with Expand and Dismiss or three with Dismiss. Pro fits four with both controls. Each reply can run HA actions, speak or do both.
-- **[`doorbell_camera_wall.yaml`](../blueprints/automation/herald/doorbell_camera_wall.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fdoorbell_camera_wall.yaml)<br>
-  **Doorbell camera wall.** Show 2–4 live cameras for a binary sensor or event. Choose independent framing and snapshots. Add shared actions, or browse individual feeds with their own buttons (Pro). The default is 20 seconds. Try two low-resolution streams on slower TVs.
-- **[`notification_profile.yaml`](../blueprints/script/herald/notification_profile.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Fnotification_profile.yaml)<br>
-  **Saved notification or camera.** Choose the TVs once. Add [dashboard buttons](CAMERAS.md#add-dashboard-buttons) to send a reminder, show a camera, run a short silent test or clear that profile.
-- **[`frigate_camera.yaml`](../blueprints/script/herald/frigate_camera.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Ffrigate_camera.yaml)<br>
-  **Frigate camera alert.** Add a fixed live camera to an existing alert. Choose the title, duration and TV. For this script and the camera wall, leave the target blank for all paired TVs. [Frigate setup](#frigate-alerts-on-tv)
-
-- **[`monitor_follow_motion.yaml`](../blueprints/automation/herald/monitor_follow_motion.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fmonitor_follow_motion.yaml)  
-  **Herald Pro.** [Follow motion](#follow-motion) switches an existing monitor on TV app 0.7.5+ or opens one automatically on 0.7.8+. Choose whether to keep it open or close it when motion stops. Re-import after updating the integration.
-- **[`phone_notification_mirror.yaml`](../blueprints/automation/herald/phone_notification_mirror.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fphone_notification_mirror.yaml)  
-  **Android phone notifications.** Show messages from the Companion app’s Last Notification sensor. Limit apps by package name and choose a Free or Pro Look for titles and text. Anyone watching can see the message.
-- **[`now_playing_toast.yaml`](../blueprints/automation/herald/now_playing_toast.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fnow_playing_toast.yaml)  
-  **Now playing.** Show album art when the track changes. Start with Glass (`glass`, Free) or choose Now Playing (`turntable`) or another Pro Look.
-- **[`live_timer_chip.yaml`](../blueprints/automation/herald/live_timer_chip.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Flive_timer_chip.yaml)  
-  **Live timer chip.** Follow a `timer.*` countdown until it finishes or goes idle. `herald.set_chip` with `timer_entity` reads the timer once. The blueprint adds a trigger for state changes.
-- **[`live_metrics_card.yaml`](../blueprints/automation/herald/live_metrics_card.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Flive_metrics_card.yaml)  
-  **Live Metrics card (Pro).** Track up to 6 sensors while a helper, switch or binary sensor is on. Readings update in place and percentages get progress bars. The card closes when the entity turns off.
-- **[`show_dashboard.yaml`](../blueprints/script/herald/show_dashboard.yaml)** [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Fshow_dashboard.yaml)  
-  **Show a dashboard (Pro).** Run this script from an automation or [Quick Controls](QUICK_CONTROLS.md). The TV opens the dashboard without signing in. Restrict Home Assistant’s [`trusted_networks`](https://www.home-assistant.io/docs/authentication/providers/#trusted-networks) login bypass to the TV’s address and enable `allow_bypass_login`.
+| Blueprint | What it does |
+|---|---|
+| [`doorbell_camera_pip.yaml`](../blueprints/automation/herald/doorbell_camera_pip.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fdoorbell_camera_pip.yaml) | **Doorbell or motion camera.** [Open a camera](CAMERAS.md#set-up-one-camera) from a binary sensor, event or remote key, with a chime, doorbell audio or playback pause and a recent still while connecting. Free fits two replies with Expand and Dismiss or three with Dismiss; Pro fits four with both. Replies can run actions, speak or both. |
+| [`doorbell_camera_wall.yaml`](../blueprints/automation/herald/doorbell_camera_wall.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fdoorbell_camera_wall.yaml) | **Doorbell camera wall.** 2-4 live cameras for a binary sensor or event, with independent framing and snapshots, shared actions or per-feed buttons (Pro). Default 20 seconds. Try two low-resolution streams on slower TVs. |
+| [`notification_profile.yaml`](../blueprints/script/herald/notification_profile.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Fnotification_profile.yaml) | **Saved notification or camera.** Choose the TVs once and add [dashboard buttons](CAMERAS.md#add-dashboard-buttons) to send a reminder, show a camera, run a silent test or clear it. |
+| [`frigate_camera.yaml`](../blueprints/script/herald/frigate_camera.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Ffrigate_camera.yaml) | **Frigate camera alert.** Add a fixed live camera to an existing alert with a title, duration and TV. A blank target (here and in the wall) means all paired TVs. [Frigate setup](#frigate-alerts-on-tv) |
+| [`monitor_follow_motion.yaml`](../blueprints/automation/herald/monitor_follow_motion.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fmonitor_follow_motion.yaml) | **Herald Pro.** [Follow motion](#follow-motion) switches an existing monitor (0.7.5+) or opens one (0.7.8+), kept open or closed when motion stops. Re-import after updating. |
+| [`phone_notification_mirror.yaml`](../blueprints/automation/herald/phone_notification_mirror.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fphone_notification_mirror.yaml) | **Android phone notifications.** Show messages from the Companion app’s Last Notification sensor, limited by package name, with a Free or Pro Look. Anyone watching can see them. |
+| [`now_playing_toast.yaml`](../blueprints/automation/herald/now_playing_toast.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Fnow_playing_toast.yaml) | **Now playing.** Album art when the track changes. Glass (`glass`, Free), Now Playing (`turntable`) or another Pro Look. |
+| [`live_timer_chip.yaml`](../blueprints/automation/herald/live_timer_chip.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Flive_timer_chip.yaml) | **Live timer chip.** Follow a `timer.*` until it finishes or goes idle. `herald.set_chip` with `timer_entity` reads the timer once; the blueprint adds a trigger for changes. |
+| [`live_metrics_card.yaml`](../blueprints/automation/herald/live_metrics_card.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Fherald%2Flive_metrics_card.yaml) | **Live Metrics card (Pro).** Up to 6 sensors while a helper, switch or binary sensor is on, updated in place with progress bars for percentages. Closes when the entity turns off. |
+| [`show_dashboard.yaml`](../blueprints/script/herald/show_dashboard.yaml) [![Import this blueprint](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald%2Fblob%2Fmain%2Fblueprints%2Fscript%2Fherald%2Fshow_dashboard.yaml) | **Show a dashboard (Pro).** From an automation or [Quick Controls](QUICK_CONTROLS.md). The TV opens it without signing in: restrict the [`trusted_networks`](https://www.home-assistant.io/docs/authentication/providers/#trusted-networks) bypass to the TV’s address and enable `allow_bypass_login`. |
 
 ### Frigate alerts on TV
 
-Create a script from **Herald · Frigate camera alert** for one camera. Choose one TV and run the script manually while watching a video. Check that the right camera opens and closes before connecting the automation.
-
-In [SgtBatten's Frigate notification blueprint](https://github.com/SgtBatten/HA_blueprints/blob/main/Frigate_Camera_Notifications/Stable.yaml),
-add **Script: Turn on** under **Custom Action (Auto Trigger)**. Select the script you created.
-Keep the normal phone notification target, zone and object filters. Leave the loop action
-alone unless repeated updates should renew the card. An equivalent HA action is
+1. Create a script from **Herald · Frigate camera alert** for one camera and one TV. Run it while watching a video and check that the right camera opens and closes.
+2. In [SgtBatten's Frigate notification blueprint](https://github.com/SgtBatten/HA_blueprints/blob/main/Frigate_Camera_Notifications/Stable.yaml), add **Script: Turn on** under **Custom Action (Auto Trigger)** and select your script. Keep the phone target, zone and object filters. Leave the loop action alone unless repeated updates should renew the card. The equivalent action, with your script’s entity ID:
 
 ```yaml
 - action: script.turn_on
@@ -582,18 +448,17 @@ alone unless repeated updates should renew the card. An equivalent HA action is
     entity_id: script.herald_front_door
 ```
 
-Use the actual script entity ID from your installation. For a multi-camera automation, branch
-on the originating camera or use a separate automation per camera. The script displays its
-configured live feed. It does not infer the camera from a payload or play a recorded clip.
-Using `script.turn_on` lets the existing notification automation continue independently.
-Remove that action to disconnect the TV alert.
+For several cameras, branch on the camera or use one automation each. The script shows its configured live feed, not a clip or a camera from the payload, and `script.turn_on` lets the notification continue. Remove the action to disconnect the TV alert.
 
 ### Sharing diagnostics
 
-Download diagnostics **before restarting or reloading** the integration. In **Settings → Devices & services → Herald**, use the affected TV entry. For speaker or voice issues, use **Herald settings**.
+Download diagnostics **before restarting or reloading** the integration, from the affected TV entry (or **Herald settings** for speaker and voice issues).
 
-- **Connection.** Under `connection`, check the last contact, status and event replies, recent response time and the last 20 failures, recoveries or observed receiver restarts. Times are relative to the download. Event requests can wait up to 25 seconds by design.
-- **TV.** Under `status`, look for the last screen state, battery exemption and previous app exit reason. These can be stale while offline.
-- **Camera and audio.** Look for preparation, preview and first-frame times when available. The audio summary shows which targets accepted, skipped or failed.
+| Section | What to check |
+|---|---|
+| `connection` | Last contact, status and event replies, recent response time and the last 20 failures, recoveries or receiver restarts, relative to the download. Event requests can wait 25 seconds by design. |
+| `status` | Last screen state, battery exemption, capability flags (`diagnostics_v1`, `stream_push_v1`, `remote_pairing_v1`) and last exit reason. Can be stale while offline. Learned keys appear only as revision, flags and `key_count`. |
+| `receiver_diagnostics` | On TVs with `diagnostics_v1`, Home Assistant fetches `GET /v1/diagnostics` live (cached if the TV drops) and re-filters it through an allowlist: `platform` (OS version, codecs, WebView/OpenSSL), `media_attempts` (up to 5 recent attempts with timings, codec, decoder, resolution/FPS, loss, drops, stalls and fallback reasons) and `last_probe`. |
+| Camera, push stream, audio | Preparation, preview and first-frame times, `webrtc` stats, `push_stream` counters (`ffmpeg_runs`, `snapshot_fallbacks`, `frames_sent`, `frame_errors`, `last_first_frame_ms`) and which audio targets accepted, skipped or failed. |
 
-If the TV moved, open the address repair prompt. If you need to pair again, compare the fingerprint on the TV before entering a new code. Review the file and filename before sharing. Crop local addresses and identifiers from screenshots. [Privacy](PRIVACY.md)
+**On demand:** administrators can call the response-only `herald.collect_diagnostics` in **Developer tools → Actions**, optionally with `run_probe: true` and an explicit TV to run the offline media self-test when no camera is showing. For a GitHub issue, copy only the TV’s nested `diagnostics` object (not the outer device ID) and review it. If the TV moved, use the address repair; if you re-pair, compare the fingerprint first. Crop local addresses and identifiers from screenshots. [Privacy](PRIVACY.md)

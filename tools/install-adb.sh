@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Usage: install-adb.sh <serial | host[:port]> [--apk file] [--start-receiving] [--port n]
+# Usage: install-adb.sh <serial | host[:port]> [--apk file] [--start-receiving] [--port n] [--bootstrap] [--bootstrap-client name]
 set -euo pipefail
 fail() { echo "$*" >&2; exit 1; }
-usage() { fail "usage: $0 <serial | host[:port]> [--apk file] [--start-receiving] [--port 1024-65535]"; }
+usage() { fail "usage: $0 <serial | host[:port]> [--apk file] [--start-receiving] [--port 1024-65535] [--bootstrap] [--bootstrap-client name]"; }
 [[ $# -gt 0 && $1 != -* && -n $1 ]] || usage
 serial=$1
 shift
 apk=$(dirname "$0")/../out/herald.apk
 native_port=7979
 start=false
+bootstrap=false
+has_bootstrap_client=false
+bootstrap_client=
 while (($#)); do
     case $1 in
         --apk) [[ $# -ge 2 ]] || usage; apk=$2; shift 2 ;;
@@ -18,9 +21,29 @@ while (($#)); do
             native_port=$((10#$2))
             ((native_port >= 1024 && native_port <= 65535)) || usage
             shift 2 ;;
+        --bootstrap) bootstrap=true; shift ;;
+        --bootstrap-client)
+            [[ $# -ge 2 && -n $2 ]] || usage
+            bootstrap=true
+            has_bootstrap_client=true
+            bootstrap_client=$2
+            shift 2 ;;
         *) usage ;;
     esac
 done
+if [[ $bootstrap == true && $start == false ]]; then
+    usage
+fi
+trimmed_client=
+if [[ $has_bootstrap_client == true ]]; then
+    trimmed_client=$(python3 -c '
+import sys
+name = sys.argv[1].strip()
+if not name or len(name) > 64 or any(ord(c) < 32 or ord(c) == 127 for c in name):
+    sys.exit(1)
+print(name, end="")
+' "$bootstrap_client") || fail "invalid --bootstrap-client (must be 1-64 printable characters)"
+fi
 [ -r "$apk" ] || fail "APK is unreadable: $apk"
 # The SDK tools can read versionName directly. With only platform-tools, verify the
 # installed base APK byte-for-byte before trusting its package-manager versionName.
@@ -129,3 +152,36 @@ if info.get("app") != "herald" or info.get("version") != sys.argv[1]:
     sys.exit("running Herald version differs from the installed package")
 print("Herald", sys.argv[1], "is responding")
 ' "$version"
+
+if [[ $bootstrap == false ]]; then exit 0; fi
+
+printf '%s' "$info" | python3 -c '
+import json, sys
+if json.load(sys.stdin).get("remote_pairing_v1") is not True:
+    sys.exit("installed Herald does not support remote_pairing_v1")
+'
+bootstrap_material=$(python3 -c '
+import base64, hashlib, secrets
+secret = "hb_" + base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+nonce = secrets.token_hex(16)
+digest = hashlib.sha256(("bootstrap\0" + secret).encode("utf-8")).hexdigest()
+print(f"{secret}\t{digest}\t{nonce}")
+')
+IFS=$'\t' read -r bootstrap_secret bootstrap_hash bootstrap_nonce <<<"$bootstrap_material"
+broadcast_cmd=(am broadcast -a "$pkg.action.ARM_BOOTSTRAP" -n "$pkg/.ShellReceiver" --es hash "$bootstrap_hash" --es nonce "$bootstrap_nonce" --ei ttl 600)
+if [[ $has_bootstrap_client == true ]]; then
+    quoted_client=$(python3 -c 'import shlex, sys; print(shlex.quote(sys.argv[1]))' "$trimmed_client")
+    broadcast_cmd+=(--es client "$quoted_client")
+fi
+bootstrap_result=$(device shell "${broadcast_cmd[@]}")
+[[ $bootstrap_result =~ result=-1([^0-9]|$) ]] || fail "bootstrap arming refused (device may already be paired)"
+grouped_fp=$(python3 -c '
+import sys
+fp = sys.argv[1][:16].upper()
+print(" ".join(fp[i:i+4] for i in range(0, 16, 4)))
+' "${cert%% *}")
+printf 'Bootstrap secret (one-time, expires in 600s, unpaired devices only): %s\n' "$bootstrap_secret"
+printf 'TLS fingerprint: %s\n' "$grouped_fp"
+if [[ $has_bootstrap_client == true ]]; then
+    printf 'Bound client: %s\n' "$trimmed_client"
+fi

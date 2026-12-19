@@ -1,0 +1,1557 @@
+/**
+ * Hardened OpenSSH (`ssh` / `sftp`) argv-only transport for LG webOS
+ * Developer Mode (`prisoner@<tv>:9922`) and rooted `webosbrew` Homebrew
+ * Channel (`root@<tv>:22`).
+ *
+ * Strictly invokes `child_process.spawn` with `{ shell: false }`, enforces
+ * `0600` non-symlink private keys, per-TV TOFU `known_hosts` pinning,
+ * `"--"` option termination before `${user}@${host}`, strict input allowlists,
+ * POSIX single-quoting of every dynamic remote argument, streaming Luna
+ * `dev/install` / `dev/remove` early termination, and `finally`-guaranteed
+ * remote temp cleanup.
+ *
+ * Zero third-party dependencies — Node.js built-ins only (`>= 20`).
+ */
+
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+import {
+  HERALD_SERVICE_ID,
+  INITD_HERALD_RECEIVER_SCRIPT,
+  WEBOSBREW_ELEVATE_BIN,
+  WEBOSBREW_INITD_PATH,
+} from "./homebrew_scripts.mjs";
+import { PACKAGE_ID_REGEX } from "./ipk_inspector.mjs";
+
+export const SSH_ERROR_CODES = Object.freeze({
+  HOST_KEY_MISMATCH: "HOST_KEY_MISMATCH",
+  AUTH_FAILED: "AUTH_FAILED",
+  CONNECTION_REFUSED: "CONNECTION_REFUSED",
+  CONNECTION_TIMEOUT: "CONNECTION_TIMEOUT",
+  LEGACY_SSH_NEGOTIATION_FAILED: "LEGACY_SSH_NEGOTIATION_FAILED",
+  IPKG_INSTALL_FAILED: "IPKG_INSTALL_FAILED",
+  INSUFFICIENT_STORAGE: "INSUFFICIENT_STORAGE",
+  DEVMODE_PERMISSION_DENIED: "DEVMODE_PERMISSION_DENIED",
+  INSTALL_FAILED: "INSTALL_FAILED",
+  REMOVE_FAILED: "REMOVE_FAILED",
+  LAUNCH_FAILED: "LAUNCH_FAILED",
+  ROOT_REQUIRED: "ROOT_REQUIRED",
+  INVALID_ARGUMENT: "INVALID_ARGUMENT",
+});
+
+const HOSTNAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
+const USER_REGEX = /^[a-z_][a-z0-9_-]{0,31}$/;
+const REMOTE_FILENAME_REGEX = /^[A-Za-z0-9._-]{1,128}$/;
+const REMOTE_DIR_REGEX = /^\/[A-Za-z0-9._/-]{0,255}$/;
+const SESSION_TOKEN_REGEX = /^[A-Za-z0-9._+/=-]{8,256}$/;
+
+const MAX_CAPTURE_BYTES = 1024 * 1024; // 1 MiB cap per stream
+const SIGKILL_GRACE_MS = 2000;
+
+const LIST_APPS_URIS = Object.freeze([
+  "luna://com.webos.applicationManager/dev/listApps",
+  "luna://com.webos.service.applicationmanager/dev/listApps",
+  "luna://com.webos.applicationManager/listLaunchPoints",
+]);
+
+function createSshError(code, message, extra = {}) {
+  const err = new Error(message);
+  err.code = code;
+  Object.assign(err, extra);
+  return err;
+}
+
+function validateHost(host) {
+  if (typeof host !== "string" || host.length === 0) {
+    throw createSshError(SSH_ERROR_CODES.INVALID_ARGUMENT, "host must be a non-empty string");
+  }
+  if (host.startsWith("-")) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      `host must not start with "-": "${host}"`,
+    );
+  }
+  if (/[\0\r\n\s]/.test(host)) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      "host must not contain whitespace or control characters",
+    );
+  }
+  if (net.isIP(host) !== 0) {
+    return host;
+  }
+  if (HOSTNAME_REGEX.test(host) && !host.includes("..")) {
+    return host;
+  }
+  throw createSshError(SSH_ERROR_CODES.INVALID_ARGUMENT, `Invalid host "${host}"`);
+}
+
+function validateUser(user) {
+  if (typeof user !== "string" || !USER_REGEX.test(user)) {
+    throw createSshError(SSH_ERROR_CODES.INVALID_ARGUMENT, `Invalid SSH username "${String(user)}"`);
+  }
+  return user;
+}
+
+function validatePort(port) {
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      `Invalid SSH port "${String(port)}" (expected integer 1..65535)`,
+    );
+  }
+  return port;
+}
+
+function validatePackageId(id, label) {
+  if (typeof id !== "string" || !PACKAGE_ID_REGEX.test(id)) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      `Invalid ${label} "${String(id)}"`,
+    );
+  }
+  return id;
+}
+
+function validateRemoteFilename(remoteFilename) {
+  if (
+    typeof remoteFilename !== "string" ||
+    !REMOTE_FILENAME_REGEX.test(remoteFilename) ||
+    remoteFilename === "." ||
+    remoteFilename === ".."
+  ) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      `Invalid remoteFilename "${String(remoteFilename)}"`,
+    );
+  }
+  return remoteFilename;
+}
+
+function validateRemoteDir(remoteDir) {
+  if (
+    typeof remoteDir !== "string" ||
+    !REMOTE_DIR_REGEX.test(remoteDir) ||
+    remoteDir.includes("..")
+  ) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      `Invalid remoteDir "${String(remoteDir)}"`,
+    );
+  }
+  return remoteDir;
+}
+
+function validateSafeLocalPath(filePath, label) {
+  if (typeof filePath !== "string" || filePath.length === 0 || /[\0\r\n]/.test(filePath)) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      `Invalid ${label}: must be a non-empty path without control characters`,
+    );
+  }
+  return filePath;
+}
+
+/**
+ * Safely wrap a string as a single POSIX `/bin/sh` argument.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export function shellQuotePosix(value) {
+  if (typeof value !== "string") {
+    throw createSshError(SSH_ERROR_CODES.INVALID_ARGUMENT, "shellQuotePosix requires a string");
+  }
+  if (value.includes("\0")) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      "shellQuotePosix rejects strings containing NUL bytes",
+    );
+  }
+  return `'${value.replace(/'/g, `'"'"'`)}'`;
+}
+
+/**
+ * Escape a local or remote file path for OpenSSH `sftp -b -` batch mode.
+ * Rejects NUL/CR/LF and escapes `\` and `"` inside double quotes.
+ *
+ * @param {string} value
+ * @returns {string}
+ */
+export function escapeSftpPath(value) {
+  if (typeof value !== "string" || value.length === 0) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      "escapeSftpPath requires a non-empty string",
+    );
+  }
+  if (/[\0\r\n]/.test(value)) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      "escapeSftpPath rejects NUL, CR, and LF characters",
+    );
+  }
+  const escaped = value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return `"${escaped}"`;
+}
+
+/**
+ * Construct hardened OpenSSH argv options for `ssh` or `sftp`.
+ *
+ * @param {{
+ *   port: number,
+ *   keyPath?: string|null,
+ *   knownHostsPath: string,
+ *   authMode?: "key"|"root_none",
+ *   connectTimeoutSec?: number,
+ *   forSftp?: boolean
+ * }} options
+ * @returns {string[]}
+ */
+export function buildSshBaseArgs({
+  port,
+  keyPath = null,
+  knownHostsPath,
+  authMode = "key",
+  connectTimeoutSec = 10,
+  forSftp = false,
+} = {}) {
+  validatePort(port);
+
+  if (
+    !Number.isInteger(connectTimeoutSec) ||
+    connectTimeoutSec < 1 ||
+    connectTimeoutSec > 300
+  ) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      `Invalid connectTimeoutSec "${String(connectTimeoutSec)}"`,
+    );
+  }
+
+  if (authMode !== "key" && authMode !== "root_none") {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      `Invalid authMode "${String(authMode)}" (expected "key" or "root_none")`,
+    );
+  }
+
+  validateSafeLocalPath(knownHostsPath, "knownHostsPath");
+  if (knownHostsPath.includes('"')) {
+    throw createSshError(
+      SSH_ERROR_CODES.INVALID_ARGUMENT,
+      "knownHostsPath must not contain double-quote characters",
+    );
+  }
+
+  let strictHostKeyChecking = "accept-new";
+  try {
+    const khStat = fs.lstatSync(knownHostsPath);
+    if (khStat.isSymbolicLink()) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Refusing symlinked knownHostsPath "${knownHostsPath}"`,
+      );
+    }
+    if (!khStat.isFile()) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `knownHostsPath is not a regular file: "${knownHostsPath}"`,
+      );
+    }
+    if (khStat.size > 0) {
+      strictHostKeyChecking = "yes";
+    }
+  } catch (err) {
+    if (err?.code === SSH_ERROR_CODES.INVALID_ARGUMENT) {
+      throw err;
+    }
+    if (err?.code !== "ENOENT") {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Unable to inspect knownHostsPath "${knownHostsPath}": ${err.message}`,
+      );
+    }
+  }
+
+  const args = forSftp ? ["-P", String(port)] : ["-p", String(port)];
+
+  if (authMode === "key") {
+    validateSafeLocalPath(keyPath, "keyPath");
+    let keyStat;
+    try {
+      keyStat = fs.lstatSync(keyPath);
+    } catch (err) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Unable to inspect SSH private key "${keyPath}": ${err.message}`,
+      );
+    }
+    if (keyStat.isSymbolicLink()) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Refusing symlinked SSH private key "${keyPath}"`,
+      );
+    }
+    if (!keyStat.isFile()) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `SSH private key is not a regular file: "${keyPath}"`,
+      );
+    }
+    if ((keyStat.mode & 0o077) !== 0) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `SSH private key "${keyPath}" must not be accessible by group or others (expected 0600)`,
+      );
+    }
+
+    args.push(
+      "-i",
+      keyPath,
+      "-o",
+      "IdentitiesOnly=yes",
+      "-o",
+      "PreferredAuthentications=publickey",
+    );
+  } else {
+    args.push("-o", "PreferredAuthentications=none,publickey");
+  }
+
+  const formattedKnownHosts = /\s/.test(knownHostsPath)
+    ? `UserKnownHostsFile="${knownHostsPath}"`
+    : `UserKnownHostsFile=${knownHostsPath}`;
+
+  args.push(
+    "-o",
+    "GlobalKnownHostsFile=/dev/null",
+    "-o",
+    formattedKnownHosts,
+    "-o",
+    `StrictHostKeyChecking=${strictHostKeyChecking}`,
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    `ConnectTimeout=${connectTimeoutSec}`,
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=2",
+    "-o",
+    "HostKeyAlgorithms=+ssh-rsa",
+    "-o",
+    "PubkeyAcceptedAlgorithms=+ssh-rsa",
+  );
+
+  return args;
+}
+
+/**
+ * Incrementally extract complete top-level JSON objects from a text stream
+ * starting at `fromIndex`. Handles nested braces, JSON string literals, and
+ * backslash escapes across multi-line pretty-printed or NDJSON Luna output.
+ */
+function extractLunaJsonObjects(rawText, fromIndex = 0) {
+  const events = [];
+  let depth = 0;
+  let start = -1;
+  let inString = false;
+  let escaped = false;
+  let lastConsumed = fromIndex;
+
+  for (let i = fromIndex; i < rawText.length; i += 1) {
+    const ch = rawText[i];
+
+    if (depth === 0) {
+      if (ch === "{") {
+        start = i;
+        depth = 1;
+        inString = false;
+        escaped = false;
+      } else {
+        lastConsumed = i + 1;
+      }
+      continue;
+    }
+
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === "{") {
+      depth += 1;
+    } else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        const slice = rawText.slice(start, i + 1);
+        try {
+          const parsed = JSON.parse(slice);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            events.push(parsed);
+          }
+        } catch {
+          // Ignore malformed non-JSON braced noise.
+        }
+        start = -1;
+        lastConsumed = i + 1;
+      }
+    }
+  }
+
+  const nextIndex = depth > 0 && start >= 0 ? start : lastConsumed;
+  return { events, nextIndex };
+}
+
+/**
+ * Parse a stream of one or more pretty-printed or NDJSON Luna JSON messages.
+ *
+ * @param {string} rawText
+ * @returns {Array<Record<string, any>>}
+ */
+export function parseLunaJsonStream(rawText) {
+  if (typeof rawText !== "string" || rawText.length === 0) {
+    return [];
+  }
+  return extractLunaJsonObjects(rawText, 0).events;
+}
+
+function classifySshStderr(stderr) {
+  const text = String(stderr || "");
+  if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|Offending .* key in/i.test(text)) {
+    return {
+      code: SSH_ERROR_CODES.HOST_KEY_MISMATCH,
+      message: "SSH host key mismatch detected (possible TV re-key or MITM)",
+    };
+  }
+  if (
+    /no matching (host key type|key exchange method|cipher|mac)|Unable to negotiate|no mutual signature algorithm|offer.*ssh-rsa/i.test(
+      text,
+    )
+  ) {
+    return {
+      code: SSH_ERROR_CODES.LEGACY_SSH_NEGOTIATION_FAILED,
+      message: "Legacy SSH algorithm negotiation failed with TV",
+    };
+  }
+  if (
+    /Permission denied|Authentication failed|Too many authentication failures|No more authentication methods/i.test(
+      text,
+    )
+  ) {
+    return {
+      code: SSH_ERROR_CODES.AUTH_FAILED,
+      message: "SSH authentication failed on TV",
+    };
+  }
+  if (/Connection refused/i.test(text)) {
+    return {
+      code: SSH_ERROR_CODES.CONNECTION_REFUSED,
+      message: "SSH connection refused by TV",
+    };
+  }
+  if (/Connection timed out|Operation timed out|timed out/i.test(text)) {
+    return {
+      code: SSH_ERROR_CODES.CONNECTION_TIMEOUT,
+      message: "SSH connection timed out",
+    };
+  }
+  return null;
+}
+
+function isLunaFailureEvent(ev) {
+  if (!ev || typeof ev !== "object") {
+    return false;
+  }
+  if (ev.returnValue === false) {
+    return true;
+  }
+  if (typeof ev.errorCode === "number" && ev.errorCode < 0) {
+    return true;
+  }
+  if (ev.details && typeof ev.details.errorCode === "number" && ev.details.errorCode < 0) {
+    return true;
+  }
+  if (ev.statusValue === 31 || (typeof ev.statusValue === "number" && ev.statusValue < 0)) {
+    return true;
+  }
+  if (
+    ev.details &&
+    typeof ev.details.state === "string" &&
+    /fail|error|abort|cancel/i.test(ev.details.state)
+  ) {
+    return true;
+  }
+  if (typeof ev.statusText === "string" && /fail|error/i.test(ev.statusText)) {
+    return true;
+  }
+  return false;
+}
+
+function extractEventDiagnostics(ev, stderr) {
+  const parts = [];
+  if (ev && typeof ev === "object") {
+    if (typeof ev.errorText === "string" && ev.errorText.trim()) {
+      parts.push(ev.errorText.trim());
+    }
+    if (ev.details && typeof ev.details === "object") {
+      if (typeof ev.details.reason === "string" && ev.details.reason.trim()) {
+        parts.push(ev.details.reason.trim());
+      }
+      if (typeof ev.details.errorMessage === "string" && ev.details.errorMessage.trim()) {
+        parts.push(ev.details.errorMessage.trim());
+      }
+      if (typeof ev.details.state === "string" && ev.details.state.trim()) {
+        parts.push(ev.details.state.trim());
+      }
+    }
+    if (typeof ev.statusText === "string" && ev.statusText.trim()) {
+      parts.push(ev.statusText.trim());
+    }
+  }
+  if (typeof stderr === "string" && stderr.trim()) {
+    parts.push(stderr.trim());
+  }
+  return parts.join("; ");
+}
+
+function mapInstallFailureCode(diagText) {
+  if (/insufficient.*storage|no space left|not enough space|disk full|enospc/i.test(diagText)) {
+    return SSH_ERROR_CODES.INSUFFICIENT_STORAGE;
+  }
+  if (
+    /permission denied|access denied|not allowed|denied method call|developer mode|devmode|unauthorized/i.test(
+      diagText,
+    )
+  ) {
+    return SSH_ERROR_CODES.DEVMODE_PERMISSION_DENIED;
+  }
+  if (/ipkg|opkg|failed_ipkg|invalid ipk|corrupt.*package/i.test(diagText)) {
+    return SSH_ERROR_CODES.IPKG_INSTALL_FAILED;
+  }
+  return SSH_ERROR_CODES.INSTALL_FAILED;
+}
+
+/**
+ * Classify streaming Luna `dev/install` JSON events and SSH stderr/exitCode.
+ * Fails closed whenever no terminal success message was observed.
+ *
+ * @param {Array<Record<string, any>>} events
+ * @param {string} [stderr]
+ * @param {number|null} [exitCode]
+ * @returns {{
+ *   ok: boolean,
+ *   terminal: boolean,
+ *   state: string,
+ *   code: string|null,
+ *   message: string,
+ *   event: Record<string, any>|null
+ * }}
+ */
+export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = null) {
+  const list = Array.isArray(events) ? events : [];
+  let failureEvent = null;
+  let successEvent = null;
+
+  for (const ev of list) {
+    if (!ev || typeof ev !== "object") {
+      continue;
+    }
+    if (isLunaFailureEvent(ev)) {
+      failureEvent = ev;
+      break;
+    }
+    const stateLower =
+      ev.details && typeof ev.details.state === "string"
+        ? ev.details.state.trim().toLowerCase()
+        : "";
+    if (stateLower === "installed" || ev.statusValue === 30) {
+      successEvent = ev;
+    }
+  }
+
+  if (failureEvent) {
+    const diagText = extractEventDiagnostics(failureEvent, stderr);
+    const code = mapInstallFailureCode(diagText);
+    return {
+      ok: false,
+      terminal: true,
+      state:
+        failureEvent.details && typeof failureEvent.details.state === "string"
+          ? failureEvent.details.state
+          : "install failed",
+      code,
+      message: diagText || "webOS dev/install reported failure",
+      event: failureEvent,
+    };
+  }
+
+  if (successEvent) {
+    return {
+      ok: true,
+      terminal: true,
+      state:
+        successEvent.details && typeof successEvent.details.state === "string"
+          ? successEvent.details.state
+          : "installed",
+      code: null,
+      message: "Package installed",
+      event: successEvent,
+    };
+  }
+
+  const sshFailure = classifySshStderr(stderr);
+  const lastEvent = list.length > 0 ? list[list.length - 1] : null;
+  const lastState =
+    lastEvent?.details && typeof lastEvent.details.state === "string"
+      ? lastEvent.details.state
+      : "incomplete";
+
+  if (sshFailure) {
+    return {
+      ok: false,
+      terminal: false,
+      state: lastState,
+      code: sshFailure.code,
+      message: sshFailure.message,
+      event: lastEvent,
+    };
+  }
+
+  const diagText = extractEventDiagnostics(lastEvent, stderr);
+  const fallbackCode = diagText
+    ? mapInstallFailureCode(diagText)
+    : SSH_ERROR_CODES.INSTALL_FAILED;
+
+  return {
+    ok: false,
+    terminal: false,
+    state: lastState,
+    code: fallbackCode,
+    message:
+      diagText ||
+      `webOS dev/install ended without a terminal installed event (exit code ${String(exitCode)})`,
+    event: lastEvent,
+  };
+}
+
+function classifyLunaRemoveOutput(events = [], stderr = "", exitCode = null) {
+  const list = Array.isArray(events) ? events : [];
+  let failureEvent = null;
+  let successEvent = null;
+
+  for (const ev of list) {
+    if (!ev || typeof ev !== "object") {
+      continue;
+    }
+    if (isLunaFailureEvent(ev)) {
+      failureEvent = ev;
+      break;
+    }
+    const stateLower =
+      ev.details && typeof ev.details.state === "string"
+        ? ev.details.state.trim().toLowerCase()
+        : "";
+    if (stateLower === "removed" || ev.statusValue === 30) {
+      successEvent = ev;
+    }
+  }
+
+  if (failureEvent) {
+    const diagText = extractEventDiagnostics(failureEvent, stderr);
+    const code = /permission denied|access denied|denied method call|devmode/i.test(diagText)
+      ? SSH_ERROR_CODES.DEVMODE_PERMISSION_DENIED
+      : SSH_ERROR_CODES.REMOVE_FAILED;
+    return {
+      ok: false,
+      terminal: true,
+      state:
+        failureEvent.details && typeof failureEvent.details.state === "string"
+          ? failureEvent.details.state
+          : "remove failed",
+      code,
+      message: diagText || "webOS dev/remove reported failure",
+      event: failureEvent,
+    };
+  }
+
+  if (successEvent) {
+    return {
+      ok: true,
+      terminal: true,
+      state:
+        successEvent.details && typeof successEvent.details.state === "string"
+          ? successEvent.details.state
+          : "removed",
+      code: null,
+      message: "Package removed",
+      event: successEvent,
+    };
+  }
+
+  const sshFailure = classifySshStderr(stderr);
+  if (sshFailure) {
+    return {
+      ok: false,
+      terminal: false,
+      state: "incomplete",
+      code: sshFailure.code,
+      message: sshFailure.message,
+      event: list.length > 0 ? list[list.length - 1] : null,
+    };
+  }
+
+  const diagText = extractEventDiagnostics(list[list.length - 1] || null, stderr);
+  return {
+    ok: false,
+    terminal: false,
+    state: "incomplete",
+    code: SSH_ERROR_CODES.REMOVE_FAILED,
+    message:
+      diagText ||
+      `webOS dev/remove ended without a terminal removed event (exit code ${String(exitCode)})`,
+    event: list.length > 0 ? list[list.length - 1] : null,
+  };
+}
+
+export class WebosSshTransport {
+  /**
+   * @param {{
+   *   mode?: "devmode"|"homebrew_root",
+   *   host: string,
+   *   port?: number,
+   *   user?: string,
+   *   keyPath?: string|null,
+   *   knownHostsPath: string,
+   *   authMode?: "key"|"root_none",
+   *   sshBin?: string,
+   *   sftpBin?: string,
+   *   connectTimeoutSec?: number
+   * }} options
+   */
+  constructor({
+    mode = "devmode",
+    host,
+    port,
+    user,
+    keyPath = null,
+    knownHostsPath,
+    authMode,
+    sshBin = "ssh",
+    sftpBin = "sftp",
+    connectTimeoutSec = 10,
+  } = {}) {
+    if (mode !== "devmode" && mode !== "homebrew_root") {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Invalid transport mode "${String(mode)}" (expected "devmode" or "homebrew_root")`,
+      );
+    }
+
+    const resolvedPort = port ?? (mode === "homebrew_root" ? 22 : 9922);
+    const resolvedUser = user ?? (mode === "homebrew_root" ? "root" : "prisoner");
+    const resolvedAuthMode = authMode ?? (mode === "homebrew_root" && !keyPath ? "root_none" : "key");
+
+    this.mode = mode;
+    this.host = validateHost(host);
+    this.port = validatePort(resolvedPort);
+    this.user = validateUser(resolvedUser);
+    this.authMode = resolvedAuthMode;
+    this.keyPath = keyPath === null || keyPath === undefined ? null : validateSafeLocalPath(keyPath, "keyPath");
+    this.knownHostsPath = validateSafeLocalPath(knownHostsPath, "knownHostsPath");
+    this.sshBin = validateSafeLocalPath(sshBin, "sshBin");
+    this.sftpBin = validateSafeLocalPath(sftpBin, "sftpBin");
+
+    if (
+      !Number.isInteger(connectTimeoutSec) ||
+      connectTimeoutSec < 1 ||
+      connectTimeoutSec > 300
+    ) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Invalid connectTimeoutSec "${String(connectTimeoutSec)}"`,
+      );
+    }
+    this.connectTimeoutSec = connectTimeoutSec;
+
+    if (this.authMode !== "key" && this.authMode !== "root_none") {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Invalid authMode "${String(this.authMode)}"`,
+      );
+    }
+    if (this.authMode === "key" && !this.keyPath) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        'keyPath is required when authMode is "key"',
+      );
+    }
+  }
+
+  _buildBaseArgs(forSftp) {
+    return buildSshBaseArgs({
+      port: this.port,
+      keyPath: this.keyPath,
+      knownHostsPath: this.knownHostsPath,
+      authMode: this.authMode,
+      connectTimeoutSec: this.connectTimeoutSec,
+      forSftp,
+    });
+  }
+
+  _spawnProcess(
+    bin,
+    argv,
+    { stdinText = null, timeoutMs = 15_000, onStdout = null, redactOutput = false } = {},
+  ) {
+    return new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = spawn(bin, argv, {
+          shell: false,
+          stdio: ["pipe", "pipe", "pipe"],
+        });
+      } catch (err) {
+        reject(
+          createSshError(
+            SSH_ERROR_CODES.CONNECTION_REFUSED,
+            `Failed to spawn "${bin}": ${err.message}`,
+          ),
+        );
+        return;
+      }
+
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      let timedOut = false;
+      let terminatedEarly = false;
+      let hasCallbackError = false;
+      let callbackError;
+      let killEscalationTimer = null;
+
+      const scheduleSigkill = () => {
+        if (killEscalationTimer !== null) {
+          return;
+        }
+        killEscalationTimer = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // Process already exited.
+          }
+        }, SIGKILL_GRACE_MS);
+        killEscalationTimer.unref?.();
+      };
+
+      const terminateEarly = () => {
+        if (terminatedEarly || settled) {
+          return;
+        }
+        terminatedEarly = true;
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // Process already exited.
+        }
+        scheduleSigkill();
+      };
+
+      const timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        timedOut = true;
+        try {
+          child.kill("SIGTERM");
+        } catch {
+          // Ignore.
+        }
+        scheduleSigkill();
+      }, timeoutMs);
+      timer.unref?.();
+
+      const clearAllTimers = () => {
+        clearTimeout(timer);
+        if (killEscalationTimer !== null) {
+          clearTimeout(killEscalationTimer);
+          killEscalationTimer = null;
+        }
+      };
+
+      child.stdin.on("error", () => {
+        // Ignore EPIPE if child exits before consuming stdin.
+      });
+
+      if (stdinText !== null) {
+        child.stdin.write(stdinText);
+      }
+      child.stdin.end();
+
+      child.stdout.on("data", (chunk) => {
+        const text = chunk.toString("utf8");
+        if (stdout.length < MAX_CAPTURE_BYTES) {
+          stdout += text.slice(0, MAX_CAPTURE_BYTES - stdout.length);
+        }
+        if (typeof onStdout === "function" && !hasCallbackError && !settled) {
+          try {
+            onStdout(text, terminateEarly);
+          } catch (cbErr) {
+            hasCallbackError = true;
+            callbackError = cbErr;
+            try {
+              child.kill("SIGTERM");
+            } catch {
+              // Ignore.
+            }
+            scheduleSigkill();
+          }
+        }
+      });
+
+      child.stderr.on("data", (chunk) => {
+        const text = chunk.toString("utf8");
+        if (stderr.length < MAX_CAPTURE_BYTES) {
+          stderr += text.slice(0, MAX_CAPTURE_BYTES - stderr.length);
+        }
+      });
+
+      child.on("error", (err) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearAllTimers();
+        reject(
+          createSshError(
+            SSH_ERROR_CODES.CONNECTION_REFUSED,
+            `Error launching "${bin}": ${err.message}`,
+          ),
+        );
+      });
+
+      child.on("close", (code, signal) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearAllTimers();
+        if (hasCallbackError) {
+          reject(callbackError);
+          return;
+        }
+        if (timedOut) {
+          const timeoutDetails = redactOutput
+            ? { exitCode: code, signal }
+            : { stdout, stderr, exitCode: code, signal };
+          reject(
+            createSshError(
+              SSH_ERROR_CODES.CONNECTION_TIMEOUT,
+              `SSH/SFTP command timed out after ${timeoutMs} ms`,
+              timeoutDetails,
+            ),
+          );
+          return;
+        }
+        resolve({
+          exitCode: code,
+          signal,
+          stdout,
+          stderr,
+          terminatedEarly,
+        });
+      });
+    });
+  }
+
+  async _runSsh(remoteCommand, { timeoutMs = 15_000, onStdout = null, redactOutput = false } = {}) {
+    const baseArgs = this._buildBaseArgs(false);
+    const argv = [...baseArgs, "--", `${this.user}@${this.host}`, remoteCommand];
+    return this._spawnProcess(this.sshBin, argv, { timeoutMs, onStdout, redactOutput });
+  }
+
+  _lunaBinPair() {
+    if (this.mode === "homebrew_root") {
+      return ["luna-send", "luna-send-pub"];
+    }
+    return ["luna-send-pub", "luna-send"];
+  }
+
+  async _runLunaSingleShot(uri, payloadObj, { timeoutMs = 15_000 } = {}) {
+    const payloadJson = JSON.stringify(payloadObj);
+    const [primaryBin, fallbackBin] = this._lunaBinPair();
+
+    const executeWith = (bin) =>
+      this._runSsh(`${bin} -n 1 ${shellQuotePosix(uri)} ${shellQuotePosix(payloadJson)}`, {
+        timeoutMs,
+      });
+
+    let result = await executeWith(primaryBin);
+    if (result.exitCode === 127 && result.stdout.trim().length === 0) {
+      result = await executeWith(fallbackBin);
+    }
+    return {
+      ...result,
+      events: parseLunaJsonStream(result.stdout),
+    };
+  }
+
+  async _runLunaStreaming(uri, payloadObj, { timeoutMs = 120_000, onProgress = null, isTerminal } = {}) {
+    const payloadJson = JSON.stringify(payloadObj);
+    const [primaryBin, fallbackBin] = this._lunaBinPair();
+
+    const executeWith = async (bin) => {
+      let buffer = "";
+      let cursor = 0;
+      const events = [];
+
+      const result = await this._runSsh(
+        `${bin} -i -f ${shellQuotePosix(uri)} ${shellQuotePosix(payloadJson)}`,
+        {
+          timeoutMs,
+          onStdout: (chunk, terminateEarly) => {
+            if (buffer.length < MAX_CAPTURE_BYTES) {
+              buffer += chunk.slice(0, MAX_CAPTURE_BYTES - buffer.length);
+            }
+            const extracted = extractLunaJsonObjects(buffer, cursor);
+            cursor = extracted.nextIndex;
+            for (const ev of extracted.events) {
+              events.push(ev);
+              if (typeof onProgress === "function") {
+                onProgress(ev);
+              }
+              if (typeof isTerminal === "function" && isTerminal(ev)) {
+                terminateEarly();
+              }
+            }
+          },
+        },
+      );
+
+      // Final flush in case trailing bytes completed at close.
+      if (cursor < buffer.length) {
+        const trailing = extractLunaJsonObjects(buffer, cursor);
+        for (const ev of trailing.events) {
+          events.push(ev);
+          if (typeof onProgress === "function") {
+            onProgress(ev);
+          }
+        }
+      }
+
+      return { ...result, events, binUsed: bin };
+    };
+
+    let result = await executeWith(primaryBin);
+    if (!result.terminatedEarly && result.exitCode === 127 && result.events.length === 0) {
+      result = await executeWith(fallbackBin);
+    }
+    return result;
+  }
+
+  async _cleanupRemoteFile(remotePath, timeoutMs = 10_000) {
+    try {
+      await this._runSsh(`rm -f -- ${shellQuotePosix(remotePath)}`, { timeoutMs });
+    } catch {
+      // Best-effort cleanup inside finally must not mask primary errors.
+    }
+  }
+
+  /**
+   * Upload a local regular file over OpenSSH `sftp -b -`.
+   *
+   * @param {string} localPath
+   * @param {string} remoteDir
+   * @param {string} remoteFilename
+   * @param {{ timeoutMs?: number }} [options]
+   */
+  async uploadFile(localPath, remoteDir, remoteFilename, { timeoutMs = 60_000 } = {}) {
+    validateSafeLocalPath(localPath, "localPath");
+    validateRemoteDir(remoteDir);
+    validateRemoteFilename(remoteFilename);
+
+    const resolvedLocalPath = path.resolve(localPath);
+    let localStat;
+    try {
+      localStat = fs.statSync(resolvedLocalPath);
+    } catch (err) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Local file not found "${resolvedLocalPath}": ${err.message}`,
+      );
+    }
+    if (!localStat.isFile()) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        `Local upload path is not a regular file: "${resolvedLocalPath}"`,
+      );
+    }
+
+    const normalizedDir = remoteDir === "/" ? "" : remoteDir.replace(/\/+$/, "");
+    const remotePath = `${normalizedDir}/${remoteFilename}`;
+    const baseArgs = this._buildBaseArgs(true);
+    const sftpDestination = net.isIPv6(this.host)
+      ? `${this.user}@[${this.host}]`
+      : `${this.user}@${this.host}`;
+
+    const argv = [...baseArgs, "-b", "-", "--", sftpDestination];
+    const batchScript = `-mkdir ${escapeSftpPath(remoteDir)}\nput ${escapeSftpPath(resolvedLocalPath)} ${escapeSftpPath(remotePath)}\n`;
+
+    const result = await this._spawnProcess(this.sftpBin, argv, {
+      stdinText: batchScript,
+      timeoutMs,
+    });
+
+    if (result.exitCode !== 0) {
+      const sshFailure = classifySshStderr(result.stderr);
+      if (sshFailure) {
+        throw createSshError(sshFailure.code, sshFailure.message, {
+          stderr: result.stderr,
+          exitCode: result.exitCode,
+        });
+      }
+      if (/no space left|disk full|enospc/i.test(result.stderr)) {
+        throw createSshError(
+          SSH_ERROR_CODES.INSUFFICIENT_STORAGE,
+          `SFTP upload failed due to insufficient storage: ${result.stderr.trim()}`,
+          { stderr: result.stderr, exitCode: result.exitCode },
+        );
+      }
+      throw createSshError(
+        SSH_ERROR_CODES.INSTALL_FAILED,
+        `SFTP upload failed (exit ${String(result.exitCode)}): ${result.stderr.trim()}`,
+        { stderr: result.stderr, exitCode: result.exitCode },
+      );
+    }
+
+    return {
+      localPath,
+      remoteDir,
+      remoteFilename,
+      remotePath,
+    };
+  }
+
+  /**
+   * Stage an `.ipk` via SFTP, install via streaming Luna `dev/install`,
+   * terminate immediately on terminal state, and always clean up the staged
+   * remote `.ipk` in `finally`.
+   *
+   * @param {string} localIpkPath
+   * @param {string} appId
+   * @param {{ onProgress?: (event: Record<string, any>) => void, timeoutMs?: number }} [options]
+   */
+  async installIpk(localIpkPath, appId, { onProgress = null, timeoutMs = 120_000 } = {}) {
+    validateSafeLocalPath(localIpkPath, "localIpkPath");
+    validatePackageId(appId, "appId");
+
+    const remoteDir = this.mode === "homebrew_root" ? "/tmp" : "/media/developer/temp";
+    const remoteFilename = `herald-${crypto.randomBytes(4).toString("hex")}.ipk`;
+    const remotePath = `${remoteDir}/${remoteFilename}`;
+
+    const deadlineMs = Date.now() + timeoutMs;
+
+    try {
+      await this.uploadFile(localIpkPath, remoteDir, remoteFilename, {
+        timeoutMs: Math.max(1000, Math.min(timeoutMs, 60_000)),
+      });
+
+      const remainingTimeoutMs = Math.max(1000, deadlineMs - Date.now());
+      const streamResult = await this._runLunaStreaming(
+        "luna://com.webos.appInstallService/dev/install",
+        {
+          id: appId,
+          ipkUrl: remotePath,
+          subscribe: true,
+        },
+        {
+          timeoutMs: remainingTimeoutMs,
+          onProgress,
+          isTerminal: (ev) => classifyLunaInstallOutput([ev], "", null).terminal,
+        },
+      );
+
+      const classification = classifyLunaInstallOutput(
+        streamResult.events,
+        streamResult.stderr,
+        streamResult.terminatedEarly ? 0 : streamResult.exitCode,
+      );
+
+      if (!classification.ok) {
+        throw createSshError(
+          classification.code || SSH_ERROR_CODES.INSTALL_FAILED,
+          classification.message,
+          {
+            events: streamResult.events,
+            stderr: streamResult.stderr,
+            exitCode: streamResult.exitCode,
+          },
+        );
+      }
+
+      return {
+        ok: true,
+        appId,
+        remotePath,
+        state: classification.state,
+        events: streamResult.events,
+      };
+    } finally {
+      await this._cleanupRemoteFile(remotePath, 10_000);
+    }
+  }
+
+  /**
+   * Uninstall an app via streaming Luna `dev/remove`.
+   *
+   * @param {string} appId
+   * @param {{ onProgress?: (event: Record<string, any>) => void, timeoutMs?: number }} [options]
+   */
+  async uninstallApp(appId, { onProgress = null, timeoutMs = 60_000 } = {}) {
+    validatePackageId(appId, "appId");
+
+    const streamResult = await this._runLunaStreaming(
+      "luna://com.webos.appInstallService/dev/remove",
+      {
+        id: appId,
+        subscribe: true,
+      },
+      {
+        timeoutMs,
+        onProgress,
+        isTerminal: (ev) => classifyLunaRemoveOutput([ev], "", null).terminal,
+      },
+    );
+
+    const classification = classifyLunaRemoveOutput(
+      streamResult.events,
+      streamResult.stderr,
+      streamResult.terminatedEarly ? 0 : streamResult.exitCode,
+    );
+
+    if (!classification.ok) {
+      throw createSshError(
+        classification.code || SSH_ERROR_CODES.REMOVE_FAILED,
+        classification.message,
+        {
+          events: streamResult.events,
+          stderr: streamResult.stderr,
+          exitCode: streamResult.exitCode,
+        },
+      );
+    }
+
+    return {
+      ok: true,
+      appId,
+      state: classification.state,
+      events: streamResult.events,
+    };
+  }
+
+  /**
+   * Launch an installed webOS app via `applicationManager/launch`.
+   * Succeeds ONLY when JSON `returnValue === true`.
+   *
+   * @param {string} appId
+   * @param {{ timeoutMs?: number }} [options]
+   */
+  async launchApp(appId, { timeoutMs = 15_000 } = {}) {
+    validatePackageId(appId, "appId");
+
+    const result = await this._runLunaSingleShot(
+      "luna://com.webos.applicationManager/launch",
+      { id: appId },
+      { timeoutMs },
+    );
+
+    const okEvent = result.events.find((ev) => ev && ev.returnValue === true);
+    if (okEvent) {
+      return {
+        ok: true,
+        appId,
+        response: okEvent,
+      };
+    }
+
+    const sshFailure = classifySshStderr(result.stderr);
+    if (sshFailure) {
+      throw createSshError(sshFailure.code, sshFailure.message, {
+        stderr: result.stderr,
+        exitCode: result.exitCode,
+      });
+    }
+
+    const lastEvent = result.events[result.events.length - 1] || null;
+    const diagText = extractEventDiagnostics(lastEvent, result.stderr);
+    throw createSshError(
+      SSH_ERROR_CODES.LAUNCH_FAILED,
+      diagText || `Failed to launch "${appId}" (no returnValue: true response)`,
+      { events: result.events, stderr: result.stderr, exitCode: result.exitCode },
+    );
+  }
+
+  /**
+   * List installed apps via `dev/listApps` with fallback to
+   * `com.webos.service.applicationmanager/dev/listApps` and
+   * `com.webos.applicationManager/listLaunchPoints`.
+   *
+   * @param {{ timeoutMs?: number }} [options]
+   */
+  async listApps({ timeoutMs = 15_000 } = {}) {
+    let lastErrorMessage = "No Luna app-listing method succeeded";
+    let sawPermissionDenied = false;
+
+    for (const uri of LIST_APPS_URIS) {
+      const result = await this._runLunaSingleShot(uri, {}, { timeoutMs });
+
+      const sshFailure = classifySshStderr(result.stderr);
+      if (sshFailure) {
+        throw createSshError(sshFailure.code, sshFailure.message, {
+          stderr: result.stderr,
+          exitCode: result.exitCode,
+        });
+      }
+
+      const validEvent = result.events.find(
+        (ev) =>
+          ev &&
+          ev.returnValue === true &&
+          (Array.isArray(ev.apps) || Array.isArray(ev.launchPoints)),
+      );
+
+      if (validEvent) {
+        const rawItems = Array.isArray(validEvent.apps)
+          ? validEvent.apps
+          : validEvent.launchPoints;
+        const apps = rawItems
+          .filter((item) => item && typeof item === "object" && typeof item.id === "string")
+          .map((item) => ({
+            id: item.id,
+            title: typeof item.title === "string" ? item.title : "",
+            version: typeof item.version === "string" ? item.version : "",
+            type: typeof item.type === "string" ? item.type : "",
+            raw: item,
+          }));
+        return {
+          ok: true,
+          source: uri,
+          apps,
+        };
+      }
+
+      const lastEv = result.events[result.events.length - 1] || null;
+      const diag = extractEventDiagnostics(lastEv, result.stderr);
+      if (diag) {
+        lastErrorMessage = diag;
+        if (/permission denied|access denied|denied method call/i.test(diag)) {
+          sawPermissionDenied = true;
+        }
+      }
+    }
+
+    throw createSshError(
+      sawPermissionDenied
+        ? SSH_ERROR_CODES.DEVMODE_PERMISSION_DENIED
+        : SSH_ERROR_CODES.INSTALL_FAILED,
+      lastErrorMessage,
+    );
+  }
+
+  /**
+   * Read the LG Developer Mode session token from
+   * `/var/luna/preferences/devmode_enabled` without logging or leaking it.
+   *
+   * @param {{ timeoutMs?: number }} [options]
+   * @returns {Promise<string>}
+   */
+  async readDevModeSessionToken({ timeoutMs = 10_000 } = {}) {
+    let result;
+    try {
+      result = await this._runSsh("cat /var/luna/preferences/devmode_enabled", {
+        timeoutMs,
+        redactOutput: true,
+      });
+    } catch (err) {
+      const code = err?.code || SSH_ERROR_CODES.CONNECTION_REFUSED;
+      const message =
+        code === SSH_ERROR_CODES.CONNECTION_TIMEOUT
+          ? `Timed out reading /var/luna/preferences/devmode_enabled after ${timeoutMs} ms`
+          : "Unable to read /var/luna/preferences/devmode_enabled from TV";
+      throw createSshError(code, message, {
+        exitCode: err?.exitCode,
+        signal: err?.signal,
+      });
+    }
+
+    if (result.exitCode !== 0) {
+      const sshFailure = classifySshStderr(result.stderr);
+      if (sshFailure) {
+        throw createSshError(sshFailure.code, sshFailure.message, {
+          exitCode: result.exitCode,
+        });
+      }
+      throw createSshError(
+        SSH_ERROR_CODES.DEVMODE_PERMISSION_DENIED,
+        "Unable to read /var/luna/preferences/devmode_enabled from TV",
+        { exitCode: result.exitCode },
+      );
+    }
+
+    const token = result.stdout.trim();
+    if (!SESSION_TOKEN_REGEX.test(token)) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        "DevMode session token read from TV failed format validation",
+      );
+    }
+
+    return token;
+  }
+
+  /**
+   * Elevate Herald's bundled JS service using `webosbrew` `elevate-service`.
+   * Fails closed with `ROOT_REQUIRED` outside `homebrew_root` mode.
+   *
+   * @param {{ serviceId?: string, timeoutMs?: number }} [options]
+   */
+  async elevateHeraldService({ serviceId = HERALD_SERVICE_ID, timeoutMs = 20_000 } = {}) {
+    if (this.mode !== "homebrew_root") {
+      throw createSshError(
+        SSH_ERROR_CODES.ROOT_REQUIRED,
+        "Service elevation requires homebrew_root SSH mode",
+      );
+    }
+    validatePackageId(serviceId, "serviceId");
+
+    const binQ = shellQuotePosix(WEBOSBREW_ELEVATE_BIN);
+    const svcQ = shellQuotePosix(serviceId);
+    const remoteCmd = `if [ ! -x ${binQ} ]; then printf 'elevate-service binary missing or not executable\\n' >&2; exit 127; fi; ${binQ} ${svcQ}`;
+
+    const result = await this._runSsh(remoteCmd, { timeoutMs });
+    if (result.exitCode !== 0) {
+      const sshFailure = classifySshStderr(result.stderr);
+      if (sshFailure) {
+        throw createSshError(sshFailure.code, sshFailure.message, {
+          stderr: result.stderr,
+          exitCode: result.exitCode,
+        });
+      }
+      throw createSshError(
+        SSH_ERROR_CODES.INSTALL_FAILED,
+        `elevate-service failed (exit ${String(result.exitCode)}): ${result.stderr.trim() || result.stdout.trim()}`,
+        { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode },
+      );
+    }
+
+    return {
+      ok: true,
+      serviceId,
+      stdout: result.stdout.trim(),
+      stderr: result.stderr.trim(),
+    };
+  }
+
+  /**
+   * Install `/var/lib/webosbrew/init.d/herald-receiver`, mark executable `0755`,
+   * run `restart`, and verify `status` exits 0 with `"running"`.
+   * Fails closed with `ROOT_REQUIRED` outside `homebrew_root` mode.
+   *
+   * @param {{ scriptContent?: string, timeoutMs?: number }} [options]
+   */
+  async installBootInitScript({
+    scriptContent = INITD_HERALD_RECEIVER_SCRIPT,
+    timeoutMs = 30_000,
+  } = {}) {
+    if (this.mode !== "homebrew_root") {
+      throw createSshError(
+        SSH_ERROR_CODES.ROOT_REQUIRED,
+        "Installing webosbrew init.d boot script requires homebrew_root SSH mode",
+      );
+    }
+    if (
+      typeof scriptContent !== "string" ||
+      scriptContent.length === 0 ||
+      scriptContent.includes("\0") ||
+      scriptContent.includes("\r")
+    ) {
+      throw createSshError(
+        SSH_ERROR_CODES.INVALID_ARGUMENT,
+        "scriptContent must be a non-empty LF-only POSIX shell script",
+      );
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-initd-"));
+    fs.chmodSync(tmpDir, 0o700);
+    const localScriptPath = path.join(tmpDir, "herald-receiver");
+
+    try {
+      fs.writeFileSync(localScriptPath, scriptContent, { encoding: "utf8", mode: 0o600 });
+
+      const remoteDir = path.posix.dirname(WEBOSBREW_INITD_PATH);
+      const remoteFilename = path.posix.basename(WEBOSBREW_INITD_PATH);
+
+      await this.uploadFile(localScriptPath, remoteDir, remoteFilename, {
+        timeoutMs: Math.min(timeoutMs, 20_000),
+      });
+
+      const initdQ = shellQuotePosix(WEBOSBREW_INITD_PATH);
+      const restartRes = await this._runSsh(`chmod 0755 ${initdQ} && ${initdQ} restart`, {
+        timeoutMs,
+      });
+      if (restartRes.exitCode !== 0) {
+        const sshFailure = classifySshStderr(restartRes.stderr);
+        if (sshFailure) {
+          throw createSshError(sshFailure.code, sshFailure.message, {
+            stderr: restartRes.stderr,
+            exitCode: restartRes.exitCode,
+          });
+        }
+        throw createSshError(
+          SSH_ERROR_CODES.INSTALL_FAILED,
+          `init.d restart failed (exit ${String(restartRes.exitCode)}): ${restartRes.stderr.trim() || restartRes.stdout.trim()}`,
+          { stdout: restartRes.stdout, stderr: restartRes.stderr, exitCode: restartRes.exitCode },
+        );
+      }
+
+      const statusRes = await this._runSsh(`${initdQ} status`, {
+        timeoutMs: Math.min(timeoutMs, 10_000),
+      });
+      if (statusRes.exitCode !== 0 || !/\brunning\b/i.test(statusRes.stdout)) {
+        const sshFailure = classifySshStderr(statusRes.stderr);
+        if (sshFailure) {
+          throw createSshError(sshFailure.code, sshFailure.message, {
+            stderr: statusRes.stderr,
+            exitCode: statusRes.exitCode,
+          });
+        }
+        throw createSshError(
+          SSH_ERROR_CODES.INSTALL_FAILED,
+          `init.d status check did not report running (exit ${String(statusRes.exitCode)}): ${statusRes.stdout.trim() || statusRes.stderr.trim()}`,
+          { stdout: statusRes.stdout, stderr: statusRes.stderr, exitCode: statusRes.exitCode },
+        );
+      }
+
+      return {
+        ok: true,
+        remotePath: WEBOSBREW_INITD_PATH,
+        statusOutput: statusRes.stdout.trim(),
+      };
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }
+}

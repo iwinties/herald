@@ -1,0 +1,515 @@
+{
+  "schema": 1,
+  "counts": {
+    "total": 74,
+    "free": 10,
+    "pro": 64,
+    "firstSet": 15
+  },
+  "looks": [
+    {
+      "id": "fanfare",
+      "name": "Fanfare",
+      "motif": "fanfare",
+      "code": "HT-PRME-FNFR",
+      "arrangement": "column",
+      "motion": {
+        "target": "rays",
+        "duration": 230,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "left center",
+        "kind": "ray_fan"
+      },
+      "palette": {
+        "bgHex": "#101D33",
+        "primaryHex": "#FFBE35",
+        "secondaryHex": "#FF6458",
+        "surfaceHex": "#263A55",
+        "caseBgHex": "#7A5E28",
+        "onPrimaryHex": "#101D33",
+        "inkHex": "#FFF6DC"
+      }
+    },
+    {
+      "id": "porcelain",
+      "name": "Porcelain",
+      "motif": "porcelain",
+      "code": "HT-PRME-PRCL",
+      "arrangement": "grid",
+      "motion": {
+        "target": "tile",
+        "duration": 235,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "center center",
+        "kind": "cap_settle"
+      },
+      "palette": {
+        "bgHex": "#EEEADE",
+        "primaryHex": "#245A4E",
+        "secondaryHex": "#E06939",
+        "surfaceHex": "#E6E4D6",
+        "caseBgHex": "#153033",
+        "onPrimaryHex": "#FFFFF4",
+        "inkHex": "#173F37"
+      }
+    },
+    {
+      "id": "index",
+      "name": "Index",
+      "motif": "index",
+      "code": "HT-PRME-NDEX",
+      "arrangement": "column",
+      "motion": {
+        "target": "row",
+        "duration": 235,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "center center",
+        "kind": "file_pull"
+      },
+      "palette": {
+        "bgHex": "#F9FBFF",
+        "primaryHex": "#244AD6",
+        "secondaryHex": "#FF7749",
+        "surfaceHex": "#E0E8FA",
+        "caseBgHex": "#152972",
+        "onPrimaryHex": "#FFFFFF",
+        "inkHex": "#132967"
+      }
+    },
+    {
+      "id": "canopy",
+      "name": "Canopy",
+      "motif": "canopy",
+      "code": "HT-PRME-CNPY",
+      "arrangement": "grid",
+      "motion": {
+        "target": "tile",
+        "duration": 230,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "stem",
+        "kind": "leaf_unfurl"
+      },
+      "palette": {
+        "bgHex": "#103F31",
+        "primaryHex": "#DFFF9B",
+        "secondaryHex": "#FFAE63",
+        "surfaceHex": "#225141",
+        "caseBgHex": "#6B7C56",
+        "onPrimaryHex": "#103F31",
+        "inkHex": "#F6F8DD"
+      }
+    },
+    {
+      "id": "whisper",
+      "name": "Whisper",
+      "motif": "whisper",
+      "code": "HT-PRME-WHSP",
+      "arrangement": "column",
+      "motion": {
+        "target": "rail",
+        "duration": 220,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "right center",
+        "kind": "rail_open"
+      },
+      "palette": {
+        "bgHex": "#14131F",
+        "primaryHex": "#D9CEFF",
+        "secondaryHex": "#AFA0EF",
+        "surfaceHex": "#3A3943",
+        "caseBgHex": "#686684",
+        "onPrimaryHex": "#14131F",
+        "inkHex": "#F8F6FF"
+      }
+    },
+    {
+      "id": "stereo",
+      "name": "Stereo",
+      "motif": "stereo",
+      "code": "HT-PRME-STRE",
+      "arrangement": "row",
+      "motion": {
+        "target": "needle",
+        "duration": 360,
+        "easing": "ease-out",
+        "origin": "bottom center",
+        "kind": "needle_swing"
+      },
+      "palette": {
+        "bgHex": "#30231E",
+        "primaryHex": "#FF9B49",
+        "secondaryHex": "#C78745",
+        "surfaceHex": "#D5BC9B",
+        "caseBgHex": "#7A4E31",
+        "onPrimaryHex": "#211713",
+        "inkHex": "#FFF0D7"
+      }
+    },
+    {
+      "id": "odeon",
+      "name": "Odeon",
+      "motif": "odeon",
+      "code": "HT-PRME-DECN",
+      "arrangement": "column",
+      "motion": {
+        "target": "none",
+        "duration": 0,
+        "easing": "linear",
+        "origin": "center center",
+        "kind": "still"
+      },
+      "palette": {
+        "bgHex": "#102E32",
+        "primaryHex": "#F0CC89",
+        "secondaryHex": "#B59965",
+        "surfaceHex": "#1A4447",
+        "caseBgHex": "#73654E",
+        "onPrimaryHex": "#102E32",
+        "inkHex": "#FFF3D8"
+      }
+    },
+    {
+      "id": "koi",
+      "name": "Koi",
+      "motif": "koi",
+      "code": "HT-PRME-KARP",
+      "arrangement": "column",
+      "motion": {
+        "target": "tail",
+        "duration": 370,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "50% 0px",
+        "kind": "tail_flick"
+      },
+      "palette": {
+        "bgHex": "#FAF2DE",
+        "primaryHex": "#A53729",
+        "secondaryHex": "#52758A",
+        "surfaceHex": "#E8DDC8",
+        "caseBgHex": "#502022",
+        "onPrimaryHex": "#FAF2DE",
+        "inkHex": "#233448"
+      }
+    },
+    {
+      "id": "departures",
+      "name": "Departures",
+      "motif": "departures",
+      "code": "HT-PRME-FLAP",
+      "arrangement": "column",
+      "motion": {
+        "target": "cell",
+        "duration": 170,
+        "stagger": 13,
+        "easing": "linear",
+        "origin": "center center",
+        "kind": "split_flap"
+      },
+      "palette": {
+        "bgHex": "#161918",
+        "primaryHex": "#FFCD52",
+        "secondaryHex": "#CD6831",
+        "surfaceHex": "#313634",
+        "caseBgHex": "#7A6535",
+        "onPrimaryHex": "#161918",
+        "inkHex": "#F8F1DD"
+      }
+    },
+    {
+      "id": "aperture",
+      "name": "Aperture",
+      "motif": "aperture",
+      "code": "HT-PRME-LENS",
+      "arrangement": "radial",
+      "motion": {
+        "target": "blades",
+        "duration": 280,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "center center",
+        "kind": "iris_step"
+      },
+      "palette": {
+        "bgHex": "#141321",
+        "primaryHex": "#86F6DB",
+        "secondaryHex": "#C793FF",
+        "surfaceHex": "#302A44",
+        "caseBgHex": "#427874",
+        "onPrimaryHex": "#141321",
+        "inkHex": "#FCF9FF"
+      }
+    },
+    {
+      "id": "bonbon",
+      "name": "Bonbon",
+      "motif": "bonbon",
+      "code": "HT-PRME-BNBN",
+      "arrangement": "grid",
+      "motion": {
+        "target": "tile",
+        "duration": 310,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "center center",
+        "kind": "candy_bounce"
+      },
+      "palette": {
+        "bgHex": "#482066",
+        "primaryHex": "#FFDA56",
+        "secondaryHex": "#FC8ACE",
+        "surfaceHex": "#663E89",
+        "caseBgHex": "#7A6B37",
+        "onPrimaryHex": "#482066",
+        "inkHex": "#FFF4FF"
+      }
+    },
+    {
+      "id": "extra-life",
+      "name": "Extra Life",
+      "motif": "extra_life",
+      "code": "HT-PRME-XLFE",
+      "arrangement": "row",
+      "motion": {
+        "target": "sprite",
+        "duration": 240,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "center center",
+        "kind": "sprite_hop"
+      },
+      "palette": {
+        "bgHex": "#19163B",
+        "primaryHex": "#F7D657",
+        "secondaryHex": "#74E9AE",
+        "surfaceHex": "#393361",
+        "caseBgHex": "#766937",
+        "onPrimaryHex": "#19163B",
+        "inkHex": "#F7D657"
+      }
+    },
+    {
+      "id": "cutout",
+      "name": "Cutout",
+      "motif": "cutout",
+      "code": "HT-PRME-CTUT",
+      "arrangement": "column",
+      "motion": {
+        "target": "row",
+        "duration": 190,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "center center",
+        "kind": "sticker_straighten"
+      },
+      "palette": {
+        "bgHex": "#FCF4D6",
+        "primaryHex": "#FE765E",
+        "secondaryHex": "#FE765E",
+        "surfaceHex": "#ADCAFF",
+        "caseBgHex": "#793D3A",
+        "onPrimaryHex": "#22211D",
+        "inkHex": "#22211D"
+      }
+    },
+    {
+      "id": "louver",
+      "name": "Louver",
+      "motif": "louver",
+      "code": "HT-PRME-SLAT",
+      "arrangement": "column",
+      "motion": {
+        "target": "slat",
+        "duration": 220,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "center top",
+        "kind": "slat_open"
+      },
+      "palette": {
+        "bgHex": "#10171C",
+        "primaryHex": "#64F7E3",
+        "secondaryHex": "#82A1AB",
+        "surfaceHex": "#303D48",
+        "caseBgHex": "#327978",
+        "onPrimaryHex": "#10171C",
+        "inkHex": "#F1FAFA"
+      }
+    },
+    {
+      "id": "form-club",
+      "name": "Form Club",
+      "motif": "form_club",
+      "code": "HT-PRME-FRMC",
+      "arrangement": "row",
+      "motion": {
+        "target": "hero",
+        "duration": 230,
+        "easing": "cubic-bezier(0.2, 0.75, 0.25, 1)",
+        "origin": "center center",
+        "kind": "shape_banner"
+      },
+      "palette": {
+        "bgHex": "#F8EED8",
+        "primaryHex": "#1C232E",
+        "secondaryHex": "#EC5134",
+        "surfaceHex": "#DDD4C0",
+        "caseBgHex": "#111724",
+        "onPrimaryHex": "#F8EED8",
+        "inkHex": "#182231"
+      }
+    }
+  ],
+  "acceptance": {
+    "indexPlum": {
+      "primaryHex": "#803AA6",
+      "caseBgHex": "#3F225B",
+      "folderBackHex": "#B38BCB",
+      "folderTabsHex": [
+        "#AC7FC6",
+        "#C4A6D8",
+        "#E1D4ED",
+        "#D2BDE3"
+      ],
+      "onPrimaryHex": "#FFFFFF"
+    },
+    "whisperPine": {
+      "bgHex": "#153732",
+      "bgChanged": true,
+      "surfaceHex": "#3A5753",
+      "opacityPct": 95,
+      "bgAlpha": 0.95
+    },
+    "whisper85": {
+      "bgHex": "#14131F",
+      "opacityPct": 85,
+      "bgAlpha": 0.85
+    },
+    "whisperPine85": {
+      "bgHex": "#153732",
+      "surfaceHex": "#3A5753",
+      "opacityPct": 85,
+      "bgAlpha": 0.85
+    }
+  },
+  "synthetic": {
+    "movieNightCard": {
+      "title": "Movie night",
+      "message": "Dim the lamps and close the shades?",
+      "buttons": [
+        "Start scene",
+        "Dismiss"
+      ],
+      "chipDefault": {
+        "text": "Lamps 70%",
+        "level": 70
+      },
+      "chipChanged": {
+        "text": "Lamps 15%",
+        "level": 15
+      },
+      "controlsDefault": [
+        {
+          "label": "Lamps",
+          "value": "70%",
+          "level": 70
+        },
+        {
+          "label": "Shades",
+          "value": "Open",
+          "level": 100
+        },
+        {
+          "label": "Fan",
+          "value": "Off",
+          "level": 0
+        },
+        {
+          "label": "Sound",
+          "value": "35%",
+          "level": 35
+        }
+      ],
+      "controlsChanged": [
+        {
+          "label": "Lamps",
+          "value": "15%",
+          "level": 15
+        },
+        {
+          "label": "Shades",
+          "value": "Closed",
+          "level": 0
+        },
+        {
+          "label": "Fan",
+          "value": "Off",
+          "level": 0
+        },
+        {
+          "label": "Sound",
+          "value": "35%",
+          "level": 35
+        }
+      ]
+    },
+    "laundryCard": {
+      "title": "Laundry is ready",
+      "message": "The washer finished its final rinse cycle in the utility room.",
+      "buttons": [
+        "Acknowledge",
+        "Remind later"
+      ]
+    }
+  },
+  "navigationChecks": {
+    "radial4": [
+      {
+        "dir": "up",
+        "result": {
+          "index": 0,
+          "pageChanged": false,
+          "action": null
+        }
+      },
+      {
+        "dir": "right",
+        "result": {
+          "index": 1,
+          "pageChanged": false,
+          "action": null
+        }
+      },
+      {
+        "dir": "down",
+        "result": {
+          "index": 2,
+          "pageChanged": false,
+          "action": null
+        }
+      },
+      {
+        "dir": "left",
+        "result": {
+          "index": 3,
+          "pageChanged": false,
+          "action": null
+        }
+      }
+    ],
+    "radial10PageNext": {
+      "index": 4,
+      "pageChanged": true,
+      "action": null
+    },
+    "pagedGrid10Down": {
+      "index": 4,
+      "pageChanged": true,
+      "action": null
+    },
+    "columnStepRight": {
+      "index": 0,
+      "pageChanged": false,
+      "action": "step_up"
+    },
+    "rowStepUp": {
+      "index": 0,
+      "pageChanged": false,
+      "action": "step_up"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+build_from:
+  amd64: "node:22-alpine"
+  aarch64: "node:22-alpine"
+labels:
+  org.opencontainers.image.title: "Herald webOS Installer"
+  org.opencontainers.image.description: "Home Assistant App/Add-on for sideloading Herald on LG webOS TVs and automatically renewing Developer Mode sessions"
+  org.opencontainers.image.source: "https://github.com/iwinties/herald"
+  org.opencontainers.image.licenses: "Apache-2.0"

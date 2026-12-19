@@ -2,6 +2,7 @@
 
 import asyncio
 import errno
+import json
 import socket
 import re
 
@@ -9,7 +10,11 @@ import aiohttp
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from yarl import URL
 
+MAX_DIAGNOSTICS_BYTES = 16384
+
 SAFE_ERRORS = {
+    "access denied",
+    "already paired",
     "app not found",
     "media session unavailable",
     "audio too large",
@@ -22,6 +27,7 @@ SAFE_ERRORS = {
     "bad clear",
     "bad client",
     "bad command",
+    "bad frame",
     "bad id",
     "bad image",
     "bad json",
@@ -33,6 +39,8 @@ SAFE_ERRORS = {
     "bad remote key",
     "bad request id",
     "bad request",
+    "bad role",
+    "bad secret",
     "bad settings",
     "bad source",
     "bad streams",
@@ -67,12 +75,14 @@ SAFE_ERRORS = {
     "screen off",
     "settings store failed",
     "shortcut off",
+    "shortcuts paused",
     "speech engine not ready",
     "store failed",
     "text is empty",
     "too many cards",
     "too many chips",
     "too many clients",
+    "too many invites",
     "too many looks",
     "too many request ids",
     "too many waiters",
@@ -84,9 +94,11 @@ SAFE_ERRORS = {
     "monitor conflict",
     "unknown card",
     "unknown category",
+    "unknown invite",
     "unknown look",
     "unknown path",
     "wrong code",
+    "wrong secret",
 }
 
 
@@ -177,6 +189,8 @@ class HeraldClient:
             if path == "events"
             else 30
             if path == "remote_keys/learn"
+            else 15
+            if path == "diagnostics/probe"
             else 10
         )
         try:
@@ -190,10 +204,26 @@ class HeraldClient:
                 timeout=aiohttp.ClientTimeout(total=deadline),
                 **kwargs,
             ) as response:
-                try:
-                    data = await response.json(content_type=None)
-                except ValueError:
-                    data = {}
+                if path in ("diagnostics", "diagnostics/probe"):
+                    if (
+                        response.content_length is not None
+                        and response.content_length > MAX_DIAGNOSTICS_BYTES
+                    ):
+                        raise ApiError(response.status, "request failed")
+                    buf = bytearray()
+                    async for chunk in response.content.iter_chunked(4096):
+                        if len(buf) + len(chunk) > MAX_DIAGNOSTICS_BYTES:
+                            raise ApiError(response.status, "request failed")
+                        buf.extend(chunk)
+                    try:
+                        data = json.loads(buf.decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError):
+                        data = {}
+                else:
+                    try:
+                        data = await response.json(content_type=None)
+                    except ValueError:
+                        data = {}
                 if not isinstance(data, dict) or not (
                     200 <= response.status < 300 and data.get("ok") is True
                 ):

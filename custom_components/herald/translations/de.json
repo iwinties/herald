@@ -32,13 +32,23 @@
         "title": "Fernseher hinzufügen",
         "data": {
           "host": "TV-Adresse",
-          "port": "Port"
+          "port": "Port",
+          "pairing_secret": "Kopplungsgeheimnis (optional)"
         },
-        "description": "Öffne auf dem Fernseher Herald → Einrichtung. Gib Host und Port getrennt ein."
+        "description": "Öffne auf dem Fernseher Herald → Einrichtung. Gib Host und Port getrennt ein.",
+        "data_description": {
+          "pairing_secret": "Füge ein einmaliges Installer-Bootstrap- oder Admin-Einladungsgeheimnis (hb_… oder hi_…) ein, um ohne Bildschirmcode zu koppeln. Leer lassen für einen 6-stelligen Code."
+        }
       },
       "confirm": {
         "title": "{name} koppeln",
-        "description": "Wecke den Fernseher unter {host}. Beim Fortfahren erscheint dort ein sechsstelliger Code."
+        "description": "Wecke den Fernseher unter {host}. Beim Fortfahren erscheint dort ein sechsstelliger Code.",
+        "data": {
+          "pairing_secret": "Kopplungsgeheimnis (optional)"
+        },
+        "data_description": {
+          "pairing_secret": "Füge ein einmaliges Installer-Bootstrap- oder Admin-Einladungsgeheimnis (hb_… oder hi_…) ein, um ohne Bildschirmcode zu koppeln. Leer lassen für einen 6-stelligen Code."
+        }
       },
       "code": {
         "title": "Kopplungscode vom TV eingeben",
@@ -58,7 +68,10 @@
       "other_app": "Eine andere App antwortete ohne HTTPS. Auch PiPup nutzt Port 7979. Wähle auf dem TV in Herald → Einrichtung „Port verwenden“ und gib den neuen Port hier ein.",
       "existing_code": "Der TV zeigt bereits einen Code. Nutze ihn nur, wenn du die Kopplung auf dem TV oder in Home Assistant gestartet hast. Warte sonst zwei Minuten und starte neu.",
       "overlay_required": "Erlaube auf Android TV unter Herald → Einrichtung Einblendungen über anderen Apps. Wähle auf Fire TV in Herald „Kopplung“ → „App oder Skript koppeln“ und versuche es hier mit dem angezeigten Code erneut.",
-      "pairing_locked": "Kopplung gesperrt. Versuche es in einer Minute erneut."
+      "pairing_locked": "Kopplung gesperrt. Versuche es in einer Minute erneut.",
+      "wrong_secret": "Dieses Kopplungsgeheimnis wurde nicht akzeptiert. Prüfe es und versuche es erneut.",
+      "already_paired": "Dieser Fernseher ist bereits gekoppelt. Nutze eine Einladung eines gekoppelten Administrators oder kopple mit einem 6-stelligen Code am Fernseher.",
+      "remote_pairing_unsupported": "Aktualisiere Herald auf diesem Fernseher, um Remote-Kopplungsgeheimnisse zu nutzen."
     },
     "abort": {
       "wrong_device": "Das ist nicht der gekoppelte Fernseher.",
@@ -109,14 +122,16 @@
           "adb_updates": "TV-App-Updates (ADB)",
           "adb_recovery": "Fernbedienungskürzel wiederherstellen (ADB)",
           "init": "Zurück zu Herald",
-          "adb_remote": "Fernbedienungstasten (ADB)"
+          "adb_remote": "Fernbedienungstasten (ADB)",
+          "offline_warnings": "Offline-Warnungen"
         },
         "menu_option_descriptions": {
           "remote_keys": "Kurzen oder langen Tastendruck zuweisen.",
           "tv_control": "Steuerung durch Home Assistant erlauben.",
           "adb_updates": "Updates und Wiederherstellung einrichten.",
           "adb_recovery": "Fernbedienungstasten über ADB wieder aktivieren.",
-          "adb_remote": "Automationen zusätzlich zur TV-Aktion ausführen."
+          "adb_remote": "Automationen zusätzlich zur TV-Aktion ausführen.",
+          "offline_warnings": "Warnen, wenn dieser TV nicht mehr antwortet."
         }
       },
       "studio": {
@@ -297,6 +312,17 @@
         },
         "submit": "Einstellungen speichern"
       },
+      "offline_warnings": {
+        "title": "Offline-Warnungen",
+        "description": "Home Assistant meldet eine Reparatur, wenn **{name}** 15 Minuten lang nicht antwortet, obwohl der Bildschirm an war. Schalte dies aus, wenn dieser TV oder Streaming-Stick beim Ausschalten vollständig vom Strom getrennt wird, etwa über einen Projektor, einen TV-USB-Anschluss oder eine schaltbare Steckdose.",
+        "data": {
+          "offline_warnings_enabled": "Warnen, wenn dieser TV nicht mehr antwortet"
+        },
+        "data_description": {
+          "offline_warnings_enabled": "Ausschalten, um die Warnung bei fehlender Antwort für diesen TV zu deaktivieren. Eine aktive Warnung wird sofort entfernt."
+        },
+        "submit": "Einstellungen speichern"
+      },
       "adb_updates": {
         "title": "TV-App-Updates (ADB)",
         "submit": "Einstellungen speichern",
@@ -471,21 +497,69 @@
       },
       "adb_remote": {
         "title": "Fernbedienungstasten (ADB)",
-        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Herald prüft die verfügbaren Tasten und erkennt die ausgewählten Tasten bei eingeschaltetem Fernseher. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
+        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Erkannte Tasten erstellen auf diesem TV Ereignisentitäten für Home-Assistant-Automationen — sie öffnen das HUD nicht ohne Automation, und Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
         "data": {
           "enabled": "Tasten über ADB erkennen",
           "port": "TCP-Port für ADB"
         }
       },
-      "adb_remote_source": {
+      "adb_remote_setup": {
         "title": "Fernbedienungstasten (ADB)",
+        "description": "Nur in vertrauenswürdigen Netzen verwenden. ADB gewährt Shell-Zugriff und kann Daten unverschlüsselt senden. Erkannte Tasten erstellen auf diesem TV Ereignisentitäten für Home-Assistant-Automationen — sie öffnen das HUD nicht ohne Automation, und Android führt weiterhin die normale Aktion jeder Taste aus. Zum Beenden ausschalten.\n\nADB · MD5 · {fingerprint}",
+        "data": {
+          "enabled": "Tasten über ADB erkennen",
+          "port": "TCP-Port für ADB"
+        }
+      },
+      "adb_remote_menu": {
+        "title": "Fernbedienungstasten (ADB)",
+        "description": "{status}\n\nErkannte Tasten erstellen auf diesem TV Ereignisentitäten für Home-Assistant-Automationen. Android führt weiterhin die normale Aktion jeder Taste aus.",
+        "menu_options": {
+          "adb_remote_detect": "Taste erkennen",
+          "adb_remote_remove": "Tasten entfernen",
+          "adb_remote_manual": "Tasten manuell wählen",
+          "adb_remote_setup": "Port und Überwachung",
+          "tv_settings": "Zurück zu den TV-Einstellungen"
+        },
+        "menu_option_descriptions": {
+          "adb_remote_detect": "Drücke innerhalb von 20 Sekunden eine Taste auf deiner Fernbedienung.",
+          "adb_remote_remove": "Überwachung für eine oder mehrere gespeicherte Tasten beenden.",
+          "adb_remote_manual": "Aus gemeldeten Eingabefähigkeiten wählen, wenn du nicht am TV bist.",
+          "adb_remote_setup": "ADB-Port ändern oder die Überwachung ausschalten."
+        }
+      },
+      "adb_remote_detect": {
+        "title": "Fernbedienungstaste erkennen (ADB)",
+        "description": "Lasse den TV-Bildschirm eingeschaltet. Wähle „Erkennung starten“ und drücke innerhalb von 20 Sekunden eine Taste auf der Fernbedienung (z. B. Zurück, Menü, Lautstärke, Medien oder eine Farbtaste, falls vorhanden). Android führt weiterhin die normale Aktion aus.\n\nAusgewählte Tasten: {buttons}",
+        "submit": "Erkennung starten"
+      },
+      "adb_remote_detected": {
+        "title": "Taste erkannt",
+        "description": "**{button}** auf {remote} erkannt.\n\nAusgewählte Tasten: {buttons}",
+        "menu_options": {
+          "adb_remote_save": "Tasten speichern",
+          "adb_remote_detect": "Weitere Taste erkennen",
+          "tv_settings": "Abbrechen"
+        }
+      },
+      "adb_remote_remove": {
+        "title": "Fernbedienungstasten entfernen (ADB)",
+        "description": "Wähle die Tasten aus, die nicht mehr überwacht werden sollen. Wenn alle Tasten entfernt werden, wird die ADB-Tastenerkennung ausgeschaltet.",
+        "data": {
+          "keys": "Zu entfernende Tasten"
+        },
+        "submit": "Auswahl entfernen"
+      },
+      "adb_remote_source": {
+        "title": "Fernbedienungseingang wählen (ADB)",
+        "description": "Wähle das von Android gemeldete Eingabegerät der Fernbedienung.",
         "data": {
           "node": "Fernbedienung"
         }
       },
       "adb_remote_keys": {
-        "title": "Fernbedienungstasten (ADB)",
-        "description": "Wähle mindestens eine Taste aus. Android führt weiterhin die normale Aktion aus, auch bei Zurück.",
+        "title": "Tasten manuell wählen (ADB)",
+        "description": "Wähle mindestens eine Taste aus. Bluetooth-Fernbedienungen melden oft Farb- oder Medientasten, die physisch fehlen — nutze im Zweifel „Taste erkennen“. Android führt weiterhin die normale Aktion aus, auch bei Zurück.",
         "data": {
           "keys": "Tasten"
         }
@@ -508,6 +582,7 @@
       "design_lookup": "Thema nicht verfügbar. Prüfe Code und Verbindung oder füge den vollständigen Code aus Design Studio ein.",
       "design_recheck": "Anpassungszeitraum oder Pro-Status geändert. Prüfe den Import vor der erneuten Bestätigung.",
       "design_update_detail": "Für Muster, Streifen, Hintergrundeffekte und Premiumtasten brauchst du Herald 0.8.0 oder neuer auf dem TV. Alternativ in Studio Free wählen.",
+      "design_update_motifs": "Aktualisiere Herald auf dem TV für gestaltete Look-Motive oder Look-Navigation oder wähle Free in Studio.",
       "design_update_typography": "Für einzelne Texteinstellungen Herald auf dem TV aktualisieren oder in Studio die kostenlose Variante nutzen.",
       "design_update_icons": "Für dauerhaft sichtbare Ecksymbole Herald auf dem TV auf mindestens 0.8.0 aktualisieren oder in Studio „When focused“ wählen.",
       "design_update_stops": "Für eigene Farbverlaufspunkte Herald auf dem TV aktualisieren oder in Studio „Reset stops“ wählen.",
@@ -533,6 +608,7 @@
       "pro_required": "Home-Assistant-Auslöser und mehrere Tasten erfordern Herald Pro.",
       "revision_changed": "Tastenbelegung am TV geändert. Öffne diesen Schritt erneut.",
       "invalid_key": "Der TV hat diese Taste abgelehnt.",
+      "shortcuts_paused": "Die Fernbedienungs-Kurzbefehle sind pausiert. Deaktiviere „Pause remote shortcuts“ am TV oder in Home Assistant und versuche es erneut.",
       "learning": "Der TV wartet bereits auf eine Taste. Versuche es gleich erneut.",
       "tv_unreachable": "Herald ist nicht erreichbar. Prüfe, ob der TV eingeschaltet ist und Herald empfängt. Versuche es erneut.",
       "monitor_id": "1–64 Buchstaben, Ziffern, Unterstriche, Punkte oder Bindestriche. Kein Punkt am Anfang.",
@@ -540,7 +616,10 @@
       "monitor_duplicate": "Für die zweite Kamera oder den zweiten Sensor eine andere Entität wählen.",
       "monitor_conflict": "Wähle eine freie ID für den verwalteten Monitor.",
       "monitor_seconds": "Ganze Sekunden von 10 bis 3600 angeben.",
-      "remote_unavailable": "Keine passende Fernbedienung gefunden. Prüfe die Verbindung, Herald Pro und den ADB-Eingabezugriff."
+      "remote_unavailable": "Keine passende Fernbedienung gefunden. Prüfe die Verbindung, Herald Pro und den ADB-Eingabezugriff.",
+      "tv_screen_off": "Schalte den TV-Bildschirm ein, bevor du Fernbedienungstasten erkennst.",
+      "no_adb_button": "In 20 Sekunden wurde keine unterstützte Taste erkannt. Manche Tasten (wie Ein/Aus, Home, Pfeiltasten, OK oder reine IR-TV-Tasten) werden nicht unterstützt oder erreichen Android nicht. Versuche eine andere Taste.",
+      "select_adb_button": "Wähle mindestens eine Taste aus."
     }
   },
   "issues": {
@@ -550,7 +629,13 @@
         "step": {
           "init": {
             "title": "Herald auf {name} erneut prüfen?",
-            "description": "Herald antwortet auf {name} seit 15 Minuten nicht, obwohl der TV an ist. Sende das Formular zur erneuten Prüfung ab. Sind ADB-Updates und Neustart aktiv, fordert Home Assistant auch einen Neustart an. Öffne sonst Herald auf dem TV. Der Empfang sollte weiterlaufen. Wähle bei Bedarf Einrichtung → Empfang starten. Die Ursache findest du unter Status → Letzter Stopp."
+            "description": "Herald antwortet auf {name} seit 15 Minuten nicht, obwohl der TV an ist. Sende das Formular zur erneuten Prüfung ab. Sind ADB-Updates und Neustart aktiv, fordert Home Assistant auch einen Neustart an. Öffne sonst Herald auf dem TV. Der Empfang sollte weiterlaufen. Wähle bei Bedarf Einrichtung → Empfang starten. Die Ursache findest du unter Status → Letzter Stopp.",
+            "data": {
+              "disable_offline_warnings": "Offline-Warnungen für diesen TV deaktivieren"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Nutze dies, wenn dieser TV oder Streaming-Stick vollständig stromlos geschaltet wird (etwa über einen Projektor oder USB-Anschluss). Du kannst die Warnungen unter Konfigurieren → TV-Einstellungen → Offline-Warnungen wieder einschalten."
+            }
           }
         },
         "error": {
@@ -608,7 +693,7 @@
         },
         "abort": {
           "unknown_entry": "Dieser TV ist nicht mehr in Home Assistant eingerichtet.",
-          "unsupported_edition": "Auf diesem TV läuft Herald für Tizen, daher werden keine Android-ADB-Reparaturen verwendet."
+          "unsupported_edition": "Auf diesem TV werden keine Android-ADB-Reparaturen verwendet."
         }
       }
     },
@@ -627,7 +712,7 @@
         },
         "abort": {
           "unknown_entry": "Dieser TV ist nicht mehr in Home Assistant eingerichtet.",
-          "unsupported_edition": "Auf diesem TV läuft Herald für Tizen, daher werden keine Android-ADB-Reparaturen verwendet."
+          "unsupported_edition": "Auf diesem TV werden keine Android-ADB-Reparaturen verwendet."
         }
       }
     },
@@ -646,7 +731,7 @@
         },
         "abort": {
           "unknown_entry": "Dieser TV ist nicht mehr in Home Assistant eingerichtet.",
-          "unsupported_edition": "Auf diesem TV läuft Herald für Tizen, daher werden keine Android-ADB-Reparaturen verwendet."
+          "unsupported_edition": "Auf diesem TV werden keine Android-ADB-Reparaturen verwendet."
         }
       }
     },
@@ -665,7 +750,7 @@
         },
         "abort": {
           "unknown_entry": "Dieser TV ist nicht mehr in Home Assistant eingerichtet.",
-          "unsupported_edition": "Auf diesem TV läuft Herald für Tizen, daher werden keine Android-ADB-Reparaturen verwendet."
+          "unsupported_edition": "Auf diesem TV werden keine Android-ADB-Reparaturen verwendet."
         }
       }
     },

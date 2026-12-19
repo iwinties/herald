@@ -546,6 +546,12 @@ final class CardBoard {
      *  once the backup view took over (T05), or null. */
     synchronized long videoMedia(CardSpec spec, String state, boolean afterFirstFrame, String failure,
             String fallback) {
+        return videoMedia(spec, state, afterFirstFrame, failure, fallback, 0);
+    }
+
+    /** Emits optional non-identifying diagnostic_seq (> 0) for exact herald_diag_v1 correlation. */
+    synchronized long videoMedia(CardSpec spec, String state, boolean afterFirstFrame, String failure,
+            String fallback, int diagnosticSeq) {
         Entry e = active.get(spec.id);
         if (e == null || e.spec != spec || !"showing".equals(e.state)) return -1;
         long ms = Math.max(0, clock.getAsLong() - e.accepted);
@@ -553,6 +559,7 @@ final class CardBoard {
         if (afterFirstFrame) fields.put("after_first_frame", true);
         if (failure != null && !"playing".equals(state)) fields.put("failure", failure);
         if (fallback != null) fields.put("fallback", fallback);
+        if (diagnosticSeq > 0) fields.put("diagnostic_seq", diagnosticSeq);
         if (cameraOrder == e.order) {
             if (fallback != null) camera.put("fallback", fallback);
             else camera.remove("fallback");
@@ -1257,6 +1264,15 @@ final class CardBoard {
                 "state", e.state, "priority", e.spec.priority, "remaining_s", e.deadline != Long.MAX_VALUE && "showing".equals(e.state)
                         ? Math.max(0, e.deadline - clock.getAsLong() + 999) / 1000 : null));
         return rows;
+    }
+
+    /** True iff any currently showing card carries a live video or camera wall. */
+    synchronized boolean hasActiveVideo() {
+        tick();
+        for (Entry e : active.values()) {
+            if ("showing".equals(e.state) && (e.spec.video != null || e.spec.wall != null)) return true;
+        }
+        return false;
     }
 
     synchronized Map<String, Object> status() {

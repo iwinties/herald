@@ -1,0 +1,909 @@
+(function () {
+  "use strict";
+
+  const state = {
+    ingress: false,
+    defaultRepo: "iwinties/herald",
+    savedTvs: [],
+    discoveredTvs: [],
+    selectedHost: "",
+    selectedTvId: "",
+    selectedMode: "devmode",
+    lastProbe: null,
+    devModeHealth: null,
+    activeJobTimer: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function setStatus(el, text, cls) {
+    el.textContent = text || "";
+    el.className = cls ? `status-line ${cls}` : "status-line";
+  }
+
+  function clearChildren(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  async function apiRequest(relPath, options) {
+    const opts = options || {};
+    const method = (opts.method || "GET").toUpperCase();
+    const headers = Object.assign({}, opts.headers || {});
+    if (method === "POST" || method === "DELETE") {
+      headers["X-Herald-Wizard"] = "1";
+    }
+    const resp = await fetch(relPath, {
+      method,
+      headers,
+      body: opts.body,
+    });
+    const text = await resp.text();
+    let payload = null;
+    try {
+      payload = text ? JSON.parse(text) : {};
+    } catch {
+      payload = { ok: false, error: text || `HTTP ${resp.status}` };
+    }
+    if (!resp.ok) {
+      const err = new Error(payload.error || `Request failed (HTTP ${resp.status})`);
+      err.code = payload.code || `HTTP_${resp.status}`;
+      err.status = resp.status;
+      throw err;
+    }
+    return payload;
+  }
+
+  function apiJson(relPath, method, bodyObj) {
+    const opts = { method };
+    if (bodyObj !== undefined) {
+      opts.headers = { "Content-Type": "application/json" };
+      opts.body = JSON.stringify(bodyObj);
+    }
+    return apiRequest(relPath, opts);
+  }
+
+  function formatDurationHms(totalSeconds) {
+    if (typeof totalSeconds !== "number" || !Number.isFinite(totalSeconds) || totalSeconds < 0) {
+      return "--:--:--";
+    }
+    const clamped = Math.max(0, Math.floor(totalSeconds));
+    const hours = Math.floor(clamped / 3600);
+    const minutes = Math.floor((clamped % 3600) / 60);
+    const seconds = clamped % 60;
+    const pad2 = (n) => String(n).padStart(2, "0");
+    return `${String(hours).padStart(2, "0")}:${pad2(minutes)}:${pad2(seconds)}`;
+  }
+
+  function readinessBadgeInfo(readinessState) {
+    switch (readinessState) {
+      case "herald_installed":
+        return { label: "Herald Installed", cls: "badge badge-ok" };
+      case "homebrew_root_ready":
+        return { label: "Homebrew Root Ready", cls: "badge badge-ok" };
+      case "devmode_ready":
+        return { label: "DevMode Ready", cls: "badge badge-ok" };
+      case "devmode_key_needed":
+        return { label: "DevMode Key Needed", cls: "badge badge-warn" };
+      case "devmode_off":
+        return { label: "DevMode Off", cls: "badge badge-warn" };
+      default:
+        return { label: "Unreachable", cls: "badge badge-err" };
+    }
+  }
+
+  // The same three lines the CLI prints after `status`, `install` and `update`, so a finished
+  // install is never mistaken for ongoing Developer Mode upkeep. Older servers that return only the
+  // booleans get the same labels without the details.
+  function statusSummaryLines(result) {
+    if (!result || typeof result !== "object") {
+      return [];
+    }
+    if (Array.isArray(result.statusLines)) {
+      const lines = result.statusLines.filter((line) => typeof line === "string" && line.length > 0);
+      if (lines.length > 0) {
+        return lines;
+      }
+    }
+    if (
+      typeof result.installed !== "boolean" &&
+      typeof result.autoRenewalActive !== "boolean" &&
+      !Object.prototype.hasOwnProperty.call(result, "bootPersistenceEnabled")
+    ) {
+      return [];
+    }
+    const mode = result.mode || (result.profile && result.profile.mode) || null;
+    let renewal = "inactive";
+    if (result.autoRenewalActive === true) {
+      renewal = "active";
+    } else if (mode === "homebrew_root") {
+      renewal = "not needed";
+    }
+    let boot = "off";
+    if (result.bootPersistenceEnabled === true) {
+      boot = "on";
+    } else if (result.bootPersistenceEnabled === null) {
+      boot = "not checked";
+    }
+    return [
+      `Installed: ${result.installed === true ? "yes" : "not detected"}`,
+      `Automatic DevMode renewal: ${renewal}`,
+      `Boot persistence: ${boot}`,
+    ];
+  }
+
+  function renderStatusSummary(container, result) {
+    clearChildren(container);
+    const lines = statusSummaryLines(result);
+    container.classList.toggle("hidden", lines.length === 0);
+    for (const line of lines) {
+      const row = document.createElement("div");
+      row.className = "status-line";
+      row.textContent = line;
+      container.appendChild(row);
+    }
+    return lines;
+  }
+
+  function switchAccessTab(mode) {
+    state.selectedMode = mode === "homebrew_root" ? "homebrew_root" : "devmode";
+    const isRoot = state.selectedMode === "homebrew_root";
+    $("tabDevMode").classList.toggle("active", !isRoot);
+    $("tabDevMode").setAttribute("aria-selected", String(!isRoot));
+    $("tabRooted").classList.toggle("active", isRoot);
+    $("tabRooted").setAttribute("aria-selected", String(isRoot));
+    $("panelDevMode").classList.toggle("hidden", isRoot);
+    $("panelRooted").classList.toggle("hidden", !isRoot);
+    $("elevateAfterInstall").checked = isRoot;
+    $("installInitdAfterInstall").checked = isRoot;
+  }
+
+  function selectTv(entry) {
+    const host = entry.host || (entry.profile && entry.profile.host) || "";
+    const tvId = entry.tvId || entry.id || (entry.profile && entry.profile.id) || "";
+    const mode = entry.mode || (entry.profile && entry.profile.mode) ||
+      (entry.readinessState === "homebrew_root_ready" || entry.transportState === "homebrew_root_ready"
+        ? "homebrew_root"
+        : "devmode");
+
+    state.selectedHost = host;
+    state.selectedTvId = tvId;
+    if (host) {
+      $("manualIp").value = host;
+      $("devModeHost").value = host;
+      $("rootHost").value = host;
+    }
+    if (entry.profile && entry.profile.sshPort) {
+      if (mode === "homebrew_root") {
+        $("rootSshPort").value = String(entry.profile.sshPort);
+      } else {
+        $("devModeSshPort").value = String(entry.profile.sshPort);
+      }
+    }
+    switchAccessTab(mode);
+    renderTvList();
+    updateDevModeCountdown();
+    if (entry.readinessState) {
+      state.lastProbe = entry;
+      renderReadiness(entry);
+      renderPairPanel(entry.herald, host);
+    }
+  }
+
+  function getSelectedTarget() {
+    if (state.selectedTvId) {
+      return state.selectedTvId;
+    }
+    const manual = $("manualIp").value.trim();
+    if (manual) {
+      return manual;
+    }
+    return state.selectedMode === "homebrew_root"
+      ? $("rootHost").value.trim()
+      : $("devModeHost").value.trim();
+  }
+
+  function renderTvList() {
+    const container = $("tvList");
+    clearChildren(container);
+
+    const byHost = new Map();
+    for (const tv of state.discoveredTvs) {
+      if (tv && tv.host) {
+        byHost.set(tv.host, tv);
+      }
+    }
+    for (const saved of state.savedTvs) {
+      if (!saved || !saved.host) {
+        continue;
+      }
+      if (byHost.has(saved.host)) {
+        const merged = Object.assign({}, byHost.get(saved.host), {
+          tvId: saved.id,
+          profile: saved,
+          devMode: saved.devMode || byHost.get(saved.host).devMode,
+        });
+        byHost.set(saved.host, merged);
+      } else {
+        byHost.set(saved.host, {
+          host: saved.host,
+          tvId: saved.id,
+          profile: saved,
+          devMode: saved.devMode,
+          mode: saved.mode,
+          readinessState: null,
+        });
+      }
+    }
+
+    const items = Array.from(byHost.values());
+    if (items.length === 0) {
+      const empty = document.createElement("p");
+      empty.className = "muted";
+      empty.textContent = "No LG TVs discovered or saved yet. Click 'Scan LAN for LG TVs' or enter an IP above.";
+      container.appendChild(empty);
+      return;
+    }
+
+    for (const item of items) {
+      const row = document.createElement("div");
+      const isSelected = (state.selectedHost && item.host === state.selectedHost) ||
+        (state.selectedTvId && item.tvId === state.selectedTvId);
+      row.className = isSelected ? "tv-item selected" : "tv-item";
+
+      const main = document.createElement("div");
+      main.className = "tv-item-main";
+      const title = document.createElement("strong");
+      const displayName = (item.profile && item.profile.name) || item.host;
+      title.textContent = displayName === item.host ? item.host : `${displayName} (${item.host})`;
+      main.appendChild(title);
+
+      const meta = document.createElement("span");
+      meta.className = "muted";
+      const parts = [];
+      if (item.tvId) {
+        parts.push(`ID: ${item.tvId}`);
+      }
+      if (item.profile && item.profile.mode) {
+        parts.push(`Mode: ${item.profile.mode}`);
+      }
+      if (item.profile && item.profile.hasKey) {
+        parts.push("SSH Key Stored");
+      }
+      if (item.devMode && item.devMode.remainTimeText) {
+        parts.push(`DevMode Timer: ${item.devMode.remainTimeText}`);
+      }
+      meta.textContent = parts.join(" • ") || "Discovered on LAN";
+      main.appendChild(meta);
+
+      const actions = document.createElement("div");
+      actions.className = "tv-item-actions";
+
+      if (item.readinessState) {
+        const badgeInfo = readinessBadgeInfo(item.readinessState);
+        const badge = document.createElement("span");
+        badge.className = badgeInfo.cls;
+        badge.textContent = badgeInfo.label;
+        actions.appendChild(badge);
+      } else if (item.profile) {
+        const badge = document.createElement("span");
+        badge.className = "badge badge-muted";
+        badge.textContent = "Saved";
+        actions.appendChild(badge);
+      }
+
+      if (item.tvId) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-danger btn-small";
+        delBtn.textContent = "Forget";
+        delBtn.addEventListener("click", async (ev) => {
+          ev.stopPropagation();
+          try {
+            await apiRequest(`./api/tvs/${encodeURIComponent(item.tvId)}`, { method: "DELETE" });
+            if (state.selectedTvId === item.tvId) {
+              state.selectedTvId = "";
+            }
+            await refreshSavedTvs();
+            await refreshDevModeStatus();
+          } catch (err) {
+            setStatus($("actionStatusMsg"), err.message, "err");
+          }
+        });
+        actions.appendChild(delBtn);
+      }
+
+      row.appendChild(main);
+      row.appendChild(actions);
+      row.addEventListener("click", () => selectTv(item));
+      container.appendChild(row);
+    }
+  }
+
+  function renderReadiness(probe) {
+    const panel = $("readinessPanel");
+    if (!probe) {
+      panel.classList.add("hidden");
+      return;
+    }
+    clearChildren(panel);
+    panel.classList.remove("hidden", "ok", "warn", "err");
+
+    if (
+      probe.readinessState === "herald_installed" ||
+      probe.readinessState === "devmode_ready" ||
+      probe.readinessState === "homebrew_root_ready"
+    ) {
+      panel.classList.add("ok");
+    } else if (probe.readinessState === "unreachable") {
+      panel.classList.add("err");
+    } else {
+      panel.classList.add("warn");
+    }
+
+    const heading = document.createElement("strong");
+    heading.textContent = `${probe.host} · ${readinessBadgeInfo(probe.readinessState).label}`;
+    panel.appendChild(heading);
+
+    const ports = document.createElement("div");
+    ports.className = "port-grid";
+    const portItems = [
+      ["SSAP 3000/3001", Boolean(probe.ssap && probe.ssap.reachable)],
+      ["Key Server 9991", Boolean(probe.keyServer && probe.keyServer.hasEncryptedPem)],
+      ["DevMode SSH 9922", Boolean(probe.sshDevMode && probe.sshDevMode.open)],
+      ["Homebrew SSH 22", Boolean(probe.sshRoot && probe.sshRoot.open)],
+      ["Herald 7979", Boolean(probe.herald && probe.herald.ok)],
+    ];
+    for (const [label, open] of portItems) {
+      const chip = document.createElement("span");
+      chip.className = open ? "badge badge-ok" : "badge badge-muted";
+      chip.textContent = `${label}: ${open ? "OPEN" : "closed"}`;
+      ports.appendChild(chip);
+    }
+    panel.appendChild(ports);
+
+    const summary = document.createElement("div");
+    summary.className = "status-summary";
+    summary.setAttribute("aria-label", "Installer status");
+    if (renderStatusSummary(summary, probe).length > 0) {
+      panel.appendChild(summary);
+    }
+
+    if (Array.isArray(probe.guidanceSteps) && probe.guidanceSteps.length > 0) {
+      const list = document.createElement("ol");
+      for (const step of probe.guidanceSteps) {
+        const li = document.createElement("li");
+        li.textContent = step;
+        list.appendChild(li);
+      }
+      panel.appendChild(list);
+    }
+  }
+
+  function renderPairPanel(herald, host) {
+    const panel = $("pairPanel");
+    clearChildren(panel);
+    panel.classList.remove("ok", "warn", "err");
+
+    if (!herald || !herald.ok) {
+      panel.classList.add("warn");
+      const p = document.createElement("p");
+      p.className = "muted";
+      p.textContent = host
+        ? `Herald on ${host}:7979 has not verified yet (${(herald && herald.error) || "not running"}). Launch Herald on the TV and click Check TV.`
+        : "Install or check a TV running Herald for webOS to inspect its verified TLS SHA-256 fingerprint here.";
+      panel.appendChild(p);
+      return;
+    }
+
+    panel.classList.add("ok");
+    const title = document.createElement("strong");
+    title.textContent = `Verified Herald Receiver (${herald.edition || "webos"} v${herald.version || "?"}) on ${host}:7979`;
+    panel.appendChild(title);
+
+    const fp = document.createElement("div");
+    fp.className = "fingerprint";
+    fp.textContent = `TLS SHA-256: ${herald.certSha256 || "n/a"}`;
+    panel.appendChild(fp);
+
+    const handoff = document.createElement("p");
+    handoff.className = "muted";
+    if (state.ingress) {
+      handoff.textContent =
+        "Home Assistant Ingress Handoff: open Settings → Devices & Services → Herald to accept the discovered _herald._tcp.local TV and verify the TLS SHA-256 fingerprint above.";
+    } else {
+      handoff.textContent =
+        `Standalone / Herald TV Companion Handoff: open Herald TV Companion (iOS/macOS) or Home Assistant → Herald, enter TV host ${host} (port 7979), and verify the TLS SHA-256 fingerprint above.`;
+    }
+    panel.appendChild(handoff);
+  }
+
+  function findDevModeRecordForSelected() {
+    const tvs = (state.devModeHealth && Array.isArray(state.devModeHealth.tvs))
+      ? state.devModeHealth.tvs
+      : [];
+    if (state.selectedTvId) {
+      const byId = tvs.find((t) => t.id === state.selectedTvId);
+      if (byId) {
+        return byId;
+      }
+    }
+    if (state.selectedHost) {
+      const byHost = tvs.find((t) => t.host === state.selectedHost);
+      if (byHost) {
+        return byHost;
+      }
+    }
+    return tvs.find((t) => t.mode === "devmode") || null;
+  }
+
+  function updateDevModeCountdown() {
+    const valueEl = $("devModeCountdown");
+    const metaEl = $("devModeMeta");
+    const rec = findDevModeRecordForSelected();
+
+    valueEl.classList.remove("warn", "err");
+    if (!rec || !rec.devMode) {
+      valueEl.textContent = "--:--:--";
+      metaEl.textContent = "Pair an LG TV in Developer Mode to track and automatically renew its 999-hour timer.";
+      return;
+    }
+
+    const dm = rec.devMode;
+    let liveRemaining = null;
+    if (typeof dm.remainSeconds === "number" && Number.isFinite(dm.remainSeconds)) {
+      let elapsed = 0;
+      if (dm.lastCheckedUtc) {
+        const checkedMs = Date.parse(dm.lastCheckedUtc);
+        if (Number.isFinite(checkedMs)) {
+          elapsed = Math.max(0, Math.floor((Date.now() - checkedMs) / 1000));
+        }
+      }
+      liveRemaining = Math.max(0, dm.remainSeconds - elapsed);
+    }
+
+    valueEl.textContent = liveRemaining !== null
+      ? formatDurationHms(liveRemaining)
+      : (dm.remainTimeText || "--:--:--");
+
+    if (dm.lastStatus === "expired" || dm.lastStatus === "error") {
+      valueEl.classList.add("err");
+    } else if (liveRemaining !== null && liveRemaining < 172800) {
+      valueEl.classList.add("warn");
+    }
+
+    const details = [`TV: ${rec.name || rec.id} (${rec.host})`];
+    details.push(`Token: ${dm.hasSessionToken ? "Stored" : "Not synced"}`);
+    if (dm.lastStatus) {
+      details.push(`Status: ${dm.lastStatus}`);
+    }
+    if (dm.lastRenewedUtc) {
+      details.push(`Last renewed: ${dm.lastRenewedUtc}`);
+    }
+    if (state.devModeHealth && state.devModeHealth.intervalHours) {
+      details.push(`Auto-renew every ${state.devModeHealth.intervalHours}h`);
+    }
+    if (dm.lastError) {
+      details.push(`Error: ${dm.lastError}`);
+    }
+    metaEl.textContent = details.join(" • ");
+  }
+
+  async function refreshInfo() {
+    const info = await apiRequest("./api/info");
+    state.ingress = Boolean(info.ingress);
+    state.defaultRepo = info.defaultRepo || "iwinties/herald";
+    state.devModeHealth = info.devModeRenewal || null;
+
+    $("modeBadge").textContent = state.ingress ? "Home Assistant Ingress" : "Standalone Local";
+    $("hostIpBadge").textContent = `Host IP: ${(info.localAddresses && info.localAddresses[0]) || "local"}`;
+    const renewBadge = $("renewBadge");
+    if (info.devModeRenewal && info.devModeRenewal.running) {
+      renewBadge.className = "badge badge-ok";
+      renewBadge.textContent = `Auto-Renew: Every ${info.devModeRenewal.intervalHours}h`;
+    } else {
+      renewBadge.className = "badge badge-muted";
+      renewBadge.textContent = "Auto-Renew: Idle";
+    }
+    if (!$("releaseRepo").value.trim()) {
+      $("releaseRepo").value = state.defaultRepo;
+    }
+    updateDevModeCountdown();
+  }
+
+  async function refreshSavedTvs() {
+    const data = await apiRequest("./api/tvs");
+    state.savedTvs = Array.isArray(data.tvs) ? data.tvs : [];
+    if (!state.selectedTvId && state.savedTvs.length > 0) {
+      selectTv({
+        tvId: state.savedTvs[0].id,
+        host: state.savedTvs[0].host,
+        profile: state.savedTvs[0],
+        devMode: state.savedTvs[0].devMode,
+      });
+    } else {
+      renderTvList();
+    }
+  }
+
+  async function refreshDevModeStatus() {
+    const health = await apiRequest("./api/devmode/status");
+    state.devModeHealth = health;
+    updateDevModeCountdown();
+  }
+
+  function showProgress(pct, label, events, statusKind) {
+    $("progressWrap").classList.remove("hidden");
+    const bar = $("progressBar");
+    bar.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    bar.classList.remove("ok", "err");
+    if (statusKind === "ok") {
+      bar.classList.add("ok");
+    } else if (statusKind === "err") {
+      bar.classList.add("err");
+    }
+    $("progressLabel").textContent = label || "";
+    if (statusKind !== "ok") {
+      // A new, running or failed job never shows the status of an earlier install.
+      renderStatusSummary($("installStatusLines"), null);
+    }
+    const lines = (events || []).map((e) => `[${e.stage}] ${e.message}`);
+    $("progressLog").textContent = lines.join("\n");
+  }
+
+  function stopJobPolling() {
+    if (state.activeJobTimer !== null) {
+      clearInterval(state.activeJobTimer);
+      state.activeJobTimer = null;
+    }
+  }
+
+  function pollJob(jobId) {
+    stopJobPolling();
+    const stageProgress = {
+      resolve_tv: 10,
+      resolve_ipk: 25,
+      inspect_ipk: 40,
+      ssh_install: 65,
+      homebrew_elevate: 75,
+      homebrew_initd: 82,
+      devmode_sync_token: 85,
+      ssh_launch: 90,
+      herald_probe: 95,
+      done: 100,
+    };
+
+    const tick = async () => {
+      try {
+        const data = await apiRequest(`./api/jobs/${encodeURIComponent(jobId)}`);
+        const job = data.job;
+        const lastEv = job.events && job.events.length > 0 ? job.events[job.events.length - 1] : null;
+        const pct = job.status === "done"
+          ? 100
+          : (lastEv && stageProgress[lastEv.stage]) || 20;
+
+        if (job.status === "done") {
+          stopJobPolling();
+          showProgress(100, "Install completed successfully.", job.events, "ok");
+          renderStatusSummary($("installStatusLines"), job.result);
+          if (job.result && job.result.herald) {
+            renderPairPanel(job.result.herald, job.result.host);
+          }
+          await refreshSavedTvs();
+          await refreshDevModeStatus();
+        } else if (job.status === "failed") {
+          stopJobPolling();
+          showProgress(pct, `Install failed (${job.errorCode || "ERROR"}): ${job.error || "Unknown error"}`, job.events, "err");
+        } else {
+          showProgress(pct, (lastEv && lastEv.message) || "Installing Herald…", job.events, null);
+        }
+      } catch (err) {
+        stopJobPolling();
+        showProgress(0, `Lost job status: ${err.message}`, [], "err");
+      }
+    };
+
+    tick();
+    state.activeJobTimer = setInterval(tick, 900);
+  }
+
+  function bindEvents() {
+    $("tabDevMode").addEventListener("click", () => switchAccessTab("devmode"));
+    $("tabRooted").addEventListener("click", () => switchAccessTab("homebrew_root"));
+
+    $("scanBtn").addEventListener("click", async () => {
+      $("scanBtn").disabled = true;
+      try {
+        const res = await apiJson("./api/scan", "POST", { timeoutMs: 4000 });
+        state.discoveredTvs = Array.isArray(res.tvs) ? res.tvs : [];
+        if (Array.isArray(res.savedTvs)) {
+          state.savedTvs = res.savedTvs;
+        }
+        renderTvList();
+        if (state.discoveredTvs.length > 0) {
+          selectTv(state.discoveredTvs[0]);
+        }
+      } catch (err) {
+        setStatus($("pairStatusMsg"), err.message, "err");
+      } finally {
+        $("scanBtn").disabled = false;
+      }
+    });
+
+    $("probeBtn").addEventListener("click", async () => {
+      const host = $("manualIp").value.trim();
+      if (!host) {
+        return;
+      }
+      $("probeBtn").disabled = true;
+      try {
+        const res = await apiJson("./api/probe", "POST", { host });
+        const existingIdx = state.discoveredTvs.findIndex((t) => t.host === res.host);
+        if (existingIdx >= 0) {
+          state.discoveredTvs[existingIdx] = res;
+        } else {
+          state.discoveredTvs.unshift(res);
+        }
+        selectTv(res);
+      } catch (err) {
+        setStatus($("pairStatusMsg"), err.message, "err");
+      } finally {
+        $("probeBtn").disabled = false;
+      }
+    });
+
+    $("refreshTvsBtn").addEventListener("click", async () => {
+      try {
+        await refreshSavedTvs();
+        await refreshDevModeStatus();
+      } catch (err) {
+        setStatus($("pairStatusMsg"), err.message, "err");
+      }
+    });
+
+    $("pairKeyBtn").addEventListener("click", async () => {
+      const host = $("devModeHost").value.trim() || $("manualIp").value.trim();
+      const passphrase = $("devModePassphrase").value;
+      const name = $("devModeName").value.trim() || undefined;
+      const sshPort = Number.parseInt($("devModeSshPort").value, 10) || 9922;
+      if (!host || !passphrase) {
+        setStatus($("pairStatusMsg"), "Enter both TV IP and the 6-character DevMode passphrase.", "err");
+        return;
+      }
+      $("pairKeyBtn").disabled = true;
+      setStatus($("pairStatusMsg"), "Fetching /webos_rsa and decrypting key locally…");
+      try {
+        const res = await apiJson("./api/tvs/pair-key", "POST", { host, passphrase, name, sshPort });
+        $("devModePassphrase").value = "";
+        state.selectedTvId = res.tvId;
+        state.selectedHost = res.profile.host;
+        setStatus(
+          $("pairStatusMsg"),
+          res.tokenSynced
+            ? `Paired SSH key (${res.keyFingerprintSha256.slice(0, 12)}…) and synced DevMode session token.`
+            : `Paired SSH key (${res.keyFingerprintSha256.slice(0, 12)}…). ${res.tokenSyncWarning || ""}`,
+          "ok",
+        );
+        await refreshSavedTvs();
+        await refreshDevModeStatus();
+      } catch (err) {
+        setStatus($("pairStatusMsg"), err.message, "err");
+      } finally {
+        $("pairKeyBtn").disabled = false;
+      }
+    });
+
+    $("resetHostKeyBtn").addEventListener("click", async () => {
+      const tv = getSelectedTarget();
+      if (!tv) {
+        setStatus($("pairStatusMsg"), "Select or enter a TV first.", "err");
+        return;
+      }
+      try {
+        const res = await apiJson("./api/tvs/reset-host-key", "POST", { tv });
+        setStatus(
+          $("pairStatusMsg"),
+          res.reset ? `Cleared pinned SSH host key for ${res.tvId}.` : `No pinned host key found for ${res.tvId}.`,
+          "ok",
+        );
+      } catch (err) {
+        setStatus($("pairStatusMsg"), err.message, "err");
+      }
+    });
+
+    $("renewNowBtn").addEventListener("click", async () => {
+      const tv = getSelectedTarget();
+      $("renewNowBtn").disabled = true;
+      setStatus($("renewStatusMsg"), "Renewing LG Developer Mode session timer…");
+      try {
+        const body = tv
+          ? { tv, syncTokenFromTv: $("syncTokenBeforeRenew").checked }
+          : {};
+        const res = await apiJson("./api/devmode/renew", "POST", body);
+        if (res.status) {
+          setStatus(
+            $("renewStatusMsg"),
+            res.ok
+              ? `Timer renewed (${res.status.remainTimeText || "ok"}).`
+              : `Renewal error: ${res.status.lastError || res.status.lastStatus}`,
+            res.ok ? "ok" : "err",
+          );
+        } else if (res.sweep) {
+          setStatus(
+            $("renewStatusMsg"),
+            `Sweep complete: renewed=${res.sweep.renewed.length}, skipped=${res.sweep.skipped.length}, failed=${res.sweep.failed.length}.`,
+            res.sweep.failed.length === 0 ? "ok" : "err",
+          );
+        }
+        await refreshDevModeStatus();
+      } catch (err) {
+        setStatus($("renewStatusMsg"), err.message, "err");
+      } finally {
+        $("renewNowBtn").disabled = false;
+      }
+    });
+
+    $("refreshDevModeBtn").addEventListener("click", async () => {
+      try {
+        await refreshDevModeStatus();
+        setStatus($("renewStatusMsg"), "Refreshed DevMode renewal status.", "ok");
+      } catch (err) {
+        setStatus($("renewStatusMsg"), err.message, "err");
+      }
+    });
+
+    $("enrollRootBtn").addEventListener("click", async () => {
+      const host = $("rootHost").value.trim() || $("manualIp").value.trim();
+      const name = $("rootName").value.trim() || undefined;
+      const sshPort = Number.parseInt($("rootSshPort").value, 10) || 22;
+      if (!host) {
+        setStatus($("rootStatusMsg"), "Enter the rooted TV IP address.", "err");
+        return;
+      }
+      $("enrollRootBtn").disabled = true;
+      try {
+        const res = await apiJson("./api/tvs/enroll-root", "POST", { host, name, sshPort, authMode: "root_none" });
+        state.selectedTvId = res.tvId;
+        state.selectedHost = res.profile.host;
+        setStatus($("rootStatusMsg"), `Enrolled rooted TV ${res.tvId} (${res.profile.host}:${sshPort}).`, "ok");
+        await refreshSavedTvs();
+      } catch (err) {
+        setStatus($("rootStatusMsg"), err.message, "err");
+      } finally {
+        $("enrollRootBtn").disabled = false;
+      }
+    });
+
+    $("elevateNowBtn").addEventListener("click", async () => {
+      const tv = getSelectedTarget();
+      if (!tv) {
+        setStatus($("rootStatusMsg"), "Select or enroll a rooted TV first.", "err");
+        return;
+      }
+      $("elevateNowBtn").disabled = true;
+      setStatus($("rootStatusMsg"), "Running elevate-service and installing init.d boot script…");
+      try {
+        const res = await apiJson("./api/tv/elevate", "POST", { tv, installInitd: true });
+        setStatus($("rootStatusMsg"), `Service elevated on ${res.host}; init.d status: ${(res.initd && res.initd.statusOutput) || "running"}.`, "ok");
+      } catch (err) {
+        setStatus($("rootStatusMsg"), err.message, "err");
+      } finally {
+        $("elevateNowBtn").disabled = false;
+      }
+    });
+
+    $("installReleaseBtn").addEventListener("click", async () => {
+      const tv = getSelectedTarget();
+      if (!tv) {
+        showProgress(0, "Select or enter a target TV in Step 1 or Step 2 first.", [], "err");
+        return;
+      }
+      const payload = {
+        tv,
+        mode: state.selectedMode,
+        profile: $("ipkProfile").value,
+        repo: $("releaseRepo").value.trim() || state.defaultRepo,
+        launch: $("launchAfterInstall").checked,
+        elevate: $("elevateAfterInstall").checked,
+        installInitd: $("installInitdAfterInstall").checked,
+      };
+      const tag = $("releaseTag").value.trim();
+      if (tag) {
+        payload.tag = tag;
+      }
+      const sha256 = $("expectedSha256").value.trim();
+      if (sha256) {
+        payload.sha256 = sha256;
+      }
+      try {
+        showProgress(5, "Starting GitHub Release install job…", [], null);
+        const res = await apiJson("./api/install", "POST", payload);
+        pollJob(res.jobId);
+      } catch (err) {
+        showProgress(0, err.message, [], "err");
+      }
+    });
+
+    $("localIpkInput").addEventListener("change", async (ev) => {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = "";
+      if (!file) {
+        return;
+      }
+      const tv = getSelectedTarget();
+      if (!tv) {
+        showProgress(0, "Select or enter a target TV before uploading an .ipk.", [], "err");
+        return;
+      }
+      const form = new FormData();
+      form.append("tv", tv);
+      form.append("mode", state.selectedMode);
+      form.append("launch", String($("launchAfterInstall").checked));
+      form.append("elevate", String($("elevateAfterInstall").checked));
+      form.append("installInitd", String($("installInitdAfterInstall").checked));
+      const sha256 = $("expectedSha256").value.trim();
+      if (sha256) {
+        form.append("sha256", sha256);
+      }
+      form.append("ipk", file, file.name);
+
+      try {
+        showProgress(5, `Uploading ${file.name}…`, [], null);
+        const res = await apiRequest("./api/install", { method: "POST", body: form });
+        pollJob(res.jobId);
+      } catch (err) {
+        showProgress(0, err.message, [], "err");
+      }
+    });
+
+    $("launchBtn").addEventListener("click", async () => {
+      const tv = getSelectedTarget();
+      if (!tv) {
+        setStatus($("actionStatusMsg"), "Select or enter a TV first.", "err");
+        return;
+      }
+      try {
+        const res = await apiJson("./api/tv/launch", "POST", { tv });
+        setStatus($("actionStatusMsg"), `Launched ${res.appId} on ${res.host}.`, "ok");
+      } catch (err) {
+        setStatus($("actionStatusMsg"), err.message, "err");
+      }
+    });
+
+    $("uninstallBtn").addEventListener("click", async () => {
+      const tv = getSelectedTarget();
+      if (!tv) {
+        setStatus($("actionStatusMsg"), "Select or enter a TV first.", "err");
+        return;
+      }
+      try {
+        const res = await apiJson("./api/tv/uninstall", "POST", { tv });
+        setStatus($("actionStatusMsg"), `Uninstalled ${res.appId} from ${res.host}.`, "ok");
+      } catch (err) {
+        setStatus($("actionStatusMsg"), err.message, "err");
+      }
+    });
+  }
+
+  async function init() {
+    bindEvents();
+    try {
+      await refreshInfo();
+      await refreshSavedTvs();
+      await refreshDevModeStatus();
+    } catch (err) {
+      setStatus($("pairStatusMsg"), `Initialization error: ${err.message}`, "err");
+    }
+    setInterval(updateDevModeCountdown, 1000);
+  }
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("DOMContentLoaded", init);
+  }
+
+  // Node tests load this file in a sandbox; browsers have no `module`.
+  if (typeof module === "object" && module !== null && module.exports) {
+    module.exports = { statusSummaryLines, renderStatusSummary, renderReadiness, pollJob };
+  }
+})();

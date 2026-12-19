@@ -42,7 +42,10 @@ class ShortcutFlag(BoxEntity, BinarySensorEntity):
 
     @property
     def available(self):
-        return super().available and shortcut_in_use(self._shortcut)
+        # New receivers report service health independently of whether a key is assigned.
+        return super().available and (
+            isinstance(self._shortcut.get("paused"), bool) or shortcut_in_use(self._shortcut)
+        )
 
     @property
     def is_on(self):
@@ -56,6 +59,10 @@ class ShortcutFlag(BoxEntity, BinarySensorEntity):
         # builtin (Herald's own) or addon (Herald Remote Keys); TVs before the add-on don't report it.
         if "provider" in shortcut:
             attributes["provider"] = shortcut["provider"]
+        if isinstance(shortcut.get("paused"), bool):
+            for field in ("keys", "active", "paused", "filter_reason"):
+                if field in shortcut:
+                    attributes[field] = shortcut[field]
         return attributes
 
 

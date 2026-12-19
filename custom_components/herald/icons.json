@@ -114,6 +114,15 @@
     },
     "media_command": {
       "service": "mdi:remote-tv"
+    },
+    "create_pairing_invite": {
+      "service": "mdi:key-plus"
+    },
+    "revoke_pairing_invites": {
+      "service": "mdi:key-remove"
+    },
+    "collect_diagnostics": {
+      "service": "mdi:clipboard-text-search-outline"
     }
   }
 }

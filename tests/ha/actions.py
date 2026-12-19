@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fake_herald import action, pair, run, until
-from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 
 
@@ -1315,9 +1315,9 @@ async def exercise(hass, a, b, root):
     # A restricted user cannot put a camera on a TV through a card or an announcement card.
     from homeassistant.core import Context
     # HA makes the first user created the owner, so create one before the restricted user.
-    await hass.auth.async_create_user("Herald owner")
+    owner = await hass.auth.async_create_user("Herald owner")
     restricted = await hass.auth.async_create_user("Herald restricted", group_ids=[])
-    assert not restricted.is_admin
+    assert owner.is_admin and not restricted.is_admin
     for service, fields in (("show_card", {"title": "Ring", "video": {"camera": entity}}),
                             ("show_card", {"title": "Ring", "image": {"camera": entity}}),
                             ("announce", {"message": "Door", "card": {"video": {"camera": entity}}}),
@@ -2063,6 +2063,30 @@ async def exercise(hass, a, b, root):
             assert False, bad
         except vol.Invalid:
             pass
+    # Second-set sculpted Looks, Cobalt #B73520 vermilion recolor, and look_motifs_v1 capability gating
+    cobalt_vermilion = {"motif": "cobalt", "background": "#B73520"}
+    for supported in (False, True):
+        b.flags["look_motifs_v1"] = supported
+        await y.async_refresh()
+        for svc, args in (
+            ("show_card", {"title": "Cobalt Vermilion", "look": "cobalt", "style": {"background": "#B73520"}}),
+            ("set_chip", {"id": "cob", "text": "Cobalt", "style": cobalt_vermilion}),
+            ("save_look", {"id": "cobalt_vermilion", "name": "Cobalt Vermilion", "style": cobalt_vermilion}),
+            ("set_display", {"chip_layout": "look"}),
+        ):
+            res = (await action(hass, svc, device_id=y.device_id, **args))[y.device_id]
+            assert res["ok"] is supported, (svc, supported, res)
+            if not supported:
+                assert "sculpted Look motifs" in res["error"], res
+    assert b.seen("POST", "cards")[-1]["look"] == "cobalt"
+    assert b.seen("POST", "cards")[-1]["style"]["background"] == "#B73520"
+    for bad in ({"motif": "unknown"}, {"motif_color": "red"}, {"motif_motion": "fast"}, {"motif_navigation": "spin"}):
+        try:
+            await action(hass, "show_card", device_id=y.device_id, title="Bad Motif", style=bad)
+            assert False, bad
+        except vol.Invalid:
+            pass
+    print("PASS second-set sculpted Looks, Cobalt #B73520 recolor, look_motifs_v1 gating and validation")
     print("PASS custom gradient stops reach updated TVs and fail safely on old TVs")
     # Camera icon button options (PLAN-20261209-camera-icons-and-rtsp-setup T09) need style_v4.
     b.flags["style_v4"] = False
@@ -2385,6 +2409,15 @@ async def exercise(hass, a, b, root):
                 patch.object(shortcut_adb, "enable_shortcut_over_adb", AsyncMock(side_effect=enable_shortcut)), \
                 patch.object(x, "async_refresh", tracked_refresh):
             # Live read first, then the add-on's service over ADB, then one poll still off, then bound.
+            # Opening via RepairsFlowManager must render the form without refreshing or calling ADB.
+            from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+
+            sc_mgr = RepairsFlowManager(hass)
+            opened_sc = await sc_mgr.async_init("herald", context={"issue_id": issue_id})
+            assert opened_sc["type"] == "form" and opened_sc["errors"] == {}, opened_sc
+            assert refreshed == [] and enabled == [], (refreshed, enabled)
+            sc_mgr.async_abort(opened_sc["flow_id"])
+
             bind_at["n"] = 3
             result = await run_fix()
             assert result["type"] == "create_entry", result
@@ -2877,11 +2910,16 @@ async def exercise(hass, a, b, root):
         async def grant(*_args, **_kwargs):
             a.flags["overlay_allowed"] = True
 
-        with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))), \
+        from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+
+        ov_mgr = RepairsFlowManager(hass)
+        with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))) as ov_key, \
                 patch.object(adb_updater, "grant_overlay_over_adb", AsyncMock(side_effect=grant)) as granted:
-            repair = await async_create_fix_flow(hass, overlay_id, issue.data)
-            repair.hass = hass
-            assert (await repair.async_step_init({}))["type"] == "create_entry"
+            opened_ov = await ov_mgr.async_init("herald", context={"issue_id": overlay_id})
+            assert opened_ov["type"] == "form" and opened_ov["errors"] == {}, opened_ov
+            assert ov_key.await_count == 0 and granted.await_count == 0
+            done_ov = await ov_mgr.async_configure(opened_ov["flow_id"], {})
+            assert done_ov["type"] == "create_entry", done_ov
             assert granted.await_count == 1
         await x.async_refresh()
         assert ir.async_get(hass).async_get_issue("herald", overlay_id) is None
@@ -3269,17 +3307,22 @@ async def exercise(hass, a, b, root):
         async def grant_listener(*_args, **_kwargs):
             a.flags["tv"]["notification_listener_connected"] = True
 
-        with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))), \
+        from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+
+        grant_mgr = RepairsFlowManager(hass)
+        with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))) as g_key, \
                 patch.object(adb_updater, "grant_usage_stats_over_adb", AsyncMock(side_effect=grant_usage)) as g_usage, \
                 patch.object(adb_updater, "grant_media_listener_over_adb", AsyncMock(side_effect=grant_listener)) as g_list:
-            u_flow = await async_create_fix_flow(hass, usage_id, u_issue.data)
-            u_flow.hass = hass
-            assert (await u_flow.async_step_init({}))["type"] == "create_entry"
+            opened_u = await grant_mgr.async_init("herald", context={"issue_id": usage_id})
+            assert opened_u["type"] == "form" and opened_u["errors"] == {}, opened_u
+            assert g_key.await_count == 0 and g_usage.await_count == 0
+            assert (await grant_mgr.async_configure(opened_u["flow_id"], {}))["type"] == "create_entry"
             assert g_usage.await_count == 1
 
-            l_flow = await async_create_fix_flow(hass, listener_id, l_issue.data)
-            l_flow.hass = hass
-            assert (await l_flow.async_step_init({}))["type"] == "create_entry"
+            opened_l = await grant_mgr.async_init("herald", context={"issue_id": listener_id})
+            assert opened_l["type"] == "form" and opened_l["errors"] == {}, opened_l
+            assert g_key.await_count == 1 and g_list.await_count == 0
+            assert (await grant_mgr.async_configure(opened_l["flow_id"], {}))["type"] == "create_entry"
             assert g_list.await_count == 1
 
         await x.async_refresh()
@@ -4429,6 +4472,274 @@ async def exercise(hass, a, b, root):
     diag_text = json.dumps(diag_mg)
     assert "tok-secret-1" not in diag_text and "k-secret-2" not in diag_text
     print("PASS media headers, focus_ring gating, and HA proxy independence")
+
+    # Remote pairing invite services: create_pairing_invite (SupportsResponse.ONLY) & revoke_pairing_invites
+    inv_res = await hass.services.async_call(
+        "herald",
+        "create_pairing_invite",
+        {"device_id": [x.device_id], "role": "household", "client": "Phone App", "ttl": 180},
+        blocking=True,
+        return_response=True,
+    )
+    assert list(inv_res) == [x.device_id], inv_res
+    inv_payload = inv_res[x.device_id]
+    assert inv_payload["ok"] is True and inv_payload["role"] == "household"
+    assert inv_payload["invite"].startswith("hi_") and len(inv_payload["invite"]) == 46
+    assert inv_payload["client"] == "Phone App" and inv_payload["expires_in"] == 180
+    assert inv_payload["cert_sha256"] == a.cert_sha256
+    inv_id = inv_payload["id"]
+
+    # Creating invite targeting >1 TV fails validation
+    try:
+        await hass.services.async_call(
+            "herald",
+            "create_pairing_invite",
+            {"device_id": [x.device_id, y.device_id], "role": "sender"},
+            blocking=True,
+            return_response=True,
+        )
+    except ServiceValidationError:
+        pass
+    else:
+        raise AssertionError("create_pairing_invite must reject multiple TVs")
+
+    # Revoke single invite by ID, then mint another and revoke all
+    rev_one = await east("revoke_pairing_invites", invite_id=inv_id)
+    assert rev_one["ok"] is True and inv_id not in a.invites, rev_one
+    inv2 = await hass.services.async_call(
+        "herald",
+        "create_pairing_invite",
+        {"device_id": [x.device_id], "role": "sender"},
+        blocking=True,
+        return_response=True,
+    )
+    assert inv2[x.device_id]["ok"] is True and len(a.invites) == 1
+    rev_all = await east("revoke_pairing_invites")
+    assert rev_all["ok"] is True and rev_all["revoked"] == 1 and not a.invites, rev_all
+
+    # Non-escalation error from TV (403 access denied) surfaces cleanly
+    a.next["POST", "clients/invite"] = (403, {"ok": False, "error": "access denied"})
+    denied_res = await hass.services.async_call(
+        "herald",
+        "create_pairing_invite",
+        {"device_id": [x.device_id], "role": "admin"},
+        blocking=True,
+        return_response=True,
+    )
+    assert denied_res[x.device_id]["ok"] is False and denied_res[x.device_id]["status"] == 403, denied_res
+
+    # Older TV without remote_pairing_v1 fails closed at prepare stage
+    a.flags.pop("remote_pairing_v1", None)
+    await x.async_refresh()
+    old_inv = await hass.services.async_call(
+        "herald",
+        "create_pairing_invite",
+        {"device_id": [x.device_id], "role": "sender"},
+        blocking=True,
+        return_response=True,
+    )
+    assert old_inv[x.device_id]["ok"] is False and "update the TV app" in old_inv[x.device_id]["error"], old_inv
+    a.flags["remote_pairing_v1"] = True
+    await x.async_refresh()
+    print("PASS remote pairing invite creation, revocation, non-escalation surfacing, and capability gating")
+
+    # herald.collect_diagnostics (SupportsResponse.ONLY, admin-only, target/probe validation & probe_status enum)
+    # 1. SupportsResponse.ONLY rejects calls without return_response=True.
+    try:
+        await hass.services.async_call(
+            "herald",
+            "collect_diagnostics",
+            {"device_id": [x.device_id]},
+            blocking=True,
+            return_response=False,
+        )
+    except (HomeAssistantError, ServiceValidationError):
+        pass
+    else:
+        raise AssertionError("collect_diagnostics must require return_response=True")
+
+    # 2. Restricted non-admin user is denied with Unauthorized BEFORE target validation (even with invalid/empty targets).
+    for bad_call in (
+        {"device_id": [x.device_id]},
+        {"device_id": ["nonexistent_device"]},
+        {"run_probe": True},
+    ):
+        try:
+            await hass.services.async_call(
+                "herald",
+                "collect_diagnostics",
+                bad_call,
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=restricted.id),
+            )
+        except Unauthorized:
+            pass
+        else:
+            raise AssertionError(f"restricted user must get Unauthorized for {bad_call}")
+
+    # 3. Admin user is allowed.
+    admin_res = await hass.services.async_call(
+        "herald",
+        "collect_diagnostics",
+        {"device_id": [x.device_id], "run_probe": False},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert list(admin_res) == [x.device_id] and admin_res[x.device_id]["ok"] is True, admin_res
+    assert "probe_status" not in admin_res[x.device_id] and "probe" not in admin_res[x.device_id]
+    assert admin_res[x.device_id]["diagnostics"]["receiver_diagnostics"]["schema"] == "herald_diag_v1"
+
+    # 4. Omitted target with run_probe=True rejected; empty/unloaded targets rejected before return_response early return.
+    for invalid_target in (
+        {"run_probe": True},
+        {"device_id": []},
+        {"entity_id": []},
+        {"device_id": ["unloaded_box_id"]},
+        {"entity_id": ["notify.unloaded_tv"]},
+    ):
+        try:
+            await hass.services.async_call(
+                "herald",
+                "collect_diagnostics",
+                invalid_target,
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=owner.id),
+            )
+        except ServiceValidationError:
+            pass
+        else:
+            raise AssertionError(f"collect_diagnostics must reject {invalid_target}")
+
+    with patch.dict(hass.data["herald"], boxes={}):
+        try:
+            await hass.services.async_call(
+                "herald",
+                "collect_diagnostics",
+                {"run_probe": False},
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=owner.id),
+            )
+        except ServiceValidationError:
+            pass
+        else:
+            raise AssertionError("collect_diagnostics must reject when 0 boxes are loaded")
+
+    # 5. Duplicate mixed selectors (device_id + notify entity_id for same TV) deduplicate to 1 probe & 1 response.
+    probes_before = len(a.seen("POST", "diagnostics/probe"))
+    dedup = await hass.services.async_call(
+        "herald",
+        "collect_diagnostics",
+        {"device_id": [x.device_id, x.device_id], "entity_id": ["notify.east_notify"], "run_probe": True},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert list(dedup) == [x.device_id] and len(a.seen("POST", "diagnostics/probe")) == probes_before + 1, dedup
+    assert dedup[x.device_id]["probe_status"] == "ok" and dedup[x.device_id]["probe"]["ok"] is True
+
+    # 6. 2 TVs with 1 offline (run_probe=False, no targets): returns both TVs — online live, offline local + safe error.
+    y.clear_receiver_diagnostics()
+    b.next["GET", "diagnostics"] = (503, {"ok": False, "error": "try later"})
+    both_diag = await hass.services.async_call(
+        "herald",
+        "collect_diagnostics",
+        {"run_probe": False},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert set(both_diag) == {x.device_id, y.device_id}, both_diag
+    assert both_diag[x.device_id]["diagnostics"]["receiver_diagnostics_meta"] == {"source": "live"}
+    assert both_diag[y.device_id]["ok"] is True
+    assert "receiver_diagnostics" not in both_diag[y.device_id]["diagnostics"]
+    assert both_diag[y.device_id]["diagnostics"]["receiver_diagnostics_error"] == "try later"
+
+    # 7. All 6 probe_status enum outcomes: ok, failed, skipped, busy, unsupported (flag + 404), error (500 + 403 + oversized).
+    for mode, expected_status, expect_probe in (
+        ("ok", "ok", True),
+        ("failed", "failed", True),
+        ("skipped", "skipped", True),
+        ("busy", "busy", False),
+        ("oversized", "error", False),
+    ):
+        a.diagnostics_probe_mode = mode
+        res_p = await hass.services.async_call(
+            "herald",
+            "collect_diagnostics",
+            {"device_id": [x.device_id], "run_probe": True},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=owner.id),
+        )
+        row = res_p[x.device_id]
+        assert row["ok"] is True and row["probe_status"] == expected_status, (mode, row)
+        assert ("probe" in row) is expect_probe, (mode, row)
+    a.diagnostics_probe_mode = "ok"
+
+    # 403 access denied -> probe_status='error', 404 -> 'unsupported', 500 -> 'error'.
+    for http_status, http_err, expected_status in (
+        (403, "access denied", "error"),
+        (404, "unknown path", "unsupported"),
+        (500, "request failed", "error"),
+    ):
+        a.next["POST", "diagnostics/probe"] = (http_status, {"ok": False, "error": http_err})
+        res_err = await hass.services.async_call(
+            "herald",
+            "collect_diagnostics",
+            {"device_id": [x.device_id], "run_probe": True},
+            blocking=True,
+            return_response=True,
+            context=Context(user_id=owner.id),
+        )
+        assert res_err[x.device_id]["probe_status"] == expected_status, (http_status, res_err)
+
+    # Legacy TV without diagnostics_v1 -> probe_status='unsupported' without calling POST /v1/diagnostics/probe.
+    a.flags["diagnostics_v1"] = False
+    await x.async_refresh()
+    probes_legacy = len(a.seen("POST", "diagnostics/probe"))
+    res_legacy = await hass.services.async_call(
+        "herald",
+        "collect_diagnostics",
+        {"device_id": [x.device_id], "run_probe": True},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert res_legacy[x.device_id]["probe_status"] == "unsupported"
+    assert len(a.seen("POST", "diagnostics/probe")) == probes_legacy
+    a.flags["diagnostics_v1"] = True
+    await x.async_refresh()
+
+    # 8. Reauth invalidation: 401 on probe triggers auth_failed, clears cache, returns error + unauthorized diag error.
+    await hass.services.async_call(
+        "herald",
+        "collect_diagnostics",
+        {"device_id": [x.device_id], "run_probe": False},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert x.last_receiver_diagnostics is not None
+    a.next["POST", "diagnostics/probe"] = (401, {"ok": False, "error": "unauthorized"})
+    res_401 = await hass.services.async_call(
+        "herald",
+        "collect_diagnostics",
+        {"device_id": [x.device_id], "run_probe": True},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert x.auth_failed is True and x.last_receiver_diagnostics is None
+    assert res_401[x.device_id]["probe_status"] == "error"
+    assert "receiver_diagnostics" not in res_401[x.device_id]["diagnostics"]
+    assert res_401[x.device_id]["diagnostics"]["receiver_diagnostics_error"] == "unauthorized"
+    assert await hass.config_entries.async_reload(x.entry.entry_id) is True
+    x = x.entry.runtime_data
+    print("PASS herald.collect_diagnostics admin gating, target/probe validation, probe_status enum, and reauth invalidation")
 
     bootstrap = HeraldClient(hass, "127.0.0.1", b.port, token=b.token)
     await bootstrap.request("GET", "info")

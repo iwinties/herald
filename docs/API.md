@@ -6,6 +6,14 @@ Use the TV’s local address and configured port (default 7979). The native API 
 
 Home Assistant and script clients pair with full access. The [0.9 companion preview](COMPANION.md) offers three phone roles. Sender and Household are narrow. [Manager](COMPANION.md#tv-management-manager-role) also reaches the TV settings routes. The general routes in this guide require full access unless marked public or listed for phones. Send UTF-8 JSON objects for requests and raw bytes for image or clip uploads. Each connection serves one request.
 
+| Platform | Version | `edition` in `GET /v1/info` | Notes |
+|---|---|---|---|
+| Android TV, Google TV, Fire TV | `0.10.x` | `standard`, `remote_shortcut` or `play` | Reference receiver. Unlimited Free custom Looks with Free settings. |
+| Samsung Tizen 9.0+ and 4.0-8.x | `0.3.x` | `tizen` | `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [One Free custom Look](#looks). |
+| LG webOS overlay receiver | `0.1.x` | `webos` | No ANCS. Remote keys only on rooted TVs. [One Free custom Look](#looks). |
+
+Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
+
 Pair on a trusted network with Bash, OpenSSL, curl and jq. Keep shell tracing off.
 
 First, read the public identity without credentials. Check both reported digests against the certificate on a second connection. **Compare the fingerprint with the TV before you enter the code.** Save the verified public key pin with the token for future sessions.
@@ -47,7 +55,7 @@ auth() { printf 'Authorization: Bearer %s\n' "$HERALD_TOKEN"; }
 
 1. Read the request line and headers (8192 bytes total). Malformed requests, duplicate Authorization headers and unsupported transfer framing return 400 `bad request`. Use Content-Length for uploads.
 2. Check Content-Length before authentication or body parsing. The limit is 65536 bytes except for POST cards (1572864), POST announce (3145728), PUT clips (4194304) and PUT images (2097152). Phone uploads to [`POST /v1/companion/images`](COMPANION.md#photos) stop at 1048576, and [theme code lookups](COMPANION.md#theme-codes) at 1024. Overflow returns 413 `body too large`, even for an invalid key.
-3. Authorize the client, except on the three public routes below. Missing or unknown credentials return 401 `unauthorized`. Match the Bearer scheme case-insensitively followed by one space. During shutdown authentication can return 503 `service stopped`. If refreshing the last-use timestamp fails it returns 500 `credential store failed`.
+3. Authorize the client, except on the four public routes below. Missing or unknown credentials return 401 `unauthorized`. Match the Bearer scheme case-insensitively followed by one space. During shutdown authentication can return 503 `service stopped`. If refreshing the last-use timestamp fails it returns 500 `credential store failed`.
 4. Resolve the route (404 `unknown path`) and method (405 `method not allowed`), then validate the request as described for that operation. A malformed JSON object returns 400 `bad json`. A short body can return 400 `bad request`. Errors use `{"ok":false,"error":"…"}` except for the separate compatibility listener. Success is HTTP 200. The two listeners share 16 connections.
 
 Card, button, chip and request IDs and image keys match `^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$`. Clip keys use the same alphabet with up to 160 characters total. Category IDs match `^[a-z0-9_]{1,32}$`.
@@ -72,7 +80,7 @@ Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults 
 }
 ```
 
-`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `whep`, `webrtc`, `mjpeg` or `snapshot` (exactly one source), `tcp`, `timeout`, `muted`, `decoder`, `buffer_ms`, `cert_sha256`, optional `headers` (on `mjpeg` and `snapshot` sources) and timestamped `preview`. Optional source settings include `name`, `crop` and, for individual feeds on Pro, `buttons`. WebRTC, MJPEG and snapshot sources are never preloaded. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
+`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `whep`, `webrtc`, `mjpeg` or `snapshot` (exactly one source), `tcp`, `timeout`, `muted`, `decoder`, `buffer_ms`, `cert_sha256`, optional `headers` (on `mjpeg` and `snapshot` sources), `fallback` (a backup `push` or `mjpeg` source on TVs that list `fallback` in `video_transports`), `push` (an [outbound push stream](#outbound-push-streams-stream_push_v1) token as the source), `tls_insecure` (boolean; Samsung Tizen accepts a self-signed `https` or `rtsps` certificate only for private, link-local, loopback or `.local` hosts, and other receivers accept the key; prefer `cert_sha256`) and timestamped `preview`. Optional source settings include `name`, `crop` and, for individual feeds on Pro, `buttons`. WebRTC, MJPEG and snapshot sources are never preloaded. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
 
 A monitor shows its feeds in one of three modes.
 
@@ -245,11 +253,24 @@ Each player opening gets a new `attempt`. An answer for an older attempt returns
 
 A TV older than this API answers 404 to GET /v1/webrtc; clients skip reconciling with it.
 
+### Outbound push streams (`stream_push_v1`)
+
+Receivers that advertise `"stream_push_v1": true` and `"push"` in `video_transports` on `GET /v1/status` accept JPEG frames pushed outbound from a paired client over the existing pinned HTTPS connection, without requiring the TV to reach the camera or Home Assistant directly.
+
+- **Card and monitor sources:** Use `video.push: {"token": "<token>"}` as an exclusive video source (on cards, announcements, or monitors), or `video.fallback: {"push": {"token": "<token>"}}` as a backup view on timed `video.url` or `video.webrtc` cards. Tokens are 22–64 characters from `A–Z a–z 0–9 _ -`.
+- **Client isolation & limits:** Like WebRTC tokens, each push token belongs strictly to the paired client that claimed it (404 `unknown token` from any other client). Cards and announcements arriving over MQTT or ntfy cannot carry `push` tokens. Up to 64 push tokens may be live across all clients; further requests return 429 `too many cameras`.
+- **Events:** Only the owning client receives `stream.opened` (`id`, `token`, `attempt`), `stream.closed` (`id`, `token`, `attempt`), and `stream.retired` (`tokens`). Each player attempt increments `attempt`; when a card or monitor ends, unused push tokens retire immediately.
+
+| Route | Request | Success | Errors |
+|---|---|---|---|
+| `GET /v1/streams` | No fields | `ok`, `stream` (receiver run, as in status), `tokens` (this client’s live push tokens mapped to the active `attempt` or `null`) | Shared checks |
+| `POST /v1/streams/<token>/frame` | Raw JPEG body (`4`–`524288` bytes, valid SOI `FF D8` … EOI `FF D9`). Optional query `?attempt=<n>` | `ok`, `attempt`, `size` | 400 `bad frame` (non-JPEG, empty, or malformed `attempt`), 404 `unknown token`, 409 `try later` (no active player sink yet), 409 `stale attempt`, 413 `body too large` (> 512 KiB) |
+
 ## Pairing and device identity
 
 From 0.9.0, check for `companion_v1: true` in the public identity before using the [phone endpoints](COMPANION.md#local-api). Include `role` with the exact value `sender`, `household` or `manager` on both pairing calls. The finish response echoes it. A malformed role returns 400. Changing it between steps counts as a wrong code. Omitting the role on both requests retains the original full-access behavior. A Sender or Household token works only under `/v1/companion` and on `DELETE /v1/clients/self`. A Manager token also works on the [management routes](COMPANION.md#tv-management-manager-role), including [camera search](COMPANION.md#camera-discovery-and-probe) and [iPhone alert status](COMPANION.md#iphone-alerts). A request outside that scope returns 403. Companion voice uploads have the same 3 MiB body limit as `POST /v1/announce`.
 
-The box generates its UUID at first start. Discovery names can change. Pairing uses a six-digit on-screen code valid for 120 seconds. One code may be active at a time. Cancelling it or entering a fifth wrong code starts a 60-second lockout. Restarting the service discards the code. A successful pairing removes it and displays the client name for five seconds.
+The box generates its UUID at first start. Discovery names can change. Pairing uses a six-digit on-screen code valid for 120 seconds. One code may be active at a time. Cancelling it or entering a fifth wrong code starts a 60-second lockout on every platform (Android TV, Fire TV, Samsung Tizen and LG webOS). Restarting the service discards the code. A successful pairing removes it and displays the client name for five seconds.
 
 A network-started code appears in its own non-focusable overlay and binds to the trimmed client name and requested permissions. A code started under **Pairing & clients → Pair an app or script** takes its client name at finish. A TV-started code stays valid until it times out, also after you leave the pairing screen, and shows again when you come back. The code stays out of card history, events, backups and MQTT. Save the token returned at finish on the client. The box stores its SHA-256 digest, name and timestamps. Tokens contain 32 random bytes encoded as unpadded base64url. Up to 16 clients may pair; use the TV to remove a named client.
 
@@ -257,7 +278,7 @@ A network-started code appears in its own non-focusable overlay and binds to the
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Public. No fields. | `ok`, `app` (`herald`), `version`, `edition` (`standard`, `remote_shortcut`, or `play`), `api` (2), `tls` (true), `cert_sha256` (64 lowercase hex digits, SHA-256 of the DER certificate), `pin_sha256` (44-character standard base64 SHA-256 of its DER SubjectPublicKeyInfo), `id` (UUID), `name`, `model`, `pairing` (allowed), `companion_v1` (phone support in the preview). | Shared checks. |
+| Public. No fields. | `ok`, `app` (`herald`), `version`, `edition` (`standard`, `remote_shortcut`, `play`, `tizen`, or `webos`), `api` (2), `tls` (true), `cert_sha256` (64 lowercase hex digits, SHA-256 of the DER certificate), `pin_sha256` (44-character standard base64 SHA-256 of its DER SubjectPublicKeyInfo), `id` (UUID), `name`, `model`, `pairing` (allowed), `companion_v1` (phone support), `remote_pairing_v1` (true when headless bootstrap and admin-delegated invite pairing are supported; never reveals whether a secret is currently armed). | Shared checks. |
 
 ```bash
 herald -sS "$box/v1/info"
@@ -284,6 +305,46 @@ read -rs -p 'Code shown on TV: ' code; printf '\n'
 HERALD_TOKEN=$(printf '%s' "$code" | jq -Rs '{client:"Console",code:.}' |
   herald -fsS "$box/v1/pair/finish" --json @- | jq -er .token)
 unset code
+```
+
+### `POST /v1/pair/redeem`
+
+Requires `remote_pairing_v1: true` on `GET /v1/info`. Pairs a client headlessly over pinned HTTPS without starting an on-screen six-digit code and without requiring the TV screen to be awake or overlay permission to be granted. Supports two single-use, 256-bit secret formats:
+
+- **First-run installer bootstrap (`hb_<43-char>`):** Provisioned during a privileged sideload install (`herald-tizen-installer install --bootstrap`, `tools/install-adb.sh --start-receiving --bootstrap`, or `herald-webos-installer install --bootstrap`). Only the SHA-256 digest `SHA-256("bootstrap\0" + secret)`, a 32-hex nonce, and a short expiry (≤ 600 seconds) are delivered to the TV; the plaintext secret never touches the TV. Valid **only while zero clients are paired**, grants full (`admin`) access, and records the consumed nonce in `auth.json` (FIFO ring of 16) to prevent replay across restarts.
+- **Admin-delegated remote invite (`hi_<43-char>`):** Minted by an already-paired full-access (`admin`) or `manager` client through [`POST /v1/clients/invite`](#post-v1clientsinvite). Stored strictly as a SHA-256 digest `SHA-256("invite\0" + secret)` in TV memory (never written to disk), expires in 30–600 seconds, and binds to the invited role (and optional client name).
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| Public (pinned HTTPS). `client` (trimmed 1–64 Unicode code points), `secret` (`^h[bi]_[A-Za-z0-9_-]{43}$`), optional `role` (`admin`, `manager`, `household`, or `sender`). | `ok`, `token`, `id` (device UUID), `method` (`bootstrap` or `invite`), plus `role` when `method` is `invite` and the granted role is not `admin`. | 400 `bad json`, 503 `service stopped`, 400 `bad client`, 400 `bad secret`, 400 `bad role`, 403 `pairing disabled`, 429 `try later` (shared 5-wrong-attempt lockout with interactive pairing), 409 `too many clients`. For `hb_`: 409 `already paired` when at least one client is already paired, 404 `no pairing`, 410 `pairing expired`, 403 `wrong secret`. For `hi_`: 410 `pairing expired` if an invite just expired, 404 `no pairing`, 403 `wrong secret`. Persisting credentials or lockout can return 500 `credential store failed`. |
+
+```bash
+read -rs -p 'Pairing secret (hb_... or hi_...): ' secret; printf '\n'
+HERALD_TOKEN=$(printf '%s' "$secret" | jq -Rs '{client:"Console",secret:.}' |
+  herald -fsS "$box/v1/pair/redeem" --json @- | jq -er .token)
+unset secret
+```
+
+### `POST /v1/clients/invite`
+
+Requires `remote_pairing_v1: true` and an authenticated full-access (`admin`) or `manager` client. `sender` and `household` tokens return 403 `access denied`. **Non-escalation:** a `manager` client cannot request `role: "admin"` (returns 403 `access denied`). Up to 4 active invites may exist in memory at once; clearing all clients, restarting the receiver, or triggering a 5-attempt lockout clears all pending invites.
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| `role` (required: `admin`, `manager`, `household`, or `sender`), optional `client` (trimmed 1–64 Unicode code points binding redemption to that exact name), optional `ttl` (integer 30–600 seconds, default 300). | `ok`, `id` (opaque 8-hex identifier), `invite` (one-time `hi_<43-char>` secret), `role`, `expires_in`, `cert_sha256`, `fingerprint` (grouped hex prefix), plus `client` when bound. | 403 `access denied`, 400 `bad json`, 503 `service stopped`, 400 `bad role`, 400 `bad client`, 400 `bad request` (invalid `ttl`), 403 `pairing disabled`, 429 `try later`, 409 `too many clients`, 409 `too many invites`. |
+
+```bash
+herald -sS -H @<(auth) -X POST "$box/v1/clients/invite" \
+  --json '{"role":"sender","client":"Phone","ttl":300}'
+```
+
+### `GET /v1/clients/invites` and `DELETE /v1/clients/invites`
+
+Requires `remote_pairing_v1: true` and an authenticated `admin` or `manager` client. `GET /v1/clients/invites` lists unexpired invites (`id`, `role`, `created_by`, `expires_in`, and optional `client`) without ever exposing invite secrets or digests. `DELETE /v1/clients/invites` revokes all pending invites (`{"ok":true,"revoked":n}`). `DELETE /v1/clients/invites/{id}` revokes one pending invite by its 8-hex `id` (`{"ok":true}`) or returns 404 `unknown invite`.
+
+```bash
+herald -sS -H @<(auth) "$box/v1/clients/invites"
+herald -sS -H @<(auth) -X DELETE "$box/v1/clients/invites"
 ```
 
 ### `GET /v1/clients`
@@ -319,6 +380,8 @@ herald -sS -H @<(auth) "$box/v1/status"
 | Status field | Meaning |
 |---|---|
 | `id`, `name` | Stable Herald receiver UUID and configured TV name. Use these locally to match a paired receiver. |
+| `remote_pairing_v1` | True when the receiver supports headless pairing (`POST /v1/pair/redeem`) and delegated invites (`POST /v1/clients/invite`, `GET`/`DELETE /v1/clients/invites`). |
+| `diagnostics_v1` | True when the receiver exposes the privacy-safe diagnostics bundle (`GET /v1/diagnostics`) and offline media self-test probe (`POST /v1/diagnostics/probe`). |
 | `chip_actions_v1` | True when the receiver supports chip buttons, focus and tooltip styling, and `outside_until`. |
 | `style_v2` | True when the receiver supports extended camera/card/chip style fields (`camera_header`, `live_badge`, `camera_buttons`, `wall_labels`, `media_fit`, `padding`, `image_position`, `max_lines`, `text_align`, `progress_bar`, `chip_size`, `chip_padding`, `chip_gap`) and display options (`clock_pill`, `clock_date`, `clock_seconds`, `chip_max_visible`, `chip_layout`, `hud_close_visibility: never`, `hud_on_card`). |
 | `style_v3` | True when the receiver supports visual primitives (`blur`, `surface`, `frame_accent`, `edge_glow`, `layout: edge_glow`), `audio_focus`, `display.dnd`, `hud_open`, `hud_idle_timeout`, per-position chip bar maps (`chip_layouts`, `chip_docks`, `chip_dock_titles`, `chip_dock_clocks`, `chip_dock_colors`, `chip_dock_opacities`, `chip_dock_transitions`), countdown chips, stateful control chips (`variant`: `tile`/`square`/`quick_control`/`icon`/`compact`, `indicator`, `sublabel`, `order`, `meter`, `icon_animation`, `badge`, `tile_size`, `on_color`, `button.step`, `button.confirm`), `metrics` cards, and `web` widget cards. |
@@ -332,7 +395,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `max_card_buttons` | Largest supported card or monitor layout, currently 6. Use 3 if absent. |
 | `free_card_buttons` | Maximum buttons without Pro, currently 4. Counts Expand and Dismiss. |
 | `monitor_buttons_v1` | Accepts per-stream monitor layouts (Pro). |
-| `camera_crop_v1` | Accepts `video.crop` and `streams[].crop`. |
+| `camera_crop_v1` | Accepts `video.crop` and `streams[].crop`. `true` on Android TV, Fire TV, Tizen 9.0+ and webOS. `false` on Tizen 4.0-8.x, which shows the full picture. |
 | `media_target_v1` | A playback command with `package` only controls a session for that package. |
 | `monitor_motion_v1` | Supports managed Follow motion, including owner checks and local expiry. |
 | `active_monitors` | Active monitors including hidden or waiting views. Each has `id`, `state`, `mode`, `managed`, `stream_index` and `stream_count`. For walls the positions refer to pages. Authenticated local status includes exact IDs. HA diagnostics replace custom IDs with aliases. |
@@ -344,12 +407,12 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `focus_ring_v1` | True when the receiver accepts the `focus_ring` style key. |
 | `chip_alt_v1` | True when the receiver accepts `alt` and `alt_hint` on a chip `button`. Omit both when absent, or the chip returns 400. |
 | `shortcut_status_v1` | True when the receiver reports `remote_shortcut` whenever this TV has a shortcut provider. |
-| `remote_keys_v1` | True when a shortcut provider offers the [remote keys](#remote-keys) routes: the Remote shortcut edition, or Standard or Google Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on) installed. Absent otherwise. |
+| `remote_keys_v1` | True when the receiver exposes the [remote keys](#remote-keys) routes: Android Remote shortcut edition, Standard/Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), or rooted LG webOS with readable `/dev/input`. False or absent otherwise. |
 | `tv_state_v1` | True on Remote shortcut (`remote_shortcut`) for current app and media tracking. False on Standard and Google Play. |
 | `tv_control_v1` | True when the receiver supports TV app listing, app launch, deep links, and media/volume/navigation routes. |
 | `pro`, `pro_source`, `pro_deactivated` | Whether Herald Pro is active on this TV, its source (`free`, `license`, or `play`), and whether Pro was explicitly deactivated locally on the TV (tells Home Assistant not to auto-repush a household license). |
 | `companion_pro`, `pro_expires_at` | Whether the active license also covers Pro features in the [phone app](COMPANION.md#commands), and when a license with an end date stops, in Unix seconds. `pro_expires_at` is absent for a permanent license. TVs before 0.9 report neither. |
-| `edition` | Installed Herald build edition: `standard`, `remote_shortcut`, or `play`. Used by Home Assistant's opt-in LAN ADB updater to download the exact matching APK edition and skip Play builds. |
+| `edition` | Installed Herald build edition: `standard`, `remote_shortcut`, `play`, `tizen`, or `webos`. Used by Home Assistant to match Android ADB updater packages and skip Android-only controls on non-Android TVs. |
 | `hud_open` | True while the TV's status overlay (HUD) is currently open. |
 | `video_schemes` | URL schemes a card `video` or monitor source may use: `http`, `https`, `rtsp` and, from 0.6.2, `rtsps`. |
 | `video_transports` | Video source transports supported by this TV: `direct`, `webrtc`, `whep`, `mjpeg`, `snapshot`, and `fallback` when it accepts `video.fallback`. |
@@ -357,7 +420,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `stream`, `event_seq` | Random 16-hex service-start ID and latest event sequence. Use together as a cursor. |
 | `screen_changed_s` | Whole seconds since the last Android screen transition observed by Herald. Absent until the TV reports a change. An external display may have separate power. |
 | `screen_on`, `overlay_allowed`, `battery_exempt`, `tts_ready` | Screen interactive, permission to draw, exemption from battery optimization and speech engine readiness. |
-| `remote_shortcut` | Present when this TV has a shortcut provider, absent otherwise. `provider` is `builtin` (the Remote shortcut edition's own service) or `addon` (the Herald Remote Keys add-on, `co.tbrkr.herald.remote`). With both installed, `builtin` runs the keys and the add-on stays idle. Older TVs omit `provider`; there it means `builtin`. `mode` (`off`, `mute`, `hold_back` or `hold_ok`), `target` (`hud` or `monitor`), `enabled` (Android lists the provider's Accessibility service as on), `bound` (Android has connected it and, for the add-on, its connection to Herald is up), `filtering` (it is asking Android for remote keys right now), `keys` (learned remote keys stored) and `active` (learned keys that run now: all of them with Herald Pro, otherwise the one free HUD or monitor action). |
+| `remote_shortcut` | Present when this TV has a shortcut provider, absent otherwise. `provider` is `builtin` (the Remote shortcut edition's own service) or `addon` (the Herald Remote Keys add-on, `co.tbrkr.herald.remote`). With both installed, `builtin` runs the keys and the add-on stays idle. Older TVs omit `provider`; there it means `builtin`. `mode` (`off`, `mute`, `hold_back` or `hold_ok`), `target` (`hud` or `monitor`), `enabled` (Android lists the provider's Accessibility service as on), `bound` (Android has connected it and, for the add-on, its connection to Herald is up), `filtering` (it is asking Android for remote keys right now), `keys` (learned remote keys stored) and `active` (learned keys that run now: all of them with Herald Pro, otherwise the one free HUD or monitor action). Receivers with [pause support](#put-v1remote_keyspause) also report `paused` and `filter_reason`. |
 | `outputs`, `audio_busy`, `last_audio` | Available `speaker` and/or `tv`, audio worker busy flag, and latest audio status string (initially `none`, e.g. `said`, `played <key>`, `played voice`, `error voice`). |
 | `temp_files`, `clips`, `images`, `chips` | Temporary speech/voice files and counts of cached clips, cached pictures and unexpired chips. |
 | `sound_playing`, `quiet_seconds` | Advisory external sound and whole seconds since the latest eligible true sample (initially since startup). |
@@ -395,7 +458,8 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `card.button` | `id`, `button` (selected button ID), plus `mode` and `stream_index` for a monitor. Shared camera presses include `reply_session`. Kept presses can include a [single-use `receipt`](#post-v1buttonsconfirm). |
 | `remote.key` | `key` (learned key ID), `name`, `gesture` = single_press, multi_press, long_press_start or long_press_end, and `count` (2) on multi_press. Sent only for gestures set to `event`, which needs Herald Pro. |
 | `remote_keys.changed` | `revision` of the saved remote key list |
-| `card.media` | `id`, `kind` image or video, `state` shown (image), playing (first video frame) or failed, `ms` since acceptance. Video failure after rendering includes `after_first_frame:true`. A video failure with a known cause includes `failure`: host, connect, timeout, login, not_found, status, format, decode, audio, no_picture, webrtc, relay, certificate (an `rtsps` certificate was refused) or tls (the TLS connection failed). After a switch to `video.fallback`, events include `fallback` with the first source's failure reason (or `unknown`). |
+| `remote_shortcut.changed` | `paused` when pause changes on the TV or through the API. Read `/v1/status` for the provider’s current filtering state. |
+| `card.media` | `id`, `kind` image or video, `state` shown (image), playing (first video frame) or failed, `ms` since acceptance. Video events also carry an optional integer `diagnostic_seq` correlating the attempt in `GET /v1/diagnostics` without storing card IDs there. Video failure after rendering includes `after_first_frame:true`. A video failure with a known cause includes `failure`: host, connect, timeout, login, not_found, status, format, decode, audio, no_picture, webrtc, relay, certificate (an `rtsps` certificate was refused) or tls (the TLS connection failed). After a switch to `video.fallback`, events include `fallback` with the first source's failure reason (or `unknown`). |
 | `video.offer` | `id`, `token`, `attempt`: a `webrtc` source has a WebRTC offer ready at `GET /v1/webrtc/<token>`. Sent only to the client that owns the token. |
 | `video.closed` | `id`, `token`, `attempt`: the player for that attempt was released. Close the camera session. A monitor may open the token again. Owner only. |
 | `video.retired` | `tokens`: no card or monitor can play these tokens any more. Close their sessions and forget them. Owner only. |
@@ -406,6 +470,37 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `client.paired`, `client.removed` | `client` name |
 | `tv.app` | `package`, `label`; emitted when the foreground app changes (polled every 2000 ms while the screen is on). |
 | `tv.media` | `active` (boolean), `state`, plus now-playing metadata (`package`, `label`, `title`, `artist`, `album`, `duration_ms`, `position_ms`, `updated_at_ms`, `playback_speed`, `artwork_hash`, `artwork_url`) when `active` is `true`, or `active: false, state: "idle"` when all sessions end. Debounced by 500 ms; position-only updates do not emit events. |
+
+## Diagnostics
+
+Receivers advertising `"diagnostics_v1": true` on `GET /v1/status` expose a bounded, memory-only diagnostics snapshot and an offline media self-test probe for support and GitHub issue triage. Both routes require an authenticated management client (`admin` or `manager`; `sender` and `household` receive `403 access denied`) and follow Herald's standard pre-auth check precedence (`400 bad request` → `413 body too large` above `65536` bytes → `401 unauthorized` → `403 access denied` → `405 method not allowed` → body/busy checks).
+
+All fields are strictly allowlisted and stay in process memory only (cleared on receiver restart). Diagnostics never include URLs, IP addresses, hostnames, card IDs, camera names, credentials, tokens, SDPs, file paths, or raw exception messages.
+
+### `GET /v1/diagnostics`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| No body. | `ok`, `schema` (`"herald_diag_v1"`), `uptime_s`, `platform`, `media_attempts` (up to 5 recent attempts, FIFO), `last_probe` (object or `null`). UTF-8 JSON is capped at `16384` bytes (dropping oldest attempts from the serialized copy if ever exceeded). | `401 unauthorized`, `403 access denied`, `405 method not allowed`. |
+
+```bash
+herald -sS -H @<(auth) "$box/v1/diagnostics"
+```
+
+- **`platform`**: `os` (`android`, `tizen`, `webos`, `host`), normalized numeric `os_version` (`major` or `major.minor`, else `unknown`), `arch` (`arm`, `arm64`, `x86`, `x86_64`, `unknown`), `edition`, `webview_available`, optional `api_level`, `tizen_profile`, `webview_major`, `openssl_dtls_available`, `ui_connected`, allowlisted `codecs` flags (`probed`, `h264`/`h265`/`vp8`/`vp9`/`av1` and `*_hw`/`*_sw`, `mse`/`webrtc`/`rvfc`), and optional `surface_paths`.
+- **`media_attempts`**: Up to 5 recent playback attempts ordered ascending by monotonic `seq`. Each entry records `seq`, `age_s`, `mode` (`card`, `monitor`, `wall`, `rotate`), `transport`, `engine`, `outcome` (`in_progress`, `playing`, `ended`, `failed_before_frame`, `failed_after_frame`, `timeout`, `stall`, `fallback`, `cancelled`), `furthest_stage` (monotonic playback milestone), `stages_ms` (up to 24 relative milestone offsets in milliseconds from attempt start), optional `first_frame_ms`, `duration_ms`, `failure_reason`, `fallback_from`, `surface_path`, `software_retry`, `muted_retry`, `codec`, `hw_decoder`, `power_efficient`, `width`, `height`, `fps`, `frames_rendered`, `frames_decoded`, `frames_dropped`, `packets_received`, `packets_lost`, `keyframes`, `freezes`, `stalls`, `jitter_ms`, `decode_avg_ms`, `buffer_avg_ms`, `hls_segments`, and `rtsp_setup`.
+
+### `POST /v1/diagnostics/probe`
+
+| Request | Success | Route errors in check order |
+|---|---|---|
+| Empty body or `{}` (max `65536` bytes). | `ok: true`, `schema: "herald_diag_v1"`, `probe` (`age_s: 0`, `ok`, `elapsed_ms`, optional `failure_reason`, allowlisted `checks`). Cached as `last_probe` for subsequent `GET /v1/diagnostics`. | `413 body too large`, `401 unauthorized`, `403 access denied`, `405 method not allowed`, `400 bad json` (invalid/non-object JSON), `400 bad request` (unexpected keys), `409 busy` (a video card/monitor is currently showing or another probe is already in flight). |
+
+```bash
+herald -sS -X POST -H @<(auth) -H 'Content-Type: application/json' -d '{}' "$box/v1/diagnostics/probe"
+```
+
+The probe runs strictly offline with zero external network or camera traffic and a bounded wall-clock deadline (`<= 6 s`): capability/H.264 decoder check on Android (capability-only on API < 29), non-visible loopback HLS playlist/segment + OpenSSL DTLS/WebView capability check on Tizen, and offline Chromium codec/local offer check (or headless `ui_connected: false` summary) on LG webOS.
 
 ## Cards and cached pictures
 
@@ -552,6 +647,10 @@ Colors are `#RRGGBB`, or `#AARRGGBB` with the alpha first (`00` clear, `FF` soli
 | stripe | `none`, `left`, `right`, `top` or `bottom` | none |
 | stripe_width | `fine`, `normal`, `bold` or `double` | normal |
 | stripe_color | `auto` for the accent, #RRGGBB or #AARRGGBB | auto |
+| motif | `none` or a sculpted motif (`fanfare`, `porcelain`, `index`, `canopy`, `whisper`, `stereo`, `odeon`, `koi`, `departures`, `aperture`, `bonbon`, `extra_life`, `cutout`, `louver`, `form_club`, `thread`, `sidecar`, `proof`, `lowlight`, `bookmark`, `selvedge`, `mist`, `terrazzo`, `reserve`, `cove`, `sprint`, `cobalt`, `halftone`, `fringe`, `satsuma`). Pro. Requires `look_motifs_v1`. | none |
+| motif_color, motif_secondary_color, motif_surface_color | `auto` or #RRGGBB (or #AARRGGBB on TV). Customizes sculpted motif primary, secondary and surface tones. Pro. Requires `look_motifs_v1`. | auto |
+| motif_motion | `auto`, `still`, or `normal`. Keeps `odeon` still by default and respects system reduced-motion settings. Pro. Requires `look_motifs_v1`. | auto |
+| motif_navigation | `default`, `look`, `radial`, or `paged`. Optional per-Look Quick Controls navigation; default navigation, hold-to-adjust and confirmations stay unchanged when not opted in. Pro. Requires `look_motifs_v1`. | default |
 | gradient_stops | `auto` or three comma-separated color@percent pairs, e.g. `#103050@0,auto@35,#80501B34@100`. Use `auto`, #RRGGBB or #AARRGGBB with strictly increasing whole percentages 0–100. Requires `gradient_stops_v1`. See [Gradient stops](STYLES.md#gradient-stops). | auto |
 | frame_accent | none, brackets | none |
 | edge_glow | none, top, edges, frame | none |
@@ -858,13 +957,15 @@ Up to 256 unexpired request IDs can be held in the journal. Structural validatio
 
 A look contains visual overrides. The built-in maps and the list of writable visual keys are in [Card styles](STYLES.md). All three routes require pairing. Other methods return 405 `method not allowed`. On upgrade, any stored custom look whose ID collides with a newly added built-in look is automatically renamed to `<id>_custom` (updating categories, `display.chip_look`, ntfy topics, and saved chips).
 
+**Free custom Look on Samsung and LG TVs.** Without Pro, a Tizen or webOS TV accepts one custom Look through `PUT /v1/looks/<id>` or the `looks` list in `PUT /v1/settings`. For 24 hours after the first save you can change that same ID, and resending an identical style is always free. A second custom Look, or a change after 24 hours, returns 402 Herald Pro required. The TV keeps the receipt (`_look_import` in its settings) after `DELETE /v1/looks/<id>`, so deleting doesn’t reset the allowance. On Tizen the Companion phone import shares this receipt; on webOS it is separate. Android TV and Fire TV have no such limit and keep Free settings in custom Looks. [Policy table](QUICK_CONTROLS.md#free-import-and-custom-look-policy)
+
 Use the `id` from `GET /v1/looks` for `look` and `display.chip_look` in HTTP requests. The [Home Assistant actions](HA_ACTIONS.md#common-options) can also take a saved name. The integration resolves it to an ID on each TV before sending the request.
 
 ### `GET /v1/looks`
 
 | Request | Success |
 |---|---|
-| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, quick-controls, pit-lane, pink-press, lunar-tide, mint-grid, northern-lights, marquee, prism, after-rain, golden-hour, ridgeline, soundcheck, atlas, orbit, weave, aurora-glass, tidal-glass, fluted-glass, glass-orchid, liquid-pearl, levitate, then custom looks sorted by ID. |
+| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, quick-controls, pit-lane, pink-press, lunar-tide, mint-grid, northern-lights, marquee, prism, after-rain, golden-hour, ridgeline, soundcheck, atlas, orbit, weave, aurora-glass, tidal-glass, fluted-glass, glass-orchid, liquid-pearl, levitate, fanfare, porcelain, index, canopy, whisper, stereo, odeon, koi, departures, aperture, bonbon, extra-life, cutout, louver, form-club, then custom looks sorted by ID. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/looks"
@@ -925,11 +1026,19 @@ herald -sS -H @<(auth) -X PUT "$box/v1/remote_keys" \
   --json '{"revision":0,"keys":[{"id":"red","name":"Red","key_code":183,"press":"hud"}]}'
 ```
 
+### `PUT /v1/remote_keys/pause`
+
+Send exactly `{"paused":true}` to pause or `{"paused":false}` to resume. This authenticated management request returns `{"ok":true,"paused":true}` or the corresponding false value. Repeating a request has no additional effect. Detect support by checking for a boolean `remote_shortcut.paused` in `/v1/status`. An unavailable provider returns 404, an invalid body returns 400 and an unavailable receiver main thread returns 503.
+
+Pause defaults to off and survives restarts. It stops classic and learned shortcuts, cancels button capture and leaves Home and Back navigation available when connected. The saved mode, target, keys and revision stay intact. While paused, `active` is zero. A hold already reported to Home Assistant receives its end event on pause.
+
+`filter_reason` can be `idle`, `disconnected`, `paused`, `capture`, `shortcut`, `learned_keys`, `shortcut_and_keys` or `finishing_press` (waiting for a release). An older add-on can report `unknown` while filtering. `filtering` is the provider’s last reported key filtering request. It can take a moment to catch up with a pause or resume.
+
 ### `POST /v1/remote_keys/learn`
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Optional `{"timeout": 1–30}` in seconds, default 20. | `ok`, `key_code`, `key_name`, `device`, `device_name` of the next button pressed. The TV shows "Press a button on the remote to add it" while it waits, and the press itself does nothing else. | Shared checks; 404 `not available`; 400 `bad json`; 400 `bad remote key` with `field` `timeout`; 409 `shortcut off` when the Accessibility service is not connected; 409 `learning` when another learn is waiting; 408 `no key`. |
+| Optional `{"timeout": 1–30}` in seconds, default 20. | `ok`, `key_code`, `key_name`, `device`, `device_name` of the next button pressed. The TV shows "Press a button on the remote to add it" while it waits, and the press itself does nothing else. | Shared checks; 404 `not available`; 400 `bad json`; 400 `bad remote key` with `field` `timeout`; 409 `shortcut off` when the Accessibility service is not connected; 409 `learning` when another learn is waiting; 409 `shortcuts paused` while paused; 408 `no key`. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/remote_keys/learn" --json '{"timeout":20}'

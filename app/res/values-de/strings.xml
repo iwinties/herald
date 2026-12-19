@@ -196,10 +196,10 @@
     <string name="pro_controls_info">Bis zu 10 Kacheln mit je zwei Aktionen, Raster und eigenes Panel. Zum Anpassen OK gedrückt halten.</string>
     <string name="pro_remote">Tasten &amp; Szenen</string>
     <string name="pro_remote_info">Home Assistant mit bis zu 16 Tasten steuern (kurz, lang oder doppelt drücken), dazu Home und Zurück.</string>
-    <string name="pro_looks">44 Looks &amp; Schriften</string>
-    <string name="pro_looks_info">34 Pro-Looks, animierte Hintergründe, Muster, eigene Schriften und fünf Tastenstile.</string>
+    <string name="pro_looks">74 Looks &amp; Schriften</string>
+    <string name="pro_looks_info">64 Pro-Looks, gestaltete Motive, animierte Hintergründe, Muster, eigene Schriften und fünf Tastenstile.</string>
     <string name="pro_whole">Ein Kauf pro Haushalt</string>
-    <string name="pro_whole_info">Home Assistant teilt Pro offline mit gekoppelten Geräten mit Android TV, Google TV und Fire TV.</string>
+    <string name="pro_whole_info">Home Assistant teilt Pro offline mit gekoppelten Geräten mit Android TV, Google TV, Fire TV, Samsung Tizen und LG webOS.</string>
     <string name="pro_free">Kostenlos dabei sind unbegrenzte Meldungen, bis zu 4 Tasten, Livekameras und Kamerawände, Cast-Durchsagen, 10 Looks, eigene Looks, 3 Schnellsteuerungen, Kopplung mit der Companion-App und 1 Fernbedienungskürzel.</string>
     <string name="pro_license">Haushaltslizenz</string>
     <string name="pro_on_tv">Herald Pro ist auf diesem Fernseher aktiv.</string>

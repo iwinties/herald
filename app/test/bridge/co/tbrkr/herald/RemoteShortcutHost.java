@@ -11,7 +11,9 @@ public final class RemoteShortcutHost {
     public static volatile boolean builtin;
     /** 0 Off, 1 Mute, 2 Hold Back, 3 Hold OK. */
     public static volatile int mode = 2;
-    public static volatile boolean hud;
+    public static volatile boolean hud, paused;
+
+    static boolean paused(Context c) { return paused; }
 
     private RemoteShortcutHost() {}
 
@@ -24,6 +26,6 @@ public final class RemoteShortcutHost {
     public static void resetForTest() {
         builtin = false;
         mode = 2;
-        hud = false;
+        hud = paused = false;
     }
 }

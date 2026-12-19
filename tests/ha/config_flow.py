@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from contextlib import AsyncExitStack
 from unittest.mock import patch
 
-from fake_herald import FakeHerald, begin, run, step, until
+from fake_herald import FakeHerald, begin, pair, run, step, until
 from homeassistant import loader
 from homeassistant.core import callback
 from homeassistant.helpers import issue_registry, translation
@@ -63,7 +63,7 @@ async def exercise(hass, a, b, root):
 
         # Exercise the HA translation cache in one instance, including a fallback and a switch back.
         for language, title in (
-            ("de", "Herald einrichten"), ("fr", "Configurer Herald"),
+            ("de", "Herald einrichten"), ("es", "Configurar Herald"), ("fr", "Configurer Herald"),
             ("ru", "Настроить Herald"), ("it", "Configura Herald"),
             ("nl", "Set up Herald"), ("en", "Set up Herald"), ("de", "Herald einrichten"),
         ):
@@ -108,6 +108,15 @@ async def exercise(hass, a, b, root):
         print(
             "PASS a known box at a new address raises a repair issue and keeps the stored address"
         )
+        from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+
+        repairs_mgr = RepairsFlowManager(hass)
+        requests = b.request_count
+        opened_addr = await repairs_mgr.async_init("herald", context={"issue_id": issue.issue_id})
+        assert opened_addr["type"] == "form" and opened_addr["errors"] == {}, opened_addr
+        assert b.request_count == requests and entry.data["port"] == a.port
+        repairs_mgr.async_abort(opened_addr["flow_id"])
+
         repair = await async_create_fix_flow(hass, issue.issue_id, issue.data)
         repair.hass = hass
         requests = b.request_count
@@ -276,6 +285,7 @@ async def exercise(hass, a, b, root):
         print("PASS a changed certificate starts reauth and re-pins")
 
         await migration_checks(hass, entry, b, await extra_box(plain=True))
+        await remote_pairing_flow_checks(hass, extra_box, discover)
         data = {
             "video": "rtsp://user:SENTINEL-PASS@h/x",
             "mqtt": {
@@ -618,6 +628,22 @@ async def exercise(hass, a, b, root):
             assert "off," in text and "Current state unknown" in text, text
             assert failed.await_count == 2
             manager.async_abort(probe["flow_id"])
+        for non_android_ed, label in (("tizen", "Tizen"), ("webos", "webOS")):
+            clean_non_android = receiver_status({
+                "edition": non_android_ed,
+                "version": "0.3.0" if non_android_ed == "tizen" else "0.1.0",
+                "overlay_allowed": False,
+                "screen_on": True,
+                "tv": {"usage_stats_supported": False, "notification_listener_supported": False},
+            })
+            non_android_summary = camera_test.setup_summary(
+                SimpleNamespace(probe_report=clean_non_android, last_camera_test=None), "0.9.4"
+            )
+            assert f"**TV** · {label}" in non_android_summary, non_android_summary
+            assert "**TV screen** · On" in non_android_summary, non_android_summary
+            assert "**Overlay** · Unavailable" in non_android_summary, non_android_summary
+            assert "Android screen" not in non_android_summary, non_android_summary
+            assert "Allow display over other apps" not in non_android_summary, non_android_summary
         assert "Check Notification" in access_summary("remote_shortcut", **flags, notification_listener_allowed=False)
         assert len(b.seen("POST", "cards")) == cards_before
         assert (await manager.async_configure(probe_id, {}))["type"] == "menu"
@@ -1155,6 +1181,7 @@ async def exercise(hass, a, b, root):
             ("typography_v1", type_look["style"], "design_update_typography"),
             ("gradient_stops_v1", {"surface": "sweep", "gradient_stops": "auto@4,#90001122@64,auto@100"}, "design_update_stops"),
             ("surface_detail_v1", {"background_effect": "aurora_glass"}, "design_update_detail"),
+            ("look_motifs_v1", {"motif": "cobalt", "background": "#B73520"}, "design_update_motifs"),
         ):
             previous = box_rt.data.copy()
             box_rt.data[flag] = True
@@ -1765,8 +1792,12 @@ async def exercise(hass, a, b, root):
         rk_off = await manager.async_configure(rk_timeout["flow_id"], {})
         assert rk_off["type"] == "form" and rk_off["errors"]["base"] == "shortcut_off", rk_off
 
+        b.next["POST", "remote_keys/learn"] = (409, {"ok": False, "error": "shortcuts paused"})
+        rk_paused = await manager.async_configure(rk_off["flow_id"], {})
+        assert rk_paused["type"] == "form" and rk_paused["errors"]["base"] == "shortcuts_paused", rk_paused
+
         b.next["POST", "remote_keys/learn"] = (409, {"ok": False, "error": "learning"})
-        rk_busy = await manager.async_configure(rk_off["flow_id"], {})
+        rk_busy = await manager.async_configure(rk_paused["flow_id"], {})
         assert rk_busy["type"] == "form" and rk_busy["errors"]["base"] == "learning", rk_busy
 
         b.next["POST", "remote_keys/learn"] = (500, {"ok": False, "error": "store failed"})
@@ -2017,6 +2048,19 @@ async def exercise(hass, a, b, root):
             assert "Standard edition" in addon_std_note and "Herald Remote Keys add-on" in addon_std_note, addon_std_note
             assert "Home and Back" in addon_std_note and "Remote shortcut APK" in addon_std_note, addon_std_note
             assert "For remote keys" not in addon_std_note, addon_std_note
+            for non_android_ed, expected_phrase in (
+                ("tizen", "Herald for Tizen"),
+                ("webos", "Herald for webOS"),
+            ):
+                b.flags["edition"] = non_android_ed
+                b.flags["tv_state_v1"] = True
+                await box_rt.async_refresh()
+                na_menu = await submenu("tv_settings")
+                assert "adb_updates" not in na_menu["menu_options"], na_menu
+                assert "tv_control" in na_menu["menu_options"], na_menu
+                na_form = await manager.async_configure(na_menu["flow_id"], {"next_step_id": "tv_control"})
+                na_note = (na_form.get("description_placeholders") or {}).get("edition_note", "")
+                assert expected_phrase in na_note and "Remote shortcut" not in na_note, na_note
             print("PASS Play TVs with Herald Remote Keys offer repair-only ADB recovery, never ADB updates, and notes name the add-on")
         finally:
             if orig_ed_tv is None:
@@ -2030,10 +2074,143 @@ async def exercise(hass, a, b, root):
             await box_rt.async_refresh()
         print("PASS TV control options flow shows tv_control only with tv_control_v1 and saves tv_volume_enabled")
         with patch.dict(box_rt.data, edition="play", tv_control_v1=False, remote_keys_v1=False):
-            no_settings = await manager.async_init(entry.entry_id)
-            assert "tv_settings" not in no_settings["menu_options"]
-            manager.async_abort(no_settings["flow_id"])
+            bare_play_root = await manager.async_init(entry.entry_id)
+            assert "tv_settings" in bare_play_root["menu_options"], bare_play_root
+            bare_play_tv = await manager.async_configure(
+                bare_play_root["flow_id"], {"next_step_id": "tv_settings"}
+            )
+            assert bare_play_tv["menu_options"] == ["offline_warnings", "init"], bare_play_tv
+            ow_form = await manager.async_configure(
+                bare_play_tv["flow_id"], {"next_step_id": "offline_warnings"}
+            )
+            assert ow_form["type"] == "form" and ow_form["step_id"] == "offline_warnings", ow_form
+            assert "name" in ow_form["description_placeholders"], ow_form
+            saved_ow = await manager.async_configure(
+                ow_form["flow_id"], {"offline_warnings_enabled": False}
+            )
+            assert saved_ow["type"] == "create_entry", saved_ow
+            assert entry.options.get("offline_warnings_enabled") is False
+            ow_diag_off = await async_get_config_entry_diagnostics(hass, entry)
+            assert ow_diag_off["entry"]["offline_warnings_enabled"] is False, ow_diag_off["entry"]
+            ow_reopen = await submenu("tv_settings")
+            ow_form2 = await manager.async_configure(
+                ow_reopen["flow_id"], {"next_step_id": "offline_warnings"}
+            )
+            saved_ow2 = await manager.async_configure(
+                ow_form2["flow_id"], {"offline_warnings_enabled": True}
+            )
+            assert saved_ow2["type"] == "create_entry", saved_ow2
+            assert entry.options.get("offline_warnings_enabled") is True
+            ow_diag_on = await async_get_config_entry_diagnostics(hass, entry)
+            assert ow_diag_on["entry"]["offline_warnings_enabled"] is True, ow_diag_on["entry"]
+        print("PASS offline_warnings option is available on bare Play TVs, saves state, and surfaces in diagnostics")
+
+        # Concurrent preference updates (such as disabling offline warnings from Repairs) must not be
+        # clobbered by in-flight Quick Controls label drafts, ADB saves, or Pro submits.
+        from custom_components.herald import adb_updater as _ow_adb, pro as _ow_pro
+
+        saved_overlap_opts = dict(entry.options or {})
+        try:
+            # 1) Quick Controls + edit_labels draft open while offline_warnings_enabled flips False.
+            hass.states.async_set("light.overlap_lamp", "off", {"friendly_name": "Overlap Lamp"})
+            hass.config_entries.async_update_entry(
+                entry, options={k: v for k, v in saved_overlap_opts.items() if k != "offline_warnings_enabled"}
+            )
+            await hass.async_block_till_done()
+            qc_root = await manager.async_init(entry.entry_id)
+            qc_step = await manager.async_configure(qc_root["flow_id"], {"next_step_id": "quick_controls"})
+            lbl_step = await manager.async_configure(
+                qc_step["flow_id"],
+                {
+                    "quick_controls": ["light.overlap_lamp"],
+                    "panel_styling": {},
+                    "hud_behavior": {"edit_labels": True},
+                    "advanced_overrides": {},
+                },
+            )
+            assert lbl_step["step_id"] == "quick_controls_labels", lbl_step
+            hass.config_entries.async_update_entry(
+                entry, options={**(entry.options or {}), "offline_warnings_enabled": False}
+            )
+            await hass.async_block_till_done()
+            lbl_saved = await manager.async_configure(
+                lbl_step["flow_id"], {"light.overlap_lamp": "Projector Lamp"}
+            )
+            assert lbl_saved["type"] == "create_entry", lbl_saved
+            assert entry.options.get("offline_warnings_enabled") is False, entry.options
+            assert entry.options.get("quick_controls_overrides", {}).get("light.overlap_lamp", {}).get("name") == "Projector Lamp"
+
+            # 2) ADB updates save paused in test_adb_connection while offline_warnings_enabled flips False.
+            hass.config_entries.async_update_entry(
+                entry, options={k: v for k, v in saved_overlap_opts.items() if k != "offline_warnings_enabled"}
+            )
+            await hass.async_block_till_done()
+            adb_menu = await submenu("tv_settings")
+            adb_step = await manager.async_configure(adb_menu["flow_id"], {"next_step_id": "adb_updates"})
+
+            async def _flip_offline_during_adb(*_a, **_kw):
+                hass.config_entries.async_update_entry(
+                    entry, options={**(entry.options or {}), "offline_warnings_enabled": False}
+                )
+
+            with (
+                patch.object(_ow_adb, "read_existing_key_fingerprint", AsyncMock(return_value="aa:bb")),
+                patch.object(_ow_adb, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", "aa:bb"))),
+                patch.object(_ow_adb, "test_adb_connection", AsyncMock(side_effect=_flip_offline_during_adb)),
+            ):
+                adb_done = await manager.async_configure(
+                    adb_step["flow_id"],
+                    {"adb_update_enabled": True, "adb_restart_enabled": True, "adb_port": 5555, "adb_edition": "auto"},
+                )
+            assert adb_done["type"] == "create_entry", adb_done
+            assert entry.options.get("offline_warnings_enabled") is False, entry.options
+            assert entry.options.get("adb_update_enabled") is True
+
+            # 3) ADB recovery save (Play + Remote Keys) paused in test_adb_connection.
+            hass.config_entries.async_update_entry(
+                entry, options={k: v for k, v in saved_overlap_opts.items() if k != "offline_warnings_enabled"}
+            )
+            await hass.async_block_till_done()
+            with patch.dict(box_rt.data, edition="play", remote_keys_v1=True):
+                rec_menu = await submenu("tv_settings")
+                rec_step = await manager.async_configure(rec_menu["flow_id"], {"next_step_id": "adb_recovery"})
+                with (
+                    patch.object(_ow_adb, "read_existing_key_fingerprint", AsyncMock(return_value="aa:bb")),
+                    patch.object(_ow_adb, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", "aa:bb"))),
+                    patch.object(_ow_adb, "test_adb_connection", AsyncMock(side_effect=_flip_offline_during_adb)),
+                ):
+                    rec_done = await manager.async_configure(
+                        rec_step["flow_id"],
+                        {"adb_recovery_enabled": True, "adb_port": 5555},
+                    )
+            assert rec_done["type"] == "create_entry", rec_done
+            assert entry.options.get("offline_warnings_enabled") is False, entry.options
+            assert entry.options.get("adb_recovery_enabled") is True
+
+            # 4) Blank Pro submission paused in async_stored_token while offline_warnings_enabled flips False.
+            hass.config_entries.async_update_entry(
+                entry, options={k: v for k, v in saved_overlap_opts.items() if k != "offline_warnings_enabled"}
+            )
+            await hass.async_block_till_done()
+            pro_root = await manager.async_init(entry.entry_id)
+            pro_step = await manager.async_configure(pro_root["flow_id"], {"next_step_id": "pro"})
+
+            async def _flip_offline_during_pro(*_a, **_kw):
+                hass.config_entries.async_update_entry(
+                    entry, options={**(entry.options or {}), "offline_warnings_enabled": False}
+                )
+                return None
+
+            with patch.object(_ow_pro, "async_stored_token", AsyncMock(side_effect=_flip_offline_during_pro)):
+                pro_done = await manager.async_configure(pro_step["flow_id"], {"license_key": ""})
+            assert pro_done["type"] == "create_entry", pro_done
+            assert entry.options.get("offline_warnings_enabled") is False, entry.options
+        finally:
+            hass.config_entries.async_update_entry(entry, options=saved_overlap_opts)
+            await hass.async_block_till_done()
+        print("PASS overlapping Quick Controls labels, ADB updates, ADB recovery, and Pro submits preserve concurrent offline_warnings_enabled")
         await starter_checks(hass, b, entry, await extra_box())
+        await diagnostics_v1_checks(hass, b, entry, await extra_box())
     finally:
         logging.getLogger().removeHandler(handler)
         await stack.aclose()
@@ -2122,8 +2299,29 @@ async def studio_allowance_checks(hass):
     failed = fixture([])
     failed.store.async_save.side_effect = OSError
     assert await failed.apply(a, first, "new", free, save) is None
+    assert failed._dirty is True
     assert await failed.apply(c, first, "new", free, save) == "design_limit"
-    print("PASS older two-row history keeps both deadlines, invalid history blocked, storage failure retained in memory")
+    assert failed._dirty is True
+    assert failed.store.async_save.await_count == 2
+    # Once storage recovers, the next allowance check retries persisting the receipt and clears dirty state.
+    failed.store.async_save.side_effect = None
+    assert (await failed.review(c, first))[0] == "limit"
+    assert failed._dirty is False
+    assert failed.store.async_save.await_count == 3
+    assert failed.store.async_save.await_args.args[0] == {"rows": failed.rows}
+    # No redundant writes once clean.
+    assert (await failed.review(c, first))[0] == "limit"
+    assert failed.store.async_save.await_count == 3
+    # Recovery also works when the next operation is an apply() call.
+    failed2 = fixture([])
+    failed2.store.async_save.side_effect = HomeAssistantError("disk full")
+    assert await failed2.apply(a, first, "new", free, save) is None
+    assert failed2._dirty is True
+    failed2.store.async_save.side_effect = None
+    assert await failed2.apply(c, first, "new", free, save) == "design_limit"
+    assert failed2._dirty is False
+    assert failed2.store.async_save.await_count == 2
+    print("PASS older two-row history keeps both deadlines, invalid history blocked, storage failure retained and retried on recovery")
 
 
 async def starter_checks(hass, tv, entry, other):
@@ -2365,6 +2563,598 @@ async def migration_checks(hass, entry, box, plain):
     print(
         "PASS a migrated 0.2 entry confirms the pin on a second TLS request before saving it"
     )
+
+
+async def remote_pairing_flow_checks(hass, extra_box, discover):
+    import base64
+    import secrets
+    from homeassistant import config_entries
+    from custom_components.herald.const import DOMAIN
+
+    def make_secret(prefix):
+        return prefix + base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode("ascii")
+
+    # 1. Older TV without remote_pairing_v1 fails closed with remote_pairing_unsupported (no pair/start)
+    legacy_tv = await extra_box()
+    legacy_tv.name = "Legacy TV"
+    legacy_tv.remote_pairing = False
+    legacy_tv.flags.pop("remote_pairing_v1", None)
+    f0 = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    f0 = await hass.config_entries.flow.async_configure(f0["flow_id"], {"next_step_id": "box"})
+    bad_old = await hass.config_entries.flow.async_configure(
+        f0["flow_id"],
+        {"host": "127.0.0.1", "port": legacy_tv.port, "pairing_secret": make_secret("hb_")},
+    )
+    assert bad_old["type"] == "form" and bad_old["errors"]["base"] == "remote_pairing_unsupported", bad_old
+    assert not legacy_tv.seen("POST", "pair/start")
+    hass.config_entries.flow.async_abort(f0["flow_id"])
+
+    # 2. Manual box flow: wrong_secret -> retry with valid hb_ bootstrap secret -> creates entry with zero secret stored
+    boot_tv = await extra_box()
+    boot_tv.name = "Bootstrap TV"
+    boot_tv.authenticated = False
+    good_hb = make_secret("hb_")
+    boot_tv.bootstrap_secret = good_hb
+    f1 = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    f1 = await hass.config_entries.flow.async_configure(f1["flow_id"], {"next_step_id": "box"})
+    wrong = await hass.config_entries.flow.async_configure(
+        f1["flow_id"],
+        {"host": "127.0.0.1", "port": boot_tv.port, "pairing_secret": make_secret("hb_")},
+    )
+    assert wrong["type"] == "form" and wrong["errors"]["base"] == "wrong_secret", wrong
+    assert not boot_tv.seen("POST", "pair/start")
+    ok_boot = await hass.config_entries.flow.async_configure(
+        f1["flow_id"],
+        {"host": "127.0.0.1", "port": boot_tv.port, "pairing_secret": good_hb},
+    )
+    assert ok_boot["type"] == "create_entry", ok_boot
+    assert not boot_tv.seen("POST", "pair/start")
+    assert "pairing_secret" not in ok_boot["result"].data
+    assert ok_boot["result"].data["token"] == boot_tv.token
+    assert ok_boot["result"].data["cert_sha256"] == boot_tv.cert_sha256
+
+    # 3. Already-paired TV rejects hb_ with already_paired error during reauth
+    boot_entry = ok_boot["result"]
+    reauth = await hass.config_entries.flow.async_init(
+        DOMAIN,
+        context={"source": config_entries.SOURCE_REAUTH, "entry_id": boot_entry.entry_id},
+        data=boot_entry.data,
+    )
+    already = await hass.config_entries.flow.async_configure(
+        reauth["flow_id"], {"pairing_secret": make_secret("hb_")}
+    )
+    assert already["type"] == "form" and already["errors"]["base"] == "already_paired", already
+    # Reauth succeeds headlessly with an Admin-minted hi_ invite secret!
+    inv_secret = make_secret("hi_")
+    boot_tv.invites["11112222"] = {"secret": inv_secret, "role": "admin", "client": "Home Assistant", "ttl": 300}
+    boot_tv.token = "ROTATED-TOKEN-AFTER-INVITE"
+    reauth_ok = await hass.config_entries.flow.async_configure(
+        reauth["flow_id"], {"pairing_secret": inv_secret}
+    )
+    assert reauth_ok["type"] == "abort" and reauth_ok["reason"] == "reauth_successful", reauth_ok
+    assert boot_entry.data["token"] == "ROTATED-TOKEN-AFTER-INVITE"
+    assert "pairing_secret" not in boot_entry.data
+    assert not boot_tv.seen("POST", "pair/start")
+    await hass.config_entries.async_remove(boot_entry.entry_id)
+
+    # 4. Zeroconf discovery confirm flow accepts hi_ invite secret headlessly
+    zc_tv = await extra_box()
+    zc_tv.name = "Zeroconf Invite TV"
+    zc_secret = make_secret("hi_")
+    zc_tv.invites["33334444"] = {"secret": zc_secret, "role": "admin", "client": None, "ttl": 300}
+    zc_flow = await discover(zc_tv)
+    assert zc_flow["type"] == "form" and zc_flow["step_id"] == "confirm", zc_flow
+    zc_done = await hass.config_entries.flow.async_configure(
+        zc_flow["flow_id"], {"pairing_secret": zc_secret}
+    )
+    assert zc_done["type"] == "create_entry", zc_done
+    assert not zc_tv.seen("POST", "pair/start")
+    assert "pairing_secret" not in zc_done["result"].data
+    await hass.config_entries.async_remove(zc_done["result"].entry_id)
+    print("PASS headless pairing_secret flow (manual, zeroconf, reauth, wrong_secret, already_paired, remote_pairing_unsupported)")
+
+
+async def diagnostics_v1_checks(hass, tv, entry, extra_tv):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from custom_components.herald import camera_test, diagnostics as diag, push_stream as ps
+    from custom_components.herald.client import ApiError
+
+    box = entry.runtime_data
+    saved_diag_payload = tv.diagnostics_payload
+    saved_diag_attempts = list(tv.diagnostics_attempts)
+    saved_diag_oversized = tv.diagnostics_oversized
+    saved_diag_flag = tv.flags.get("diagnostics_v1")
+    saved_remote_keys = box.remote_keys
+    saved_cam_prep = box.camera_prepare
+    saved_ps_stats = dict(box.push_stream_stats)
+
+    try:
+        # 1. Strict golden hostile-payload stripping & sanitizer unit checks (plan.md Design §2).
+        golden_hostile = {
+            "ok": True,
+            "schema": "herald_diag_v1",
+            "uptime_s": 412,
+            "extra_secret": "tok_123",
+            "platform": {
+                "os": "android",
+                "os_version": "192.0.2.1",
+                "arch": "arm64",
+                "edition": "remote_shortcut",
+                "webview_available": True,
+                "api_level": 34,
+                "surface_paths": ["TextureView", "other", "evil_surface", "WebView"],
+                "codecs": {"probed": True, "h264": True, "h264_hw": 1, "secret_codec": True},
+                "extra_secret": "tok_123",
+            },
+            "media_attempts": [
+                {
+                    "seq": 1,
+                    "age_s": 5,
+                    "mode": "card",
+                    "transport": "direct",
+                    "engine": "exoplayer",
+                    "outcome": "playing",
+                    "card_id": "front_door",
+                    "url": "rtsp://user:pass@10.0.0.5/live",
+                    "failure_reason": "rtsp://10.0.0.5 refused",
+                    "stages_ms": {
+                        "start": 0,
+                        "offer": 42,
+                        "first_frame": 1250,
+                        "evil_stage": 5,
+                        "offer_neg": -1,
+                    },
+                    "codec": "h264",
+                    "hw_decoder": True,
+                    "width": 1280,
+                    "height": 720,
+                    "fps": 25,
+                    "extra_secret": "tok_123",
+                }
+            ],
+            "last_probe": {
+                "age_s": 0,
+                "ok": True,
+                "elapsed_ms": 18,
+                "failure_reason": "rtsp://10.0.0.5 refused",
+                "checks": {
+                    "decoder_h264": "hw",
+                    "webview": "ok",
+                    "error_code": -42,
+                    "evil_check": "tok_123",
+                    "prepare_ms": True,
+                },
+                "extra_secret": "tok_123",
+            },
+        }
+        clean = diag.receiver_diagnostics(golden_hostile)
+        assert clean is not None
+        assert clean["platform"]["os_version"] == "unknown", clean["platform"]
+        assert clean["platform"]["surface_paths"] == ["TextureView", "WebView"], clean["platform"]
+        assert clean["platform"]["codecs"] == {"probed": True, "h264": True}, clean["platform"]
+        att = clean["media_attempts"][0]
+        assert att["failure_reason"] == "unknown", att
+        assert att["stages_ms"] == {"start": 0, "offer": 42, "first_frame": 1250}, att
+        assert att["furthest_stage"] == "first_frame" and att["first_frame_ms"] == 1250, att
+        assert (att["codec"], att["hw_decoder"], att["width"], att["height"], att["fps"]) == (
+            "h264", True, 1280, 720, 25
+        ), att
+        assert clean["last_probe"]["checks"] == {
+            "decoder_h264": "hw",
+            "webview": "ok",
+            "error_code": -42,
+        }, clean["last_probe"]
+        assert clean["last_probe"]["failure_reason"] == "unknown"
+        clean_blob = json.dumps(clean)
+        for forbidden in ("192.0.2.1", "front_door", "rtsp://", "user:pass", "10.0.0.5", "evil_stage", "offer_neg", "tok_123"):
+            assert forbidden not in clean_blob, (forbidden, clean_blob)
+
+        # Reject invalid schema, non-bool ok, bools-as-ints, out-of-range error_code, and enforce <=5 attempts & <=24 stages.
+        assert diag.receiver_diagnostics({"ok": 1, "schema": "herald_diag_v1"}) is None
+        assert diag.receiver_diagnostics({"ok": True, "schema": "wrong"}) is None
+        assert diag.receiver_probe({"ok": True, "schema": "herald_diag_v1", "probe": {"ok": 1}}) is None
+        assert diag.receiver_probe({"ok": 1, "schema": "herald_diag_v1", "probe": {"ok": True}}) is None
+        probe_signed = diag.receiver_probe({
+            "ok": True,
+            "schema": "herald_diag_v1",
+            "probe": {
+                "age_s": 0,
+                "ok": False,
+                "elapsed_ms": 10,
+                "checks": {"error_code": -1000001, "playlist_gets": True, "ui_connected": False, "webrtc_offer": "skipped"},
+            },
+        })
+        assert probe_signed is not None and "error_code" not in probe_signed["checks"] and "playlist_gets" not in probe_signed["checks"]
+        assert probe_signed["checks"] == {"ui_connected": False, "webrtc_offer": "skipped"}, probe_signed
+        many_stages = {k: i for i, k in enumerate(diag.DIAG_STAGE_KEYS)}
+        assert len(many_stages) == 29
+        capped = diag.receiver_diagnostics({
+            "ok": True,
+            "schema": "herald_diag_v1",
+            "uptime_s": True,
+            "media_attempts": [
+                {"seq": s, "mode": "card", "transport": "direct", "engine": "exoplayer", "outcome": "ended", "stages_ms": many_stages}
+                for s in (7, 2, 5, 1, 6, 3, 4)
+            ] + [{"seq": True, "mode": "card"}],
+        })
+        assert "uptime_s" not in capped
+        assert [a["seq"] for a in capped["media_attempts"]] == [3, 4, 5, 6, 7], capped["media_attempts"]
+        assert len(capped["media_attempts"][0]["stages_ms"]) == 24
+
+        # Tighten webrtc_summary against dotted IP / entity / hostname shapes.
+        ws = diag.webrtc_summary(
+            {
+                "offers": 1,
+                "last_provider": "frigate.lan",
+                "last_fallback_reason": "camera.front_door",
+                "last_error": "192.0.2.1",
+            },
+            {},
+        )
+        assert ws["last_provider"] == "other" and ws["last_fallback_reason"] == "other" and ws["last_error"] == "other", ws
+        ws_ok = diag.webrtc_summary(
+            {"offers": 1, "last_provider": "go2rtc", "last_error": "ClientResponseError (HTTP 404)"},
+            {},
+        )
+        assert ws_ok["last_provider"] == "go2rtc" and ws_ok["last_error"] == "ClientResponseError (HTTP 404)", ws_ok
+
+        # 2. Download Diagnostics live fetch, hardened remote_keys / last_camera_preparation / push_stream redaction & omission.
+        tv.flags["diagnostics_v1"] = True
+        tv.diagnostics_payload = golden_hostile
+        box.remote_keys = {
+            "ok": True,
+            "revision": 7,
+            "learning": False,
+            "pro_required": True,
+            "keys": [{"id": "secret_key_id", "name": "Secret Remote Key", "device": "dev_9", "device_name": "Living Room Remote"}],
+        }
+        box.camera_prepare = {
+            "preview": "offered",
+            "source": "camera",
+            "transport": "webrtc",
+            "state": "prepared",
+            "prepare_ms": 15,
+            "camera": "camera.secret_porch",
+            "url": "rtsp://user:pass@10.0.0.5/live",
+        }
+        box.push_stream_stats = ps.stats()
+        ps.close_all(box)
+        await box.async_refresh()
+        report_live = await diag.async_get_config_entry_diagnostics(hass, entry)
+        assert report_live["status"]["diagnostics_v1"] is True
+        assert report_live["status"]["stream_push_v1"] is True
+        assert report_live["status"]["remote_pairing_v1"] is True
+        assert report_live["remote_keys"] == {"learning": False, "pro_required": True, "revision": 7, "key_count": 1}
+        assert report_live["last_camera_preparation"] == {
+            "preview": "offered",
+            "source": "camera",
+            "transport": "webrtc",
+            "state": "prepared",
+            "prepare_ms": 15,
+        }
+        assert "push_stream" not in report_live
+        assert report_live["receiver_diagnostics_meta"] == {"source": "live"}
+        assert report_live["receiver_diagnostics"]["schema"] == "herald_diag_v1"
+        live_blob = json.dumps(report_live)
+        for secret in (
+            "secret_key_id",
+            "Secret Remote Key",
+            "Living Room Remote",
+            "camera.secret_porch",
+            "192.0.2.1",
+            "front_door",
+            "rtsp://",
+            "10.0.0.5",
+            "tok_123",
+        ):
+            assert secret not in live_blob, (secret, live_blob)
+
+        # push_stream summary redacts hostile last_error to 'other' when counters > 0.
+        box.push_stream_stats = {
+            **ps.stats(),
+            "opens": 1,
+            "closes": 1,
+            "last_mode": "ffmpeg",
+            "last_error": "rtsp://secret@10.0.0.5/bad",
+            "last_first_frame_ms": 210,
+        }
+        report_ps = await diag.async_get_config_entry_diagnostics(hass, entry)
+        assert report_ps["push_stream"]["opens"] == 1 and report_ps["push_stream"]["last_error"] == "other", report_ps["push_stream"]
+        assert "10.0.0.5" not in json.dumps(report_ps["push_stream"])
+        box.push_stream_stats = ps.stats()
+
+        # 3. Same-stream cached fallback on transient error, then invalidation on restart / reauth / capability drop / unload.
+        tv.diagnostics_payload = None
+        tv.next["GET", "diagnostics"] = (503, {"ok": False, "error": "try later"})
+        report_cached = await diag.async_get_config_entry_diagnostics(hass, entry)
+        assert report_cached["receiver_diagnostics_meta"]["source"] == "cached", report_cached
+        assert type(report_cached["receiver_diagnostics_meta"]["cache_age_s"]) is int
+        assert report_cached["receiver_diagnostics"]["schema"] == "herald_diag_v1"
+
+        # > 16 KiB response rejected BEFORE json.loads (and NOT masked by cached fallback).
+        tv.diagnostics_oversized = True
+        report_big = await diag.async_get_config_entry_diagnostics(hass, entry)
+        assert "receiver_diagnostics" not in report_big
+        assert report_big["receiver_diagnostics_error"] == "request failed", report_big
+        tv.diagnostics_oversized = False
+        # Also verify POST /v1/diagnostics/probe > 16 KiB is rejected by client.py before json.loads.
+        tv.diagnostics_probe_mode = "oversized"
+        try:
+            await box.request("POST", "diagnostics/probe", {})
+        except ApiError as exc:
+            assert exc.error == "request failed", exc
+        else:
+            raise AssertionError("Oversized probe response must be rejected")
+        tv.diagnostics_probe_mode = "ok"
+
+        # 403 access denied surfaces exact safe error and does not return stale cache.
+        tv.next["GET", "diagnostics"] = (403, {"ok": False, "error": "access denied"})
+        report_403 = await diag.async_get_config_entry_diagnostics(hass, entry)
+        assert "receiver_diagnostics" not in report_403
+        assert report_403["receiver_diagnostics_error"] == "access denied", report_403
+
+        # Receiver restart invalidates cache.
+        assert box.last_receiver_diagnostics is not None
+        tv.restart()
+        await until(lambda: box.data["stream"] == tv.stream)
+        assert box.last_receiver_diagnostics is None and box.last_receiver_diagnostics_stream is None
+        tv.next["GET", "diagnostics"] = (503, {"ok": False, "error": "try later"})
+        report_post_restart = await diag.async_get_config_entry_diagnostics(hass, entry)
+        assert "receiver_diagnostics" not in report_post_restart
+        assert report_post_restart["receiver_diagnostics_error"] == "try later", report_post_restart
+
+        # Capability drop clears cache and omits receiver_diagnostics without calling GET /v1/diagnostics.
+        await diag.fetch_receiver_diagnostics(box)
+        assert box.last_receiver_diagnostics is not None
+        tv.flags["diagnostics_v1"] = False
+        await box.async_refresh()
+        assert box.last_receiver_diagnostics is None and box.last_receiver_diagnostics_stream is None
+        diag_calls_before = len(tv.seen("GET", "diagnostics"))
+        report_legacy = await diag.async_get_config_entry_diagnostics(hass, entry)
+        assert len(tv.seen("GET", "diagnostics")) == diag_calls_before
+        assert "receiver_diagnostics" not in report_legacy and "receiver_diagnostics_error" not in report_legacy
+        tv.flags["diagnostics_v1"] = True
+        await box.async_refresh()
+
+        # Isolated extra TV tests: reauth (401) cache invalidation + entry unload cache invalidation.
+        extra_entry = await pair(hass, extra_tv)
+        extra_box = extra_entry.runtime_data
+        await diag.fetch_receiver_diagnostics(extra_box)
+        assert extra_box.last_receiver_diagnostics is not None
+        extra_tv.next["GET", "diagnostics"] = (401, {"ok": False, "error": "unauthorized"})
+        report_401 = await diag.async_get_config_entry_diagnostics(hass, extra_entry)
+        assert extra_box.auth_failed is True
+        assert extra_box.last_receiver_diagnostics is None and extra_box.last_receiver_diagnostics_at is None
+        assert "receiver_diagnostics" not in report_401 and report_401["receiver_diagnostics_error"] == "unauthorized"
+        await hass.config_entries.async_reload(extra_entry.entry_id)
+        extra_box = extra_entry.runtime_data
+        await diag.fetch_receiver_diagnostics(extra_box)
+        assert extra_box.last_receiver_diagnostics is not None
+        await hass.config_entries.async_unload(extra_entry.entry_id)
+        assert extra_box.last_receiver_diagnostics is None and extra_box.last_receiver_diagnostics_stream is None
+        await hass.config_entries.async_remove(extra_entry.entry_id)
+
+        # 4. camera_test exact diagnostic_seq correlation (competing camera, simultaneous test, fallback
+        #    separation, restart, eviction, skipped, timeout, incomplete in_progress).
+        hass.states.async_set("camera.diag_test", "idle")
+        tv.diagnostics_payload = None
+
+        async def run_cam_test(events_fn):
+            before = len(tv.seen("POST", "cards"))
+            with patch.object(camera_test.services.webrtc, "resolve", return_value={"url": "rtsp://hidden.invalid/diag"}):
+                task = asyncio.create_task(camera_test.run(hass, entry, "camera.diag_test", None))
+                await until(lambda: len(tv.seen("POST", "cards")) == before + 1)
+                card = tv.seen("POST", "cards")[-1]
+                await events_fn(card["id"])
+                return await task
+
+        # (4a) Exact seq match with competing newer camera attempt (must NOT take newest!).
+        tv.diagnostics_attempts = [
+            {
+                "seq": 10,
+                "mode": "card",
+                "transport": "direct",
+                "engine": "exoplayer",
+                "outcome": "ended",
+                "furthest_stage": "first_frame",
+                "stages_ms": {"start": 0, "first_frame": 400},
+                "codec": "h264",
+                "hw_decoder": True,
+                "width": 1280,
+                "height": 720,
+            },
+            {
+                "seq": 11,
+                "mode": "card",
+                "transport": "webrtc",
+                "engine": "webview",
+                "outcome": "playing",
+                "furthest_stage": "first_frame",
+                "stages_ms": {"start": 0, "first_frame": 900},
+                "codec": "vp9",
+                "hw_decoder": False,
+                "width": 640,
+                "height": 360,
+            },
+        ]
+
+        async def emit_seq_10(cid):
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                "kind": "video", "state": "playing", "ms": 400, "diagnostic_seq": 10,
+            })
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.ended"})
+
+        r_exact = await run_cam_test(emit_seq_10)
+        assert "h264, 1280x720, hw" in r_exact["transport"] and "vp9" not in r_exact["transport"], r_exact
+
+        # (4b) Simultaneous two camera_test runs correlate each to its own seq.
+        before_sim = len(tv.seen("POST", "cards"))
+        with patch.object(camera_test.services.webrtc, "resolve", return_value={"url": "rtsp://hidden.invalid/diag"}):
+            t1 = asyncio.create_task(camera_test.run(hass, entry, "camera.diag_test", None))
+            t2 = asyncio.create_task(camera_test.run(hass, entry, "camera.diag_test", None))
+            await until(lambda: len(tv.seen("POST", "cards")) == before_sim + 2)
+            c1, c2 = tv.seen("POST", "cards")[-2]["id"], tv.seen("POST", "cards")[-1]["id"]
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": c1, "type": "card.media",
+                "kind": "video", "state": "playing", "ms": 400, "diagnostic_seq": 10,
+            })
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": c1, "type": "card.ended"})
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": c2, "type": "card.media",
+                "kind": "video", "state": "playing", "ms": 900, "diagnostic_seq": 11,
+            })
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": c2, "type": "card.ended"})
+            r1, r2 = await asyncio.gather(t1, t2)
+        assert "h264, 1280x720, hw" in r1["transport"] and "vp9" not in r1["transport"], r1
+        assert "vp9, 640x360, sw" in r2["transport"] and "h264" not in r2["transport"], r2
+
+        # (4c) Failure detail appended to outcome; fallback codec NEVER contaminates primary transport.
+        tv.diagnostics_attempts = [
+            {
+                "seq": 12,
+                "mode": "card",
+                "transport": "direct",
+                "engine": "exoplayer",
+                "outcome": "failed_before_frame",
+                "furthest_stage": "offer",
+                "failure_reason": "timeout",
+                "stages_ms": {"start": 0, "offer": 55},
+            },
+            {
+                "seq": 13,
+                "mode": "card",
+                "transport": "mjpeg",
+                "engine": "mjpeg",
+                "outcome": "playing",
+                "fallback_from": "direct",
+                "furthest_stage": "first_frame",
+                "stages_ms": {"start": 0, "first_frame": 300},
+                "codec": "mjpeg",
+                "width": 640,
+                "height": 360,
+            },
+        ]
+
+        async def emit_fail_12(cid):
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                "kind": "video", "state": "failed", "failure": "timeout", "diagnostic_seq": 12,
+            })
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.ended"})
+
+        r_fail = await run_cam_test(emit_fail_12)
+        assert "stage: offer" in r_fail["outcome"] and "reason: timeout" in r_fail["outcome"], r_fail
+        assert "mjpeg" not in r_fail["transport"], r_fail
+
+        async def emit_fallback_13(cid):
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                "kind": "video", "state": "playing", "ms": 300, "fallback": "timeout", "diagnostic_seq": 13,
+            })
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.ended"})
+
+        r_fb = await run_cam_test(emit_fallback_13)
+        assert r_fb["transport"] == "Direct stream", r_fb
+        assert "mjpeg" not in r_fb["transport"] and "mjpeg, 640x360" in r_fb["backup"], r_fb
+
+        # (4d) Evicted seq, incomplete in_progress, receiver restart, skipped, and fetch timeout all degrade cleanly.
+        tv.diagnostics_attempts = [
+            {
+                "seq": 20,
+                "mode": "card",
+                "transport": "direct",
+                "engine": "exoplayer",
+                "outcome": "in_progress",
+                "furthest_stage": "first_frame",
+                "stages_ms": {"start": 0, "first_frame": 100},
+                "codec": "h265",
+                "width": 3840,
+                "height": 2160,
+            },
+        ]
+
+        async def emit_evicted(cid):
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                "kind": "video", "state": "playing", "ms": 200, "diagnostic_seq": 15,
+            })
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.ended"})
+
+        r_evicted = await run_cam_test(emit_evicted)
+        assert r_evicted["transport"] == "Direct stream", r_evicted
+
+        async def emit_in_progress(cid):
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                "kind": "video", "state": "playing", "ms": 100, "diagnostic_seq": 20,
+            })
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.ended"})
+
+        r_inprog = await run_cam_test(emit_in_progress)
+        assert r_inprog["transport"] == "Direct stream" and "h265" not in r_inprog["transport"], r_inprog
+
+        # Receiver restart mid-test suppresses fetch completely.
+        tv.diagnostics_attempts = [
+            {
+                "seq": 21,
+                "mode": "card",
+                "transport": "direct",
+                "engine": "exoplayer",
+                "outcome": "playing",
+                "codec": "h264",
+                "width": 1280,
+                "height": 720,
+            },
+        ]
+        diag_calls = len(tv.seen("GET", "diagnostics"))
+
+        async def emit_with_restart(cid):
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                "kind": "video", "state": "playing", "ms": 150, "diagnostic_seq": 21,
+            })
+            tv.restart()
+            await until(lambda: box.event_stream == tv.stream)
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.ended"})
+
+        r_restart = await run_cam_test(emit_with_restart)
+        assert r_restart["transport"] == "Direct stream" and len(tv.seen("GET", "diagnostics")) == diag_calls, r_restart
+
+        # Skipped card does NOT fetch diagnostics.
+        async def emit_skipped(cid):
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.skipped"})
+
+        r_skip = await run_cam_test(emit_skipped)
+        assert "Skipped" in r_skip["outcome"] and len(tv.seen("GET", "diagnostics")) == diag_calls, r_skip
+
+        # Fetch error/timeout swallowed cleanly without breaking camera_test.
+        with patch.object(diag, "fetch_receiver_diagnostics", new=AsyncMock(side_effect=TimeoutError())):
+            async def emit_timeout(cid):
+                hass.bus.async_fire("herald_event", {
+                    "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                    "kind": "video", "state": "playing", "ms": 180, "diagnostic_seq": 21,
+                })
+                hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.ended"})
+
+            r_timeout = await run_cam_test(emit_timeout)
+        assert r_timeout["transport"] == "Direct stream" and r_timeout["timing"] == "180 ms", r_timeout
+
+        print("PASS diagnostics_v1 Download Diagnostics, golden privacy redaction, cache invalidation, and camera_test diagnostic_seq correlation")
+    finally:
+        tv.diagnostics_payload = saved_diag_payload
+        tv.diagnostics_attempts = saved_diag_attempts
+        tv.diagnostics_oversized = saved_diag_oversized
+        if saved_diag_flag is None:
+            tv.flags.pop("diagnostics_v1", None)
+        else:
+            tv.flags["diagnostics_v1"] = saved_diag_flag
+        box.remote_keys = saved_remote_keys
+        box.camera_prepare = saved_cam_prep
+        box.push_stream_stats = saved_ps_stats
+        await box.async_refresh()
 
 
 if __name__ == "__main__":

@@ -16,11 +16,12 @@ from homeassistant.loader import async_get_integration
 from . import adb_remote, adb_updater, camera_test, layout_import, monitor_setup, pro, studio
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
+from .coordinator import offline_warnings_enabled
 from .editor_fields import TYPOGRAPHY
 from .quick_controls import (
     AUTO_CLOSE_ELIGIBLE_DOMAINS,
     BUILTIN_LOOK_LABELS,
-    BUILTIN_LOOKS,
+    PICKER_LOOKS,
     DEFAULT_APPEARANCE,
     DEFAULT_DOCK,
     DEFAULT_LAYOUT,
@@ -50,6 +51,10 @@ def form_error(exc):
         "pairing disabled": "pairing_disabled",
         "too many clients": "too_many_clients",
         "wrong code": "wrong_code",
+        "wrong secret": "wrong_secret",
+        "bad secret": "wrong_secret",
+        "already paired": "already_paired",
+        "remote_pairing_unsupported": "remote_pairing_unsupported",
         "pairing expired": "expired",
         "not https": "other_app",
         "no pairing": "expired",
@@ -75,15 +80,25 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_box(self, user_input=None):
         errors = {}
         if user_input is not None:
-            self.address = dict(user_input)
+            secret = (user_input.get("pairing_secret") or "").strip() or None
+            self.address = {k: user_input[k] for k in ("host", "port")}
+            self._pairing_secret = secret
             try:
                 return await self.begin_pair()
             except ApiError as exc:
                 errors["base"] = form_error(exc)
+            finally:
+                self._pairing_secret = None
         return self.async_show_form(
             step_id="box",
             data_schema=vol.Schema(
-                {vol.Required("host"): str, vol.Required("port", default=PORT): cv.port}
+                {
+                    vol.Required("host"): str,
+                    vol.Required("port", default=PORT): cv.port,
+                    vol.Optional("pairing_secret"): selector.TextSelector(
+                        {"type": "password"}
+                    ),
+                }
             ),
             errors=errors,
         )
@@ -128,13 +143,24 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_confirm(self, user_input=None):
         errors = {}
         if user_input is not None:
+            self._pairing_secret = (
+                (user_input.get("pairing_secret") or "").strip() or None
+            )
             try:
                 return await self.begin_pair()
             except ApiError as exc:
                 errors["base"] = form_error(exc)
+            finally:
+                self._pairing_secret = None
         return self.async_show_form(
             step_id="confirm",
-            data_schema=vol.Schema({}),
+            data_schema=vol.Schema(
+                {
+                    vol.Optional("pairing_secret"): selector.TextSelector(
+                        {"type": "password"}
+                    )
+                }
+            ),
             errors=errors,
             description_placeholders=self.context["title_placeholders"],
         )
@@ -166,6 +192,31 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if self.source != config_entries.SOURCE_REAUTH:
             self._abort_if_unique_id_configured()
         self.box_name = info["name"]
+        secret = getattr(self, "_pairing_secret", None)
+        self._pairing_secret = None
+        if secret:
+            if info.get("remote_pairing_v1") is not True:
+                raise ApiError(0, "remote_pairing_unsupported")
+            reply = await self.client.request(
+                "POST", "pair/redeem", {"client": "Home Assistant", "secret": secret}
+            )
+            if (
+                reply.get("id") != self.unique_id
+                or not isinstance(reply.get("token"), str)
+                or not reply["token"]
+            ):
+                return self.async_abort(reason="wrong_device")
+            data = {
+                **self.address,
+                "device_id": self.unique_id,
+                "token": reply["token"],
+                "cert_sha256": self.pin,
+            }
+            if self.source == config_entries.SOURCE_REAUTH:
+                return self.async_update_reload_and_abort(
+                    self._get_reauth_entry(), data_updates=data
+                )
+            return self.async_create_entry(title=self.box_name, data=data)
         try:
             await self.client.request(
                 "POST", "pair/start", {"client": "Home Assistant"}
@@ -308,6 +359,15 @@ _EDITOR_URL = "https://herald.tbrkr.co/editor.html"
 
 
 class SpeakerOptions(config_entries.OptionsFlow):
+    def _merge_options(self, updates=None, *, remove=()):
+        """Merge only edited option keys into live entry.options at save time."""
+        merged = dict(self.config_entry.options or {})
+        for key in remove:
+            merged.pop(key, None)
+        if updates:
+            merged.update(updates)
+        return merged
+
     def _tv_settings(self):
         """Only offer features advertised by this receiver and edition."""
         box = getattr(self.config_entry, "runtime_data", None)
@@ -319,11 +379,12 @@ class SpeakerOptions(config_entries.OptionsFlow):
             menu.append("adb_remote")
         if data.get("tv_control_v1") is True:
             menu.append("tv_control")
-        if data.get("edition") not in ("play", "tizen"):
+        if data.get("edition") not in ("play", "tizen", "webos"):
             menu.append("adb_updates")
         elif data.get("edition") == "play" and data.get("remote_keys_v1") is True:
             # Play TVs never take APK updates over ADB; with Herald Remote Keys they can allow repair-only recovery.
             menu.append("adb_recovery")
+        menu.append("offline_warnings")
         return menu
 
     def _menu_name(self):
@@ -347,7 +408,16 @@ class SpeakerOptions(config_entries.OptionsFlow):
             description_placeholders={"name": self._menu_name()},
         )
 
+    def _reset_adb_remote_draft(self):
+        self._adb_draft_bindings = None
+        self._adb_last_detected = None
+        self._sources = None
+        self._remote_host = None
+        self._remote_port = None
+        self._remote_node = None
+
     async def async_step_tv_settings(self, user_input=None):
+        self._reset_adb_remote_draft()
         return self.async_show_menu(
             step_id="tv_settings", menu_options=[*self._tv_settings(), "init"],
             description_placeholders={"name": self._menu_name()},
@@ -576,6 +646,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
                         errors["base"] = "no_key"
                     elif exc.status == 409 and exc.error == "shortcut off":
                         errors["base"] = "shortcut_off"
+                    elif exc.status == 409 and exc.error == "shortcuts paused":
+                        errors["base"] = "shortcuts_paused"
                     elif exc.status == 409 and exc.error == "learning":
                         errors["base"] = "learning"
                     else:
@@ -829,12 +901,13 @@ class SpeakerOptions(config_entries.OptionsFlow):
         if user_input is not None:
             return self.async_create_entry(
                 title="",
-                data={
-                    **old,
-                    "tv_volume_enabled": bool(
-                        user_input.get("tv_volume_enabled", False)
-                    ),
-                },
+                data=self._merge_options(
+                    {
+                        "tv_volume_enabled": bool(
+                            user_input.get("tv_volume_enabled", False)
+                        )
+                    }
+                ),
             )
         box = getattr(self.config_entry, "runtime_data", None)
         data = box.data if box is not None and isinstance(box.data, dict) else {}
@@ -848,6 +921,15 @@ class SpeakerOptions(config_entries.OptionsFlow):
             if remote_keys:
                 edition_note += (
                     " The Herald Remote Keys add-on adds remote keys and, with Pro, Home and Back."
+                )
+        elif tv_edition in ("tizen", "webos"):
+            if tv_edition == "tizen":
+                edition_note = (
+                    "This TV runs Herald for Tizen. Display cards, chimes and local pairing run directly on the TV without Android ADB."
+                )
+            else:
+                edition_note = (
+                    "This TV runs Herald for webOS. Display cards, chimes and local pairing run directly on the TV without Android ADB."
                 )
         elif tv_edition == "remote_shortcut" or data.get("tv_state_v1") is True:
             edition_note = (
@@ -868,10 +950,6 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 "For remote keys, current app, media details, artwork and Pro Home and Back commands, "
                 "install the Remote shortcut APK over Herald or choose it in TV settings → TV app updates (ADB)."
             )
-        elif tv_edition == "tizen":
-            edition_note = (
-                "This TV runs Herald for Tizen. Display cards, chimes and local pairing run directly on the TV without Android ADB."
-            )
         else:
             edition_note = ""
         cur_volume = bool(old.get("tv_volume_enabled", False))
@@ -888,56 +966,401 @@ class SpeakerOptions(config_entries.OptionsFlow):
             description_placeholders={"edition_note": edition_note},
         )
 
+    async def async_step_offline_warnings(self, user_input=None):
+        if user_input is not None:
+            return self.async_create_entry(
+                title="",
+                data=self._merge_options(
+                    {
+                        "offline_warnings_enabled": bool(
+                            user_input.get("offline_warnings_enabled", True)
+                        )
+                    }
+                ),
+            )
+        cur = offline_warnings_enabled(self.config_entry)
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    "offline_warnings_enabled", default=cur
+                ): selector.BooleanSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="offline_warnings",
+            data_schema=schema,
+            description_placeholders={"name": self._menu_name()},
+        )
+
+    def _format_adb_buttons(self, bindings) -> str:
+        if not bindings:
+            return "—"
+        key_order = list(adb_remote.KEY_LABELS)
+        all_keys = sorted(
+            frozenset().union(*(b.keys for b in bindings)),
+            key=key_order.index,
+        )
+        return ", ".join(adb_remote.KEY_LABELS[k] for k in all_keys) if all_keys else "—"
+
+    def _adb_remote_status_summary(self, box, cfg) -> str:
+        snap = (
+            box.adb_remote.status_snapshot()
+            if box is not None and getattr(box, "adb_remote", None) is not None
+            else {"state": "paused_ineligible"}
+        )
+        state = snap.get("state", "off")
+        last_error = snap.get("last_error")
+        error_lines = {
+            "adb_auth_required": "Error · ADB authorization required on the TV",
+            "adb_connect_failed": "Error · Could not connect over ADB",
+            "invalid_adb_key": "Error · ADB private key is invalid",
+            "source_missing": "Error · Configured remote input is missing (detect buttons again)",
+            "source_changed": "Error · Remote input changed (detect buttons again)",
+            "stream_error": "Error · ADB event stream interrupted (reconnecting)",
+        }
+        state_lines = {
+            "listening": "Listening",
+            "paused_screen_off": "Paused · TV screen is off",
+            "paused_ineligible": "Paused · Herald Pro or TV connection unavailable",
+            "paused_setup": "Paused · Setup in progress",
+            "connecting": "Connecting…",
+            "off": "Off",
+        }
+        if state == "error":
+            line1 = error_lines.get(last_error, "Error · ADB monitoring failed")
+        else:
+            line1 = state_lines.get(state, "Off")
+
+        if cfg is not None:
+            registry = er.async_get(self.hass)
+            key_order = list(adb_remote.KEY_LABELS)
+            binding_for_key = {
+                key: b for b in cfg.bindings for key in b.keys
+            }
+            items = []
+            for key_code in sorted(cfg.keys, key=key_order.index):
+                label = adb_remote.KEY_LABELS[key_code]
+                binding = binding_for_key[key_code]
+                slug = adb_remote.key_slug(key_code)
+                entity_id = registry.async_get_entity_id(
+                    "event", DOMAIN, f"{self.config_entry.entry_id}_adb_remote_{slug}"
+                )
+                details = []
+                if binding.name:
+                    details.append(binding.name)
+                if entity_id:
+                    details.append(f"`{entity_id}`")
+                items.append(f"{label} ({' · '.join(details)})" if details else label)
+            line2 = f"Buttons · {', '.join(items)}" if items else "Buttons · None"
+        else:
+            line2 = "Buttons · None"
+
+        last_event = snap.get("last_event")
+        if isinstance(last_event, dict):
+            slug_to_label = {
+                adb_remote.key_slug(k): label for k, label in adb_remote.KEY_LABELS.items()
+            }
+            ev_label = slug_to_label.get(
+                last_event.get("key"), str(last_event.get("key", ""))
+            )
+            gesture = last_event.get("gesture", "")
+            age_s = last_event.get("age_s", 0)
+            line3 = f"Last press · {ev_label} ({gesture}, {age_s}s ago)"
+        else:
+            line3 = "Last press · None recorded since startup"
+
+        return "\n".join((line1, line2, line3))
+
+    def _default_adb_remote_port(self, cfg=None) -> int:
+        if cfg is not None:
+            return cfg.port
+        old = self.config_entry.options.get(adb_remote.OPTION)
+        raw = (
+            old.get("port")
+            if isinstance(old, dict) and "port" in old
+            else self.config_entry.options.get("adb_port", 5555)
+        )
+        return raw if type(raw) is int and 1 <= raw <= 65535 else 5555
+
     async def async_step_adb_remote(self, user_input=None):
+        """Route configured TVs to the status menu and unconfigured TVs to initial consent."""
+        if user_input is None:
+            self._reset_adb_remote_draft()
+            if adb_remote.OPTION in self.config_entry.options:
+                return await self.async_step_adb_remote_menu()
+        return await self.async_step_adb_remote_setup(user_input, step_id="adb_remote")
+
+    async def async_step_adb_remote_menu(self, user_input=None):
+        box = getattr(self.config_entry, "runtime_data", None)
+        is_eligible = box is not None and adb_remote.eligible(box)
+        cfg = adb_remote.configured(box) if box is not None else None
+        summary = self._adb_remote_status_summary(box, cfg)
+        if is_eligible and cfg is not None:
+            menu = [
+                "adb_remote_detect",
+                "adb_remote_remove",
+                "adb_remote_manual",
+                "adb_remote_setup",
+                "tv_settings",
+            ]
+        elif is_eligible:
+            menu = [
+                "adb_remote_detect",
+                "adb_remote_manual",
+                "adb_remote_setup",
+                "tv_settings",
+            ]
+        else:
+            menu = ["adb_remote_setup", "tv_settings"]
+        return self.async_show_menu(
+            step_id="adb_remote_menu",
+            menu_options=menu,
+            description_placeholders={"status": summary},
+        )
+
+    async def async_step_adb_remote_setup(
+        self,
+        user_input=None,
+        *,
+        step_id: str = "adb_remote_setup",
+        initial_errors: dict[str, str] | None = None,
+    ):
         """Discovery needs separate consent even when ADB updates are already on."""
         entry = self.config_entry
         old = entry.options.get(adb_remote.OPTION)
         if not isinstance(old, dict):
             old = {}
-        errors = {}
+        errors: dict[str, str] = dict(initial_errors or {})
         fingerprint = "—"
-        if user_input is None:
-            try:
-                fingerprint = await adb_updater.read_existing_key_fingerprint(self.hass) or "—"
-            except adb_updater.AdbUpdateError:
-                pass
-        port = old.get("port", entry.options.get("adb_port", 5555))
+        try:
+            fingerprint = await adb_updater.read_existing_key_fingerprint(self.hass) or "—"
+        except adb_updater.AdbUpdateError:
+            pass
+        port = self._default_adb_remote_port()
         if user_input is not None:
             if user_input.get("enabled") is not True:
                 options = dict(entry.options)
                 options.pop(adb_remote.OPTION, None)
                 return self.async_create_entry(title="", data=options)
             port = user_input.get("port", port)
-            box = entry.runtime_data
-            if not adb_remote.eligible(box):
+            box = getattr(entry, "runtime_data", None)
+            if box is None or not adb_remote.eligible(box):
                 errors["base"] = "remote_unavailable"
             else:
                 try:
                     self._remote_host = entry.data["host"]
                     self._remote_port = port
-                    _, fingerprint = await adb_updater.ensure_adb_key(self.hass)
-                    self._sources = await adb_remote.discover(box, port)
-                    if self._sources:
-                        return await self.async_step_adb_remote_source()
-                    errors["base"] = "remote_unavailable"
+                    _, ensured_fp = await adb_updater.ensure_adb_key(self.hass)
+                    if ensured_fp:
+                        fingerprint = ensured_fp
+                    found = await adb_remote.discover(box, port)
                 except adb_updater.AdbUpdateError as exc:
                     errors["base"] = exc.code
                 except Exception:
                     errors["base"] = "remote_unavailable"
+                else:
+                    if not found:
+                        errors["base"] = "remote_unavailable"
+                    else:
+                        self._sources = found
+                        cfg = adb_remote.configured(box)
+                        if cfg is not None and all(
+                            b.node in found
+                            and found[b.node].identity == b.identity
+                            and b.keys <= found[b.node].keys
+                            for b in cfg.bindings
+                        ):
+                            updated = adb_remote.serialize_config(
+                                self._remote_host, port, cfg.bindings
+                            )
+                            return self.async_create_entry(
+                                title="",
+                                data={**entry.options, adb_remote.OPTION: updated},
+                            )
+                        self._adb_draft_bindings = (
+                            tuple(
+                                b
+                                for b in cfg.bindings
+                                if b.node in found
+                                and found[b.node].identity == b.identity
+                                and b.keys <= found[b.node].keys
+                            )
+                            if cfg is not None
+                            else ()
+                        )
+                        self._adb_last_detected = None
+                        return await self.async_step_adb_remote_detect()
         return self.async_show_form(
-            step_id="adb_remote",
+            step_id=step_id,
             data_schema=vol.Schema({
                 vol.Required("enabled", default=bool(old or errors)): selector.BooleanSelector(),
-                vol.Required("port", default=port): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+                vol.Required("port", default=port): vol.All(
+                    vol.Coerce(int), vol.Range(min=1, max=65535)
+                ),
             }),
             description_placeholders={"fingerprint": fingerprint},
             errors=errors,
         )
 
-    async def async_step_adb_remote_source(self, user_input=None):
+    async def async_step_adb_remote_detect(self, user_input=None):
+        entry = self.config_entry
+        box = getattr(entry, "runtime_data", None)
+        cfg = adb_remote.configured(box) if box is not None else None
+        if getattr(self, "_remote_host", None) is None:
+            self._remote_host = entry.data.get("host")
+        if getattr(self, "_remote_port", None) is None:
+            self._remote_port = self._default_adb_remote_port(cfg)
+        if getattr(self, "_adb_draft_bindings", None) is None:
+            self._adb_draft_bindings = cfg.bindings if cfg is not None else ()
+        errors: dict[str, str] = {}
         if user_input is not None:
-            self._remote_node = user_input["node"]
-            return await self.async_step_adb_remote_keys()
+            if box is None:
+                errors["base"] = "remote_unavailable"
+            else:
+                try:
+                    await adb_updater.ensure_adb_key(self.hass)
+                    detected = await adb_remote.detect_button(
+                        box, self._remote_port, timeout_s=20
+                    )
+                except (adb_remote.AdbRemoteDetectError, adb_updater.AdbUpdateError) as exc:
+                    errors["base"] = exc.code
+                except Exception:
+                    errors["base"] = "remote_unavailable"
+                else:
+                    self._adb_draft_bindings = adb_remote.merge_detected_binding(
+                        self._adb_draft_bindings, detected
+                    )
+                    self._adb_last_detected = detected
+                    return await self.async_step_adb_remote_detected()
+        return self.async_show_form(
+            step_id="adb_remote_detect",
+            data_schema=vol.Schema({}),
+            description_placeholders={
+                "buttons": self._format_adb_buttons(self._adb_draft_bindings)
+            },
+            errors=errors,
+        )
+
+    async def async_step_adb_remote_detected(self, user_input=None):
+        det = getattr(self, "_adb_last_detected", None)
+        if det is None:
+            return await self.async_step_adb_remote_detect()
+        return self.async_show_menu(
+            step_id="adb_remote_detected",
+            menu_options=["adb_remote_save", "adb_remote_detect", "tv_settings"],
+            description_placeholders={
+                "button": adb_remote.KEY_LABELS[det.key],
+                "remote": det.name,
+                "buttons": self._format_adb_buttons(getattr(self, "_adb_draft_bindings", None) or ()),
+            },
+        )
+
+    async def async_step_adb_remote_save(self, user_input=None):
+        entry = self.config_entry
+        box = getattr(entry, "runtime_data", None)
+        bindings = getattr(self, "_adb_draft_bindings", None)
+        if (
+            not bindings
+            or box is None
+            or entry.data.get("host") != getattr(self, "_remote_host", None)
+            or not adb_remote.eligible(box)
+        ):
+            return await self.async_step_adb_remote_setup(
+                initial_errors={"base": "remote_unavailable"}
+            )
+        try:
+            serialized = adb_remote.serialize_config(
+                self._remote_host, self._remote_port, bindings
+            )
+        except ValueError:
+            return await self.async_step_adb_remote_setup(
+                initial_errors={"base": "remote_unavailable"}
+            )
+        return self.async_create_entry(
+            title="",
+            data={**entry.options, adb_remote.OPTION: serialized},
+        )
+
+    async def async_step_adb_remote_remove(self, user_input=None):
+        entry = self.config_entry
+        box = getattr(entry, "runtime_data", None)
+        cfg = adb_remote.configured(box) if box is not None else None
+        if cfg is None:
+            return await self.async_step_adb_remote_menu()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            selected = [
+                k
+                for k in (user_input.get("keys") or [])
+                if isinstance(k, str) and k in cfg.keys
+            ]
+            if not selected:
+                errors["base"] = "select_adb_button"
+            else:
+                remaining = adb_remote.remove_keys_from_bindings(
+                    cfg.bindings, set(selected)
+                )
+                options = dict(entry.options)
+                if not remaining:
+                    options.pop(adb_remote.OPTION, None)
+                else:
+                    options[adb_remote.OPTION] = adb_remote.serialize_config(
+                        cfg.host, cfg.port, remaining
+                    )
+                return self.async_create_entry(title="", data=options)
+        key_order = list(adb_remote.KEY_LABELS)
+        key_options = [
+            selector.SelectOptionDict(value=k, label=adb_remote.KEY_LABELS[k])
+            for k in sorted(cfg.keys, key=key_order.index)
+        ]
+        return self.async_show_form(
+            step_id="adb_remote_remove",
+            data_schema=vol.Schema({
+                vol.Optional("keys", default=[]): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=key_options, multiple=True)
+                )
+            }),
+            errors=errors,
+        )
+
+    async def async_step_adb_remote_manual(self, user_input=None):
+        entry = self.config_entry
+        box = getattr(entry, "runtime_data", None)
+        if box is None or not adb_remote.eligible(box):
+            return await self.async_step_adb_remote_setup(
+                initial_errors={"base": "remote_unavailable"}
+            )
+        cfg = adb_remote.configured(box)
+        port = getattr(self, "_remote_port", None)
+        if type(port) is not int or not 1 <= port <= 65535:
+            port = self._default_adb_remote_port(cfg)
+        try:
+            self._remote_host = entry.data["host"]
+            self._remote_port = port
+            await adb_updater.ensure_adb_key(self.hass)
+            self._sources = await adb_remote.discover(box, port)
+        except adb_updater.AdbUpdateError as exc:
+            return await self.async_step_adb_remote_setup(
+                initial_errors={"base": exc.code}
+            )
+        except Exception:
+            return await self.async_step_adb_remote_setup(
+                initial_errors={"base": "remote_unavailable"}
+            )
+        if not self._sources:
+            return await self.async_step_adb_remote_setup(
+                initial_errors={"base": "remote_unavailable"}
+            )
+        return await self.async_step_adb_remote_source()
+
+    async def async_step_adb_remote_source(self, user_input=None):
+        if not getattr(self, "_sources", None):
+            return await self.async_step_adb_remote_manual()
+        if user_input is not None:
+            node = user_input.get("node")
+            if node in self._sources:
+                self._remote_node = node
+                return await self.async_step_adb_remote_keys()
         return self.async_show_form(
             step_id="adb_remote_source",
             data_schema=vol.Schema({
@@ -952,28 +1375,64 @@ class SpeakerOptions(config_entries.OptionsFlow):
 
     async def async_step_adb_remote_keys(self, user_input=None):
         entry = self.config_entry
-        old = entry.options.get(adb_remote.OPTION) or {}
-        source = self._sources[self._remote_node]
-        errors = {}
+        box = getattr(entry, "runtime_data", None)
+        sources = getattr(self, "_sources", None) or {}
+        node = getattr(self, "_remote_node", None)
+        if node not in sources:
+            return await self.async_step_adb_remote_manual()
+        source = sources[node]
+        cfg = adb_remote.configured(box) if box is not None else None
+        errors: dict[str, str] = {}
+        key_order = list(adb_remote.KEY_LABELS)
         if user_input is not None:
-            keys = sorted(set(user_input.get("keys", [])))
-            if (
-                keys and set(keys) <= source.keys
-                and entry.data["host"] == self._remote_host
-                and adb_remote.eligible(entry.runtime_data)
+            keys = sorted(set(user_input.get("keys") or []))
+            if not keys:
+                errors["base"] = "select_adb_button"
+            elif (
+                set(keys) <= source.keys
+                and entry.data.get("host") == self._remote_host
+                and box is not None
+                and adb_remote.eligible(box)
             ):
-                cfg = dict(host=self._remote_host, port=self._remote_port, node=self._remote_node,
-                           identity=source.identity, keys=keys)
-                return self.async_create_entry(
-                    title="", data={**entry.options, adb_remote.OPTION: cfg}
+                key_set = frozenset(keys)
+                others = []
+                if cfg is not None:
+                    for b in cfg.bindings:
+                        if b.node == node:
+                            continue
+                        remaining = b.keys - key_set
+                        if remaining:
+                            others.append(
+                                adb_remote.Binding(b.node, b.identity, remaining, b.name)
+                            )
+                merged = [
+                    *others,
+                    adb_remote.Binding(node, source.identity, key_set, source.name),
+                ]
+                serialized = adb_remote.serialize_config(
+                    self._remote_host, self._remote_port, merged
                 )
-            errors["base"] = "remote_unavailable"
-        saved = old.get("keys", []) if old.get("identity") == source.identity else []
+                return self.async_create_entry(
+                    title="",
+                    data={**entry.options, adb_remote.OPTION: serialized},
+                )
+            else:
+                errors["base"] = "remote_unavailable"
+        saved = []
+        if cfg is not None:
+            for b in cfg.bindings:
+                if b.node == node and b.identity == source.identity:
+                    saved = sorted(b.keys, key=key_order.index)
+                    break
+        key_options = [
+            selector.SelectOptionDict(value=k, label=adb_remote.KEY_LABELS[k])
+            for k in sorted(source.keys, key=key_order.index)
+        ]
         return self.async_show_form(
             step_id="adb_remote_keys",
             data_schema=vol.Schema({
-                vol.Required("keys", default=saved): selector.SelectSelector(
-                    selector.SelectSelectorConfig(options=sorted(source.keys), multiple=True)
+                vol.Optional("keys", default=saved): selector.SelectSelector(
+                    selector.SelectSelectorConfig(options=key_options, multiple=True)
                 )
             }),
             errors=errors,
@@ -994,7 +1453,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
         except adb_updater.AdbUpdateError:
             fingerprint = "invalid key path"
 
-        if user_input is None and tv_edition == "tizen":
+        if user_input is None and tv_edition in ("tizen", "webos"):
             try:
                 adb_updater.resolve_edition("auto", tv_edition)
             except adb_updater.AdbUpdateError as exc:
@@ -1017,15 +1476,18 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 except adb_updater.AdbUpdateError as exc:
                     errors["base"] = exc.code
             if not errors:
-                merged = {
-                    **old,
-                    "adb_update_enabled": enabled,
-                    "adb_restart_enabled": restart,
-                    "adb_port": port,
-                    "adb_edition": edition_choice,
-                    "adb_key_path": key_path_input,
-                }
-                return self.async_create_entry(title="", data=merged)
+                return self.async_create_entry(
+                    title="",
+                    data=self._merge_options(
+                        {
+                            "adb_update_enabled": enabled,
+                            "adb_restart_enabled": restart,
+                            "adb_port": port,
+                            "adb_edition": edition_choice,
+                            "adb_key_path": key_path_input,
+                        }
+                    ),
+                )
 
         cur_enabled = bool((user_input or old).get("adb_update_enabled", False))
         cur_restart = bool((user_input or old).get("adb_restart_enabled", True))
@@ -1098,12 +1560,13 @@ class SpeakerOptions(config_entries.OptionsFlow):
             if not errors:
                 return self.async_create_entry(
                     title="",
-                    data={
-                        **old,
-                        "adb_recovery_enabled": enabled,
-                        "adb_port": port,
-                        "adb_key_path": key_path_input,
-                    },
+                    data=self._merge_options(
+                        {
+                            "adb_recovery_enabled": enabled,
+                            "adb_port": port,
+                            "adb_key_path": key_path_input,
+                        }
+                    ),
                 )
 
         cur_enabled = bool((user_input or old).get("adb_recovery_enabled", False))
@@ -1154,15 +1617,16 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 else:
                     self._sync_settings_entry_pro_option(None)
                     if is_settings_entry:
-                        updated = {k: v for k, v in old.items() if k != "pro_license_token"}
-                        return self.async_create_entry(data=updated)
-                    return self.async_create_entry(data=dict(old))
+                        return self.async_create_entry(
+                            data=self._merge_options(remove=("pro_license_token",))
+                        )
+                    return self.async_create_entry(data=self._merge_options())
             else:
                 raw_key = str(user_input.get("license_key") or "").strip()
                 # A blank standalone form is a no-op. During import, leave the
                 # design pending and let the normal key validator offer a retry.
                 if not raw_key and not getattr(self, "_design", None):
-                    return self.async_create_entry(data=dict(old))
+                    return self.async_create_entry(data=self._merge_options())
                 try:
                     token = await pro.async_exchange_key(self.hass, raw_key)
                 except ValueError as exc:
@@ -1203,11 +1667,13 @@ class SpeakerOptions(config_entries.OptionsFlow):
                             token = await pro.async_stored_token(self.hass) or token
                             self._sync_settings_entry_pro_option(token)
                             if is_settings_entry:
-                                return self.async_create_entry(data={**old, "pro_license_token": token})
+                                return self.async_create_entry(
+                                    data=self._merge_options({"pro_license_token": token})
+                                )
                             if getattr(self, "_design", None):
                                 # The key may be valid while this particular TV is still offline.
                                 return await self.async_step_check_import()
-                            return self.async_create_entry(data=dict(old))
+                            return self.async_create_entry(data=self._merge_options())
         text = await self._pro_text()
         if boxes:
             parts = []
@@ -1327,6 +1793,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
             raise layout_import.UnsupportedIcons
         if status.get("surface_detail_v1") is not True and layout_import.uses_details(design):
             raise layout_import.UnsupportedDetails
+        if status.get("look_motifs_v1") is not True and layout_import.uses_design_motifs(design):
+            raise layout_import.UnsupportedMotifs
         if status.get("typography_v1") is not True and TYPOGRAPHY.keys() & design["style"].keys():
             raise layout_import.UnsupportedTypography
         if status.get("gradient_stops_v1") is not True:
@@ -1598,8 +2066,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
             if not errors:
                 style = normalize_style(flat_input.get("quick_controls_style"))
                 overrides = normalize_overrides(raw_overrides, custom_looks)
-                draft = {
-                    **old,
+                qc_patch = {
                     "quick_controls": entities,
                     "quick_controls_position": flat_input.get("quick_controls_position", DEFAULT_POSITION),
                     "quick_controls_layout": layout,
@@ -1615,18 +2082,21 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     "quick_controls_style": style,
                     "quick_controls_overrides": overrides,
                 }
+                qc_remove = set()
                 if dock_op is not None:
-                    draft["quick_controls_dock_opacity"] = dock_op
+                    qc_patch["quick_controls_dock_opacity"] = dock_op
                 else:
-                    draft.pop("quick_controls_dock_opacity", None)
+                    qc_remove.add("quick_controls_dock_opacity")
                 if auto_close is not None:
-                    draft["quick_controls_auto_close"] = auto_close
+                    qc_patch["quick_controls_auto_close"] = auto_close
                 else:
-                    draft.pop("quick_controls_auto_close", None)
+                    qc_remove.add("quick_controls_auto_close")
                 if flat_input.get("edit_labels") and entities:
-                    self._qc_draft = draft
+                    self._qc_draft = (qc_patch, frozenset(qc_remove))
                     return await self.async_step_quick_controls_labels()
-                return self.async_create_entry(data=draft)
+                return self.async_create_entry(
+                    data=self._merge_options(qc_patch, remove=qc_remove)
+                )
 
         old_ac = old.get("quick_controls_auto_close")
         ac_default = str(old_ac) if isinstance(old_ac, int) and not isinstance(old_ac, bool) else "unchanged"
@@ -1788,6 +2258,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 {
                     "options": [
                         {"value": "grid", "label": "Two-column grid (Pro)"},
+                        {"value": "look", "label": "Look navigation (Pro)"},
+                        {"value": "radial", "label": "Radial compass (Pro)"},
+                        {"value": "paged", "label": "Paged groups (Pro)"},
                         {"value": "column", "label": "Vertical column"},
                         {"value": "row", "label": "Horizontal row"},
                         {"value": "auto", "label": "Match TV default"},
@@ -1802,7 +2275,6 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     "custom_value": True,
                     "options": [
                         {"value": "inherit", "label": "Match TV status chips (default)"},
-                        {"value": "quick-controls", "label": f"{BUILTIN_LOOK_LABELS['quick-controls']} (Pro)"},
                         *[
                             {
                                 "value": k,
@@ -1812,8 +2284,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
                                     else BUILTIN_LOOK_LABELS.get(k, k)
                                 ),
                             }
-                            for k in BUILTIN_LOOKS
-                            if k != "quick-controls"
+                            for k in PICKER_LOOKS
                         ],
                     ],
                 }
@@ -1883,7 +2354,13 @@ class SpeakerOptions(config_entries.OptionsFlow):
         )
 
     async def async_step_quick_controls_labels(self, user_input=None):
-        base = getattr(self, "_qc_draft", None) or dict(self.config_entry.options)
+        draft = getattr(self, "_qc_draft", None)
+        if draft is not None:
+            qc_patch, qc_remove = draft
+            base = self._merge_options(qc_patch, remove=qc_remove)
+        else:
+            qc_patch, qc_remove = {}, ()
+            base = self._merge_options()
         entities = list(dict.fromkeys(base.get("quick_controls") or []))[:MAX_QUICK_CONTROLS]
         if not entities:
             return self.async_create_entry(data=base)
@@ -1906,7 +2383,10 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     if not overrides[entity]:
                         overrides.pop(entity, None)
             return self.async_create_entry(
-                data={**base, "quick_controls_overrides": normalize_overrides(overrides)}
+                data=self._merge_options(
+                    {**qc_patch, "quick_controls_overrides": normalize_overrides(overrides)},
+                    remove=qc_remove,
+                )
             )
         schema = vol.Schema(
             {
@@ -1937,12 +2417,14 @@ class SpeakerOptions(config_entries.OptionsFlow):
             "options": "default_tts_options",
         }
         if user_input is not None:
-            updated = {k: v for k, v in old.items() if k not in keys.values()}
-            if user_input.get("tts"):
-                updated.update(
-                    {key: user_input[k] for k, key in keys.items() if k in user_input}
-                )
-            return self.async_create_entry(data=updated)
+            updates = (
+                {key: user_input[k] for k, key in keys.items() if k in user_input}
+                if user_input.get("tts")
+                else {}
+            )
+            return self.async_create_entry(
+                data=self._merge_options(updates, remove=keys.values())
+            )
         schema = vol.Schema(
             {
                 vol.Optional("tts"): selector.EntitySelector({"domain": "tts"}),

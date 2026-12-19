@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Herald.TizenInstaller.App</RootNamespace>
+    <AssemblyName>herald-tizen-installer</AssemblyName>
+    <Version>0.1.0</Version>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../sdb/Herald.TizenInstaller.Sdb.csproj" />
+    <ProjectReference Include="../cert/Herald.TizenInstaller.Cert.csproj" />
+    <ProjectReference Include="../signing/Herald.TizenInstaller.Signing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Herald.TizenInstaller.App.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="wwwroot/index.html" LogicalName="wwwroot/index.html" />
+    <EmbeddedResource Include="wwwroot/app.js" LogicalName="wwwroot/app.js" />
+    <EmbeddedResource Include="wwwroot/style.css" LogicalName="wwwroot/style.css" />
+  </ItemGroup>
+</Project>

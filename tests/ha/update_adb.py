@@ -1215,19 +1215,24 @@ async def exercise(hass, a, b, root):
                 box._adb_restart_at = None
                 await fail_poll(herald_const.ADB_RESTART_AFTER + 1)
                 assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is not None
-                with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))):
-                    repair = await async_create_fix_flow(hass, box.adb_issue_id(), {"entry_id": box.entry.entry_id})
-                    repair.hass = hass
+                from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+
+                repairs_mgr = RepairsFlowManager(hass)
+                with patch.object(adb_updater, "ensure_adb_key", AsyncMock(return_value=("/tmp/adbkey", None))) as key_mock, \
+                        patch.object(adb_updater, "test_adb_connection", AsyncMock(return_value="/data/app/base.apk")) as conn_mock:
+                    opened_adb = await repairs_mgr.async_init("herald", context={"issue_id": box.adb_issue_id()})
+                    assert opened_adb["type"] == "form" and opened_adb["errors"] == {}, opened_adb
+                    assert key_mock.await_count == 0 and conn_mock.await_count == 0
                     with patch.object(
                         adb_updater,
                         "test_adb_connection",
                         AsyncMock(side_effect=adb_updater.AdbUpdateError("adb_auth_required", "x")),
                     ):
-                        res = await repair.async_step_init({})
+                        res = await repairs_mgr.async_configure(opened_adb["flow_id"], {})
                         assert res["type"] == "form" and res["errors"] == {"base": "auth_required"}, res
-                    with patch.object(adb_updater, "test_adb_connection", AsyncMock(return_value="/data/app/base.apk")):
-                        res = await repair.async_step_init({})
-                        assert res["type"] == "create_entry", res
+                    res = await repairs_mgr.async_configure(opened_adb["flow_id"], {})
+                    assert res["type"] == "create_entry", res
+                    assert conn_mock.await_count == 1
                 assert ir.async_get(hass).async_get_issue("herald", box.adb_issue_id()) is None
 
                 await box.async_note_adb(adb_updater.AdbUpdateError("adb_auth_required", "x"))
@@ -1344,6 +1349,39 @@ async def exercise(hass, a, b, root):
             else:
                 raise AssertionError("unconfirmed media listener grant must fail")
             print("PASS ADB helpers grant and verify GET_USAGE_STATS and TvStateNotificationListener (primary + fallback)")
+
+            # T05: Independently versioned Tizen (0.3.0) and webOS (0.1.0) receivers report update state "off"
+            # (latest_version == installed_version, release_url None), while Android editions still compare against HA.
+            orig_ver = a.version
+            orig_ed = a.flags.get("edition")
+            try:
+                for ed, ver in (("tizen", "0.3.0"), ("webos", "0.1.0")):
+                    a.flags["edition"] = ed
+                    a.version = ver
+                    await box.async_refresh()
+                    await hass.async_block_till_done()
+                    st = hass.states.get("update.east_herald_app")
+                    assert st is not None and st.state == "off", (ed, st.state if st else None, st.attributes if st else None)
+                    assert st.attributes["installed_version"] == ver, (ed, st.attributes)
+                    assert st.attributes["latest_version"] == ver, (ed, st.attributes)
+                    assert st.attributes.get("release_url") is None, (ed, st.attributes)
+                a.flags["edition"] = "remote_shortcut"
+                a.version = "0.3.0"
+                await box.async_refresh()
+                await hass.async_block_till_done()
+                st_android = hass.states.get("update.east_herald_app")
+                assert st_android is not None and st_android.state == "on", (st_android.state, st_android.attributes)
+                assert st_android.attributes["installed_version"] == "0.3.0", st_android.attributes
+                assert st_android.attributes["latest_version"] != "0.3.0", st_android.attributes
+                assert st_android.attributes.get("release_url") is not None, st_android.attributes
+            finally:
+                a.version = orig_ver
+                if orig_ed is None:
+                    a.flags.pop("edition", None)
+                else:
+                    a.flags["edition"] = orig_ed
+                await box.async_refresh()
+            print("PASS AppUpdate suppresses false update prompt on Tizen/webOS while preserving Android version comparison")
         finally:
             await runner.cleanup()
 

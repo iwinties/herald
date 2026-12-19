@@ -1,0 +1,10 @@
+configuration:
+  log_level:
+    name: Log level
+    description: Logging verbosity for the Herald webOS Installer add-on.
+  release_repo:
+    name: GitHub release repository
+    description: GitHub repository (owner/repo) queried for SHA-256 verified Herald webOS .ipk releases.
+  devmode_renew_interval_hours:
+    name: DevMode renewal interval (hours)
+    description: How often (1–168 hours) to automatically renew LG Developer Mode sessions so the 999-hour timer never expires.

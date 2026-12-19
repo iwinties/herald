@@ -17,6 +17,32 @@ import java.util.Set;
  */
 public final class RemoteKeys {
     static final int MAX_KEYS = 16;
+    private static final int MAX_CODE = 400;
+    /** A missing ACTION_UP must not hold a filter or a synthetic repeat indefinitely. */
+    public static final long PRESS_TIMEOUT_MS = 10_000;
+
+    /** Per mapping snapshot. A hit still requires live entitlement and device checks. */
+    public static final class KeyIndex {
+        private final byte[] codes = new byte[MAX_CODE + 1];
+
+        public KeyIndex(List<Mapping> keys) {
+            for (Mapping m : keys) {
+                if (m.device != null) codes[m.keyCode] = 2;
+                else if (codes[m.keyCode] == 0) codes[m.keyCode] = 1;
+            }
+        }
+
+        public boolean contains(int key) { return key > 0 && key < codes.length && codes[key] != 0; }
+        public boolean needsDevice(int key) { return contains(key) && codes[key] == 2; }
+    }
+
+    public static String filterReason(boolean capture, boolean classic, boolean keys, boolean finishing) {
+        if (capture) return "capture";
+        if (classic) return keys ? "shortcut_and_keys" : "shortcut";
+        if (keys) return "learned_keys";
+        return finishing ? "finishing_press" : "idle";
+    }
+
     /** Unknown, Home, Power, Assist, Sleep, Wakeup and Voice assist: never learned or mapped. */
     static final Set<Integer> RESERVED = new HashSet<>(Arrays.asList(0, 3, 26, 219, 223, 224, 231));
     static final List<String> ACTIONS = Arrays.asList("none", "hud", "monitor", "event");
@@ -179,7 +205,7 @@ public final class RemoteKeys {
 
     /** A key code a mapping may use: 1..400 and not reserved for the system. */
     public static boolean learnable(int code) {
-        return code >= 1 && code <= 400 && !RESERVED.contains(code);
+        return code >= 1 && code <= MAX_CODE && !RESERVED.contains(code);
     }
 
     /**
@@ -202,6 +228,20 @@ public final class RemoteKeys {
             else if (m.device.equals(device)) return m;
         }
         return any;
+    }
+
+    static final String PAUSED = "shortcuts paused";
+    static final String RESUME_HINT = "Turn off Pause remote shortcuts to add or test a button.";
+
+    /** The pause preference can change again before the API waiter or TV callback runs. */
+    static String captureReason(Throwable failure) {
+        return failure != null && PAUSED.equals(failure.getMessage()) ? PAUSED : "shortcut off";
+    }
+
+    static String testStartError(String reason, String providerName) {
+        if (PAUSED.equals(reason)) return RESUME_HINT;
+        if ("learning".equals(reason)) return "Already waiting for another button.";
+        return providerName + " is disconnected.";
     }
 
     /** A test is a read-only lookup. Never include the device descriptor in the result. */
@@ -234,6 +274,51 @@ public final class RemoteKeys {
         return out.length() == 0 ? "Key " + keyCode : out.toString();
     }
 
+    /** Per-mapping input state shared by both services. Match releases to a physical press.
+     * Android event time classifies gestures. Local uptime bounds the wait for a missing UP. */
+    public static final class Press {
+        public final Mapping mapping;
+        private final KeyGesture gesture;
+        private final java.util.function.Consumer<String> emit;
+        private int device;
+        private long downTime, expires;
+
+        public Press(Mapping mapping, long holdMs, long doubleMs, java.util.function.Consumer<String> emit) {
+            this.mapping = mapping;
+            this.emit = emit;
+            gesture = new KeyGesture(!mapping.hold.equals("none"), !mapping.dbl.equals("none"), holdMs, doubleMs);
+        }
+
+        public void down(int deviceId, long down, long t, long now) {
+            if (gesture.held()) send(gesture.abandon());
+            device = deviceId;
+            downTime = down;
+            expires = now + PRESS_TIMEOUT_MS;
+            send(gesture.down(t));
+        }
+
+        public boolean matches(int deviceId, long down) {
+            return gesture.held() && device == deviceId && downTime == down;
+        }
+
+        public void repeat(long now) { expires = now + PRESS_TIMEOUT_MS; }
+
+        public void cancel() { send(gesture.abandon()); }
+
+        public void up(long t, boolean canceled) { gesture.release(t, canceled, emit); }
+
+        public void tick(long now) {
+            send(gesture.held() && now >= expires ? gesture.abandon() : gesture.timer(now));
+        }
+
+        public long nextTimer() {
+            long at = gesture.nextTimer();
+            return gesture.held() && (at < 0 || at > expires) ? expires : at;
+        }
+
+        private void send(String type) { if (type != null) emit.accept(type); }
+    }
+
     /**
      * Turns one key's downs, ups and timer ticks into single_press, multi_press (count 2),
      * long_press_start and long_press_end. Times are monotonic milliseconds. The caller drops
@@ -258,7 +343,7 @@ public final class RemoteKeys {
                 secondPress = true;
                 timerAt = -1;
                 downAt = t;
-                return "multi_press";
+                return null; // Commit a double only after the second release is not canceled.
             }
             // A single still pending past its window was due already; report it with the new press.
             String stale = pendingSingle ? "single_press" : null;
@@ -270,13 +355,35 @@ public final class RemoteKeys {
             return stale;
         }
 
+        /** A delayed handler must agree with an on-time hold, even when UP is delivered first. */
+        public void release(long t, boolean canceled, java.util.function.Consumer<String> emit) {
+            if (!held()) return;
+            if (canceled) {
+                String end = abandon();
+                if (end != null) emit.accept(end);
+                return;
+            }
+            String due = timer(t);
+            if (due != null) emit.accept(due);
+            String end = up(t);
+            if (end != null) emit.accept(end);
+        }
+
+        /** Never invent a tap on cancellation or timeout. Balance an already announced hold. */
+        public String abandon() {
+            boolean started = holdFired;
+            downAt = upAt = timerAt = -1;
+            holdFired = pendingSingle = secondPress = false;
+            return started ? "long_press_end" : null;
+        }
+
         public String up(long t) {
             if (downAt < 0) return null;
             downAt = -1;
             if (secondPress) {
                 secondPress = false;
                 timerAt = -1;
-                return null;
+                return "multi_press";
             }
             if (holdFired) {
                 holdFired = false;

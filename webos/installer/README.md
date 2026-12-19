@@ -1,0 +1,234 @@
+# Herald LG webOS Sideload, DevMode, and Homebrew Installer
+
+Clean-room, Apache-2.0, zero-npm-dependency pure Node.js (`>= 20`) + standard OpenSSH (`ssh`/`sftp`) installer for sideloading, updating, and keeping **Herald** running on LG webOS TVs: **inside Home Assistant** (as an App/Add-on with Ingress Web UI and automated 24-hour Developer Mode timer renewal), **outside Home Assistant** (standalone cross-platform CLI, local zero-CDN Web Wizard, or Docker container pairing with Herald TV Companion), and through **rooted `webosbrew` Homebrew Channel** (1-click `elevate-service` + `init.d` boot persistence and custom/community repository publishing).
+
+No `@webos-tools/cli` (`ares-install` / `ares-novacom`), LG webOS Studio/SDK, Electron GUI, or third-party `npm` packages are required.
+
+---
+
+## One-Time LG TV Prerequisite
+
+Enable **one** of the following access modes on your LG webOS TV:
+
+### Standard Non-Rooted TVs: LG Developer Mode
+
+1. Open the **LG Content Store** (or **Apps**) on your TV, search for **Developer Mode**, and install it.
+2. Open **Developer Mode** and sign in with a free LG Developer account.
+3. Toggle **Dev Mode Status** to **ON** (your TV will reboot automatically).
+4. Reopen **Developer Mode**, toggle **Key Server** to **ON** (`http://<tv>:9991/webos_rsa`), and note the **6-character Passphrase** shown on screen.
+5. Run Step 2 in the Web Wizard (or `herald-webos-installer pair-key`) once. After the SSH key is synced and decrypted locally, you may turn **Key Server** back off; the installer keeps your decrypted SSH key (`0600`) and DevMode session token (`0600`) to automate future installs, updates, and timer renewals.
+
+> **Why automated DevMode renewal matters:** LG's Developer Mode enforces a **999-hour countdown timer** and automatically removes sideloaded apps if the timer reaches `00:00:00`. When this installer runs as a Home Assistant Add-on (`boot: auto`) or standalone background container/service, it automatically calls LG's session reset endpoint every **24 hours** (configurable `1`–`168` h) so your sideloaded Herald app never expires.
+
+### Optional Rooted TVs: `webosbrew` Homebrew Channel
+
+1. Open **Homebrew Channel** (`org.webosbrew.hbchannel`) on your rooted LG TV.
+2. Open **Settings** and confirm **SSH Server** (port `22`, user `root`) is enabled.
+3. Use `homebrew_root` mode in the Web Wizard or CLI for SSH `:22` installation, 1-click `elevate-service co.tbrkr.herald.service`, and `/var/lib/webosbrew/init.d/herald-receiver` boot persistence.
+
+---
+
+## 1. With Home Assistant (App / Add-on with Ingress)
+
+The Home Assistant App/Add-on under [`ha-addon/`](ha-addon/) runs directly on your Home Assistant host with `host_network: true` (required for LAN SSDP/mDNS discovery, SSH/SFTP, and `:7979` verification), `boot: auto` (keeps automated 24-hour DevMode renewal active across Home Assistant restarts), persistent `/data` storage, and Home Assistant **Ingress** (`ingress_port: 8098`). The Samsung Tizen installer add-on keeps `8099`, so both add-ons run side by side on one Home Assistant host. Use `--port` to pick another listen port when running `serve` yourself.
+
+### Setup & Workflow
+
+1. **Add the Herald Add-ons repository and install the add-on:** in Home Assistant open **Settings → Add-ons → Add-on Store → ⋮ → Repositories**, add `https://github.com/iwinties/herald`, then install **Herald webOS Installer** (slug `herald_webos_installer`, architectures `amd64` and `aarch64`, prebuilt `ghcr.io/iwinties/herald-webos-installer-{arch}` image declared in [`config.yaml`](ha-addon/herald_webos_installer/config.yaml)). The repository root holds `repository.yaml` and `herald_webos_installer/`, a byte-identical copy of [`ha-addon/herald_webos_installer/`](ha-addon/herald_webos_installer/).
+   - To build the Home Assistant add-on image locally from source:
+     ```bash
+     docker build --target ha-addon -t herald-webos-installer-addon webos/installer
+     ```
+2. **Configure options** (optional; defaults work out of the box):
+   - `log_level`: `debug | info | warning | error` (default `info`)
+   - `release_repo`: GitHub `<owner>/<repo>` for SHA-256 verified `.ipk` releases (default `iwinties/herald`)
+   - `devmode_renew_interval_hours`: `1`–`168` hours (default `24`)
+3. **Start the add-on** and click **Open Web UI** (or **Herald webOS** in the Home Assistant sidebar).
+4. **Step 1: Discover TV.** Click **Scan LAN for LG TVs** (SSDP `urn:lge-com:service:webos-second-screen:1` & `dial` + mDNS `_herald._tcp.local`) or enter your TV's IP manually and click **Check TV**. The wizard classifies readiness into `herald_installed`, `homebrew_root_ready`, `devmode_ready`, `devmode_key_needed`, `devmode_off`, or `unreachable` and displays exact remote-control steps if anything is disabled.
+5. **Step 2: Pair TV Access & Automated 24 h DevMode Renewal.**
+   - **Developer Mode (`prisoner@:9922`):** Enter your TV's 6-character DevMode Passphrase. The add-on fetches `http://<tv>:9991/webos_rsa`, decrypts LG's legacy AES-128-CBC RSA PEM in memory, saves `webos_rsa.key` (`0600`), syncs `/var/luna/preferences/devmode_enabled` over SSH, checks remaining session time, and activates automated 24-hour renewal. View the live countdown or click **Renew Timer Now** anytime.
+   - **Rooted Homebrew Channel (`root@:22`):** Enroll your rooted TV on SSH port `22` (keyless `root_none` or `0600` SSH key).
+6. **Step 3: 1-Click Install / Update Herald.** Click **Install / Update Latest Release** (or upload a local `.ipk` file). The add-on verifies the SHA-256 checksum, inspects the `.ipk` archive locally, uploads over SFTP, streams `luna://com.webos.appInstallService/dev/install` to completion, cleans up the remote temp `.ipk`, optionally runs rooted `elevate-service` + `init.d` setup, and launches Herald.
+7. **Step 4: Pair with Home Assistant.** Confirm Herald's verified `:7979/v1/info` TLS SHA-256 fingerprint in Step 4, then accept the auto-discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald** (or add the integration manually with the TV's LAN IP). On an unpaired TV, you can optionally enable **Headless bootstrap pairing** in Step 3 so the wizard displays a one-time `hb_…` secret once after install to paste into Home Assistant's **Pairing secret** field without reading a six-digit code off the TV screen.
+
+---
+
+## 2. Without Home Assistant (Standalone CLI, Local Web Wizard, or Docker)
+
+Prerequisites: **Node.js `>= 20`** and standard **OpenSSH (`ssh` and `sftp`)** (preinstalled on Linux, macOS, and Windows 10/11). No `npm install` step is needed.
+
+### Option A: Standalone Local Web Wizard (Desktop)
+
+Start the embedded zero-CDN Web Wizard bound strictly to loopback (`127.0.0.1:8798`):
+
+```bash
+node webos/installer/app/cli.mjs serve
+```
+
+Then open **`http://127.0.0.1:8798`**.
+
+- Runs the same 4-step wizard plus the background 24-hour DevMode renewal scheduler while running.
+- After Step 3 installs and launches Herald, Step 4 displays Herald's verified `:7979` TLS SHA-256 fingerprint and guides you to pair directly with **Herald TV Companion** (iOS/Android) using the QR code or manual LAN IP + pairing code on your TV.
+
+### Option B: Standalone Cross-Platform CLI (`herald-webos-installer`)
+
+Invoke directly via `node webos/installer/app/cli.mjs` (or symlink `herald-webos-installer` from `webos/installer/package.json`):
+
+```bash
+# 1. Discover LG webOS TVs on LAN and inspect readiness
+node webos/installer/app/cli.mjs scan
+node webos/installer/app/cli.mjs status --tv 192.0.2.50
+
+# 2. Fetch & decrypt :9991/webos_rsa (0600) and sync the DevMode session token
+node webos/installer/app/cli.mjs pair-key --host 192.0.2.50 --passphrase AB12CD
+
+# 3. Install latest SHA-256 verified release (or a local .ipk with optional --sha256)
+node webos/installer/app/cli.mjs install --tv 192.0.2.50
+node webos/installer/app/cli.mjs install --tv 192.0.2.50 \
+  --ipk ./co.tbrkr.herald_0.1.0_all.ipk \
+  --sha256 <64-hex-sha256>
+# Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
+node webos/installer/app/cli.mjs install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
+
+# 4. Manually renew LG's 999h Developer Mode timer (ideal for cron/systemd timers)
+node webos/installer/app/cli.mjs renew-devmode --tv 192.0.2.50
+node webos/installer/app/cli.mjs renew-devmode --all
+
+# 5. Update, launch, or uninstall Herald
+node webos/installer/app/cli.mjs update --tv 192.0.2.50
+node webos/installer/app/cli.mjs launch --tv 192.0.2.50
+node webos/installer/app/cli.mjs uninstall --tv 192.0.2.50
+
+# 6. Machine-readable JSON output for scripts
+node webos/installer/app/cli.mjs status --tv 192.0.2.50 --json
+```
+
+`install`, `update` and `status` end with three separate lines (JSON: `installed`, `autoRenewalActive`, `bootPersistenceEnabled`, `statusLines`):
+
+| Line | Meaning |
+|------|---------|
+| `Installed` | Herald is on the TV: the install finished, or the receiver answered on `:7979` during `status`. |
+| `Automatic DevMode renewal` | `active` only while `serve` or the Home Assistant add-on keeps running for a TV with an enrolled Developer Mode session. A one-shot CLI command exits without renewing, so it reports `inactive`; keep the wizard or add-on running, or schedule `renew-devmode --all` (cron or a systemd timer). Rooted TVs report `not needed`. |
+| `Boot persistence` | The rooted `webosbrew` init.d script that starts Herald at boot. Off by default and available only on rooted TVs (`--install-initd` or `elevate`). `status` reports `not checked` for rooted TVs because it does not open a root SSH session. |
+
+Persistent storage defaults to `$HERALD_WEBOS_DATA_DIR` when set, else `/data` when `/data/options.json` exists, else `~/.config/herald-webos-installer` (override anytime with `--data-dir <dir>`).
+
+### Option C: Standalone Docker (`network_mode: host`)
+
+Host networking is required for LAN SSDP/mDNS discovery, SSH/SFTP, and `:7979` probing. Running the container with `restart: unless-stopped` also keeps automated 24-hour DevMode renewal running continuously outside Home Assistant. Use the published multi-arch image (`amd64` and `arm64`) or build it yourself:
+
+```bash
+docker run --rm --net=host \
+  -v herald_webos_data:/data \
+  ghcr.io/iwinties/herald-webos-installer:latest
+# or build from source:
+docker build -t herald-webos-installer webos/installer
+```
+
+Or with Docker Compose:
+
+```bash
+docker compose -f webos/installer/docker-compose.yml up --build -d
+```
+
+Then open **`http://127.0.0.1:8798`**. Standalone mode strictly enforces loopback binding (`127.0.0.1`, `localhost`, or `::1`) and loopback peer IPs so stored TV SSH keys and DevMode session tokens are never exposed unauthenticated on your LAN. To access the standalone Web Wizard from another machine, tunnel port `8798` over SSH (`ssh -L 8798:127.0.0.1:8798 <host>`) or use the Home Assistant Ingress Add-on.
+
+---
+
+## 3. Rooted `webosbrew` Homebrew Channel Workflow
+
+### 1-Click Rooted Sideload, Elevation & Boot Persistence (`root@:22`)
+
+On rooted LG TVs with Homebrew Channel SSH enabled on port `22`, install Herald and configure both Luna ACG elevation (`elevate-service co.tbrkr.herald.service`) and automatic boot startup (`/var/lib/webosbrew/init.d/herald-receiver`) in one command (or via Step 2 & Step 3 of the Web Wizard):
+
+```bash
+# Install overlay .ipk + elevate co.tbrkr.herald.service + install/start init.d boot script
+node webos/installer/app/cli.mjs install \
+  --tv 192.0.2.50 \
+  --mode homebrew_root \
+  --ipk ./co.tbrkr.herald_0.1.0_all.ipk \
+  --elevate \
+  --install-initd
+
+# Or run elevation + init.d setup on an already-installed rooted TV
+node webos/installer/app/cli.mjs elevate --tv 192.0.2.50
+```
+
+- `elevate-service` invokes `/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service co.tbrkr.herald.service`.
+- The bundled POSIX `/bin/sh` init script is uploaded to `/var/lib/webosbrew/init.d/herald-receiver`, marked `0755`, restarted, and verified with `status` (`running`). It defaults to `start` when invoked with no arguments by `run-parts` at boot, launches `/usr/bin/run-js-service -k /media/developer/apps/usr/palm/services/co.tbrkr.herald.service`, validates `/proc/$pid/cmdline` arguments before signaling any PID, and refuses symlinks or untrusted ownership on `/var/run/herald-receiver`.
+- Elevation and `init.d` operations fail closed with `ROOT_REQUIRED` whenever the target TV is in `devmode` mode.
+
+### Self-Hosted Homebrew Channel Repository & `webosbrew/apps-repo` Catalog
+
+[`homebrew-repo/`](homebrew-repo/) provides pure-Node (`>= 20`) tooling for distributing Herald directly through the TV's **Homebrew Channel** app (`org.webosbrew.hbchannel`):
+
+- **`homebrew-repo/generate_repo.mjs` (`keygen`, `build`, `verify`):** Safely inspects `.ipk` archives, generates `org.webosbrew.hbchannel`-compatible `repo.json`, standalone `co.tbrkr.herald.json` manifest, `SHA256SUMS`, and optional detached Ed25519 signatures (`repo.json.sig`, `co.tbrkr.herald.json.sig`, `repo.pub.pem`) using atomic staged publication with backup rollback and strict public HTTPS FQDN URL validation.
+- **`homebrew-repo/co.tbrkr.herald.yml`:** Ready-to-submit `webosbrew/apps-repo` community catalog descriptor.
+- **`homebrew-repo/validate_homebrew_repo.mjs`:** Offline schema, SHA-256, Ed25519 signature, URL allowlist, tamper rejection, and rollback test suite.
+
+See [`homebrew-repo/README.md`](homebrew-repo/README.md) for step-by-step custom repository hosting and `webosbrew/apps-repo` PR instructions.
+
+---
+
+## 4. Security & Privacy Guarantees
+
+- **Zero third-party dependencies & zero CDN:** Every `.mjs` module uses Node.js built-ins only (`node_modules/` is prohibited and audited by `build.sh`); `app/wwwroot/*` serves strictly local relative assets (`./style.css`, `./app.js`, `./api/...`) with `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` on `/api/*`.
+- **No passphrase persistence or secret echoing:** DevMode passphrases are used strictly in memory to decrypt `:9991/webos_rsa` via `crypto.createPrivateKey()` (supporting both LG's legacy `Proc-Type: 4,ENCRYPTED` `AES-128-CBC` PEM and PKCS#8 encrypted PEM) and are never written to disk, logged, or returned by any CLI or HTTP response.
+- **Hardened local key & token storage:** Per-TV state under `<dataDir>/tvs/<tvId>/` enforces `0700` directories, atomic `0600` files (`webos_rsa.key`, `known_hosts`, `devmode_session.json`), symlink rejection on every read/write, cross-process locking (Linux abstract Unix socket + `.lock`), and strict redaction of `sessionToken` in `profile.json`, public status APIs, error strings, and logs.
+- **No-redirect session renewal:** Calls to `https://developer.lge.com/secure/{Check,Reset}DevModeSession.dev` enforce HTTPS (outside loopback tests), disable redirect following (any `3xx` fails closed with `UNEXPECTED_REDIRECT` so `sessionToken` is never forwarded), and cap responses at `16 KiB`.
+- **Argv-only OpenSSH transport & TOFU pinning:** `ssh` and `sftp` run strictly via `child_process.spawn(..., { shell: false })` with `"--"` option termination, allowlisted host/user/port/packageId/filename validation, POSIX single-quoting of remote arguments, `0600` regular-file key verification, `BatchMode=yes`, legacy LG compatibility (`HostKeyAlgorithms=+ssh-rsa`, `PubkeyAcceptedAlgorithms=+ssh-rsa`), per-TV TOFU `UserKnownHostsFile` (`StrictHostKeyChecking=accept-new` on first contact, `StrictHostKeyChecking=yes` once pinned, failing closed on `HOST_KEY_MISMATCH`), streaming `luna-send-pub -i -f` early termination on terminal install events, and `finally`-guaranteed remote temp `.ipk` deletion.
+- **Strict `.ipk` & GitHub Release verification:** Release downloads enforce HTTPS host membership in `ALLOWED_RELEASE_HOSTS` across every manual redirect hop (max 5), fail closed on missing or mismatched `crypto.timingSafeEqual` SHA-256 checksums, and pass pure-Node `.ipk` inspection (`<= 64 MiB` archive, `<= 128 MiB` uncompressed, `<= 4096` tar entries, exact `debian-binary` / `control.tar.gz` / `data.tar.gz` order, zero symlinks/hardlinks/devices/path traversal, and exact `control` <-> `appinfo.json` ID/version agreement).
+- **Web Wizard trust boundaries:** Standalone mode rejects non-loopback bind hosts at startup and non-loopback peers with HTTP `403`; `--ingress` mode accepts only Home Assistant Supervisor proxy IPs (`172.30.32.2` / loopback) and returns `403` to all other peers; every `POST` and `DELETE` route requires `X-Herald-Wizard: 1` (`403` when absent); disallowed methods return `405`; bare/empty/null/duplicate `sha256` inputs fail closed with `400`; overlapping jobs targeting equivalent TV addresses (`127.0.0.1`, `localhost`, `::1`, `::ffff:127.0.0.1`) return `409 Conflict`; and uploads are bounded (`256 KiB` JSON, `64 MiB` `.ipk` returning `413`).
+- **Hash-only headless bootstrap (`--bootstrap`):** When headless first-run pairing is enabled, the installer generates a 256-bit `hb_…` secret locally and uploads **only** a `0600` hash-only `bootstrap.json` (`SHA-256("bootstrap\0" + secret)`, 32-hex nonce, ≤ 600 s expiry, ≤ 1024 bytes) via authenticated SFTP into `$HOME/.herald-webos/bootstrap.json` before launching Herald. The receiver loads and immediately unlinks `bootstrap.json` on startup, rejects bootstrap redemption (`409 already paired`) whenever any client is already paired, and tracks consumed nonces to prevent replay; the plaintext `hb_…` secret never touches the TV or installer logs, and in the Web Wizard is held in a memory-only one-time slot wiped immediately on first read or after 10 minutes.
+- **App Store separation:** Sideloading and SSH transport remain strictly inside this desktop/Docker/Home Assistant installer and never enter the iOS App Store `Herald TV Companion` app.
+
+---
+
+## 5. Architecture & Offline Verification
+
+```text
+webos/installer/
+├── package.json                    # Pure ESM metadata (node >= 20, zero dependencies)
+├── build.sh                        # Full offline syntax, test, HA add-on, Dockerfile, shellcheck & repo gate
+├── Dockerfile & docker-compose.yml # Multi-target container (`standalone` default + `--target ha-addon`)
+├── discovery/tv_discovery.mjs      # SSDP + mDNS LAN scan, SSAP/:9991/:9922/:22/:7979 probes & readiness
+├── devmode/
+│   ├── key_store.mjs               # :9991/webos_rsa AES-128-CBC decrypt, 0600 store & cross-process lock
+│   └── session_renewer.mjs         # Check/ResetDevModeSession.dev client & 24 h DevModeRenewalScheduler
+├── transport/
+│   ├── ipk_inspector.mjs           # Pure-Node ar + USTAR tar.gz bounds & manifest consistency inspector
+│   ├── release_client.mjs          # Allowlisted HTTPS GitHub Releases client & SHA-256 verifier
+│   ├── homebrew_scripts.mjs        # Canonical Herald IDs, elevate-service path & hardened POSIX init.d script
+│   └── ssh_transport.mjs           # Hardened OpenSSH/SFTP + streaming Luna dev/install & rooted helpers
+├── app/
+│   ├── workflow.mjs                # High-level orchestration, canonical TV lock keys & retryable :7979 probe
+│   ├── wizard_server.mjs           # Dual-mode standalone (127.0.0.1:8798) / Ingress (0.0.0.0:8098) HTTP API
+│   ├── cli.mjs                     # 10-command cross-platform CLI (`herald-webos-installer`)
+│   └── wwwroot/                    # Zero-CDN 4-step Web Wizard (`index.html`, `app.js`, `style.css`)
+├── ha-addon/                       # Home Assistant App/Add-on source (Ingress 8098); ../../herald_webos_installer/ is its byte-identical public copy
+├── homebrew-repo/                  # `org.webosbrew.hbchannel` repo generator, Ed25519 signer & `apps-repo` YAML
+└── tests/                          # Offline `node:test` suites (`discovery_devmode`, `transport`, `app_wizard`)
+```
+
+Run the complete offline installer verification suite:
+
+```bash
+bash webos/installer/build.sh
+```
+
+---
+
+## 6. Hardware-Gated LG webOS TV Verification Matrix
+
+All installer verification to date is **strictly offline / headless** (Node.js unit/integration tests, real host `/usr/bin/ssh -G` option syntax checks, real `.ipk` inspection and mock DevMode/Homebrew SSH/SFTP E2E, mock `developer.lge.com` renewal, and `webosbrew` repository validation). **No physical LG webOS TV has been tested yet**, so every hardware-dependent item below remains explicitly **hardware-gated** until tested against real LG webOS hardware (target matrix: webOS 4.x/5.x, webOS 6.x, and webOS 22–25):
+
+| # | Hardware Gate | Offline Status | Physical LG TV Verification Criteria |
+|---|---------------|----------------|--------------------------------------|
+| H1 | **LAN SSDP Discovery & SSAP Probe** | Verified against loopback mock SSDP/WS servers | Real LG TV responds to `M-SEARCH` (`urn:lge-com:service:webos-second-screen:1` / `dial`) and classifies `devmode_off`, `devmode_key_needed`, `devmode_ready`, `homebrew_root_ready`, and `herald_installed` accurately across webOS 4.x–25. |
+| H2 | **Live `:9991/webos_rsa` Fetch & Decrypt** | Verified with OpenSSL `AES-128-CBC` legacy PEM + PKCS#8 | Real TV Key Server serves `/webos_rsa` cleanly to `fetchWebosRsaPem` and `decryptWebosRsaPem` decrypts it with the on-TV 6-character Passphrase across webOS firmware generations. |
+| H3 | **Real OpenSSH Negotiation (`:9922` & `:22`)** | Verified via host `OpenSSH_10.2p1` `ssh -G` + mock `ssh`/`sftp` | OpenSSH `8.8+`/`10.x` connects cleanly to real TV Dropbear/OpenSSH on `prisoner@<tv>:9922` and rooted `root@<tv>:22` using `+ssh-rsa` flags, TOFU `known_hosts` pinning, and `sftp -b -` uploads. |
+| H4 | **Live Streaming `dev/install`, `dev/remove` & `launch`** | Verified on real `co.tbrkr.herald_0.1.0_all.ipk` against mock Luna streams | `luna-send-pub -i -f` (and `luna-send -i -f` fallback) installs `co.tbrkr.herald_0.1.0_all.ipk`, emits terminal `installed` / `statusValue: 30`, terminates promptly without hanging, removes remote temp `.ipk`, and launches Herald cleanly. |
+| H5 | **Live `developer.lge.com` 999 h Session Renewal** | Verified against loopback mock `Check/ResetDevModeSession.dev` | Reading `/var/luna/preferences/devmode_enabled` over SSH and calling live `https://developer.lge.com/secure/{Check,Reset}DevModeSession.dev` resets the TV's real Developer Mode countdown back to ~999 hours without manual TV interaction. |
+| H6 | **Rooted `webosbrew` Elevation & Reboot Survival** | Verified with `sh -n`, `shellcheck -s sh`, and mock rooted SSH | `elevate-service co.tbrkr.herald.service` succeeds on a rooted TV, `/var/lib/webosbrew/init.d/herald-receiver` starts `co.tbrkr.herald.service` automatically via `run-parts` across cold TV reboots, and `status` reports running. |
+| H7 | **Post-Install `:7979/v1/info` Reachability & Pairing** | Verified against loopback HTTPS `:7979/v1/info` | Newly sideloaded Herald receiver is reachable from LAN over pinned HTTPS `:7979/v1/info`, reports `edition: "webos"` and matching leaf DER `cert_sha256`, and completes Home Assistant / Herald TV Companion pairing. |
+| H8 | **On-TV Homebrew Channel Custom Repo Install** | Verified against upstream `webosbrew/apps-repo` JSON schemas & offline `verify` | Adding a hosted `repo.json` URL in the TV's **Homebrew Channel** app lists **Herald** with icon/metadata and installs `co.tbrkr.herald_0.1.0_all.ipk` cleanly. |

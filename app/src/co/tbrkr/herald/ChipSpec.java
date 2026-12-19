@@ -29,6 +29,7 @@ final class ChipSpec {
         for (String key : Style.TYPOGRAPHY_DEFAULTS.keySet()) if (key.startsWith("chip_")) STYLE_KEYS.add(key);
         STYLE_KEYS.addAll(Style.CHIP_STYLE_DEFAULTS.keySet());
         STYLE_KEYS.addAll(SurfaceDetails.DEFAULTS.keySet());
+        STYLE_KEYS.addAll(Style.MOTIF_DEFAULTS.keySet());
         STYLE_KEYS.remove("chip_gap");
     }
 

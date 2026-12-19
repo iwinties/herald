@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Herald · LG webOS Installer</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <h1>Herald webOS Installer</h1>
+        <p class="subtitle">Local LG webOS TV discovery, DevMode auto-renewal, Homebrew Channel support, and one-click sideloading</p>
+      </div>
+      <div class="badges">
+        <span id="modeBadge" class="badge">Loading…</span>
+        <span id="hostIpBadge" class="badge badge-muted">Host IP: …</span>
+        <span id="renewBadge" class="badge badge-muted">Auto-Renew: …</span>
+      </div>
+    </header>
+
+    <main class="steps">
+      <!-- STEP 1: DISCOVER TV & READINESS -->
+      <section class="card" id="step1">
+        <div class="card-head">
+          <span class="step-num">1</span>
+          <div>
+            <h2>Discover LG webOS TV &amp; Check Readiness</h2>
+            <p class="muted">Scan your LAN (SSDP + mDNS) or enter your TV's IP address to inspect SSAP, DevMode, Homebrew SSH, and Herald ports. Check TV also shows the three installer status lines: Installed, Automatic DevMode renewal, and Boot persistence.</p>
+          </div>
+        </div>
+
+        <div class="row row-wrap">
+          <button id="scanBtn" class="btn btn-primary" type="button">Scan LAN for LG TVs</button>
+          <input id="manualIp" class="input input-grow" type="text" placeholder="TV IP address (e.g. 192.0.2.50)" autocomplete="off">
+          <button id="probeBtn" class="btn" type="button">Check TV</button>
+          <button id="refreshTvsBtn" class="btn" type="button">Refresh Saved</button>
+        </div>
+
+        <div id="tvList" class="tv-list"></div>
+        <div id="readinessPanel" class="callout hidden"></div>
+      </section>
+
+      <!-- STEP 2: DEVMODE KEY + AUTO-RENEWAL OR ROOTED HOMEBREW -->
+      <section class="card" id="step2">
+        <div class="card-head">
+          <span class="step-num">2</span>
+          <div>
+            <h2>Pair TV Access &amp; Automated DevMode Timer Renewal</h2>
+            <p class="muted">Choose LG Developer Mode (standard, auto-renews the 999-hour timer every 24h) or Rooted webosbrew Homebrew Channel SSH.</p>
+          </div>
+        </div>
+
+        <div class="tabs" role="tablist">
+          <button id="tabDevMode" class="tab active" type="button" role="tab" aria-selected="true">LG Developer Mode (Port 9922)</button>
+          <button id="tabRooted" class="tab" type="button" role="tab" aria-selected="false">Rooted Homebrew Channel (Port 22)</button>
+        </div>
+
+        <div id="panelDevMode" class="tab-panel">
+          <div class="grid-2">
+            <label class="field">
+              <span>TV IP or hostname</span>
+              <input id="devModeHost" class="input" type="text" placeholder="192.0.2.50" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>6-character DevMode Passphrase (Key Server ON)</span>
+              <input id="devModePassphrase" class="input" type="password" placeholder="Displayed in TV Developer Mode app" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Friendly TV name (optional)</span>
+              <input id="devModeName" class="input" type="text" placeholder="Living Room OLED" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>SSH port (default 9922)</span>
+              <input id="devModeSshPort" class="input" type="number" min="1" max="65535" value="9922">
+            </label>
+          </div>
+
+          <div class="row row-wrap">
+            <button id="pairKeyBtn" class="btn btn-primary" type="button">Fetch &amp; Decrypt SSH Key</button>
+            <button id="resetHostKeyBtn" class="btn" type="button">Reset Host Key (TOFU)</button>
+          </div>
+          <div id="pairStatusMsg" class="status-line"></div>
+
+          <div class="divider"></div>
+
+          <div class="timer-box">
+            <div class="timer-meta">
+              <div class="timer-label">Developer Mode Session Countdown</div>
+              <div id="devModeCountdown" class="timer-value">--:--:--</div>
+              <div id="devModeMeta" class="muted">Pair a TV to track and auto-renew its 999-hour timer.</div>
+            </div>
+            <div class="timer-actions">
+              <label class="check">
+                <input id="syncTokenBeforeRenew" type="checkbox">
+                Re-read token from TV via SSH
+              </label>
+              <button id="renewNowBtn" class="btn btn-primary" type="button">Renew Timer Now</button>
+              <button id="refreshDevModeBtn" class="btn" type="button">Refresh Status</button>
+            </div>
+          </div>
+          <div id="renewStatusMsg" class="status-line"></div>
+        </div>
+
+        <div id="panelRooted" class="tab-panel hidden">
+          <div class="grid-2">
+            <label class="field">
+              <span>Rooted TV IP or hostname</span>
+              <input id="rootHost" class="input" type="text" placeholder="192.0.2.50" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Friendly TV name (optional)</span>
+              <input id="rootName" class="input" type="text" placeholder="Living Room Rooted OLED" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Homebrew SSH port (default 22)</span>
+              <input id="rootSshPort" class="input" type="number" min="1" max="65535" value="22">
+            </label>
+          </div>
+
+          <div class="row row-wrap">
+            <button id="enrollRootBtn" class="btn btn-primary" type="button">Enroll Rooted TV</button>
+            <button id="elevateNowBtn" class="btn" type="button">Run Elevate &amp; init.d Now</button>
+          </div>
+          <div id="rootStatusMsg" class="status-line"></div>
+        </div>
+      </section>
+
+      <!-- STEP 3: INSTALL OR UPDATE HERALD -->
+      <section class="card" id="step3">
+        <div class="card-head">
+          <span class="step-num">3</span>
+          <div>
+            <h2>Install or Update Herald (.ipk)</h2>
+            <p class="muted">Downloads the latest SHA-256 verified GitHub Release or uploads a local <code>.ipk</code>, inspects the archive locally, and installs over SSH/SFTP.</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>Package profile</span>
+            <select id="ipkProfile" class="input">
+              <option value="overlay" selected>Overlay (Recommended: transparent banner + JS service)</option>
+              <option value="store">Store-safe card profile (no bundled JS service)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Release repository</span>
+            <input id="releaseRepo" class="input" type="text" placeholder="iwinties/herald" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Release tag (leave blank for latest)</span>
+            <input id="releaseTag" class="input" type="text" placeholder="latest" autocomplete="off">
+          </label>
+          <label class="field">
+            <span>Expected SHA-256 (optional strict override)</span>
+            <input id="expectedSha256" class="input mono" type="text" placeholder="64-character lowercase hex digest" autocomplete="off">
+          </label>
+        </div>
+
+        <div class="row row-wrap">
+          <label class="check">
+            <input id="launchAfterInstall" type="checkbox" checked>
+            Launch Herald automatically after install
+          </label>
+          <label class="check">
+            <input id="elevateAfterInstall" type="checkbox">
+            Run webosbrew elevate-service (Rooted TV)
+          </label>
+          <label class="check">
+            <input id="installInitdAfterInstall" type="checkbox">
+            Install init.d boot persistence (Rooted TV)
+          </label>
+        </div>
+
+        <div class="row row-wrap">
+          <button id="installReleaseBtn" class="btn btn-primary" type="button">Install / Update Latest Release</button>
+          <label class="btn file-btn">
+            Upload Local .ipk…
+            <input id="localIpkInput" type="file" accept=".ipk" hidden>
+          </label>
+        </div>
+
+        <div id="progressWrap" class="progress-wrap hidden">
+          <div class="progress-track"><div id="progressBar" class="progress-bar"></div></div>
+          <div id="progressLabel" class="status-line"></div>
+          <div id="installStatusLines" class="status-summary hidden" role="status" aria-label="Installer status"></div>
+          <pre id="progressLog" class="log"></pre>
+        </div>
+      </section>
+
+      <!-- STEP 4: VERIFY & PAIR -->
+      <section class="card" id="step4">
+        <div class="card-head">
+          <span class="step-num">4</span>
+          <div>
+            <h2>Verify TLS Fingerprint &amp; Pair Herald</h2>
+            <p class="muted">Confirm Herald's self-signed TLS fingerprint on port 7979 before completing pairing.</p>
+          </div>
+        </div>
+
+        <div id="pairPanel" class="callout">
+          <p class="muted">Install or check a TV running Herald for webOS to inspect its verified TLS SHA-256 fingerprint here.</p>
+        </div>
+
+        <div class="row row-wrap">
+          <button id="launchBtn" class="btn" type="button">Launch Herald on TV</button>
+          <button id="uninstallBtn" class="btn btn-danger" type="button">Uninstall Herald</button>
+        </div>
+        <div id="actionStatusMsg" class="status-line"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

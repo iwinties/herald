@@ -84,6 +84,9 @@ final class CardView extends FrameLayout {
     private final String iconCorner;
     private final boolean exposedIcons;
     private final String focusRing;
+    private final Map<String, Object> cardStyle;
+    private android.animation.ValueAnimator buttonFocusAnim;
+    private TextView buttonFocusTarget;
     private final int basePad, sideThumb;
     private final LinearLayout sideRow;
     private final View progressBar;
@@ -243,7 +246,8 @@ final class CardView extends FrameLayout {
         hasDismiss = spec.buttons.stream().anyMatch(button -> "dismiss".equals(button.get("action")));
         cameraCard = spec.video != null || spec.wall != null || spec.image != null
                 && spec.buttons.stream().anyMatch(button -> "expand".equals(button.get("action")));
-        Map<String, Object> s = e.appearance.fields;
+        Map<String, Object> s = LookMotif.applyStyleSync(e.appearance.fields);
+        cardStyle = s;
         placement = (String) s.get("placement");
         boolean startsFullscreen = "fullscreen".equals(placement);
         if (startsFullscreen) placement = "top_right";
@@ -335,15 +339,16 @@ final class CardView extends FrameLayout {
             }
         };
         if (hasSurface) {
+            boolean motifActive = LookMotif.isActive(s);
             applyFill(shape, fillColors, surface, width, sh * .28f);
             shape.configureCard(s, sh, accent, baseRgb, Math.round(255 * opacityPct / 100f));
-            if (border > 0) {
+            if (border > 0 && !motifActive) {
                 stroke.setColor(Color.TRANSPARENT);
                 stroke.setStroke(border, color(s, "border_color"));
                 setForeground(stroke);
             }
             setBackground(shape);
-            setClipToOutline(true);
+            setClipToOutline(!motifActive);
         } else if (edgeGlowOnly) {
             setVisibility(INVISIBLE);
             decoration.setVisibility(INVISIBLE);
@@ -386,34 +391,64 @@ final class CardView extends FrameLayout {
         header.setGravity(centered ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
         String icon = (String) s.get("icon");
         String accentStyle = (String) s.get("accent_style");
-        boolean badge = "badge".equals(accentStyle);
+        // Keep the band and medallion in the measured header. A percentage of the
+        // full card height shifts them as soon as a message wraps or actions change.
+        boolean plainHeader = !single && !ticker && !cameraCard && !sideImage && !spec.title.isEmpty();
+        if (LookMotif.isActive(s) && !single && !ticker && !cameraCard && !sideImage && !"text".equals(layout)) {
+            int[] inset = LookMotif.cardInsets(LookMotif.motifOf(s), compactWidth, copyPad, copyY, 1);
+            copy.setPadding(inset[0], inset[1], inset[2], copyY);
+        }
+        boolean satsuma = plainHeader && "satsuma".equals(LookMotif.motifOf(s));
+        boolean cobalt = plainHeader && "cobalt".equals(LookMotif.motifOf(s));
+        LookMotif.SecondPalette headerPalette = satsuma || cobalt ? LookMotif.resolvePalette(s, accent, false) : null;
+        boolean badge = headerPalette != null || "badge".equals(accentStyle);
+        int discColor = headerPalette == null ? accent
+                : 0xff000000 | (satsuma ? headerPalette.onA : headerPalette.accent);
+        int titleInk = color(s, "title_color");
+        if (satsuma) {
+            titleInk = 0xff000000 | LookMotif.legible(headerPalette.accent, titleInk, 4.5);
+            int radius = Math.round(sh * .022f);
+            GradientDrawable band = new GradientDrawable();
+            band.setColor(Style.scaleAlpha(0xff000000 | headerPalette.accent, Math.round(255 * opacityPct / 100f)));
+            band.setCornerRadii(new float[]{radius,radius,radius,radius,0,0,0,0});
+            header.setBackground(band);
+            header.setPadding(copyPad, copyY / 2, copyPad, copyY / 2);
+        }
         int titlePx = Math.round(title);
         boolean messageOnly = (ticker || "strip".equals(layout)) && spec.title.trim().isEmpty();
         boolean dot = "dot".equals(accentStyle);
+        Object glyphColor = s.get("icon_color");
+        if (headerPalette != null) {
+            int preferred = LookMotif.parseRgb(glyphColor, satsuma ? headerPalette.accent : headerPalette.bg);
+            if (cobalt && preferred == headerPalette.accent) preferred = headerPalette.bg;
+            glyphColor = LookMotif.rgbHex(LookMotif.legible(discColor, preferred, 3.0));
+        }
         View glyph = dot ? new View(context)
-                : IconViews.styled(context, icon, titlePx, badge ? Color.WHITE : accent, s.get("icon_color"), images);
+                : IconViews.styled(context, icon, titlePx, badge ? Color.WHITE : accent, glyphColor, images);
         if (glyph != null && !messageOnly) {
             int side = dot ? Math.round(.3f * title) : titlePx;
             if (dot) glyph.setBackground(circle(accent));
-            if (badge) {
-                side = Math.round(1.4f * title);
+            if (badge && !dot) {
+                side = Math.round((headerPalette == null ? 1.4f : cobalt ? 1.94f : 1.68f) * title);
                 if (!icon.startsWith("emoji:")) {
                     FrameLayout disc = new FrameLayout(context);
-                    disc.setBackground(circle(accent));
+                    disc.setBackground(circle(discColor));
                     disc.addView(glyph, new LayoutParams(titlePx, titlePx, Gravity.CENTER));
                     glyph = disc;
                 }
             }
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(side, side);
             if (stackedCenteredHeader) lp.bottomMargin = Math.max(4, copyPad / 2);
+            else if (cobalt) lp.leftMargin = pad / 2;
             else lp.rightMargin = pad / 2;
             header.addView(glyph, lp);
         }
         LinearLayout lines = new LinearLayout(context);
         lines.setOrientation(LinearLayout.VERTICAL);
         if (centered) lines.setGravity(Gravity.CENTER_HORIZONTAL);
-        header.addView(lines, live == null ? new LinearLayout.LayoutParams(-2,-2)
-                : new LinearLayout.LayoutParams(0,-2,1));
+        boolean trailingDisc = cobalt && !stackedCenteredHeader && glyph != null;
+        header.addView(lines, trailingDisc ? 0 : -1, live == null && !trailingDisc
+                ? new LinearLayout.LayoutParams(-2,-2) : new LinearLayout.LayoutParams(0,-2,1));
         if (live != null) {
             live.setVisibility(INVISIBLE);
             live.setPaddingRelative(pad/2, 0, 0, 0);
@@ -421,6 +456,7 @@ final class CardView extends FrameLayout {
         }
         if (!messageOnly && "category".equals(s.get("label"))) {
             TextView category = label(categoryName.toUpperCase(Locale.ROOT), body * .7f, false);
+            if (satsuma) category.setTextColor(titleInk);
             category.setLetterSpacing(.12f);
             category.setAlpha(.8f);
             if (centered) category.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -484,20 +520,57 @@ final class CardView extends FrameLayout {
             if (centered) line.setGravity(Gravity.CENTER_HORIZONTAL);
             lines.addView(line);
         } else if (!spec.title.isEmpty()) {
-            TextView heading = label(glassCaption ? GlassLight.caption(context, baseRgb) : new TextView(context),
-                    spec.title, title, headingType);
-            if (headingType.custom) {
-                heading.setMaxLines(2);
-                heading.setEllipsize(TextUtils.TruncateAt.END);
+            if ("departures".equals(LookMotif.motifOf(s))) {
+                LinearLayout flapRow = new LinearLayout(context);
+                flapRow.setOrientation(LinearLayout.HORIZONTAL);
+                flapRow.setGravity(Gravity.CENTER_VERTICAL);
+                String up = spec.title.toUpperCase(Locale.ROOT);
+                int maxCells = Math.min(up.length(), 18);
+                int titleCol = color(s, "title_color");
+                int cellPadH = Math.max(3, Math.round(title * .18f));
+                int cellPadV = Math.max(2, Math.round(title * .10f));
+                int cellGap = Math.max(2, Math.round(title * .09f));
+                for (int ci = 0; ci < maxCells; ci++) {
+                    char ch = up.charAt(ci);
+                    if (ch == ' ') {
+                        View sp = new View(context);
+                        flapRow.addView(sp, new LinearLayout.LayoutParams(Math.max(5, Math.round(title * .32f)), 1));
+                        continue;
+                    }
+                    TextView cell = new TextView(context);
+                    cell.setText(String.valueOf(ch));
+                    cell.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+                    cell.setTextSize(TypedValue.COMPLEX_UNIT_PX, title * .92f);
+                    cell.setTextColor(titleCol);
+                    cell.setGravity(Gravity.CENTER);
+                    cell.setPadding(cellPadH, cellPadV, cellPadH, cellPadV);
+                    GradientDrawable cellBg = new GradientDrawable();
+                    cellBg.setColor(0xFF14181E);
+                    cellBg.setStroke(Math.max(1, Math.round(sh * .001f)), 0x44FFFFFF);
+                    cellBg.setCornerRadius(Math.max(2f, sh * .003f));
+                    cell.setBackground(cellBg);
+                    LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    clp.rightMargin = cellGap;
+                    flapRow.addView(cell, clp);
+                }
+                lines.addView(flapRow);
+            } else {
+                TextView heading = label(glassCaption ? GlassLight.caption(context, baseRgb) : new TextView(context),
+                        spec.title, title, headingType);
+                if (headingType.custom) {
+                    heading.setMaxLines(2);
+                    heading.setEllipsize(TextUtils.TruncateAt.END);
+                }
+                if (steadyMonitor) {
+                    heading.setSingleLine();
+                    heading.setEllipsize(TextUtils.TruncateAt.END);
+                }
+                heading.setTextColor(titleInk);
+                if (shadeText) heading.setShadowLayer(title * .1f, 0, 0, 0xff000000 | baseRgb);
+                if (centered) heading.setGravity(Gravity.CENTER_HORIZONTAL);
+                lines.addView(heading);
             }
-            if (steadyMonitor) {
-                heading.setSingleLine();
-                heading.setEllipsize(TextUtils.TruncateAt.END);
-            }
-            heading.setTextColor(color(s, "title_color"));
-            if (shadeText) heading.setShadowLayer(title * .1f, 0, 0, 0xff000000 | baseRgb);
-            if (centered) heading.setGravity(Gravity.CENTER_HORIZONTAL);
-            lines.addView(heading);
         }
         boolean emptyCameraHeader = cameraCard && (glyph == null || messageOnly)
                 && (messageOnly || !"category".equals(s.get("label")))
@@ -518,7 +591,12 @@ final class CardView extends FrameLayout {
             monitorHint.setVisibility(INVISIBLE);
             lines.addView(monitorHint);
         }
-        copy.addView(header);
+        if (satsuma) {
+            copy.setClipToPadding(false);
+            LinearLayout.LayoutParams ribbon = new LinearLayout.LayoutParams(-1, -2);
+            ribbon.setMargins(-copyPad, -copyY, -copyPad, copyY / 2);
+            copy.addView(header, ribbon);
+        } else copy.addView(header);
         if (!single && !ticker && !spec.message.isEmpty()) {
             TextView msg = label(glassCaption ? GlassLight.caption(context, baseRgb) : new TextView(context),
                     spec.message, body, messageType);
@@ -2109,17 +2187,68 @@ final class CardView extends FrameLayout {
         }
     }
 
+    private void cancelButtonFocusAnim() {
+        if (buttonFocusAnim != null) {
+            buttonFocusAnim.removeAllListeners();
+            buttonFocusAnim.removeAllUpdateListeners();
+            buttonFocusAnim.cancel();
+            buttonFocusAnim = null;
+        }
+        if (buttonFocusTarget != null) {
+            float rest = (!compactIcons && !"normal".equals(focusRing) && buttonFocusTarget.isSelected())
+                    ? SurfaceStyle.focusScale(focusRing, false) : 1f;
+            buttonFocusTarget.setScaleX(rest);
+            buttonFocusTarget.setScaleY(rest);
+            buttonFocusTarget = null;
+        }
+    }
+
     private void highlight() {
+        boolean ready = isAttachedToWindow() && isLaidOut();
+        boolean reduced = !android.animation.ValueAnimator.areAnimatorsEnabled();
+        int actionMs = LookMotif.cardActionMotionDurationMs(cardStyle, reduced);
         for (int i = 0; i < buttonCells.size(); i++) {
             TextView button = buttonCells.get(i);
             boolean lit = canSelect && selected == i;
             if (button.isSelected() == lit) continue;
             button.setSelected(lit);
             if (exposedIcons) iconContrast(button, lit);
-            if (!compactIcons && !"normal".equals(focusRing)) {
-                float sc = lit ? SurfaceStyle.focusScale(focusRing, false) : 1f;
-                button.setScaleX(sc);
-                button.setScaleY(sc);
+            float targetScale = (!compactIcons && !"normal".equals(focusRing) && lit)
+                    ? SurfaceStyle.focusScale(focusRing, false) : 1f;
+            if (button == buttonFocusTarget && !lit) {
+                cancelButtonFocusAnim();
+            }
+            if (lit && ready && !compactIcons && actionMs > 0) {
+                cancelButtonFocusAnim();
+                buttonFocusTarget = button;
+                final TextView target = button;
+                final float endScale = targetScale;
+                android.animation.ValueAnimator anim = android.animation.ValueAnimator.ofFloat(0f, 1f);
+                anim.setDuration(actionMs);
+                anim.setInterpolator(new android.view.animation.LinearInterpolator());
+                anim.addUpdateListener(a -> {
+                    float sc = endScale * LookMotif.evaluateCardActionScale((float) a.getAnimatedValue());
+                    target.setScaleX(sc);
+                    target.setScaleY(sc);
+                });
+                anim.addListener(new android.animation.AnimatorListenerAdapter() {
+                    @Override public void onAnimationEnd(android.animation.Animator animation) {
+                        if (buttonFocusAnim == animation) {
+                            buttonFocusAnim = null;
+                            buttonFocusTarget = null;
+                            target.setScaleX(endScale);
+                            target.setScaleY(endScale);
+                        }
+                    }
+                });
+                buttonFocusAnim = anim;
+                float startScale = endScale * LookMotif.evaluateCardActionScale(0f);
+                target.setScaleX(startScale);
+                target.setScaleY(startScale);
+                anim.start();
+            } else if (!compactIcons) {
+                button.setScaleX(targetScale);
+                button.setScaleY(targetScale);
             }
         }
     }
@@ -2127,6 +2256,7 @@ final class CardView extends FrameLayout {
     @Override protected void onDetachedFromWindow() {
         shape.lightVisible(false);
         clearPressMark();
+        cancelButtonFocusAnim();
         removeCallbacks(expirePreview);
         removeCallbacks(hideBrief);
         endSwitch();

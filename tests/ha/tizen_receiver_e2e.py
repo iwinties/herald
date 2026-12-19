@@ -166,6 +166,46 @@ async def _run_e2e(ready_path):
             await box.async_refresh()
             diag = diagnostics.receiver_status(box.data)
             assert diag.get("edition") == "tizen", diag
+            assert diag.get("diagnostics_v1") is True, diag
+            assert box.data.get("diagnostics_v1") is True, box.data
+
+            # 8b. Live GET /v1/diagnostics, POST /v1/diagnostics/probe, Download Diagnostics,
+            #     and herald.collect_diagnostics against the real C# Tizen host.
+            raw_diag = await box.request("GET", "diagnostics")
+            assert raw_diag.get("ok") is True and raw_diag.get("schema") == "herald_diag_v1", raw_diag
+            assert raw_diag.get("platform", {}).get("edition") == "tizen", raw_diag
+            assert raw_diag.get("platform", {}).get("tizen_profile") == "host", raw_diag
+
+            raw_probe = await box.request("POST", "diagnostics/probe", {})
+            assert raw_probe.get("ok") is True and raw_probe.get("schema") == "herald_diag_v1", raw_probe
+            probe_body = raw_probe.get("probe") or {}
+            assert probe_body.get("ok") is True, raw_probe
+            assert probe_body.get("checks", {}).get("loopback_hls") == "ok", raw_probe
+            assert probe_body.get("checks", {}).get("player_prepare") == "skipped", raw_probe
+
+            dl_diag = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+            assert dl_diag.get("receiver_diagnostics_meta") == {"source": "live"}, dl_diag
+            rec_diag = dl_diag.get("receiver_diagnostics") or {}
+            assert rec_diag.get("schema") == "herald_diag_v1", rec_diag
+            assert rec_diag.get("platform", {}).get("edition") == "tizen", rec_diag
+            assert (rec_diag.get("last_probe") or {}).get("ok") is True, rec_diag
+            dl_blob = json.dumps(dl_diag)
+            assert cert_sha256 not in dl_blob and entry.data["token"] not in dl_blob
+
+            collected_no_probe = await fake_herald.action(
+                hass, "collect_diagnostics", device_id=[box.device_id], run_probe=False
+            )
+            c0 = collected_no_probe[box.device_id]
+            assert c0["ok"] is True and "probe_status" not in c0 and "probe" not in c0, c0
+            assert c0["diagnostics"]["receiver_diagnostics"]["schema"] == "herald_diag_v1", c0
+
+            collected_probe = await fake_herald.action(
+                hass, "collect_diagnostics", device_id=[box.device_id], run_probe=True
+            )
+            c1 = collected_probe[box.device_id]
+            assert c1["ok"] is True and c1["probe_status"] == "ok", c1
+            assert c1["probe"]["ok"] is True and c1["probe"]["checks"]["loopback_hls"] == "ok", c1
+            assert c1["diagnostics"]["receiver_diagnostics"]["last_probe"]["ok"] is True, c1
 
             registry = ir.async_get(hass)
             for issue_id in (
@@ -179,7 +219,7 @@ async def _run_e2e(ready_path):
 
             print(
                 "PASS tizen_receiver_e2e: pinned HTTPS, TV & network pairing, Box setup, "
-                "cards/receipts, chips/HUD, announce/stop, diagnostics, zero ADB repairs"
+                "cards/receipts, chips/HUD, announce/stop, diagnostics_v1/probe/collect_diagnostics, zero ADB repairs"
             )
 
 

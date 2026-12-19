@@ -69,6 +69,9 @@ public final class SettingsActivity extends Activity {
     private long nextAncs;
     private static final int ANCS_PERMISSIONS = 1;
     private final List<TextView> statusViews = new ArrayList<>();
+    private TextView shortcutStatus;
+    private boolean shownPause;
+    private long nextShortcutStatus;
     private int statusStart;
     private long nextStatus;
     private boolean started;
@@ -486,6 +489,10 @@ public final class SettingsActivity extends Activity {
             if (service != null && ancsNote != null && android.os.SystemClock.uptimeMillis() >= nextAncs) updateAncs();
             if (service != null && ntfyStatus != null) ntfyStatus.setText("Status    " + service.ntfyStatus());
             if (!statusViews.isEmpty() && android.os.SystemClock.uptimeMillis() >= nextStatus) refreshStatus();
+            if (shortcutStatus != null && android.os.SystemClock.uptimeMillis() >= nextShortcutStatus) {
+                if (shownPause != RemoteShortcutHost.paused(SettingsActivity.this)) rerender();
+                else updateShortcutStatus();
+            }
             main.postDelayed(this, 250);
         }
     };
@@ -961,7 +968,7 @@ public final class SettingsActivity extends Activity {
                 "Up to 10 Quick Controls, two-column grid, two actions per tile and live adjustments",
                 "Up to 16 remote keys with press, hold and double-press actions plus Home and Back commands",
                 "Camera actions (up to 6 buttons per camera) and automatic motion follow",
-                "All 44 Looks, animated backgrounds, custom typography, patterns and button styles"
+                "All " + Look.BUILTIN_IDS.size() + " Looks, animated backgrounds, custom typography, patterns and button styles"
         };
         for (String perk : perks) {
             LinearLayout item = new LinearLayout(this);
@@ -1247,6 +1254,7 @@ public final class SettingsActivity extends Activity {
         pairingStatus = null;
         ancsNote = null;
         statusViews.clear();
+        shortcutStatus = null;
         String name = SettingsModel.SECTIONS.get(section);
         refreshChrome();
         if (!"Herald Pro".equals(name)) {
@@ -1378,6 +1386,9 @@ public final class SettingsActivity extends Activity {
             if (!settings.hasLook(look.id)) body.remove("look");
             body.put("title", "Front door");
             body.put("message", "A package has arrived.");
+            if (!thumbnail) body.put("buttons", Arrays.asList(
+                    Json.fields("id", "view", "label", "View Camera"),
+                    Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss")));
             if (!look.style.containsKey("icon")) body.put("icon", "info");
             spec = new CardSpec(body, settings).preview(look);
         }
@@ -1388,6 +1399,7 @@ public final class SettingsActivity extends Activity {
         dismissLookPreview();
         previewTile = tile;
         LookPreview previewView = preview(look, false);
+        previewView.showSamples(look);
         FrameLayout overlay = new FrameLayout(this);
         overlay.addView(previewView, new FrameLayout.LayoutParams(-1, -1));
         boolean proLocked = !activeEntitlements().isPro() && Entitlements.isProBuiltinLook(look.id);
@@ -1403,8 +1415,9 @@ public final class SettingsActivity extends Activity {
             banner.addView(pb, plp);
             heading(banner, label(look.name) + " preview  ·  OK for Pro options  ·  Back to close",
                     .0205f, TEXT, false);
-            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            blp.bottomMargin = sh(.034f);
+            FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2,
+                    (previewView.bannerAtTop() ? Gravity.TOP : Gravity.BOTTOM) | Gravity.CENTER_HORIZONTAL);
+            blp.topMargin = blp.bottomMargin = sh(.034f);
             overlay.addView(banner, blp);
         }
         liveLookOverlay = overlay;
@@ -1423,8 +1436,13 @@ public final class SettingsActivity extends Activity {
                 if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) onOk.run();
                 return true;
             }
-            return key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT ||
+            boolean arrow = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT ||
                     key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN;
+            if (arrow && event.getAction() == KeyEvent.ACTION_DOWN && previewView.moveSample(key, look)) {
+                main.removeCallbacks(endPreview);
+                main.postDelayed(endPreview, proLocked ? 12000 : 8000);
+            }
+            return arrow;
         });
         overlay.requestFocus();
         main.postDelayed(endPreview, proLocked ? 12000 : 8000);
@@ -1445,7 +1463,7 @@ public final class SettingsActivity extends Activity {
         boolean isPro = activeEntitlements().isPro();
         if (!pickingLook) {
             heading(rows, isPro
-                    ? "All 44 Looks available · OK to preview · Hold OK to assign"
+                    ? "All " + Look.BUILTIN_IDS.size() + " Looks available · OK to preview · Hold OK to assign"
                     : "OK to preview · Hold OK to assign · Gold marks Pro Looks",
                     .0195f, MUTED, false);
         }
@@ -2624,6 +2642,43 @@ public final class SettingsActivity extends Activity {
                     });
         }));
         remoteKeysRow();
+        shownPause = RemoteShortcutHost.paused(this);
+        LinearLayout pause = valueRow("Pause remote shortcuts", shownPause ? "On" : "Off",
+                "Let buttons work normally. Your shortcuts stay saved.");
+        bindLeftToRail(pause);
+        pause.setOnClickListener(v -> act(() -> {
+            RemoteShortcutHost.setPaused(this, !RemoteShortcutHost.paused(this));
+            rerender();
+        }));
+        shortcutStatus = note("");
+        updateShortcutStatus();
+    }
+
+    private void updateShortcutStatus() {
+        nextShortcutStatus = android.os.SystemClock.uptimeMillis() + 2000;
+        Map<String, Object> state = RemoteShortcutHost.status(this);
+        if (state == null) {
+            shortcutStatus.setText("Remote shortcuts unavailable");
+            return;
+        }
+        String reason;
+        switch (String.valueOf(state.get("filter_reason"))) {
+            case "paused": reason = "paused"; break;
+            case "disconnected": reason = "disconnected"; break;
+            case "capture": reason = "waiting for a button"; break;
+            case "shortcut": reason = "shortcut ready"; break;
+            case "learned_keys": reason = "learned keys"; break;
+            case "shortcut_and_keys": reason = "shortcut and learned keys"; break;
+            case "finishing_press": reason = "waiting for release"; break;
+            case "idle": reason = "idle"; break;
+            default: reason = "reason unavailable";
+        }
+        String text = ("addon".equals(state.get("provider")) ? "Remote Keys add-on" : "Built-in")
+                + (Boolean.TRUE.equals(state.get("enabled")) ? " · Accessibility on" : " · Accessibility off")
+                + (Boolean.TRUE.equals(state.get("bound")) ? " · connected" : " · disconnected")
+                + "\nFiltering " + (Boolean.TRUE.equals(state.get("filtering")) ? "on" : "off")
+                + " (" + reason + ") · " + state.get("active") + " of " + state.get("keys") + " learned keys active";
+        if (!text.contentEquals(shortcutStatus.getText())) shortcutStatus.setText(text);
     }
 
     private void rerender() { render(rows.indexOfChild(rows.getFocusedChild())); }
@@ -2723,6 +2778,10 @@ public final class SettingsActivity extends Activity {
         proFlags[0] = !keys.isEmpty() && !activeEntitlements().isPro();
         for (int i = 0; i < keys.size(); i++) labels[i + 2] = keys.get(i).name + " · " + remoteKeySummary(keys.get(i));
         showStyledListDialog("Remote keys", labels, proFlags, 0, item -> {
+            if (item == 0 && RemoteShortcutHost.paused(this)) {
+                feedback(RemoteKeys.RESUME_HINT);
+                return;
+            }
             if (item == 0) addRemoteKey();
             else if (item == 1) testRemoteButton(herald);
             else remoteKeyEditor(keys.get(item - 2).id, null);
@@ -2730,6 +2789,11 @@ public final class SettingsActivity extends Activity {
     }
 
     private void testRemoteButton(HeraldService herald) {
+        // Test again comes directly from the result dialog, bypassing the Remote keys menu.
+        if (RemoteShortcutHost.paused(this)) {
+            feedback(RemoteKeys.RESUME_HINT);
+            return;
+        }
         // Stay out of the permission and editing flows, even with a full Free mapping list.
         String provider = RemoteShortcutHost.provider(this);
         if (!RemoteShortcutHost.available(this)) {
@@ -2741,8 +2805,7 @@ public final class SettingsActivity extends Activity {
         try {
             capture = RemoteShortcutHost.beginCapture(this, true);
         } catch (Api.Failure error) {
-            feedback("learning".equals(error.getMessage()) ? "Already waiting for another button."
-                    : shortcutName(provider) + " is disconnected.");
+            feedback(RemoteKeys.testStartError(error.getMessage(), shortcutName(provider)));
             return;
         }
         TextView message = keyTestMessage("Press a spare button within 20 seconds. "
@@ -2760,7 +2823,9 @@ public final class SettingsActivity extends Activity {
             if (keyTest != wait || !wait.isShowing() || !started || isFinishing() || isDestroyed()) return;
             wait.dismiss();
             String summary;
-            if (error != null) summary = "addon".equals(provider) ? "Herald Remote Keys disconnected. Open it to check."
+            if (error != null && RemoteKeys.PAUSED.equals(RemoteKeys.captureReason(error)))
+                summary = "The test stopped because remote shortcuts were paused.";
+            else if (error != null) summary = "addon".equals(provider) ? "Herald Remote Keys disconnected. Open it to check."
                     : "Remote shortcut disconnected. Check Android Accessibility.";
             else if (result == null) summary = "Herald didn’t detect a supported button. Try another. "
                     + "Some buttons go directly to the TV or soundbar.";
@@ -2840,6 +2905,10 @@ public final class SettingsActivity extends Activity {
         if (failure != null) {
             if (failure.status == 408) {
                 feedback("No button detected. Some buttons go straight to the TV or soundbar.");
+                return;
+            }
+            if (failure.status == 409 && RemoteKeys.PAUSED.equals(failure.getMessage())) {
+                feedback(RemoteKeys.RESUME_HINT);
                 return;
             }
             if (failure.status == 409 && "shortcut off".equals(failure.getMessage())) {
@@ -3110,16 +3179,7 @@ public final class SettingsActivity extends Activity {
     }
 
     private SettingsModel.ProShowcaseItem showcaseCopy(SettingsModel.ProShowcaseItem item) {
-        int resource;
-        switch (item.lookId) {
-            case "aurora-glass": resource = R.array.showcase_aurora_glass; break;
-            case "glass-orchid": resource = R.array.showcase_glass_orchid; break;
-            case "northern-lights": resource = R.array.showcase_northern_lights; break;
-            case "marquee": resource = R.array.showcase_marquee; break;
-            case "levitate": resource = R.array.showcase_levitate; break;
-            default: return item;
-        }
-        return item.localized(getResources().getStringArray(resource));
+        return item.localized(getResources().getStringArray(R.array.showcase_lamps));
     }
 
     private LookPreview showcaseScene(Settings previewSettings, SettingsModel.ProShowcaseItem item, int sceneH) {
@@ -3130,11 +3190,12 @@ public final class SettingsActivity extends Activity {
         }
         Map<String, Object> sample = Json.fields(
                 "category", item.category,
-                "look", item.lookId,
+                "look", item.lookId, "icon", "mdi:lightbulb",
                 "title", item.title,
                 "message", item.message,
                 "buttons", buttons);
         LookPreview scene = new LookPreview(this, new CardSpec(sample, previewSettings), false);
+        scene.showTour(Look.builtin(item.lookId));
         scene.setLayoutParams(new FrameLayout.LayoutParams(-1, sceneH));
         return scene;
     }
@@ -3224,22 +3285,17 @@ public final class SettingsActivity extends Activity {
         if (!unlocked) {
             LinearLayout previewRow = new LinearLayout(this);
             previewRow.setOrientation(LinearLayout.HORIZONTAL);
+            previewRow.setGravity(Gravity.CENTER_HORIZONTAL);
             previewRow.setClipChildren(false);
             LinearLayout.LayoutParams prp = new LinearLayout.LayoutParams(-1, -2);
             prp.topMargin = sh(.014f);
             rows.addView(previewRow, prp);
 
-            Button previewLooks = button(previewRow, getString(R.string.preview_pro));
-            previewLooks.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, sh(.056f), 1f);
-            plp.rightMargin = sh(.014f);
-            previewLooks.setLayoutParams(plp);
-            bindLeftToRail(previewLooks);
-            previewLooks.setOnClickListener(v -> previewProShowcase(0));
-
             Button sampleRoom = button(previewRow, getString(R.string.demo_safe));
             sampleRoom.setGravity(Gravity.CENTER);
-            sampleRoom.setLayoutParams(new LinearLayout.LayoutParams(0, sh(.056f), 1f));
+            sampleRoom.setPadding(sh(.028f), 0, sh(.028f), 0);
+            sampleRoom.setLayoutParams(new LinearLayout.LayoutParams(-1, sh(.056f)));
+            bindLeftToRail(sampleRoom);
             sampleRoom.setOnClickListener(v -> demoRoom());
         }
         String[][] features = new String[][]{
@@ -4057,7 +4113,7 @@ public final class SettingsActivity extends Activity {
                 && display.equals(value) && display.matches("[a-z][a-z_]*")) display = label(display.replace('_', ' '));
         boolean showProBadge = !isPro && (SettingsModel.isProStyleField(key)
                 || ("button_style".equals(key) && Style.proButton(value))
-                || ("chip_layout".equals(key) && "grid".equals(value))
+                || ("chip_layout".equals(key) && Settings.isProChipLayout(value))
                 || ("chip_look".equals(key) && value instanceof String && Entitlements.isProBuiltinLook((String) value)));
         int index = rows.getChildCount();
         Consumer<Object> save = next -> { put.accept(next); render(index); };
@@ -4335,7 +4391,7 @@ public final class SettingsActivity extends Activity {
             case "hud_on_card": words = "pause keep close"; break;
             case "clock_format": words = "system 12h 24h"; break;
             case "clock_date": words = "none short full"; break;
-            case "chip_layout": words = "row column grid"; break;
+            case "chip_layout": words = "row column grid look radial paged"; break;
             case "hud_idle_timeout":
                 list.addAll(Arrays.asList(0, 15, 30, 60, 120, 300));
                 if (value instanceof Integer && !list.contains(value)) list.add(value);
@@ -4343,6 +4399,7 @@ public final class SettingsActivity extends Activity {
             case "chip_shape": words = "auto pill rounded rectangle circle"; break;
             case "chip_size": words = "small medium large"; break;
             case "effect_color": case "effect_highlight_color":
+            case "motif_color": case "motif_secondary_color": case "motif_surface_color":
             case "pattern_color": case "stripe_color":
             case "icon_color": case "live_badge_color": words = "auto " + COLORS; break;
             case "clock_color": case "tint_color": case "backdrop_color": case "title_color": case "text_color": words = COLORS; break;
@@ -4362,6 +4419,9 @@ public final class SettingsActivity extends Activity {
             case "progress_bar": words = "none bottom"; break;
             case "blur": words = "none soft strong"; break;
             case "background_effect": words = SurfaceDetails.EFFECTS; break;
+            case "motif": words = Style.MOTIF_CHOICES; break;
+            case "motif_motion": words = "auto still normal"; break;
+            case "motif_navigation": words = "default look radial paged"; break;
             case "effect_motion": words = SurfaceDetails.MOTION; break;
             case "pattern_mode": words = "repeat single"; break;
             case "effect_x": case "effect_y": case "pattern_x": case "pattern_y":

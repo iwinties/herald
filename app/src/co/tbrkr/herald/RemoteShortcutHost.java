@@ -51,6 +51,20 @@ final class RemoteShortcutHost {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getInt("mode", 2);
     }
 
+    static boolean paused(Context c) {
+        return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("paused", false);
+    }
+
+    /** Main thread. Keep the mode, assignments and the navigation service intact. */
+    static void setPaused(Context c, boolean paused) {
+        if (paused(c) == paused) return;
+        c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("paused", paused).apply();
+        MonitorShortcut.refresh();
+        RemoteBridgeHost.pauseChanged(c, paused);
+        HeraldService service = HeraldService.instance();
+        if (service != null) service.events().add("remote_shortcut.changed", Json.fields("paused", paused));
+    }
+
     static void select(Context c, int mode) {
         if (mode < 0 || mode >= MODES.length || !supported(c, mode)) return;
         storeMode(c, mode);
@@ -75,8 +89,17 @@ final class RemoteShortcutHost {
     /** The remote_shortcut object in /v1/status, with its provider; null when this TV has none. */
     static Map<String, Object> status(Context c) {
         String p = provider(c);
-        if ("builtin".equals(p)) return MonitorShortcut.status(c);
-        return "addon".equals(p) ? RemoteBridgeHost.status(c) : null;
+        if (p == null) return null;
+        Map<String, Object> state = "builtin".equals(p) ? MonitorShortcut.status(c) : RemoteBridgeHost.status(c);
+        boolean paused = paused(c);
+        state.put("paused", paused);
+        if (paused) {
+            state.put("active", 0);
+            state.put("filter_reason", "paused");
+        } else if (!Boolean.TRUE.equals(state.get("bound"))) {
+            state.put("filter_reason", "disconnected");
+        }
+        return state;
     }
 
     /** Re-evaluates key filtering and sends the add-on its config when it changed. Any thread, no locks held. */
@@ -99,6 +122,7 @@ final class RemoteShortcutHost {
 
     /** POST /v1/remote_keys/learn: {ok, key_code, key_name, device, device_name}, 408 no key, 409 shortcut off or learning. */
     static Map<String, Object> learn(Context c, long timeoutMs) {
+        if (paused(c)) throw new Api.Failure(409, RemoteKeys.PAUSED);
         String p = provider(c);
         if ("builtin".equals(p)) return MonitorShortcut.learn(c, timeoutMs);
         if ("addon".equals(p)) return RemoteBridgeHost.learn(c, timeoutMs);

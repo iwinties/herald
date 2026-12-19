@@ -2,17 +2,23 @@
 
 Use your phone to put a message or photo on the TV, ask for a quick reply, announce dinner or show a saved camera. The phone talks directly to the TV at home or through a private route you set up. You can leave Home Assistant out of the setup.
 
-Herald Companion needs Herald 0.9.0 or later on the TV. Herald 0.8 and earlier lack the phone permission model, so keep those TVs paired with your existing automations until you update them. Download [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [join the Android beta](https://herald.tbrkr.co/companion?ref=github#android). You can explore sample TVs before pairing. For iOS preview builds, [join TestFlight](https://testflight.apple.com/join/DkeWfEmM).
+Download [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [join the Android beta](https://herald.tbrkr.co/companion?ref=github#android). You can explore sample TVs before pairing. For iOS preview builds, [join TestFlight](https://testflight.apple.com/join/DkeWfEmM).
+
+| TV | Companion support |
+| --- | --- |
+| Android TV, Google TV, Fire TV (Herald 0.9.0 or later) | Everything on this page. Herald 0.8 and earlier lack the phone permission model, so keep those TVs on your existing automations until you update them. |
+| [Samsung Tizen](SETUP.md#samsung-tizen) (`0.3.x`, Preview) | Roles, QR pairing, photo cards, shared cameras, camera search, Look review and theme codes. No iPhone alerts over Bluetooth (`ancs_v1: false`). |
+| [LG webOS](SETUP.md#lg-webos) overlay receiver (`0.1.x`, Preview) | Roles, QR pairing, photo cards, shared cameras and Look resolution. No iPhone alerts over Bluetooth. |
 
 ## Pair a phone
 
-1. Turn on the receiver and allow Herald to display over other apps. Open **Pairing & clients → Connect a phone** on the TV. Leave the TV awake.
+1. Turn on the receiver and allow Herald to display over other apps. Open **Pairing & clients → Connect a phone** on the TV (on Samsung and LG TVs, open Herald from the TV’s apps for its pairing QR code). Leave the TV awake.
 2. Connect your phone to the same network. Under **TVs** in Herald Companion, choose the TV by name. Enter the address shown on the TV if discovery is unavailable.
 3. Start with **Sender** for messages, replies and speech. Choose **Household** for someone you trust to show shared cameras and send Looks for review. Choose **Manager** only for the TV owner’s phone to manage every TV setting, category, Look, shared camera, integration and paired client from the phone.
 4. Compare the four fingerprint groups and permission on both screens. Stop if either differs or the TV says **Full access**. Enter the six digits on your phone within two minutes. If your version of Herald Companion can scan, point this phone at the QR code next to the digits instead. The TV shows only the digits when it has no IPv4 address on Wi-Fi or Ethernet.
 5. Send a test message with **On my way** as a reply. Select it with the remote and check the answer on the sending phone.
 
-Use **Pair an app or script** for Home Assistant or an administrator. It creates a full-access code without a QR code and cannot complete a phone pairing. If a code is already visible, wait for it to expire. After five incorrect attempts, wait another minute. If the certificate changes, check the receiver and pair again. On a lost phone, remove its entry under **Pairing & clients** on each TV.
+Use **Pair an app or script** for Home Assistant or an administrator. It creates a full-access code without a QR code and cannot complete a phone pairing. If a code is already visible, wait for it to expire. Five incorrect codes start a 60-second lockout on every TV. If the certificate changes, check the receiver and pair again. On a lost phone, remove its entry under **Pairing & clients** on each TV.
 
 ## Send from away and check replies
 
@@ -90,7 +96,7 @@ A photo belongs to the phone that sent it. Other phones can’t use it on a card
 3. Within two minutes, open **Pairing & clients → Review phone Look** on the TV. Preview it for free, then go back to save or discard the request. Confirm the name and whether an existing Look will be replaced.
 4. Refresh the phone and choose the new Look when sending a message. Saving leaves your default notifications unchanged.
 
-In this preview each TV gets one free phone import, separate from the Home Assistant allowance. You have 24 hours from the first successful save to adjust the same named Look on that TV. Deleting a Look does not restart the allowance. Pro enables additional imports and paid visuals. The receiver decides at confirmation. A failed request or a preview uses no import.
+In this preview each TV gets one free phone import, separate from the Home Assistant allowance. You have 24 hours from the first successful save to adjust the same named Look on that TV. Deleting a Look does not restart the allowance. Pro enables additional imports and paid visuals. The receiver decides at confirmation. A failed request or a preview uses no import. On Samsung Tizen, this import shares the TV’s one free custom Look with Design Studio imports. See the [Free import and custom Look policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 
 ## Local API
 
@@ -220,11 +226,11 @@ The TV makes one HTTPS request per lookup, only when a phone asks, and waits up 
 
 Check `manager_v1` in `GET /v1/companion` and `role == "manager"`. Manager phones have full access to TV management routes:
 - `GET/PUT /v1/settings`, `GET /v1/status`, `GET /v1/fonts`, `GET/PUT /v1/hud`
-- `GET /v1/companion/secrets` — returns `{"ok":true,"mqtt_password":"...","ntfy_token":"..."}` on demand; keep in screen memory only, masked by default, never cache to disk or log.
-- `GET /v1/companion/cameras` — returns full camera profiles (`id`, `name`, `kind`, `source`); `PUT`/`DELETE /v1/companion/cameras/<id>` create, update or remove profiles.
-- `GET /v1/categories`, `PUT`/`DELETE /v1/categories/<id>` — manage built-in and custom categories.
-- `GET /v1/looks`, `PUT`/`DELETE /v1/looks/<id>` — manage custom Looks directly (TV enforces Pro).
-- `GET /v1/companion/clients` — list all paired clients with opaque 16-hex `id`, `client`, `role`, `created`, `last_used`, and `self`; `DELETE /v1/companion/clients/<id>` revokes a client.
+- `GET /v1/companion/secrets`: returns `{"ok":true,"mqtt_password":"...","ntfy_token":"..."}` on demand; keep in screen memory only, masked by default, never cache to disk or log.
+- `GET /v1/companion/cameras`: returns full camera profiles (`id`, `name`, `kind`, `source`); `PUT`/`DELETE /v1/companion/cameras/<id>` create, update or remove profiles.
+- `GET /v1/categories`, `PUT`/`DELETE /v1/categories/<id>`: manage built-in and custom categories.
+- `GET /v1/looks`, `PUT`/`DELETE /v1/looks/<id>`: manage custom Looks directly. The TV enforces Pro, and Samsung and LG TVs allow one free custom Look ([policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy)).
+- `GET /v1/companion/clients`: list all paired clients with opaque 16-hex `id`, `client`, `role`, `created`, `last_used`, and `self`; `DELETE /v1/companion/clients/<id>` revokes a client.
 - `GET/PUT /v1/remote_keys`, `POST /v1/remote_keys/learn` (when `GET /v1/status` reports `remote_keys_v1`: the Remote shortcut edition, or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on)), `GET`/`POST /v1/license`, `GET /v1/license/export`. The TV never swaps a permanent license for one that ends, or a renewed license for an older copy. It still answers 200 and reports [the license it kept](API.md#get-v1license-post-v1license-delete-v1license).
 
 ### Camera discovery and probe

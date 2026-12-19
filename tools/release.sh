@@ -16,6 +16,7 @@ remote_keys=herald-$version-remote-keys.apk
 aab=herald-$version.aab
 remote_keys_aab=herald-$version-remote-keys.aab
 manifest=out/herald-$version.release.json
+tv_dir=out/herald-$version-tv
 herald_package=co.tbrkr.herald
 remote_keys_package=co.tbrkr.herald.remote
 # Numeric (major, minor, patch): 0.10.0 is newer than 0.9.0.
@@ -66,20 +67,56 @@ write_sidecar() { printf '%s  %s\n' "$1" "$2"; }
 
 if [[ $1 == build ]]; then
     [[ -z $(git status --porcelain) ]] || die "build requires a clean commit"
+    [[ -f webos/receiver/build.sh ]] || die "missing webos/receiver/build.sh"
+    [[ -f tizen/receiver/build.sh ]] || die "missing tizen/receiver/build.sh"
+    [[ -f tizen/installer/build.sh ]] || die "missing tizen/installer/build.sh"
+    webos_version=$(jq -er '.version' webos/receiver/packaging/appinfo.overlay.json)
+    webos_store_version=$(jq -er '.version' webos/receiver/packaging/appinfo.store.json)
+    [[ $webos_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid webOS overlay version"
+    [[ $webos_store_version == "$webos_version" ]] || die "webOS overlay and store versions differ"
+    tizen_version=$(sed -n 's/.*<manifest[^>]* version="\([^"]*\)".*/\1/p' tizen/receiver/tizen/tizen-manifest.xml | head -n 1)
+    tizen40_version=$(sed -n 's/.*<manifest[^>]* version="\([^"]*\)".*/\1/p' tizen/receiver/tizen40/tizen-manifest.xml | head -n 1)
+    [[ $tizen_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid Tizen 9.0 version"
+    [[ $tizen40_version == "$tizen_version" ]] || die "Tizen 9.0 and 4.0 versions differ"
+    # The Samsung Tizen desktop installer keeps its own semver (tizen/installer/app/*.csproj).
+    installer_version=$(sed -n 's:.*<Version>\([^<]*\)</Version>.*:\1:p' \
+        tizen/installer/app/Herald.TizenInstaller.csproj | head -n 1)
+    [[ $installer_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "invalid Tizen installer version"
+    webos_ipk=${herald_package}_${webos_version}_all.ipk
+    webos_store_ipk=${herald_package}-store_${webos_version}_all.ipk
+    tizen_tpk=HeraldReceiver-${tizen_version}-unsigned.tpk
+    tizen40_tpk=HeraldReceiver-${tizen_version}-tizen40-unsigned.tpk
+    installer_linux=herald-tizen-installer-${installer_version}-linux-x64
+    installer_macos=herald-tizen-installer-${installer_version}-osx-arm64
+    installer_windows=herald-tizen-installer-${installer_version}-win-x64.exe
     files=("$apk" "$shortcut" "$remote_keys" "$apk.sha256" "$shortcut.sha256" "$remote_keys.sha256"
         "$aab" "$remote_keys_aab")
-    for file in "${files[@]}" "${manifest#out/}"; do
+    for file in "${files[@]}" "${manifest#out/}" "${tv_dir#out/}"; do
         [[ ! -e out/$file ]] || die "candidate already exists: $file"
     done
     tools/build.sh
+    bash webos/receiver/build.sh
+    bash tizen/receiver/build.sh
+    bash tizen/installer/build.sh --release-binaries
+    mkdir "$stage/tv"
     cp out/herald.aab "$stage/$aab"
     cp out/herald.apk "$stage/$apk"
     cp out/herald-remote-shortcut.apk "$stage/$shortcut"
     cp out/herald-remote-keys.apk "$stage/$remote_keys"
     cp out/herald-remote-keys.aab "$stage/$remote_keys_aab"
+    cp "out/webos/$webos_ipk" "$stage/tv/$webos_ipk"
+    cp "out/webos/$webos_store_ipk" "$stage/tv/$webos_store_ipk"
+    cp out/tizen/HeraldReceiver-unsigned.tpk "$stage/tv/$tizen_tpk"
+    cp out/tizen/HeraldReceiver-tizen40-unsigned.tpk "$stage/tv/$tizen40_tpk"
+    for file in "$installer_linux" "$installer_macos" "$installer_windows"; do
+        cp "out/tizen-installer/$file" "$stage/tv/$file"
+    done
     for file in "$apk" "$shortcut" "$remote_keys"; do
         [[ $(certificate "$stage/$file") == "$release_cert" ]] || die "unexpected signer: $file"
         write_sidecar "$(digest "$stage/$file")" "$file" > "$stage/$file.sha256"
+    done
+    for file in "$webos_ipk" "$tizen_tpk" "$tizen40_tpk" "$installer_linux" "$installer_macos" "$installer_windows"; do
+        write_sidecar "$(digest "$stage/tv/$file")" "$file" > "$stage/tv/$file.sha256"
     done
     code=$(version_code "$stage/$apk" "$herald_package")
     for file in "$shortcut" "$aab"; do
@@ -93,14 +130,35 @@ if [[ $1 == build ]]; then
     keys_hash=$(digest "$stage/$remote_keys")
     [[ $apk_hash != "$shortcut_hash" && $apk_hash != "$keys_hash" && $shortcut_hash != "$keys_hash" ]] \
         || die "identical APK editions"
+    webos_ipk_hash=$(digest "$stage/tv/$webos_ipk")
+    webos_store_ipk_hash=$(digest "$stage/tv/$webos_store_ipk")
+    [[ $webos_ipk_hash != "$webos_store_ipk_hash" ]] || die "identical webOS IPK profiles"
+    tizen_tpk_hash=$(digest "$stage/tv/$tizen_tpk")
+    tizen40_tpk_hash=$(digest "$stage/tv/$tizen40_tpk")
+    [[ $tizen_tpk_hash != "$tizen40_tpk_hash" ]] || die "identical Tizen TPK editions"
+    installer_linux_hash=$(digest "$stage/tv/$installer_linux")
+    installer_macos_hash=$(digest "$stage/tv/$installer_macos")
+    installer_windows_hash=$(digest "$stage/tv/$installer_windows")
+    [[ $installer_linux_hash != "$installer_macos_hash" && $installer_linux_hash != "$installer_windows_hash" \
+        && $installer_macos_hash != "$installer_windows_hash" ]] || die "identical Tizen installer binaries"
     jq -n --arg commit "$(git rev-parse HEAD)" --arg version "$version" \
         --argjson version_code "$code" \
         --arg apk_sha256 "$apk_hash" --arg remote_shortcut_apk_sha256 "$shortcut_hash" \
         --arg remote_keys_apk_sha256 "$keys_hash" \
         --arg cert_sha256 "$release_cert" --arg aab_sha256 "$(digest "$stage/$aab")" \
         --arg remote_keys_aab_sha256 "$(digest "$stage/$remote_keys_aab")" \
+        --arg webos_version "$webos_version" --arg webos_ipk "$webos_ipk" \
+        --arg webos_ipk_sha256 "$webos_ipk_hash" --arg webos_store_ipk_sha256 "$webos_store_ipk_hash" \
+        --arg tizen_version "$tizen_version" --arg tizen_tpk "$tizen_tpk" \
+        --arg tizen_tpk_sha256 "$tizen_tpk_hash" --arg tizen40_tpk "$tizen40_tpk" \
+        --arg tizen40_tpk_sha256 "$tizen40_tpk_hash" \
+        --arg tizen_installer_version "$installer_version" \
+        --arg tizen_installer_linux_x64 "$installer_linux" --arg tizen_installer_linux_x64_sha256 "$installer_linux_hash" \
+        --arg tizen_installer_osx_arm64 "$installer_macos" --arg tizen_installer_osx_arm64_sha256 "$installer_macos_hash" \
+        --arg tizen_installer_win_x64 "$installer_windows" --arg tizen_installer_win_x64_sha256 "$installer_windows_hash" \
         '$ARGS.named' > "$stage/release.json"
     for file in "${files[@]}"; do mv "$stage/$file" out/; done
+    mv "$stage/tv" "$tv_dir"
     mv "$stage/release.json" "$manifest"
     exit 0
 fi
@@ -115,9 +173,25 @@ fi
 # Herald Remote Keys digests. A record carrying either digest needs both, whatever its version.
 keys_optional=false
 if [[ $1 == verify ]] && at_most 0 9 0; then keys_optional=true; fi
-jq -e --arg version "$version" --arg signer "$release_cert" --argjson legacy "$legacy" \
-    --argjson keys_optional "$keys_optional" '
+# Only verifying a release from before smart-TV packaging (0.9.4 and older) accepts a record
+# without webOS and Tizen receiver digests. Any partial set is rejected regardless of version.
+tv_optional=false
+if [[ $1 == verify ]] && at_most 0 9 4; then tv_optional=true; fi
+# Likewise the Samsung Tizen desktop installer binaries: optional only when verifying 0.9.4 or older.
+installers_optional=false
+if [[ $1 == verify ]] && at_most 0 9 4; then installers_optional=true; fi
+jq -e --arg version "$version" --arg signer "$release_cert" --arg herald_pkg "$herald_package" \
+    --argjson legacy "$legacy" --argjson keys_optional "$keys_optional" --argjson tv_optional "$tv_optional" \
+    --argjson installers_optional "$installers_optional" '
     def hex($n): type == "string" and test("^[0-9a-f]{"+($n|tostring)+"}$");
+    def semver: type == "string" and test("^[0-9]+\\.[0-9]+\\.[0-9]+$");
+    def has_any_tv:
+      has("webos_version") or has("webos_ipk") or has("webos_ipk_sha256") or has("webos_store_ipk_sha256")
+      or has("tizen_version") or has("tizen_tpk") or has("tizen_tpk_sha256") or has("tizen40_tpk") or has("tizen40_tpk_sha256");
+    def has_any_installer:
+      has("tizen_installer_version") or has("tizen_installer_linux_x64") or has("tizen_installer_linux_x64_sha256")
+      or has("tizen_installer_osx_arm64") or has("tizen_installer_osx_arm64_sha256")
+      or has("tizen_installer_win_x64") or has("tizen_installer_win_x64_sha256");
     .version == $version and (.commit|hex(40)) and .cert_sha256 == $signer
     and ((has("version_code") | not) or ((.version_code|type) == "number" and .version_code > 0 and (.version_code|floor) == .version_code))
     and (.apk_sha256|hex(64)) and ($legacy or
@@ -126,13 +200,57 @@ jq -e --arg version "$version" --arg signer "$release_cert" --argjson legacy "$l
     and (if $keys_optional and (has("remote_keys_apk_sha256") or has("remote_keys_aab_sha256") | not) then true
       else (.remote_keys_apk_sha256|hex(64)) and (.remote_keys_aab_sha256|hex(64))
         and .remote_keys_apk_sha256 != .apk_sha256 and .remote_keys_apk_sha256 != .remote_shortcut_apk_sha256
-        and .remote_keys_aab_sha256 != .aab_sha256 end)' "$manifest" >/dev/null || die "invalid release record"
+        and .remote_keys_aab_sha256 != .aab_sha256 end)
+    and (if $tv_optional and (has_any_tv | not) then true
+      else (.webos_version|semver)
+        and .webos_ipk == ($herald_pkg + "_" + .webos_version + "_all.ipk")
+        and (.webos_ipk_sha256|hex(64)) and (.webos_store_ipk_sha256|hex(64))
+        and .webos_ipk_sha256 != .webos_store_ipk_sha256
+        and (.tizen_version|semver)
+        and .tizen_tpk == ("HeraldReceiver-" + .tizen_version + "-unsigned.tpk")
+        and (.tizen_tpk_sha256|hex(64))
+        and .tizen40_tpk == ("HeraldReceiver-" + .tizen_version + "-tizen40-unsigned.tpk")
+        and (.tizen40_tpk_sha256|hex(64))
+        and .tizen_tpk_sha256 != .tizen40_tpk_sha256 end)
+    and (if $installers_optional and (has_any_installer | not) then true
+      else (.tizen_installer_version|semver)
+        and .tizen_installer_linux_x64 == ("herald-tizen-installer-" + .tizen_installer_version + "-linux-x64")
+        and .tizen_installer_osx_arm64 == ("herald-tizen-installer-" + .tizen_installer_version + "-osx-arm64")
+        and .tizen_installer_win_x64 == ("herald-tizen-installer-" + .tizen_installer_version + "-win-x64.exe")
+        and (.tizen_installer_linux_x64_sha256|hex(64)) and (.tizen_installer_osx_arm64_sha256|hex(64))
+        and (.tizen_installer_win_x64_sha256|hex(64))
+        and ([.tizen_installer_linux_x64_sha256, .tizen_installer_osx_arm64_sha256, .tizen_installer_win_x64_sha256]
+          | unique | length) == 3 end)' "$manifest" >/dev/null || die "invalid release record"
 commit=$(jq -r .commit "$manifest")
 editions=("$apk")
 if [[ $legacy == false ]]; then editions+=("$shortcut"); fi
 if jq -e 'has("remote_keys_apk_sha256")' "$manifest" >/dev/null; then editions+=("$remote_keys"); fi
-assets=("${editions[@]}")
-for file in "${editions[@]}"; do assets+=("$file.sha256"); done
+tv_packages=()
+webos_version='' webos_ipk='' tizen_version='' tizen_tpk='' tizen40_tpk=''
+if jq -e 'has("webos_ipk")' "$manifest" >/dev/null; then
+    webos_version=$(jq -r .webos_version "$manifest")
+    webos_ipk=$(jq -r .webos_ipk "$manifest")
+    tizen_version=$(jq -r .tizen_version "$manifest")
+    tizen_tpk=$(jq -r .tizen_tpk "$manifest")
+    tizen40_tpk=$(jq -r .tizen40_tpk "$manifest")
+    tv_packages+=("$webos_ipk" "$tizen_tpk" "$tizen40_tpk")
+fi
+installer_version='' installer_linux='' installer_macos='' installer_windows=''
+installer_packages=()
+if jq -e 'has("tizen_installer_version")' "$manifest" >/dev/null; then
+    installer_version=$(jq -r .tizen_installer_version "$manifest")
+    installer_linux=$(jq -r .tizen_installer_linux_x64 "$manifest")
+    installer_macos=$(jq -r .tizen_installer_osx_arm64 "$manifest")
+    installer_windows=$(jq -r .tizen_installer_win_x64 "$manifest")
+    installer_packages=("$installer_linux" "$installer_macos" "$installer_windows")
+    # The desktop installers live beside the TV packages and are checked the same way.
+    tv_packages+=("${installer_packages[@]}")
+fi
+apk_assets=("${editions[@]}")
+for file in "${editions[@]}"; do apk_assets+=("$file.sha256"); done
+tv_assets=("${tv_packages[@]}")
+for file in "${tv_packages[@]}"; do tv_assets+=("$file.sha256"); done
+assets=("${apk_assets[@]}" "${tv_assets[@]}")
 
 check_file() {
     local dir=$1 file=$2 field=apk_sha256 expected
@@ -143,13 +261,28 @@ check_file() {
     [[ $(certificate "$dir/$file") == "$release_cert" ]] || die "unexpected signer: $file"
     write_sidecar "$expected" "$file" | cmp - "$dir/$file.sha256"
 }
+check_tv_package() {
+    local dir=$1 file=$2 field='' expected
+    if [[ $file == "$webos_ipk" ]]; then field=webos_ipk_sha256; fi
+    if [[ $file == "$tizen_tpk" ]]; then field=tizen_tpk_sha256; fi
+    if [[ $file == "$tizen40_tpk" ]]; then field=tizen40_tpk_sha256; fi
+    if [[ $file == "$installer_linux" ]]; then field=tizen_installer_linux_x64_sha256; fi
+    if [[ $file == "$installer_macos" ]]; then field=tizen_installer_osx_arm64_sha256; fi
+    if [[ $file == "$installer_windows" ]]; then field=tizen_installer_win_x64_sha256; fi
+    [[ -n $field ]] || die "unexpected TV package: $file"
+    expected=$(jq -r --arg key "$field" '.[$key]' "$manifest")
+    [[ $(digest "$dir/$file") == "$expected" ]] || die "package digest mismatch: $file"
+    write_sidecar "$expected" "$file" | cmp - "$dir/$file.sha256"
+}
 remote_commit() {
     git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | awk 'END {print $1}'
 }
 if [[ $1 != verify ]]; then
     [[ $(git rev-parse HEAD) == "$commit" ]] || die "candidate was built from a different commit"
-    for file in "${assets[@]}"; do cp "out/$file" "$stage/"; done
+    for file in "${apk_assets[@]}"; do cp "out/$file" "$stage/"; done
+    for file in "${tv_assets[@]}"; do cp "$tv_dir/$file" "$stage/"; done
     for file in "${editions[@]}"; do check_file "$stage" "$file"; done
+    for file in "${tv_packages[@]}"; do check_tv_package "$stage" "$file"; done
     if [[ $1 == check-candidate ]]; then exit 0; fi
     remote=$(remote_commit)
     if [[ -z $remote ]]; then git push origin "$commit:refs/tags/$tag"; fi
@@ -172,8 +305,28 @@ if [[ $1 == publish ]]; then
 [Herald (recommended)]($downloads/$apk) · [Herald with remote shortcut]($downloads/$shortcut) · [Herald Remote Keys add-on (Play / Standard)]($downloads/$remote_keys)
 
 **Standard** includes alerts, cameras and controls. Choose **Remote shortcut** for learned keys, the current app or now-playing details. Only that edition of Herald offers optional Accessibility, Usage Access and Notification Access. Both editions use the same Home Assistant integration. **Herald Remote Keys** is a separate add-on that gives Standard or Google Play Herald the remote shortcut and learned keys through its own optional Accessibility permission, with no internet access; the Remote shortcut edition does not need it.
+EOF
+        setup="https://github.com/iwinties/herald/blob/$tag/docs/SETUP.md"
+        if [[ -n $webos_ipk ]]; then
+            cat >> "$stage/notes.md" <<EOF
 
-[Install and permissions](https://github.com/iwinties/herald/blob/$tag/docs/SETUP.md#sideload-the-tv-app) · [Changes in $version](https://github.com/iwinties/herald/blob/$tag/CHANGELOG.md)
+**Smart TV receivers (Preview):** [LG webOS ($webos_version)]($downloads/$webos_ipk) · [Samsung Tizen 9.0+ ($tizen_version, unsigned)]($downloads/$tizen_tpk) · [Samsung Tizen 4.0–8.x ($tizen_version, unsigned)]($downloads/$tizen40_tpk)
+EOF
+        fi
+        if [[ ${#installer_packages[@]} -gt 0 ]]; then
+            cat >> "$stage/notes.md" <<EOF
+
+**Samsung Tizen desktop installer ($installer_version):** [Linux x64]($downloads/$installer_linux) · [macOS Apple silicon]($downloads/$installer_macos) · [Windows x64]($downloads/$installer_windows). Each is one self-contained file with no .NET install needed: run it with \`serve\` and open http://127.0.0.1:8799 for the install wizard. The macOS file is not notarized, so run \`codesign --force --sign - <file>\` once first.
+EOF
+        fi
+        # Route each platform to its own setup guide.
+        guides="[Android TV and Fire TV]($setup#android-tv-and-fire-tv)"
+        if [[ -n $webos_ipk || ${#installer_packages[@]} -gt 0 ]]; then
+            guides+=" · [Samsung Tizen]($setup#samsung-tizen) · [LG webOS]($setup#lg-webos)"
+        fi
+        cat >> "$stage/notes.md" <<EOF
+
+**Install and permissions:** $guides · [Changes in $version](https://github.com/iwinties/herald/blob/$tag/CHANGELOG.md)
 EOF
         gh release create "$tag" --draft --verify-tag --title "Herald $version" \
             --notes-file "$stage/notes.md"
@@ -200,6 +353,7 @@ for file in "${assets[@]}"; do
     gh release download "$tag" --pattern "$file" --dir "$stage/download"
 done
 for file in "${editions[@]}"; do check_file "$stage/download" "$file"; done
+for file in "${tv_packages[@]}"; do check_tv_package "$stage/download" "$file"; done
 [[ $(remote_commit) == "$commit" ]] || die "release tag changed"
 if [[ $1 == publish && $draft == true ]]; then gh release edit "$tag" --draft=false; fi
 echo "Verified ${assets[*]} at $commit"

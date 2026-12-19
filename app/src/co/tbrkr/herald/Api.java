@@ -8,6 +8,10 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 final class Api {
     static final class Failure extends RuntimeException {
@@ -71,7 +75,8 @@ final class Api {
             int queryAt = req.target.indexOf('?');
             String path = queryAt < 0 ? req.target : req.target.substring(0, queryAt);
             if (req.contentLength > limit(req.method, path)) throw new Failure(413, "body too large");
-            boolean pairing = path.equals("/v1/pair/start") || path.equals("/v1/pair/finish");
+            boolean pairing = path.equals("/v1/pair/start") || path.equals("/v1/pair/finish")
+                    || path.equals("/v1/pair/redeem");
             boolean open = pairing && req.method.equals("POST") || path.equals("/v1/info") && req.method.equals("GET");
             Auth.Client client = open ? null : auth.authorize(req.authorization);
             // Check the client before any special streaming path, settings write or future route.
@@ -168,7 +173,8 @@ final class Api {
                 method(req, "GET");
                 return Json.fields("ok", true, "app", "herald", "version", version, "edition", backend.edition(),
                         "api", 2, "tls", true, "cert_sha256", backend.certSha256(), "pin_sha256", backend.pinSha256(),
-                        "id", id, "name", settings.name(), "model", model, "pairing", backend.pairingAllowed(), "companion_v1", true);
+                        "id", id, "name", settings.name(), "model", model, "pairing", backend.pairingAllowed(),
+                        "companion_v1", true, "remote_pairing_v1", true);
             case "/v1/pair/start":
                 method(req, "POST");
                 Map<String, Object> start = body(req, in);
@@ -182,9 +188,31 @@ final class Api {
                 Map<String,Object> response = Json.fields("ok", true, "token", token, "id", id);
                 if (role != Auth.Role.ADMIN) response.put("role", role.key);
                 return response;
+            case "/v1/pair/redeem": {
+                method(req, "POST");
+                Map<String, Object> redeem = body(req, in);
+                Object roleArg = redeem.containsKey("role") && redeem.get("role") == null
+                        ? Boolean.FALSE : redeem.get("role");
+                Auth.RedemptionResult redeemed = auth.redeemRemoteSecret(
+                        redeem.get("client"), redeem.get("secret"), roleArg);
+                Map<String, Object> out = Json.fields(
+                        "ok", true, "token", redeemed.token, "id", id, "method", redeemed.method);
+                if (redeemed.role != Auth.Role.ADMIN) out.put("role", redeemed.role.key);
+                return out;
+            }
             case "/v1/clients":
                 method(req, "GET");
                 return Json.fields("ok", true, "clients", auth.clients());
+            case "/v1/clients/invite": {
+                method(req, "POST");
+                Map<String, Object> invite = body(req, in);
+                return auth.createInvite(client, invite.get("role"), invite.get("client"), invite.get("ttl"));
+            }
+            case "/v1/clients/invites": {
+                if (req.method.equals("GET")) return Json.fields("ok", true, "invites", auth.listInvites());
+                method(req, "DELETE");
+                return Json.fields("ok", true, "revoked", auth.revokeAllInvites());
+            }
             case "/v1/clients/self":
                 method(req, "DELETE");
                 auth.remove(client);
@@ -204,6 +232,7 @@ final class Api {
                 status.put("gradient_stops_v1", true);
                 status.put("typography_v1", true);
                 status.put("surface_detail_v1", true);
+                status.put("look_motifs_v1", true);
                 status.put("style_v4", true);
                 status.put("floating_icons_v1", true);
                 status.put("button_receipts_v1", true);
@@ -225,6 +254,8 @@ final class Api {
                 if (backend.remoteKeysSupported()) status.put("remote_keys_v1", true);
                 status.put("tv_state_v1", backend.tvStateSupported());
                 status.put("tv_control_v1", true);
+                status.put("remote_pairing_v1", true);
+                status.put("diagnostics_v1", true);
                 status.put("pro", entitlements.isPro());
                 status.put("pro_source", entitlements.status().get("source"));
                 status.put("pro_deactivated", entitlements.isDeactivated());
@@ -239,6 +270,21 @@ final class Api {
                 status.put("images", images.count());
                 status.put("event_seq", events.latest());
                 return status;
+            case "/v1/diagnostics": {
+                method(req, "GET");
+                Map<String, Object> diag = backend.diagnostics();
+                if (diag == null) throw new Failure(404, "not available");
+                return diag;
+            }
+            case "/v1/diagnostics/probe": {
+                method(req, "POST");
+                if (req.contentLength > 0) {
+                    Map<String, Object> probeBody = body(req, in);
+                    if (!probeBody.isEmpty()) throw new Failure(400, "bad request");
+                }
+                if (cards.hasActiveVideo()) throw new Failure(409, "busy");
+                return backend.runDiagnosticsProbe();
+            }
             case "/v1/license":
                 if (req.method.equals("GET")) {
                     Map<String, Object> out = Json.fields("ok", true);
@@ -282,6 +328,14 @@ final class Api {
                 if ("GET".equals(req.method)) return withOk(backend.remoteKeys());
                 method(req, "PUT");
                 return withOk(backend.putRemoteKeys(body(req, in)));
+            case "/v1/remote_keys/pause":
+                remoteKeysAvailable();
+                method(req, "PUT");
+                Map<String, Object> pause = body(req, in);
+                if (pause.size() != 1 || !(pause.get("paused") instanceof Boolean)) throw CardSpec.bad("json");
+                boolean paused = (boolean) pause.get("paused");
+                backend.pauseRemoteKeys(paused);
+                return Json.fields("ok", true, "paused", paused);
             case "/v1/remote_keys/learn":
                 remoteKeysAvailable();
                 method(req, "POST");
@@ -374,6 +428,13 @@ final class Api {
                 return withOk(backend.tvMedia(parsed));
             }
             default:
+                if (path.matches("/v1/clients/invites/[0-9a-f]{8}")) {
+                    method(req, "DELETE");
+                    if (!auth.revokeInvite(path.substring("/v1/clients/invites/".length()))) {
+                        throw new Failure(404, "unknown invite");
+                    }
+                    return Json.fields("ok", true);
+                }
                 if (path.matches("/v1/monitors/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/focus")) {
                     method(req, "POST");
                     return cards.focusMonitor(path.split("/")[3]);
@@ -466,6 +527,22 @@ final class Api {
         Map<String, Object> out = Json.fields("ok", true);
         out.putAll(document);
         return out;
+    }
+
+    /** Both providers complete the capture with the reason it stopped. */
+    static Map<String, Object> awaitRemoteKey(CompletableFuture<Map<String, Object>> pending, long timeoutMs) {
+        try {
+            return pending.get(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (TimeoutException late) {
+            throw new Failure(408, "no key");
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw new Failure(408, "no key");
+        } catch (ExecutionException stopped) {
+            throw new Failure(409, RemoteKeys.captureReason(stopped.getCause()));
+        } finally {
+            pending.cancel(false);
+        }
     }
 
     /** POST /v1/remote_keys/learn body: {} or {"timeout": 1..30} seconds, default 20. */

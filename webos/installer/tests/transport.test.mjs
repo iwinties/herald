@@ -1,0 +1,1669 @@
+/**
+ * Offline node:test verification suite for `webos/installer/transport/*`.
+ *
+ * Covers:
+ *   1. `.ipk` archive inspection (overlay & store profiles, USTAR prefix, GNU LongLink,
+ *      and every negative archive/traversal/symlink/manifest/size bound).
+ *   2. GitHub Release client & SHA-256 verification against a loopback HTTP server
+ *      (allowlisted redirects, timingSafeEqual pass/mismatch, fail-closed MISSING_CHECKSUM,
+ *      foreign/non-HTTPS redirect rejection, redirect hop cap).
+ *   3. Hardened POSIX `/bin/sh` `INITD_HERALD_RECEIVER_SCRIPT` invariants (`sh -n`, `shellcheck -s sh`).
+ *   4. Real host `/usr/bin/ssh -G` validation of `buildSshBaseArgs` (accept-new -> yes, +ssh-rsa).
+ *   5. Deterministic mock `ssh` + `sftp` harness for DevMode (`prisoner@9922`) and
+ *      Rooted Homebrew Channel (`root@22`).
+ */
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, test } from "node:test";
+import zlib from "node:zlib";
+
+import {
+  HERALD_APP_ID,
+  HERALD_SERVICE_ID,
+  INITD_HERALD_RECEIVER_SCRIPT,
+  WEBOSBREW_ELEVATE_BIN,
+  WEBOSBREW_INITD_PATH,
+} from "../transport/homebrew_scripts.mjs";
+import {
+  MAX_IPK_BYTES,
+  MAX_TAR_ENTRIES,
+  MAX_UNCOMPRESSED_BYTES,
+  PACKAGE_ID_REGEX,
+  inspectIpkFile,
+  parseArArchive,
+  parseTarArchive,
+} from "../transport/ipk_inspector.mjs";
+import {
+  ALLOWED_RELEASE_HOSTS,
+  DEFAULT_RELEASE_REPO,
+  HeraldWebosReleaseClient,
+  IPK_ASSET_PATTERNS,
+} from "../transport/release_client.mjs";
+import {
+  SSH_ERROR_CODES,
+  WebosSshTransport,
+  buildSshBaseArgs,
+  classifyLunaInstallOutput,
+  escapeSftpPath,
+  parseLunaJsonStream,
+  shellQuotePosix,
+} from "../transport/ssh_transport.mjs";
+
+// ---------------------------------------------------------------------------
+// Synthetic deterministic ar / USTAR tar / .ipk builders for offline tests
+// ---------------------------------------------------------------------------
+
+function makeTarHeader({
+  name,
+  size = 0,
+  typeflag = "0",
+  mode = 0o644,
+  prefix = "",
+  linkname = "",
+}) {
+  const header = Buffer.alloc(512, 0);
+  Buffer.from(name, "utf8").copy(header, 0, 0, 100);
+  Buffer.from(`${mode.toString(8).padStart(7, "0")}\0`, "ascii").copy(header, 100);
+  Buffer.from("0000000\0", "ascii").copy(header, 108);
+  Buffer.from("0000000\0", "ascii").copy(header, 116);
+  Buffer.from(`${size.toString(8).padStart(11, "0")}\0`, "ascii").copy(header, 124);
+  Buffer.from("00000000000\0", "ascii").copy(header, 136);
+  header.fill(0x20, 148, 156);
+  header[156] = typeflag.charCodeAt(0);
+  if (linkname) {
+    Buffer.from(linkname, "utf8").copy(header, 157, 0, 100);
+  }
+  Buffer.from("ustar\0", "ascii").copy(header, 257);
+  Buffer.from("00", "ascii").copy(header, 263);
+  if (prefix) {
+    Buffer.from(prefix, "utf8").copy(header, 345, 0, 155);
+  }
+
+  let chksum = 0;
+  for (let i = 0; i < 512; i += 1) {
+    chksum += header[i];
+  }
+  Buffer.from(`${chksum.toString(8).padStart(6, "0")}\0 `, "ascii").copy(header, 148);
+  return header;
+}
+
+function buildTarBuffer(entries) {
+  const blocks = [];
+  for (const entry of entries) {
+    const typeflag = entry.typeflag ?? "0";
+    const data = entry.data ? Buffer.from(entry.data) : Buffer.alloc(0);
+
+    if (entry.useLongLink) {
+      const longNameBuf = Buffer.from(`${entry.name}\0`, "utf8");
+      blocks.push(
+        makeTarHeader({
+          name: "././@LongLink",
+          size: longNameBuf.length,
+          typeflag: "L",
+          mode: 0o644,
+        }),
+      );
+      blocks.push(longNameBuf);
+      const longPad = (512 - (longNameBuf.length % 512)) % 512;
+      if (longPad > 0) {
+        blocks.push(Buffer.alloc(longPad, 0));
+      }
+      blocks.push(
+        makeTarHeader({
+          name: entry.name.slice(0, 99),
+          size: data.length,
+          typeflag,
+          mode: entry.mode ?? (typeflag === "5" ? 0o755 : 0o644),
+          linkname: entry.linkname ?? "",
+        }),
+      );
+    } else {
+      blocks.push(
+        makeTarHeader({
+          name: entry.name,
+          prefix: entry.prefix ?? "",
+          size: data.length,
+          typeflag,
+          mode: entry.mode ?? (typeflag === "5" ? 0o755 : 0o644),
+          linkname: entry.linkname ?? "",
+        }),
+      );
+    }
+
+    if (data.length > 0) {
+      blocks.push(data);
+      const pad = (512 - (data.length % 512)) % 512;
+      if (pad > 0) {
+        blocks.push(Buffer.alloc(pad, 0));
+      }
+    }
+  }
+  // Two 512-byte EOF zero blocks.
+  blocks.push(Buffer.alloc(1024, 0));
+  return Buffer.concat(blocks);
+}
+
+function buildArBuffer(members) {
+  const parts = [Buffer.from("!<arch>\n", "ascii")];
+  for (const member of members) {
+    const data = Buffer.from(member.data);
+    const header = Buffer.alloc(60, 0x20);
+    Buffer.from(member.name, "ascii").copy(header, 0, 0, 16);
+    Buffer.from("0", "ascii").copy(header, 16);
+    Buffer.from("0", "ascii").copy(header, 28);
+    Buffer.from("0", "ascii").copy(header, 34);
+    Buffer.from("100644", "ascii").copy(header, 40);
+    Buffer.from(String(data.length), "ascii").copy(header, 48);
+    header[58] = 0x60;
+    header[59] = 0x0a;
+    parts.push(header);
+    parts.push(data);
+    if (data.length % 2 === 1) {
+      parts.push(Buffer.from("\n", "ascii"));
+    }
+  }
+  return Buffer.concat(parts);
+}
+
+function buildSyntheticIpkBuffer({
+  profile = "overlay",
+  appId = HERALD_APP_ID,
+  dirAppId = appId,
+  controlPackage = appId,
+  version = "0.1.0",
+  controlVersion = version,
+  debianBinary = "2.0\n",
+  memberOrder = ["debian-binary", "control.tar.gz", "data.tar.gz"],
+  extraDataEntries = [],
+  includeService = profile === "overlay",
+} = {}) {
+  const controlText = [
+    `Package: ${controlPackage}`,
+    `Version: ${controlVersion}`,
+    "Architecture: all",
+    "Installed-Size: 64",
+    "Maintainer: Herald Maintainers",
+    "Description: Herald webOS receiver",
+    "",
+  ].join("\n");
+
+  const appinfo =
+    profile === "overlay"
+      ? {
+          id: appId,
+          version,
+          vendor: "Herald",
+          type: "web",
+          main: "index.html",
+          title: "Herald",
+          defaultWindowType: "overlay",
+          transparent: true,
+          requiredPermissions: [
+            "applications.launch",
+            "notification.operation",
+            "audio.operation",
+          ],
+        }
+      : {
+          id: appId,
+          version,
+          vendor: "Herald",
+          type: "web",
+          main: "index.html",
+          title: "Herald",
+          defaultWindowType: "card",
+          transparent: false,
+          requiredACG: [],
+        };
+
+  const controlTarGz = zlib.gzipSync(
+    buildTarBuffer([
+      { name: "./control", data: Buffer.from(controlText, "utf8") },
+    ]),
+  );
+
+  const dataEntries = [
+    { name: "./usr/", typeflag: "5" },
+    {
+      name: `./usr/palm/applications/${dirAppId}/appinfo.json`,
+      data: Buffer.from(JSON.stringify(appinfo, null, 2), "utf8"),
+    },
+    {
+      name: `./usr/palm/applications/${dirAppId}/index.html`,
+      data: Buffer.from("<!doctype html><html><body>Herald</body></html>", "utf8"),
+    },
+  ];
+
+  if (includeService) {
+    dataEntries.push({
+      name: `./usr/palm/services/${HERALD_SERVICE_ID}/services.json`,
+      data: Buffer.from(
+        JSON.stringify({
+          id: HERALD_SERVICE_ID,
+          description: "Herald webOS background receiver service",
+          services: [{ name: HERALD_SERVICE_ID }],
+        }),
+        "utf8",
+      ),
+    });
+    dataEntries.push({
+      name: `./usr/palm/services/${HERALD_SERVICE_ID}/service.js`,
+      data: Buffer.from("'use strict';\n", "utf8"),
+    });
+  }
+
+  for (const extra of extraDataEntries) {
+    dataEntries.push(extra);
+  }
+
+  const dataTarGz = zlib.gzipSync(buildTarBuffer(dataEntries));
+
+  const memberMap = {
+    "debian-binary": Buffer.from(debianBinary, "ascii"),
+    "control.tar.gz": controlTarGz,
+    "data.tar.gz": dataTarGz,
+  };
+
+  return buildArBuffer(
+    memberOrder.map((name) => ({
+      name,
+      data: memberMap[name],
+    })),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 1. `.ipk` Inspector tests
+// ---------------------------------------------------------------------------
+
+describe("ipk_inspector", () => {
+  let tmpDir;
+
+  before(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-ipk-test-"));
+  });
+
+  after(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test("exports expected limits and inspects valid overlay and store .ipk archives", () => {
+    assert.equal(MAX_IPK_BYTES, 67_108_864);
+    assert.equal(MAX_UNCOMPRESSED_BYTES, 134_217_728);
+    assert.equal(MAX_TAR_ENTRIES, 4096);
+    assert.ok(PACKAGE_ID_REGEX.test("co.tbrkr.herald"));
+    assert.ok(!PACKAGE_ID_REGEX.test("../evil"));
+
+    const overlayBuf = buildSyntheticIpkBuffer({ profile: "overlay" });
+    const overlayPath = path.join(tmpDir, "co.tbrkr.herald_0.1.0_all.ipk");
+    fs.writeFileSync(overlayPath, overlayBuf);
+
+    const overlayMeta = inspectIpkFile(overlayPath);
+    const expectedOverlaySha = crypto.createHash("sha256").update(overlayBuf).digest("hex");
+    assert.equal(overlayMeta.path, path.resolve(overlayPath));
+    assert.equal(overlayMeta.sizeBytes, overlayBuf.length);
+    assert.equal(overlayMeta.sha256, expectedOverlaySha);
+    assert.equal(overlayMeta.id, "co.tbrkr.herald");
+    assert.equal(overlayMeta.version, "0.1.0");
+    assert.equal(overlayMeta.title, "Herald");
+    assert.equal(overlayMeta.vendor, "Herald");
+    assert.equal(overlayMeta.type, "web");
+    assert.equal(overlayMeta.defaultWindowType, "overlay");
+    assert.equal(overlayMeta.transparent, true);
+    assert.equal(overlayMeta.profileKind, "overlay");
+    assert.deepEqual(overlayMeta.serviceIds, ["co.tbrkr.herald.service"]);
+    assert.deepEqual(overlayMeta.requiredPermissions, [
+      "applications.launch",
+      "notification.operation",
+      "audio.operation",
+    ]);
+    assert.deepEqual(overlayMeta.requiredACG, []);
+    assert.equal(overlayMeta.control.Package, "co.tbrkr.herald");
+    assert.equal(overlayMeta.control.Version, "0.1.0");
+    assert.ok(overlayMeta.entryCount >= 5);
+    assert.ok(overlayMeta.uncompressedBytes > 0);
+
+    const storeBuf = buildSyntheticIpkBuffer({ profile: "store" });
+    const storePath = path.join(tmpDir, "co.tbrkr.herald-store_0.1.0_all.ipk");
+    fs.writeFileSync(storePath, storeBuf);
+
+    const storeMeta = inspectIpkFile(storePath);
+    assert.equal(storeMeta.id, "co.tbrkr.herald");
+    assert.equal(storeMeta.version, "0.1.0");
+    assert.equal(storeMeta.defaultWindowType, "card");
+    assert.equal(storeMeta.transparent, false);
+    assert.equal(storeMeta.profileKind, "store");
+    assert.deepEqual(storeMeta.serviceIds, []);
+  });
+
+  test("parseArArchive handles GNU trailing slash + odd-byte alignment and rejects bad headers", () => {
+    const ar = buildArBuffer([
+      { name: "debian-binary/", data: Buffer.from("2.0\n", "ascii") },
+      { name: "odd.bin/", data: Buffer.from("abc", "ascii") },
+    ]);
+    const members = parseArArchive(ar);
+    assert.equal(members.length, 2);
+    assert.equal(members[0].name, "debian-binary");
+    assert.equal(members[1].name, "odd.bin");
+    assert.equal(members[1].data.toString("ascii"), "abc");
+
+    assert.throws(() => parseArArchive(Buffer.from("NOT_AR")), { code: "IPK_AR_INVALID" });
+    assert.throws(() => parseArArchive(ar.subarray(0, 20)), { code: "IPK_AR_INVALID" });
+  });
+
+  test("parseTarArchive supports POSIX prefix and GNU LongLink", () => {
+    const longPath =
+      "./usr/palm/applications/co.tbrkr.herald/assets/deep/nested/directory/with/a/very-long-filename-exceeding-one-hundred-characters-0123456789.txt";
+    const tar = buildTarBuffer([
+      {
+        prefix: "usr/palm/applications/co.tbrkr.herald",
+        name: "prefixed.txt",
+        data: Buffer.from("via-prefix", "utf8"),
+      },
+      {
+        name: longPath,
+        useLongLink: true,
+        data: Buffer.from("via-longlink", "utf8"),
+      },
+    ]);
+    const entries = parseTarArchive(tar);
+    assert.equal(entries.length, 2);
+    assert.equal(entries[0].normalizedPath, "usr/palm/applications/co.tbrkr.herald/prefixed.txt");
+    assert.equal(entries[0].data.toString("utf8"), "via-prefix");
+    assert.equal(entries[1].normalizedPath, longPath.slice(2));
+    assert.equal(entries[1].data.toString("utf8"), "via-longlink");
+  });
+
+  test("rejects bad member order, bad debian-binary, traversal, symlinks/devices, manifest mismatches, and size/entry caps", () => {
+    // 1. Bad member order
+    const badOrderPath = path.join(tmpDir, "bad-order.ipk");
+    fs.writeFileSync(
+      badOrderPath,
+      buildSyntheticIpkBuffer({
+        memberOrder: ["debian-binary", "data.tar.gz", "control.tar.gz"],
+      }),
+    );
+    assert.throws(() => inspectIpkFile(badOrderPath), { code: "IPK_INVALID_STRUCTURE" });
+
+    // 2. Bad debian-binary
+    const badDebPath = path.join(tmpDir, "bad-deb.ipk");
+    fs.writeFileSync(badDebPath, buildSyntheticIpkBuffer({ debianBinary: "2.1\n" }));
+    assert.throws(() => inspectIpkFile(badDebPath), { code: "IPK_INVALID_DEBIAN_BINARY" });
+
+    // 3. Path traversal (`../evil`, leading `/`, backslash, embedded NUL)
+    const traversalPath = path.join(tmpDir, "traversal.ipk");
+    fs.writeFileSync(
+      traversalPath,
+      buildSyntheticIpkBuffer({
+        extraDataEntries: [{ name: "../evil.sh", data: Buffer.from("bad") }],
+      }),
+    );
+    assert.throws(() => inspectIpkFile(traversalPath), { code: "IPK_PATH_TRAVERSAL" });
+
+    const absPathTar = buildTarBuffer([{ name: "/etc/passwd", data: Buffer.from("x") }]);
+    assert.throws(() => parseTarArchive(absPathTar), { code: "IPK_PATH_TRAVERSAL" });
+
+    const backslashTar = buildTarBuffer([{ name: "usr\\evil", data: Buffer.from("x") }]);
+    assert.throws(() => parseTarArchive(backslashTar), { code: "IPK_PATH_TRAVERSAL" });
+
+    const embeddedNulTar = buildTarBuffer([
+      { name: "usr/good\0../evil", useLongLink: true, data: Buffer.from("x") },
+    ]);
+    assert.throws(() => parseTarArchive(embeddedNulTar), { code: "IPK_PATH_TRAVERSAL" });
+
+    // 4. Symlink, hardlink, char/block/FIFO devices
+    const symlinkPath = path.join(tmpDir, "symlink.ipk");
+    fs.writeFileSync(
+      symlinkPath,
+      buildSyntheticIpkBuffer({
+        extraDataEntries: [
+          {
+            name: "./usr/palm/applications/co.tbrkr.herald/link",
+            typeflag: "2",
+            linkname: "/etc/shadow",
+          },
+        ],
+      }),
+    );
+    assert.throws(() => inspectIpkFile(symlinkPath), { code: "IPK_UNSAFE_ENTRY" });
+
+    for (const badType of ["1", "3", "4", "6"]) {
+      const badEntryTar = buildTarBuffer([{ name: "usr/node", typeflag: badType }]);
+      assert.throws(() => parseTarArchive(badEntryTar), { code: "IPK_UNSAFE_ENTRY" });
+    }
+
+    // 5. control / appinfo.json mismatches (Package, Version, dirAppId)
+    const badPkgPath = path.join(tmpDir, "bad-pkg.ipk");
+    fs.writeFileSync(
+      badPkgPath,
+      buildSyntheticIpkBuffer({ controlPackage: "co.tbrkr.other" }),
+    );
+    assert.throws(() => inspectIpkFile(badPkgPath), { code: "IPK_MANIFEST_MISMATCH" });
+
+    const badVerPath = path.join(tmpDir, "bad-ver.ipk");
+    fs.writeFileSync(badVerPath, buildSyntheticIpkBuffer({ controlVersion: "9.9.9" }));
+    assert.throws(() => inspectIpkFile(badVerPath), { code: "IPK_MANIFEST_MISMATCH" });
+
+    const badDirPath = path.join(tmpDir, "bad-dir.ipk");
+    fs.writeFileSync(badDirPath, buildSyntheticIpkBuffer({ dirAppId: "co.tbrkr.other" }));
+    assert.throws(() => inspectIpkFile(badDirPath), { code: "IPK_MANIFEST_MISMATCH" });
+
+    // 6. > 64 MiB .ipk file (sparse truncate)
+    const oversizedPath = path.join(tmpDir, "oversized.ipk");
+    fs.writeFileSync(oversizedPath, Buffer.alloc(0));
+    fs.truncateSync(oversizedPath, MAX_IPK_BYTES + 1);
+    assert.throws(() => inspectIpkFile(oversizedPath), { code: "IPK_TOO_LARGE" });
+
+    // 7. > MAX_TAR_ENTRIES
+    const tooManyEntries = Array.from({ length: 12 }, (_, idx) => ({
+      name: `file-${idx}.txt`,
+      data: Buffer.from("a"),
+    }));
+    const manyTar = buildTarBuffer(tooManyEntries);
+    assert.throws(() => parseTarArchive(manyTar, { maxEntries: 10 }), {
+      code: "IPK_TOO_MANY_ENTRIES",
+    });
+
+    // 8. Gzip decompression bomb exceeding 128 MiB uncompressed cap
+    const bombTarGz = zlib.gzipSync(Buffer.alloc(MAX_UNCOMPRESSED_BYTES + 1024, 0));
+    const controlTarGz = zlib.gzipSync(
+      buildTarBuffer([{ name: "./control", data: Buffer.from("Package: co.tbrkr.herald\nVersion: 0.1.0\n") }]),
+    );
+    const bombPath = path.join(tmpDir, "bomb.ipk");
+    fs.writeFileSync(
+      bombPath,
+      buildArBuffer([
+        { name: "debian-binary", data: Buffer.from("2.0\n") },
+        { name: "control.tar.gz", data: controlTarGz },
+        { name: "data.tar.gz", data: bombTarGz },
+      ]),
+    );
+    assert.throws(() => inspectIpkFile(bombPath), { code: "IPK_TOO_LARGE" });
+  });
+
+  test("interoperates with real host GNU ar + tar --format=ustar .ipk archives when installed", () => {
+    const arCheck = spawnSync("ar", ["--version"], { encoding: "utf8" });
+    const tarCheck = spawnSync("tar", ["--version"], { encoding: "utf8" });
+    if (arCheck.status !== 0 || tarCheck.status !== 0) {
+      return;
+    }
+
+    const stageDir = fs.mkdtempSync(path.join(tmpDir, "gnu-ipk-"));
+    const ctrlDir = path.join(stageDir, "ctrl");
+    const dataDir = path.join(stageDir, "data");
+    fs.mkdirSync(ctrlDir, { recursive: true });
+    fs.mkdirSync(path.join(dataDir, "usr/palm/applications/co.tbrkr.herald"), { recursive: true });
+    fs.mkdirSync(path.join(dataDir, "usr/palm/services/co.tbrkr.herald.service"), {
+      recursive: true,
+    });
+
+    fs.writeFileSync(
+      path.join(ctrlDir, "control"),
+      "Package: co.tbrkr.herald\nVersion: 0.1.0\nArchitecture: all\nDescription: Herald\n",
+    );
+    fs.writeFileSync(
+      path.join(dataDir, "usr/palm/applications/co.tbrkr.herald/appinfo.json"),
+      JSON.stringify({
+        id: "co.tbrkr.herald",
+        version: "0.1.0",
+        vendor: "Herald",
+        type: "web",
+        main: "index.html",
+        title: "Herald",
+        defaultWindowType: "overlay",
+        transparent: true,
+      }),
+    );
+    fs.writeFileSync(
+      path.join(dataDir, "usr/palm/applications/co.tbrkr.herald/index.html"),
+      "<!doctype html>",
+    );
+    fs.writeFileSync(
+      path.join(dataDir, "usr/palm/services/co.tbrkr.herald.service/services.json"),
+      JSON.stringify({ id: "co.tbrkr.herald.service", services: [{ name: "co.tbrkr.herald.service" }] }),
+    );
+    fs.writeFileSync(path.join(stageDir, "debian-binary"), "2.0\n");
+
+    const tarCtrl = spawnSync(
+      "tar",
+      ["--format=ustar", "-czf", path.join(stageDir, "control.tar.gz"), "-C", ctrlDir, "./control"],
+      { encoding: "utf8" },
+    );
+    assert.equal(tarCtrl.status, 0, tarCtrl.stderr);
+
+    const tarData = spawnSync(
+      "tar",
+      ["--format=ustar", "-czf", path.join(stageDir, "data.tar.gz"), "-C", dataDir, "./usr"],
+      { encoding: "utf8" },
+    );
+    assert.equal(tarData.status, 0, tarData.stderr);
+
+    const gnuIpkPath = path.join(stageDir, "gnu_overlay.ipk");
+    const arBuild = spawnSync(
+      "ar",
+      ["rc", gnuIpkPath, "debian-binary", "control.tar.gz", "data.tar.gz"],
+      { cwd: stageDir, encoding: "utf8" },
+    );
+    assert.equal(arBuild.status, 0, arBuild.stderr);
+
+    const meta = inspectIpkFile(gnuIpkPath);
+    assert.equal(meta.id, "co.tbrkr.herald");
+    assert.equal(meta.version, "0.1.0");
+    assert.equal(meta.profileKind, "overlay");
+    assert.deepEqual(meta.serviceIds, ["co.tbrkr.herald.service"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 2. GitHub Release Fetcher & SHA-256 verification tests
+// ---------------------------------------------------------------------------
+
+describe("release_client", () => {
+  let tmpDir;
+  let server;
+  let baseUrl;
+  let overlayBuf;
+  let overlaySha;
+  let storeBuf;
+  let storeSha;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-release-test-"));
+    overlayBuf = buildSyntheticIpkBuffer({ profile: "overlay", version: "0.2.0" });
+    overlaySha = crypto.createHash("sha256").update(overlayBuf).digest("hex");
+    storeBuf = buildSyntheticIpkBuffer({ profile: "store", version: "0.2.0" });
+    storeSha = crypto.createHash("sha256").update(storeBuf).digest("hex");
+
+    server = http.createServer((req, res) => {
+      const urlPath = req.url || "/";
+
+      if (urlPath === "/repos/iwinties/herald/releases") {
+        const payload = [
+          {
+            tag_name: "v0.3.0-draft",
+            name: "Draft Release",
+            draft: true,
+            published_at: "2026-12-20T00:00:00Z",
+            assets: [
+              {
+                name: "co.tbrkr.herald_0.3.0_all.ipk",
+                browser_download_url: `${baseUrl}/cdn/overlay.ipk`,
+                size: overlayBuf.length,
+              },
+            ],
+          },
+          {
+            tag_name: "v0.2.0",
+            name: "Herald 0.2.0",
+            draft: false,
+            published_at: "2026-12-17T00:00:00Z",
+            assets: [
+              {
+                name: "co.tbrkr.herald_0.2.0_all.ipk",
+                browser_download_url: `${baseUrl}/redirect/overlay.ipk`,
+                size: overlayBuf.length,
+              },
+              {
+                name: "co.tbrkr.herald_0.2.0_all.ipk.sha256",
+                browser_download_url: `${baseUrl}/cdn/overlay.ipk.sha256`,
+                size: 128,
+              },
+              {
+                name: "co.tbrkr.herald-store_0.2.0_all.ipk",
+                browser_download_url: `${baseUrl}/cdn/store.ipk`,
+                size: storeBuf.length,
+              },
+              {
+                name: "co.tbrkr.herald-store_0.2.0_all.ipk.sha256",
+                browser_download_url: `${baseUrl}/cdn/store.ipk.sha256`,
+                size: 128,
+              },
+            ],
+          },
+        ];
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(payload));
+        return;
+      }
+
+      if (urlPath === "/redirect/overlay.ipk") {
+        res.writeHead(302, { Location: `${baseUrl}/cdn/overlay.ipk` });
+        res.end();
+        return;
+      }
+
+      if (urlPath === "/cdn/overlay.ipk") {
+        res.writeHead(200, { "Content-Length": String(overlayBuf.length) });
+        res.end(overlayBuf);
+        return;
+      }
+
+      if (urlPath === "/cdn/overlay.ipk.sha256") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(`${overlaySha}  co.tbrkr.herald_0.2.0_all.ipk\n`);
+        return;
+      }
+
+      if (urlPath === "/cdn/store.ipk") {
+        res.writeHead(200, { "Content-Length": String(storeBuf.length) });
+        res.end(storeBuf);
+        return;
+      }
+
+      if (urlPath === "/cdn/store.ipk.sha256") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(`${storeSha}\n`);
+        return;
+      }
+
+      if (urlPath === "/cdn/bad.sha256") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end(`${"0".repeat(64)}  co.tbrkr.herald_0.2.0_all.ipk\n`);
+        return;
+      }
+
+      if (urlPath === "/cdn/malformed.sha256") {
+        res.writeHead(200, { "Content-Type": "text/plain" });
+        res.end("not-a-valid-sha256\n");
+        return;
+      }
+
+      if (urlPath === "/redirect/foreign") {
+        res.writeHead(302, { Location: "https://evil.example/co.tbrkr.herald_0.2.0_all.ipk" });
+        res.end();
+        return;
+      }
+
+      if (urlPath === "/redirect/downgrade") {
+        res.writeHead(302, { Location: "http://github.com/iwinties/herald/releases/download/v0.2.0/x.ipk" });
+        res.end();
+        return;
+      }
+
+      if (urlPath.startsWith("/redirect/loop/")) {
+        const hop = Number.parseInt(urlPath.split("/").pop() || "0", 10);
+        res.writeHead(302, { Location: `${baseUrl}/redirect/loop/${hop + 1}` });
+        res.end();
+        return;
+      }
+
+      res.writeHead(404);
+      res.end("not found");
+    });
+
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const addr = server.address();
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test("exports canonical constants and enforces allowlisted HTTPS hosts by default", () => {
+    assert.equal(DEFAULT_RELEASE_REPO, "iwinties/herald");
+    assert.ok(ALLOWED_RELEASE_HOSTS.has("api.github.com"));
+    assert.ok(ALLOWED_RELEASE_HOSTS.has("github.com"));
+    assert.ok(ALLOWED_RELEASE_HOSTS.has("objects.githubusercontent.com"));
+    assert.ok(ALLOWED_RELEASE_HOSTS.has("release-assets.githubusercontent.com"));
+    assert.ok(IPK_ASSET_PATTERNS.overlay.test("co.tbrkr.herald_0.1.0_all.ipk"));
+    assert.ok(IPK_ASSET_PATTERNS.store.test("co.tbrkr.herald-store_0.1.0_all.ipk"));
+
+    assert.throws(
+      () => new HeraldWebosReleaseClient({ apiBaseUrl: "http://127.0.0.1:8080" }),
+      { code: "INSECURE_RELEASE_URL" },
+    );
+    assert.throws(
+      () => new HeraldWebosReleaseClient({ apiBaseUrl: "https://evil.example" }),
+      { code: "DISALLOWED_RELEASE_HOST" },
+    );
+  });
+
+  test("fetches latest non-draft overlay/store release and downloads SHA-256-verified .ipk across allowlisted redirect", async () => {
+    const client = new HeraldWebosReleaseClient({
+      apiBaseUrl: baseUrl,
+      allowLoopbackHttp: true,
+    });
+
+    const overlayRelease = await client.fetchLatestRelease({ profile: "overlay" });
+    assert.equal(overlayRelease.tag, "v0.2.0");
+    assert.equal(overlayRelease.assetName, "co.tbrkr.herald_0.2.0_all.ipk");
+    assert.equal(overlayRelease.sha256AssetName, "co.tbrkr.herald_0.2.0_all.ipk.sha256");
+
+    const destPath = path.join(tmpDir, "verified-overlay.ipk");
+    const result = await client.downloadVerifiedIpk({
+      ipkUrl: overlayRelease.ipkUrl,
+      sha256Url: overlayRelease.sha256Url,
+      destPath,
+    });
+
+    assert.equal(result.path, destPath);
+    assert.equal(result.sha256, overlaySha);
+    assert.equal(result.sizeBytes, overlayBuf.length);
+    assert.equal(result.finalUrl, `${baseUrl}/cdn/overlay.ipk`);
+    assert.deepEqual(fs.readFileSync(destPath), overlayBuf);
+    assert.equal(inspectIpkFile(destPath).version, "0.2.0");
+
+    const storeRelease = await client.fetchLatestRelease({ tag: "v0.2.0", profile: "store" });
+    assert.equal(storeRelease.assetName, "co.tbrkr.herald-store_0.2.0_all.ipk");
+    const storeDest = path.join(tmpDir, "verified-store.ipk");
+    const storeRes = await client.downloadVerifiedIpk({
+      ipkUrl: storeRelease.ipkUrl,
+      expectedSha256: storeSha,
+      destPath: storeDest,
+    });
+    assert.equal(storeRes.sha256, storeSha);
+  });
+
+  test("fails closed on SHA-256 mismatch, missing/malformed checksum, foreign/non-HTTPS redirect, and >5 redirects", async () => {
+    const client = new HeraldWebosReleaseClient({
+      apiBaseUrl: baseUrl,
+      allowLoopbackHttp: true,
+    });
+
+    // 1. Checksum mismatch deletes temp file and never writes destPath
+    const mismatchDest = path.join(tmpDir, "mismatch.ipk");
+    await assert.rejects(
+      () =>
+        client.downloadVerifiedIpk({
+          ipkUrl: `${baseUrl}/cdn/overlay.ipk`,
+          sha256Url: `${baseUrl}/cdn/bad.sha256`,
+          destPath: mismatchDest,
+        }),
+      { code: "CHECKSUM_MISMATCH" },
+    );
+    assert.equal(fs.existsSync(mismatchDest), false);
+    const leftoverTmps = fs.readdirSync(tmpDir).filter((f) => f.endsWith(".tmp"));
+    assert.deepEqual(leftoverTmps, []);
+
+    // 2. Missing checksum (neither expectedSha256 nor sha256Url)
+    await assert.rejects(
+      () =>
+        client.downloadVerifiedIpk({
+          ipkUrl: `${baseUrl}/cdn/overlay.ipk`,
+          destPath: path.join(tmpDir, "no-sum.ipk"),
+        }),
+      { code: "MISSING_CHECKSUM" },
+    );
+
+    // 3. Malformed sidecar checksum
+    await assert.rejects(
+      () =>
+        client.downloadVerifiedIpk({
+          ipkUrl: `${baseUrl}/cdn/overlay.ipk`,
+          sha256Url: `${baseUrl}/cdn/malformed.sha256`,
+          destPath: path.join(tmpDir, "bad-sum.ipk"),
+        }),
+      { code: "MISSING_CHECKSUM" },
+    );
+
+    // 4. Foreign redirect rejected
+    await assert.rejects(
+      () =>
+        client.downloadVerifiedIpk({
+          ipkUrl: `${baseUrl}/redirect/foreign`,
+          expectedSha256: overlaySha,
+          destPath: path.join(tmpDir, "foreign.ipk"),
+        }),
+      { code: "DISALLOWED_RELEASE_HOST" },
+    );
+
+    // 5. Non-HTTPS downgrade redirect rejected
+    await assert.rejects(
+      () =>
+        client.downloadVerifiedIpk({
+          ipkUrl: `${baseUrl}/redirect/downgrade`,
+          expectedSha256: overlaySha,
+          destPath: path.join(tmpDir, "downgrade.ipk"),
+        }),
+      { code: "INSECURE_RELEASE_URL" },
+    );
+
+    // 6. Redirect loop (> 5 hops) rejected
+    await assert.rejects(
+      () =>
+        client.downloadVerifiedIpk({
+          ipkUrl: `${baseUrl}/redirect/loop/0`,
+          expectedSha256: overlaySha,
+          destPath: path.join(tmpDir, "loop.ipk"),
+        }),
+      { code: "TOO_MANY_REDIRECTS" },
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 3. Homebrew constants & hardened POSIX init.d script tests
+// ---------------------------------------------------------------------------
+
+describe("homebrew_scripts", () => {
+  test("exports canonical constants and hardened POSIX /bin/sh init.d script passing sh -n and shellcheck -s sh", () => {
+    assert.equal(HERALD_APP_ID, "co.tbrkr.herald");
+    assert.equal(HERALD_SERVICE_ID, "co.tbrkr.herald.service");
+    assert.equal(
+      WEBOSBREW_ELEVATE_BIN,
+      "/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service",
+    );
+    assert.equal(WEBOSBREW_INITD_PATH, "/var/lib/webosbrew/init.d/herald-receiver");
+
+    assert.ok(INITD_HERALD_RECEIVER_SCRIPT.startsWith("#!/bin/sh\nset -eu\n"));
+    assert.ok(!INITD_HERALD_RECEIVER_SCRIPT.includes("\r"), "must use LF line endings only");
+    assert.ok(INITD_HERALD_RECEIVER_SCRIPT.includes('RUN_DIR="/var/run/herald-receiver"'));
+    assert.ok(INITD_HERALD_RECEIVER_SCRIPT.includes('PIDFILE="$RUN_DIR/herald-receiver.pid"'));
+    assert.ok(INITD_HERALD_RECEIVER_SCRIPT.includes('LOGFILE="$RUN_DIR/herald-receiver.log"'));
+    assert.ok(INITD_HERALD_RECEIVER_SCRIPT.includes("stat -c '%u'"));
+    assert.ok(INITD_HERALD_RECEIVER_SCRIPT.includes('[ "$arg" = "$SERVICE_DIR" ]'));
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-initd-lint-"));
+    try {
+      const scriptPath = path.join(tmpDir, "herald-receiver");
+      fs.writeFileSync(scriptPath, INITD_HERALD_RECEIVER_SCRIPT, { encoding: "utf8", mode: 0o755 });
+
+      const shCheck = spawnSync("/bin/sh", ["-n", scriptPath], { encoding: "utf8" });
+      assert.equal(shCheck.status, 0, `sh -n failed: ${shCheck.stderr}`);
+
+      const scCheck = spawnSync("shellcheck", ["-s", "sh", scriptPath], { encoding: "utf8" });
+      if (scCheck.error?.code !== "ENOENT") {
+        assert.equal(
+          scCheck.status,
+          0,
+          `shellcheck -s sh failed:\n${scCheck.stdout}\n${scCheck.stderr}`,
+        );
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 4. OpenSSH option validation (real /usr/bin/ssh -G) & mock ssh/sftp harness
+// ---------------------------------------------------------------------------
+
+function createMockSshHarness(harnessDir) {
+  const remoteRoot = path.join(harnessDir, "remote_fs");
+  const auditLog = path.join(harnessDir, "audit.jsonl");
+  const statePath = path.join(harnessDir, "state.json");
+
+  fs.mkdirSync(path.join(remoteRoot, "media/developer/temp"), { recursive: true });
+  fs.mkdirSync(path.join(remoteRoot, "tmp"), { recursive: true });
+  fs.mkdirSync(path.join(remoteRoot, "var/lib/webosbrew/init.d"), { recursive: true });
+  fs.mkdirSync(path.join(remoteRoot, "var/luna/preferences"), { recursive: true });
+
+  const initialState = {
+    hostKeyMismatch: false,
+    installBehavior: "success", // "success" | "ipkg_fail" | "fallback_127" | "incomplete"
+    listAppsMode: "dev_listApps", // "dev_listApps" | "launchPoints_fallback"
+    launchBehavior: "success", // "success" | "fail"
+    devmodeToken: "MockDevModeToken_AbCdEf0123456789",
+    initdStatusRunning: true,
+    uploadedSnapshots: {},
+  };
+  fs.writeFileSync(statePath, JSON.stringify(initialState, null, 2));
+
+  const mockSshPath = path.join(harnessDir, "mock-ssh");
+  const mockSftpPath = path.join(harnessDir, "mock-sftp");
+
+  const mockSshSource = `#!/usr/bin/env node
+import fs from "node:fs";
+import path from "node:path";
+
+const REMOTE_ROOT = ${JSON.stringify(remoteRoot)};
+const AUDIT_LOG = ${JSON.stringify(auditLog)};
+const STATE_PATH = ${JSON.stringify(statePath)};
+
+const argv = process.argv.slice(2);
+const state = JSON.parse(fs.readFileSync(STATE_PATH, "utf8"));
+
+function logAudit(entry) {
+  fs.appendFileSync(AUDIT_LOG, JSON.stringify(entry) + "\\n");
+}
+
+function getOption(name) {
+  for (let i = 0; i < argv.length - 1; i += 1) {
+    if (argv[i] === "-o" && argv[i + 1].startsWith(name + "=")) {
+      return argv[i + 1].slice(name.length + 1).replace(/^"|"$/g, "");
+    }
+  }
+  return null;
+}
+
+const dashDashIdx = argv.indexOf("--");
+const target = dashDashIdx >= 0 ? argv[dashDashIdx + 1] : "";
+const remoteCmd = dashDashIdx >= 0 ? argv.slice(dashDashIdx + 2).join(" ") : "";
+const strictCheck = getOption("StrictHostKeyChecking");
+const knownHosts = getOption("UserKnownHostsFile");
+
+logAudit({ bin: "ssh", argv, dashDashIdx, target, remoteCmd, strictCheck, knownHosts });
+
+if (state.hostKeyMismatch) {
+  process.stderr.write("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\\n");
+  process.stderr.write("@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\\n");
+  process.stderr.write("@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\\n");
+  process.stderr.write("Host key verification failed.\\n");
+  process.exit(255);
+}
+
+// Simulate TOFU pinning on accept-new.
+if (strictCheck === "accept-new" && knownHosts) {
+  fs.writeFileSync(knownHosts, "[192.0.2.10]:9922 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQMockKey\\n", { mode: 0o600 });
+}
+
+// Handle rm -f -- '<path>'
+const rmMatch = /^rm -f -- '([^']+)'$/.exec(remoteCmd);
+if (rmMatch) {
+  const remotePath = rmMatch[1];
+  const mapped = path.join(REMOTE_ROOT, remotePath.replace(/^\\//, ""));
+  try { fs.unlinkSync(mapped); } catch {}
+  process.exit(0);
+}
+
+// Handle cat /var/luna/preferences/devmode_enabled
+if (remoteCmd === "cat /var/luna/preferences/devmode_enabled") {
+  process.stdout.write(state.devmodeToken + "\\n");
+  process.exit(0);
+}
+
+// Handle elevate-service
+if (remoteCmd.includes("elevate-service")) {
+  process.stdout.write("Elevated co.tbrkr.herald.service\\n");
+  process.exit(0);
+}
+
+// Handle init.d chmod + restart
+if (remoteCmd.includes("/var/lib/webosbrew/init.d/herald-receiver") && remoteCmd.includes("restart")) {
+  const mapped = path.join(REMOTE_ROOT, "var/lib/webosbrew/init.d/herald-receiver");
+  if (!fs.existsSync(mapped)) {
+    process.stderr.write("init.d script not uploaded\\n");
+    process.exit(1);
+  }
+  fs.chmodSync(mapped, 0o755);
+  process.stdout.write("herald-receiver: running (pid 4242)\\n");
+  process.exit(0);
+}
+
+// Handle init.d status
+if (remoteCmd.includes("/var/lib/webosbrew/init.d/herald-receiver") && remoteCmd.includes("status")) {
+  if (state.initdStatusRunning) {
+    process.stdout.write("herald-receiver: running (pid 4242)\\n");
+    process.exit(0);
+  }
+  process.stdout.write("herald-receiver: stopped\\n");
+  process.exit(3);
+}
+
+// Handle luna-send-pub / luna-send
+const isPub = remoteCmd.startsWith("luna-send-pub ");
+if (remoteCmd.includes("dev/install")) {
+  if (state.installBehavior === "fallback_127" && isPub) {
+    process.stderr.write("sh: luna-send-pub: not found\\n");
+    process.exit(127);
+  }
+
+  process.stdout.write(JSON.stringify({ returnValue: true, subscribed: true }, null, 2) + "\\n");
+
+  if (state.installBehavior === "incomplete") {
+    process.exit(0);
+  }
+
+  setTimeout(() => {
+    process.stdout.write(JSON.stringify({
+      id: "co.tbrkr.herald",
+      details: { state: "installing", progress: 50 },
+      statusValue: 25
+    }, null, 2) + "\\n");
+  }, 20);
+
+  setTimeout(() => {
+    if (state.installBehavior === "ipkg_fail") {
+      process.stdout.write(JSON.stringify({
+        id: "co.tbrkr.herald",
+        details: { state: "install failed", reason: "FAILED_IPKG_INSTALL", errorCode: -11 },
+        statusValue: 31
+      }, null, 2) + "\\n");
+    } else {
+      process.stdout.write(JSON.stringify({
+        id: "co.tbrkr.herald",
+        details: { state: "installed", packageId: "co.tbrkr.herald" },
+        statusValue: 30
+      }, null, 2) + "\\n");
+    }
+    // Keep open like real luna-send -i subscription until SIGTERM arrives!
+    setTimeout(() => process.exit(0), 30000);
+  }, 45);
+  process.on("SIGTERM", () => process.exit(0));
+} else if (remoteCmd.includes("dev/remove")) {
+  process.stdout.write(JSON.stringify({ returnValue: true, subscribed: true }) + "\\n");
+  setTimeout(() => {
+    process.stdout.write(JSON.stringify({
+      id: "co.tbrkr.herald",
+      details: { state: "removed" },
+      statusValue: 30
+    }) + "\\n");
+    setTimeout(() => process.exit(0), 30000);
+  }, 20);
+  process.on("SIGTERM", () => process.exit(0));
+} else if (remoteCmd.includes("applicationManager/launch")) {
+  if (state.launchBehavior === "success") {
+    process.stdout.write(JSON.stringify({ returnValue: true, processId: "1001" }) + "\\n");
+  } else {
+    process.stdout.write(JSON.stringify({ returnValue: false, errorText: "App not installed" }) + "\\n");
+  }
+  process.exit(0);
+} else if (remoteCmd.includes("dev/listApps")) {
+  if (state.listAppsMode === "dev_listApps") {
+    process.stdout.write(JSON.stringify({
+      returnValue: true,
+      apps: [{ id: "co.tbrkr.herald", title: "Herald", version: "0.1.0", type: "web" }]
+    }) + "\\n");
+  } else {
+    process.stdout.write(JSON.stringify({
+      returnValue: false,
+      errorCode: -1,
+      errorText: "Denied method call for dev/listApps"
+    }) + "\\n");
+  }
+  process.exit(0);
+} else if (remoteCmd.includes("listLaunchPoints")) {
+  process.stdout.write(JSON.stringify({
+    returnValue: true,
+    launchPoints: [{ id: "co.tbrkr.herald", title: "Herald", version: "0.1.0", type: "web" }]
+  }) + "\\n");
+  process.exit(0);
+} else {
+  process.stderr.write("Unhandled mock ssh command: " + remoteCmd + "\\n");
+  process.exit(1);
+}
+`;
+
+  const mockSftpSource = `#!/usr/bin/env node
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+const REMOTE_ROOT = ${JSON.stringify(remoteRoot)};
+const AUDIT_LOG = ${JSON.stringify(auditLog)};
+const STATE_PATH = ${JSON.stringify(statePath)};
+
+const argv = process.argv.slice(2);
+const state = JSON.parse(fs.readFileSync(STATE_PATH, "utf8"));
+
+function unescapeSftpQuoted(token) {
+  const inner = token.startsWith('"') && token.endsWith('"') ? token.slice(1, -1) : token;
+  return inner.replace(/\\\\"/g, '"').replace(/\\\\\\\\/g, "\\\\");
+}
+
+function tokenizeLine(line) {
+  const tokens = [];
+  const regex = /"((?:\\\\.|[^"\\\\])*)"|(\\S+)/g;
+  let match;
+  while ((match = regex.exec(line)) !== null) {
+    tokens.push(match[1] !== undefined ? unescapeSftpQuoted('"' + match[1] + '"') : match[2]);
+  }
+  return tokens;
+}
+
+const stdin = fs.readFileSync(0, "utf8");
+fs.appendFileSync(AUDIT_LOG, JSON.stringify({ bin: "sftp", argv, stdin }) + "\\n");
+
+if (state.hostKeyMismatch) {
+  process.stderr.write("Host key verification failed.\\n");
+  process.exit(255);
+}
+
+for (const rawLine of stdin.split(/\\r?\\n/)) {
+  const line = rawLine.trim();
+  if (!line) continue;
+  const parts = tokenizeLine(line);
+  const cmd = parts[0];
+  if (cmd === "-mkdir" || cmd === "mkdir") {
+    const mapped = path.join(REMOTE_ROOT, parts[1].replace(/^\\//, ""));
+    fs.mkdirSync(mapped, { recursive: true });
+  } else if (cmd === "put") {
+    const localSrc = parts[1];
+    const remoteDst = parts[2];
+    const mapped = path.join(REMOTE_ROOT, remoteDst.replace(/^\\//, ""));
+    fs.mkdirSync(path.dirname(mapped), { recursive: true });
+    const bytes = fs.readFileSync(localSrc);
+    fs.writeFileSync(mapped, bytes);
+    const sha256 = crypto.createHash("sha256").update(bytes).digest("hex");
+    state.uploadedSnapshots[remoteDst] = { sha256, sizeBytes: bytes.length };
+    fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2));
+  }
+}
+process.exit(0);
+`;
+
+  fs.writeFileSync(mockSshPath, mockSshSource, { encoding: "utf8", mode: 0o755 });
+  fs.writeFileSync(mockSftpPath, mockSftpSource, { encoding: "utf8", mode: 0o755 });
+
+  return {
+    mockSshPath,
+    mockSftpPath,
+    remoteRoot,
+    auditLog,
+    statePath,
+    readState() {
+      return JSON.parse(fs.readFileSync(statePath, "utf8"));
+    },
+    updateState(patch) {
+      const current = JSON.parse(fs.readFileSync(statePath, "utf8"));
+      Object.assign(current, patch);
+      fs.writeFileSync(statePath, JSON.stringify(current, null, 2));
+    },
+    readAudit() {
+      if (!fs.existsSync(auditLog)) {
+        return [];
+      }
+      return fs
+        .readFileSync(auditLog, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    },
+  };
+}
+
+describe("ssh_transport", () => {
+  let tmpDir;
+  let keyPath;
+  let knownHostsPath;
+
+  before(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-ssh-test-"));
+    keyPath = path.join(tmpDir, "webos_rsa.key");
+    knownHostsPath = path.join(tmpDir, "known_hosts");
+    fs.writeFileSync(keyPath, "DUMMY-TEST-KEY-PLACEHOLDER\n", { mode: 0o600 });
+    fs.chmodSync(keyPath, 0o600);
+  });
+
+  after(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  test("validates quoting, SFTP escaping, Luna JSON stream parsing, and install output classification", () => {
+    assert.equal(shellQuotePosix("hello"), "'hello'");
+    assert.equal(shellQuotePosix("a'b$c`d`"), `'a'"'"'b$c\`d\`'`);
+    assert.throws(() => shellQuotePosix("bad\0arg"), { code: SSH_ERROR_CODES.INVALID_ARGUMENT });
+
+    assert.equal(escapeSftpPath("/tmp/a\"b\\c.ipk"), '"/tmp/a\\"b\\\\c.ipk"');
+    assert.throws(() => escapeSftpPath("/tmp/bad\nline"), { code: SSH_ERROR_CODES.INVALID_ARGUMENT });
+    assert.throws(() => escapeSftpPath("/tmp/bad\0nul"), { code: SSH_ERROR_CODES.INVALID_ARGUMENT });
+
+    const prettyStream = [
+      "{",
+      '  "returnValue": true,',
+      '  "subscribed": true,',
+      '  "note": "brace { inside \\"string\\" } ok"',
+      "}",
+      '{"details":{"state":"installed","packageId":"co.tbrkr.herald"},"statusValue":30}',
+    ].join("\n");
+    const parsed = parseLunaJsonStream(prettyStream);
+    assert.equal(parsed.length, 2);
+    assert.equal(parsed[0].subscribed, true);
+    assert.equal(parsed[1].statusValue, 30);
+
+    // Installed
+    const okRes = classifyLunaInstallOutput(parsed, "", 0);
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.terminal, true);
+    assert.equal(okRes.state, "installed");
+
+    // Incomplete (subscription ack only) fails closed
+    const incompleteRes = classifyLunaInstallOutput([parsed[0]], "", 0);
+    assert.equal(incompleteRes.ok, false);
+    assert.equal(incompleteRes.terminal, false);
+    assert.equal(incompleteRes.code, SSH_ERROR_CODES.INSTALL_FAILED);
+
+    // IPKG failure
+    const ipkgFail = classifyLunaInstallOutput(
+      [{ details: { state: "install failed", reason: "FAILED_IPKG_INSTALL" }, statusValue: 31 }],
+      "",
+      0,
+    );
+    assert.equal(ipkgFail.ok, false);
+    assert.equal(ipkgFail.code, SSH_ERROR_CODES.IPKG_INSTALL_FAILED);
+
+    // Insufficient storage
+    const storageFail = classifyLunaInstallOutput(
+      [{ details: { state: "install failed", reason: "INSUFFICIENT_STORAGE" }, statusValue: 31 }],
+      "",
+      0,
+    );
+    assert.equal(storageFail.code, SSH_ERROR_CODES.INSUFFICIENT_STORAGE);
+
+    // DevMode permission denied
+    const permFail = classifyLunaInstallOutput(
+      [{ returnValue: false, errorCode: -1, errorText: "Denied method call" }],
+      "",
+      0,
+    );
+    assert.equal(permFail.code, SSH_ERROR_CODES.DEVMODE_PERMISSION_DENIED);
+
+    // Host key mismatch from stderr
+    const hkFail = classifyLunaInstallOutput([], "Host key verification failed.\n", 255);
+    assert.equal(hkFail.code, SSH_ERROR_CODES.HOST_KEY_MISMATCH);
+  });
+
+  test("validates buildSshBaseArgs options against real host /usr/bin/ssh -G and enforces key/symlink/host guards", () => {
+    const kh = path.join(tmpDir, "real_ssh_g_known_hosts");
+    const devArgs = buildSshBaseArgs({
+      port: 9922,
+      keyPath,
+      knownHostsPath: kh,
+      authMode: "key",
+      connectTimeoutSec: 10,
+      forSftp: false,
+    });
+    assert.ok(devArgs.includes("StrictHostKeyChecking=accept-new"));
+    assert.ok(devArgs.includes("HostKeyAlgorithms=+ssh-rsa"));
+    assert.ok(devArgs.includes("PubkeyAcceptedAlgorithms=+ssh-rsa"));
+
+    const sshBin = fs.existsSync("/usr/bin/ssh") ? "/usr/bin/ssh" : "ssh";
+    const sshG = spawnSync(sshBin, ["-G", ...devArgs, "--", "prisoner@192.0.2.10"], {
+      encoding: "utf8",
+    });
+    assert.equal(sshG.status, 0, `/usr/bin/ssh -G failed: ${sshG.stderr}`);
+    assert.match(sshG.stdout, /^port 9922$/m);
+    assert.match(sshG.stdout, /^batchmode yes$/m);
+    assert.match(sshG.stdout, /^identitiesonly yes$/m);
+    assert.match(sshG.stdout, /^stricthostkeychecking accept-new$/m);
+    assert.match(sshG.stdout, /^globalknownhostsfile \/dev\/null$/m);
+    assert.match(sshG.stdout, /^hostkeyalgorithms .*ssh-rsa/m);
+    assert.match(sshG.stdout, /^pubkeyacceptedalgorithms .*ssh-rsa/m);
+
+    // Populating known_hosts switches TOFU accept-new -> yes
+    fs.writeFileSync(kh, "[192.0.2.10]:9922 ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQTest\n", {
+      mode: 0o600,
+    });
+    const pinnedArgs = buildSshBaseArgs({
+      port: 9922,
+      keyPath,
+      knownHostsPath: kh,
+      authMode: "key",
+    });
+    assert.ok(pinnedArgs.includes("StrictHostKeyChecking=yes"));
+    const sshGPinned = spawnSync(sshBin, ["-G", ...pinnedArgs, "--", "prisoner@192.0.2.10"], {
+      encoding: "utf8",
+    });
+    assert.equal(sshGPinned.status, 0, `/usr/bin/ssh -G (pinned) failed: ${sshGPinned.stderr}`);
+    assert.match(sshGPinned.stdout, /^stricthostkeychecking (yes|true)$/m);
+
+    // root_none mode also passes real ssh -G
+    const rootArgs = buildSshBaseArgs({
+      port: 22,
+      knownHostsPath: kh,
+      authMode: "root_none",
+    });
+    const sshGRoot = spawnSync(sshBin, ["-G", ...rootArgs, "--", "root@192.0.2.10"], {
+      encoding: "utf8",
+    });
+    assert.equal(sshGRoot.status, 0, `/usr/bin/ssh -G (root_none) failed: ${sshGRoot.stderr}`);
+    assert.match(sshGRoot.stdout, /^preferredauthentications none,publickey$/m);
+
+    // sftp uses -P instead of -p
+    const sftpArgs = buildSshBaseArgs({
+      port: 9922,
+      keyPath,
+      knownHostsPath: kh,
+      authMode: "key",
+      forSftp: true,
+    });
+    assert.equal(sftpArgs[0], "-P");
+    assert.equal(sftpArgs[1], "9922");
+
+    // 0644 private key rejected
+    const badPermKey = path.join(tmpDir, "bad_perm.key");
+    fs.writeFileSync(badPermKey, "DUMMY\n", { mode: 0o644 });
+    fs.chmodSync(badPermKey, 0o644);
+    assert.throws(
+      () => buildSshBaseArgs({ port: 9922, keyPath: badPermKey, knownHostsPath: kh }),
+      { code: SSH_ERROR_CODES.INVALID_ARGUMENT },
+    );
+
+    // Symlink private key rejected
+    const symlinkKey = path.join(tmpDir, "symlink.key");
+    fs.symlinkSync(keyPath, symlinkKey);
+    assert.throws(
+      () => buildSshBaseArgs({ port: 9922, keyPath: symlinkKey, knownHostsPath: kh }),
+      { code: SSH_ERROR_CODES.INVALID_ARGUMENT },
+    );
+
+    // Symlink known_hosts rejected
+    const symlinkKh = path.join(tmpDir, "symlink_kh");
+    fs.symlinkSync(kh, symlinkKh);
+    assert.throws(
+      () => buildSshBaseArgs({ port: 9922, keyPath, knownHostsPath: symlinkKh }),
+      { code: SSH_ERROR_CODES.INVALID_ARGUMENT },
+    );
+
+    // Host argument injection rejected
+    assert.throws(
+      () =>
+        new WebosSshTransport({
+          mode: "devmode",
+          host: "-oProxyCommand=id",
+          port: 9922,
+          user: "prisoner",
+          keyPath,
+          knownHostsPath: kh,
+        }),
+      { code: SSH_ERROR_CODES.INVALID_ARGUMENT },
+    );
+  });
+
+  test("executes DevMode SFTP upload, streaming dev/install early termination, finally cleanup, TOFU, remove, launch, listApps fallback, token read, and ROOT_REQUIRED guard", async () => {
+    const harnessDir = fs.mkdtempSync(path.join(tmpDir, "devmode-harness-"));
+    const harness = createMockSshHarness(harnessDir);
+    const tvKnownHosts = path.join(harnessDir, "known_hosts");
+
+    const ipkBuf = buildSyntheticIpkBuffer({ profile: "overlay" });
+    const ipkSha = crypto.createHash("sha256").update(ipkBuf).digest("hex");
+    const localIpk = path.join(harnessDir, "co.tbrkr.herald_0.1.0_all.ipk");
+    fs.writeFileSync(localIpk, ipkBuf);
+
+    const transport = new WebosSshTransport({
+      mode: "devmode",
+      host: "192.0.2.10",
+      port: 9922,
+      user: "prisoner",
+      keyPath,
+      knownHostsPath: tvKnownHosts,
+      sshBin: harness.mockSshPath,
+      sftpBin: harness.mockSftpPath,
+    });
+
+    // 1. First install: TOFU accept-new -> populates known_hosts, byte-identical SFTP upload,
+    // streaming progress + early SIGTERM termination, and finally remote temp cleanup.
+    const progressEvents = [];
+    const startedMs = Date.now();
+    const installRes = await transport.installIpk(localIpk, HERALD_APP_ID, {
+      onProgress: (ev) => progressEvents.push(ev),
+    });
+    const elapsedMs = Date.now() - startedMs;
+
+    assert.equal(installRes.ok, true);
+    assert.equal(installRes.state, "installed");
+    assert.ok(installRes.remotePath.startsWith("/media/developer/temp/herald-"));
+    assert.ok(elapsedMs < 5000, `Expected early SIGTERM termination, took ${elapsedMs} ms`);
+    assert.equal(progressEvents.length, 3);
+    assert.equal(progressEvents[2].statusValue, 30);
+
+    // Byte-identical SFTP upload verified before cleanup deleted the staged file.
+    const stateAfterInstall = harness.readState();
+    assert.equal(stateAfterInstall.uploadedSnapshots[installRes.remotePath].sha256, ipkSha);
+    assert.equal(stateAfterInstall.uploadedSnapshots[installRes.remotePath].sizeBytes, ipkBuf.length);
+
+    // Remote temp file MUST be deleted by finally cleanup.
+    const stagedOnRemote = path.join(harness.remoteRoot, installRes.remotePath.replace(/^\//, ""));
+    assert.equal(fs.existsSync(stagedOnRemote), false, "Remote temp .ipk must be cleaned up");
+
+    // Audit check: first ssh used accept-new + "--" before target; subsequent cleanup ssh used yes!
+    const sshAudits = harness.readAudit().filter((e) => e.bin === "ssh");
+    assert.ok(sshAudits.length >= 2);
+    assert.equal(sshAudits[0].strictCheck, "accept-new");
+    assert.equal(sshAudits[0].target, "prisoner@192.0.2.10");
+    assert.ok(sshAudits[0].dashDashIdx > 0);
+    assert.equal(sshAudits[1].strictCheck, "yes");
+
+    // 2. Failed install still deletes remote temp file in finally.
+    harness.updateState({ installBehavior: "ipkg_fail" });
+    await assert.rejects(
+      () => transport.installIpk(localIpk, HERALD_APP_ID),
+      { code: SSH_ERROR_CODES.IPKG_INSTALL_FAILED },
+    );
+    const remainingDevTemp = fs.readdirSync(path.join(harness.remoteRoot, "media/developer/temp"));
+    assert.deepEqual(remainingDevTemp, [], "Failed install must still clean up remote temp .ipk");
+
+    // 3. luna-send-pub exit 127 falls back to luna-send cleanly.
+    harness.updateState({ installBehavior: "fallback_127" });
+    const fallbackRes = await transport.installIpk(localIpk, HERALD_APP_ID);
+    assert.equal(fallbackRes.ok, true);
+
+    // 4. Incomplete stream (no terminal installed message) fails closed.
+    harness.updateState({ installBehavior: "incomplete" });
+    await assert.rejects(
+      () => transport.installIpk(localIpk, HERALD_APP_ID),
+      { code: SSH_ERROR_CODES.INSTALL_FAILED },
+    );
+    harness.updateState({ installBehavior: "success" });
+
+    // 5. launchApp succeeds on returnValue: true and fails closed on returnValue: false.
+    const launchOk = await transport.launchApp(HERALD_APP_ID);
+    assert.equal(launchOk.ok, true);
+    harness.updateState({ launchBehavior: "fail" });
+    await assert.rejects(() => transport.launchApp(HERALD_APP_ID), {
+      code: SSH_ERROR_CODES.LAUNCH_FAILED,
+    });
+    harness.updateState({ launchBehavior: "success" });
+
+    // 6. listApps works via dev/listApps and falls back to listLaunchPoints.
+    const list1 = await transport.listApps();
+    assert.equal(list1.source, "luna://com.webos.applicationManager/dev/listApps");
+    assert.equal(list1.apps[0].id, HERALD_APP_ID);
+
+    harness.updateState({ listAppsMode: "launchPoints_fallback" });
+    const list2 = await transport.listApps();
+    assert.equal(list2.source, "luna://com.webos.applicationManager/listLaunchPoints");
+    assert.equal(list2.apps[0].id, HERALD_APP_ID);
+
+    // 7. uninstallApp terminates early on removed.
+    const rmStart = Date.now();
+    const removeRes = await transport.uninstallApp(HERALD_APP_ID);
+    assert.equal(removeRes.ok, true);
+    assert.equal(removeRes.state, "removed");
+    assert.ok(Date.now() - rmStart < 5000);
+
+    // 8. readDevModeSessionToken returns valid token and redacts invalid token.
+    const token = await transport.readDevModeSessionToken();
+    assert.equal(token, "MockDevModeToken_AbCdEf0123456789");
+
+    harness.updateState({ devmodeToken: "INVALID TOKEN DO_NOT_LEAK_ME" });
+    await assert.rejects(
+      () => transport.readDevModeSessionToken(),
+      (err) => {
+        assert.equal(err.code, SSH_ERROR_CODES.INVALID_ARGUMENT);
+        assert.ok(!err.message.includes("DO_NOT_LEAK_ME"), "Error message must never leak token");
+        return true;
+      },
+    );
+
+    // 9. ROOT_REQUIRED fails closed in devmode before spawning any ssh/sftp.
+    const auditCountBeforeRootChecks = harness.readAudit().length;
+    await assert.rejects(() => transport.elevateHeraldService(), {
+      code: SSH_ERROR_CODES.ROOT_REQUIRED,
+    });
+    await assert.rejects(() => transport.installBootInitScript(), {
+      code: SSH_ERROR_CODES.ROOT_REQUIRED,
+    });
+    assert.equal(harness.readAudit().length, auditCountBeforeRootChecks);
+
+    // 10. HOST_KEY_MISMATCH detected cleanly.
+    harness.updateState({ hostKeyMismatch: true });
+    await assert.rejects(() => transport.launchApp(HERALD_APP_ID), {
+      code: SSH_ERROR_CODES.HOST_KEY_MISMATCH,
+    });
+  });
+
+  test("executes Rooted Homebrew Channel install, elevateHeraldService, and installBootInitScript", async () => {
+    const harnessDir = fs.mkdtempSync(path.join(tmpDir, "homebrew-harness-"));
+    const harness = createMockSshHarness(harnessDir);
+    const rootKnownHosts = path.join(harnessDir, "known_hosts");
+
+    const ipkBuf = buildSyntheticIpkBuffer({ profile: "overlay" });
+    const localIpk = path.join(harnessDir, "co.tbrkr.herald_0.1.0_all.ipk");
+    fs.writeFileSync(localIpk, ipkBuf);
+
+    const transport = new WebosSshTransport({
+      mode: "homebrew_root",
+      host: "192.0.2.20",
+      port: 22,
+      user: "root",
+      authMode: "root_none",
+      knownHostsPath: rootKnownHosts,
+      sshBin: harness.mockSshPath,
+      sftpBin: harness.mockSftpPath,
+    });
+
+    // Rooted install stages into /tmp and cleans up
+    const installRes = await transport.installIpk(localIpk, HERALD_APP_ID);
+    assert.equal(installRes.ok, true);
+    assert.ok(installRes.remotePath.startsWith("/tmp/herald-"));
+    assert.deepEqual(fs.readdirSync(path.join(harness.remoteRoot, "tmp")), []);
+
+    // Elevate bundled JS service
+    const elevRes = await transport.elevateHeraldService();
+    assert.equal(elevRes.ok, true);
+    assert.equal(elevRes.serviceId, HERALD_SERVICE_ID);
+
+    // Install init.d boot script (byte-identical upload, chmod 0755, restart, status running)
+    const initdRes = await transport.installBootInitScript();
+    assert.equal(initdRes.ok, true);
+    assert.equal(initdRes.remotePath, WEBOSBREW_INITD_PATH);
+    assert.match(initdRes.statusOutput, /running/i);
+
+    const uploadedInitd = path.join(
+      harness.remoteRoot,
+      WEBOSBREW_INITD_PATH.replace(/^\//, ""),
+    );
+    assert.equal(fs.readFileSync(uploadedInitd, "utf8"), INITD_HERALD_RECEIVER_SCRIPT);
+    assert.equal(fs.statSync(uploadedInitd).mode & 0o777, 0o755);
+
+    // Fails closed if init.d status reports stopped
+    harness.updateState({ initdStatusRunning: false });
+    await assert.rejects(() => transport.installBootInitScript(), {
+      code: SSH_ERROR_CODES.INSTALL_FAILED,
+    });
+  });
+
+  test("review regressions: no-arg init.d boot default, high-bit debian-binary, final odd ar pad, token timeout redaction, throwing onProgress cleanup", async () => {
+    // 1. init.d script defaults absent argument to `start` (for webosbrew run-parts)
+    assert.match(INITD_HERALD_RECEIVER_SCRIPT, /case "\$\{1:-start\}" in/);
+    const bootDir = fs.mkdtempSync(path.join(tmpDir, "initd-boot-"));
+    const fakeSvcDir = path.join(bootDir, "svc");
+    const fakeRunDir = path.join(bootDir, "run");
+    const fakeRunner = path.join(bootDir, "run-js-service");
+    const scriptPath = path.join(bootDir, "herald-receiver");
+    fs.mkdirSync(fakeSvcDir, { recursive: true });
+    fs.writeFileSync(path.join(fakeSvcDir, "service.js"), "// stub\n");
+    fs.writeFileSync(fakeRunner, "#!/bin/sh\nwhile true; do sleep 1; done\n", { mode: 0o755 });
+    const patchedInitd = INITD_HERALD_RECEIVER_SCRIPT
+      .replace('SERVICE_DIR="/media/developer/apps/usr/palm/services/co.tbrkr.herald.service"', `SERVICE_DIR="${fakeSvcDir}"`)
+      .replace('RUNNER="/usr/bin/run-js-service"', `RUNNER="${fakeRunner}"`)
+      .replace('RUN_DIR="/var/run/herald-receiver"', `RUN_DIR="${fakeRunDir}"`);
+    fs.writeFileSync(scriptPath, patchedInitd, { mode: 0o755 });
+    try {
+      const noArgStart = spawnSync(scriptPath, [], { encoding: "utf8" });
+      assert.equal(noArgStart.status, 0, `no-arg boot invocation must succeed: ${noArgStart.stderr}`);
+      const statusRes = spawnSync(scriptPath, ["status"], { encoding: "utf8" });
+      assert.equal(statusRes.status, 0);
+      assert.match(statusRes.stdout, /running/i);
+      assert.equal(spawnSync(scriptPath, ["start", "extra"], { encoding: "utf8" }).status, 2);
+    } finally {
+      spawnSync(scriptPath, ["stop"], { encoding: "utf8" });
+    }
+
+    // 2. High-bit corrupted debian-binary (0x32 ^ 0x80) is rejected with IPK_INVALID_DEBIAN_BINARY
+    const corruptedDeb = Buffer.from([0x32 ^ 0x80, 0x2e, 0x30, 0x0a]);
+    const badDebIpk = buildSyntheticIpkBuffer({ debianBinary: corruptedDeb });
+    const badDebPath = path.join(bootDir, "corrupt-deb.ipk");
+    fs.writeFileSync(badDebPath, badDebIpk);
+    assert.throws(() => inspectIpkFile(badDebPath), { code: "IPK_INVALID_DEBIAN_BINARY" });
+
+    // 3. Odd-length final ar member missing trailing '\n' alignment byte is rejected
+    const oddMemberBuf = buildArBuffer([{ name: "odd", data: Buffer.from("abc", "ascii") }]);
+    assert.equal(oddMemberBuf.at(-1), 0x0a);
+    assert.equal(parseArArchive(oddMemberBuf)[0].size, 3);
+    assert.throws(() => parseArArchive(oddMemberBuf.subarray(0, -1)), { code: "IPK_AR_INVALID" });
+
+    // 4. Token-read timeout strips captured stdout from error properties & message
+    const leakDir = fs.mkdtempSync(path.join(tmpDir, "leak-"));
+    const marker = "SensitiveTokenMarker999";
+    const dummyKey = path.join(leakDir, "id_rsa");
+    fs.writeFileSync(dummyKey, "dummy", { mode: 0o600 });
+    const leakMock = path.join(leakDir, "mock-ssh.mjs");
+    fs.writeFileSync(
+      leakMock,
+      `#!/usr/bin/env node
+const cmd = process.argv[process.argv.length - 1] || "";
+if (cmd.includes("devmode_enabled")) {
+  process.stdout.write(${JSON.stringify(marker + "\n")});
+  setTimeout(() => {}, 10000);
+} else if (cmd.includes("rm -f --")) {
+  const fs = await import("node:fs");
+  fs.writeFileSync(${JSON.stringify(path.join(leakDir, "cleaned"))}, "yes");
+  process.exit(0);
+} else if (cmd.includes("luna-send")) {
+  process.stdout.write(JSON.stringify({ statusValue: 1, details: { state: "installing" } }) + "\\n");
+  setTimeout(() => {}, 10000);
+} else {
+  process.exit(0);
+}
+`,
+      { mode: 0o755 },
+    );
+    const transport = new WebosSshTransport({
+      host: "192.0.2.99",
+      keyPath: dummyKey,
+      knownHostsPath: path.join(leakDir, "known_hosts"),
+      sshBin: leakMock,
+      sftpBin: leakMock,
+    });
+    let timeoutErr = null;
+    try {
+      await transport.readDevModeSessionToken({ timeoutMs: 150 });
+    } catch (err) {
+      timeoutErr = err;
+    }
+    assert.ok(timeoutErr, "timeout error must be thrown");
+    assert.equal(timeoutErr.code, SSH_ERROR_CODES.CONNECTION_TIMEOUT);
+    assert.equal(timeoutErr.message.includes(marker), false);
+    for (const k of Object.keys(timeoutErr)) {
+      assert.equal(String(timeoutErr[k]).includes(marker), false, `error.${k} leaked token`);
+    }
+
+    // 5. Synchronous throw inside onProgress rejects cleanly and still runs finally cleanup
+    const fakeIpkPath = path.join(leakDir, "pkg.ipk");
+    fs.writeFileSync(fakeIpkPath, buildSyntheticIpkBuffer({ profile: "overlay" }));
+    await assert.rejects(
+      () =>
+        transport.installIpk(fakeIpkPath, HERALD_APP_ID, {
+          timeoutMs: 1500,
+          onProgress() {
+            throw new Error("progress sink closed");
+          },
+        }),
+      /progress sink closed/,
+    );
+    assert.equal(fs.existsSync(path.join(leakDir, "cleaned")), true, "finally cleanup must run after onProgress throw");
+
+    // 6. Throwing non-Error falsy values including `null` and `undefined` in onProgress still rejects with original value and cleans up
+    for (const thrownVal of [null, undefined, false, ""]) {
+      fs.rmSync(path.join(leakDir, "cleaned"), { force: true });
+      let cbCalls = 0;
+      let caughtSentinel = Symbol("not-caught");
+      try {
+        await transport.installIpk(fakeIpkPath, HERALD_APP_ID, {
+          timeoutMs: 1500,
+          onProgress() {
+            cbCalls += 1;
+            throw thrownVal;
+          },
+        });
+      } catch (err) {
+        caughtSentinel = err;
+      }
+      assert.strictEqual(caughtSentinel, thrownVal, `must reject with exact thrown value (${String(thrownVal)})`);
+      assert.equal(cbCalls, 1, "subsequent onProgress callbacks must be suppressed after throw");
+      assert.equal(fs.existsSync(path.join(leakDir, "cleaned")), true, "cleanup must run after falsy throw");
+    }
+  });
+});

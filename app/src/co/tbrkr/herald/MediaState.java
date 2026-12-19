@@ -12,6 +12,8 @@ final class MediaState {
         void receipt(String state, boolean afterFirstFrame, String failure, String fallback);
         /** True when this output can show a backup view (pop-up cards; camera walls cannot). */
         default boolean canFallBack() { return false; }
+        /** Captures the attempt's terminal outcome before releasePlayer() tears down the active player. */
+        default void diagOutcome(String outcome, String failure, String fallback) {}
         /** Show the backup MJPEG view in place of the failed source, reporting to the same MediaState. */
         default void startFallback(String url) {}
     }
@@ -141,11 +143,13 @@ final class MediaState {
                 audible = false;
                 backend.ownVideoAudio(generation, false, "none");
             }
+            output.diagOutcome("fallback", fellBack, null);
             output.releasePlayer();
             output.startFallback(fallbackUrl);
             return;
         }
-        release();
+        output.diagOutcome(rendered ? "failed_after_frame" : "failed_before_frame", why.reason, fellBack);
+        release(false);
         output.show(false, why.caption(rendered));
         output.receipt("failed", rendered, why.reason, fellBack);
     }
@@ -154,9 +158,14 @@ final class MediaState {
     String fallback() { return fellBack; }
 
     void release() {
+        release(true);
+    }
+
+    private void release(boolean emitDiag) {
         if (!live) return;
         live = false;
         if (audible) backend.ownVideoAudio(generation, false, "none");
+        if (emitDiag) output.diagOutcome(rendered ? "ended" : "cancelled", null, fellBack);
         output.releasePlayer();
     }
 }

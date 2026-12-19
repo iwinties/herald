@@ -49,6 +49,9 @@ final class RemoteBridgeHost {
     private static IBinder.DeathRecipient death;
     private static int supportedModes;
     private static boolean filtering;
+    private static String filterReason;
+    /** Under LOCK. Only holds Herald actually sent to HA may need an end on pause. */
+    private static final java.util.Set<RemoteKeys.Mapping> announcedHolds = new java.util.HashSet<>();
     /** Main thread only: the generation and digest of the last MSG_CONFIG sent this session. */
     private static long configGen;
     private static String lastConfigDigest;
@@ -113,13 +116,17 @@ final class RemoteBridgeHost {
             enabled = false;
         }
         boolean bound, filters;
+        String reason;
         synchronized (LOCK) {
             bound = sessionId != 0;
             filters = bound && filtering;
+            reason = !bound ? "disconnected" : !filters ? "idle"
+                    : filterReason == null ? "unknown" : filterReason;
         }
         HeraldService herald = HeraldService.instance();
         return Json.fields("enabled", enabled, "bound", bound, "mode", KeyPolicy.shortcutModeKey(RemoteShortcutHost.mode(c)),
                 "target", RemoteShortcutHost.targetsHud(c) ? "hud" : "monitor", "filtering", filters,
+                "filter_reason", reason,
                 "keys", herald == null ? 0 : herald.storedRemoteKeys().size(),
                 "active", herald == null ? 0 : herald.activeRemoteKeys().size(), "provider", "addon");
     }
@@ -159,6 +166,8 @@ final class RemoteBridgeHost {
         death = null;
         supportedModes = 0;
         filtering = false;
+        filterReason = null;
+        announcedHolds.clear();
         if (capture != null) capture.completeExceptionally(new IllegalStateException("shortcut off"));
         for (CompletableFuture<Boolean> nav : new ArrayList<>(pendingNav.values()))
             nav.completeExceptionally(new IllegalStateException("shortcut off"));
@@ -195,6 +204,7 @@ final class RemoteBridgeHost {
                     if (sid == 0 || sid != sessionId) return;
                     supportedModes = data.getInt(KEY_SUPPORTED_MODES, 0);
                     filtering = data.getBoolean(KEY_FILTERING, false);
+                    filterReason = data.getString(KEY_FILTER_REASON);
                 }
                 break;
             case MSG_TRIGGER_CLASSIC:
@@ -264,7 +274,8 @@ final class RemoteBridgeHost {
             if (!sameSession(sid)) return; // MSG_BYE, death or unbind while this waited: nobody to answer.
             boolean took = false;
             HeraldService service = HeraldService.instance();
-            if (service != null && !RemoteShortcutHost.builtinDeclared(app) && configCurrent(app, service, sid, gen)
+            if (service != null && !RemoteShortcutHost.builtinDeclared(app) && !RemoteShortcutHost.paused(app)
+                    && configCurrent(app, service, sid, gen)
                     && RemoteShortcutHost.mode(app) != 0 && targetHud == RemoteShortcutHost.targetsHud(app)
                     && SystemClock.elapsedRealtime() < deadline) {
                 if (targetHud) {
@@ -296,7 +307,7 @@ final class RemoteBridgeHost {
         MAIN.post(() -> {
             if (!sameSession(sid)) return;
             HeraldService service = HeraldService.instance();
-            if (service == null || RemoteShortcutHost.builtinDeclared(app)) return;
+            if (service == null || RemoteShortcutHost.builtinDeclared(app) || RemoteShortcutHost.paused(app)) return;
             if (gen == 0 || gen != configGen || lastConfigDigest == null) return;
             HeraldService.RemoteKeySet set = service.remoteKeySet();
             if (rev != set.revision) return;
@@ -315,7 +326,15 @@ final class RemoteBridgeHost {
                     if (parked != null) service.focusParkedMonitor(parked);
                     break;
                 case "event":
-                    // "gesture", not "type": EventLog.add sets the envelope's type to remote.key.
+                    synchronized (LOCK) {
+                        if (sid != sessionId) return;
+                        if ("long_press_start".equals(gesture)) {
+                            announcedHolds.retainAll(set.keys);
+                            announcedHolds.add(mapping);
+                        } else if ("long_press_end".equals(gesture)) {
+                            announcedHolds.remove(mapping);
+                        }
+                    }
                     Map<String, Object> fields = Json.fields("key", mapping.id, "name", mapping.name, "gesture", gesture);
                     if (gesture.equals("multi_press")) fields.put("count", 2);
                     service.events().add("remote.key", fields);
@@ -395,17 +414,38 @@ final class RemoteBridgeHost {
         MAIN.post(() -> sendConfig(app, force));
     }
 
+    /** Main thread. Advance the generation even for a rapid pause/resume before the next render. */
+    static void pauseChanged(Context c, boolean paused) {
+        if (paused) {
+            CompletableFuture<Map<String, Object>> pending;
+            java.util.List<RemoteKeys.Mapping> ending;
+            synchronized (LOCK) {
+                pending = capture;
+                ending = new ArrayList<>(announcedHolds);
+                announcedHolds.clear();
+            }
+            if (pending != null) pending.completeExceptionally(new IllegalStateException(RemoteKeys.PAUSED));
+            HeraldService service = HeraldService.instance();
+            if (service != null) {
+                for (RemoteKeys.Mapping m : ending) if (service.activeRemoteKeys().contains(m))
+                    service.events().add("remote.key", Json.fields("key", m.id, "name", m.name, "gesture", "long_press_end"));
+            }
+        }
+        sendConfig(c.getApplicationContext(), false);
+    }
+
     /** One config as it would be sent now, with the digest that says whether it changed. */
     private static final class ConfigSnapshot {
-        final boolean active;
+        final boolean active, paused;
         final String reason, parkedKey, keys, digest;
         final int mode;
         final boolean targetHud, hudReady;
         final long revision;
 
-        ConfigSnapshot(long sid, boolean active, String reason, int mode, boolean targetHud, boolean hudReady,
+        ConfigSnapshot(long sid, boolean active, boolean paused, String reason, int mode, boolean targetHud, boolean hudReady,
                 String parkedKey, long revision, String keys) {
             this.active = active;
+            this.paused = paused;
             this.reason = reason;
             this.mode = mode;
             this.targetHud = targetHud;
@@ -413,7 +453,7 @@ final class RemoteBridgeHost {
             this.parkedKey = parkedKey;
             this.revision = revision;
             this.keys = keys;
-            digest = sid + "|" + active + "|" + reason + "|" + mode + "|" + targetHud + "|" + hudReady + "|"
+            digest = sid + "|" + active + "|" + paused + "|" + reason + "|" + mode + "|" + targetHud + "|" + hudReady + "|"
                     + parkedKey + "|" + revision + "|" + keys;
         }
     }
@@ -423,19 +463,21 @@ final class RemoteBridgeHost {
         boolean builtin = RemoteShortcutHost.builtinDeclared(c);
         boolean active = !builtin && service != null;
         String reason = builtin ? REASON_BUILTIN_ACTIVE : service == null ? REASON_STOPPED : REASON_NONE;
-        int mode = RemoteShortcutHost.mode(c);
-        boolean targetHud = RemoteShortcutHost.targetsHud(c);
+        // Older peers ignore KEY_PAUSED. Leave no keys, mode or target for them to act on.
+        boolean paused = active && RemoteShortcutHost.paused(c);
+        int mode = paused ? 0 : RemoteShortcutHost.mode(c);
+        boolean targetHud = !paused && RemoteShortcutHost.targetsHud(c);
         String keys = "[]", parkedKey = null;
         boolean hudReady = false;
         long revision = 0;
-        if (active) {
+        if (active && !paused) {
             HeraldService.RemoteKeySet set = service.remoteKeySet();
             revision = set.revision;
             keys = Json.stringify(RemoteKeys.toJson(service.activeRemoteKeys(set)));
             parkedKey = service.overlayAllowed() ? service.parkedMonitorKey() : null;
             hudReady = service.canOpenHud();
         }
-        return new ConfigSnapshot(sid, active, reason, mode, targetHud, hudReady, parkedKey, revision, keys);
+        return new ConfigSnapshot(sid, active, paused, reason, mode, targetHud, hudReady, parkedKey, revision, keys);
     }
 
     private static void sendConfig(Context c, boolean force) {
@@ -449,6 +491,7 @@ final class RemoteBridgeHost {
         data.putLong(KEY_SESSION_ID, sid);
         data.putLong(KEY_CONFIG_GEN, gen);
         data.putBoolean(KEY_ACTIVE, now.active);
+        data.putBoolean(KEY_PAUSED, now.paused);
         data.putString(KEY_INACTIVE_REASON, now.reason);
         data.putInt(KEY_MODE, now.mode);
         data.putBoolean(KEY_TARGET_HUD, now.targetHud);
@@ -467,21 +510,10 @@ final class RemoteBridgeHost {
     static Map<String, Object> learn(Context context, long timeoutMs) {
         CompletableFuture<Map<String, Object>> pending = beginCapture(context, false, timeoutMs);
         Context app = context.getApplicationContext();
-        try {
-            MAIN.post(() -> {
-                if (!pending.isDone()) Toast.makeText(app, "Press the remote button you want to add.", Toast.LENGTH_LONG).show();
-            });
-            return pending.get(timeoutMs, TimeUnit.MILLISECONDS);
-        } catch (TimeoutException late) {
-            throw new Api.Failure(408, "no key");
-        } catch (InterruptedException stopped) {
-            Thread.currentThread().interrupt();
-            throw new Api.Failure(408, "no key");
-        } catch (ExecutionException unbound) {
-            throw new Api.Failure(409, "shortcut off");
-        } finally {
-            pending.cancel(false);
-        }
+        MAIN.post(() -> {
+            if (!pending.isDone()) Toast.makeText(app, "Press the remote button you want to add.", Toast.LENGTH_LONG).show();
+        });
+        return Api.awaitRemoteKey(pending, timeoutMs);
     }
 
     /** One capture (learn or the Settings button test) per session; it ends the add-on's capture whenever it ends. */
@@ -489,6 +521,7 @@ final class RemoteBridgeHost {
         CompletableFuture<Map<String, Object>> pending = new CompletableFuture<>();
         long sid, id;
         synchronized (LOCK) {
+            if (RemoteShortcutHost.paused(context)) throw new Api.Failure(409, RemoteKeys.PAUSED);
             if (sessionId == 0) throw new Api.Failure(409, "shortcut off");
             if (capture != null) throw new Api.Failure(409, "learning");
             sid = sessionId;
@@ -504,13 +537,9 @@ final class RemoteBridgeHost {
                 }
             }
             // Timed out, cancelled or dismissed: the add-on stops holding the next key.
-            if (result == null) {
-                Bundle cancel = new Bundle();
-                cancel.putLong(KEY_SESSION_ID, sid);
-                cancel.putLong(KEY_CAPTURE_ID, id);
-                send(sid, MSG_LEARN_CANCEL, cancel);
-            }
+            if (result == null) cancelCapture(sid, id);
         });
+        if (pending.isDone()) return pending;
         Bundle start = new Bundle();
         start.putLong(KEY_SESSION_ID, sid);
         start.putLong(KEY_CAPTURE_ID, id);
@@ -520,7 +549,16 @@ final class RemoteBridgeHost {
             pending.completeExceptionally(new IllegalStateException("shortcut off"));
             throw new Api.Failure(409, "shortcut off");
         }
+        // Pause may have canceled this capture on the main thread just before START was sent.
+        if (pending.isCompletedExceptionally()) cancelCapture(sid, id);
         return pending;
+    }
+
+    private static void cancelCapture(long sid, long id) {
+        Bundle cancel = new Bundle();
+        cancel.putLong(KEY_SESSION_ID, sid);
+        cancel.putLong(KEY_CAPTURE_ID, id);
+        send(sid, MSG_LEARN_CANCEL, cancel);
     }
 
     // ---- Navigation ----

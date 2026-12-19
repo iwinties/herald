@@ -8,6 +8,10 @@ interface Backend {
     String pinSha256();
     int tlsFailures();
     Map<String, Object> statusFields();
+    /** Bounded memory-only media and platform diagnostics (herald_diag_v1), or null when unavailable. */
+    default Map<String, Object> diagnostics() { return null; }
+    /** Runs a bounded offline media diagnostics self-test probe (herald_diag_v1). */
+    default Map<String, Object> runDiagnosticsProbe() { throw new Api.Failure(404, "not available"); }
     /** Announcement outputs this TV can play to right now: "speaker", "tv", both or neither. */
     default java.util.List<String> availableOutputs() { return java.util.Collections.emptyList(); }
     EventLog events();
@@ -38,6 +42,8 @@ interface Backend {
     default java.util.List<String> downloadedFonts() { return java.util.Collections.emptyList(); }
     /** {revision, keys, learning, pro_required} (PLAN-20261209-remote-key-triggers T02). */
     Map<String, Object> remoteKeys();
+    /** Suspend interception without changing the learned list or classic mode. */
+    void pauseRemoteKeys(boolean paused);
     /** Replaces the learned key list; body is exactly {revision, keys}. Returns the new document. */
     Map<String, Object> putRemoteKeys(Map<String, Object> body);
     /** Waits up to timeoutSeconds for one remote key: {ok, key_code, key_name, device, device_name}. */

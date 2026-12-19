@@ -21,6 +21,7 @@ def household(priv):
             "tv again": {"iat": CUTOFF + 1},
             "monthly": {"iat": CUTOFF, "companion": True, "exp": now + 1000},
             "monthly twin": {"iat": CUTOFF + 1, "companion": True, "exp": now + 1000},
+            "tv monthly": {"iat": CUTOFF, "exp": now + 1000},
             "renewed": {"iat": CUTOFF, "companion": True, "exp": now + 2000},
             "tv subscription": {"iat": CUTOFF, "exp": now + 3000},
         }.items()
@@ -179,6 +180,30 @@ async def sync(hass, a, b, pro, priv):
     await settle("full")
     assert pushes(b)[-1] == "full", pushes(b)
     print("PASS a TV's better license replaces Home Assistant's saved subscription and reaches the other TVs")
+
+    # Equal-expiry subscription upgrade adding Companion Pro pushes to paired TVs, while shorter expiries do not.
+    assert await pro.async_save_stored_token(hass, None, user_cleared=True) is True
+    a.install_license(sold["tv monthly"])
+    b.install_license(sold["tv monthly"])
+    await until(lambda: drained() and boxes[0].data.get("companion_pro") is False and boxes[1].data.get("companion_pro") is False)
+    assert await pro.async_save_stored_token(hass, sold["tv monthly"]) is True
+    await settle("tv monthly")
+    monthly_claims = pro.verify_license_token(sold["monthly"])
+    tv_monthly_claims = pro.verify_license_token(sold["tv monthly"])
+    assert pro._box_needs_license(boxes[1], tv_monthly_claims) is False
+    assert pro._box_needs_license(boxes[1], monthly_claims) is True
+    # Shorter-expiry Companion Pro subscription must NOT replace a longer-expiry TV-only subscription.
+    longer_box = type("FakeBox", (), {"data": {"pro": True, "companion_pro": False, "pro_expires_at": monthly_claims["exp"] + 2000}})()
+    assert pro._box_needs_license(longer_box, monthly_claims) is False
+    # Pushing equal-expiry Companion Pro upgrade from TV A upgrades TV B and settles with no repeat push.
+    a.install_license(sold["monthly"])
+    await settle("monthly")
+    assert pushes(b)[-1] == "monthly" and boxes[1].data["companion_pro"] is True, pushes(b)
+    assert pro._box_needs_license(boxes[1], monthly_claims) is False
+    # Restore both TVs to permanent "full" before legacy pre-0.9 tests below.
+    a.install_license(sold["full"])
+    await settle("full")
+    print("PASS equal-expiry Companion Pro subscription upgrade pushes to paired TVs and rejects shorter expiries")
 
     # A TV before 0.9 has no expiry or Companion Pro in its status. Home Assistant asks GET /v1/license.
     a.flags.pop("companion_pro", None)

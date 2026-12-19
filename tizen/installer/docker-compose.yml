@@ -1,0 +1,16 @@
+services:
+  herald-tizen-installer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: herald-tizen-installer
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      HERALD_TIZEN_DATA_DIR: /data
+    volumes:
+      - herald_tizen_data:/data
+    command: ["serve", "--bind", "127.0.0.1", "--port", "8799", "--data-dir", "/data"]
+
+volumes:
+  herald_tizen_data:

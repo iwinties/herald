@@ -26,7 +26,7 @@ Ready for a turnkey doorbell workflow? Copy the [AI doorbell summary and 30-minu
 
 ## Try Herald 0.8.0
 
-[Center the light or place a single motif](#move-the-artwork) · [Preview all 20 new Looks](STYLES.md#named-looks) · [Try one doorbell reply across rooms](STUDIO_RECIPES.md)
+[Center the light or place a single motif](#move-the-artwork) · [Preview all 74 Looks](STYLES.md#named-looks) · [Try one doorbell reply across rooms](STUDIO_RECIPES.md)
 
 [Try the four patterned Looks](#try-the-new-looks), [add moving light and buttons](#try-moving-light-and-buttons) or [resize a glass effect](#resize-a-glass-effect). In Studio, choose **Compare with Free** before saving.
 
@@ -303,11 +303,82 @@ data:
 
 [See the equivalent TV API requests](API.md#position-effects-and-patterns) or [place artwork on a Quick Control](QUICK_CONTROLS.md#choose-a-starting-point).
 
+## Recolor a sculpted Look or use radial Quick Controls
+
+[Try the same lamp in all three views](https://herald.tbrkr.co/#looks). Start at 70% in Aperture, move right to the shades and choose **Dim to 15%**. Select **Chip** to see the new reading. **Card** shows **Dim** and **Turn off**. Only the preview changes.
+
+For a quiet notification, use Odeon with the same two buttons. The TV reports button events. Connect them to your own automation if you want them to control a light.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: lamp_example
+  title: Lamps
+  message: "Living room · 70%"
+  icon: mdi:lightbulb
+  look: odeon
+  style:
+    motif_motion: still
+  buttons:
+    - {id: dim, label: Dim, action: event}
+    - {id: turn_off, label: Turn off, action: event}
+```
+
+Change the primary color on Index to plum. These examples require Pro on a TV with `look_motifs_v1`. Replace the example notification entity with your TV’s entity.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  title: Movie night
+  message: Dim the lamps and close the shades?
+  look: index
+  style:
+    motif_color: "#803AA6"
+```
+
+Use a translucent pine background on Whisper. The opacity applies to the surface so the message stays readable.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  look: whisper
+  title: Laundry is ready
+  style:
+    background: "#153732"
+    opacity: 85
+```
+
+Change Cobalt’s blue background to vermilion while keeping its pale accent.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  look: cobalt
+  title: Front door
+  message: Delivery at the porch
+  style:
+    background: "#B73520"
+```
+
+This next action changes the saved Quick Controls panel. Use `layout: look` to follow a Look’s suggested arrangement or select `radial` explicitly for Aperture.
+
+```yaml
+action: herald.set_quick_controls
+data:
+  entity_id: notify.living_room_tv
+  look: aperture
+  layout: radial
+```
+
 ## Choose a Look or reply with the remote
 
-[![The original 24 Herald Looks, including the Quick Controls HUD, side by side](images/default-looks.webp)](STYLES.md#named-looks)
+[![Aperture Quick Controls with a lamp at 70%](images/looks/studio-aperture.webp)](https://herald.tbrkr.co/#looks)
 
-[See all 44 Looks](STYLES.md#named-looks).
+[See all 74 Looks](STYLES.md#named-looks).
 
 **Minimal** works for a quiet lighting update. **Alert** brings a leak warning to the center. **Paper Note** gives reminders a light background and outlined actions. Any Look can use a different placement or transition. [Compare button finishes, shapes and focus states](STYLES.md#buttons-and-playback) · [Mark a reminder done](../examples/home-assistant.md#mark-a-reminder-done-from-the-tv-remote)
 

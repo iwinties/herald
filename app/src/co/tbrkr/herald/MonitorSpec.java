@@ -123,7 +123,7 @@ final class MonitorSpec {
             card.put("buttons", video.containsKey("buttons")
                     ? monitorButtons(video.remove("buttons")) : sharedButtons);
             for (String field : video.keySet())
-                if (!Arrays.asList("url","whep","webrtc","mjpeg","snapshot","tcp","muted","timeout","preview","cert_sha256","decoder","buffer_ms","headers","crop").contains(field))
+                if (!Arrays.asList("url","whep","webrtc","mjpeg","snapshot","tcp","muted","timeout","preview","cert_sha256","decoder","buffer_ms","headers","crop","fallback","tls_insecure","push").contains(field))
                     throw CardSpec.bad("streams");
             if (name != null && (!(name instanceof String) || ((String)name).trim().isEmpty()))
                 throw CardSpec.bad("streams");

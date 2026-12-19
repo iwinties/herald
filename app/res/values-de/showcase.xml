@@ -1,47 +1,9 @@
 <resources>
-    <!-- Caption, title, message, then the buttons in the order defined by SettingsModel. -->
-    <string-array name="showcase_aurora_glass">
-        <item>Mattglas mit Polarlicht und Glastasten</item>
-        <item>Haustür</item>
-        <item>Ein Paket wird vor der Haustür abgestellt.</item>
-        <item>Ich komme</item>
-        <item>Abstellen</item>
-        <item>In 30 Min.</item>
-        <item>Schließen</item>
-    </string-array>
-    <string-array name="showcase_glass_orchid">
-        <item>Animierte Glasblüte und Serifenschrift</item>
+    <string-array name="showcase_lamps">
+        <item>Live-Vorschau</item>
+        <item>Lampen</item>
         <item>Wohnzimmer</item>
-        <item>Abendlicht an. Lampen auf 25 %, Außenlicht an.</item>
-        <item>Kinomodus</item>
-        <item>Heller</item>
-        <item>Alles aus</item>
-    </string-array>
-    <string-array name="showcase_northern_lights">
-        <item>Bewegtes Polarlicht und ovale Tasten</item>
-        <item>Paket da</item>
-        <item>Zwei Pakete am Seitentor. Das Tor ist zu.</item>
-        <item>Türkamera</item>
-        <item>Tor öffnen</item>
-        <item>In 15 Min.</item>
-        <item>Schließen</item>
-    </string-array>
-    <string-array name="showcase_marquee">
-        <item>Lauflichtrahmen und Neontasten</item>
-        <item>Filmabend</item>
-        <item>Licht gedimmt, Jalousien zu, lautlos.</item>
-        <item>Pause</item>
-        <item>Licht 40 %</item>
-        <item>Untertitel</item>
-        <item>Ton</item>
-        <item>Schließen</item>
-    </string-array>
-    <string-array name="showcase_levitate">
-        <item>Schwebende Glasflächen und Festbreitenschrift</item>
-        <item>Solarstrom und Akku</item>
-        <item>4,8 kW vom Dach. Akku bei 94 %, Einspeisung aktiv.</item>
-        <item>Energie</item>
-        <item>Auto laden</item>
-        <item>Schließen</item>
+        <item>Dimmen</item>
+        <item>Ausschalten</item>
     </string-array>
 </resources>

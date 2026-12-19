@@ -5,8 +5,8 @@ from homeassistant.helpers import issue_registry as ir
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import adb_remote, pro, webrtc
-from .coordinator import Box
+from . import adb_remote, pro, push_stream, webrtc
+from .coordinator import Box, offline_warnings_enabled
 from .preview import PreviewView
 from .quick_controls import QuickControls, owned_store_for
 from .services import register, update_snapshots
@@ -76,7 +76,7 @@ async def async_setup_entry(hass, entry):
     box.quick_controls = QuickControls(hass, box)
     await pro.async_sync_box_on_start(hass, box)
     await box.quick_controls.async_start()
-    adb_remote.setup(box)
+    box.adb_remote = adb_remote.setup(box)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     return True
 
@@ -86,6 +86,8 @@ async def _options_updated(hass, entry):
         return
     box = entry.runtime_data
     box.async_update_listeners()
+    if not offline_warnings_enabled(entry):
+        ir.async_delete_issue(hass, DOMAIN, box.issue_id())
     if isinstance(box.data, dict):
         # Turning ADB on makes an open overlay_missing or shortcut_off repair fixable right away.
         box._check_overlay(box.data)
@@ -110,7 +112,10 @@ async def async_unload_entry(hass, entry):
             box.event_task.cancel()
         if getattr(box, "quick_controls", None):
             box.quick_controls.async_stop()
+        if getattr(box, "adb_remote", None):
+            box.adb_remote.stop()
         await webrtc.shutdown(box)
+        await push_stream.shutdown(box)
         hass.data[DOMAIN]["boxes"].pop(box.device_id, None)
         update_snapshots(hass)
         return True
