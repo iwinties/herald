@@ -60,11 +60,19 @@ final class SecondSetMotifs {
                 cy + (float)Math.sin(angle) * r * .72f, fill, Math.max(1.8f, r * .11f));
     }
 
+    private static void addStampMark(LookMotif.DrawList dl, float x, float y, float size, int bgCol, int barCol) {
+        dl.rect(x, y, size, size, 1f, bgCol, 0, 0f);
+        float bw = Math.max(1.5f, size * 0.11f);
+        float pad = size * 0.17f;
+        float gap = (size - pad * 2f - bw * 3f) / 2f;
+        for (int j = 0; j < 3; j++) {
+            dl.rect(x + pad + j * (bw + gap), y + pad, bw, size - pad * 2f, 0f, barCol, 0, 0f);
+        }
+    }
+
     private static void addCornerMarks(LookMotif.DrawList dl, float x, float y, float w, float h, int stroke, float len, float sw) {
-        float l = Math.min(len, Math.min(w, h) * 0.35f);
-        dl.path(new float[]{x, x, x + l}, new float[]{y + l, y, y}, false, 0, stroke, sw);
-        dl.path(new float[]{x + w - l, x + w, x + w}, new float[]{y, y, y + l}, false, 0, stroke, sw);
-        dl.path(new float[]{x, x, x + l}, new float[]{y + h - l, y + h, y + h}, false, 0, stroke, sw);
+        float l = Math.min(len, Math.min(w * 0.28f, h * 0.38f));
+        dl.path(new float[]{x + l, x, x}, new float[]{y, y, y + l}, false, 0, stroke, sw);
         dl.path(new float[]{x + w - l, x + w, x + w}, new float[]{y + h, y + h, y + h - l}, false, 0, stroke, sw);
     }
 
@@ -78,14 +86,17 @@ final class SecondSetMotifs {
 
     private static void addWaveGlyph(LookMotif.DrawList dl, float cx, float cy, float span, int stroke, float sw) {
         int steps = 12;
-        float[] xs = new float[steps + 1];
-        float[] ys = new float[steps + 1];
-        for (int i = 0; i <= steps; i++) {
-            float t = i / (float) steps;
-            xs[i] = cx - span / 2f + span * t;
-            ys[i] = cy + (float) Math.sin(t * Math.PI * 2.0) * (span * 0.16f);
+        for (int j = 0; j < 3; j++) {
+            float yOff = cy + (j - 1) * (span * 0.24f);
+            float[] xs = new float[steps + 1];
+            float[] ys = new float[steps + 1];
+            for (int i = 0; i <= steps; i++) {
+                float t = i / (float) steps;
+                xs[i] = cx - span / 2f + span * t;
+                ys[i] = yOff - (float) Math.sin(t * Math.PI * 2.0) * (span * 0.16f);
+            }
+            dl.path(xs, ys, false, 0, stroke, sw);
         }
-        dl.path(xs, ys, false, 0, stroke, sw);
     }
 
     private static void addCoveWaves(LookMotif.DrawList dl, float x, float y, float w, float h,
@@ -158,8 +169,10 @@ final class SecondSetMotifs {
                 float w = dl.width, h = dl.height;
                 dl.rect(1f, 1f, w - 2f, h - 2f, h * 0.36f, p.bgArgb, LookMotif.opaque(p.edge), 1.2f);
                 float x0 = Math.max(36f, w * 0.22f), span = Math.max(20f, w - x0 - 16f), y = h - Math.max(10f, h * 0.17f);
-                dl.segment(x0, y, x0 + span, y, LookMotif.opaque(p.quiet), 1.6f);
-                dl.circle(x0 + (span * lvl.level) / 100f, y, 4.4f, LookMotif.opaque(p.primary), 0, 0f);
+                float fillW = (span * lvl.level) / 100f;
+                dl.rect(x0, y - 1.2f, span, 2.4f, 1.2f, LookMotif.opaque(p.quiet), 0, 0f);
+                if (fillW > 0f) dl.rect(x0, y - 1.2f, fillW, 2.4f, 1.2f, LookMotif.opaque(p.accent), 0, 0f);
+                dl.circle(x0 + fillW, y, 4.0f, LookMotif.opaque(p.accent), 0, 0f);
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
                 float w = dl.width, h = dl.height, railX = Math.max(20f, w * 0.075f);
@@ -181,7 +194,7 @@ final class SecondSetMotifs {
         });
 
         // 17. Sidecar
-        LookMotif.register("sidecar", new Base(0xF6FCFF, 0x047394, 0x092B43, 0xDCEFF6, 0x3596B2, "column") {
+        LookMotif.register("sidecar", new Base(0xF6FCFF, 0x047394, 0x092B43, 0xDCEFF6, 0x59C6C8, "column") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, sideW = Math.max(64f, Math.min(108f, w * 0.18f));
                 float gap = Math.max(7f, w * 0.015f), r = Math.min(18f, h * 0.08f);
@@ -189,9 +202,9 @@ final class SecondSetMotifs {
                 dl.rect(sideW + gap, 0f, w - sideW - gap, h, r, p.bgArgb, LookMotif.opaque(p.edge), 1.4f);
             }
             @Override public void buildChip(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
-                float w = dl.width, h = dl.height, side = Math.max(40f, Math.min(h, w * 0.28f)), gap = 6f, r = Math.min(14f, h * 0.25f);
+                float w = dl.width, h = dl.height, side = Math.max(40f, Math.min(h, w * 0.28f)), gap = 6f, r = Math.min(14f, h * 0.2f);
                 dl.rect(0f, 0f, side, h, r, LookMotif.opaque(p.accent), 0, 0f);
-                dl.rect(side + gap, 0f, Math.max(20f, w - side - gap), h, r, p.bgArgb, LookMotif.opaque(p.edge), 1.2f);
+                dl.rect(side + gap, 0f, Math.max(20f, w - side - gap), h, r, p.bgArgb, LookMotif.opaque(p.accent), 2.2f);
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
                 dl.rect(1f, 1f, dl.width - 2f, Math.min(61f, dl.height), 12f, p.bgArgb, LookMotif.opaque(p.edge), 1.2f);
@@ -205,12 +218,11 @@ final class SecondSetMotifs {
         });
 
         // 18. Proof
-        LookMotif.register("proof", new Base(0xF4F4ED, 0x20221F, 0x212220, 0xDADBD4, 0x4E504B, "column") {
+        LookMotif.register("proof", new Base(0xF4F4ED, 0x20221F, 0x212220, 0xDADBD4, 0x797E75, "column") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, st = Math.max(18f, Math.min(28f, h * 0.12f));
                 dl.rect(1.5f, 1.5f, w - 3f, h - 3f, 2f, p.bgArgb, LookMotif.opaque(p.ink), 3f);
-                dl.rect(20f, 18f, st, st, 0f, LookMotif.opaque(p.accent), 0, 0f);
-                dl.circle(20f + st / 2f, 18f + st / 2f, st * 0.28f, LookMotif.opaque(p.onA), 0, 0f);
+                addStampMark(dl, 20f, 18f, st, LookMotif.opaque(p.accent), LookMotif.opaque(p.onA));
                 dl.segment(20f, 26f + st, w - 20f, 26f + st, LookMotif.opaque(p.ink), 1.8f);
             }
             @Override public void buildChip(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
@@ -220,8 +232,10 @@ final class SecondSetMotifs {
                 dl.rect(w - valW + 5f, 10f, valW - 15f, h - 20f, 2f, LookMotif.opaque(LookMotif.mix(p.bg, p.ink, 0.085f)), 0, 0f);
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
-                dl.rect(1.5f, 1.5f, dl.width - 3f, dl.height - 3f, 2f, p.bgArgb, LookMotif.opaque(p.ink), 3f);
-                if (dl.headerRuleY > 0) dl.segment(18f, dl.headerRuleY, dl.width - 18f, dl.headerRuleY, LookMotif.opaque(p.ink), 1.8f);
+                float st = 22f;
+                dl.rect(1.5f, 1.5f, dl.width - 3f, dl.height - 3f, 2f, p.bgArgb, LookMotif.opaque(p.ink), 2.8f);
+                addStampMark(dl, dl.width - st - 18f, 14f, st, LookMotif.opaque(p.accent), LookMotif.opaque(p.onA));
+                if (dl.headerRuleY > 0) dl.segment(16f, dl.headerRuleY, dl.width - 16f, dl.headerRuleY, LookMotif.opaque(p.ink), 1.8f);
             }
             @Override public void buildTile(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, int idx, boolean focused, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, divX = Math.max(36f, Math.min(48f, w * 0.16f));
@@ -229,12 +243,12 @@ final class SecondSetMotifs {
                 dl.rect(0f, 0f, w, h, 0f, focused ? LookMotif.opaque(p.accent) : p.bgArgb, 0, 0f);
                 dl.number(idx + 1, divX * 0.5f, h * 0.5f, Math.min(divX * .55f, Math.max(12f, h * .28f)), col);
                 dl.segment(divX, h * 0.2f, divX, h * 0.8f, col, 1.3f);
-                dl.segment(0f, h - 1f, w, h - 1f, LookMotif.opaque(p.edge), 1.1f);
+                dl.segment(6f, h - 1f, w - 6f, h - 1f, LookMotif.opaque(p.ink), 1.5f);
             }
         });
 
         // 19. Lowlight
-        LookMotif.register("lowlight", new Base(0x211319, 0xFFAB87, 0xFFE5D6, 0x392329, 0xD28E6C, "column") {
+        LookMotif.register("lowlight", new Base(0x211319, 0xFFAB87, 0xFFE5D6, 0x392329, 0xED734D, "column") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, r = Math.max(22f, Math.min(36f, h * 0.16f));
                 dl.rect(1f, 1f, w - 2f, h - 2f, 20f, p.bgArgb, LookMotif.opaque(p.edge), 1.4f);
@@ -262,7 +276,7 @@ final class SecondSetMotifs {
         });
 
         // 20. Bookmark
-        LookMotif.register("bookmark", new Base(0x132849, 0xF2DB91, 0xFFF8E8, 0x20375E, 0xD2A96C, "column") {
+        LookMotif.register("bookmark", new Base(0x132849, 0xF2DB91, 0xFFF8E8, 0x203657, 0xB7CDEB, "column") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, rw = Math.max(42f, Math.min(62f, w * 0.11f)), rh = Math.max(66f, Math.min(98f, h * 0.42f));
                 dl.rect(1f, 1f, w - 2f, h - 2f, 7f, p.bgArgb, LookMotif.opaque(p.quiet), 1.8f);
@@ -274,7 +288,8 @@ final class SecondSetMotifs {
                 addRibbon(dl, 14f, 1f, rw, rh, LookMotif.opaque(p.accent));
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
-                dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 7f, p.bgArgb, LookMotif.opaque(p.quiet), 1.8f);
+                dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 8f, p.bgArgb, LookMotif.opaque(p.quiet), 1.6f);
+                if (dl.headerRuleY > 0) dl.segment(18f, dl.headerRuleY, dl.width - 18f, dl.headerRuleY, LookMotif.opaque(p.quiet), 1.5f);
             }
             @Override public void buildTile(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, int idx, boolean focused, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, rw = Math.min(40f, h * 0.7f);
@@ -287,7 +302,7 @@ final class SecondSetMotifs {
         });
 
         // 21. Selvedge
-        LookMotif.register("selvedge", new Base(0x3B516E, 0xDF8348, 0xFCFCFB, 0x4E6887, 0xA8C1DF, "grid") {
+        LookMotif.register("selvedge", new Base(0x293953, 0xFFB680, 0xFFF8E8, 0x394C6E, 0x90AACE, "grid") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, ps = Math.max(40f, Math.min(58f, h * 0.25f));
                 dl.gradRect(1f, 1f, w - 2f, h - 2f, 18f,
@@ -301,17 +316,23 @@ final class SecondSetMotifs {
                 dl.segment(22f + ps * .33f, 20f + ps * .67f, 22f + ps * .67f, 20f + ps * .33f, LookMotif.opaque(p.onA), 2.6f);
             }
             @Override public void buildChip(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
-                float w = dl.width, h = dl.height, ps = Math.max(28f, h - 18f);
-                dl.rect(1f, 1f, w - 2f, h - 2f, 14f, p.bgArgb, LookMotif.opaque(p.quiet), 1.6f);
-                dl.dashedRect(6f, 6f, w - 12f, h - 12f, 10f, LookMotif.opaque(LookMotif.mix(p.bg, p.ink, 0.5f)), 1.2f, 5f, 4f);
-                dl.rect(11f, (h - ps) / 2f, ps, ps, 8f, LookMotif.opaque(p.accent), 0, 0f);
+                float w = dl.width, h = dl.height, ps = Math.max(28f, h * 0.56f), py = (h - ps) / 2f;
+                dl.rect(1f, 1f, w - 2f, h - 2f, 16f, p.bgArgb, LookMotif.opaque(p.quiet), 1.6f);
+                dl.dashedRect(7f, 7f, w - 14f, h - 14f, 10f, LookMotif.opaque(LookMotif.mix(p.bg, p.ink, 0.48f)), 1.2f, 5f, 4f);
+                dl.rect(14f, py + 2f, ps, ps, 8f, LookMotif.opaque(p.deep), 0, 0f);
+                dl.rect(14f, py, ps, ps, 8f, LookMotif.opaque(p.accent), 0, 0f);
+                dl.dashedRect(17f, py + 3f, ps - 6f, ps - 6f, 5f, LookMotif.opaque(LookMotif.mix(p.accent, p.onA, 0.55f)), 1.0f, 4f, 3f);
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
                 float w = dl.width, h = dl.height;
-                dl.gradRect(1f, 1f, w - 2f, h - 2f, 22f,
+                dl.gradRect(1f, 1f, w - 2f, h - 2f, 18f,
                         new int[]{LookMotif.argbByte(LookMotif.mix(p.bg, p.ink, 0.08f), p.alpha), p.bgArgb, LookMotif.argbByte(p.deep, p.alpha)},
                         new float[]{0f, 0.55f, 1f}, LookMotif.opaque(p.quiet), 1.8f);
-                dl.dashedRect(9f, 9f, w - 18f, h - 18f, 15f, LookMotif.opaque(LookMotif.mix(p.bg, p.ink, 0.5f)), 1.4f, 6f, 5f);
+                dl.dashedRect(9f, 9f, w - 18f, h - 18f, 12f, LookMotif.opaque(LookMotif.mix(p.bg, p.ink, 0.48f)), 1.4f, 6f, 5f);
+                dl.circle(w - 48f, 28f, 5.5f, LookMotif.opaque(p.primary), LookMotif.opaque(p.deep), 1.8f);
+                dl.circle(w - 50f, 26f, 1.8f, LookMotif.opaque(p.paper), 0, 0f);
+                dl.circle(w - 28f, 28f, 5.5f, LookMotif.opaque(p.primary), LookMotif.opaque(p.deep), 1.8f);
+                dl.circle(w - 30f, 26f, 1.8f, LookMotif.opaque(p.paper), 0, 0f);
             }
             @Override public void buildTile(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, int idx, boolean focused, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height;
@@ -324,12 +345,17 @@ final class SecondSetMotifs {
         });
 
         // 22. Mist
-        LookMotif.register("mist", new Base(0xFCECD9, 0x623676, 0x392543, 0xF3D4BD, 0xDFBFE8, "grid") {
+        LookMotif.register("mist", new Base(0xE9E7FB, 0x51418E, 0x25204D, 0xF4F3FD, 0xFEB8A4, "grid") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, r = Math.min(38f, h * 0.2f), br = Math.max(18f, Math.min(24f, h * 0.12f));
                 dl.gradRect(1f, 1f, w - 2f, h - 2f, r,
-                        new int[]{LookMotif.argbByte(LookMotif.mix(p.bg, p.alt, 0.69f), p.alpha), p.bgArgb, LookMotif.argbByte(LookMotif.mix(p.bg, p.accent, 0.23f), p.alpha)},
-                        new float[]{0f, 0.62f, 1f}, LookMotif.opaque(p.paper), 2.2f);
+                        new int[]{
+                                LookMotif.argbByte(LookMotif.mix(p.bg, p.alt, 0.69f), p.alpha),
+                                LookMotif.argbByte(LookMotif.mix(p.bg, p.alt, 0.19f), p.alpha),
+                                p.bgArgb,
+                                LookMotif.argbByte(LookMotif.mix(p.bg, p.accent, 0.23f), p.alpha)
+                        },
+                        new float[]{0f, 0.33f, 0.67f, 1f}, LookMotif.opaque(p.paper), 2.2f);
                 dl.circle(br + 18f, br + 16f, br, LookMotif.opaque(p.paper), LookMotif.opaque(LookMotif.mix(p.paper, 0xffffff, 0.42f)), 2f);
                 addStar4(dl, br + 16f, br + 18f, br * .52f, LookMotif.opaque(p.primary));
                 addStar4(dl, br * 1.47f + 18f, br * .54f + 16f, br * .21f, LookMotif.opaque(p.primary));
@@ -352,7 +378,7 @@ final class SecondSetMotifs {
                 int well = focused ? LookMotif.mix(p.accent, p.onA, 0.16f) : LookMotif.mix(p.paper, p.bg, 0.8f);
                 int ink = focused ? p.onA : LookMotif.legible(p.paper, p.ink, 4.5);
                 dl.rect(0f, 0f, w, h, Math.min(30f, h * 0.26f), LookMotif.opaque(col), 0, 0f);
-                dl.circle(42f, 45f, 23f, LookMotif.opaque(well), 0, 0f);
+                dl.circle(42f, 45f, 27f, LookMotif.opaque(well), 0, 0f);
                 if (lvl.hasLevel) {
                     float trackW = Math.max(20f, w - 36f);
                     dl.rect(18f, h - 14f, trackW, 4f, 2f, LookMotif.opaque(LookMotif.mix(col, ink, 0.18f)), 0, 0f);
@@ -362,7 +388,7 @@ final class SecondSetMotifs {
         });
 
         // 23. Terrazzo
-        LookMotif.register("terrazzo", new Base(0xF8F5EE, 0xB8593C, 0x262624, 0xEAE4D9, 0x567D71, "grid") {
+        LookMotif.register("terrazzo", new Base(0xF9F0D8, 0x135753, 0x173E3B, 0xDED9BD, 0xDF7856, "grid") {
             private int[] pal(LookMotif.SecondPalette p) {
                 return new int[]{p.accent, p.alt, LookMotif.mix(p.accent, p.ink, 0.43f), LookMotif.mix(p.alt, 0xfffacd, 0.47f), LookMotif.mix(p.bg, p.accent, 0.36f)};
             }
@@ -388,14 +414,15 @@ final class SecondSetMotifs {
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
                 float w = dl.width, h = dl.height, d = Math.max(14f, Math.min(20f, Math.min(w, h) * 0.06f));
+                float innerTop = dl.headerRuleY > 0 ? Math.min(d, 14f) : d;
                 int stone = LookMotif.argbByte(LookMotif.mix(p.bg, p.alt, 0.18f), p.alpha);
                 int[] cp = pal(p);
                 dl.rect(1f, 1f, w - 2f, h - 2f, 18f, stone, LookMotif.opaque(p.edge), 1.8f);
-                addTerrazzoSpecks(dl, 10f, 3f, w - 20f, d, Math.round(w / 13f), 1, cp);
+                addTerrazzoSpecks(dl, 10f, 3f, w - 20f, Math.max(6f, innerTop - 3f), Math.round(w / 13f), 1, cp);
                 addTerrazzoSpecks(dl, 10f, h - 3f - d, w - 20f, d, Math.round(w / 13f), 2, cp);
-                addTerrazzoSpecks(dl, 3f, d, d, h - 2f * d, Math.round(h / 14f), 3, cp);
-                addTerrazzoSpecks(dl, w - 3f - d, d, d, h - 2f * d, Math.round(h / 14f), 4, cp);
-                dl.rect(d, d, w - 2f * d, h - 2f * d, 10f, p.bgArgb, 0, 0f);
+                addTerrazzoSpecks(dl, 3f, innerTop, d, h - innerTop - d, Math.round(h / 14f), 3, cp);
+                addTerrazzoSpecks(dl, w - 3f - d, innerTop, d, h - innerTop - d, Math.round(h / 14f), 4, cp);
+                dl.rect(d, innerTop, w - 2f * d, h - innerTop - d, 10f, p.bgArgb, 0, 0f);
             }
             @Override public void buildTile(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, int idx, boolean focused, LookMotif.LiveLevel lvl) {
                 dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 12f,
@@ -405,7 +432,7 @@ final class SecondSetMotifs {
         });
 
         // 24. Reserve
-        LookMotif.register("reserve", new Base(0x162C22, 0xE7C983, 0xFAF6E8, 0x224132, 0xC9A75E, "column") {
+        LookMotif.register("reserve", new Base(0x351F32, 0xF2D3A4, 0xFFF1DC, 0x543149, 0xBA8A84, "column") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, ry = Math.max(22f, Math.min(32f, h * 0.14f)), rx = ry * 0.8f, sy = h - 11f;
                 dl.rect(1.5f, 1.5f, w - 3f, h - 3f, 24f, p.bgArgb, LookMotif.opaque(p.primary), 1.6f);
@@ -418,16 +445,17 @@ final class SecondSetMotifs {
             }
             @Override public void buildChip(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, ry = Math.max(14f, h * 0.36f), rx = ry * 0.82f;
-                dl.rect(1.5f, 1.5f, w - 3f, h - 3f, 18f, p.bgArgb, LookMotif.opaque(p.primary), 1.5f);
-                dl.oval(rx + 14f, h / 2f, rx, ry, LookMotif.opaque(p.accent), LookMotif.opaque(p.primary), 1.6f);
+                dl.rect(1.5f, 1.5f, w - 3f, h - 3f, h / 2f, p.bgArgb, LookMotif.opaque(p.primary), 1.6f);
+                dl.oval(rx + 14f, h / 2f, rx, ry, LookMotif.opaque(p.accent), LookMotif.opaque(p.primary), 1.5f);
+                dl.oval(rx + 14f, h / 2f, rx - 3.2f, ry - 3.2f, 0, LookMotif.opaque(LookMotif.mix(p.accent, p.onA, 0.55f)), 1.0f);
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
                 float w = dl.width, h = dl.height;
-                dl.rect(1.5f, 1.5f, w - 3f, h - 3f, 24f, p.bgArgb, LookMotif.opaque(p.primary), 1.6f);
+                dl.rect(1.5f, 1.5f, w - 3f, h - 3f, 22f, p.bgArgb, LookMotif.opaque(p.primary), 1.6f);
                 if (dl.headerRuleY > 0) {
-                    dl.segment(22f, dl.headerRuleY, w / 2f - 10f, dl.headerRuleY, LookMotif.opaque(p.quiet), 1.2f);
-                    addStar4(dl, w / 2f, dl.headerRuleY, 5.5f, LookMotif.opaque(p.primary));
-                    dl.segment(w / 2f + 10f, dl.headerRuleY, w - 22f, dl.headerRuleY, LookMotif.opaque(p.quiet), 1.2f);
+                    dl.segment(24f, dl.headerRuleY, w / 2f - 12f, dl.headerRuleY, LookMotif.opaque(p.quiet), 1.2f);
+                    addStar4(dl, w / 2f, dl.headerRuleY, 6f, LookMotif.opaque(p.primary));
+                    dl.segment(w / 2f + 12f, dl.headerRuleY, w - 24f, dl.headerRuleY, LookMotif.opaque(p.quiet), 1.2f);
                 }
             }
             @Override public void buildTile(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, int idx, boolean focused, LookMotif.LiveLevel lvl) {
@@ -440,7 +468,7 @@ final class SecondSetMotifs {
         });
 
         // 25. Cove
-        LookMotif.register("cove", new Base(0xFDF3E7, 0x058C9E, 0x09353F, 0xF3E6D8, 0x67C4CC, "grid") {
+        LookMotif.register("cove", new Base(0x083E59, 0x79EEE2, 0xF1FCFC, 0x105371, 0x55AED5, "grid") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height;
                 dl.rect(1f, 1f, w - 2f, h - 2f, 26f, p.bgArgb, LookMotif.opaque(p.edge), 1.6f);
@@ -458,7 +486,7 @@ final class SecondSetMotifs {
                         LookMotif.opaque(p.accent));
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
-                dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 26f, p.bgArgb, LookMotif.opaque(p.edge), 1.6f);
+                dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 30f, p.bgArgb, LookMotif.opaque(p.edge), 1.6f);
             }
             @Override public void buildTile(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, int idx, boolean focused, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, wh = Math.max(24f, h * 0.26f);
@@ -474,7 +502,7 @@ final class SecondSetMotifs {
         });
 
         // 26. Sprint
-        LookMotif.register("sprint", new Base(0x18191C, 0xFF7447, 0xFAF7EB, 0x2B2D32, 0xF5B971, "column") {
+        LookMotif.register("sprint", new Base(0x18191C, 0xFF7447, 0xFAF7EB, 0x2F3035, 0xB4BBC9, "column") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height;
                 dl.rect(1f, 1f, w - 2f, h - 2f, 9f, p.bgArgb, LookMotif.opaque(p.quiet), 1.8f);
@@ -489,7 +517,7 @@ final class SecondSetMotifs {
                 else addSlantTab(dl, w - tabW - 10f, 8f, tabW, h - 16f, LookMotif.opaque(p.accent));
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
-                dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 9f, p.bgArgb, LookMotif.opaque(p.quiet), 1.8f);
+                dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 10f, p.bgArgb, LookMotif.opaque(p.edge), 1.6f);
             }
             @Override public void buildTile(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, int idx, boolean focused, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, tabW = Math.max(76f, w * 0.34f);
@@ -505,7 +533,7 @@ final class SecondSetMotifs {
         });
 
         // 27. Cobalt (supports independent #163BBF -> #B73520 vermilion background recolor!)
-        LookMotif.register("cobalt", new Base(0x163BBF, 0xF6F6EC, 0xF3F8FF, 0x264BC9, 0x95B1FF, "grid") {
+        LookMotif.register("cobalt", new Base(0x163BBF, 0xF6F6EC, 0xF3F8FF, 0x264BC9, 0xB6C9FF, "grid") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 // The live glyph and its disc are measured together by CardView.
                 dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 26f, p.bgArgb, LookMotif.opaque(p.edge), 1.8f);
@@ -516,19 +544,19 @@ final class SecondSetMotifs {
                 dl.circle(r + 14f, h / 2f, r, LookMotif.opaque(p.accent), 0, 0f);
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
-                dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 26f, p.bgArgb, LookMotif.opaque(p.edge), 1.8f);
+                dl.rect(1f, 1f, dl.width - 2f, dl.height - 2f, 28f, p.bgArgb, LookMotif.opaque(p.edge), 1.8f);
             }
             @Override public void buildTile(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, int idx, boolean focused, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height;
                 dl.rect(1.5f, 1.5f, w - 3f, h - 3f, 22f,
                         focused ? LookMotif.opaque(p.accent) : p.bgArgb,
                         LookMotif.opaque(focused ? p.accent : LookMotif.mix(p.ink, p.bg, 0.58f)), 2.2f);
-                dl.circle(34f, 34f, 20f, LookMotif.opaque(focused ? p.bg : p.mid), 0, 0f);
+                dl.circle(44f, 43f, 27f, LookMotif.opaque(focused ? p.bg : p.mid), 0, 0f);
             }
         });
 
         // 28. Halftone
-        LookMotif.register("halftone", new Base(0xFFE15F, 0x222127, 0x222127, 0xF3D44F, 0xE67E22, "column") {
+        LookMotif.register("halftone", new Base(0xFFE15F, 0x222127, 0x222127, 0xFFE15F, 0xE26D45, "column") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, cell = Math.max(10f, Math.min(16f, w * 0.028f));
                 dl.rect(1.5f, 1.5f, w - 3f, h - 3f, 12f, p.bgArgb, LookMotif.opaque(p.ink), 2.8f);
@@ -555,7 +583,7 @@ final class SecondSetMotifs {
         });
 
         // 29. Fringe
-        LookMotif.register("fringe", new Base(0x181829, 0x91F3FF, 0xFFFAFF, 0x292945, 0xFC8FFF, "column") {
+        LookMotif.register("fringe", new Base(0x181829, 0x91F3FF, 0xFFFAFF, 0x292945, 0xFF73AB, "column") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, dx = 4f, dy = 2f, r = 20f;
                 float bw = Math.max(20f, w - dx * 2f - 2f), bh = Math.max(20f, h - dy * 2f - 2f);
@@ -571,7 +599,7 @@ final class SecondSetMotifs {
                 dl.rect(1f + dx, 1f + dy, bw, bh, r, p.bgArgb, LookMotif.opaque(p.edge), 1f);
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
-                float w = dl.width, h = dl.height, dx = 4f, dy = 2f, r = 20f;
+                float w = dl.width, h = dl.height, dx = 4f, dy = 2f, r = 24f;
                 float bw = Math.max(20f, w - dx * 2f - 2f), bh = Math.max(20f, h - dy * 2f - 2f);
                 dl.rect(1f, 1f + dy * 2f, bw, bh, r, LookMotif.opaque(p.alt), 0, 0f);
                 dl.rect(1f + dx * 2f, 1f, bw, bh, r, LookMotif.opaque(p.accent), 0, 0f);
@@ -591,7 +619,7 @@ final class SecondSetMotifs {
         });
 
         // 30. Satsuma
-        LookMotif.register("satsuma", new Base(0xFFF1DF, 0xB43516, 0x351A12, 0xF6DBBD, 0xEA6E3D, "grid") {
+        LookMotif.register("satsuma", new Base(0xFFF1DF, 0xB43516, 0x351A12, 0xF6DBBD, 0xFFAF34, "grid") {
             @Override public void buildCard(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, rr = Math.min(24f, h * 0.12f);
                 // CardView owns the measured title band and icon well.
@@ -599,13 +627,14 @@ final class SecondSetMotifs {
             }
             @Override public void buildChip(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s, LookMotif.LiveLevel lvl) {
                 float w = dl.width, h = dl.height, r = Math.min(18f, h * 0.25f), capW = Math.max(46f, Math.min(68f, h * 0.9f));
-                dl.rect(1f, 1f, w - 2f, h - 2f, r, p.bgArgb, LookMotif.opaque(p.edge), 1.4f);
+                dl.rect(1f, 1f, w - 2f, h - 2f, r, p.bgArgb, p.bgArgb, 1.5f);
                 dl.rect(1f, 1f, capW, h - 2f, r, LookMotif.opaque(p.accent), 0, 0f);
                 dl.rect(capW - r, 1f, r, h - 2f, 0f, LookMotif.opaque(p.accent), 0, 0f);
             }
             @Override public void buildDock(LookMotif.DrawList dl, LookMotif.SecondPalette p, Map<String, Object> s) {
-                float w = dl.width, h = dl.height, rr = 22f, hdrH = Math.max(44f, Math.min(66f, h * 0.22f));
-                dl.rect(1f, 1f, w - 2f, h - 2f, rr, p.bgArgb, p.bgArgb, 1f);
+                float w = dl.width, h = dl.height, rr = 22f;
+                float hdrH = dl.headerRuleY > 0 ? Math.max(42f, Math.min(72f, dl.headerRuleY)) : Math.max(42f, Math.min(62f, h * 0.17f));
+                dl.rect(1f, 1f, w - 2f, h - 2f, rr, p.bgArgb, p.bgArgb, 1.5f);
                 dl.rect(1f, 1f, w - 2f, hdrH, rr, LookMotif.opaque(p.accent), 0, 0f);
                 dl.rect(1f, hdrH - rr, w - 2f, rr, 0f, LookMotif.opaque(p.accent), 0, 0f);
             }

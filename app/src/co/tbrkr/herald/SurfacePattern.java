@@ -95,10 +95,14 @@ final class SurfacePattern extends GradientDrawable {
     private boolean stateFill;
 
     // Switching GradientDrawable from a gradient to setColor can leave the
-    // old shader attached on Android TV. Replace both stops and suppress the
-    // resting decoration until this state ends.
+    // old shader attached on Android TV. Replace both stops, suppressing the
+    // resting decoration only for focus fills (resting "on" chips keep patterns/stripes).
     void setChipStateFill(int argb) {
-        stateFill = true;
+        setChipStateFill(argb, true);
+    }
+
+    void setChipStateFill(int argb, boolean suppressDetails) {
+        stateFill = suppressDetails;
         setGradientType(LINEAR_GRADIENT);
         setColors(new int[]{argb, argb});
         invalidateSelf();

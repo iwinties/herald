@@ -400,4 +400,50 @@ final class ChipLayout {
         if ("medium".equals(tileSize) || ("auto".equals(tileSize) && hasMeter)) return Math.round(screenHeight * .112f);
         return Math.round(screenHeight * .058f);
     }
+
+    /**
+     * Compute ChipBar window outset and inner padding {outsetX, outsetY, barPadL, barPadT, barPadR, barPadB}
+     * so pill faces (or the outer dock plate when dockPad > 0) stay inside screen edges at `inset`
+     * without clipping `dockRect` off-screen or against `ChipBar` bounds at any `status_edge_inset`.
+     */
+    static int[] barInsets(int inset, boolean leftEdge, boolean rightEdge, boolean topEdge,
+            int stableL, int stableT, int stableR, int stableB,
+            int edgePadL, int edgePadT, int edgePadR, int edgePadB,
+            int dockPadL, int dockPadT, int dockPadR, int dockPadB, int slideRoom) {
+        int needL = inset + dockPadL;
+        int needR = inset + dockPadR;
+        int needT = inset + dockPadT;
+        int needB = inset + dockPadB;
+        int outsetX, barPadL, barPadR;
+        if (leftEdge) {
+            outsetX = Math.min(0, needL - Math.max(Math.max(stableL, edgePadL), dockPadL));
+            barPadL = Math.max(Math.max(0, dockPadL - edgePadL), needL - outsetX - edgePadL);
+            barPadR = Math.max(Math.max(0, dockPadR - edgePadR), inset - edgePadR);
+        } else if (rightEdge) {
+            outsetX = Math.min(0, needR - Math.max(Math.max(stableR, edgePadR), dockPadR));
+            barPadR = Math.max(Math.max(0, dockPadR - edgePadR), needR - outsetX - edgePadR);
+            barPadL = Math.max(Math.max(0, dockPadL - edgePadL), inset - edgePadL);
+        } else {
+            outsetX = 0;
+            barPadL = Math.max(Math.max(0, dockPadL - edgePadL), inset - edgePadL);
+            barPadR = Math.max(Math.max(0, dockPadR - edgePadR), inset - edgePadR);
+        }
+        int outsetY, barPadT, barPadB;
+        if (topEdge) {
+            outsetY = Math.min(0, needT - Math.max(Math.max(stableT, edgePadT), dockPadT));
+            barPadT = Math.max(Math.max(0, dockPadT - edgePadT), needT - outsetY - edgePadT);
+            barPadB = Math.max(Math.max(slideRoom, Math.max(0, dockPadB - edgePadB)), inset - edgePadB);
+        } else {
+            outsetY = Math.min(0, needB - Math.max(Math.max(stableB, edgePadB), dockPadB));
+            barPadB = Math.max(Math.max(0, dockPadB - edgePadB), needB - outsetY - edgePadB);
+            barPadT = Math.max(Math.max(slideRoom, Math.max(0, dockPadT - edgePadT)), inset - edgePadT);
+        }
+        return new int[]{outsetX, outsetY, barPadL, barPadT, barPadR, barPadB};
+    }
+
+    /** Compass container margins {left, top, right, bottom} for a radial Look panel (Aperture). */
+    static int[] compassMargins(int height, int maxPadL, int maxPadT, int maxPadR, int maxPadB) {
+        int side = Math.round(height * 18f / 1080f);
+        return new int[]{Math.max(maxPadL, side), maxPadT, Math.max(maxPadR, side), maxPadB};
+    }
 }

@@ -739,6 +739,7 @@ public final class PureTest {
         tvControl();
         firstSetMotifs();
         lookMotionAndFocusFidelity();
+        fourReceiverVisualParity();
         mediaHeaders();
         animatedGifInspection();
         focusRingStyle();
@@ -11615,6 +11616,223 @@ public final class PureTest {
         eq(30, activeMotifs, "30 sculpted Pro Looks");
         eq(44, existingLooks, "44 existing Looks preserved untouched");
         pass("lookMotionAndFocusFidelity: all 30 sculpted Looks, heroes, Louver FLIP, Departures cells, Odeon/still/reduced, 44 existing Looks");
+    }
+
+    static void fourReceiverVisualParity() {
+        // 1. Aperture compass & low-inset docked HUD bounds at 1920x1080 (inset 0..24, none..strong shadows, Louver extras).
+        final int W = 1920, H = 1080;
+        final int dockPad = Math.max(9, (int) Math.ceil(H * 0.015f) + 1);
+        final float exactPad = H * 0.015f;
+        int[][] shadowCases = {
+                {0, 0, 0, 0, 15, 4, 15, 4},       // shadow=none
+                {22, 18, 22, 26, 36, 24, 36, 42}, // shadow=soft
+                {34, 28, 34, 44, 48, 34, 48, 58}  // shadow=strong
+        };
+        for (int inset : new int[]{0, 8, 16, 24}) {
+            for (int[] sc : shadowCases) {
+                int pL = sc[0], pT = sc[1], pR = sc[2], pB = sc[3];
+                int stL = sc[4], stT = sc[5], stR = sc[6], stB = sc[7];
+                int[] cm = ChipLayout.compassMargins(H, pL, pT, pR, pB);
+                check(cm[0] >= Math.max(pL, 18) && cm[2] >= Math.max(pR, 18) && cm[1] == pT && cm[3] == pB,
+                        "Aperture compassMargins reserve slot overhang and 18px side pad");
+                for (boolean topLeft : new boolean[]{false, true}) {
+                    for (boolean hasHeader : new boolean[]{false, true}) {
+                        int eT = hasHeader ? 0 : cm[1];
+                        int[] bi = ChipLayout.barInsets(inset, topLeft, !topLeft, topLeft,
+                                stL, stT, stR, stB, cm[0], eT, cm[2], cm[3],
+                                dockPad, dockPad, dockPad, dockPad, 40);
+                        int outX = bi[0], outY = bi[1], bpL = bi[2], bpT = bi[3], bpR = bi[4], bpB = bi[5];
+                        check(bpL >= 0 && bpT >= 0 && bpR >= 0 && bpB >= 0, "non-negative bar padding");
+                        check(outX <= 0 && outY <= 0, "outsets are non-positive");
+                        // Dock rect never clips inside ChipBar [1..W-1, 1..H-1]
+                        check(bpL + cm[0] - exactPad >= 1f && bpR + cm[2] - exactPad >= 1f
+                                && bpT + eT - exactPad >= 1f && bpB + cm[3] - exactPad >= 1f,
+                                "Aperture dockRect stays inside ChipBar at inset=" + inset);
+                        // Dock rect stays within screen [inset .. 1920-inset, inset .. 1080-inset]
+                        float anchoredDistX = (topLeft ? (bpL + cm[0]) : (bpR + cm[2])) - exactPad + outX;
+                        float anchoredDistY = (topLeft ? (bpT + eT) : (bpB + cm[3])) - exactPad + outY;
+                        check(anchoredDistX >= inset && anchoredDistY >= inset,
+                                "Aperture dockRect never clips off 1920x1080 screen at inset=" + inset
+                                        + " got (" + anchoredDistX + "," + anchoredDistY + ")");
+                    }
+                    // Louver extra top (+19) and bottom (+14) bounds expansion
+                    int louverT = dockPad + Math.round(19f * H / 1080f);
+                    int louverB = dockPad + Math.round(14f * H / 1080f);
+                    int[] lbi = ChipLayout.barInsets(inset, topLeft, !topLeft, topLeft,
+                            stL, stT, stR, stB, pL, 0, pR, pB,
+                            dockPad, louverT, dockPad, louverB, 40);
+                    float lDistY = (topLeft ? (lbi[3] - (exactPad + 19f)) : (lbi[5] + pB - (exactPad + 14f))) + lbi[1];
+                    check(lDistY >= inset, "Louver dockRect stays on screen at inset=" + inset);
+                    check(lbi[3] - (exactPad + 19f) >= 1f && lbi[5] + pB - (exactPad + 14f) >= 1f,
+                            "Louver dockRect stays inside ChipBar at inset=" + inset);
+                }
+            }
+        }
+
+        // 2. All 15 Second-Set default palettes match Look.java verbatim (card & HUD), plus Fringe HUD cyan/pink preservation.
+        String[] secondIds = {
+                "thread", "sidecar", "proof", "lowlight", "bookmark",
+                "selvedge", "mist", "terrazzo", "reserve", "cove",
+                "sprint", "cobalt", "halftone", "fringe", "satsuma"
+        };
+        for (String id : secondIds) {
+            Map<String, Object> style = Look.builtin(id).style;
+            for (boolean hud : new boolean[]{false, true}) {
+                LookMotif.SecondPalette sp = LookMotif.resolvePalette(style, 0x4FC3F7, hud);
+                check(!sp.bgChanged, id + " default bg matches Look.java (hud=" + hud + ")");
+                check(!sp.accentChanged, id + " default accent matches Look.java (hud=" + hud + ")");
+            }
+        }
+        eq(0xF4F3FD, LookMotif.resolvePalette(Look.builtin("mist").style, 0x4FC3F7, true).mid, "mist defaultMid == #F4F3FD");
+        eq(0xFFE15F, LookMotif.resolvePalette(Look.builtin("halftone").style, 0x4FC3F7, true).mid, "halftone defaultMid == #FFE15F");
+        LookMotif.SecondPalette fringeHud = LookMotif.resolvePalette(Look.builtin("fringe").style, 0x4FC3F7, true);
+        eq(0x91F3FF, fringeHud.accent, "fringe HUD preserves cyan accent when chip_focus_background is #FFFAFF");
+        eq(0xFF73AB, fringeHud.alt, "fringe HUD preserves pink alt when chip_focus_background is #FFFAFF");
+
+        // Second-set Studio artwork details & multi-stop diagonal gradients
+        LookMotif.LiveLevel lv70 = new LookMotif.LiveLevel(70, true, false);
+        Map<String, Object> mistSt = Look.builtin("mist").style;
+        LookMotif.DrawList mistCard = LookMotif.buildCard(LookMotif.MotifPalette.resolve(mistSt, "#4FC3F7", false), mistSt, 480, 220, lv70);
+        check(mistCard.ops.get(0).kind == LookMotif.OpKind.LINEAR_GRAD && mistCard.ops.get(0).gradColors != null
+                && mistCard.ops.get(0).gradColors.length == 4, "mist card uses 4-stop diagonal gradient");
+        check(mistCard.ops.get(0).points != null && mistCard.ops.get(0).points[2] > mistCard.ops.get(0).points[0]
+                && mistCard.ops.get(0).points[3] > mistCard.ops.get(0).points[1], "mist gradient vector is diagonal");
+
+        Map<String, Object> selvSt = Look.builtin("selvedge").style;
+        LookMotif.MotifPalette selvPal = LookMotif.MotifPalette.resolve(selvSt, "#4FC3F7", true);
+        LookMotif.DrawList selvDock = LookMotif.buildDock(selvPal, selvSt, 400, 360, 56);
+        long selvRivets = selvDock.ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_CIRCLE).count();
+        check(selvRivets >= 2, "selvedge dock draws 2 brass rivets");
+        LookMotif.DrawList selvChip = LookMotif.buildChip(selvPal, selvSt, 288, 84, lv70);
+        check(selvChip.ops.stream().anyMatch(o -> o.kind == LookMotif.OpKind.STROKE_DASH_ROUND_RECT),
+                "selvedge chip draws inner dashed patch stitch");
+
+        Map<String, Object> proofSt = Look.builtin("proof").style;
+        LookMotif.MotifPalette proofPal = LookMotif.MotifPalette.resolve(proofSt, "#4FC3F7", true);
+        LookMotif.DrawList proofDock = LookMotif.buildDock(proofPal, proofSt, 400, 360, 56);
+        long stampBars = proofDock.ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_ROUND_RECT
+                && o.w < 5f && o.h > 10f && o.x > 350f).count();
+        eq(3L, stampBars, "proof dock draws 3-bar stamp mark");
+
+        Map<String, Object> lowSt = Look.builtin("lowlight").style;
+        LookMotif.DrawList lowTile = LookMotif.buildTile(
+                LookMotif.MotifPalette.resolve(lowSt, "#4FC3F7", true), lowSt, 364, 74, 0, true,
+                LookMotif.LiveLevel.fromMeterOrState(null, null, null, "on"));
+        eq(2L, lowTile.ops.stream().filter(o -> o.kind == LookMotif.OpKind.STROKE_PATH).count(),
+                "lowlight focused tile draws 2 diagonal corner marks");
+
+        Map<String, Object> resSt = Look.builtin("reserve").style;
+        LookMotif.DrawList resChip = LookMotif.buildChip(
+                LookMotif.MotifPalette.resolve(resSt, "#4FC3F7", true), resSt, 288, 84, lv70);
+        check(resChip.ops.stream().anyMatch(o -> o.kind == LookMotif.OpKind.FILL_ROUND_RECT && Math.abs(o.rx - 42f) < 0.5f),
+                "reserve chip uses full h/2 pill radius");
+        eq(2L, resChip.ops.stream().filter(o -> o.kind == LookMotif.OpKind.STROKE_ELLIPSE).count(),
+                "reserve chip draws inner double oval");
+
+        Map<String, Object> bmSt = Look.builtin("bookmark").style;
+        LookMotif.DrawList bmDock = LookMotif.buildDock(
+                LookMotif.MotifPalette.resolve(bmSt, "#4FC3F7", true), bmSt, 400, 360, 56);
+        check(bmDock.ops.stream().anyMatch(o -> o.kind == LookMotif.OpKind.LINE && Math.abs(o.y - 56f) < 0.5f),
+                "bookmark dock draws header rule");
+
+        Map<String, Object> cobaltSt = Look.builtin("cobalt").style;
+        LookMotif.Face cobaltFace = LookMotif.controlFace(cobaltSt, "#4FC3F7", 0, false, false, "grid");
+        eq(44, cobaltFace.ix, "cobalt grid icon x=44");
+        eq(43, cobaltFace.iy, "cobalt grid icon y=43");
+        LookMotif.DrawList cobaltTile = LookMotif.buildTile(
+                LookMotif.MotifPalette.resolve(cobaltSt, "#4FC3F7", true), cobaltSt, 180, 148, 0, false, lv70);
+        check(cobaltTile.ops.stream().anyMatch(o -> o.kind == LookMotif.OpKind.FILL_CIRCLE
+                && Math.abs(o.x - 44f) < 0.5f && Math.abs(o.y - 43f) < 0.5f && Math.abs(o.rx - 27f) < 0.5f),
+                "cobalt tile well centered at (44, 43) r=27");
+
+        // 3. applyStyleSync: Index #132865 tooltip & second-set Cobalt recolor sync
+        Map<String, Object> idxDarkTip = new LinkedHashMap<>(Look.builtin("index").style);
+        idxDarkTip.put("chip_tooltip_background", "#132865");
+        idxDarkTip.put("motif_color", "#803AA6");
+        Map<String, Object> idxSynced = LookMotif.applyStyleSync(idxDarkTip);
+        check(!"#132865".equals(idxSynced.get("chip_tooltip_background")),
+                "Index sync updates #132865 default navy tooltip bg");
+        Map<String, Object> cobaltRecolor = new LinkedHashMap<>(cobaltSt);
+        cobaltRecolor.put("background", "#B73520");
+        Map<String, Object> cobaltSynced = LookMotif.applyStyleSync(cobaltRecolor);
+        check(!cobaltSt.get("button_background").equals(cobaltSynced.get("button_background")),
+                "Second-set sync updates button_background on Cobalt recolor");
+        check(LookMotif.contrastRatio(0xB73520, LookMotif.parseRgb(cobaltSynced.get("title_color"), 0)) >= 4.5,
+                "Second-set sync keeps title_color readable on Cobalt recolor");
+        eq(cobaltSt, LookMotif.applyStyleSync(cobaltSt),
+                "Unmodified second-set Cobalt stays unchanged by applyStyleSync");
+
+        // 4. First-Set Studio geometry: Index, Porcelain, Stereo, Whisper, Extra Life, and non-fallback docks
+        Map<String, Object> idxSt = Look.builtin("index").style;
+        LookMotif.Face idxFace = LookMotif.statusFace(idxSt, "#4FC3F7");
+        eq(54, idxFace.y, "index statusFace aligned to y=54");
+        LookMotif.DrawList idxChip = LookMotif.buildChip(
+                LookMotif.MotifPalette.resolve(idxSt, "#4FC3F7", true), idxSt, 288, 84, lv70);
+        eq(2L, idxChip.ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_PATH).count(),
+                "index chip draws protruding backing + front folder paths");
+        eq(3L, idxChip.ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_ROUND_RECT
+                && Math.abs(o.y - 12f) < 0.5f && Math.abs(o.w - 5f) < 0.5f).count(),
+                "index chip draws 3 vertical ||| tab ticks");
+
+        Map<String, Object> porcSt = Look.builtin("porcelain").style;
+        LookMotif.Face porcFace = LookMotif.statusFace(porcSt, "#4FC3F7");
+        eq(true, porcFace.inlineMeter, "porcelain statusFace sets inlineMeter=true (no duplicate bar)");
+        LookMotif.MotifPalette porcPal = LookMotif.MotifPalette.resolve(porcSt, "#4FC3F7", true);
+        LookMotif.DrawList porc0 = LookMotif.buildChip(porcPal, porcSt, 288, 84, new LookMotif.LiveLevel(0, true, false));
+        LookMotif.DrawList porc50 = LookMotif.buildChip(porcPal, porcSt, 288, 84, new LookMotif.LiveLevel(50, true, false));
+        LookMotif.DrawList porc100 = LookMotif.buildChip(porcPal, porcSt, 288, 84, new LookMotif.LiveLevel(100, true, false));
+        LookMotif.Op ptr0 = porc0.ops.stream().filter(o -> o.kind == LookMotif.OpKind.LINE).findFirst().orElse(null);
+        LookMotif.Op ptr50 = porc50.ops.stream().filter(o -> o.kind == LookMotif.OpKind.LINE).findFirst().orElse(null);
+        LookMotif.Op ptr100 = porc100.ops.stream().filter(o -> o.kind == LookMotif.OpKind.LINE).findFirst().orElse(null);
+        check(ptr0 != null && ptr50 != null && ptr100 != null, "porcelain chip knob emits pointer tick");
+        float knobCx = 84f * 0.52f;
+        check(ptr0.x < knobCx && Math.abs(ptr50.x - knobCx) < 0.5f && ptr100.x > knobCx,
+                "porcelain knob pointer rotates from left (0) -> top (50) -> right (100)");
+        LookMotif.DrawList porcDock = LookMotif.buildDock(porcPal, porcSt, 400, 360);
+        eq(9L, porcDock.ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_ROUND_RECT
+                && Math.abs(o.w - 4.5f) < 0.5f && Math.abs(o.h - 20f) < 0.5f).count(),
+                "porcelain dock draws 9 ceramic vent slots");
+
+        Map<String, Object> stereoSt = Look.builtin("stereo").style;
+        LookMotif.MotifPalette stereoPal = LookMotif.MotifPalette.resolve(stereoSt, "#4FC3F7", true);
+        LookMotif.DrawList stereoHero = LookMotif.buildHero(stereoPal, stereoSt, 440, 150, 0, lv70, 0, 1);
+        eq(14L, stereoHero.ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_ROUND_RECT
+                && Math.abs(o.y - 12f) < 0.5f && Math.abs(o.w - 4f) < 0.5f && Math.abs(o.h - 16f) < 0.5f).count(),
+                "stereo hero draws 14 vertical grill slits");
+        check(stereoHero.ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_CIRCLE
+                && Math.abs(o.y - 20f) < 0.5f).count() == 2L, "stereo hero draws power LED bezel + orange dot");
+        check(stereoHero.hasPart("needle"), "stereo hero preserves animated needle part");
+
+        Map<String, Object> whSt = Look.builtin("whisper").style;
+        LookMotif.MotifPalette whPal = LookMotif.MotifPalette.resolve(whSt, "#4FC3F7", false);
+        eq(1, LookMotif.buildCard(whPal, whSt, 480, 220, lv70).ops.size(),
+                "whisper card has clean backdrop with no extraneous wave bars");
+        eq(14L, LookMotif.buildChip(LookMotif.MotifPalette.resolve(whSt, "#4FC3F7", true), whSt, 288, 84, lv70)
+                .ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_ROUND_RECT && o.w < 10f).count(),
+                "whisper chip draws 14 wave bars");
+
+        Map<String, Object> depSt = Look.builtin("departures").style;
+        LookMotif.DrawList depDock = LookMotif.buildDock(
+                LookMotif.MotifPalette.resolve(depSt, "#4FC3F7", true), depSt, 400, 360);
+        eq(8L, depDock.ops.stream().filter(o -> o.kind == LookMotif.OpKind.FILL_PATH).count(),
+                "departures dock draws 8 caution chevrons");
+
+        Map<String, Object> exSt = Look.builtin("extra-life").style;
+        LookMotif.MotifPalette exPal = LookMotif.MotifPalette.resolve(exSt, "#4FC3F7", true);
+        LookMotif.DrawList exBar = LookMotif.buildExtraLifePowerBar(exPal, 320f, 12f, lv70);
+        eq(10, exBar.ops.size(), "extra_life power bar draws 10 segments");
+        eq(7L, exBar.ops.stream().filter(o -> (o.color & 0xffffff) == exPal.secondary).count(),
+                "extra_life power bar lights 7 of 10 segments at 70%");
+
+        // 5. Meter-label deduplication
+        eq("Lamps", ChipSpec.stripRedundantValueSuffix("Lamps · 70%", "70"), "strip trailing · 70% against 70");
+        eq("Lamps", ChipSpec.stripRedundantValueSuffix("Lamps · 70%", "70%"), "strip trailing · 70% against 70%");
+        eq("Lamps", ChipSpec.stripRedundantValueSuffix("Lamps · 70", "70%"), "strip trailing · 70 against 70%");
+        eq("Porch", ChipSpec.stripRedundantValueSuffix("Porch · On", "On"), "strip trailing · On against On");
+        eq("Kitchen · 4:05", ChipSpec.stripRedundantValueSuffix("Kitchen · 4:05", "On"), "keep unrelated suffix");
+        eq("Lamps", ChipSpec.stripRedundantValueSuffix("Lamps", "70%"), "unchanged without separator");
+
+        pass("fourReceiverVisualParity: Aperture/Louver bounds, 15 Second-Set palettes, gradients, StyleSync, First-Set art, meter dedup");
     }
 
     static void deleteTree(File f) {

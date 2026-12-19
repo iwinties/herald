@@ -495,7 +495,7 @@ function createFakeElement(tagName, id = null) {
   return element;
 }
 
-function loadWizardScript({ responses = {} } = {}) {
+function loadWizardScript({ responses = {}, fetchImpl = null, setIntervalImpl = null, clearIntervalImpl = null } = {}) {
   const elements = new Map();
   const document = {
     createElement: (tagName) => createFakeElement(tagName),
@@ -509,12 +509,14 @@ function loadWizardScript({ responses = {} } = {}) {
   };
   const sandbox = {
     module: { exports: {} },
-    setInterval: () => 1,
-    clearInterval: () => {},
-    fetch: async (relPath) => {
+    setInterval: setIntervalImpl || (() => 1),
+    clearInterval: clearIntervalImpl || (() => {}),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    fetch: fetchImpl || (async (relPath) => {
       assert.ok(Object.hasOwn(responses, relPath), `unexpected wizard request ${relPath}`);
       return { ok: true, status: 200, text: async () => JSON.stringify(responses[relPath]) };
-    },
+    }),
   };
   const source = fs.readFileSync(path.join(INSTALLER_ROOT, "app/wwwroot/app.js"), "utf8");
   // Load without a document so init() never runs, then attach the fake DOM for rendering.
@@ -2095,11 +2097,95 @@ describe("Web Wizard 3-line status summary", () => {
     assert.equal(stale.classList.contains("hidden"), true);
   });
 
-  test("index.html reserves the install status block next to the progress label", () => {
+  test("index.html reserves the install status block next to the progress label and omits unproven bootstrap checkbox", () => {
     const html = fs.readFileSync(path.join(INSTALLER_ROOT, "app/wwwroot/index.html"), "utf8");
     assert.match(
       html,
       /id="progressLabel"[^>]*><\/div>\s*<div id="installStatusLines" class="status-summary hidden" role="status" aria-label="Installer status"><\/div>/,
     );
+    assert.equal(html.includes('id="bootstrapPairing"'), false, "unproven DevMode bootstrap checkbox must stay hidden in wizard UI");
+  });
+
+  test("renderPairPanel shows short fingerprint, phone-first Companion handoff, permission-denied ping note, and serialized pollJob", async () => {
+    const wizard = loadWizardScript();
+    const sha = "abcdef0123456789".repeat(4);
+    wizard.renderPairPanel(
+      { ok: true, edition: "webos", version: "0.1.1", certSha256: sha },
+      "192.0.2.50",
+      { bootstrapSecret: "hb_" + "A".repeat(43), bootstrapExpiresInSeconds: 600 },
+    );
+    const panel = wizard.element("pairPanel");
+    const text = panel.children.map((c) => c.textContent).join("\n");
+    assert.ok(text.includes("ABCD-EF01-2345-6789"), "must render short grouped fingerprint");
+    assert.ok(text.includes("hb_" + "A".repeat(43)), "must render one-time bootstrap secret when provided");
+    assert.ok(text.includes("192.0.2.50"), "must include TV host for manual HA/phone entry");
+    assert.ok(text.includes("Your phone starts pairing"), "phone handoff must describe phone-first Companion flow");
+    assert.equal(text.includes("Settings -> Pair Companion Phone"), false, "must NOT tell users to initiate phone pairing from TV first");
+
+    wizard.renderPairPanel(
+      { ok: false, error: "ECONNREFUSED" },
+      "192.0.2.50",
+      { servicePing: { ok: false, permissionDenied: false, error: "Service not registered" } },
+    );
+    const errText = panel.children.map((c) => c.textContent).join("\n");
+    assert.ok(errText.includes("ECONNREFUSED"));
+    assert.ok(errText.includes("Service not registered"));
+
+    wizard.renderPairPanel(
+      { ok: false, error: "ECONNREFUSED" },
+      "192.0.2.50",
+      { servicePing: { ok: false, permissionDenied: true, error: "Denied method call" } },
+    );
+    const deniedText = panel.children.map((c) => c.textContent).join("\n");
+    assert.ok(deniedText.includes("normal for private Luna methods"));
+
+    // Serialized pollJob must not issue overlapping requests that consume & wipe a one-time secret
+    let intervalFn = null;
+    let fetchCalls = 0;
+    let resolveFirst = null;
+    const secret = "hb_" + "B".repeat(43);
+    const serialWizard = loadWizardScript({
+      setIntervalImpl: (fn) => { intervalFn = fn; return 42; },
+      fetchImpl: async (relPath) => {
+        if (relPath === "./api/jobs/job-race") {
+          fetchCalls += 1;
+          if (fetchCalls === 1) {
+            return await new Promise((resolve) => { resolveFirst = resolve; });
+          }
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({
+              ok: true,
+              job: { id: "job-race", status: "done", events: [{ stage: "done", message: "Done" }], result: { ok: true, host: "192.0.2.50", herald: { ok: true, certSha256: sha } } },
+            }),
+          };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, tvs: [], running: true, intervalHours: 24 }) };
+      },
+    });
+    serialWizard.pollJob("job-race");
+    assert.equal(fetchCalls, 1);
+    // Fire interval tick while first request is still in flight -> MUST be skipped!
+    intervalFn();
+    assert.equal(fetchCalls, 1, "overlapping poll tick must not fire while request is in flight");
+    resolveFirst({
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        ok: true,
+        job: {
+          id: "job-race",
+          status: "done",
+          events: [{ stage: "done", message: "Done" }],
+          result: { ok: true, host: "192.0.2.50", herald: { ok: true, certSha256: sha }, bootstrapSecret: secret, bootstrapExpiresInSeconds: 600 },
+        },
+      }),
+    });
+    for (let i = 0; i < 10; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    const finalPairText = serialWizard.element("pairPanel").children.map((c) => c.textContent).join("\n");
+    assert.ok(finalPairText.includes(secret), "one-time bootstrap secret must remain rendered without being wiped by a duplicate poll");
   });
 });

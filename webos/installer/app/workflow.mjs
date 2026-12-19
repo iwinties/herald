@@ -417,9 +417,9 @@ export class InstallerWorkflow {
     decryptWebosRsaPemFn = decryptWebosRsaPem,
     defaultRepo = DEFAULT_RELEASE_REPO,
     probeOptions = {},
-    heraldProbeRetryAttempts = 4,
+    heraldProbeRetryAttempts = 11,
     heraldProbeRetryDelayMs = 1500,
-    heraldProbeMaxTotalMs = 8000,
+    heraldProbeMaxTotalMs = 15000,
   } = {}) {
     if (!store && !dataDir) {
       throw createWorkflowError(
@@ -449,7 +449,7 @@ export class InstallerWorkflow {
     this.decryptWebosRsaPemFn = decryptWebosRsaPemFn;
     this.defaultRepo = defaultRepo || DEFAULT_RELEASE_REPO;
     this.probeOptions = probeOptions && typeof probeOptions === "object" ? { ...probeOptions } : {};
-    this.heraldProbeRetryAttempts = Math.max(1, Math.min(8, Math.floor(heraldProbeRetryAttempts)));
+    this.heraldProbeRetryAttempts = Math.max(1, Math.min(20, Math.floor(heraldProbeRetryAttempts)));
     this.heraldProbeRetryDelayMs = Math.max(0, Math.min(5000, Math.floor(heraldProbeRetryDelayMs)));
     this.heraldProbeMaxTotalMs = Math.max(250, Math.min(30_000, Math.floor(heraldProbeMaxTotalMs)));
 
@@ -1159,6 +1159,45 @@ export class InstallerWorkflow {
         launchResult = await transport.launchApp(inspected.id);
       }
 
+      let servicePing = null;
+      if (
+        !automatic &&
+        launch === true &&
+        inspected.profileKind === "overlay" &&
+        typeof transport.pingService === "function"
+      ) {
+        const serviceId = inspected.serviceIds[0] || HERALD_SERVICE_ID;
+        emit("service_ping", `Waking background service ${serviceId} over Luna`);
+        servicePing = await transport.pingService(serviceId);
+        if (servicePing && servicePing.ok) {
+          emit("service_ping", `Background service ${serviceId} responded to ping`, {
+            serviceId,
+            ok: true,
+            ready: servicePing.response?.ready === true,
+          });
+        } else if (servicePing && servicePing.permissionDenied) {
+          emit(
+            "service_ping",
+            `Background service ${serviceId} ping was denied over SSH (private Luna method); probing HTTPS :7979`,
+            {
+              serviceId,
+              ok: false,
+              permissionDenied: true,
+            },
+          );
+        } else {
+          emit(
+            "service_ping",
+            `Background service ${serviceId} ping did not confirm yet (${(servicePing && servicePing.error) || "no response"}); probing HTTPS :7979`,
+            {
+              serviceId,
+              ok: false,
+              permissionDenied: false,
+            },
+          );
+        }
+      }
+
       const heraldProbe = automatic ? null : await this._probeHeraldWithRetry(target.host, emit);
 
       const renewal = this._renewalSchedulerState();
@@ -1200,6 +1239,7 @@ export class InstallerWorkflow {
         elevate: elevateResult,
         initd: initdResult,
         launch: launchResult,
+        servicePing,
         herald: heraldProbe,
         devMode,
         ...summary,

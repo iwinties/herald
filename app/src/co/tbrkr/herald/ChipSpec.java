@@ -214,6 +214,29 @@ final class ChipSpec {
         return "off".equals(state) && !closed ? "Off" : formatMeterValue(value, unit);
     }
 
+    /**
+     * Strip a redundant trailing " · <value>" (matching with or without "%") from a chip label
+     * when the same value is already shown in a motif chip's dedicated value lane.
+     */
+    static String stripRedundantValueSuffix(String label, String value) {
+        if (label == null) return "";
+        if (value == null) return label;
+        String v = value.trim();
+        if (v.isEmpty()) return label;
+        String sep = " · ";
+        int idx = label.lastIndexOf(sep);
+        if (idx <= 0) return label;
+        String tail = label.substring(idx + sep.length()).trim();
+        if (tail.isEmpty()) return label;
+        if (tail.equalsIgnoreCase(v)) return label.substring(0, idx).trim();
+        String vNoPct = v.endsWith("%") ? v.substring(0, v.length() - 1).trim() : v;
+        String tNoPct = tail.endsWith("%") ? tail.substring(0, tail.length() - 1).trim() : tail;
+        if (!vNoPct.isEmpty() && tNoPct.equalsIgnoreCase(vNoPct)) {
+            return label.substring(0, idx).trim();
+        }
+        return label;
+    }
+
     private static long unixSeconds(Object value) {
         if (!(value instanceof Number)) throw CardSpec.bad("chip");
         double seconds = ((Number)value).doubleValue();

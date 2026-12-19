@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.10.3
+
+<!-- release:v0.10.3 -->
+### LG webOS pairing and startup fixes
+
+- **LG webOS `0.1.2`:** generates standard hyphenated UUID v4 device IDs so Herald Companion on Android and iOS accepts the TV, hardens background JS service cold-start registration and resilient data-directory selection, keeps on-TV Settings visible with live IP:port, TLS fingerprint, phone-first Companion pairing guidance and a dedicated Home Assistant admin code action, and falls back cleanly to Settings with a Reconnect option instead of closing blank when the background service is slow to answer.
+- **LG webOS installer `0.1.3`:** adds a post-launch Luna service wake ping, widens cold-boot HTTPS `:7979` readiness retries across 15 seconds, serializes wizard job polling, and updates Step 4 pairing instructions for phone-first Companion setup and manual Home Assistant IP entry.
+
+### 74-Look visual parity across all four TV receivers
+
+Android TV (`0.10.3`), Samsung Tizen 9.0+ and 4.0-8.x (`0.3.2`), LG webOS (`0.1.2`) and Design Studio now render sculpted motif status chip readouts and sizing, canonical countdown timers, tile indicators and compact Quick Controls rows, `[Back] to close` hints, confirmed single-camera `Live` badges and floating camera icon buttons consistently across all 74 Looks. Samsung Tizen 9.0+ also partitions pooled overlay windows by size bucket to prevent cross-aspect stretch on first draw.
+
+**Updating** · Update the Home Assistant integration to `0.10.3`, restart Home Assistant and update each TV receiver (`0.10.3` on Android TV and Fire TV, `0.3.2` on Samsung Tizen with installer `0.1.1`, `0.1.2` on LG webOS with installer `0.1.3`). Existing pairings carry over. [Installation and updates](https://github.com/iwinties/herald/blob/v0.10.3/docs/SETUP.md)
+<!-- /release -->
+
+### LG webOS `0.1.2` and installer `0.1.3`
+
+- **Canonical UUID v4 device identity:** the LG webOS receiver now generates RFC 4122 lowercase UUID v4 device IDs required by Herald Companion for Android and iOS, deterministically hyphenating legacy 32-hex identities on disk while keeping existing certificates and pins intact.
+- **Reliable service activation and storage:** registers background service methods synchronously before listeners bind (queueing cold-start bridge replies), verifies write/rename/unlink before picking a data directory (preserving existing state and flagging temporary storage explicitly), and tracks visible vs hidden overlay sockets so hidden windows do not block incoming pairing or notification launches.
+- **On-TV pairing UX and bridge recovery:** Settings displays `Local Service Connected` with TV IP:port, TLS fingerprint, client count, phone-first Companion pairing steps (avoiding HTTP 409 conflicts from TV-initiated sessions), and a dedicated **Pair Home Assistant (Admin)** action. The on-TV overlay adds bounded service-bridge retries with transport fallback, automatic port reacquisition after service restarts, foreground window activation on relaunch, cold Settings-shortcut preservation, and a Settings fallback screen on offline startup.
+- **Installer `0.1.3`:** pings the bundled background service after launch (distinguishing permission denial from startup errors), retries HTTPS `:7979` across the 15-second cold-boot window, serializes wizard job polling, and updates Step 4 handoff text for phone-first Companion pairing.
+
+### Four-receiver 74-Look visual parity (`0.10.3` / Tizen `0.3.2` / webOS `0.1.2`)
+
+- Aligned motif status chip readouts and `chip_size` scaling, canonical countdown formatting (`tabular-nums`), tile switches/percentages/chevrons and compact HUD rows, locale-aware 12h/24h clocks, keycap tooltips, right-aligned `[Back] to close` hints, `3%` outer card margins, pure edge glow for `ambient-glow`, confirmed single-camera `Live` badges, and icon-only floating camera buttons across Android TV, Tizen 9.0+ NUI, Tizen 4.0-8.x ElmSharp, LG webOS and Design Studio.
+- Partitioned Tizen 9.0+ pooled overlay windows into 6 size/shape buckets so wide HUD bars and large centered cards draw cleanly on the first frame.
+
 ## 0.10.2
 
 <!-- release:v0.10.2 -->

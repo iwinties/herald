@@ -1263,7 +1263,7 @@ export class WebWizardServer {
         }
         this._sendJson(res, 200, {
           ok: true,
-          version: "0.1.2",
+          version: "0.1.3",
           mode: this.ingress ? "ingress" : "standalone",
           ingress: this.ingress,
           defaultRepo: this.workflow.defaultRepo,

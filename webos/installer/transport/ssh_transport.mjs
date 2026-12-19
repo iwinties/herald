@@ -1489,6 +1489,70 @@ export class WebosSshTransport {
   }
 
   /**
+   * Best-effort Luna ping against the bundled Herald JS service
+   * (`luna://<serviceId>/ping`) to wake it via ls-hubd and capture
+   * startup diagnostics without failing installation.
+   *
+   * @param {string} [serviceId]
+   * @param {{ timeoutMs?: number }} [options]
+   */
+  async pingService(serviceId = HERALD_SERVICE_ID, { timeoutMs = 8_000 } = {}) {
+    validatePackageId(serviceId, "serviceId");
+
+    try {
+      const result = await this._runLunaSingleShot(
+        `luna://${serviceId}/ping`,
+        {},
+        { timeoutMs },
+      );
+
+      const okEvent = result.events.find((ev) => ev && ev.returnValue === true);
+      if (okEvent) {
+        return {
+          ok: true,
+          serviceId,
+          response: okEvent,
+          permissionDenied: false,
+          error: null,
+        };
+      }
+
+      const sshFailure = classifySshStderr(result.stderr);
+      if (sshFailure) {
+        return {
+          ok: false,
+          serviceId,
+          response: null,
+          permissionDenied: false,
+          error: sshFailure.message,
+        };
+      }
+
+      const lastEvent = result.events[result.events.length - 1] || null;
+      const diagText = extractEventDiagnostics(lastEvent, result.stderr);
+      const permissionDenied = Boolean(
+        (lastEvent && (lastEvent.errorCode === 401 || lastEvent.errorCode === 403)) ||
+        (diagText && /permission denied|access denied|denied method call|not allowed/i.test(diagText))
+      );
+      return {
+        ok: false,
+        serviceId,
+        response: lastEvent,
+        permissionDenied,
+        error: diagText || `Service "${serviceId}" did not respond to ping`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        serviceId,
+        response: null,
+        permissionDenied: false,
+        error: err?.message || `Failed to ping "${serviceId}"`,
+      };
+    }
+  }
+
+  /**
    * List installed apps via `dev/listApps` with fallback to
    * `com.webos.service.applicationmanager/dev/listApps` and
    * `com.webos.applicationManager/listLaunchPoints`.

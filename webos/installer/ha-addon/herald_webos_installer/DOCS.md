@@ -29,11 +29,11 @@ Install, update, and keep **Herald** running on LG webOS TVs directly from Home 
    - **Developer Mode:** Enter the 6-character Passphrase from the TV to fetch and decrypt `/webos_rsa` locally (`0600`), sync the DevMode session token, and enable daily renewal of LG's 999-hour timer while the installer is running. You can also monitor the live countdown and click **Renew Timer Now** anytime.
    - **Rooted Homebrew Channel:** Enroll the TV on SSH port `22` to enable 1-click `elevate-service` and `/var/lib/webosbrew/init.d/herald-receiver` boot persistence.
 4. **Step 3, Install / Update Herald:** Click **Install / Update Latest Release** (or upload a local `.ipk`). The add-on verifies the SHA-256 digest, inspects the `.ipk` archive locally, installs over SSH/SFTP, optionally elevates/installs `init.d` on rooted TVs, and launches Herald. The wizard then shows the same three status lines as the CLI: `Installed`, `Automatic DevMode renewal`, and `Boot persistence`. **Check TV** in Step 1 shows them too.
-5. **Step 4, Pair TV:** Confirm Herald's verified TLS SHA-256 fingerprint on port `7979`, then accept the discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald**.
+5. **Step 4, Pair TV:** Confirm Herald's verified TLS SHA-256 fingerprint on port `7979`, then accept the discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald** (or add it manually by IP on port `7979`). For **Herald Companion** on Android or iOS, open the phone app on the same network, choose **Add TV**, and enter the TV's IP and port `7979` so the phone starts pairing and shows the QR code and 6-digit code on the TV.
 
-## If installation stopped after upload
+## If installation or pairing fails
 
-Update the LG installer to 0.1.2 and try again. This fixes a case where the installer stopped receiving progress from the TV and showed only an OpenSSH warning. The TV app has its own version number.
+Update the LG installer to 0.1.3 and the LG TV app to 0.1.2, then retry. Installer 0.1.3 wakes the background service after launch, retries the HTTPS readiness check across a 15-second startup window, and shows the short TLS fingerprint and phone/Home Assistant pairing instructions in Step 4. The TV app has its own version number.
 
 ## Automatic TV updates
 

@@ -12,6 +12,8 @@
     lastProbe: null,
     devModeHealth: null,
     activeJobTimer: null,
+    activeJobPollGen: 0,
+    bootstrapClearTimer: null,
   };
 
   const $ = (id) => document.getElementById(id);
@@ -167,8 +169,16 @@
         ? "homebrew_root"
         : "devmode");
 
+    const prevHost = state.selectedHost;
     state.selectedHost = host;
     state.selectedTvId = tvId;
+    if (prevHost && prevHost !== host) {
+      clearBootstrapSecretTimer();
+      const pairEl = $("pairPanel");
+      if (pairEl) {
+        clearChildren(pairEl);
+      }
+    }
     if (host) {
       $("manualIp").value = host;
       $("devModeHost").value = host;
@@ -382,17 +392,63 @@
     }
   }
 
-  function renderPairPanel(herald, host) {
+  function formatShortFingerprint(sha256) {
+    if (typeof sha256 !== "string" || sha256.length < 16) {
+      return "";
+    }
+    const upper = sha256.slice(0, 16).toUpperCase();
+    return `${upper.slice(0, 4)}-${upper.slice(4, 8)}-${upper.slice(8, 12)}-${upper.slice(12, 16)}`;
+  }
+
+  function clearBootstrapSecretTimer() {
+    if (state.bootstrapClearTimer !== null) {
+      if (typeof clearTimeout === "function") {
+        clearTimeout(state.bootstrapClearTimer);
+      }
+      state.bootstrapClearTimer = null;
+    }
+  }
+
+  function renderPairPanel(herald, host, extra) {
     const panel = $("pairPanel");
+    clearBootstrapSecretTimer();
     clearChildren(panel);
     panel.classList.remove("ok", "warn", "err");
+    const info = extra && typeof extra === "object" ? extra : {};
+
+    if (typeof info.bootstrapSecret === "string" && info.bootstrapSecret.length > 0) {
+      const bootBox = document.createElement("div");
+      bootBox.className = "fingerprint";
+      const ttlSec = typeof info.bootstrapExpiresInSeconds === "number" && info.bootstrapExpiresInSeconds > 0
+        ? Math.floor(info.bootstrapExpiresInSeconds)
+        : 600;
+      const ttlMin = Math.max(1, Math.round(ttlSec / 60));
+      bootBox.textContent = `One-time Home Assistant pairing secret (shown once, expires in ~${ttlMin} min): ${info.bootstrapSecret}`;
+      panel.appendChild(bootBox);
+      if (typeof setTimeout === "function") {
+        state.bootstrapClearTimer = setTimeout(() => {
+          state.bootstrapClearTimer = null;
+          if (bootBox.parentNode === panel) {
+            bootBox.textContent = "One-time Home Assistant pairing secret expired and was cleared.";
+          }
+        }, ttlSec * 1000);
+      }
+    }
 
     if (!herald || !herald.ok) {
       panel.classList.add("warn");
       const p = document.createElement("p");
       p.className = "muted";
+      let pingDetail = "";
+      if (info.servicePing && !info.servicePing.ok) {
+        if (info.servicePing.permissionDenied) {
+          pingDetail = " SSH service ping was denied by Developer Mode (normal for private Luna methods).";
+        } else if (info.servicePing.error) {
+          pingDetail = ` Service ping: ${info.servicePing.error}.`;
+        }
+      }
       p.textContent = host
-        ? `Herald on ${host}:7979 has not verified yet (${(herald && herald.error) || "not running"}). Launch Herald on the TV and click Check TV.`
+        ? `Herald on ${host}:7979 has not verified yet (${(herald && herald.error) || "not running"}).${pingDetail} Launch Herald on the TV (or click Launch Herald on TV below) and click Check TV.`
         : "Install or check a TV running Herald for webOS to inspect its verified TLS SHA-256 fingerprint here.";
       panel.appendChild(p);
       return;
@@ -403,21 +459,26 @@
     title.textContent = `Verified Herald Receiver (${herald.edition || "webos"} v${herald.version || "?"}) on ${host}:7979`;
     panel.appendChild(title);
 
+    const shortFp = formatShortFingerprint(herald.certSha256);
     const fp = document.createElement("div");
     fp.className = "fingerprint";
-    fp.textContent = `TLS SHA-256: ${herald.certSha256 || "n/a"}`;
+    fp.textContent = shortFp
+      ? `TLS Fingerprint: ${shortFp}  (SHA-256: ${herald.certSha256})`
+      : `TLS SHA-256: ${herald.certSha256 || "n/a"}`;
     panel.appendChild(fp);
 
-    const handoff = document.createElement("p");
-    handoff.className = "muted";
-    if (state.ingress) {
-      handoff.textContent =
-        "Home Assistant Ingress Handoff: open Settings → Devices & Services → Herald to accept the discovered _herald._tcp.local TV and verify the TLS SHA-256 fingerprint above.";
-    } else {
-      handoff.textContent =
-        `Standalone / Herald TV Companion Handoff: open Herald TV Companion (iOS/macOS) or Home Assistant → Herald, enter TV host ${host} (port 7979), and verify the TLS SHA-256 fingerprint above.`;
-    }
-    panel.appendChild(handoff);
+    const haHandoff = document.createElement("p");
+    haHandoff.className = "muted";
+    haHandoff.textContent = state.ingress
+      ? `Home Assistant: make sure the Herald integration (separate from this installer add-on) is installed, then open Settings -> Devices & Services to accept the discovered TV or choose Add Integration -> Herald -> Add a TV with host ${host} (port 7979) and verify the TLS fingerprint above.`
+      : `Home Assistant: install the Herald integration, then open Settings -> Devices & Services -> Add Integration -> Herald -> Add a TV with host ${host} (port 7979) and verify the TLS fingerprint above.`;
+    panel.appendChild(haHandoff);
+
+    const phoneHandoff = document.createElement("p");
+    phoneHandoff.className = "muted";
+    phoneHandoff.textContent =
+      `Phone (Herald Companion): open Herald Companion on your phone on the same network, choose Add TV, and enter host ${host} (port 7979). Your phone starts pairing and displays the QR code and 6-digit code on the TV.`;
+    panel.appendChild(phoneHandoff);
   }
 
   function findDevModeRecordForSelected() {
@@ -555,6 +616,7 @@
   }
 
   function stopJobPolling() {
+    state.activeJobPollGen += 1;
     if (state.activeJobTimer !== null) {
       clearInterval(state.activeJobTimer);
       state.activeJobTimer = null;
@@ -563,6 +625,8 @@
 
   function pollJob(jobId) {
     stopJobPolling();
+    const myGen = state.activeJobPollGen;
+    let pollInFlight = false;
     const stageProgress = {
       resolve_tv: 10,
       resolve_ipk: 25,
@@ -572,13 +636,21 @@
       homebrew_initd: 82,
       devmode_sync_token: 85,
       ssh_launch: 90,
+      service_ping: 92,
       herald_probe: 95,
       done: 100,
     };
 
     const tick = async () => {
+      if (pollInFlight || myGen !== state.activeJobPollGen) {
+        return;
+      }
+      pollInFlight = true;
       try {
         const data = await apiRequest(`./api/jobs/${encodeURIComponent(jobId)}`);
+        if (myGen !== state.activeJobPollGen) {
+          return;
+        }
         const job = data.job;
         const lastEv = job.events && job.events.length > 0 ? job.events[job.events.length - 1] : null;
         const pct = job.status === "done"
@@ -590,8 +662,12 @@
           showProgress(100, "Install completed successfully." + updateMessage(job.result?.updateStatus), job.events, "ok");
           refreshAutomaticUpdates();
           renderStatusSummary($("installStatusLines"), job.result);
-          if (job.result && job.result.herald) {
-            renderPairPanel(job.result.herald, job.result.host);
+          if (job.result && (job.result.herald || job.result.bootstrapSecret)) {
+            renderPairPanel(job.result.herald, job.result.host, {
+              servicePing: job.result.servicePing || null,
+              bootstrapSecret: job.result.bootstrapSecret || null,
+              bootstrapExpiresInSeconds: job.result.bootstrapExpiresInSeconds || null,
+            });
           }
           await refreshSavedTvs();
           await refreshDevModeStatus();
@@ -602,8 +678,13 @@
           showProgress(pct, (lastEv && lastEv.message) || "Installing Herald…", job.events, null);
         }
       } catch (err) {
+        if (myGen !== state.activeJobPollGen) {
+          return;
+        }
         stopJobPolling();
         showProgress(0, `Lost job status: ${err.message}`, [], "err");
+      } finally {
+        pollInFlight = false;
       }
     };
 
@@ -1011,6 +1092,6 @@
 
   // Node tests load this file in a sandbox; browsers have no `module`.
   if (typeof module === "object" && module !== null && module.exports) {
-    module.exports = { statusSummaryLines, renderStatusSummary, renderReadiness, pollJob };
+    module.exports = { statusSummaryLines, renderStatusSummary, renderReadiness, renderPairPanel, pollJob };
   }
 })();

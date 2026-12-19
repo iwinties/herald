@@ -51,7 +51,7 @@ Open Herald and follow [Set up with the remote](#set-up-with-the-remote). For wi
 
 ### Updating Herald
 
-On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating. For [automatic TV updates](#automatic-tv-updates), keep Home Assistant running with ADB updates enabled for Android TV or Fire TV, or keep the Samsung or LG installer running. You can also update manually. Updating to 0.10.2 keeps your existing pairing. [See what changed](../CHANGELOG.md#0102). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
+On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating. For [automatic TV updates](#automatic-tv-updates), keep Home Assistant running with ADB updates enabled for Android TV or Fire TV, or keep the Samsung or LG installer running. You can also update manually. Updating to 0.10.3 keeps your existing pairing. [See what changed](../CHANGELOG.md#0103). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
 
 Choose an Android or Fire TV update method. Herald itself never needs **Install unknown apps**.
 
@@ -408,7 +408,7 @@ The running installer [updates eligible TVs automatically](#automatic-tv-updates
 1. On the TV, install **Developer Mode** from the LG Content Store, sign in with your LG developer account, turn on **Dev Mode Status**, then turn on **Key Server**. Note the 6-character passphrase.
 2. In the installer, discover the TV and enter the passphrase. It fetches the TV’s SSH key over your network and stores it locally. You can turn **Key Server** off afterward.
 3. Choose **Install / Update Latest Release**. The installer checks the `.ipk` SHA-256, installs it and opens Herald.
-4. Pair from **Home Assistant → Settings → Devices & services → Herald** (discovered as `_herald._tcp.local`, a 6-digit code, or a headless `hb_…` / `hi_…` secret), or scan the QR code on the TV with Herald TV Companion.
+4. Pair from **Home Assistant → Settings → Devices & services → Herald** (discovered as `_herald._tcp.local`, or add manually by TV IP and port `7979` using the 6-digit code from the TV's **Settings → Pair Home Assistant (Admin)**). To pair a phone, open **Herald Companion** on Android or iOS, choose **Add TV**, and enter the TV's IP and port `7979`; the phone initiates pairing and displays the QR code and 6-digit code on the TV.
 
 **Verify:** the installer shows three status lines. `Installed` should be `yes`. `Automatic DevMode renewal` is `active` while the add-on, container or `serve` keeps running, or `not needed` on rooted TVs. `Boot persistence` applies only to rooted TVs.
 

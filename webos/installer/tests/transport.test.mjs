@@ -1812,7 +1812,7 @@ if (streamMatch) {
     emittedTerminal = true;
     process.stdout.write(JSON.stringify({ id: "co.tbrkr.herald", details: { state: "removed" }, statusValue: 30 }) + "\\n");
   }, 30);
-} else if (cmd.includes("luna-send-pub") && (cmd.includes("applicationManager/launch") || cmd.includes("dev/listApps"))) {
+} else if (cmd.includes("luna-send-pub") && (cmd.includes("applicationManager/launch") || cmd.includes("dev/listApps") || cmd.includes("co.tbrkr.herald.service/ping") || cmd.includes("co.tbrkr.denied.service/ping"))) {
   // Real luna-send -n 1 ALSO sets interactive=true and quits with empty stdout if stdin is a closed pipe without </dev/null.
   if (!cmd.includes("</dev/null")) {
     process.stdin.resume();
@@ -1820,6 +1820,12 @@ if (streamMatch) {
     setTimeout(() => process.exit(0), 200);
   } else if (cmd.includes("applicationManager/launch")) {
     process.stdout.write(JSON.stringify({ returnValue: true, processId: "2002" }) + "\\n");
+    process.exit(0);
+  } else if (cmd.includes("co.tbrkr.herald.service/ping")) {
+    process.stdout.write(JSON.stringify({ returnValue: true, ok: true, service: "co.tbrkr.herald.service", uptime_s: 1 }) + "\\n");
+    process.exit(0);
+  } else if (cmd.includes("co.tbrkr.denied.service/ping")) {
+    process.stdout.write(JSON.stringify({ returnValue: false, errorCode: -1, errorText: "Denied method call \\"ping\\" for category \\"/\\"" }) + "\\n");
     process.exit(0);
   } else {
     process.stdout.write(JSON.stringify({ returnValue: true, apps: [{ id: "co.tbrkr.herald", version: "0.1.1" }] }) + "\\n");
@@ -1854,6 +1860,20 @@ if (streamMatch) {
     const listRes = await transport.listApps();
     assert.equal(listRes.ok, true);
     assert.equal(listRes.apps[0].version, "0.1.1");
+
+    const pingOkRes = await transport.pingService();
+    assert.equal(pingOkRes.ok, true);
+    assert.equal(pingOkRes.permissionDenied, false);
+    assert.equal(pingOkRes.response.service, HERALD_SERVICE_ID);
+
+    const pingDeniedRes = await transport.pingService("co.tbrkr.denied.service");
+    assert.equal(pingDeniedRes.ok, false);
+    assert.equal(pingDeniedRes.permissionDenied, true);
+
+    const pingFailRes = await transport.pingService("co.tbrkr.other.service");
+    assert.equal(pingFailRes.ok, false);
+    assert.equal(pingFailRes.permissionDenied, false);
+    assert.ok(typeof pingFailRes.error === "string" && pingFailRes.error.length > 0);
 
     const removeRes = await transport.uninstallApp(HERALD_APP_ID);
     assert.equal(removeRes.ok, true);

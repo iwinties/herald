@@ -240,9 +240,12 @@ final class LookMotif {
         int alpha = Math.round(opacityPct * 255f / 100f);
 
         Integer explicitAccent = tileAccent != null ? Integer.valueOf(tileAccent & 0xffffff) : pickAutoRgb(s.get("motif_color"));
+        Integer rawChipFocus = pickAutoRgb(s.get("chip_focus_background"));
+        if (hud && "fringe".equals(motifName) && rawChipFocus != null && rawChipFocus.intValue() == 0xFFFAFF) {
+            rawChipFocus = null;
+        }
         Integer focusAccent = hud
-                ? (pickAutoRgb(s.get("chip_focus_background")) != null
-                    ? pickAutoRgb(s.get("chip_focus_background")) : pickAutoRgb(s.get("button_focus_background")))
+                ? (rawChipFocus != null ? rawChipFocus : pickAutoRgb(s.get("button_focus_background")))
                 : (pickAutoRgb(s.get("button_focus_background")) != null
                     ? pickAutoRgb(s.get("button_focus_background")) : pickAutoRgb(s.get("chip_focus_background")));
         Integer iconAccent = pickAutoRgb(s.get("icon_color"));
@@ -708,7 +711,7 @@ final class LookMotif {
             if (sameHex(out.get("icon_color"), "#244AD6")) out.put("icon_color", pri);
             if (sameHex(out.get("border_color"), "#244AD6")) out.put("border_color", pri);
             if (sameHex(out.get("chip_tooltip_border_color"), "#244AD6")) out.put("chip_tooltip_border_color", pri);
-            if (sameHex(out.get("chip_tooltip_background"), "#172B66")) {
+            if (sameHex(out.get("chip_tooltip_background"), "#132865") || sameHex(out.get("chip_tooltip_background"), "#172B66")) {
                 out.put("chip_tooltip_background", rgbHex(mixRgb(priRgb, 0x080D1C, 0.54)));
             }
             if (sameHex(out.get("button_background"), "#E0E8FA")) {
@@ -736,6 +739,31 @@ final class LookMotif {
                 out.put("chip_focus_text_color", rgbHex(readableOn(parseRgb(out.get("chip_focus_background"), 0xD9CEFF), bgRgb, 0x10201C, 0xFFFFFF)));
             }
             return out;
+        }
+        Provider meta = EXTRA_PROVIDERS.get(motif);
+        if (meta != null) {
+            SecondPalette palette = resolvePalette(style, meta.defaultAccent(), false);
+            if (palette.bgChanged || palette.accentChanged) {
+                Map<String, Object> out = new LinkedHashMap<>(style);
+                if (sameHex(out.get("button_background"), rgbHex(meta.defaultMid()))) {
+                    out.put("button_background", rgbHex(palette.mid));
+                    out.put("button_text_color", rgbHex(palette.onM));
+                }
+                if (sameHex(out.get("button_focus_text_color"), rgbHex(meta.defaultBg()))) {
+                    out.put("button_focus_text_color", rgbHex(palette.onA));
+                }
+                if (sameHex(out.get("chip_focus_text_color"), rgbHex(meta.defaultBg()))) {
+                    out.put("chip_focus_text_color", rgbHex(palette.onA));
+                }
+                if (sameHex(out.get("title_color"), rgbHex(meta.defaultInk()))) {
+                    out.put("title_color", rgbHex(palette.ink));
+                }
+                Object textCol = out.get("text_color");
+                if (validHex(textCol) && contrastRatio(palette.bg, parseRgb(textCol, palette.ink)) < 4.5) {
+                    out.put("text_color", rgbHex(palette.secondary));
+                }
+                return out;
+            }
         }
         return style;
     }
@@ -1054,7 +1082,7 @@ final class LookMotif {
         boolean illustrated = false;
         switch (m) {
             case "fanfare": b.ix = 30; b.vx = 161; b.right = 235; b.icon = p.onPrimary; break;
-            case "porcelain": b.ix = 44; b.x = 88; b.icon = p.onPrimary; b.value = ink; break;
+            case "porcelain": b.ix = 44; b.x = 88; b.glyphSize = 26; b.icon = p.onPrimary; b.value = ink; b.inlineMeter = true; break;
             case "index": b.iy = b.y = b.vy = 54; b.x = 66; break;
             case "whisper": b.ix = 30; b.x = 55; b.vx = 132; b.right = 198; b.size = 20; break;
             case "stereo": illustrated = true; b.ix = 136; b.right = 253; b.inlineMeter = true; break;
@@ -1215,7 +1243,7 @@ final class LookMotif {
             b.x = 20; b.y = 113; b.end = 164; b.vx = 66; b.right = 164;
             b.size = 25; b.valueSize = 22;
             switch (m) {
-                case "cobalt": b.ix = 34; b.iy = b.vy = 34; b.glyphSize = 27; break;
+                case "cobalt": b.ix = 44; b.iy = b.vy = 43; b.glyphSize = 32; break;
                 case "mist": b.ix = 42; b.iy = b.vy = 45; b.y = 105; break;
                 case "cove": b.y = 88; break;
                 case "porcelain": b.ix = 46; b.iy = b.vy = 54; b.vx = 86; b.y = 119; b.end = 139; b.size = 23; break;
@@ -1232,13 +1260,18 @@ final class LookMotif {
         return b;
     }
 
-    // Preserve the clock and long panel names alongside the printed corners.
+    // Preserve the clock and long panel names alongside the printed corners and header ornaments.
     static int headerInset(String motif, int width, boolean right) {
         switch (motif) {
             case "halftone": return right ? Math.round(Math.max(10f, Math.min(14f, width * .028f)) * 8) + 12 : 0;
             case "thread": return right ? 0 : Math.round(width * .075f) + 9;
             case "terrazzo": return 16;
-            case "selvedge": case "proof": return right ? 52 : 0;
+            case "proof": return right ? 52 : 0;
+            case "selvedge": return right ? 56 : 0;
+            case "porcelain": return right ? 98 : 0;
+            case "departures": return right ? 118 : 0;
+            case "canopy": return right ? 82 : 0;
+            case "bonbon": return right ? 64 : 0;
             default: return 0;
         }
     }
@@ -1562,6 +1595,8 @@ final class LookMotif {
         final float x, y, w, h, rx, ry, strokeWidth;
         final float startAngle, sweepAngle;
         final int color, color2;
+        final int[] gradColors;
+        final float[] gradStops;
         final float[] points; // [x0,y0, x1,y1, ...] for paths / gradients
         final float[] dashes;
         final String[] pixels;
@@ -1571,6 +1606,7 @@ final class LookMotif {
 
         private Op(OpKind kind, float x, float y, float w, float h, float rx, float ry,
                    float strokeWidth, float startAngle, float sweepAngle, int color, int color2,
+                   int[] gradColors, float[] gradStops,
                    float[] points, float[] dashes, String[] pixels, Map<Character, Integer> pixelColors,
                    String part, float pivotX, float pivotY) {
             this.kind = kind;
@@ -1578,6 +1614,7 @@ final class LookMotif {
             this.rx = rx; this.ry = ry; this.strokeWidth = strokeWidth;
             this.startAngle = startAngle; this.sweepAngle = sweepAngle;
             this.color = color; this.color2 = color2;
+            this.gradColors = gradColors; this.gradStops = gradStops;
             this.points = points; this.dashes = dashes;
             this.pixels = pixels; this.pixelColors = pixelColors;
             this.part = part; this.pivotX = pivotX; this.pivotY = pivotY;
@@ -1626,7 +1663,7 @@ final class LookMotif {
         }
 
         void gradRect(float x, float y, float w, float h, float r, int[] colors, float[] stops, int stroke, float sw) {
-            linearGradRect(x,y,w,h,r,colors[0],colors[colors.length - 1],true);
+            linearGradRect(x, y, w, h, r, colors, stops, "slant");
             if (stroke != 0 && sw > 0) strokeRoundRect(x,y,w,h,r,sw,stroke);
         }
 
@@ -1687,71 +1724,122 @@ final class LookMotif {
         }
 
         void fillRect(float x, float y, float w, float h, int color) {
-            ops.add(new Op(OpKind.FILL_RECT, x, y, w, h, 0, 0, 0, 0, 0, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.FILL_RECT, x, y, w, h, 0, 0, 0, 0, 0, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void fillRoundRect(float x, float y, float w, float h, float r, int color) {
-            ops.add(new Op(OpKind.FILL_ROUND_RECT, x, y, w, h, r, r, 0, 0, 0, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.FILL_ROUND_RECT, x, y, w, h, r, r, 0, 0, 0, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void strokeRoundRect(float x, float y, float w, float h, float r, float sw, int color) {
-            ops.add(new Op(OpKind.STROKE_ROUND_RECT, x, y, w, h, r, r, sw, 0, 0, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.STROKE_ROUND_RECT, x, y, w, h, r, r, sw, 0, 0, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void strokeDashRoundRect(float x, float y, float w, float h, float r, float sw, int color, float[] dashes) {
-            ops.add(new Op(OpKind.STROKE_DASH_ROUND_RECT, x, y, w, h, r, r, sw, 0, 0, color, 0, null, dashes, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.STROKE_DASH_ROUND_RECT, x, y, w, h, r, r, sw, 0, 0, color, 0, null, null, null, dashes, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void fillCircle(float cx, float cy, float r, int color) {
-            ops.add(new Op(OpKind.FILL_CIRCLE, cx, cy, r * 2, r * 2, r, r, 0, 0, 0, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.FILL_CIRCLE, cx, cy, r * 2, r * 2, r, r, 0, 0, 0, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void strokeCircle(float cx, float cy, float r, float sw, int color) {
-            ops.add(new Op(OpKind.STROKE_CIRCLE, cx, cy, r * 2, r * 2, r, r, sw, 0, 0, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.STROKE_CIRCLE, cx, cy, r * 2, r * 2, r, r, sw, 0, 0, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void fillEllipse(float cx, float cy, float rx, float ry, int color) {
-            ops.add(new Op(OpKind.FILL_ELLIPSE, cx, cy, rx * 2, ry * 2, rx, ry, 0, 0, 0, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.FILL_ELLIPSE, cx, cy, rx * 2, ry * 2, rx, ry, 0, 0, 0, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void strokeEllipse(float cx, float cy, float rx, float ry, float sw, int color) {
-            ops.add(new Op(OpKind.STROKE_ELLIPSE, cx, cy, rx * 2, ry * 2, rx, ry, sw, 0, 0, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.STROKE_ELLIPSE, cx, cy, rx * 2, ry * 2, rx, ry, sw, 0, 0, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void strokeArc(float cx, float cy, float r, float startDeg, float sweepDeg, float sw, int color) {
-            ops.add(new Op(OpKind.STROKE_ARC, cx, cy, r * 2, r * 2, r, r, sw, startDeg, sweepDeg, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.STROKE_ARC, cx, cy, r * 2, r * 2, r, r, sw, startDeg, sweepDeg, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void fillPath(float[] pts, int color) {
-            ops.add(new Op(OpKind.FILL_PATH, 0, 0, 0, 0, 0, 0, 0, 0, 0, color, 0, pts, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.FILL_PATH, 0, 0, 0, 0, 0, 0, 0, 0, 0, color, 0, null, null, pts, null, null, null, currentPart, currentPivotX, currentPivotY));
+        }
+
+        void fillGradPath(float[] pts, int[] colors, float[] stops, float x0, float y0, float x1, float y1) {
+            int c1 = colors != null && colors.length > 0 ? colors[0] : 0;
+            int c2 = colors != null && colors.length > 0 ? colors[colors.length - 1] : 0;
+            ops.add(new Op(OpKind.FILL_PATH, x0, y0, x1, y1, 0, 0, 0, 0, 0, c1, c2, colors, stops, pts, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void strokePath(float[] pts, float sw, int color) {
-            ops.add(new Op(OpKind.STROKE_PATH, 0, 0, 0, 0, 0, 0, sw, 0, 0, color, 0, pts, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.STROKE_PATH, 0, 0, 0, 0, 0, 0, sw, 0, 0, color, 0, null, null, pts, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void line(float x1, float y1, float x2, float y2, float sw, int color) {
-            ops.add(new Op(OpKind.LINE, x1, y1, x2, y2, 0, 0, sw, 0, 0, color, 0, null, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.LINE, x1, y1, x2, y2, 0, 0, sw, 0, 0, color, 0, null, null, null, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void linearGradRect(float x, float y, float w, float h, float r, int c1, int c2, boolean vertical) {
             float[] pts = vertical ? new float[] { x, y, x, y + h } : new float[] { x, y, x + w, y };
-            ops.add(new Op(OpKind.LINEAR_GRAD, x, y, w, h, r, r, 0, 0, 0, c1, c2, pts, null, null, null, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.LINEAR_GRAD, x, y, w, h, r, r, 0, 0, 0, c1, c2, null, null, pts, null, null, null, currentPart, currentPivotX, currentPivotY));
+        }
+
+        void linearGradRect(float x, float y, float w, float h, float r, int[] colors, float[] stops, String dir) {
+            if (colors == null || colors.length == 0) return;
+            if (colors.length == 1) {
+                fillRoundRect(x, y, w, h, r, colors[0]);
+                return;
+            }
+            float[] pts = "h".equals(dir)
+                    ? new float[] { x, y, x + w, y }
+                    : "slant".equals(dir)
+                            ? new float[] { x, y, x + w, y + h }
+                            : new float[] { x, y, x, y + h };
+            ops.add(new Op(OpKind.LINEAR_GRAD, x, y, w, h, r, r, 0, 0, 0,
+                    colors[0], colors[colors.length - 1], colors, stops,
+                    pts, null, null, null, currentPart, currentPivotX, currentPivotY));
         }
 
         void pixelGrid(float x, float y, float cell, String[] rows, Map<Character, Integer> colors) {
-            ops.add(new Op(OpKind.PIXEL_GRID, x, y, cell, cell, 0, 0, 0, 0, 0, 0, 0, null, null, rows, colors, currentPart, currentPivotX, currentPivotY));
+            ops.add(new Op(OpKind.PIXEL_GRID, x, y, cell, cell, 0, 0, 0, 0, 0, 0, 0, null, null, null, null, rows, colors, currentPart, currentPivotX, currentPivotY));
         }
     }
 
-    private static final String[] PIXEL_HERO = {
-            "..YYYY..", ".YYYYYY.", "..WWWW..", ".WKWKW..", "..WWWW..",
-            ".BYYYYB.", "BYYYYYYB", "..BBBB..", "..B..B..", ".YY..YY."
+    private static final String[] PIXEL_ADVENTURER = {
+            "...jjjjj....",
+            "..jmmmmmj...",
+            ".jmmwwmmmj..",
+            ".jmmmmmmmj..",
+            "jjjjjjjjjjjj",
+            ".ywwwwwwy...",
+            ".ywjwwjwy...",
+            "..ywwwwy....",
+            ".rrommorr...",
+            "r.yommoy.r..",
+            "..yooooo....",
+            "..cc..cc....",
+            "..cc..ccc..."
     };
 
-    private static final String[] PIXEL_HEART = {
-            ".RR.RR.", "RRRRRRR", "RRRRRRR", ".RRRRR.", "..RRR..", "...R..."
+    private static final String[] PIXEL_SPARKLE = {
+            "...y...",
+            "...y...",
+            "..ywy..",
+            "yywwwyy",
+            "..ywy..",
+            "...y...",
+            "...y..."
     };
+
+    private static Map<Character, Integer> pixelPalette(MotifPalette p, float a) {
+        Map<Character, Integer> m = new HashMap<>();
+        m.put('j', argb(mixRgb(p.bg, 0x0A0818, 0.55), a));
+        m.put('m', argb(p.secondary, a));
+        m.put('o', argb(mixRgb(p.surface, 0x486ABB, 0.55), a));
+        m.put('w', argb(p.ink, a));
+        m.put('r', argb(mixRgb(p.secondary, 0xFF7560, 0.72), a));
+        m.put('y', argb(p.primary, a));
+        m.put('c', argb(mixRgb(p.border, 0xB684FF, 0.5), a));
+        return m;
+    }
 
     // -------------------------------------------------------------------------
     // Surface Builders (Card, Chip, Dock, Hero, Tile)
@@ -1767,156 +1855,141 @@ final class LookMotif {
         float a = p.bgAlpha;
         switch (p.motif) {
             case "fanfare": {
-                float cut = Math.min(34f, h * 0.24f);
-                d.fillPath(new float[] { 6, 6, w, 6, w, h - cut + 2, w - cut + 2, h, 6, h }, argb(p.secondary, a));
-                d.fillPath(new float[] { 0, 0, w - 6, 0, w - 6, h - cut - 4, w - cut - 4, h - 6, 0, h - 6 }, argb(p.bg, a));
-                d.fillPath(new float[] { 0, 0, 26, 0, 0, 26 }, argb(p.primary, a));
-                d.fillPath(new float[] {w-131,54, w-87,19, w-74,80, w-128,69}, argb(p.primary, a));
-                d.fillPath(new float[] {w-122,71, w-106,72, w-96,91, w-110,94}, argb(p.secondary, a));
-                d.line(w-84,17, w-70,81, 8, argb(mixRgb(p.primary, 0xFFFFFF, 0.5), a));
-                d.line(w-138,55, w-135,71, 8, argb(mixRgb(p.primary, 0xFFFFFF, 0.35), a));
-                d.fillPath(new float[] {w-68,42, w-45,19, w-39,29, w-64,47}, argb(p.primary, a));
-                d.fillPath(new float[] {w-60,51, w-31,43, w-32,55, w-58,57}, argb(p.primary, a));
+                float cut = Math.min(40f, Math.round(Math.min(w, h) * 0.17f));
+                float fw = w - 8f, fh = h - 9f;
+                d.fillPath(new float[] { 6, 7, 6 + fw, 7, 6 + fw, 7 + fh - cut, 6 + fw - cut, 7 + fh, 6, 7 + fh },
+                        argb(p.secondary, a));
+                d.fillGradPath(new float[] { 2, 2, 2 + fw, 2, 2 + fw, 2 + fh - cut, 2 + fw - cut, 2 + fh, 2, 2 + fh },
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null,
+                        2, 2, 2 + fw, 2 + fh);
+                d.fillPath(new float[] { w - 148, 2, w - 6, 2, w - 6, Math.min(h * 0.44f, 102f),
+                        w - 38, 70, w - 58, 110, w - 92, 64, w - 130, 76 },
+                        argb(mixRgb(p.bg, p.surface, 0.65), a * 0.85f));
+                d.fillPath(new float[] { w - 131, 54, w - 87, 19, w - 74, 80, w - 128, 69 }, argb(p.primary, a));
+                d.fillPath(new float[] { w - 122, 71, w - 106, 72, w - 96, 91, w - 110, 94 }, argb(p.secondary, a));
+                d.line(w - 84, 17, w - 70, 81, 8, argb(mixRgb(p.primary, 0xFFFFFF, 0.5), a));
+                d.line(w - 138, 55, w - 135, 71, 8, argb(mixRgb(p.primary, 0xFFFFFF, 0.35), a));
+                d.fillPath(new float[] { w - 68, 42, w - 45, 19, w - 39, 29, w - 64, 47 }, argb(p.primary, a));
+                d.fillPath(new float[] { w - 60, 51, w - 31, 43, w - 32, 55, w - 58, 57 }, argb(p.primary, a));
                 break;
             }
             case "porcelain": {
-                d.linearGradRect(0, 0, w, h, 26, argb(p.gradTop, a), argb(p.bg, a), true);
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 24, 2f, argb(p.border, a * 0.85f));
-                d.fillRoundRect(10, 10, w - 20, h - 20, 18, argb(mixRgb(p.bg, 0xFFFFFF, 0.35), a * 0.65f));
-                d.strokeRoundRect(10, 10, w - 20, h - 20, 18, 1.5f, argb(mixRgb(p.bg, 0x000000, 0.14), a * 0.55f));
-                float kx = w - 34, ky = 30;
-                d.fillCircle(kx, ky, 15, argb(p.primary, a));
-                d.fillCircle(kx, ky, 11, argb(mixRgb(p.primary, 0xFFFFFF, 0.18), a));
-                double ang = Math.toRadians(-220 + (level.level / 100.0) * 260.0);
-                d.line(kx, ky, (float) (kx + Math.cos(ang) * 9), (float) (ky + Math.sin(ang) * 9), 2.5f, argb(p.onPrimary, a));
+                float rad = Math.min(38f, h * 0.16f);
+                d.fillRoundRect(3, 7, w - 6, h - 9, rad, argb(mixRgb(p.bg, 0x000000, 0.28), a));
+                d.linearGradRect(3, 3, w - 6, h - 9, rad,
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null, "slant");
+                d.strokeRoundRect(3, 3, w - 6, h - 9, rad, 2f, argb(p.gradTop, a));
+                addPorcelainKnob(d, p, w - 58f, 56f, 0.86f, level.level, true, a);
                 break;
             }
             case "index": {
-                float tw = Math.min(180f, w * 0.38f), th = 22f;
-                d.fillRoundRect(8, th - 6, w - 8, h - th + 6, 16, argb(p.folderBack, a));
-                d.fillPath(new float[] {
-                        0, th, 0, 8, 8, 0, tw - 16, 0, tw, th,
-                        w - 8, th, w - 8, h - 6, 0, h - 6
-                }, argb(p.bg, a));
-                d.strokeRoundRect(1, th, w - 10, h - th - 6, 12, 2f, argb(p.primary, a * 0.85f));
-                d.fillCircle(tw - 26, 11, 4.5f, argb(p.secondary, a));
+                float tw = Math.min(w * 0.34f, 175f);
+                d.fillPath(folderCardPath(18, 2, w - 22, h - 18, Math.min(w - 60, tw + 115)), argb(p.folderBack, a));
+                d.fillPath(folderCardPath(9, 5, w - 21, h - 14, Math.min(w - 50, tw + 65)), argb(p.primary, a));
+                d.fillPath(folderCardPath(2, 11, w - 21, h - 13, tw), argb(p.bg, a));
+                for (int fi = 0; fi < 3; fi++) {
+                    d.fillRoundRect(w - 78 + fi * 10, 52, 6, fi == 1 ? 16 : 10, 2, argb(p.primary, a));
+                }
                 break;
             }
             case "canopy": {
-                d.linearGradRect(0, 0, w, h, 30, argb(p.gradTop, a), argb(p.bg, a), true);
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 28, 2f, argb(p.primary, a * 0.35f));
-                float rootY = Math.min(h - 22, 148);
-                d.line(w - 111, rootY, w - 63, rootY - 113, 3, argb(p.primary, a));
-                for (int leaf = 0; leaf < 5; leaf++) {
-                    float x = w - 104 + leaf * 9, y = rootY - 16 - leaf * 22;
-                    int dir = leaf % 2 == 0 ? 1 : -1;
-                    int pigment = !level.hasLevel || leaf * 20 < level.level ? p.primary : p.surface;
-                    d.fillPath(new float[] {x,y, x+8*dir,y-17, x+25*dir,y-26, x+40*dir,y-27,
-                            x+36*dir,y-12, x+23*dir,y-2}, argb(pigment, a));
-                    d.line(x,y, x+31*dir,y-19, 1.8f, argb(p.bg, a * .6f));
-                }
+                float r1 = Math.min(68f, h * 0.30f), r2 = Math.min(44f, h * 0.19f);
+                float[] body = roundedCornersPoly(3, 3, w - 6, h - 6, r1, r1, r1, r2);
+                d.fillGradPath(body, new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null,
+                        3, 3, w - 3, h - 3);
+                int lvVal = level.hasLevel ? level.level : 100;
+                addCanopySprig(d, p, w - 102f, Math.min(h - 36f, 146f), 0.88f, -6f, lvVal, a);
+                addCanopySprig(d, p, w - 48f, Math.min(h - 46f, 134f), 0.50f, -12f, lvVal, a);
                 break;
             }
             case "whisper": {
-                d.fillRoundRect(0, 0, w, h, h * 0.42f, argb(p.bg, a));
-                d.strokeRoundRect(1, 1, w - 2, h - 2, h * 0.42f, 1.5f, argb(p.primary, a * 0.28f));
-                addWaveBars(d, w - 76, h * 0.5f, 52, 20, p.primary, level, a);
+                float wr = Math.min(34f, h * 0.24f);
+                d.fillRoundRect(2, 2, w - 4, h - 4, wr, argb(p.bg, a));
                 break;
             }
             case "stereo": {
-                d.fillRoundRect(0, 0, w, h, 14, argb(mixRgb(p.bg, p.secondary, 0.32), a));
-                d.fillRoundRect(14, 6, w - 28, h - 12, 8, argb(p.bg, a));
-                d.strokeRoundRect(14, 6, w - 28, h - 12, 8, 2f, argb(p.secondary, a * 0.85f));
-                addVuDial(d, w - 124, 14, 102, 54, p, level, a);
-                d.fillCircle(7, 10, 2.4f, argb(p.secondary, a));
-                d.fillCircle(w - 7, 10, 2.4f, argb(p.secondary, a));
-                d.fillCircle(7, h - 10, 2.4f, argb(p.secondary, a));
-                d.fillCircle(w - 7, h - 10, 2.4f, argb(p.secondary, a));
+                addStereoCase(d, p, w, h, a);
+                addStereoMeter(d, p, w - 118f, 88f, 0.68f, level.level, a);
                 break;
             }
             case "odeon": {
-                d.fillRect(0, 0, w, h, argb(p.bg, a));
-                d.strokeRoundRect(4, 4, w - 8, h - 8, 0, 2f, argb(p.primary, a));
-                d.strokeRoundRect(10, 10, w - 20, h - 20, 0, 1.2f, argb(p.secondary, a * 0.8f));
-                // The sun belongs in the reserved right column even when the message wraps.
-                float sunX = w - 98, sunY = Math.min(96, h - 24);
-                float sunR = Math.min(65, sunY - 14);
-                for (int ray = -8; ray <= 8; ray++) {
-                    double angle = ray * Math.PI / 18;
-                    float dx = (float)Math.sin(angle), dy = -(float)Math.cos(angle);
-                    float reach = ray % 2 == 0 ? sunR : sunR * .86f;
-                    d.fillPath(new float[] {sunX + dx*14 - dy*1.6f, sunY + dy*14 + dx*1.6f,
-                            sunX + dx*reach, sunY + dy*reach,
-                            sunX + dx*14 + dy*1.6f, sunY + dy*14 - dx*1.6f}, argb(p.primary, a));
-                }
-                d.fillCircle(sunX, sunY, 11, argb(p.primary, a));
-                d.fillRect(sunX - 12, sunY, 24, 12, argb(p.bg, a));
-                d.line(sunX - 65, sunY, sunX + 65, sunY, 2.4f, argb(p.primary, a));
-                d.line(sunX - 44, sunY + 6, sunX + 44, sunY + 6, 1.6f, argb(p.primary, a));
+                addOdeonFrame(d, p, w, h, a, 22f);
+                float sunY = Math.min(96f, h - 24f);
+                float sunSc = Math.min(0.78f, Math.max(0.35f, (sunY - 12f) / 83f));
+                addOdeonSun(d, p, w - 98f, sunY, sunSc, a);
                 break;
             }
             case "koi": {
-                d.fillRoundRect(0, 0, w, h, 14, argb(p.bg, a));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 12, 1.8f, argb(p.border, a * 0.85f));
-                d.fillCircle(w - 92, 66, 50, argb(mixRgb(p.primary, p.bg, .56), a));
-                addKoiMark(d, w - 91, 66, 68, p, a);
+                addKoiPaper(d, p, w, h, a);
+                d.fillCircle(w - 92f, 66f, 50f, argb(mixRgb(p.primary, p.bg, 0.56), a));
+                addKoiSwash(d, p, w - 130f, 92f, 0.74f, a);
+                addKoiMark(d, w - 80f, 66f, 58.5f, p, a);
                 break;
             }
             case "departures": {
-                d.fillRoundRect(0, 0, w, h, 10, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, 9, 2f, argb(p.border, a * 0.8f));
-                d.line(12, h * 0.5f, w - 12, h * 0.5f, 1.2f, argb(0x000000, a * 0.45f));
-                d.fillCircle(w - 22, 20, 5, argb(p.primary, a));
-                d.fillCircle(w - 36, 20, 5, argb(p.secondary, a));
+                addDeparturesPlate(d, p, w, h, a);
+                addDeparturesCaution(d, p, w - 132f, 24f, 8, a);
                 break;
             }
             case "aperture": {
-                d.linearGradRect(0, 0, w, h, 28, argb(p.gradTop, a), argb(p.bg, a), true);
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 26, 2f, argb(p.border, a * 0.75f));
-                addIris(d, w - 48, h * 0.5f, Math.min(34f, h * 0.32f), p, level, a);
+                float rad = Math.min(36f, h * 0.16f);
+                d.linearGradRect(3, 3, w - 6, h - 6, rad,
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null, "slant");
+                d.strokeRoundRect(3, 3, w - 6, h - 6, rad, 2f, argb(p.border, a));
+                addIris(d, w - 76f, Math.min(76f, h * 0.5f), Math.min(55.5f, h * 0.36f), p, level, a);
                 break;
             }
             case "bonbon": {
-                d.linearGradRect(0, 0, w, h, 30, argb(p.gradTop, a), argb(p.bg, a), true);
-                d.fillRoundRect(10, 6, w - 20, h * 0.36f, 22, argb(0xFFFFFF, a * 0.16f));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 28, 2.5f, argb(p.secondary, a * 0.7f));
-                addStar4(d, w - 34, 30, 14, p.primary, a);
+                addBonbonShell(d, p, w, h, a);
+                addBonbonPopstar(d, p, w - 82f, 74f, 0.92f, 12f, a);
+                addBonbonPopstar(d, p, w - 44f, 38f, 0.32f, 0f, a);
+                d.fillCircle(w - 38f, Math.min(108f, h - 22f), 7f, argb(p.secondary, a * 0.92f));
                 break;
             }
             case "extra_life": {
-                d.fillRect(0, 0, w, h, argb(p.bg, a));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 0, 4f, argb(p.border, a));
-                d.strokeRoundRect(8, 8, w - 16, h - 16, 0, 2f, argb(p.secondary, a * 0.65f));
-                Map<Character, Integer> cmap = new HashMap<>();
-                cmap.put('R', argb(p.primary, a));
-                d.pixelGrid(w - 36, 16, 3f, PIXEL_HEART, cmap);
+                addPixelFrame(d, p, w, h, a, 15f);
+                Map<Character, Integer> cmap = pixelPalette(p, a);
+                d.pixelGrid(w - 96f, 30f, 5.2f, PIXEL_ADVENTURER, cmap);
+                d.pixelGrid(w - 124f, 42f, 2.5f, PIXEL_SPARKLE, cmap);
+                d.pixelGrid(w - 42f, 24f, 2.2f, PIXEL_SPARKLE, cmap);
                 break;
             }
             case "cutout": {
-                d.fillRoundRect(6, 6, w - 6, h - 6, 12, argb(0x161412, a * 0.85f));
-                d.fillRoundRect(0, 0, w - 6, h - 6, 12, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 9, h - 9, 10, 3f, argb(p.ink, a));
-                d.fillPath(new float[] {31,15, 112,2, 117,23, 36,36}, argb(mixRgb(p.bg, 0x8BC0FF, .55), a * .85f));
-                float[] bolt = {w-77,22, w-40,28, w-65,64, w-39,68, w-106,116, w-83,77, w-106,73, w-77,22};
-                d.strokePath(bolt, 12, argb(mixRgb(p.bg, 0xFFFFFF, .85), a));
-                d.fillPath(bolt, argb(mixRgb(p.secondary, 0xFFDA54, .72), a));
-                d.strokePath(bolt, 4, argb(p.ink, a));
+                addCutoutSticker(d, p, 12f, 14f, w - 24f, h - 26f, 11f, p.bg, -1.2f, a);
+                // Striped translucent masking tape top-left at (68, 16) rotated -10 deg
+                float[] tape = rotatedRectPoly(68f, 16f, 88f, 22f, -10f);
+                d.fillPath(tape, argb(mixRgb(p.bg, 0x8BC0FF, 0.55), a * 0.85f));
+                int stripeCol = argb(mixRgb(p.secondary, 0x7EB3F5, 0.72), a * 0.72f);
+                for (int ti = 0; ti < 5; ti++) {
+                    float[] seg = transformPoints(68f, 16f, 1f, -10f,
+                            new float[] { -34f + 16f * ti, -8f, -29f + 16f * ti, 13f });
+                    d.line(seg[0], seg[1], seg[2], seg[3], 2f, stripeCol);
+                }
+                // Highlighter streak behind headline
+                d.fillPath(new float[] { 26, 66, Math.min(w - 165, 360), 52, Math.min(w - 170, 354), 84, 34, 94 },
+                        argb(p.cutoutStickers[2], a * 0.88f));
+                addCutoutBolt(d, p, w - 74f, 72f, 1.0f, 9f, a);
+                float[] scribble = transformPoints(w - 168f, 32f, 0.78f, 0f,
+                        new float[] { 0, 16, 21, 3, 16, 18, 36, 6, 33, 18, 56, 1 });
+                d.strokePath(scribble, 3.5f, argb(p.ink, a));
                 break;
             }
             case "louver": {
-                d.fillRoundRect(0, 0, w, h, 16, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, 14, 1.8f, argb(p.border, a * 0.7f));
-                d.fillPath(new float[] { 12, 10, w - 6, 10, w - 12, 20, 6, 20 }, argb(p.surface, a));
-                d.fillPath(new float[] { 12, h - 20, w - 6, h - 20, w - 12, h - 10, 6, h - 10 }, argb(p.surface, a));
-                addLouverBars(d, w - 130, h - 34, 110, 12, p.primary, p.surface, level, a);
+                addLouverCasing(d, p, w, h, a);
+                addLouverVanes(d, p, 36f, 18f, w - 72f, 20f, 2, 0, a);
+                d.fillRoundRect(18f, 42f, w - 36f, Math.max(70f, h - 140f), 6f, argb(mixRgb(p.bg, 0x040B0D, 0.55), a));
+                addLouverVanes(d, p, w - 102f, 48f, 68f, 72f, 6, level.hasLevel ? level.level : 55, a);
+                addLouverVanes(d, p, 40f, h - 26f, w - 80f, 12f, 1, 0, a);
                 break;
             }
             case "form_club": {
-                d.fillRect(0, 0, w, h, argb(p.bg, a));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 0, 4f, argb(p.ink, a));
-                for (int shape = 0; shape < 4; shape++) {
-                    addFormShape(d, w - 110 + 56 * (shape % 2), 47 + 54 * (shape / 2), 24, shape, p, a);
-                }
+                d.fillRoundRect(3, 3, w - 6, h - 6, 3, argb(p.bg, a));
+                d.strokeRoundRect(3, 3, w - 6, h - 6, 3, 5f, argb(p.ink, a));
+                float px = w - 82f, py = 72f, s = 1.06f, r = 48f * 0.52f * s;
+                addFormShape(d, px - 26f * s, py - 24f * s, r, 0, p, a);
+                addFormShape(d, px + 26f * s, py - 24f * s, r, 1, p, a);
+                addFormShape(d, px - 26f * s, py + 27f * s, r, 2, p, a);
+                addFormShape(d, px + 26f * s, py + 27f * s, r, 3, p, a);
                 break;
             }
             default:
@@ -1933,97 +2006,101 @@ final class LookMotif {
         if (ext != null) { ext.buildChip(d, resolvePalette(style, p.primary, true), style, level); return d; }
         float a = p.bgAlpha;
         switch (p.motif) {
-            case "fanfare":
-                d.fillPath(new float[] { 3, 3, w, 3, w, h - 10, w - 10, h, 3, h }, argb(p.secondary, a));
-                d.fillPath(new float[] { 0, 0, w - 3, 0, w - 3, h - 13, w - 13, h - 3, 0, h - 3 }, argb(p.bg, a));
-                d.fillPath(new float[] { 2, 3, h * .82f, 3, h * .60f, h - 3, 2, h - 3 }, argb(p.primary, a));
-                d.fillPath(new float[] { w - 40, h * .45f, w - 20, h * .28f, w - 17, h * .39f, w - 38, h * .51f }, argb(p.primary, a));
-                d.fillPath(new float[] { w - 36, h * .56f, w - 13, h * .53f, w - 16, h * .65f, w - 36, h * .62f }, argb(p.primary, a));
+            case "fanfare": {
+                float cut = Math.round(h * 0.28f);
+                d.fillGradPath(new float[] { 2, 3, w - 2, 3, w - 2, h - 3 - cut, w - 2 - cut, h - 3, 2, h - 3 },
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null,
+                        2, 3, w - 2, h - 3);
+                d.fillPath(new float[] { 2, 3, Math.round(h * 0.82f), 3, Math.round(h * 0.60f), h - 3, 2, h - 3 },
+                        argb(p.primary, a));
+                d.fillPath(transformPoints(w - 40f, h * 0.5f, 0.72f, 0f,
+                        new float[] { 0, -5, 28, -25, 32, -13, 3, 1 }), argb(p.primary, a));
+                d.fillPath(transformPoints(w - 40f, h * 0.5f, 0.72f, 0f,
+                        new float[] { 6, 7, 37, 4, 34, 17, 6, 14 }), argb(p.primary, a));
                 break;
-            case "porcelain":
-                d.linearGradRect(0, 0, w, h, h * 0.5f, argb(p.gradTop, a), argb(p.bg, a), true);
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, h * 0.5f, 1.5f, argb(p.border, a));
-                d.strokeCircle(h * .52f, h * .48f, h * .38f, 3, argb(p.border, a));
-                d.fillCircle(h * .52f, h * .48f, h * .31f, argb(p.primary, a));
-                d.strokeArc(h * .52f, h * .48f, h * .38f, -220, level.level * 2.6f, 3, argb(p.primary, a));
+            }
+            case "porcelain": {
+                d.fillRoundRect(3, 6, w - 6, h - 10, h * 0.5f, argb(mixRgb(p.bg, 0x000000, 0.28), a));
+                d.linearGradRect(3, 3, w - 6, h - 10, h * 0.5f,
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null, "slant");
+                d.strokeRoundRect(3, 3, w - 6, h - 10, h * 0.5f, 2f, argb(p.gradTop, a));
+                addPorcelainKnob(d, p, h * 0.52f, h * 0.48f, (h / 84f) * 0.80f, level.level, true, a);
                 break;
-            case "index":
-                d.fillRoundRect(0, 0, w, h, 10, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, 10, 2f, argb(p.primary, a));
-                d.fillRect(0, 0, 8, h, argb(p.primary, a));
-                d.fillCircle(14, h * 0.5f, 3.5f, argb(p.secondary, a));
-                break;
-            case "canopy":
-                d.fillRoundRect(0, 0, w, h, h * 0.5f, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, h * 0.5f, 1.5f, argb(p.primary, a * 0.5f));
-                addSprig(d, 35, h * 0.5f, p, level, a);
-                break;
-            case "whisper":
-                d.fillRoundRect(0, 0, w, h, h * 0.5f, argb(p.bg, a));
-                addWaveBars(d, w - 52, h * 0.5f, 36, Math.min(18f, h * 0.5f), p.primary, level, a);
-                break;
-            case "stereo":
-                d.fillRoundRect(0, 0, w, h, 8, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, 7, 2f, argb(p.secondary, a));
-                addVuDial(d, 21, 8, 99, h - 16, p, level, a);
-                break;
-            case "odeon":
-                d.fillRect(0, 0, w, h, argb(p.bg, a));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 0, 2f, argb(p.primary, a));
-                d.strokeArc(49, h * .66f, 20, 180, 180, 3, argb(p.primary, a));
-                d.line(21, h * .66f, 77, h * .66f, 2, argb(p.primary, a));
-                for (int i = -2; i <= 2; i++)
-                    d.line(49 + i * 10, h * .66f - 23 + i * i * 2, 49 + i * 15, h * .66f - 34 + i * i * 3, 2, argb(p.primary, a));
-                break;
-            case "koi":
-                d.fillRoundRect(0, 0, w, h, 10, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, 9, 1.5f, argb(p.border, a));
-                d.fillCircle(42, h * .5f, h * .34f, argb(mixRgb(p.primary, p.bg, .56), a));
-                addKoiMark(d, 40, h * .48f, 26, p, a);
-                break;
-            case "departures":
-                d.fillRoundRect(0, 0, w, h, 6, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, 5, 1.8f, argb(p.border, a));
-                d.line(6, h * 0.5f, w - 6, h * 0.5f, 1f, argb(0x000000, a * 0.5f));
-                break;
-            case "aperture":
-                d.fillRoundRect(0, 0, w, h, h * 0.5f, argb(p.bg, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 3, h - 3, h * 0.5f, 1.8f, argb(p.border, a));
-                addIris(d, h * .52f, h * 0.5f, h * 0.34f, p, level, a);
-                break;
-            case "bonbon":
-                d.linearGradRect(0, 0, w, h, h * 0.5f, argb(p.gradTop, a), argb(p.bg, a), true);
-                d.fillRoundRect(8, 3, w - 16, h * 0.38f, h * 0.3f, argb(0xFFFFFF, a * 0.18f));
-                addStar4(d, 42, h * .49f, 23, p.primary, a);
-                break;
-            case "extra_life": {
-                d.fillRect(0, 0, w, h, argb(p.bg, a));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 0, 3f, argb(p.border, a));
-                int blocks = 8;
-                int lit = (int) Math.round(blocks * (level.level / 100.0));
-                for (int i = 0; i < blocks; i++) {
-                    d.fillRect(68 + i * (w - 92) / 8, h - 22, (w - 92) / 8 - 3, 9,
-                            argb(i < lit ? p.primary : p.surface, a));
+            }
+            case "index": {
+                d.fillPath(folderChipPath(7, 1, w - 9, h - 8, Math.min(82f, w * 0.38f)), argb(p.primary, a));
+                d.fillPath(folderChipPath(2, 5, w - 11, h - 7, Math.min(58f, w * 0.28f)), argb(p.bg, a));
+                for (int fi = 0; fi < 3; fi++) {
+                    d.fillRoundRect(18f + fi * 8f, 12f, 5f, fi == 1 ? 12f : 8f, 2f, argb(p.primary, a));
                 }
                 break;
             }
-            case "cutout":
-                d.fillRoundRect(4, 4, w - 4, h - 4, h * 0.45f, argb(0x161412, a * 0.85f));
-                d.fillRoundRect(0, 0, w - 4, h - 4, h * 0.45f, argb(p.cutoutStickers[3], a));
-                d.fillPath(new float[] { 38, 19, 23, 46, 36, 46, 32, 65, 52, 36, 41, 36, 48, 19 }, argb(p.ink, a));
-                d.strokeRoundRect(1.5f, 1.5f, w - 7, h - 7, h * 0.45f, 2.5f, argb(p.ink, a));
+            case "canopy": {
+                float r = Math.min(50f, h * 0.60f);
+                float[] leaf = roundedCornersPoly(3, 3, w - 6, h - 6, 0f, r, 0f, r);
+                d.fillGradPath(leaf, new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null,
+                        3, 3, w - 3, h - 3);
+                addCanopySprig(d, p, 24f, h - 15f, 0.36f, 6f, level.level, a);
                 break;
-            case "louver":
-                d.fillRoundRect(0, 0, w, h, 10, argb(p.bg, a));
-                for (int i = 0; i < 5; i++)
-                    d.fillRoundRect(22, 13 + i * (h - 26) / 5, 40, (h - 26) / 5 - 2, 2,
-                            argb(i * 20 < level.level ? p.primary : p.surface, a));
+            }
+            case "whisper": {
+                d.fillRoundRect(3, 5, w - 6, h - 10, (h - 10f) * 0.5f, argb(p.bg, a));
+                addWhisperWaves(d, p, w - 74f, h * 0.5f, level.level, 0.78f, a);
                 break;
-            case "form_club":
-                d.fillRect(0, 0, w, h, argb(p.bg, a));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 0, 3f, argb(p.ink, a));
-                d.fillCircle(42, h * .5f, h * .31f, argb(p.formColors[0], a));
+            }
+            case "stereo": {
+                addStereoCase(d, p, w, h, a);
+                addStereoMeter(d, p, 76f, h * 0.72f, 0.38f, level.level, a);
                 break;
+            }
+            case "odeon": {
+                addOdeonFrame(d, p, w, h, a, 14f);
+                addOdeonSun(d, p, 52f, h * 0.66f, 0.34f, a);
+                break;
+            }
+            case "koi": {
+                addKoiPaper(d, p, w, h, a);
+                d.fillCircle(42f, h * 0.5f, h * 0.34f, argb(mixRgb(p.primary, p.bg, 0.56), a));
+                addKoiMark(d, 42f, h * 0.48f, 31.3f, p, a);
+                break;
+            }
+            case "departures": {
+                addDeparturesPlate(d, p, w, h, a);
+                break;
+            }
+            case "aperture": {
+                d.linearGradRect(2, 3, w - 4, h - 6, (h - 6f) * 0.5f,
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null, "slant");
+                d.strokeRoundRect(2, 3, w - 4, h - 6, (h - 6f) * 0.5f, 2f, argb(p.border, a));
+                addIris(d, h * 0.52f, h * 0.5f, (h / 84f) * 0.33f * 111f, p, level, a);
+                break;
+            }
+            case "bonbon": {
+                addBonbonShell(d, p, w, h, a);
+                addBonbonPopstar(d, p, 42f, h * 0.49f, 0.54f, 12f, a);
+                break;
+            }
+            case "extra_life": {
+                addPixelFrame(d, p, w, h, a, 10f);
+                addPixelPowerBar(d, p, 68f, h - 22f, Math.max(80f, w - 92f), 9f, level.level, a);
+                break;
+            }
+            case "cutout": {
+                addCutoutSticker(d, p, 10f, 12f, w - 22f, h - 24f, Math.min(24f, (h - 24f) * 0.5f), p.cutoutStickers[3], -1.8f, a);
+                addCutoutBolt(d, p, 38f, h * 0.5f, 0.56f, -7f, a);
+                break;
+            }
+            case "louver": {
+                addLouverCasing(d, p, w, h, a);
+                addLouverVanes(d, p, 22f, 13f, 40f, h - 26f, 5, level.level, a);
+                break;
+            }
+            case "form_club": {
+                d.fillRect(3, 5, w - 6, h - 10, argb(p.bg, a));
+                d.strokeRoundRect(3, 5, w - 6, h - 10, 0, 4.5f, argb(p.ink, a));
+                addFormShape(d, 42f, h * 0.5f, 48f * 0.52f, 0, p, a);
+                break;
+            }
             default:
                 break;
         }
@@ -2047,47 +2124,74 @@ final class LookMotif {
                 // Whisper (floating icon spine) and Cutout (floating tilted stickers) have no enclosing dock box.
                 return d;
             case "index":
-                d.fillRoundRect(0, 0, w, h, 20, argb(p.caseBg, a));
+                d.fillRoundRect(3, 3, w - 6, h - 6, 22, argb(p.caseBg, a));
                 return d;
             case "fanfare": {
-                float cut = 26f;
-                d.fillPath(new float[] { 6, 6, w, 6, w, h - cut + 2, w - cut + 2, h, 6, h }, argb(p.secondary, a));
-                d.fillPath(new float[] { 0, 0, w - 6, 0, w - 6, h - cut - 4, w - cut - 4, h - 6, 0, h - 6 }, argb(p.bg, a));
+                float cut = Math.min(38f, Math.round(Math.min(w, h) * 0.11f));
+                float fw = w - 8f, fh = h - 8f;
+                d.fillPath(new float[] { 6, 7, 6 + fw, 7, 6 + fw, 7 + fh - cut, 6 + fw - cut, 7 + fh, 6, 7 + fh },
+                        argb(p.secondary, a));
+                d.fillGradPath(new float[] { 2, 2, 2 + fw, 2, 2 + fw, 2 + fh - cut, 2 + fw - cut, 2 + fh, 2, 2 + fh },
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null,
+                        2, 2, 2 + fw, 2 + fh);
                 return d;
             }
-            case "stereo":
-                d.fillRoundRect(0, 0, w, h, 16, argb(mixRgb(p.bg, p.secondary, 0.32), a));
-                d.fillRoundRect(12, 6, w - 24, h - 12, 10, argb(p.bg, a));
-                d.strokeRoundRect(12, 6, w - 24, h - 12, 10, 2f, argb(p.secondary, a * 0.85f));
-                return d;
-            case "louver": {
-                d.linearGradRect(0, 0, w, h, 18, argb(p.bg, a), argb(mixRgb(p.bg, 0, .38), a), true);
-                d.strokeRoundRect(1, 1, w - 2, h - 2, 18, 2, argb(p.border, a));
-                float inset = Math.min(w, h) * .041f;
-                for (int edge = 0; edge < 2; edge++) {
-                    float y = edge == 0 ? inset : h - inset * 1.6f;
-                    d.linearGradRect(28, y, w - 56, inset * .6f, 2, argb(p.border, a), argb(p.bg, a), true);
+            case "porcelain": {
+                d.fillRoundRect(4, 7, w - 8, h - 10, 36, argb(mixRgb(p.bg, 0x000000, 0.26), a));
+                d.linearGradRect(4, 3, w - 8, h - 10, 36,
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null, "slant");
+                d.strokeRoundRect(4, 3, w - 8, h - 10, 36, 2f, argb(p.gradTop, a));
+                int ventCol = argb(mixRgb(p.bg, 0x000000, 0.25), a);
+                for (int pi = 0; pi < 9; pi++) {
+                    d.fillRoundRect(w - 106f + pi * 10f, 22f, 4.5f, 20f, 2.2f, ventCol);
                 }
                 return d;
             }
+            case "canopy": {
+                d.linearGradRect(3, 3, w - 6, h - 6, 56,
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null, "slant");
+                addCanopySprig(d, p, w - 76f, 54f, 0.32f, 26f, 100, a);
+                return d;
+            }
+            case "koi": {
+                addKoiPaper(d, p, w, h, a);
+                return d;
+            }
+            case "departures": {
+                addDeparturesPlate(d, p, w, h, a);
+                addDeparturesCaution(d, p, w - 126f, 26f, 8, a);
+                return d;
+            }
+            case "bonbon": {
+                addBonbonShell(d, p, w, h, a);
+                addBonbonPopstar(d, p, w - 42f, 34f, 0.42f, 12f, a);
+                return d;
+            }
+            case "stereo":
+                addStereoCase(d, p, w, h, a);
+                return d;
+            case "louver": {
+                addLouverCasing(d, p, w, h, a);
+                addLouverVanes(d, p, 28f, 14f, w - 56f, 12f, 1, 0, a);
+                addLouverVanes(d, p, 28f, h - 26f, w - 56f, 12f, 1, 0, a);
+                return d;
+            }
             case "aperture": {
-                float radius = Math.min(94f, Math.min(w, h) * .23f);
-                d.linearGradRect(0, 0, w, h, radius, argb(p.gradTop, a), argb(p.bg, a), true);
-                d.strokeRoundRect(2, 2, w - 4, h - 4, radius, 2f, argb(p.border, a * .85f));
+                float radius = Math.min(84f, Math.min(w, h) * 0.22f);
+                d.linearGradRect(3, 3, w - 6, h - 6, radius,
+                        new int[] { argb(p.gradTop, a), argb(p.bg, a), argb(p.gradBot, a) }, null, "slant");
+                d.strokeRoundRect(3, 3, w - 6, h - 6, radius, 2f, argb(p.border, a));
                 return d;
             }
             case "odeon":
-                d.fillPath(marqueeFrame(w, h, 0), argb(p.bg, a));
-                d.strokePath(marqueeFrame(w, h, 3), 2f, argb(p.primary, a));
-                d.strokePath(marqueeFrame(w, h, 9), 1.2f, argb(p.secondary, a * .8f));
+                addOdeonFrame(d, p, w, h, a, 20f);
                 return d;
             case "extra_life":
-                d.fillRect(0, 0, w, h, argb(p.bg, a));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 0, 4f, argb(p.border, a));
+                addPixelFrame(d, p, w, h, a, 15f);
                 return d;
             case "form_club":
-                d.fillRect(0, 0, w, h, argb(p.bg, a));
-                d.strokeRoundRect(2, 2, w - 4, h - 4, 0, 4f, argb(p.ink, a));
+                d.fillRoundRect(3, 3, w - 6, h - 6, 3, argb(p.bg, a));
+                d.strokeRoundRect(3, 3, w - 6, h - 6, 3, 5f, argb(p.ink, a));
                 return d;
             default:
                 d.fillRoundRect(0, 0, w, h, 20, argb(p.bg, a));
@@ -2110,14 +2214,12 @@ final class LookMotif {
         return d;
     }
 
-    private static float[] marqueeFrame(float w, float h, float inset) {
-        float x = inset, y = inset, right = w - x, bottom = h - y;
-        float step = Math.min(8f, Math.min(right - x, bottom - y) / 6);
-        return new float[] {
-            x + step, y, right - step, y, right - step, y + step, right, y + step,
-            right, bottom - step, right - step, bottom - step, right - step, bottom,
-            x + step, bottom, x + step, bottom - step, x, bottom - step, x, y + step, x + step, y + step, x + step, y
-        };
+    static DrawList buildExtraLifePowerBar(MotifPalette p, float w, float h, LiveLevel lv) {
+        DrawList d = new DrawList(w, h);
+        if (p == null) return d;
+        LiveLevel level = lv != null ? lv : LiveLevel.idleDefault();
+        addPixelPowerBar(d, p, 0f, 0f, w, h, level.level, p.bgAlpha);
+        return d;
     }
 
     static DrawList buildHero(MotifPalette p, Map<String, Object> style, float w, float h,
@@ -2136,69 +2238,53 @@ final class LookMotif {
         switch (p.motif) {
             case "odeon": {
                 // Keep the sun in its own band, clear of both the title and clock.
-                float cx = w * .5f, cy = h - 8, radius = Math.min(w * .23f, h - 14);
-                for (int ray = -8; ray <= 8; ray++) {
-                    double angle = ray * Math.PI / 18;
-                    float dx = (float)Math.sin(angle), dy = -(float)Math.cos(angle);
-                    float len = ray % 2 == 0 ? radius : radius * .86f;
-                    d.line(cx + dx * 11, cy + dy * 11, cx + dx * len, cy + dy * len, 1.6f, argb(p.primary, a));
-                }
-                d.fillCircle(cx, cy, 7, argb(p.primary, a));
-                d.line(15, cy, cx - radius, cy, 2, argb(p.secondary, a));
-                d.line(cx + radius, cy, w - 15, cy, 2, argb(p.secondary, a));
+                float sc = Math.min(0.56f, Math.max(0.25f, (h - 14f) / 86f));
+                addOdeonSun(d, p, w * 0.5f, h - 10f, sc, a);
+                d.line(18f, h - 10f, Math.max(18f, w * 0.5f - 58f), h - 10f, 2f, argb(p.secondary, a));
+                d.line(Math.min(w - 18f, w * 0.5f + 58f), h - 10f, w - 18f, h - 10f, 2f, argb(p.secondary, a));
                 break;
             }
-            case "stereo":
-                addVuDial(d, 8, 6, w - 16, h - 12, p, level, a);
+            case "stereo": {
+                float ventStart = Math.max(w * 0.48f, w - 150f);
+                float ledX = Math.min(146f, Math.max(24f, ventStart - 24f));
+                d.fillCircle(ledX, 20f, 7f, argb(0x13120E, a));
+                d.fillCircle(ledX, 20f, 4.5f, argb(p.primary, a));
+                for (int vi = 0; vi < 14; vi++) {
+                    d.fillRoundRect(ventStart + vi * 8f, 12f, 4f, 16f, 2f, argb(0x131310, a));
+                }
+                float sc = Math.min((w - 28f) / 232f, Math.max(0.35f, (h - 46f) / 94f));
+                addStereoMeter(d, p, w * 0.5f, h - 14f, sc, level.level, a);
                 break;
+            }
             case "aperture":
                 addIris(d, w * 0.5f, h * 0.5f, Math.min(w, h) * 0.5f, p, level, a, true);
                 break;
             case "koi": {
-                float r = Math.max(14f, Math.min(32f, h * 0.43f));
-                float fx = w - r * 1.9f;
+                float r = Math.max(14f, Math.min(35f, h * 0.52f));
+                float fx = w - 46f;
                 float fy = h * 0.50f;
-                d.fillCircle(fx - r * 0.25f, fy, r * 0.95f, argb(mixRgb(p.primary, p.bg, 0.62), a * 0.72f));
-                d.strokeArc(fx - r * 1.4f, fy + r * 0.15f, r * 0.85f, -30f, 115f, 2f, argb(p.secondary, a * 0.65f));
-                d.fillCircle(fx - r * 1.65f, fy + r * 0.42f, 2.6f, argb(p.secondary, a * 0.85f));
+                addKoiSwash(d, p, w - 92f, h * 0.68f, 0.44f, a);
                 addKoiMark(d, fx, fy, r, p, a);
-                d.line(14f, h - 2f, w - 14f, h - 2f, 1.4f, argb(p.border, a * 0.7f));
                 break;
             }
             case "extra_life": {
-                d.fillRect(6, 6, w - 12, h - 12, argb(mixRgb(p.bg, 0x000000, 0.28), a));
-                int hill = mixRgb(p.bg, p.secondary, .47);
-                for (int i = 0; i < 16; i++) {
-                    float sx = 15 + (w - 30) * ((i * 7) % 16) / 16f;
-                    float sy = 10 + (h - 28) * ((i * 5) % 13) / 13f;
-                    d.fillRect(sx, sy, 3, 3, argb(i % 3 == 0 ? p.primary : p.ink, a * .85f));
+                addPixelHills(d, p, 8f, 8f, w - 16f, h - 16f, a);
+                Map<Character, Integer> cmap = pixelPalette(p, a);
+                for (int si = 0; si < 5; si++) {
+                    d.pixelGrid(22f + si * ((w - 54f) / 4f), 10f + (si % 3) * 8f, 1.8f, PIXEL_SPARKLE, cmap);
                 }
-                for (int i = 0; i < 3; i++) {
-                    float center = w * (.19f + .32f * i);
-                    for (int j = 0; j < 4; j++) {
-                        float half = w * (.12f - .026f * j);
-                        d.fillRect(center - half, h - 19 - j * 5, half * 2, 5, argb(hill, a));
-                    }
-                }
-                d.fillRect(8, h - 14, w - 16, 4, argb(p.secondary, a * .85f));
-                d.fillRect(8, h - 10, w - 16, 4, argb(mixRgb(p.secondary, p.bg, .6), a * .9f));
-                d.strokeRoundRect(6, 6, w - 12, h - 12, 0, 2f, argb(p.secondary, a * 0.7f));
-                float stopX = extraLifeSpriteX(w, slotIdx, pageSlots);
-                Map<Character, Integer> cmap = new HashMap<>();
-                cmap.put('Y', argb(p.primary, a));
-                cmap.put('W', argb(0xFFFFFF, a));
-                cmap.put('K', argb(0x161426, a));
-                cmap.put('B', argb(p.secondary, a));
-                float spriteY = Math.max(10f, h - 50f);
-                d.beginPart("sprite", stopX + 14.4f, spriteY + 18f);
-                d.pixelGrid(stopX, spriteY, 3.6f, PIXEL_HERO, cmap);
+                float spriteCenterX = extraLifeSpriteX(w, slotIdx, pageSlots) + 14.4f;
+                float spriteX = Math.max(8f, Math.min(w - 52f, spriteCenterX - 21.6f));
+                float spriteY = Math.max(8f, h - 62f);
+                d.beginPart("sprite", spriteX + 21.6f, spriteY + 23.4f);
+                d.pixelGrid(spriteX, spriteY, 3.6f, PIXEL_ADVENTURER, cmap);
                 d.endPart();
                 break;
             }
             case "form_club": {
                 int sIdx = Math.abs(slotIdx) % 4;
                 d.fillRoundRect(0, 0, w, h, 3, argb(p.ink, a));
-                float cx = w * .22f, cy = h * .5f, r = Math.min(w, h) * .35f;
+                float cx = Math.min(h * 0.58f, w * 0.28f), cy = h * 0.5f, r = Math.min(w, h) * 0.36f;
                 d.beginPart("hero", cx, cy);
                 addFormShape(d, cx, cy, r, sIdx, p, a);
                 d.endPart();
@@ -2274,16 +2360,7 @@ final class LookMotif {
                 int plate = focused ? mixRgb(p.bg, p.primary, .12) : p.bg;
                 d.fillRoundRect(2, 2, w - 4, h - 4, 27, argb(plate, a));
                 d.strokeRoundRect(2, 2, w - 4, h - 4, 27, 4, argb(focused ? p.primary : p.ink, focused ? a : a * .22f));
-                float cx = 46, cy = 54;
-                d.fillCircle(cx, cy, 37, argb(mixRgb(p.bg, 0, .16), a));
-                d.fillCircle(cx, cy + 1, 33, argb(mixRgb(p.bg, 0, .25), a));
-                int cap = focused ? p.primary : p.bg;
-                d.linearGradRect(cx - 31, cy - 32, 62, 62, 31,
-                        argb(focused ? mixRgb(cap, 0xFFFFFF, .18) : p.gradTop, a), argb(cap, a), true);
-                double theta = (-220 + level.level * 2.6) * Math.PI / 180;
-                float x = (float)Math.cos(theta), y = (float)Math.sin(theta);
-                d.line(cx + x * 22, cy + y * 22, cx + x * 30, cy + y * 30, 5,
-                        argb(focused ? mixRgb(p.secondary, 0xFFF4D0, .35) : p.secondary, a));
+                addPorcelainKnob(d, p, 46f, 54f, 0.95f, level.level, focused, a);
                 d.fillCircle(w - 27, h - 30, 6, argb(level.hasLevel && level.level > 0 ? p.secondary : p.border, a));
                 break;
             }
@@ -2319,7 +2396,7 @@ final class LookMotif {
                 if (focused) {
                     d.beginPart("rail", w, h * 0.5f);
                     d.fillRoundRect(0, 0, w, h, h * 0.5f, argb(p.bg, a));
-                    addWaveBars(d, w - h - 48, h * 0.5f, 40, Math.min(18f, h * 0.45f), p.primary, level, a);
+                    addWhisperWaves(d, p, Math.max(20f, w - h - 66f), h * 0.5f, level.level, 0.69f, a);
                     d.endPart();
                     d.fillCircle(w - h * 0.5f, h * 0.5f, h * 0.46f, argb(p.focusBg, a));
                 } else {
@@ -2421,50 +2498,489 @@ final class LookMotif {
     // Shared Vector Helpers
     // -------------------------------------------------------------------------
 
-    private static void addSprig(DrawList d, float cx, float cy, MotifPalette p, LiveLevel lv, float a) {
-        d.line(cx - 14, cy + 16, cx + 14, cy - 16, 2f, argb(p.primary, a * 0.85f));
-        int lit = Math.max(1, (int) Math.round(4 * (lv.level / 100.0)));
-        float[][] leaves = { { -8, 8 }, { 2, 4 }, { -2, -6 }, { 10, -10 } };
-        for (int i = 0; i < leaves.length; i++) {
-            d.fillEllipse(cx + leaves[i][0], cy + leaves[i][1], 8, 4.5f,
-                    argb(i < lit ? p.primary : p.surface, a));
+    private static final class Poly {
+        private float[] pts = new float[64];
+        private int len = 0;
+        private float lx = 0f, ly = 0f;
+
+        Poly moveTo(float x, float y) { add(x, y); return this; }
+        Poly lineTo(float x, float y) { add(x, y); return this; }
+
+        Poly quadTo(float cx, float cy, float x, float y, int steps) {
+            float x0 = lx, y0 = ly;
+            for (int i = 1; i <= steps; i++) {
+                float t = i / (float) steps;
+                float mt = 1f - t;
+                add(mt * mt * x0 + 2f * mt * t * cx + t * t * x,
+                    mt * mt * y0 + 2f * mt * t * cy + t * t * y);
+            }
+            return this;
         }
+
+        Poly closeLoop() {
+            if (len >= 2) add(pts[0], pts[1]);
+            return this;
+        }
+
+        private void add(float x, float y) {
+            if (len + 2 > pts.length) pts = Arrays.copyOf(pts, pts.length * 2);
+            pts[len++] = x;
+            pts[len++] = y;
+            lx = x;
+            ly = y;
+        }
+
+        float[] toArray() { return Arrays.copyOf(pts, len); }
     }
 
-    private static void addWaveBars(DrawList d, float x, float cy, float w, float maxH, int col, LiveLevel lv, float a) {
-        int n = 9;
-        float step = w / n;
-        int lit = (int) Math.round(n * (lv.level / 100.0));
-        float[] weights = { 0.35f, 0.65f, 0.45f, 0.9f, 1f, 0.75f, 0.55f, 0.35f, 0.25f };
-        for (int i = 0; i < n; i++) {
-            float bh = Math.max(3f, maxH * weights[i]);
-            d.fillRoundRect(x + i * step, cy - bh * 0.5f, Math.max(2f, step * 0.52f), bh, 2f,
-                    argb(col, a * (i < lit ? 0.95f : 0.28f)));
-        }
-    }
-
-    private static void addVuDial(DrawList d, float x, float y, float w, float h, MotifPalette p, LiveLevel lv, float a) {
-        int faceTop = mixRgb(p.primary, 0xFFF3D0, 0.68);
-        int faceBot = mixRgb(p.primary, p.secondary, 0.52);
-        d.linearGradRect(x, y, w, h, 8, argb(faceTop, a), argb(faceBot, a), true);
-        d.strokeRoundRect(x, y, w, h, 8, 2f, argb(0x16110E, a));
-        float cx = x + w * 0.5f, cy = y + h * 0.92f;
-        float r = Math.min(w * 0.42f, h * 0.72f);
-        d.strokeArc(cx, cy, r, -150, 90, 2f, argb(0x2B1B12, a * 0.8f));
-        d.strokeArc(cx, cy, r, -60, 30, 3f, argb(0xC23A1C, a));
-        for (int i = 0; i <= 24; i++) {
-            double theta = (-150 + 5 * i) * Math.PI / 180;
-            float dx = (float)Math.cos(theta), dy = (float)Math.sin(theta);
-            float outer = r * (i % 4 == 0 ? 1.22f : 1.11f);
-            d.line(cx + dx * r, cy + dy * r, cx + dx * outer, cy + dy * outer,
-                    i % 4 == 0 ? 2 : 1, argb(i >= 18 ? 0xC23A1C : 0x2B1B12, a * .86f));
-        }
-        double deg = vuNeedleAngleDeg(lv.level);
+    private static float[] transformPoints(float tx, float ty, float sc, float deg, float[] pts) {
+        float[] out = new float[pts.length];
         double rad = Math.toRadians(deg);
-        d.beginPart("needle", cx, cy);
-        d.line(cx, cy, (float) (cx + Math.cos(rad) * (r + 3)), (float) (cy + Math.sin(rad) * (r + 3)), 2.5f, argb(0xB82D14, a));
+        float c = (float) Math.cos(rad);
+        float s = (float) Math.sin(rad);
+        for (int i = 0; i + 1 < pts.length; i += 2) {
+            float x = pts[i] * sc;
+            float y = pts[i + 1] * sc;
+            out[i] = tx + x * c - y * s;
+            out[i + 1] = ty + x * s + y * c;
+        }
+        return out;
+    }
+
+    private static float[] folderCardPath(float ox, float oy, float fw, float fh, float tabW) {
+        float tw = Math.max(24f, Math.min(tabW, fw - 36f));
+        return new Poly()
+                .moveTo(ox, oy + 18f)
+                .quadTo(ox, oy, ox + 18f, oy, 4)
+                .lineTo(ox + tw - 12f, oy)
+                .quadTo(ox + tw, oy, ox + tw + 8f, oy + 13f, 4)
+                .lineTo(ox + tw + 21f, oy + 28f)
+                .lineTo(ox + fw - 15f, oy + 28f)
+                .quadTo(ox + fw, oy + 28f, ox + fw, oy + 43f, 4)
+                .lineTo(ox + fw, oy + fh - 16f)
+                .quadTo(ox + fw, oy + fh, ox + fw - 16f, oy + fh, 4)
+                .lineTo(ox + 16f, oy + fh)
+                .quadTo(ox, oy + fh, ox, oy + fh - 16f, 4)
+                .toArray();
+    }
+
+    private static float[] folderChipPath(float ox, float oy, float fw, float fh, float tabW) {
+        float tw = Math.max(20f, Math.min(tabW, fw - 26f));
+        return new Poly()
+                .moveTo(ox, oy + 12f)
+                .quadTo(ox, oy, ox + 12f, oy, 4)
+                .lineTo(ox + tw - 8f, oy)
+                .quadTo(ox + tw, oy, ox + tw + 6f, oy + 10f, 4)
+                .lineTo(ox + tw + 16f, oy + 20f)
+                .lineTo(ox + fw - 10f, oy + 20f)
+                .quadTo(ox + fw, oy + 20f, ox + fw, oy + 30f, 4)
+                .lineTo(ox + fw, oy + fh - 12f)
+                .quadTo(ox + fw, oy + fh, ox + fw - 12f, oy + fh, 4)
+                .lineTo(ox + 12f, oy + fh)
+                .quadTo(ox, oy + fh, ox, oy + fh - 12f, 4)
+                .toArray();
+    }
+
+    private static float[] roundedCornersPoly(float x, float y, float w, float h,
+                                              float rTL, float rTR, float rBR, float rBL) {
+        float maxR = Math.min(w, h) * 0.5f;
+        float tl = Math.max(0f, Math.min(rTL, maxR));
+        float tr = Math.max(0f, Math.min(rTR, maxR));
+        float br = Math.max(0f, Math.min(rBR, maxR));
+        float bl = Math.max(0f, Math.min(rBL, maxR));
+        Poly p = new Poly();
+        p.moveTo(x, y + tl);
+        if (tl > 0f) p.quadTo(x, y, x + tl, y, 6);
+        p.lineTo(x + w - tr, y);
+        if (tr > 0f) p.quadTo(x + w, y, x + w, y + tr, 6);
+        p.lineTo(x + w, y + h - br);
+        if (br > 0f) p.quadTo(x + w, y + h, x + w - br, y + h, 6);
+        p.lineTo(x + bl, y + h);
+        if (bl > 0f) p.quadTo(x, y + h, x, y + h - bl, 6);
+        return p.toArray();
+    }
+
+    private static float[] rotatedRectPoly(float cx, float cy, float w, float h, float deg) {
+        float hw = w * 0.5f, hh = h * 0.5f;
+        return transformPoints(cx, cy, 1f, deg, new float[] {
+                -hw, -hh, hw, -hh, hw, hh, -hw, hh
+        });
+    }
+
+    private static void addPorcelainKnob(DrawList d, MotifPalette p, float cx, float cy,
+                                         float sc, int level, boolean focused, float a) {
+        float rOuter = 39f * sc;
+        d.linearGradRect(cx - rOuter, cy - rOuter, rOuter * 2f, rOuter * 2f, rOuter,
+                argb(mixRgb(p.bg, 0x000000, 0.16), a), argb(p.gradTop, a), true);
+        d.fillCircle(cx, cy + sc, 34f * sc, argb(mixRgb(p.bg, 0x000000, 0.25), a));
+        float rCap = 33f * sc;
+        int capTop = focused ? mixRgb(p.primary, 0xFFFFFF, 0.18) : p.gradTop;
+        int capBot = focused ? p.primary : p.bg;
+        d.linearGradRect(cx - rCap, cy - sc - rCap, rCap * 2f, rCap * 2f, rCap,
+                argb(capTop, a), argb(capBot, a), true);
+        d.strokeCircle(cx, cy - sc, rCap, Math.max(1f, 2f * sc),
+                argb(focused ? p.primary : p.gradTop, a));
+        float angle = -130f + Math.max(0, Math.min(100, level)) * 2.6f;
+        int ptrRgb = focused ? mixRgb(p.secondary, 0xFFF4D0, 0.35) : p.secondary;
+        float[] seg = transformPoints(cx, cy, sc, angle, new float[] { 0f, -29.2f, 0f, -25.8f });
+        d.line(seg[0], seg[1], seg[2], seg[3], Math.max(2f, 5.6f * sc), argb(ptrRgb, a));
+    }
+
+    private static void addCanopySprig(DrawList d, MotifPalette p, float x, float y,
+                                       float sc, float rotDeg, int level, float a) {
+        int[] filled = {
+                mixRgb(p.bg, p.primary, 0.45),
+                p.primary,
+                mixRgb(p.bg, p.primary, 0.65),
+                p.secondary
+        };
+        int empty = mixRgb(p.bg, 0xFFFFFF, 0.22);
+        float[] stem = transformPoints(x, y, sc, rotDeg,
+                new Poly().moveTo(0f, 0f).quadTo(42f, -60f, 72f, -123f, 8).toArray());
+        d.strokePath(stem, Math.max(1.2f, 2.6f * sc), argb(mixRgb(p.primary, p.bg, 0.25), a));
+        float[] unitLeaf = new Poly()
+                .moveTo(0f, 0f)
+                .quadTo(-36f, -7f, -29f, -48f, 6)
+                .quadTo(4f, -36f, 0f, 0f, 6)
+                .toArray();
+        float[] unitVein = new Poly()
+                .moveTo(-2f, -5f)
+                .quadTo(-14f, -18f, -22f, -36f, 4)
+                .toArray();
+        for (int j = 0; j < 7; j++) {
+            float lsc = 0.72f + (j % 3) * 0.12f;
+            float lrot = (j % 2 == 1) ? 88f : 14f;
+            float lx = j * 10f, ly = -j * 17f;
+            int fillRgb = (j * 14 < level) ? filled[j % 4] : empty;
+            float[] leafPts = transformPoints(x, y, sc, rotDeg,
+                    transformPoints(lx, ly, lsc, lrot, unitLeaf));
+            float[] veinPts = transformPoints(x, y, sc, rotDeg,
+                    transformPoints(lx, ly, lsc, lrot, unitVein));
+            d.fillPath(leafPts, argb(fillRgb, a));
+            d.strokePath(veinPts, Math.max(0.8f, 1.7f * sc), argb(p.bg, a * 0.35f));
+        }
+    }
+
+    private static void addWhisperWaves(DrawList d, MotifPalette p, float x, float cy,
+                                        int level, float sc, float a) {
+        int[] heights = { 6, 10, 17, 22, 10, 15, 28, 20, 10, 16, 19, 12, 8, 6 };
+        int dim = argb(mixRgb(p.bg, p.ink, 0.36), a * 0.85f);
+        int lit = argb(p.primary, a);
+        for (int j = 0; j < 14; j++) {
+            float bh = heights[j] * sc;
+            d.fillRoundRect(x + j * 6f * sc, cy - bh * 0.5f, 3.3f * sc, bh, 2f * sc,
+                    (j * 100 < level * 14) ? lit : dim);
+        }
+    }
+
+    private static void addStereoCase(DrawList d, MotifPalette p, float w, float h, float a) {
+        d.linearGradRect(3f, 3f, w - 6f, h - 6f, 12f, new int[] {
+                argb(mixRgb(p.bg, 0x000000, 0.12), a),
+                argb(mixRgb(p.bg, p.secondary, 0.45), a),
+                argb(p.bg, a),
+                argb(mixRgb(p.bg, 0x000000, 0.30), a)
+        }, null, "h");
+        d.strokeRoundRect(3f, 3f, w - 6f, h - 6f, 12f, 3.5f, argb(mixRgb(p.bg, 0x000000, 0.35), a));
+        for (int j = 0; j < 8; j++) {
+            float gx = 6f + ((j * 7) % 14);
+            int gc = (j % 2 != 0) ? argb(p.secondary, a * 0.28f) : argb(0x000000, a * 0.25f);
+            d.strokePath(new Poly().moveTo(gx, 9f).quadTo(gx + 3f, 9f + h * 0.5f, gx, h - 9f, 5).toArray(), 1f, gc);
+            d.strokePath(new Poly().moveTo(w - gx, 9f).quadTo(w - gx + 3f, 9f + h * 0.5f, w - gx, h - 9f, 5).toArray(), 1f, gc);
+        }
+        d.linearGradRect(21f, 5f, w - 42f, h - 10f, 5f, new int[] {
+                argb(mixRgb(p.secondary, 0xFFFFFF, 0.48), a),
+                argb(p.secondary, a),
+                argb(mixRgb(p.secondary, 0xFFFFFF, 0.36), a),
+                argb(mixRgb(p.secondary, 0x000000, 0.22), a)
+        }, null, "v");
+        d.linearGradRect(25f, 9f, w - 50f, h - 18f, 3f, new int[] {
+                argb(mixRgb(p.bg, 0xFFFFFF, 0.14), a),
+                argb(mixRgb(p.bg, 0x000000, 0.36), a),
+                argb(mixRgb(p.bg, 0x000000, 0.52), a)
+        }, null, "v");
+        float[] sx = { 12f, w - 12f };
+        float[] sy = { 15f, h - 15f };
+        int screwFill = argb(mixRgb(p.bg, 0x000000, 0.35), a);
+        int screwSlot = argb(p.secondary, a);
+        for (int i = 0; i < 2; i++) {
+            for (int k = 0; k < 2; k++) {
+                d.fillCircle(sx[i], sy[k], 3.4f, screwFill);
+                d.line(sx[i] - 2f, sy[k] + 2f, sx[i] + 2f, sy[k] - 2f, 1f, screwSlot);
+            }
+        }
+    }
+
+    private static void addStereoMeter(DrawList d, MotifPalette p, float x, float y,
+                                       float sc, int level, float a) {
+        int redZone = mixRgb(p.secondary, 0xBC411E, 0.72);
+        int darkInk = mixRgb(p.bg, 0x1A1008, 0.6);
+        d.fillRoundRect(x - 114f * sc, y - 82f * sc, 228f * sc, 92f * sc, 8f * sc, argb(0x171415, a));
+        d.linearGradRect(x - 108f * sc, y - 76f * sc, 216f * sc, 80f * sc, 4f * sc, new int[] {
+                argb(mixRgb(p.ink, p.primary, 0.14), a),
+                argb(mixRgb(p.ink, p.primary, 0.38), a),
+                argb(mixRgb(p.secondary, p.primary, 0.35), a)
+        }, null, "v");
+        d.strokeRoundRect(x - 108f * sc, y - 76f * sc, 216f * sc, 80f * sc, 4f * sc,
+                Math.max(1f, 2f * sc), argb(p.secondary, a));
+        float[] scaleArc = transformPoints(x, y, sc, 0f,
+                new Poly().moveTo(-86f, -29f).quadTo(0f, -85f, 86f, -29f, 12).toArray());
+        d.strokePath(scaleArc, Math.max(1f, 2f * sc), argb(darkInk, a));
+        float[] redArc = transformPoints(x, y, sc, 0f,
+                new Poly().moveTo(45f, -49f).quadTo(70f, -41f, 86f, -29f, 6).toArray());
+        d.strokePath(redArc, Math.max(2f, 5f * sc), argb(redZone, a));
+        for (int j = 0; j < 25; j++) {
+            float deg = -35f + j * (70f / 24f);
+            float outerY = (j % 3 != 0) ? -145f : -150f;
+            float[] localTick = transformPoints(0f, 82f, 1f, deg, new float[] { 0f, -139f, 0f, outerY });
+            float[] tick = transformPoints(x, y, sc, 0f, localTick);
+            d.line(tick[0], tick[1], tick[2], tick[3],
+                    Math.max(0.8f, (j % 3 != 0 ? 1.4f : 2.5f) * sc),
+                    argb(j > 18 ? redZone : darkInk, a));
+        }
+        int vv = Math.max(0, Math.min(100, level));
+        float nx = (vv - 50f) * 1.6f;
+        float ny = -63f + (vv - 50f) * (vv - 50f) * 0.009f;
+        float pivotY = y + 6f * sc;
+        d.beginPart("needle", x, pivotY);
+        d.line(x, pivotY, x + nx * sc, y + ny * sc, Math.max(1.5f, 3.6f * sc), argb(redZone, a));
         d.endPart();
-        d.fillRoundRect(cx - 10, cy - 5, 20, 8, 4, argb(0x241914, a));
+        d.fillRoundRect(x - 17f * sc, y - 7f * sc, 34f * sc, 12f * sc, 6f * sc, argb(darkInk, a));
+    }
+
+    private static float[] odeonContour(float z, float dw, float dh, float s, float s2) {
+        return new float[] {
+                z, z + s, z + s2, z + s, z + s2, z + s2, z + s, z + s2, z + s, z,
+                z + dw - s, z, z + dw - s, z + s2, z + dw - s2, z + s2, z + dw - s2, z + s, z + dw, z + s,
+                z + dw, z + dh - s, z + dw - s2, z + dh - s, z + dw - s2, z + dh - s2, z + dw - s, z + dh - s2, z + dw - s, z + dh,
+                z + s, z + dh, z + s, z + dh - s2, z + s2, z + dh - s2, z + s2, z + dh - s, z, z + dh - s,
+                z, z + s
+        };
+    }
+
+    // Emits exactly 3 ops (plate fill + outer & inner stepped Deco borders).
+    private static void addOdeonFrame(DrawList d, MotifPalette p, float w, float h, float a, float step) {
+        float s = Math.min(step, Math.min(w, h) * 0.25f);
+        float s2 = Math.round(s * 0.55f);
+        float[] outer = odeonContour(3f, w - 6f, h - 6f, s, s2);
+        float[] inner = odeonContour(10f, w - 20f, h - 20f, s, s2);
+        d.fillPath(outer, argb(p.bg, a));
+        d.strokePath(outer, 1.9f, argb(p.primary, a));
+        d.strokePath(inner, 1.9f, argb(p.primary, a));
+    }
+
+    private static void addOdeonSun(DrawList d, MotifPalette p, float x, float y, float sc, float a) {
+        int gold = argb(p.primary, a);
+        for (int j = 0; j < 17; j++) {
+            float tip = (j % 2 != 0) ? -71f : -83f;
+            float[] ray = transformPoints(x, y, sc, -80f + j * 10f,
+                    new float[] { -2f, -18f, 0f, tip, 2f, -18f });
+            d.fillPath(ray, gold);
+        }
+        d.fillCircle(x, y, 14f * sc, gold);
+        d.fillRect(x - 84f * sc, y, 169f * sc, 17f * sc, argb(p.bg, a));
+        d.line(x - 84f * sc, y, x + 84f * sc, y, Math.max(1.5f, 3f * sc), gold);
+        d.line(x - 57f * sc, y + 8f * sc, x + 57f * sc, y + 8f * sc, Math.max(1f, 2f * sc), gold);
+    }
+
+    private static void addKoiPaper(DrawList d, MotifPalette p, float w, float h, float a) {
+        d.fillRoundRect(3f, 3f, w - 6f, h - 6f, 14f, argb(p.bg, a));
+        d.strokeRoundRect(3f, 3f, w - 6f, h - 6f, 14f, 2f, argb(p.border, a));
+        int fiber = argb(mixRgb(p.bg, p.ink, 0.35), a * 0.14f);
+        int spanX = Math.max(20, (int) (w - 30f));
+        int spanY = Math.max(16, (int) (h - 20f));
+        for (int j = 0; j < 28; j++) {
+            float fx = 13f + ((j * 157) % spanX);
+            float fy = 10f + ((j * 71) % spanY);
+            d.line(fx, fy, fx + 6f, fy - 2f, 1f, fiber);
+        }
+    }
+
+    private static void addKoiSwash(DrawList d, MotifPalette p, float x, float y, float sc, float a) {
+        float[] wave = transformPoints(x, y, sc, 0f, new Poly()
+                .moveTo(0f, 0f)
+                .quadTo(-21f, -58f, 41f, -104f, 6)
+                .quadTo(-9f, -61f, 5f, 2f, 6)
+                .quadTo(32f, 59f, 100f, 36f, 6)
+                .quadTo(25f, 70f, 0f, 0f, 6)
+                .toArray());
+        d.fillPath(wave, argb(p.secondary, a * 0.48f));
+        float[] r1 = transformPoints(x, y, sc, 0f,
+                new Poly().moveTo(-5f, 26f).quadTo(-40f, -52f, 17f, -87f, 6).toArray());
+        float[] r2 = transformPoints(x, y, sc, 0f,
+                new Poly().moveTo(46f, 55f).quadTo(80f, 61f, 125f, 31f, 6).toArray());
+        d.strokePath(r1, Math.max(0.9f, 1.7f * sc), argb(p.secondary, a * 0.78f));
+        d.strokePath(r2, Math.max(0.9f, 1.7f * sc), argb(p.secondary, a * 0.78f));
+        d.fillCircle(x + 21f * sc, y + 53f * sc, Math.max(1.2f, 3f * sc), argb(p.secondary, a));
+        d.fillCircle(x + 39f * sc, y + 60f * sc, Math.max(0.9f, 1.8f * sc), argb(p.secondary, a));
+    }
+
+    private static void addDeparturesPlate(DrawList d, MotifPalette p, float w, float h, float a) {
+        d.fillRoundRect(3f, 3f, w - 6f, h - 6f, 12f, argb(p.bg, a));
+        d.strokeRoundRect(3f, 3f, w - 6f, h - 6f, 12f, 2.8f, argb(p.border, a));
+        d.strokeRoundRect(9f, 9f, w - 18f, h - 18f, 8f, 1.8f, argb(0x000000, a * 0.72f));
+    }
+
+    private static void addDeparturesCaution(DrawList d, MotifPalette p, float x, float y, int n, float a) {
+        int col = argb(p.primary, a);
+        for (int k = 0; k < n; k++) {
+            float cx = x + k * 14f;
+            d.fillPath(new float[] { cx, y + 10f, cx + 5f, y, cx + 12f, y, cx + 7f, y + 10f }, col);
+        }
+    }
+
+    private static void addBonbonShell(DrawList d, MotifPalette p, float w, float h, float a) {
+        float r = Math.min(48f, h * 0.5f);
+        d.fillRoundRect(4f, 6f, w - 8f, h - 9f, r, argb(mixRgb(p.bg, 0x000000, 0.42), a));
+        d.linearGradRect(4f, 3f, w - 8f, h - 10f, r, new int[] {
+                argb(mixRgb(p.bg, 0xFFFFFF, 0.24), a),
+                argb(p.bg, a),
+                argb(mixRgb(p.bg, 0x000000, 0.28), a)
+        }, null, "slant");
+        d.strokeRoundRect(4f, 3f, w - 8f, h - 10f, r, 3f, argb(mixRgb(p.bg, 0xFFFFFF, 0.42), a));
+    }
+
+    private static void addBonbonPopstar(DrawList d, MotifPalette p, float x, float y,
+                                         float sc, float rotDeg, float a) {
+        float[] star = transformPoints(x, y, sc, rotDeg, new Poly()
+                .moveTo(-6f, -40f)
+                .quadTo(0f, -58f, 8f, -40f, 5)
+                .quadTo(11f, -16f, 39f, -9f, 5)
+                .quadTo(58f, 0f, 39f, 9f, 5)
+                .quadTo(15f, 13f, 8f, 40f, 5)
+                .quadTo(0f, 58f, -8f, 40f, 5)
+                .quadTo(-13f, 14f, -39f, 9f, 5)
+                .quadTo(-58f, 0f, -39f, -9f, 5)
+                .quadTo(-12f, -16f, -6f, -40f, 5)
+                .closeLoop()
+                .toArray());
+        d.fillGradPath(star, new int[] {
+                argb(mixRgb(p.primary, 0xFFFFFF, 0.48), a),
+                argb(p.primary, a),
+                argb(mixRgb(p.primary, 0x000000, 0.16), a)
+        }, null, x, y - 50f * sc, x, y + 50f * sc);
+        d.strokePath(star, Math.max(1.5f, 3f * sc), argb(mixRgb(p.primary, 0xFFFFFF, 0.55), a));
+        float[] gloss = transformPoints(x, y, sc, rotDeg,
+                new Poly().moveTo(-23f, -4f).quadTo(-5f, -8f, -3f, -29f, 5).toArray());
+        d.strokePath(gloss, Math.max(1.8f, 4f * sc), argb(0xFFFCE6, a * 0.92f));
+    }
+
+    private static float[] pixelFrameContour(float inset, float notch, float w, float h) {
+        return new float[] {
+                inset, notch, notch, notch, notch, inset,
+                w - notch, inset, w - notch, notch, w - inset, notch,
+                w - inset, h - notch, w - notch, h - notch, w - notch, h - inset,
+                notch, h - inset, notch, h - notch, inset, h - notch,
+                inset, notch
+        };
+    }
+
+    private static void addPixelFrame(DrawList d, MotifPalette p, float w, float h, float a, float notch) {
+        float n = Math.min(notch, Math.min(w, h) * 0.25f);
+        float n2 = Math.min(n + 6f, Math.min(w, h) * 0.35f);
+        float[] outer = pixelFrameContour(4f, n, w, h);
+        float[] inner = pixelFrameContour(10f, n2, w, h);
+        d.fillPath(outer, argb(p.bg, a));
+        d.strokePath(outer, 5f, argb(mixRgb(p.bg, 0x080618, 0.5), a));
+        d.strokePath(inner, 3.5f, argb(p.border, a));
+    }
+
+    private static void addPixelPowerBar(DrawList d, MotifPalette p, float x, float y,
+                                         float w, float h, int level, float a) {
+        int empty = argb(mixRgb(p.bg, p.surface, 0.72), a * 0.92f);
+        int onCol = argb(p.secondary, a);
+        float segW = w / 10f;
+        for (int j = 0; j < 10; j++) {
+            boolean on = ((j + 0.5) * 10.0) <= level;
+            d.fillRect(x + j * segW, y, Math.max(2f, segW - 3f), h, on ? onCol : empty);
+        }
+    }
+
+    private static void addPixelHills(DrawList d, MotifPalette p, float x, float y, float w, float h, float a) {
+        int c1 = argb(mixRgb(p.bg, p.border, 0.34), a);
+        int c2 = argb(mixRgb(p.bg, p.surface, 0.62), a);
+        int grassTop = argb(p.secondary, a);
+        int grassBot = argb(mixRgb(p.secondary, p.bg, 0.62), a);
+        int cols = Math.max(12, (int) Math.floor(w / 10f));
+        float bw = w / cols;
+        for (int j = 0; j < cols; j++) {
+            float v = Math.round(h * (0.28 + 0.34 * (0.5 + 0.3 * Math.sin(j * 0.62) + 0.2 * Math.cos(j * 0.34))));
+            d.fillRect(x + j * bw, y + h - v - 10f, bw + 0.5f, v, c1);
+            d.fillRect(x + j * bw, y + h - v * 0.52f - 10f, bw + 0.5f, v * 0.52f, c2);
+        }
+        d.fillRect(x, y + h - 12f, w, 6f, grassTop);
+        d.fillRect(x, y + h - 6f, w, 7f, grassBot);
+    }
+
+    private static void addCutoutSticker(DrawList d, MotifPalette p, float x, float y,
+                                         float w, float h, float r, int fillRgb, float deg, float a) {
+        int dieCut = argb(mixRgb(p.bg, 0xFFFFFF, 0.85), a);
+        int inkCol = argb(p.ink, a);
+        float cx = x + w * 0.5f, cy = y + h * 0.5f;
+        float[] base = roundedCornersPoly(-w * 0.5f, -h * 0.5f, w, h, r, r, r, r);
+        float[] closedBase = Arrays.copyOf(base, base.length + 2);
+        closedBase[base.length] = base[0];
+        closedBase[base.length + 1] = base[1];
+        float[] shadowLocal = new float[closedBase.length];
+        for (int i = 0; i < closedBase.length; i += 2) {
+            shadowLocal[i] = closedBase[i] + 4f;
+            shadowLocal[i + 1] = closedBase[i + 1] + 6f;
+        }
+        float[] shadowPts = transformPoints(cx, cy, 1f, deg, shadowLocal);
+        float[] mainPts = transformPoints(cx, cy, 1f, deg, closedBase);
+        d.fillPath(shadowPts, inkCol);
+        d.strokePath(shadowPts, 4.5f, inkCol);
+        d.strokePath(mainPts, 9f, dieCut);
+        d.fillPath(mainPts, argb(fillRgb, a));
+        d.strokePath(mainPts, 3.5f, inkCol);
+    }
+
+    private static void addCutoutBolt(DrawList d, MotifPalette p, float x, float y,
+                                      float sc, float rotDeg, float a) {
+        int dieCut = argb(mixRgb(p.bg, 0xFFFFFF, 0.85), a);
+        int boltFill = argb(mixRgb(p.secondary, 0xFFDA54, 0.72), a);
+        int inkCol = argb(p.ink, a);
+        float[] bolt = transformPoints(x, y, sc, rotDeg, new float[] {
+                -10f, -49f, 28f, -49f, 8f, -10f, 34f, -10f,
+                -25f, 48f, -8f, 6f, -31f, 6f, -10f, -49f
+        });
+        d.strokePath(bolt, Math.max(4f, 13f * sc), dieCut);
+        d.fillPath(bolt, boltFill);
+        d.strokePath(bolt, Math.max(1.5f, 4.5f * sc), inkCol);
+    }
+
+    private static void addLouverCasing(DrawList d, MotifPalette p, float w, float h, float a) {
+        d.linearGradRect(3f, 3f, w - 6f, h - 6f, 16f, new int[] {
+                argb(mixRgb(p.bg, 0xFFFFFF, 0.14), a),
+                argb(p.bg, a),
+                argb(mixRgb(p.bg, 0x000000, 0.35), a)
+        }, null, "v");
+        d.strokeRoundRect(3f, 3f, w - 6f, h - 6f, 16f, 2.5f, argb(p.border, a));
+    }
+
+    private static void addLouverVanes(DrawList d, MotifPalette p, float x, float y,
+                                       float w, float h, int num, int litPct, float a) {
+        if (num <= 0) return;
+        float z = h / num;
+        int[] litGrad = {
+                argb(mixRgb(p.primary, 0xFFFFFF, 0.45), a),
+                argb(p.primary, a),
+                argb(mixRgb(p.primary, 0x000000, 0.12), a)
+        };
+        int[] dimGrad = {
+                argb(mixRgb(p.surface, 0xFFFFFF, 0.22), a),
+                argb(p.surface, a),
+                argb(mixRgb(p.surface, 0x000000, 0.25), a)
+        };
+        int litEdge = argb(mixRgb(p.primary, 0xFFFFFF, 0.65), a);
+        int dimEdge = argb(mixRgb(p.surface, 0xFFFFFF, 0.35), a);
+        for (int j = 0; j < num; j++) {
+            boolean active = (j / (float) num) * 100f < litPct;
+            float vy = y + j * z;
+            float vh = Math.max(2f, z - 2f);
+            float[] vane = { x, vy, x + w, vy, x + w - 9f, vy + vh, x - 9f, vy + vh };
+            d.fillGradPath(vane, active ? litGrad : dimGrad, null, x, vy, active ? x + w : x, vy + vh);
+            d.line(x, vy, x + w, vy, 1.3f, active ? litEdge : dimEdge);
+        }
     }
 
     // Flattened Studio contours. Project the fish around the same center on
@@ -2554,14 +3070,6 @@ final class LookMotif {
             d.fillCircle(cx - 13 * u, cy - 14 * u, 7 * u, argb(0xFFFFFF, a * .28f));
             d.fillCircle(cx + 12 * u, cy + 7 * u, 15 * u, argb(p.surface, a * .72f));
         }
-    }
-
-    private static void addStar4(DrawList d, float cx, float cy, float r, int col, float a) {
-        float m = r * 0.32f;
-        d.fillPath(new float[] {
-                cx, cy - r, cx + m, cy - m, cx + r, cy, cx + m, cy + m,
-                cx, cy + r, cx - m, cy + m, cx - r, cy, cx - m, cy - m
-        }, argb(col, a));
     }
 
     private static void addLouverBars(DrawList d, float x, float y, float w, float h, int onCol, int offCol, LiveLevel lv, float a) {

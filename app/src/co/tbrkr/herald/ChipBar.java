@@ -726,40 +726,37 @@ final class ChipBar extends LinearLayout {
         }
         boolean leftEdge = groupPosition.endsWith("left"), rightEdge = groupPosition.endsWith("right");
         boolean topEdge = groupPosition.startsWith("top");
-        int edgePadL = vertical ? maxPadL : firstPadL;
-        int edgePadR = vertical ? maxPadR : lastPadR;
-        int edgePadT = vertical ? firstPadT : maxPadT;
-        int edgePadB = vertical ? lastPadB : maxPadB;
-        int barPadL, barPadR, barPadT, barPadB;
-        int dockPad = "none".equals(dockMode) ? 0 : Math.max(8, Math.round(height * (hasQuickControl ? .016f : .011f)));
-        if (leftEdge) {
-            outsetX = Math.min(0, inset - Math.max(Math.max(stableL, edgePadL), dockPad));
-            barPadL = Math.max(dockPad, inset - outsetX - edgePadL);
-            barPadR = Math.max(dockPad, inset - edgePadR);
-        } else if (rightEdge) {
-            outsetX = Math.min(0, inset - Math.max(Math.max(stableR, edgePadR), dockPad));
-            barPadR = Math.max(dockPad, inset - outsetX - edgePadR);
-            barPadL = Math.max(dockPad, inset - edgePadL);
-        } else {
-            outsetX = 0;
-            barPadL = Math.max(dockPad, inset - edgePadL);
-            barPadR = Math.max(dockPad, inset - edgePadR);
-        }
-        if (topEdge) {
-            outsetY = Math.min(0, inset - Math.max(Math.max(stableT, edgePadT), dockPad));
-            barPadT = Math.max(dockPad, inset - outsetY - edgePadT);
-            barPadB = Math.max(Math.max(slideRoom, dockPad), inset - edgePadB);
-        } else {
-            outsetY = Math.min(0, inset - Math.max(Math.max(stableB, edgePadB), dockPad));
-            barPadB = Math.max(dockPad, inset - outsetY - edgePadB);
-            barPadT = Math.max(Math.max(slideRoom, dockPad), inset - edgePadT);
-        }
-        setPadding(barPadL, barPadT, barPadR, barPadB);
+        int[] compassMargins = (compass && lookPanel)
+                ? ChipLayout.compassMargins(height, maxPadL, maxPadT, maxPadR, maxPadB) : null;
+        int edgePadL = compassMargins != null ? compassMargins[0] : (vertical ? maxPadL : firstPadL);
+        int edgePadR = compassMargins != null ? compassMargins[2] : (vertical ? maxPadR : lastPadR);
+        int edgePadT = (hasDockHeader || (hasMotifHero && !compass))
+                ? 0 : (compassMargins != null ? compassMargins[1] : (vertical ? firstPadT : maxPadT));
+        int edgePadB = compassMargins != null ? compassMargins[3]
+                : (vertical ? (isGrid ? maxPadB : lastPadB) : maxPadB);
+        int dockPad = "none".equals(dockMode) ? 0
+                : Math.max(9, (int) Math.ceil(height * (hasQuickControl ? .015f : .010f)) + 1);
+        boolean louverDock = lookPanel && "louver".equals(LookMotif.motifOf(dockLookStyle));
+        int dockPadT = dockPad + (louverDock ? Math.round(19f * height / 1080f) : 0);
+        int dockPadB = dockPad + (louverDock ? Math.round(14f * height / 1080f) : 0);
+        int[] barInsets = ChipLayout.barInsets(inset, leftEdge, rightEdge, topEdge,
+                stableL, stableT, stableR, stableB,
+                edgePadL, edgePadT, edgePadR, edgePadB,
+                dockPad, dockPadT, dockPad, dockPadB, slideRoom);
+        outsetX = barInsets[0];
+        outsetY = barInsets[1];
+        setPadding(barInsets[2], barInsets[3], barInsets[4], barInsets[5]);
         int hGravity = leftEdge ? Gravity.LEFT : rightEdge ? Gravity.RIGHT : Gravity.CENTER_HORIZONTAL;
         setGravity(hGravity | (vertical || topEdge ? Gravity.TOP : Gravity.BOTTOM));
         View prev = null;
         int contentSpanW = 0;
-        if (isGrid) {
+        if (compass && !slots.isEmpty()) {
+            int cellW = 1;
+            for (Slot slot : slots) {
+                cellW = Math.max(cellW, lookPanel ? slot.pillWidth() : slot.getMeasuredWidth());
+            }
+            contentSpanW = cellW * 3 + gap * 2;
+        } else if (isGrid) {
             int cols = panelColumns;
             int rowW = 0;
             for (int i = 0; i < Math.min(cols, slots.size()); i++) {
@@ -778,8 +775,8 @@ final class ChipBar extends LinearLayout {
         if (hasDockHeader) {
             dockHeader = buildDockHeader(dockTitle, dockShowClock, settings.display(), height, Math.max(contentSpanW, Math.round(height * .18f)));
             LayoutParams hlp = new LayoutParams(Math.max(contentSpanW, dockHeader.getMeasuredWidth()), LayoutParams.WRAP_CONTENT);
-            if (leftEdge) hlp.leftMargin = maxPadL;
-            else if (rightEdge) hlp.rightMargin = maxPadR;
+            hlp.leftMargin = edgePadL;
+            hlp.rightMargin = edgePadR;
             hlp.bottomMargin = Math.max(4, Math.round(height * .008f));
             addView(dockHeader, hlp);
             prev = dockHeader;
@@ -791,15 +788,17 @@ final class ChipBar extends LinearLayout {
             int artH = showCap
                     ? Math.max(54, Math.min(heroW / 2, Math.round(height * 150f / 1080)))
                     : Math.max(42, Math.round(height * 56f / 1080f));
-            int heroH = showCap && !"form_club".equals(heroMotif) ? artH + Math.max(26, Math.round(height / 30f)) : artH;
-            motifHero = new MotifHeroView(getContext(), dockLookStyle, heroW, artH, artH, showCap);
+            int capBand = Math.max(26, Math.round(height / 30f));
+            int barBand = "extra_life".equals(heroMotif) ? Math.max(18, Math.round(height * 22f / 1080f)) : 0;
+            int heroH = showCap && !"form_club".equals(heroMotif) ? artH + capBand + barBand : artH;
+            motifHero = new MotifHeroView(getContext(), dockLookStyle, heroW, artH, artH, showCap, barBand);
             if (shown && heroMotif.equals(prevPanelMotif) && prevHeroSlotId != null) {
                 motifHero.seedState(prevHeroSlotId, prevHeroSlotIndex, prevHeroLevel, prevHeroValue);
             }
             syncMotifHero(slots, false);
             LayoutParams ml = new LayoutParams(heroW, heroH);
-            if (leftEdge) ml.leftMargin = maxPadL;
-            else if (rightEdge) ml.rightMargin = maxPadR;
+            ml.leftMargin = edgePadL;
+            ml.rightMargin = edgePadR;
             ml.bottomMargin = Math.max(4, Math.round(height * .007f));
             addView(motifHero, ml);
             prev = motifHero;
@@ -854,9 +853,11 @@ final class ChipBar extends LinearLayout {
                     pad.addView(motifHero, lp);
                 }
                 LayoutParams compassBox = new LayoutParams(padW, padH);
-                if (lookPanel) {
-                    compassBox.leftMargin = compassBox.rightMargin = Math.round(height * 18f / 1080f);
-                    compassBox.topMargin = maxPadT;
+                if (compassMargins != null) {
+                    compassBox.leftMargin = compassMargins[0];
+                    compassBox.topMargin = compassMargins[1];
+                    compassBox.rightMargin = compassMargins[2];
+                    compassBox.bottomMargin = compassMargins[3];
                 }
                 addView(pad, compassBox);
                 prev = pad;
@@ -1026,7 +1027,8 @@ final class ChipBar extends LinearLayout {
         row.setGravity(Gravity.CENTER_VERTICAL);
         int hPad = Math.max(4, Math.round(height * .005f)) + (sticker ? 8 : 0);
         int vPad = Math.max(2, Math.round(height * .003f)) + (sticker ? 6 : 0);
-        row.setPadding(hPad + LookMotif.headerInset(motif, minWidth, false), vPad,
+        int topExtra = "terrazzo".equals(motif) ? Math.max(4, Math.round(height * .005f)) : 0;
+        row.setPadding(hPad + LookMotif.headerInset(motif, minWidth, false), vPad + topExtra,
                 hPad + LookMotif.headerInset(motif, minWidth, true), vPad);
         float textPx = Math.max(13f, height * .021f);
         int dockBg = resolvedDockRgb();
@@ -1327,11 +1329,18 @@ final class ChipBar extends LinearLayout {
         private android.animation.ValueAnimator heroAnim;
         private LookMotif.MotionPose currentPose;
 
-        private final int artWidth, artHeight, captionTop;
+        private final int artWidth, artHeight, captionTop, barBand;
         private final android.text.TextPaint captionPaint = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private String caption = "", center = "";
+        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private String caption = "", center = "", activeIconGlyph = "";
+        private android.graphics.Typeface activeIconFace;
 
         MotifHeroView(Context context, Map<String, Object> style, int w, int h, int captionY, boolean showCaption) {
+            this(context, style, w, h, captionY, showCaption, 0);
+        }
+
+        MotifHeroView(Context context, Map<String, Object> style, int w, int h, int captionY,
+                      boolean showCaption, int barBand) {
             super(context);
             this.style = style;
             this.motif = LookMotif.motifOf(style);
@@ -1339,7 +1348,9 @@ final class ChipBar extends LinearLayout {
             artWidth = w;
             artHeight = h;
             captionTop = captionY;
+            this.barBand = Math.max(0, barBand);
             captionPaint.setTextAlign(Paint.Align.CENTER);
+            iconPaint.setTextAlign(Paint.Align.CENTER);
         }
 
         void seedState(String prevId, int prevIdx, int prevLvl, String prevVal) {
@@ -1385,14 +1396,20 @@ final class ChipBar extends LinearLayout {
             activeValue = value == null ? "" : value.toString();
             hasInitialized = true;
 
+            if (active.iconView instanceof TextView) {
+                TextView glyph = (TextView) active.iconView;
+                activeIconGlyph = glyph.getText() == null ? "" : glyph.getText().toString();
+                activeIconFace = glyph.getTypeface();
+            } else {
+                activeIconGlyph = "";
+                activeIconFace = null;
+            }
+
             if (showCaption) {
                 captionPaint.setTypeface(active.label == null ? active.textFace : active.label.getTypeface());
-                caption = active.rawText;
-                center = "";
-                if (!TextUtils.isEmpty(value)) {
-                    if ("aperture".equals(motif) || "form_club".equals(motif)) center = value.toString();
-                    else caption += "  ·  " + value;
-                }
+                String valStr = TextUtils.isEmpty(value) ? "" : value.toString();
+                caption = ChipSpec.stripRedundantValueSuffix(active.rawText, valStr);
+                center = valStr;
                 setContentDescription(caption + (center.isEmpty() ? "" : ", " + center));
             } else {
                 caption = "";
@@ -1474,12 +1491,43 @@ final class ChipBar extends LinearLayout {
 
         private void line(Canvas canvas, String text, int color, int mid, int maxWidth, float px) {
             if (text.isEmpty() || maxWidth <= 0) return;
+            captionPaint.setTextAlign(Paint.Align.CENTER);
             captionPaint.setColor(LookMotif.opaque(color));
             captionPaint.setTextSize(px);
             float width = captionPaint.measureText(text);
             if (width > maxWidth) captionPaint.setTextSize(Math.max(px * .7f, px * maxWidth / width));
             String shown = TextUtils.ellipsize(text, captionPaint, maxWidth, TextUtils.TruncateAt.END).toString();
             canvas.drawText(shown, getWidth() / 2f, mid - (captionPaint.ascent() + captionPaint.descent()) / 2f, captionPaint);
+        }
+
+        private void splitLine(Canvas canvas, String leftText, int leftCol, String rightText, int rightCol,
+                               int mid, int w, float px) {
+            int padX = Math.max(12, Math.round(w * .045f));
+            int avail = w - padX * 2;
+            if (avail <= 0) return;
+            float rightUsed = 0f;
+            if (!rightText.isEmpty()) {
+                int rightMax = Math.max(24, Math.round(avail * .44f));
+                captionPaint.setTextAlign(Paint.Align.RIGHT);
+                captionPaint.setColor(LookMotif.opaque(rightCol));
+                captionPaint.setTextSize(px);
+                float rw = captionPaint.measureText(rightText);
+                if (rw > rightMax) captionPaint.setTextSize(Math.max(px * .7f, px * rightMax / rw));
+                String shownR = TextUtils.ellipsize(rightText, captionPaint, rightMax, TextUtils.TruncateAt.END).toString();
+                rightUsed = captionPaint.measureText(shownR) + Math.max(10f, px * .6f);
+                canvas.drawText(shownR, w - padX, mid - (captionPaint.ascent() + captionPaint.descent()) / 2f, captionPaint);
+            }
+            if (!leftText.isEmpty()) {
+                int leftMax = Math.max(16, Math.round(avail - rightUsed));
+                captionPaint.setTextAlign(Paint.Align.LEFT);
+                captionPaint.setColor(LookMotif.opaque(leftCol));
+                captionPaint.setTextSize(px);
+                float lw = captionPaint.measureText(leftText);
+                if (lw > leftMax) captionPaint.setTextSize(Math.max(px * .7f, px * leftMax / lw));
+                String shownL = TextUtils.ellipsize(leftText, captionPaint, leftMax, TextUtils.TruncateAt.END).toString();
+                canvas.drawText(shownL, padX, mid - (captionPaint.ascent() + captionPaint.descent()) / 2f, captionPaint);
+            }
+            captionPaint.setTextAlign(Paint.Align.CENTER);
         }
 
         @Override protected void onDraw(Canvas canvas) {
@@ -1491,9 +1539,31 @@ final class ChipBar extends LinearLayout {
             int pageCount = Math.max(1, (totalSlots + 3) / 4);
             LookMotif.DrawList dl = LookMotif.buildHero(pal, style, artWidth, artHeight, slotIndex,
                     level, page, pageCount, Math.min(4, totalSlots));
-            canvasHelper.draw(canvas, dl, (w - artWidth) / 2f, 0f, artWidth, artHeight, 255, currentPose);
-            if (!showCaption) return;
+            float artLeft = (w - artWidth) / 2f;
+            canvasHelper.draw(canvas, dl, artLeft, 0f, artWidth, artHeight, 255, currentPose);
             if ("form_club".equals(pal.motif)) {
+                if (!activeIconGlyph.isEmpty() && activeIconFace != null) {
+                    int sIdx = Math.abs(slotIndex) % 4;
+                    float cx = artLeft + Math.min(artHeight * 0.58f, artWidth * 0.28f);
+                    float cy = artHeight * 0.5f;
+                    float r = Math.min(artWidth, artHeight) * 0.36f;
+                    int glyphCol = LookMotif.opaque(LookMotif.legible(pal.formColors[sIdx], pal.ink, 3.0));
+                    int gSave = canvas.save();
+                    if (currentPose != null && "hero".equals(currentPose.part) && !currentPose.isIdentity()) {
+                        if (currentPose.tx != 0f || currentPose.ty != 0f) canvas.translate(currentPose.tx, currentPose.ty);
+                        if (currentPose.rotationDeg != 0f) canvas.rotate(currentPose.rotationDeg, cx, cy);
+                        if (currentPose.scaleX != 1f || currentPose.scaleY != 1f) {
+                            canvas.scale(currentPose.scaleX, currentPose.scaleY, cx, cy);
+                        }
+                        glyphCol = Style.scaleAlpha(glyphCol, Math.round(255 * currentPose.alpha));
+                    }
+                    iconPaint.setTypeface(activeIconFace);
+                    iconPaint.setColor(glyphCol);
+                    iconPaint.setTextSize(Math.max(18f, r * 1.05f));
+                    canvas.drawText(activeIconGlyph, cx, cy - (iconPaint.ascent() + iconPaint.descent()) * 0.5f, iconPaint);
+                    canvas.restoreToCount(gSave);
+                }
+                if (!showCaption) return;
                 int save = canvas.save();
                 canvas.translate(w * .2f, 0);
                 int span = Math.round(w * .54f);
@@ -1502,11 +1572,25 @@ final class ChipBar extends LinearLayout {
                 canvas.restoreToCount(save);
                 return;
             }
-            int size = h - captionTop;
-            if (size <= 0) return;
+            if (!showCaption) return;
+            int capSize = h - captionTop - barBand;
+            if (capSize <= 0) return;
+            if ("stereo".equals(pal.motif) || "extra_life".equals(pal.motif)) {
+                int valCol = "stereo".equals(pal.motif) ? pal.primary : pal.secondary;
+                splitLine(canvas, caption, pal.ink, center, valCol, captionTop + capSize / 2, w, capSize * .69f);
+                if ("extra_life".equals(pal.motif) && barBand > 0) {
+                    int padX = Math.max(12, Math.round(w * .045f));
+                    float barW = Math.max(40f, w - padX * 2f);
+                    float barH = Math.max(8f, barBand * 0.58f);
+                    float barTop = captionTop + capSize + (barBand - barH) * 0.45f;
+                    LookMotif.DrawList barDl = LookMotif.buildExtraLifePowerBar(pal, barW, barH, level);
+                    canvasHelper.draw(canvas, barDl, padX, barTop, barW, barH, 255, null);
+                }
+                return;
+            }
             boolean iris = "aperture".equals(pal.motif);
-            line(canvas, caption, iris ? pal.primary : pal.ink, captionTop + size / 2, w - 12, size * .69f);
-            line(canvas, center, pal.ink, artHeight / 2, (int)(Math.min(artWidth, artHeight) * .46f), size * .69f);
+            line(canvas, caption, iris ? pal.primary : pal.ink, captionTop + capSize / 2, w - 12, capSize * .69f);
+            line(canvas, center, pal.ink, artHeight / 2, (int)(Math.min(artWidth, artHeight) * .46f), capSize * .69f);
         }
     }
 
@@ -3272,7 +3356,7 @@ final class ChipBar extends LinearLayout {
                 boolean light = SurfaceStyle.isLight(chipBaseRgb);
                 int activeRgb = SurfaceStyle.mixRgb(chipBaseRgb, SurfaceStyle.over(chipBaseRgb, tintRgb, tintAlpha), isCardTile ? (light ? 0.14f : 0.20f) : (light ? 0.18f : 0.28f));
                 int activeAlpha = Math.round(255 * Math.min(100, Math.max(chipOpacity, isCardTile ? 92 : 82)) / 100f);
-                shape.setChipStateFill(SurfaceStyle.withAlpha(activeRgb, activeAlpha));
+                shape.setChipStateFill(SurfaceStyle.withAlpha(activeRgb, activeAlpha), false);
                 int strokeRgb = light ? SurfaceStyle.mixRgb(tintRgb, 0x000000, .28f) : tintRgb;
                 shape.setStroke(Math.max(1, Math.round(.0016f * h)), Style.scaleAlpha(SurfaceStyle.withAlpha(strokeRgb, isCardTile ? 190 : 215), tintAlpha));
                 return;
@@ -3590,6 +3674,9 @@ final class ChipBar extends LinearLayout {
                 else canvas.clipRect(revealLeft, 0f, b.w - b.h * .92f, b.h);
             }
             boolean showValue = b.showValue && !TextUtils.isEmpty(value);
+            if (showValue && name != null) {
+                name = ChipSpec.stripRedundantValueSuffix(name.toString(), value.toString());
+            }
             if (b.showName) faceText(canvas, name, font, b.ink, b.x, !showValue && status ? b.right : b.end,
                     b.y, b.size, b.centered ? Paint.Align.CENTER : Paint.Align.LEFT);
             else if (!symbol) faceText(canvas, name, font, b.icon, b.ix - 30, b.ix + 30, b.iy, 16, Paint.Align.CENTER);

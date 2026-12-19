@@ -49,7 +49,7 @@ The Home Assistant App/Add-on under [`ha-addon/`](ha-addon/) runs directly on yo
    - **Developer Mode (`prisoner@:9922`):** Enter your TV's 6-character DevMode Passphrase. The add-on fetches `http://<tv>:9991/webos_rsa`, decrypts LG's legacy AES-128-CBC RSA PEM in memory, saves `webos_rsa.key` (`0600`), syncs `/var/luna/preferences/devmode_enabled` over SSH, checks remaining session time, and activates automated 24-hour renewal. View the live countdown or click **Renew Timer Now** anytime.
    - **Rooted Homebrew Channel (`root@:22`):** Enroll your rooted TV on SSH port `22` (keyless `root_none` or `0600` SSH key).
 6. **Step 3: 1-Click Install / Update Herald.** Click **Install / Update Latest Release** (or upload a local `.ipk` file). The add-on verifies the SHA-256 checksum, inspects the `.ipk` archive locally, uploads over SFTP, streams `luna://com.webos.appInstallService/dev/install` to completion, cleans up the remote temp `.ipk`, optionally runs rooted `elevate-service` + `init.d` setup, and launches Herald.
-7. **Step 4: Pair with Home Assistant.** Confirm Herald's verified `:7979/v1/info` TLS SHA-256 fingerprint in Step 4, then accept the auto-discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald** (or add the integration manually with the TV's LAN IP). On an unpaired TV, you can optionally enable **Headless bootstrap pairing** in Step 3 so the wizard displays a one-time `hb_…` secret once after install to paste into Home Assistant's **Pairing secret** field without reading a six-digit code off the TV screen.
+7. **Step 4: Pair with Home Assistant or Phone.** Confirm Herald's verified `:7979/v1/info` TLS SHA-256 fingerprint in Step 4, then accept the auto-discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald** (or add the integration manually with the TV's LAN IP and port `7979`). To pair **Herald Companion** (iOS/Android), open the phone app on the same network, choose **Add TV**, and enter the TV's LAN IP and port `7979` so the phone initiates pairing and displays the QR code and 6-digit code on the TV. Advanced CLI users on an unpaired TV can also pass `--bootstrap` to generate a one-time `hb_…` Home Assistant pairing secret.
 
 ---
 
@@ -80,7 +80,7 @@ node webos/installer/app/cli.mjs serve
 Then open **`http://127.0.0.1:8798`**.
 
 - Runs the same 4-step wizard plus the background 24-hour DevMode renewal scheduler while running.
-- After Step 3 installs and launches Herald, Step 4 displays Herald's verified `:7979` TLS SHA-256 fingerprint and guides you to pair directly with **Herald TV Companion** (iOS/Android) using the QR code or manual LAN IP + pairing code on your TV.
+- After Step 3 installs and launches Herald, Step 4 displays Herald's verified `:7979` TLS SHA-256 fingerprint and guides you to start pairing from **Herald Companion** (iOS/Android) using the TV's LAN IP and port `7979`, which displays the QR code and 6-digit code on your TV.
 
 ### Option B: Standalone Cross-Platform CLI (`herald-webos-installer`)
 
@@ -97,7 +97,7 @@ node webos/installer/app/cli.mjs pair-key --host 192.0.2.50 --passphrase AB12CD
 # 3. Install latest SHA-256 verified release (or a local .ipk with optional --sha256)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 \
-  --ipk ./co.tbrkr.herald_0.1.1_all.ipk \
+  --ipk ./co.tbrkr.herald_0.1.2_all.ipk \
   --sha256 <64-hex-sha256>
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
@@ -158,7 +158,7 @@ On rooted LG TVs with Homebrew Channel SSH enabled on port `22`, install Herald 
 node webos/installer/app/cli.mjs install \
   --tv 192.0.2.50 \
   --mode homebrew_root \
-  --ipk ./co.tbrkr.herald_0.1.1_all.ipk \
+  --ipk ./co.tbrkr.herald_0.1.2_all.ipk \
   --elevate \
   --install-initd
 

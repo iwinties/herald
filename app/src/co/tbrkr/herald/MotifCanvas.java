@@ -117,8 +117,19 @@ final class MotifCanvas {
                     break;
                 case FILL_PATH:
                     if (op.points != null && op.points.length >= 6) {
-                        fillPaint.setShader(null);
-                        fillPaint.setColor(c1);
+                        if (op.gradColors != null && op.gradColors.length >= 2) {
+                            int[] scaled = new int[op.gradColors.length];
+                            for (int ci = 0; ci < scaled.length; ci++) {
+                                scaled[ci] = Style.scaleAlpha(op.gradColors[ci], effAlpha);
+                            }
+                            float gx0 = op.x, gy0 = op.y, gx1 = op.w, gy1 = op.h;
+                            if (Math.abs(gx1 - gx0) < 1e-3f && Math.abs(gy1 - gy0) < 1e-3f) gy1 = gy0 + 1f;
+                            float[] stops = (op.gradStops != null && op.gradStops.length == scaled.length) ? op.gradStops : null;
+                            fillPaint.setShader(new LinearGradient(gx0, gy0, gx1, gy1, scaled, stops, Shader.TileMode.CLAMP));
+                        } else {
+                            fillPaint.setShader(null);
+                            fillPaint.setColor(c1);
+                        }
                         path.rewind();
                         path.moveTo(op.points[0], op.points[1]);
                         for (int p = 2; p + 1 < op.points.length; p += 2) {
@@ -126,6 +137,7 @@ final class MotifCanvas {
                         }
                         path.close();
                         canvas.drawPath(path, fillPaint);
+                        fillPaint.setShader(null);
                     }
                     break;
                 case STROKE_PATH:
@@ -148,12 +160,22 @@ final class MotifCanvas {
                     canvas.drawLine(op.x, op.y, op.w, op.h, strokePaint);
                     break;
                 case LINEAR_GRAD: {
-                    int c2 = Style.scaleAlpha(op.color2, effAlpha);
                     float x0 = op.points != null && op.points.length >= 4 ? op.points[0] : op.x;
                     float y0 = op.points != null && op.points.length >= 4 ? op.points[1] : op.y;
                     float x1 = op.points != null && op.points.length >= 4 ? op.points[2] : op.x;
                     float y1 = op.points != null && op.points.length >= 4 ? op.points[3] : op.y + op.h;
-                    fillPaint.setShader(new LinearGradient(x0, y0, x1, y1, c1, c2, Shader.TileMode.CLAMP));
+                    if (Math.abs(x1 - x0) < 1e-3f && Math.abs(y1 - y0) < 1e-3f) y1 = y0 + 1f;
+                    if (op.gradColors != null && op.gradColors.length >= 2) {
+                        int[] scaled = new int[op.gradColors.length];
+                        for (int ci = 0; ci < scaled.length; ci++) {
+                            scaled[ci] = Style.scaleAlpha(op.gradColors[ci], effAlpha);
+                        }
+                        float[] stops = (op.gradStops != null && op.gradStops.length == scaled.length) ? op.gradStops : null;
+                        fillPaint.setShader(new LinearGradient(x0, y0, x1, y1, scaled, stops, Shader.TileMode.CLAMP));
+                    } else {
+                        int c2 = Style.scaleAlpha(op.color2, effAlpha);
+                        fillPaint.setShader(new LinearGradient(x0, y0, x1, y1, c1, c2, Shader.TileMode.CLAMP));
+                    }
                     rect.set(op.x, op.y, op.x + op.w, op.y + op.h);
                     if (op.rx > 0f) canvas.drawRoundRect(rect, op.rx, op.ry, fillPaint);
                     else canvas.drawRect(rect, fillPaint);
