@@ -4,7 +4,7 @@ Turn on the receiver in **Setup** on the TV and allow it to display over other a
 
 | What you want | Start here |
 | --- | --- |
-| Send a message, hear an announcement, ask for a reply or open a saved camera from a phone | [Herald Companion preview](COMPANION.md), with the 0.9 receiver |
+| Send a message, hear an announcement, ask for a reply or open a saved camera from a phone | [Herald Companion](COMPANION.md), with Herald 0.9 or later |
 | Send a simple alert from a phone or a service | [ntfy](NTFY.md), including the Tasker and Shortcuts example below |
 | Connect a doorbell, camera or sensor through a broker | [MQTT](MQTT.md) and the Frigate example below |
 | Send cards from Homey, openHAB, ioBroker, Node-RED, Jeedom or Hubitat, or keep a TvOverlay add-on | [Other smart homes](WITHOUT_HOME_ASSISTANT.md) |

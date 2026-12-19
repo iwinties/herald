@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.10.2
+
+<!-- release:v0.10.2 -->
+### Send a message from your phone
+
+Get Herald Companion on [Google Play for Android](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion) or the [App Store for iPhone and iPad](https://apps.apple.com/app/id6847168187). Pair one TV for free, ask “Ready for dinner?” and get a reply from the remote.
+
+### Check your TV update settings
+
+**Daily TV updates are on by default for eligible new and existing TVs, including published prereleases.** An update can interrupt Herald. You may need to reopen it.
+
+- **Android TV and Fire TV** require explicit TV app update permission over ADB in Home Assistant. The installed Standard or Remote shortcut edition stays the same. To opt out per TV, open **Configure → TV settings → TV app updates (ADB)** and clear **Keep Herald updated daily, including prereleases**.
+- **Samsung and LG** installer 0.1.1 can pick up existing TVs. Both Home Assistant add-ons start automatically by default. To opt out, select **Turn off** beside the TV in **Automatic TV updates**.
+
+[Review automatic updates and installation requirements](https://github.com/iwinties/herald/blob/v0.10.2/docs/SETUP.md#automatic-tv-updates).
+
+Home Assistant actions now accept Herald media player entities. Remote button detection also explains when a key is unsupported.
+<!-- /release -->
+
+### Android TV and Fire TV updates through Home Assistant
+
+**Daily updates now default to on for TVs already authorized for Herald app updates over ADB.** This includes existing connections. Home Assistant follows [official releases, including published prereleases](docs/SETUP.md#automatic-tv-updates), even when the integration is older. It keeps the installed Standard or Remote shortcut edition. An update restarts Herald.
+
+For manual installs only, open **Configure → TV settings → TV app updates (ADB)** and clear **Keep Herald updated daily, including prereleases**. Debugging, remote buttons or shortcut recovery alone grant no install permission. Google Play and the separate Remote Keys add-on keep their own update paths.
+
+### Automatic TV updates for Samsung and LG
+
+**Daily TV updates are on by default, including published prereleases.** Starting with installer 0.1.1, the running installer can pick up [existing Samsung and LG installations](docs/SETUP.md#automatic-tv-updates) automatically. It checks for a newer compatible receiver and verifies the TV, installed version and package checksum before updating. It never performs a first install automatically.
+
+To keep manual control, clear **Keep Herald updated daily** during installation or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers your choice. An update may interrupt Herald and you may need to reopen it.
+
+### Home Assistant actions and ADB remote buttons
+
+- Herald actions (such as `herald.set_hud` and `herald.show_card`) now accept a connected TV’s Herald `media_player.*` entity alongside `notify.*` and `device_id`.
+- **Remote buttons (ADB)** press-to-detect now distinguishes an unsupported button press from silence without sending unsupported key names, records skipped keyboard-like inputs in diagnostics as a plain integer, redirects ADB authorization errors during detection to the MD5 fingerprint screen, and rolls over its 30-minute stream without a false `stream_error`.
+
 ## 0.10.1
 
 <!-- release:v0.10.1 -->

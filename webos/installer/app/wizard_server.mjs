@@ -19,6 +19,7 @@
 
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { AutomaticUpdates } from "./auto_updates.mjs";
 import http from "node:http";
 import net from "node:net";
 import os from "node:os";
@@ -758,6 +759,7 @@ export class WebWizardServer {
     this.workflow = workflow;
     this.store = workflow.store;
     this.scheduler = workflow.scheduler;
+    this.updates = new AutomaticUpdates(workflow);
     this.ingress = ingress === true;
     this.wwwrootDir = path.resolve(wwwrootDir);
     this.allowedIngressIps = Array.from(allowedIngressIps);
@@ -924,6 +926,8 @@ export class WebWizardServer {
         return { kind: "api", handler: "devmodeStatus", methods: ["GET"] };
       case "/api/devmode/renew":
         return { kind: "api", handler: "devmodeRenew", methods: ["POST"] };
+      case "/api/auto-updates":
+        return { kind: "api", handler: "autoUpdates", methods: ["GET", "POST"] };
       case "/api/install":
         return { kind: "api", handler: "install", methods: ["POST"] };
       case "/api/tv/elevate":
@@ -1017,7 +1021,11 @@ export class WebWizardServer {
           }
         }
 
+        if (body.autoUpdates !== undefined && typeof body.autoUpdates !== "boolean") {
+          throw createHttpError(400, "INVALID_ARGUMENT", "autoUpdates must be a boolean");
+        }
         installOpts = {
+          autoUpdates: body.autoUpdates ?? true,
           tv: body.tv || body.tvId || body.host || searchParams.get("tv") || "",
           mode: body.mode || searchParams.get("mode") || null,
           sshPort: parseOptionalIntParam(body.sshPort ?? searchParams.get("sshPort"), "sshPort"),
@@ -1194,13 +1202,16 @@ export class WebWizardServer {
       });
 
       installPromise
-        .then((result) => {
+        .then(async (result) => {
+          // Complete enrollment on the server even if the browser closes during installation.
+          const updateStatus = await this.updates.afterInstall(target, installOpts, result)
+            .catch(() => "unavailable");
           this._purgeExpiredBootstrapSecrets();
           const { bootstrapSecret, ...safeResult } = result || {};
           job.status = "done";
           job.completedUtc = new Date().toISOString();
           job.updatedUtc = job.completedUtc;
-          job.result = safeResult;
+          job.result = { ...safeResult, updateStatus };
           if (typeof bootstrapSecret === "string" && bootstrapSecret.length > 0) {
             const ttlMs = Math.min(
               MAX_BOOTSTRAP_SECRET_RETENTION_MS,
@@ -1252,7 +1263,7 @@ export class WebWizardServer {
         }
         this._sendJson(res, 200, {
           ok: true,
-          version: "0.1.0",
+          version: "0.1.1",
           mode: this.ingress ? "ingress" : "standalone",
           ingress: this.ingress,
           defaultRepo: this.workflow.defaultRepo,
@@ -1260,6 +1271,20 @@ export class WebWizardServer {
           devModeRenewal: this.scheduler.getHealthSummary(),
           activeJobCount,
         });
+        return;
+      }
+
+      case "autoUpdates": {
+        if (req.method === "POST") {
+          const body = await parseJsonRequestBody(req);
+          try {
+            await this.updates.configure(body.tv, body.enabled);
+          } catch (err) {
+            if (err.code === "UPDATE_BLOCKED" || err.code === "TV_JOB_CONFLICT") throw err;
+            throw createHttpError(409, "UPDATE_BLOCKED", "Check the saved TV, SSH access and installed Herald app first.");
+          }
+        }
+        this._sendJson(res, 200, { ok: true, updates: this.updates.list(), disabled: this.updates.disabled() });
         return;
       }
 
@@ -1550,6 +1575,7 @@ export class WebWizardServer {
     });
 
     this.scheduler.start();
+    this.updates.start();
     return this.getAddressInfo();
   }
 
@@ -1566,6 +1592,7 @@ export class WebWizardServer {
 
   async close() {
     this.scheduler.stop();
+    await this.updates.stop();
     this._bootstrapSecrets.clear();
     if (!this._server) {
       return;

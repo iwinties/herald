@@ -27,7 +27,7 @@ The Home Assistant Add-on under [`ha-addon/`](ha-addon/) runs directly on your H
 ### Setup & Workflow
 
 1. **Add the Herald Add-ons repository:** in Home Assistant open **Settings → Add-ons → Add-on Store → ⋮ → Repositories** and add `https://github.com/iwinties/herald`. The repository root holds `repository.yaml` and the `herald_tizen_installer/` add-on (a byte-identical copy of [`ha-addon/herald_tizen_installer/`](ha-addon/herald_tizen_installer/)).
-2. **Install the add-on** (slug `herald_tizen_installer`, `amd64` + `aarch64`, prebuilt `ghcr.io/iwinties/herald-tizen-installer-{arch}` image configured in `config.yaml`) and start it (`boot: manual`, so you can stop it whenever you are not installing or updating). To build the HA add-on image locally from source, run `docker build --target ha-addon -t herald-tizen-installer-addon tizen/installer`.
+2. **Install the add-on** (slug `herald_tizen_installer`, `amd64` + `aarch64`, prebuilt `ghcr.io/iwinties/herald-tizen-installer-{arch}` image configured in `config.yaml`) and start it (`boot: auto` by default). After upgrading, check **Start on boot** and leave it running. To build the HA add-on image locally from source, run `docker build --target ha-addon -t herald-tizen-installer-addon tizen/installer`.
 3. Click **Open Web UI** (or **Herald Tizen** in the Home Assistant sidebar). The top bar shows your Home Assistant host's LAN IP; enter that IP as **Host PC IP** in TV Developer Mode.
 4. **Step 1: Discover TV.** Click **Scan LAN for Samsung TVs** (or type the TV IP and click **Check TV**). The wizard probes `:8001/api/v2/`, SDB `:26101`, and Herald `:7979/v1/info` and shows exact remote-control steps if Developer Mode is off, Host IP mismatches, or a cold reboot is needed.
 5. **Step 2: Samsung Developer Certificate (Remote-Browser OAuth).**
@@ -39,6 +39,18 @@ The Home Assistant Add-on under [`ha-addon/`](ha-addon/) runs directly on your H
 7. **Step 4: Pair with Home Assistant.** Confirm Herald's verified TLS SHA-256 fingerprint in Step 4, then accept the auto-discovered `_herald._tcp.local` TV under **Settings → Devices & Services → Herald** (or add the Herald integration manually using the TV IP). On an unpaired TV, you can optionally enable **Headless bootstrap pairing** in Step 3 so the wizard displays a one-time `hb_…` secret once after install that you can paste into Home Assistant's **Pairing secret** field without standing in front of the TV.
 
 ---
+
+## Automatic TV updates
+
+**Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
+
+Keep Developer Mode enabled and Herald running on the TV. The installer uses local discovery to match running Herald receivers with saved Samsung signing profiles. It needs one valid profile for the TV identifier. If the TV cannot be discovered or several profiles match, select the TV and the right profile in the wizard, then choose **Enable for selected TV**. Renew expired certificates manually.
+
+For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
+
+Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
+
+Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
 
 ## 2. Without Home Assistant (Desktop App, CLI, Web Wizard, or Docker)
 

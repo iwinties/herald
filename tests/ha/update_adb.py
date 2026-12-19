@@ -3,10 +3,12 @@
 import asyncio
 import datetime
 import hashlib
+import json
 import struct
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from aiohttp import web
 from cryptography import x509
@@ -354,6 +356,236 @@ def build_signed_apk(
     return hashlib.sha256(final_bytes).hexdigest()
 
 
+async def release_checks(hass):
+    from custom_components.herald import adb_updater as adb
+
+    def release(tag, *editions, **options):
+        version = tag[1:].split("-")[0]
+        assets = []
+        for edition in editions:
+            name = adb.apk_filename(version, edition)
+            for suffix in ("", ".sha256"):
+                assets.append({"name": name + suffix, "state": "uploaded",
+                               "browser_download_url": "https://untrusted.invalid/ignored"})
+        return {"tag_name": tag, "published_at": "2026-12-01T00:00:00Z", "draft": False,
+                "assets": assets, **options}
+
+    standard, remote = "standard", "remote_shortcut"
+    missing = release("v0.12.0", standard)
+    missing["assets"].pop()
+    incomplete = release("v0.13.0", remote)
+    incomplete["assets"][0]["state"] = "new"
+    index = [
+        release("v0.10.2", standard, prerelease=True), release("v0.9.9", standard, remote),
+        release("v0.11.0-rc.1", remote, prerelease=True), missing, incomplete,
+        release("v1.0.0", standard, remote, draft=True), release("v2.0.0", standard, published_at=None),
+        release("v3.0.0-rc/other", standard, prerelease=True), None, {"tag_name": "latest"},
+        release("v4.0.0", assets=[{"name": "herald-4.0.0-remote-keys.apk", "state": "uploaded"}]),
+    ]
+    expected = {standard: adb.PublishedApk("0.10.2", "v0.10.2"),
+                remote: adb.PublishedApk("0.11.0", "v0.11.0-rc.1")}
+    assert adb._published_apks(index) == adb._published_apks(index[::-1]) == expected
+    assert adb._published_apks(index + [release("v0.11.0", remote)])[remote].tag == "v0.11.0"
+    for value in (None, "v0.8.0", "0.8", "0.8.0-rc.1", "0.8.0\n", "0.8.99999"):
+        assert adb.version_parts(value) is None, value
+
+    class Feed:
+        status = 200
+        calls = 0
+        payload = json.dumps(index).encode()
+
+        def get(self, url, **kwargs):
+            assert url == "https://api.github.com/repos/iwinties/herald/releases?per_page=30"
+            assert kwargs["allow_redirects"] is False and kwargs["timeout"].total == 20
+            self.calls += 1
+            return self
+
+        async def __aenter__(self):
+            self.content = self
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def iter_chunked(self, size):
+            for i in range(0, len(self.payload), size):
+                await asyncio.sleep(0)
+                yield self.payload[i:i + size]
+
+    feed = Feed()
+    with patch.object(adb, "async_get_clientsession", return_value=feed):
+        results = await asyncio.gather(*(adb.async_latest_apk(hass, ed) for ed in (standard, remote)))
+        assert results == list(expected.values()) and feed.calls == 1
+        hass.data["herald"].pop("apk_feed")
+        for feed.status, feed.payload in ((302, b""), (429, b""), (200, b"{"), (200, b"{}"),
+                                          (200, b"x" * (adb.MAX_RELEASES_BYTES + 1)), (200, b"[]")):
+            try:
+                await adb.async_latest_apk(hass, remote)
+                raise AssertionError("invalid or incomplete release response")
+            except adb.AdbUpdateError as exc:
+                assert exc.code == "download_failed", exc.code
+        hass.data["herald"].pop("apk_feed", None)
+    print("PASS shared bounded official release feed, published prereleases, per-edition APK and checksum")
+
+
+async def schedule_checks(hass, box):
+    from homeassistant.helpers.entity_platform import async_get_platforms
+    from homeassistant.util import dt as dt_util
+    from custom_components.herald import adb_remote, adb_updater as adb, update
+
+    entity = next(e for platform in async_get_platforms(hass, "herald") for e in platform.entities.values()
+                  if isinstance(e, update.AppUpdate) and e.coordinator is box)
+    saved_options, saved_data = box.entry.options, box.data
+    original = entity.latest_version
+    options = {**saved_options, "adb_update_enabled": True, "adb_edition": "standard"}
+
+    async def configure(opts, edition="remote_shortcut", version="0.9.1"):
+        box.data = {**saved_data, "edition": edition, "version": version}
+        hass.config_entries.async_update_entry(box.entry, options=opts)
+        box.async_update_listeners()
+        await hass.async_block_till_done()
+
+    def attributes():
+        state = hass.states.get(entity.entity_id)
+        if not box.last_update_success:
+            # HA hides extra attributes on unavailable entities.
+            assert state.state == "unavailable"
+            return entity.extra_state_attributes
+        return state.attributes
+
+    def due_in(seconds):
+        next_time = attributes()["next_automatic_check"]
+        remaining = (dt_util.parse_datetime(next_time) - dt_util.utcnow()).total_seconds()
+        assert seconds - 15 < remaining <= seconds, remaining
+
+    async def fire(result, seconds=86400):
+        entity._timer()
+        entity._start_check(None)
+        await entity._task
+        assert attributes()["automatic_update_status"] == result, attributes()
+        due_in(seconds)
+
+    target = adb.PublishedApk("9.1.0", "v9.1.0-rc.1")
+    try:
+        with (patch.object(adb, "async_latest_apk", return_value=target) as lookup,
+              patch.object(adb, "async_install_release") as install,
+              patch.object(box, "async_refresh")):
+            binding = {"host": box.entry.data["host"], "port": 5555, "node": "event1",
+                       "identity": "a" * 64, "keys": ["KEY_RED"]}
+            for opts in ({"adb_recovery_enabled": True}, {adb_remote.OPTION: binding},
+                         {**options, "adb_auto_update_enabled": False}, {"adb_update_enabled": False}):
+                await configure(opts)
+                if adb_remote.OPTION in opts:
+                    assert adb_remote.configured(box)
+                assert not entity.auto_update and entity._timer is None
+            for ed in ("play", "tizen", "webos", None, "unknown"):
+                await configure(options, ed)
+                assert not entity.auto_update and entity._timer is None, ed
+            await configure(options)
+            assert entity.auto_update and entity._timer is not None
+            due_in(60)
+            # A pre-existing entry has no automatic option. Keep its actual edition
+            # even if the user has chosen the other edition for a manual install.
+            await fire("updated")
+            lookup.assert_awaited_once_with(hass, "remote_shortcut")
+            install.assert_awaited_once()
+            assert install.await_args.args[2:4] == ("9.1.0", "remote_shortcut")
+            assert install.await_args.kwargs["release_tag"] == target.tag
+            assert install.await_args.kwargs["automatic_allowed"]()
+            assert entity.release_url.endswith("/v9.1.0-rc.1") and entity.latest_version == target.version
+            assert entity.latest_version != original
+            install.reset_mock()
+            await entity.async_skip()
+            await fire("skipped")
+            await entity.async_clear_skipped()
+            for version in ("9.1.0", "10.0.0"):
+                await configure(options, version=version)
+                await fire("current")
+            await configure(options, version="unreported")
+            await fire("attention")
+            await configure(options, "standard")
+            lookup.reset_mock()
+            box.last_update_success = False
+            await fire("retry", 3600)
+            box.last_update_success = True
+            async with entity._install_lock:
+                await fire("retry", 3600)
+            lookup.assert_not_awaited()
+            lookup.side_effect = adb.AdbUpdateError("download_failed", "unavailable")
+            await fire("retry", 3600)
+            lookup.side_effect = None
+            with patch.object(adb, "ensure_adb_key", side_effect=adb.AdbUpdateError("invalid_adb_key", "missing")) as key:
+                await fire("attention")
+                assert key.await_args.kwargs["create"] is False
+            install.assert_not_awaited()
+            await fire("updated")
+            assert install.await_args.args[3] == "standard"
+            install.reset_mock()
+
+            async def revoke(*_args):
+                await configure({**options, "adb_auto_update_enabled": False})
+                return target
+
+            lookup.side_effect = revoke
+            entity._timer()
+            entity._start_check(None)
+            await entity._task
+            assert not entity.auto_update and entity._timer is None and entity._next_check is None
+            assert entity.latest_version == original
+            install.assert_not_awaited()
+            await entity.async_install(None, False)
+            assert install.await_args.args[2:4] == (original, "standard")
+            assert install.await_args.kwargs["automatic_allowed"] is None
+    finally:
+        box.data, box.last_update_success = saved_data, True
+        hass.config_entries.async_update_entry(box.entry, options=saved_options)
+        box.async_update_listeners()
+        await hass.async_block_till_done()
+    print("PASS default-on ADB schedule, opt-out, edition preservation, skip, exclusions, retries and manual fallback")
+
+
+async def reload_checks(hass, entry):
+    from homeassistant.helpers.entity_platform import async_get_platforms
+    from custom_components.herald import adb_updater as adb, update
+
+    def current_entity():
+        return next(e for p in async_get_platforms(hass, "herald") for e in p.entities.values()
+                    if isinstance(e, update.AppUpdate) and e.coordinator.entry is entry)
+
+    saved = entry.options
+    options = {**saved, "adb_update_enabled": True}
+    hass.config_entries.async_update_entry(entry, options=options)
+    await hass.async_block_till_done()
+    release = adb.PublishedApk("8.2.0", "v8.2.0-preview")
+    old = current_entity()
+    old._release = release
+    await old.async_skip()
+    assert old._timer and hass.states.get(old.entity_id).attributes["skipped_version"] == release.version
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    entity = current_entity()
+    assert entity is not old and old._timer is None and not old._attached
+    assert entity.auto_update and entity._timer and entity.latest_version == release.version
+    assert entity.release_url.endswith(release.tag)
+    with (patch.object(adb, "async_latest_apk", return_value=release),
+          patch.object(adb, "async_install_release") as install):
+        entity._timer()
+        entity._start_check(None)
+        await entity._task
+        assert entity.extra_state_attributes["automatic_update_status"] == "skipped"
+        install.assert_not_awaited()
+    await entity.async_clear_skipped()
+    hass.config_entries.async_update_entry(entry, options={**options, "adb_auto_update_enabled": False})
+    await hass.async_block_till_done()
+    assert entity._timer is None
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not current_entity().auto_update and current_entity()._timer is None
+    hass.config_entries.async_update_entry(entry, options=saved)
+    await hass.async_block_till_done()
+    print("PASS skipped prerelease and explicit opt-out survive HA reload and old timers are cancelled")
+
+
 async def exercise(hass, a, b, root):
     from custom_components.herald import adb_updater, pro
 
@@ -381,6 +613,12 @@ async def exercise(hass, a, b, root):
     print("PASS adb_updater resolves editions and fails closed on play or pre-0.7.0 auto")
 
     # 2. Lazy fingerprint read, serialized concurrent keygen + MD5 fingerprint, and config-dir allowlist
+    await release_checks(hass)
+    try:
+        await adb_updater.ensure_adb_key(hass, create=False)
+        raise AssertionError("background updates must not generate keys")
+    except adb_updater.AdbUpdateError as exc:
+        assert exc.code == "invalid_adb_key"
     assert await adb_updater.read_existing_key_fingerprint(hass) is None
     results = await asyncio.gather(
         adb_updater.ensure_adb_key(hass),
@@ -844,6 +1082,52 @@ async def exercise(hass, a, b, root):
                 async def close(self):
                     self.closed = True
 
+            async def automatic_install(versions, edition="remote_shortcut", *, revoke=False):
+                commands.clear()
+                checks = iter(versions)
+
+                async def fresh_info(method, path, *args, **kwargs):
+                    assert (method, path) == ("GET", "info")
+                    return {"app": "herald", "id": expected_tv_id, "version": next(checks), "edition": edition}
+
+                def device(host, port):
+                    assert box.adb_remote._suspended == 1
+                    return FakeAdbDevice(host, port)
+
+                try:
+                    with patch.object(box, "request", side_effect=fresh_info):
+                        return await adb_updater.async_install_release(
+                            hass, box, "0.8.0", "remote_shortcut", 5555, key_path,
+                            base_url=base_url, expected_cert_sha256=cert_a_sha,
+                            device_factory=device, wait_timeout_s=2,
+                            automatic_allowed=lambda: not (revoke and any(op == "push" for op, _ in commands)),
+                        )
+                finally:
+                    assert box.adb_remote._suspended == 0
+
+            assert await automatic_install(["0.7.0"] * 3 + ["0.8.0"]) == good_sha
+            assert sum(cmd.startswith("pm install -r") for _, cmd in commands) == 1
+            for versions, ed, revoke in [
+                (["0.7.0"], "standard", False), (["unknown"], "remote_shortcut", False),
+                (["0.8.0"], "remote_shortcut", False), (["0.9.0"], "remote_shortcut", False),
+                (["0.7.0", "0.9.0"], "remote_shortcut", False),
+                (["0.7.0"] * 2 + ["0.8.0"], "remote_shortcut", False),
+                (["0.7.0"] * 2, "remote_shortcut", True),
+            ]:
+                try:
+                    await automatic_install(versions, ed, revoke=revoke)
+                    raise AssertionError("no stale, wrong-edition or revoked automatic installation")
+                except adb_updater.AdbUpdateError as exc:
+                    assert exc.code == "update_changed", exc.code
+                assert not any(cmd.startswith("pm install") for _, cmd in commands)
+                if revoke or len(versions) == 3:
+                    assert any(op == "push" for op, _ in commands)
+                    assert commands[-1] == ("shell", f"rm -f {adb_updater.REMOTE_TMP_APK}")
+                else:
+                    assert not any(op == "push" for op, _ in commands)
+            commands.clear()
+            print("PASS automatic signed upgrade, fresh version and edition guards, opt-out during transfer")
+
             # 6a. Stale / reassigned IP (different TV id) aborts BEFORE ADB connect or push
             FakeAdbDevice.connect_count = 0
             FakeAdbDevice.push_count = 0
@@ -1144,7 +1428,6 @@ async def exercise(hass, a, b, root):
             adb_updater.restart_receiver_over_adb = fake_restart
             saved_options = dict(box.entry.options)
             import time as _time
-            from unittest.mock import AsyncMock, patch
             from homeassistant.helpers import issue_registry as ir
             from custom_components.herald.repairs import async_create_fix_flow
 
@@ -1350,6 +1633,8 @@ async def exercise(hass, a, b, root):
                 raise AssertionError("unconfirmed media listener grant must fail")
             print("PASS ADB helpers grant and verify GET_USAGE_STATS and TvStateNotificationListener (primary + fallback)")
 
+            await schedule_checks(hass, box)
+
             # T05: Independently versioned Tizen (0.3.0) and webOS (0.1.0) receivers report update state "off"
             # (latest_version == installed_version, release_url None), while Android editions still compare against HA.
             orig_ver = a.version
@@ -1382,6 +1667,7 @@ async def exercise(hass, a, b, root):
                     a.flags["edition"] = orig_ed
                 await box.async_refresh()
             print("PASS AppUpdate suppresses false update prompt on Tizen/webOS while preserving Android version comparison")
+            await reload_checks(hass, box.entry)
         finally:
             await runner.cleanup()
 

@@ -182,6 +182,7 @@
       }
     }
     switchAccessTab(mode);
+    showUpdateChoice();
     renderTvList();
     updateDevModeCountdown();
     if (entry.readinessState) {
@@ -525,6 +526,7 @@
     } else {
       renderTvList();
     }
+    showUpdateChoice();
   }
 
   async function refreshDevModeStatus() {
@@ -585,7 +587,8 @@
 
         if (job.status === "done") {
           stopJobPolling();
-          showProgress(100, "Install completed successfully.", job.events, "ok");
+          showProgress(100, "Install completed successfully." + updateMessage(job.result?.updateStatus), job.events, "ok");
+          refreshAutomaticUpdates();
           renderStatusSummary($("installStatusLines"), job.result);
           if (job.result && job.result.herald) {
             renderPairPanel(job.result.herald, job.result.host);
@@ -804,6 +807,7 @@
         mode: state.selectedMode,
         profile: $("ipkProfile").value,
         repo: $("releaseRepo").value.trim() || state.defaultRepo,
+        autoUpdates: $("autoUpdates").checked,
         launch: $("launchAfterInstall").checked,
         elevate: $("elevateAfterInstall").checked,
         installInitd: $("installInitdAfterInstall").checked,
@@ -886,7 +890,110 @@
     });
   }
 
+  let savedOptOuts = [];
+  let refreshAutomaticUpdates = () => {};
+  const installChoices = new Map();
+
+  function showUpdateChoice() {
+    const input = $("autoUpdates");
+    const target = getSelectedTarget();
+    const off = savedOptOuts.some(item => item.tv === target || item.host === target);
+    const repo = $("releaseRepo").value.trim();
+    const pinned = $("releaseTag").value.trim() || (repo && repo !== "iwinties/herald") || $("expectedSha256").value.trim() || $("ipkProfile").value !== "overlay";
+    input.disabled = Boolean(off || pinned);
+    input.checked = !input.disabled && installChoices.get(target) !== false;
+    $("autoUpdateHint").textContent = off
+      ? "Off for this TV. Choose Enable for selected TV below to resume."
+      : pinned ? "A custom package pauses automatic updates for this TV."
+      : "On by default for the latest official release. Local or pinned packages pause automatic updates.";
+  }
+
+  function updateMessage(status) {
+    if (status === "enabled") return " Daily updates are on.";
+    if (status === "off") return " Automatic updates are off.";
+    return status ? " Check Automatic TV updates below to verify access." : "";
+  }
+
+  function bindAutomaticUpdates() {
+    const notice = $("updateNotice");
+    const list = $("updateList");
+    const enable = $("enableUpdates");
+    const refresh = $("refreshUpdates");
+    const format = ms => new Date(ms).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+    const states = {
+      scheduled: "First check queued", current: "Up to date", updated: "Update installed",
+      retry: "Could not connect. Retrying later.", attention: "Check the TV and installer access."
+    };
+    let busy = false;
+    async function sync(change) {
+      if (busy) return;
+      busy = enable.disabled = refresh.disabled = true;
+      notice.textContent = change ? "Saving…" : "Checking status…";
+      try {
+        const { updates, disabled = [] } = await apiJson("./api/auto-updates", change ? "POST" : "GET", change);
+        savedOptOuts = disabled;
+        if (change?.enabled) installChoices.delete(change.tv);
+        showUpdateChoice();
+        list.replaceChildren();
+        notice.textContent = disabled.length
+          ? "Off for " + disabled.map(item => item.host).join(", ") + ". Select a TV above to resume."
+          : updates.length ? "" : "No scheduled TVs yet. Eligible TVs are added automatically.";
+        for (const item of updates) {
+          const row = document.createElement("div");
+          row.className = "update-row";
+          const details = document.createElement("div");
+          const name = document.createElement("strong");
+          name.textContent = item.host + " · Herald " + item.version + (item.profile ? " · " + item.profile : "");
+          const when = document.createElement("div");
+          when.className = "muted";
+          when.textContent = (item.lastCheck ? "Last check " + format(item.lastCheck) + " · " : "") +
+            (item.nextCheck <= Date.now() ? "Due shortly" : "Next check " + format(item.nextCheck));
+          const off = document.createElement("button");
+          off.type = "button";
+          off.className = "btn";
+          off.textContent = "Turn off";
+          off.setAttribute("aria-label", "Turn off automatic updates for " + item.host);
+          off.addEventListener("click", () => sync({ tv: item.tv, enabled: false }));
+          details.append(name, document.createElement("br"), states[item.status] || "Check status", when);
+          row.append(details, off);
+          list.append(row);
+        }
+      } catch (err) {
+        notice.textContent = err.message;
+      } finally {
+        busy = enable.disabled = refresh.disabled = false;
+      }
+    }
+    enable.addEventListener("click", () => {
+      const tv = getSelectedTarget();
+      if (!tv) {
+        notice.textContent = "Select a TV in step 1 first.";
+        return;
+      }
+      if (confirm("Enable daily Herald updates, including prereleases, for " + tv + "?")) {
+        sync({ tv, enabled: true });
+      }
+    });
+    refreshAutomaticUpdates = () => sync();
+    refresh.addEventListener("click", refreshAutomaticUpdates);
+    // Existing installations may be enrolled by the scheduler after this page opens.
+    setInterval(() => { if (!document.hidden) sync(); }, 60_000);
+    $("autoUpdates").addEventListener("change", () => {
+      installChoices.set(getSelectedTarget(), $("autoUpdates").checked);
+    });
+    $("manualIp").addEventListener("input", () => {
+      const host = $("manualIp").value.trim();
+      if (host !== state.selectedHost) {
+        state.selectedHost = host;
+        state.selectedTvId = state.savedTvs.find(tv => tv.host === host)?.id || "";
+      }
+    });
+    for (const id of ["manualIp", "releaseRepo", "releaseTag", "ipkProfile", "expectedSha256"]) $(id).addEventListener("input", showUpdateChoice);
+    sync();
+  }
+
   async function init() {
+    bindAutomaticUpdates();
     bindEvents();
     try {
       await refreshInfo();

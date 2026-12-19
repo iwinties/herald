@@ -3964,6 +3964,41 @@ async def exercise(hass, a, b, root):
     )
     result = await action(hass, "stop", entity_id=entity, device_id=[x.device_id])
     assert list(result) == [x.device_id]
+    # Herald's TV media_player targets the same TV as its notify entity; nothing else does.
+    registry = er.async_get(hass)
+    tv_player = registry.async_get("media_player.east")
+    assert tv_player and tv_player.platform == "herald" and tv_player.device_id == x.device_id
+    for targets in (
+        {"entity_id": "media_player.east"},
+        {"entity_id": "media_player.east", "device_id": [x.device_id]},
+    ):
+        result = await action(hass, "set_hud", state="open", **targets)
+        assert list(result) == [x.device_id] and result[x.device_id]["open"], (targets, result)
+    assert a.flags["hud_open"]
+    await action(hass, "set_hud", entity_id="media_player.east", state="closed")
+    assert not a.flags["hud_open"]
+    unrelated = registry.async_get_or_create(
+        "media_player", "demo", "herald-unrelated-player",
+        suggested_object_id="unrelated", device_id=x.device_id,
+    )
+    other = next(
+        e.entity_id for e in er.async_entries_for_device(registry, x.device_id)
+        if e.platform == "herald" and e.domain in ("switch", "event")
+    )
+    try:
+        assert unrelated.entity_id == "media_player.unrelated"
+        for target in (unrelated.entity_id, other):
+            try:
+                await action(hass, "set_hud", entity_id=target, state="open")
+                raise AssertionError(f"{target} accepted as a Herald TV target")
+            except ServiceValidationError as exc:
+                assert "media player entity from a connected Herald TV" in str(exc), exc
+    finally:
+        registry.async_remove(unrelated.entity_id)
+    assert not a.flags["hud_open"]
+    print(
+        "PASS Herald media_player targets its TV alone or with device_id; other media players and Herald domains are refused"
+    )
     try:
         await action(hass, "stop", entity_id="notify.unrelated")
         raise AssertionError("Unknown notification target accepted")

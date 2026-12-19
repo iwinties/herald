@@ -71,7 +71,10 @@ async def exercise(hass, a, b, root):
     await box.async_refresh()
     await until(lambda: state("update", "herald_app").attributes.get("supported_features", 0) != 0)
 
-    async def _fake_adb_install(_hass, _box, ver, ed, port, key_path, progress_cb=None):
+    async def _fake_adb_install(
+        _hass, _box, ver, ed, port, key_path, progress_cb=None, *, release_tag=None, automatic_allowed=None
+    ):
+        assert release_tag is None and automatic_allowed is None
         assert ver == latest and ed == "auto" and port == 5555
         tv_id, resolved_ed = await _ev_adb._verify_paired_tv_identity(_box, ed)
         assert tv_id == _box.entry.unique_id and resolved_ed == "remote_shortcut"

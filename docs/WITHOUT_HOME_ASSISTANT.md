@@ -9,7 +9,7 @@ Herald can show cards from Homey, openHAB, ioBroker, Node-RED, Jeedom, Hubitat o
 | Cards with buttons that do something | MQTT, the rest of this page |
 | To keep a TvOverlay add-on you already use | [Keep your TvOverlay add-on](#keep-your-tvoverlay-add-on). It can’t receive button presses. |
 | Simple alerts from phones, scripts or services | [ntfy](NTFY.md). It can’t receive button presses. |
-| Messages, replies and saved cameras from a phone | [Herald Companion preview](COMPANION.md), with Herald 0.9 on Android TV or the Samsung and LG receivers |
+| Messages, replies and saved cameras from a phone | [Herald Companion](COMPANION.md), with Herald 0.9 or later on Android TV or the Samsung and LG receivers |
 | A styled request from Design Studio or a Frigate example | [The standalone guide](STANDALONE.md) |
 
 ## Turn on MQTT

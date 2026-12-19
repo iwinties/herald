@@ -54,12 +54,12 @@ show_card:
           multiple: true
       description: Leave all targets empty to reach every connected TV. Spoken cards also play on configured speakers.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     title:
       name: Title
@@ -602,12 +602,12 @@ clear_card:
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     id:
       name: ID
@@ -644,12 +644,12 @@ set_chip:
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     id:
       name: Chip ID
@@ -936,12 +936,12 @@ clear_chip:
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     id:
       name: Chip ID
@@ -962,12 +962,12 @@ announce:
           multiple: true
       description: Leave all targets empty to reach every connected TV and configured speaker.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     speakers:
       name: Cast speakers
@@ -1086,12 +1086,12 @@ play_sound:
           multiple: true
       description: Leave all targets empty to reach every connected TV and configured speaker.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     speakers:
       name: Cast speakers
@@ -1156,12 +1156,12 @@ stop:
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
 
 restore_settings:
@@ -1176,12 +1176,12 @@ restore_settings:
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     snapshot:
       name: Snapshot
@@ -1200,12 +1200,12 @@ save_look:
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     id:
       name: ID
@@ -1351,12 +1351,12 @@ delete_look:
           multiple: true
       description: Leave both TV fields empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     id:
       name: ID
@@ -1369,7 +1369,7 @@ set_quick_controls:
   description: Change how Quick Controls look on the selected TVs with Herald Pro. Saves the same settings as Configure → Quick Controls. Leave targets empty for all paired TVs.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
-    entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
+    entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
     appearance:
       name: Control appearance
       description: Choose the tile shape. Only the settings you fill in change.
@@ -1464,7 +1464,7 @@ set_hud:
   description: Open or close the HUD on the selected TVs. Leave targets empty for all paired TVs.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
-    entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
+    entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
     state:
       name: Action
       required: true
@@ -1479,7 +1479,7 @@ set_display:
   description: Change the clock, status overlay, night hours or camera playback. Empty targets apply to every connected TV.
   fields:
     device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
-    entity_id: {name: TV notification entities, selector: {entity: {domain: notify, integration: herald, multiple: true}}}
+    entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
     clock_enabled: {name: Show clock, selector: {boolean: {}}}
     clock_visibility:
       name: Clock visibility
@@ -1698,12 +1698,12 @@ show_monitor:
           multiple: true
       description: Leave targets empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     id:
       name: Monitor ID
@@ -1835,12 +1835,12 @@ focus_monitor:
           multiple: true
       description: Leave targets empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     id:
       name: ID
@@ -1925,12 +1925,12 @@ select_monitor_feed:
           multiple: true
       description: Leave targets empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     id:
       name: ID
@@ -1960,12 +1960,12 @@ launch_app:
           multiple: true
       description: Leave targets empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     package:
       name: App identifier
@@ -1992,12 +1992,12 @@ media_command:
           multiple: true
       description: Leave targets empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     command:
       name: Command
@@ -2036,12 +2036,12 @@ create_pairing_invite:
           multiple: false
       description: Paired TV that will issue the one-time invite secret.
     entity_id:
-      name: TV notification entity
-      description: Alternatively select one paired TV by its notification entity.
+      name: TV entity
+      description: Alternatively select one paired TV by its notification or media player entity.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: false
     role:
       name: Role
@@ -2078,12 +2078,12 @@ revoke_pairing_invites:
           multiple: true
       description: Leave targets empty for all connected TVs.
     entity_id:
-      name: TV notification entities
+      name: TV entities
       description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     invite_id:
       name: Invite ID
@@ -2103,12 +2103,12 @@ collect_diagnostics:
           integration: herald
           multiple: true
     entity_id:
-      name: TV notification entities
-      description: Select TVs by notification entity.
+      name: TV entities
+      description: Select TVs by entity name.
       selector:
         entity:
           integration: herald
-          domain: notify
+          domain: [notify, media_player]
           multiple: true
     run_probe:
       name: Run media self-test probe

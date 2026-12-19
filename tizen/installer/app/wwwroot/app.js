@@ -81,6 +81,7 @@
   function selectTv(tv) {
     state.selectedTv = tv;
     $("manualIp").value = tv.ip;
+    showUpdateChoice();
     renderTvList();
     renderReadiness(tv);
     renderPairing(tv.heraldInfo, tv.ip);
@@ -136,6 +137,7 @@
     $("hostIpBadge").textContent = `Host PC IP: ${(info.hostIps && info.hostIps.length) ? info.hostIps.join(", ") : "(not detected)"}`;
     if (info.defaultRepo) {
       $("releaseRepo").value = info.defaultRepo;
+      showUpdateChoice();
     }
     if (info.authorizeUrl) {
       $("oauthLink").href = info.authorizeUrl;
@@ -287,6 +289,10 @@
         if (snap.status === "done" || snap.status === "failed") {
           clearInterval(state.jobPollTimer);
           state.jobPollTimer = null;
+          if (snap.status === "done") {
+            $("progressLabel").textContent += updateMessage(snap.result?.updateStatus);
+            refreshAutomaticUpdates();
+          }
           if (snap.result?.heraldInfo) {
             renderPairing(snap.result.heraldInfo, snap.tvIp);
           }
@@ -311,6 +317,7 @@
       profile: ($("profileName").value || "default").trim(),
       repo: ($("releaseRepo").value || "iwinties/herald").trim(),
       tag: $("releaseTag").value.trim() || null,
+      autoUpdates: $("autoUpdates").checked,
       noLaunch: $("noLaunch").checked,
       reinstallOnAuthorMismatch: $("reinstallMismatch").checked,
     });
@@ -372,7 +379,103 @@
     }
   }
 
+  let savedOptOuts = [];
+  let refreshAutomaticUpdates = () => {};
+  const installChoices = new Map();
+
+  function showUpdateChoice() {
+    const input = $("autoUpdates");
+    const target = $("manualIp").value.trim();
+    const off = savedOptOuts.some(item => item.tv === target || item.host === target);
+    const repo = $("releaseRepo").value.trim();
+    const pinned = $("releaseTag").value.trim() || (repo && repo !== "iwinties/herald");
+    input.disabled = Boolean(off || pinned);
+    input.checked = !input.disabled && installChoices.get(target) !== false;
+    $("autoUpdateHint").textContent = off
+      ? "Off for this TV. Choose Enable for selected TV below to resume."
+      : pinned ? "A custom package pauses automatic updates for this TV."
+      : "On by default for the latest official release. Local or pinned packages pause automatic updates.";
+  }
+
+  function updateMessage(status) {
+    if (status === "enabled") return " Daily updates are on.";
+    if (status === "off") return " Automatic updates are off.";
+    return status ? " Check Automatic TV updates below to verify access." : "";
+  }
+
+  function bindAutomaticUpdates() {
+    const notice = $("updateNotice");
+    const list = $("updateList");
+    const enable = $("enableUpdates");
+    const refresh = $("refreshUpdates");
+    const format = ms => new Date(ms).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+    const states = {
+      scheduled: "First check queued", current: "Up to date", updated: "Update installed",
+      retry: "Could not connect. Retrying later.", attention: "Check the TV and installer access."
+    };
+    let busy = false;
+    async function sync(change) {
+      if (busy) return;
+      busy = enable.disabled = refresh.disabled = true;
+      notice.textContent = change ? "Saving…" : "Checking status…";
+      try {
+        const { updates, disabled = [] } = await apiJson("./api/auto-updates", change ? "POST" : "GET", change);
+        savedOptOuts = disabled;
+        if (change?.enabled) installChoices.delete(change.tv);
+        showUpdateChoice();
+        list.replaceChildren();
+        notice.textContent = disabled.length
+          ? "Off for " + disabled.map(item => item.host).join(", ") + ". Select a TV above to resume."
+          : updates.length ? "" : "No scheduled TVs yet. Eligible TVs are added automatically.";
+        for (const item of updates) {
+          const row = document.createElement("div");
+          row.className = "update-row";
+          const details = document.createElement("div");
+          const name = document.createElement("strong");
+          name.textContent = item.host + " · Herald " + item.version + (item.profile ? " · " + item.profile : "");
+          const when = document.createElement("div");
+          when.className = "muted";
+          when.textContent = (item.lastCheck ? "Last check " + format(item.lastCheck) + " · " : "") +
+            (item.nextCheck <= Date.now() ? "Due shortly" : "Next check " + format(item.nextCheck));
+          const off = document.createElement("button");
+          off.type = "button";
+          off.className = "btn";
+          off.textContent = "Turn off";
+          off.setAttribute("aria-label", "Turn off automatic updates for " + item.host);
+          off.addEventListener("click", () => sync({ tv: item.tv, enabled: false }));
+          details.append(name, document.createElement("br"), states[item.status] || "Check status", when);
+          row.append(details, off);
+          list.append(row);
+        }
+      } catch (err) {
+        notice.textContent = err.message;
+      } finally {
+        busy = enable.disabled = refresh.disabled = false;
+      }
+    }
+    enable.addEventListener("click", () => {
+      const tv = $("manualIp").value.trim();
+      if (!tv) {
+        notice.textContent = "Select a TV in step 1 first.";
+        return;
+      }
+      if (confirm("Enable daily Herald updates, including prereleases, for " + tv + "?")) {
+        sync({ tv, enabled: true, profile: $("profileName").value.trim() || "default" });
+      }
+    });
+    refreshAutomaticUpdates = () => sync();
+    refresh.addEventListener("click", refreshAutomaticUpdates);
+    // Existing installations may be enrolled by the scheduler after this page opens.
+    setInterval(() => { if (!document.hidden) sync(); }, 60_000);
+    $("autoUpdates").addEventListener("change", () => {
+      installChoices.set($("manualIp").value.trim(), $("autoUpdates").checked);
+    });
+    for (const id of ["manualIp", "releaseRepo", "releaseTag"]) $(id).addEventListener("input", showUpdateChoice);
+    sync();
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
+    bindAutomaticUpdates();
     $("scanBtn").addEventListener("click", onScan);
     $("probeBtn").addEventListener("click", onProbe);
     $("oauthStartBtn").addEventListener("click", () => onOAuthStart().catch((e) => alert(e.message)));

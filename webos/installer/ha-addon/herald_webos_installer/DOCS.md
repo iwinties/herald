@@ -26,10 +26,22 @@ Install, update, and keep **Herald** running on LG webOS TVs directly from Home 
 1. Start the add-on (`boot: auto` keeps automated 24-hour DevMode renewal running across Home Assistant restarts) and click **Open Web UI** (or **Herald webOS** in the sidebar). The Ingress panel runs on port `8098`, so it can run next to the Samsung Tizen installer add-on on `8099`.
 2. **Step 1, Discover TV:** Click **Scan LAN for LG TVs** (or enter your TV IP manually and click **Check TV**). The wizard inspects SSAP (`:3000/:3001`), DevMode Key Server (`:9991`), DevMode SSH (`:9922`), Homebrew SSH (`:22`), and Herald (`:7979/v1/info`) and shows exact remote-control steps if anything is disabled.
 3. **Step 2, Pair TV Access:**
-   - **Developer Mode:** Enter the 6-character Passphrase from the TV to fetch and decrypt `/webos_rsa` locally (`0600`), sync the DevMode session token, and activate automated 24-hour timer renewal so LG's 999-hour timer never expires. You can also monitor the live countdown and click **Renew Timer Now** anytime.
+   - **Developer Mode:** Enter the 6-character Passphrase from the TV to fetch and decrypt `/webos_rsa` locally (`0600`), sync the DevMode session token, and enable daily renewal of LG's 999-hour timer while the installer is running. You can also monitor the live countdown and click **Renew Timer Now** anytime.
    - **Rooted Homebrew Channel:** Enroll the TV on SSH port `22` to enable 1-click `elevate-service` and `/var/lib/webosbrew/init.d/herald-receiver` boot persistence.
 4. **Step 3, Install / Update Herald:** Click **Install / Update Latest Release** (or upload a local `.ipk`). The add-on verifies the SHA-256 digest, inspects the `.ipk` archive locally, installs over SSH/SFTP, optionally elevates/installs `init.d` on rooted TVs, and launches Herald. The wizard then shows the same three status lines as the CLI: `Installed`, `Automatic DevMode renewal`, and `Boot persistence`. **Check TV** in Step 1 shows them too.
 5. **Step 4, Pair TV:** Confirm Herald's verified TLS SHA-256 fingerprint on port `7979`, then accept the discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald**.
+
+## Automatic TV updates
+
+**Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
+
+The installer checks saved TVs using their verified SSH host keys and looks for the installed Herald app. Keep Developer Mode or your existing Homebrew connection available. Developer Mode renewal is separate. If LG removes Herald after a session expires, restore access and reinstall Herald manually.
+
+For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
+
+Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
+
+Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
 
 ## Security & Privacy
 

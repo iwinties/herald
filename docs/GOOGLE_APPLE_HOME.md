@@ -2,7 +2,7 @@
 
 You do not need Home Assistant to put doorbell alerts, package notifications, or live cameras on your TV. With Herald TV 0.9+ and Herald Companion (iOS or Android), you can route Google Home and Apple Home notifications directly to Herald TV Categories and play local WebRTC (WHEP), RTSP/RTSPS, MJPEG, and snapshot cameras over your home network.
 
-Web edition: [herald.tbrkr.co/smart-home](https://herald.tbrkr.co/smart-home) · [Get Companion for iPhone and iPad or join the Android beta](https://herald.tbrkr.co/companion?ref=github)
+Web edition: [herald.tbrkr.co/smart-home](https://herald.tbrkr.co/smart-home) · [Get Companion for iPhone, iPad and Android](https://herald.tbrkr.co/companion?ref=github)
 
 ## What works today
 

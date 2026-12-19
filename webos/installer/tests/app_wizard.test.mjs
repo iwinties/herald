@@ -856,6 +856,232 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     assert.equal(serialized.includes("-----BEGIN"), false, "Response leaked private key PEM!");
   }
 
+  test("new and existing verified TVs default on and remember opt-out across restarts", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "automatic-existing"));
+    const tv = "existing-tv";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv, sshPort: rootSshPort, authMode: "root_none" });
+    const server = new WebWizardServer({ workflow: w, port: 0 });
+    let now = Date.now(), available = false, installed = false, probes = 0;
+    const updates = server.updates;
+    updates.now = () => now;
+    w.transportFactory = () => ({
+      listApps: async () => {
+        probes++;
+        if (!available) throw new Error("Offline");
+        return { ok: true, apps: installed ? [{ id: "co.tbrkr.herald", version: "0.1.0" }] : [] };
+      },
+      installIpk: async (file, appId) => { installed = true; return { ok: true, appId }; },
+    });
+    await updates.discover();
+    assert.equal(probes, 0, "No automatic connection without a saved host key");
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
+    now += 3600000;
+    await updates.discover();
+    assert.equal(probes, 1);
+    available = true;
+    await updates.discover();
+    assert.equal(probes, 1, "hourly retry");
+    now += 3600000;
+    await updates.discover();
+    assert.deepEqual(updates.list(), [], "No first install");
+    installed = true;
+    now += 3600000;
+    await updates.runDue();
+    assert.equal(updates.list()[0].status, "current", "Automatic migration without browser");
+    await updates.configure(tv, false);
+    const restart = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    await restart.runDue();
+    assert.deepEqual(restart.list(), []);
+    assert.equal(restart.disabled()[0].tv, tv);
+    await restart.configure(tv, true);
+    assert.equal(restart.list().length, 1);
+    assert.deepEqual(restart.disabled(), []);
+    await w.resetHostKey({ tv });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "replacement", { mode: 0o600 });
+    await new WebWizardServer({ workflow: w, port: 0 }).updates.runDue();
+    assert.deepEqual(restart.list(), [], "Host-key reset requires an explicit re-enable");
+  });
+
+  test("an opt-out during automatic eligibility checks wins over enrollment", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "disable-during-enrollment"));
+    const tv = "existing-tv";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv, sshPort: rootSshPort, authMode: "root_none" });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "verified key", { mode: 0o600 });
+    const { updates } = new WebWizardServer({ workflow: w, port: 0 });
+    w.transportFactory = () => ({
+      listApps: async () => {
+        await updates.configure(tv, false);
+        return { ok: true, apps: [{ id: "co.tbrkr.herald", version: "0.1.0" }] };
+      },
+    });
+    await updates.discover();
+    assert.equal(updates.disabled()[0].tv, tv);
+    assert.deepEqual(updates.list(), []);
+  });
+
+  test("a verified official wizard install enables updates even after the browser closes", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "automatic-install"));
+    const tv = "new-tv";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv, sshPort: rootSshPort, authMode: "root_none" });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "verified key", { mode: 0o600 });
+    w.transportFactory = () => ({
+      listApps: async () => ({ ok: true, apps: [{ id: "co.tbrkr.herald", version: "0.1.0" }] }),
+      installIpk: async (file, appId) => ({ ok: true, appId }),
+    });
+    const server = new WebWizardServer({ workflow: w, port: 0 });
+    const { port } = await server.start();
+    async function install(options = {}) {
+      const res = await httpRequestRaw(port, {
+        path: "/api/install", method: "POST", body: JSON.stringify({ tv, launch: false, ...options }),
+        headers: { "Content-Type": "application/json", "X-Herald-Wizard": "1" }
+      });
+      assert.equal(res.status, 202, res.text);
+      for (let i = 0; i < 100; i++) {
+        const done = await httpRequestRaw(port, { path: "/api/jobs/" + res.json.jobId, method: "GET" });
+        const job = done.json.job;
+        assert.notEqual(job.status, "failed", job.error);
+        if (job.status === "done") return job.result.updateStatus;
+        await new Promise(r => setTimeout(r, 30));
+      }
+      assert.fail("Timed out waiting for wizard install");
+    }
+    try {
+      assert.equal(await install(), "enabled");
+      assert.equal(server.updates.list().length, 1);
+      assert.equal(await install({ autoUpdates: false }), "off");
+      assert.equal(await install({ autoUpdates: true }), "off", "Saved opt-out wins");
+      await server.updates.configure(tv, true);
+      assert.equal(server.updates.list().length, 1);
+      await server.updates.discover();
+      assert.equal(server.updates.list().length, 1);
+    } finally { await server.close(); }
+  });
+
+  test("daily automatic updates require verified identity and a newer overlay", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "updates-test"));
+    const tv = "paired-tv";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv, sshPort: rootSshPort, authMode: "root_none" });
+    const pinFile = w.store.getKnownHostsPath(tv);
+    const initial = new WebWizardServer({ workflow: w, port: 0 });
+    const { port } = await initial.start();
+    const toggle = (enabled, withHeader = true) => httpRequestRaw(port, {
+      path: "/api/auto-updates", method: "POST", body: JSON.stringify({ tv, enabled }),
+      headers: { "Content-Type": "application/json", ...(withHeader ? { "X-Herald-Wizard": "1" } : {}) },
+    });
+    let version = null;
+    let offline = false;
+    let installs = 0;
+    let revoke = false;
+    w.transportFactory = () => ({
+      listApps: async () => {
+        if (offline) throw new Error("Offline");
+        if (revoke && w.activeTvLocks.size) await w.store.writeUpdateSettings(tv, null);
+        return { ok: true, apps: version ? [{ id: "co.tbrkr.herald", version }] : [] };
+      },
+      installIpk: async (file, appId) => {
+        assert.equal(appId, "co.tbrkr.herald");
+        assert.deepEqual(fs.readFileSync(file), ipkBuf);
+        installs++;
+        return { ok: true, appId };
+      },
+    });
+    try {
+      assert.deepEqual(initial.updates.list(), []);
+      assert.equal((await toggle(true, false)).status, 403);
+      assert.equal((await toggle(true)).status, 409);
+      fs.writeFileSync(pinFile, "existing host key", { mode: 0o600 });
+      assert.equal((await toggle(true)).status, 409, "no first install");
+      version = "0.0.12";
+      const res = await toggle(true);
+      assert.equal(res.status, 200, res.text);
+      assert.ok(!res.text.includes("pin") && !res.text.includes("consent"));
+      let time = Date.now() + 60_000;
+      const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+      updates.now = () => time;
+      assert.equal(updates.list()[0].status, "scheduled");
+      offline = true;
+      await updates.runDue();
+      assert.equal(updates.list()[0].status, "retry");
+      offline = false;
+      await updates.runDue();
+      assert.equal(installs, 0);
+      time = updates.list()[0].nextCheck;
+      fs.writeFileSync(pinFile, "different TV");
+      await updates.runDue();
+      assert.equal(updates.list()[0].status, "attention");
+      assert.equal(installs, 0);
+      fs.writeFileSync(pinFile, "existing host key");
+      time = updates.list()[0].nextCheck;
+      const fetch = w.releaseClient.fetchLatestRelease.bind(w.releaseClient);
+      w.releaseClient.fetchLatestRelease = async options => ({ ...await fetch(options), prerelease: true });
+      await Promise.all([updates.runDue(), updates.runDue()]);
+      assert.equal(updates.list()[0].status, "updated");
+      assert.equal(installs, 1);
+      assert.equal(updates.list()[0].nextCheck, time + 86_400_000);
+      time += 86_400_000;
+      await updates.runDue();
+      assert.equal(updates.list()[0].status, "current");
+      assert.equal(installs, 1, "no repeated installs on a stale version");
+      version = "0.11.0";
+      time += 86_400_000;
+      await updates.runDue();
+      assert.equal(installs, 1, "no downgrade");
+      offline = true;
+      assert.equal((await toggle(false)).status, 200);
+      assert.deepEqual(updates.list(), []);
+      offline = false;
+      version = "0.0.12";
+      assert.equal((await toggle(true)).status, 200);
+      w.releaseClient.fetchLatestRelease = async options => ({ ...await fetch(options), sha256Url: null });
+      await updates.runDue();
+      assert.equal(updates.list()[0].status, "attention");
+      assert.equal(installs, 1, "unsigned metadata is skipped");
+      time += 86_400_000;
+      w.releaseClient.fetchLatestRelease = async options => {
+        const release = await fetch(options);
+        const assetName = "co.tbrkr.herald_0.1.1_all.ipk";
+        return { ...release, assetName, sha256AssetName: assetName + ".sha256" };
+      };
+      await updates.runDue();
+      assert.equal(updates.list()[0].status, "attention", "IPK manifest must agree with advertised version");
+      assert.equal(installs, 1);
+      time += 86_400_000;
+      w.releaseClient.fetchLatestRelease = fetch;
+      revoke = true;
+      await updates.runDue();
+      assert.equal(installs, 1, "revocation during preflight cancels the install");
+      assert.deepEqual(updates.list(), []);
+    } finally { await initial.close(); }
+  });
+
+  test("Developer Mode auto-update skips expired access and forgets consent with the host key", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "dev-updates-test"));
+    const tv = "dev-tv";
+    await w.pairKey({ tvId: tv, host: "127.0.0.1", keyServerPort, sshPort: devModeSshPort, passphrase: TEST_PASSPHRASE });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
+    let installs = 0;
+    w.transportFactory = () => ({
+      listApps: async () => ({ ok: true, apps: [{ id: "co.tbrkr.herald", version: "0.0.8" }] }),
+      installIpk: async () => { installs++; return { ok: true }; },
+    });
+    const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    await w.store.saveDevModeSession(tv, { lastStatus: "ok", remainSeconds: 600 });
+    await updates.configure(tv, true);
+    await w.store.saveDevModeSession(tv, { lastStatus: "expired", remainSeconds: 0 });
+    await updates.runDue();
+    assert.equal(updates.list()[0].status, "attention");
+    assert.equal(installs, 0);
+    await w.store.saveDevModeSession(tv, { lastStatus: "ok", remainSeconds: 600 });
+    const next = updates.list()[0].nextCheck;
+    updates.now = () => next;
+    await updates.runDue();
+    assert.equal(updates.list()[0].status, "updated");
+    assert.equal(installs, 1);
+    await w.resetHostKey({ tv });
+    assert.deepEqual(updates.list(), []);
+    assert.equal(w.store.getPublicDevModeStatus(tv).lastStatus, "ok");
+  });
+
   test("CLI subcommands (status, pair-key, renew-devmode, install local & release, update, elevate, launch, uninstall)", async () => {
     const cliDataDir = path.join(tmpRoot, "cli-data");
     const workflow = buildTestWorkflow(cliDataDir);

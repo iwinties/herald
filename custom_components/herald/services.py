@@ -1472,11 +1472,11 @@ def update_snapshots(hass):
                     "selector": {"device": {"integration": DOMAIN, "multiple": True}},
                 },
                 "entity_id": {
-                    "name": "TV notification entities",
+                    "name": "TV entities",
                     "description": "Select TVs by entity name.",
                     "selector": {
                         "entity": {
-                            "domain": "notify",
+                            "domain": ["notify", "media_player"],
                             "integration": DOMAIN,
                             "multiple": True,
                         }
@@ -1542,19 +1542,19 @@ def register(hass):
         notify_ids = data.pop("entity_id", None)
         if notify_ids is not None:
             if not notify_ids:
-                raise ServiceValidationError("Select a Herald notification entity")
+                raise ServiceValidationError("Select a Herald TV entity")
             registry = er.async_get(hass)
             selected = list(ids or [])
             for entity_id in notify_ids:
                 entry = registry.async_get(entity_id)
                 if (
                     entry is None
-                    or entry.domain != "notify"
+                    or entry.domain not in ("notify", "media_player")
                     or entry.platform != DOMAIN
                     or entry.device_id not in available
                 ):
                     raise ServiceValidationError(
-                        "Select a notification entity from a connected Herald TV"
+                        "Select a notification or media player entity from a connected Herald TV"
                     )
                 selected.append(entry.device_id)
             ids = list(dict.fromkeys(selected))

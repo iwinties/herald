@@ -73,6 +73,8 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
     private long _nextBgTaskId;
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
+    internal AutomaticUpdates Updates { get; }
+    private Task? _updateLoop;
     private Task? _acceptLoop;
     private bool _disposed;
 
@@ -120,6 +122,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                 apiBaseUrl: _options.ReleaseApiBaseUrl,
                 allowLoopbackHttp: _options.AllowLoopbackReleaseHttp));
 
+        Updates = new AutomaticUpdates(options, _profileStore, _workflow, _activeTvJobs);
         _allowedIngressIps = new HashSet<IPAddress>();
         IEnumerable<string> rawIps = options.IngressAllowedRemoteIps ?? DefaultIngressAllowedIps;
         foreach (string ipText in rawIps)
@@ -158,6 +161,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         _listener = listener;
         BoundPort = port;
         _cts = new CancellationTokenSource();
+        _updateLoop = Updates.RunAsync(_cts.Token);
         _acceptLoop = Task.Run(() => AcceptLoopAsync(_cts.Token));
     }
 
@@ -246,6 +250,28 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                         ct).ConfigureAwait(false);
                     return;
                 }
+            }
+
+            if (path == "/api/auto-updates" && method is "GET" or "POST")
+            {
+                if (method == "POST")
+                {
+                    using var doc = await ReadRequiredJsonAsync(context.Request, ct).ConfigureAwait(false);
+                    var root = doc.RootElement;
+                    string tv = TryGetString(root, "tv") ?? throw new ArgumentException("Select a TV first.");
+                    bool enabled = TryGetBool(root, "enabled") ?? throw new ArgumentException("Choose an update preference.");
+                    try
+                    {
+                        await Updates.ConfigureAsync(tv, TryGetString(root, "profile") ?? "default", enabled, ct)
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        throw new ConflictException("Check the TV address, running Herald app, Developer Mode and signing profile. Check whether this TV is already enrolled.");
+                    }
+                }
+                await WriteJsonAsync(context.Response, 200, new { updates = Updates.List(), disabled = Updates.DisabledTvs() }, ct).ConfigureAwait(false);
+                return;
             }
 
             // 3. Static embedded zero-CDN frontend & read-only status routes.
@@ -818,6 +844,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         string? expectedSha256 = null;
         bool noLaunch = false;
         bool reinstallOnMismatch = false;
+        bool autoUpdates = false;
         bool enableBootstrap = false;
         string? bootstrapClient = null;
         int sdbPort = _options.DefaultSdbPort;
@@ -886,6 +913,12 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                 {
                     expectedSha256 = validatedQuerySha;
                 }
+                autoUpdates = !root.TryGetProperty("autoUpdates", out var choice) || choice.ValueKind switch
+                {
+                    JsonValueKind.True => true,
+                    JsonValueKind.False => false,
+                    _ => throw new ArgumentException("autoUpdates must be a boolean.")
+                };
                 noLaunch = TryGetBool(root, "noLaunch") ?? false;
                 reinstallOnMismatch = TryGetBool(root, "reinstallOnAuthorMismatch") ?? false;
                 enableBootstrap = TryGetBool(root, "bootstrap") ?? false;
@@ -989,6 +1022,13 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
                         installOptions,
                         onProgress: evt => jobState.AddEvent(evt.Stage, evt.Percent, evt.Message),
                         ct: _cts?.Token ?? CancellationToken.None).ConfigureAwait(false);
+                    if (result.Success)
+                    {
+                        string status;
+                        try { status = Updates.AfterInstall(installOptions, result, autoUpdates); }
+                        catch (Exception) { status = "attention"; }
+                        result = result with { UpdateStatus = status };
+                    }
                     jobState.MarkCompleted(result);
                 }
                 catch (Exception ex)
@@ -1065,9 +1105,18 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         string packageId = TryGetString(root, "packageId") ?? TryGetString(root, "pkgId") ?? CliCommandRouter.DefaultPackageId;
         int sdbPort = TryGetInt(root, "sdbPort") ?? _options.DefaultSdbPort;
 
-        await using var sdb = new SdbClient(tvIp.Trim(), sdbPort);
-        await sdb.ConnectAsync(ct).ConfigureAwait(false);
-        SdbInstallResult result = await sdb.UninstallPackageAsync(packageId, cancellationToken: ct).ConfigureAwait(false);
+        string key = CanonicalizeTvLockKey(tvIp, sdbPort);
+        if (!_activeTvJobs.TryAdd(key, "uninstall")) throw new ConflictException("TV is busy.");
+        SdbInstallResult result;
+        try
+        {
+            await using var sdb = new SdbClient(tvIp.Trim(), sdbPort);
+            await sdb.ConnectAsync(ct).ConfigureAwait(false);
+            result = await sdb.UninstallPackageAsync(packageId, cancellationToken: ct).ConfigureAwait(false);
+            if (result.Success && packageId == CliCommandRouter.DefaultPackageId)
+                Updates.Remove(key[..key.LastIndexOf(':')]);
+        }
+        finally { _activeTvJobs.TryRemove(key, out _); }
 
         await WriteJsonAsync(response, result.Success ? 200 : 400, new
         {
@@ -1687,6 +1736,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         try { _cts?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
         try { _listener?.Close(); } catch { }
+        try { _updateLoop?.Wait(TimeSpan.FromSeconds(2)); } catch { }
         try { _acceptLoop?.Wait(TimeSpan.FromSeconds(2)); } catch { }
         _cts?.Dispose();
     }
@@ -1703,6 +1753,10 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         try { _cts?.Cancel(); } catch { }
         try { _listener?.Stop(); } catch { }
         try { _listener?.Close(); } catch { }
+        if (_updateLoop is not null)
+        {
+            try { await _updateLoop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }
+        }
         if (_acceptLoop is not null)
         {
             try { await _acceptLoop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); } catch { }

@@ -2,7 +2,7 @@
 
 Use your phone to put a message or photo on the TV, ask for a quick reply, announce dinner or show a saved camera. The phone talks directly to the TV at home or through a private route you set up. You can leave Home Assistant out of the setup.
 
-Download [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [join the Android beta](https://herald.tbrkr.co/companion?ref=github#android). You can explore sample TVs before pairing. For iOS preview builds, [join TestFlight](https://testflight.apple.com/join/DkeWfEmM).
+Download [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [Android on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion). You can explore sample TVs before pairing. For iOS preview builds, [join TestFlight](https://testflight.apple.com/join/DkeWfEmM).
 
 | TV | Companion support |
 | --- | --- |

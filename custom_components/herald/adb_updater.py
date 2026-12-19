@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from dataclasses import dataclass
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
@@ -46,6 +48,8 @@ RELEASE_CERT_SHA256 = (
     "3e59763a834ee2ede1b97c8b641ddc10c35cee1fe6bcfcedd0234aa4f126e5ed"
 )
 RELEASE_DOWNLOAD_BASE = "https://github.com/iwinties/herald/releases/download"
+RELEASES_API = "https://api.github.com/repos/iwinties/herald/releases?per_page=30"
+MAX_RELEASES_BYTES = 2 * 1024 * 1024
 MAX_APK_BYTES = 25 * 1024 * 1024
 MAX_SIDECAR_BYTES = 1024
 MAX_DOWNLOAD_REDIRECTS = 5
@@ -157,6 +161,82 @@ def apk_filename(version: str, edition: str) -> str:
     raise AdbUpdateError("unsupported_edition", f"Unsupported edition: {edition!r}")
 
 
+def version_parts(value: object) -> tuple[int, ...] | None:
+    """Compare receiver versions numerically using the release tool's three-part format."""
+    if not isinstance(value, str) or not value.isascii() or not _VERSION_RE.fullmatch(value):
+        return None
+    return tuple(map(int, value.split(".")))
+
+
+@dataclass(frozen=True)
+class PublishedApk:
+    version: str
+    tag: str
+
+
+def valid_release_tag(tag: str, version: str) -> bool:
+    # Only the tag may carry a prerelease suffix. APK filenames and manifests use versionName.
+    return bool(version_parts(version) and re.fullmatch(
+        rf"v{re.escape(version)}(?:-[a-zA-Z0-9][a-zA-Z0-9.-]{{0,63}})?", tag
+    ))
+
+
+def _published_apks(releases: object) -> dict[str, PublishedApk]:
+    """Pick the highest published version with the exact APK and checksum pair for each edition."""
+    if not isinstance(releases, list) or len(releases) > 30:
+        raise AdbUpdateError("download_failed", "Unexpected Herald release list")
+    latest = {}
+    for item in releases:
+        if not isinstance(item, dict) or item.get("draft") is not False or not item.get("published_at"):
+            continue
+        tag, assets = item.get("tag_name"), item.get("assets")
+        if not isinstance(tag, str) or not isinstance(assets, list) or len(assets) > 100:
+            continue
+        version = tag.removeprefix("v").split("-", 1)[0]
+        if not valid_release_tag(tag, version) or ("-" in tag and item.get("prerelease") is not True):
+            continue
+        names = [a.get("name") for a in assets if isinstance(a, dict) and a.get("state") == "uploaded"]
+        for edition in ("standard", "remote_shortcut"):
+            filename = apk_filename(version, edition)
+            if names.count(filename) != 1 or names.count(filename + ".sha256") != 1:
+                continue
+            previous = latest.get(edition)
+            if previous is None or version_parts(version) > version_parts(previous.version) or (
+                version == previous.version and tag == f"v{version}"
+            ):
+                latest[edition] = PublishedApk(version, tag)
+    return latest
+
+
+async def async_latest_apk(hass, edition: str) -> PublishedApk:
+    """Share a bounded, public release index among simultaneous checks. Never follow asset URLs from it."""
+    data = hass.data[DOMAIN]
+    async with data.setdefault("apk_feed_lock", asyncio.Lock()):
+        cached = data.get("apk_feed")
+        if not cached or time.monotonic() >= cached[0]:
+            session = async_get_clientsession(hass)
+            try:
+                async with session.get(
+                    RELEASES_API, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=20),
+                    headers={"Accept": "application/vnd.github+json"},
+                ) as response:
+                    if response.status != 200:
+                        raise AdbUpdateError("download_failed", f"Herald release list returned HTTP {response.status}")
+                    content = bytearray()
+                    async for block in response.content.iter_chunked(65536):
+                        content.extend(block)
+                        if len(content) > MAX_RELEASES_BYTES:
+                            raise AdbUpdateError("download_failed", "Herald release list exceeds the size limit")
+                releases = _published_apks(json.loads(content))
+            except (aiohttp.ClientError, TimeoutError, ValueError, RecursionError) as exc:
+                raise AdbUpdateError("download_failed", "Could not read Herald releases") from exc
+            cached = data["apk_feed"] = (time.monotonic() + 300, releases)
+        target = cached[1].get(edition)
+        if target is None:
+            raise AdbUpdateError("download_failed", "No published Herald APK and checksum for this edition")
+        return target
+
+
 def key_md5_fingerprint(pub_path: Path) -> str:
     """Compute Android's colon-separated uppercase MD5 fingerprint for an ADB .pub file."""
     raw = pub_path.read_text(encoding="utf-8").strip()
@@ -252,6 +332,7 @@ def _ensure_adb_key_sync(
     default_key_path: Path,
     custom_path: str | None,
     is_allowed_path: Callable[[str], bool] | None,
+    create: bool = True,
 ) -> tuple[str, str]:
     from adb_shell.auth.keygen import keygen
     from adb_shell.auth.sign_pythonrsa import PythonRSASigner
@@ -268,9 +349,12 @@ def _ensure_adb_key_sync(
         fp = key_md5_fingerprint(pub_path) if pub_path.is_file() else "unknown"
         return str(key_path), fp
 
-    default_key_path.parent.mkdir(parents=True, exist_ok=True)
+    if create:
+        default_key_path.parent.mkdir(parents=True, exist_ok=True)
     pub_path = Path(f"{default_key_path}.pub")
     if not default_key_path.is_file() or not pub_path.is_file():
+        if not create:
+            raise AdbUpdateError("invalid_adb_key", "Configure the TV app update connection again")
         tmp_base = default_key_path.parent / f".{default_key_path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp"
         tmp_pub = Path(f"{tmp_base}.pub")
         try:
@@ -300,14 +384,14 @@ def _ensure_adb_key_sync(
     return str(default_key_path), key_md5_fingerprint(pub_path)
 
 
-async def ensure_adb_key(hass, custom_path: str | None = None) -> tuple[str, str]:
+async def ensure_adb_key(hass, custom_path: str | None = None, *, create: bool = True) -> tuple[str, str]:
     """Ensure a usable ADB RSA key exists and return (key_path, md5_fingerprint)."""
     default_path = Path(hass.config.path(".storage", "herald_adbkey"))
     config_dir = Path(hass.config.path())
     is_allowed = getattr(hass.config, "is_allowed_path", None)
     async with _get_adb_key_lock(hass):
         return await hass.async_add_executor_job(
-            _ensure_adb_key_sync, config_dir, default_path, custom_path, is_allowed
+            _ensure_adb_key_sync, config_dir, default_path, custom_path, is_allowed, create
         )
 
 
@@ -883,14 +967,18 @@ async def async_download_verified_apk(
     *,
     base_url: str = RELEASE_DOWNLOAD_BASE,
     expected_cert_sha256: str = RELEASE_CERT_SHA256,
+    release_tag: str | None = None,
 ) -> tuple[Path, str]:
     """Download APK + .sha256 sidecar from GitHub Releases and verify both before returning."""
     filename = apk_filename(version, edition)
     base = base_url.rstrip("/")
     require_https = base.startswith("https://")
     check_github_host = base == RELEASE_DOWNLOAD_BASE
-    sidecar_url = f"{base}/v{version}/{filename}.sha256"
-    apk_url = f"{base}/v{version}/{filename}"
+    tag = release_tag or f"v{version}"
+    if not valid_release_tag(tag, version):
+        raise AdbUpdateError("invalid_version", "Invalid release tag")
+    sidecar_url = f"{base}/{tag}/{filename}.sha256"
+    apk_url = f"{base}/{tag}/{filename}"
     session = async_get_clientsession(hass)
     timeout = aiohttp.ClientTimeout(total=DOWNLOAD_TIMEOUT_S)
 
@@ -1046,7 +1134,9 @@ async def probe_tcp(host: str, port: int, timeout: float = 5.0) -> str:
     return "open"
 
 
-async def _verify_paired_tv_identity(box, configured_edition: str) -> tuple[str, str]:
+async def _verify_paired_tv_identity(
+    box, configured_edition: str, *, upgrade_to: str | None = None
+) -> tuple[str, str]:
     """Perform a fresh pinned /v1/info check confirming paired TV identity and resolving edition."""
     expected_id = getattr(box.entry, "unique_id", None)
     if not isinstance(expected_id, str) or not expected_id:
@@ -1064,6 +1154,10 @@ async def _verify_paired_tv_identity(box, configured_edition: str) -> tuple[str,
             "The device at this TV's address did not match the paired Herald TV identity",
         )
     edition = resolve_edition(configured_edition, info.get("edition"))
+    if upgrade_to is not None:
+        installed, candidate = version_parts(info.get("version")), version_parts(upgrade_to)
+        if info.get("edition") != configured_edition or not installed or not candidate or installed >= candidate:
+            raise AdbUpdateError("update_changed", "The TV edition changed or the update is no longer newer")
     return expected_id, edition
 
 
@@ -1301,6 +1395,8 @@ async def async_install_release(
     expected_cert_sha256: str = RELEASE_CERT_SHA256,
     device_factory=None,
     wait_timeout_s: float = POST_INSTALL_WAIT_S,
+    release_tag: str | None = None,
+    automatic_allowed: Callable[[], bool] | None = None,
 ) -> str:
     """Verify paired TV identity, download & verify release APK, install via ADB, and confirm."""
 
@@ -1312,11 +1408,24 @@ async def async_install_release(
     if not isinstance(host, str) or not host:
         raise AdbUpdateError("adb_connect_failed", "TV entry is missing its network address")
 
+    def check_permission() -> None:
+        if automatic_allowed is not None and not automatic_allowed():
+            raise AdbUpdateError("update_changed", "Automatic update cancelled")
+
+    async def verify_target():
+        check_permission()
+        identity = await _verify_paired_tv_identity(
+            box, configured_edition, upgrade_to=version if automatic_allowed is not None else None
+        )
+        check_permission()
+        return identity
+
     report(2)
-    expected_id, edition = await _verify_paired_tv_identity(box, configured_edition)
+    expected_id, edition = await verify_target()
 
     report(5)
-    with tempfile.TemporaryDirectory(prefix="herald-adb-upd-") as tmp:
+    async with AsyncExitStack() as resources:
+        tmp = resources.enter_context(tempfile.TemporaryDirectory(prefix="herald-adb-upd-"))
         apk_path, verified_sha = await async_download_verified_apk(
             hass,
             version,
@@ -1324,7 +1433,14 @@ async def async_install_release(
             Path(tmp),
             base_url=base_url,
             expected_cert_sha256=expected_cert_sha256,
+            release_tag=release_tag,
         )
+        check_permission()
+        # Free the monitor's long-lived ADB connection only for the TV transfer.
+        # Fire TV may accept just one ADB client. Resume on every exit path.
+        if (monitor := getattr(box, "adb_remote", None)) is not None:
+            await resources.enter_async_context(monitor.suspend())
+            check_permission()
         report(10)
         dev = await _connect_adb(hass, host, adb_port, key_path, device_factory=device_factory)
         try:
@@ -1341,7 +1457,7 @@ async def async_install_release(
                     "identity_mismatch",
                     f"Herald package ({_PACKAGE_ID}) is not installed on ADB peer {host}:{adb_port}",
                 )
-            recheck_id, recheck_edition = await _verify_paired_tv_identity(box, configured_edition)
+            recheck_id, recheck_edition = await verify_target()
             if recheck_id != expected_id or recheck_edition != edition:
                 raise AdbUpdateError(
                     "identity_mismatch",
@@ -1372,6 +1488,8 @@ async def async_install_release(
                     raise AdbUpdateError("install_failed", f"Failed to push APK to TV: {exc}") from exc
 
                 report(72)
+                if automatic_allowed is not None and await verify_target() != (expected_id, edition):
+                    raise AdbUpdateError("identity_mismatch", "TV changed before installation")
                 try:
                     install_out = await dev.shell(
                         f"pm install -r {REMOTE_TMP_APK}",

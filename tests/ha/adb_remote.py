@@ -105,6 +105,20 @@ async def exercise(hass, east, west, root):
     assert not remote.sources("x" * 65537)
     assert not remote.sources("getevent: Permission denied")
 
+    # Diagnostics counts: eligible remotes and keyboard-like nodes that offered a supported key.
+    assert remote.inventory_stats(SPLIT_CAPS.decode()) == {"eligible_sources": 2, "skipped_keyboard_sources": 2}
+    assert remote.inventory_stats(CAPS.decode()) == {"eligible_sources": 1, "skipped_keyboard_sources": 1}
+    assert remote.inventory_stats(make_nodes(16)) == {"eligible_sources": 16, "skipped_keyboard_sources": 0}
+    empty_stats = {"eligible_sources": 0, "skipped_keyboard_sources": 0}
+    for bad_report in (
+        "x" * 65537,
+        SPLIT_CAPS.decode() + "x" * 65536,
+        SPLIT_CAPS.decode() * 2,
+        make_nodes(17),
+        SPLIT_CAPS.decode() + make_nodes(17),
+    ):
+        assert remote.inventory_stats(bad_report) == empty_stats
+
     for node, keys in [
         ("event32;id", ["KEY_RED"]),
         ("event0", ["KEY_A"]),
@@ -193,6 +207,36 @@ async def exercise(hass, east, west, root):
     )
     assert proc.returncode == 0 and output == b"event33 KEY_MENU\n"
 
+    async def detect_sh(script, feed):
+        proc = await asyncio.create_subprocess_exec(
+            "/bin/sh", "-c", "cat | " + script.split(" | ", 1)[1],
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+        )
+        output, _ = await proc.communicate(feed)
+        assert proc.returncode == 0, (proc.returncode, feed)
+        return output
+
+    # An unsupported press on a listed remote node yields only the fixed word, after EOF.
+    assert det_single.endswith('if [ "$saw" = 1 ]; then echo UNSUPPORTED; fi )')
+    assert det_multi.endswith('if [ "$saw" = 1 ]; then echo UNSUPPORTED; fi )')
+    assert await detect_sh(det_single, b"EV_KEY KEY_A DOWN\nEV_KEY KEY_POWER DOWN\n") == b"UNSUPPORTED\n"
+    assert await detect_sh(det_single, b"EV_KEY 0000018e DOWN\nEV_KEY KEY_BACK DOWN\n") == b"event32 KEY_BACK\n"
+    assert await detect_sh(det_single, b"") == b""
+    assert await detect_sh(det_single, b"EV_KEY KEY_A UP\nEV_KEY KEY_BACK REPEAT\nEV_KEY KEY_A DOWN x\n") == b""
+    assert await detect_sh(det_multi, b"/dev/input/event33: EV_KEY KEY_A DOWN\n") == b"UNSUPPORTED\n"
+    assert await detect_sh(
+        det_multi,
+        b"/dev/input/event32: EV_KEY KEY_MENU DOWN\n/dev/input/event33: EV_KEY KEY_MUTE DOWN\n",
+    ) == b"event33 KEY_MUTE\n"
+    assert await detect_sh(det_multi, b"") == b""
+    # Keyboard nodes (event5, event6) and unknown nodes are never listed, so never matched.
+    assert await detect_sh(
+        det_multi,
+        b"/dev/input/event5: EV_KEY KEY_MUTE DOWN\n/dev/input/event6: EV_KEY KEY_A DOWN\n"
+        b"/dev/input/event6: EV_KEY KEY_BACK DOWN\n/dev/input/event99: EV_KEY KEY_X DOWN\n",
+    ) == b""
+    print("PASS inventory_stats counts and detect_command's fixed UNSUPPORTED signal, never from keyboards")
+
     for bad_timeout in (0, 61, True, "20"):
         try:
             remote.detect_command(split_found, timeout_s=bad_timeout)
@@ -216,6 +260,7 @@ async def exercise(hass, east, west, root):
     entry = await pair(hass, east)
     box = entry.runtime_data
     assert box.adb_remote.state == "off"
+    assert "skipped_keyboard_sources" not in box.adb_remote.status_snapshot()
     init_diag = await async_get_config_entry_diagnostics(hass, entry)
     assert "adb_remote" not in init_diag
 
@@ -289,6 +334,32 @@ async def exercise(hass, east, west, root):
         await feeder
         assert flow["step_id"] == "adb_remote_detect" and flow["errors"] == {"base": "no_adb_button"}
         assert devices[-1].closed
+
+        # An unsupported press on a listed remote node is told apart from no press at all.
+        before_devs = len(devices)
+
+        async def feed_unsupported():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(b"UNSUPPORTED\n")
+
+        feeder = asyncio.create_task(feed_unsupported())
+        flow = await manager.async_configure(flow["flow_id"], {})
+        await feeder
+        assert flow["step_id"] == "adb_remote_detect" and flow["errors"] == {"base": "unsupported_adb_button"}
+        assert devices[-1].closed and remote.OPTION not in entry.options
+
+        # ADB authorization during detect returns to the step that shows the MD5 fingerprint.
+        before_devs = len(devices)
+        next_connect_error[0] = adb_updater.AdbUpdateError("adb_auth_required", "auth")
+        flow = await manager.async_configure(flow["flow_id"], {})
+        assert flow["step_id"] == "adb_remote_setup", flow
+        assert flow["errors"] == {"base": "adb_auth_required"}
+        assert flow["description_placeholders"]["fingerprint"] == "11:22:33:44"
+        assert len(devices) == before_devs and box.adb_remote._suspended == 0
+        flow = await manager.async_configure(flow["flow_id"], {"enabled": True, "port": 5557})
+        assert flow["step_id"] == "adb_remote_detect" and devices[-1].closed
+        assert flow["description_placeholders"]["buttons"] == "—"
+        print("PASS adb_remote_detect shows unsupported_adb_button and returns adb_auth_required to the fingerprint step")
 
         # Detect button 1 on node A (event32, KEY_BACK).
         before_devs = len(devices)
@@ -382,8 +453,12 @@ async def exercise(hass, east, west, root):
         assert diag["adb_remote"]["events_fired"] == 3
         assert diag["adb_remote"]["last_event"]["key"] == "back"
         assert diag["adb_remote"]["last_event"]["gesture"] == "long_press_end"
+        assert diag["adb_remote"]["skipped_keyboard_sources"] == 2
+        assert box.adb_remote.status_snapshot()["skipped_keyboard_sources"] == 2
         diag_json = json.dumps(diag)
         assert "SecretRemoteNav" not in diag_json and "SecretConsumerControl" not in diag_json
+        assert "USB Keyboard" not in diag_json and "Typing Pad" not in diag_json
+        assert "event5" not in json.dumps(diag["adb_remote"]) and "event6" not in json.dumps(diag["adb_remote"])
         assert entry.data["host"] not in json.dumps(diag["adb_remote"])
         print("PASS adb_remote_menu live status/entity/last-press readout and redacted diagnostics")
 
@@ -414,6 +489,24 @@ async def exercise(hass, east, west, root):
             "event33", "SecretConsumerControl", split_found["event33"].identity, "KEY_VOLUMEUP"
         )
         # Monitor automatically resumes listening after suspend() exits.
+        await until(lambda: not devices[-1].closed and box.adb_remote.state == "listening")
+
+        # detect_button() reports the fixed unsupported signal, even split across packets.
+        before_devs = len(devices)
+
+        async def feed_unsupported_split():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(b"UNSUPP")
+            await devices[-1].queue.put(b"ORTED\r\n")
+
+        feeder = asyncio.create_task(feed_unsupported_split())
+        try:
+            await remote.detect_button(box, 5557, timeout_s=5)
+        except remote.AdbRemoteDetectError as exc:
+            assert exc.code == "unsupported_adb_button"
+        else:
+            raise AssertionError("expected unsupported_adb_button from detect_button")
+        await feeder
         await until(lambda: not devices[-1].closed and box.adb_remote.state == "listening")
 
         # Cancelling a detect_button() caller mid-suspend teardown resets _suspended and resumes Monitor.
@@ -606,6 +699,34 @@ async def exercise(hass, east, west, root):
         before = len(devices)
         hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: legacy_cfg})
         await until(lambda: len(devices) > before and len(devices[-1].commands) == 2 and box.adb_remote.state == "listening")
+        assert box.adb_remote.status_snapshot()["skipped_keyboard_sources"] == 1
+
+        # A clean EOF right after connecting is still a stream error with backoff.
+        assert remote._CLEAN_ROLLOVER_MIN_S == 60.0
+        cur_dev = devices[-1]
+        before_reconnects = box.adb_remote.reconnects
+        await cur_dev.queue.put(None)
+        await until(lambda: cur_dev.closed)
+        assert box.adb_remote.state == "error" and box.adb_remote.last_error == "stream_error"
+        assert box.adb_remote.reconnects == before_reconnects + 1
+        assert box.adb_remote.status_snapshot()["last_error"] == "stream_error"
+        await until(lambda: devices[-1] is not cur_dev and len(devices[-1].commands) == 2
+                    and box.adb_remote.state == "listening")
+        assert box.adb_remote.last_error is None
+
+        # A clean EOF after a healthy run is the routine rollover: reconnect, no error.
+        with patch.object(remote, "_CLEAN_ROLLOVER_MIN_S", 0.0):
+            cur_dev = devices[-1]
+            before_reconnects = box.adb_remote.reconnects
+            await cur_dev.queue.put(None)
+            await until(lambda: cur_dev.closed)
+            assert box.adb_remote.state == "connecting" and box.adb_remote.last_error is None
+            assert box.adb_remote.reconnects == before_reconnects + 1
+            assert "last_error" not in box.adb_remote.status_snapshot()
+        await until(lambda: devices[-1] is not cur_dev and len(devices[-1].commands) == 2
+                    and box.adb_remote.state == "listening")
+        assert box.adb_remote.last_error is None
+        print("PASS clean rollover reconnects without stream_error; an immediate clean EOF still backs off")
         assert await hass.config_entries.async_unload(entry.entry_id)
         await until(lambda: devices[-1].closed)
         cancel()

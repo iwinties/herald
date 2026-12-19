@@ -4,7 +4,7 @@ Pair a client with the commands below. Then [send a card or open a camera monito
 
 Use the TV’s local address and configured port (default 7979). The native API requires HTTPS (TLS 1.2 or 1.3) and keeps the `/v1` prefix. Only the optional TvOverlay-compatible listener uses plain HTTP.
 
-Home Assistant and script clients pair with full access. The [0.9 companion preview](COMPANION.md) offers three phone roles. Sender and Household are narrow. [Manager](COMPANION.md#tv-management-manager-role) also reaches the TV settings routes. The general routes in this guide require full access unless marked public or listed for phones. Send UTF-8 JSON objects for requests and raw bytes for image or clip uploads. Each connection serves one request.
+Home Assistant and script clients pair with full access. [Herald Companion](COMPANION.md) offers three phone roles. Sender and Household are narrow. [Manager](COMPANION.md#tv-management-manager-role) also reaches the TV settings routes. The general routes in this guide require full access unless marked public or listed for phones. Send UTF-8 JSON objects for requests and raw bytes for image or clip uploads. Each connection serves one request.
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|

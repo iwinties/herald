@@ -1222,7 +1222,14 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     detected = await adb_remote.detect_button(
                         box, self._remote_port, timeout_s=20
                     )
-                except (adb_remote.AdbRemoteDetectError, adb_updater.AdbUpdateError) as exc:
+                except adb_updater.AdbUpdateError as exc:
+                    if exc.code == "adb_auth_required":
+                        # The setup step shows the MD5 fingerprint this error refers to.
+                        return await self.async_step_adb_remote_setup(
+                            initial_errors={"base": "adb_auth_required"}
+                        )
+                    errors["base"] = exc.code
+                except adb_remote.AdbRemoteDetectError as exc:
                     errors["base"] = exc.code
                 except Exception:
                     errors["base"] = "remote_unavailable"
@@ -1461,11 +1468,19 @@ class SpeakerOptions(config_entries.OptionsFlow):
 
         if user_input is not None:
             enabled = bool(user_input.get("adb_update_enabled", False))
+            automatic = user_input.get("adb_auto_update_enabled", old.get("adb_auto_update_enabled", True)) is True
             restart = bool(user_input.get("adb_restart_enabled", old.get("adb_restart_enabled", True)))
             port = int(user_input.get("adb_port", old.get("adb_port", 5555)))
             edition_choice = str(user_input.get("adb_edition", old.get("adb_edition", "auto"))).strip() or "auto"
-            key_path_input = str(user_input.get("adb_key_path", "")).strip()
-            if enabled:
+            key_path_input = str(user_input.get("adb_key_path", old.get("adb_key_path") or "")).strip()
+            disabling_only = (
+                old.get("adb_update_enabled") is True and not automatic
+                and old.get("adb_auto_update_enabled", True) is True
+                and port == int(old.get("adb_port", 5555)) and edition_choice == old.get("adb_edition", "auto")
+                and key_path_input == (old.get("adb_key_path") or "")
+                and restart == old.get("adb_restart_enabled", True)
+            )
+            if enabled and not disabling_only:
                 try:
                     adb_updater.resolve_edition(edition_choice, tv_edition)
                     key_path, fingerprint = await adb_updater.ensure_adb_key(
@@ -1481,6 +1496,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     data=self._merge_options(
                         {
                             "adb_update_enabled": enabled,
+                            "adb_auto_update_enabled": automatic,
                             "adb_restart_enabled": restart,
                             "adb_port": port,
                             "adb_edition": edition_choice,
@@ -1490,6 +1506,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 )
 
         cur_enabled = bool((user_input or old).get("adb_update_enabled", False))
+        cur_automatic = (user_input or old).get("adb_auto_update_enabled", True) is True
         cur_restart = bool((user_input or old).get("adb_restart_enabled", True))
         cur_port = int((user_input or old).get("adb_port", 5555))
         cur_edition = str((user_input or old).get("adb_edition", "auto"))
@@ -1497,6 +1514,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
         schema = vol.Schema(
             {
                 vol.Optional("adb_update_enabled", default=cur_enabled): selector.BooleanSelector(),
+                vol.Optional("adb_auto_update_enabled", default=cur_automatic): selector.BooleanSelector(),
                 vol.Optional("adb_restart_enabled", default=cur_restart): selector.BooleanSelector(),
                 vol.Optional("adb_port", default=cur_port): vol.All(
                     vol.Coerce(int), vol.Range(min=1, max=65535)

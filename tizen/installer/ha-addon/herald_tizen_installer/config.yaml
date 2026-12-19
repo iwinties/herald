@@ -1,14 +1,14 @@
 name: "Herald Tizen Installer"
-version: "0.1.0"
+version: "0.1.1"
 slug: "herald_tizen_installer"
-description: "Discover Samsung Tizen TVs, mint Samsung developer certificates, sign Herald .tpk packages, and install or update over SDB from Home Assistant."
+description: "Install and update Herald on Samsung TVs over SDB. Manage signing certificates and update eligible TVs daily by default, including prereleases."
 url: "https://github.com/iwinties/herald"
 image: "ghcr.io/iwinties/herald-tizen-installer-{arch}"
 arch:
   - amd64
   - aarch64
 startup: application
-boot: manual
+boot: auto
 init: false
 ingress: true
 ingress_port: 8099

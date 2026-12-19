@@ -28,6 +28,10 @@ You can also [download the APK](https://herald.tbrkr.co/dl/standard) or [install
 
 **Samsung Tizen and LG webOS (Preview)** · Install Herald with a free installer. In Home Assistant, [add the Herald add-on repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald) in one click, then install **Herald Tizen Installer** or **Herald webOS Installer**. Without Home Assistant, use the [Tizen desktop app or Docker](docs/SETUP.md#samsung-tizen) or the [webOS CLI or Docker](docs/SETUP.md#lg-webos).
 
+**Android TV and Fire TV updates** · With **TV app updates (ADB)** enabled in Home Assistant, sideloaded Standard and Remote shortcut editions [update daily by default](docs/SETUP.md#automatic-tv-updates). This includes existing connections and published prereleases. You can switch individual TVs to manual updates. Google Play handles its own edition.
+
+**Samsung and LG updates** · Installer 0.1.1 and later [update eligible TVs daily by default](docs/SETUP.md#automatic-tv-updates), including existing installations and published prereleases. Leave the installer running. You can turn updates off for individual TVs.
+
 [Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github) · [Español](https://herald.tbrkr.co/es?ref=github)
 
 ### Send from Home Assistant
@@ -40,7 +44,7 @@ You can also [download the APK](https://herald.tbrkr.co/dl/standard) or [install
 
 ### Send from your phone
 
-Install Herald TV Companion on [iPhone or iPad](https://apps.apple.com/app/id6847168187) or [join the Android beta](https://herald.tbrkr.co/companion?ref=github#android). Open **Pairing & clients → Connect a phone** on the TV. [Pair as Sender](docs/COMPANION.md#pair-a-phone) and try “Dinner’s ready” with an **On my way** reply. The phone app is free for one TV. On Fire TV, [allow overlays first](docs/SETUP.md#first-run-setup-and-overlay-permission) with Home Assistant or a computer.
+Install Herald TV Companion on [iPhone or iPad](https://apps.apple.com/app/id6847168187) or [Android on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion). Open **Pairing & clients → Connect a phone** on the TV. [Pair as Sender](docs/COMPANION.md#pair-a-phone) and try “Dinner’s ready” with an **On my way** reply. The phone app is free for one TV. On Fire TV, [allow overlays first](docs/SETUP.md#first-run-setup-and-overlay-permission) with Home Assistant or a computer.
 
 <details>
 <summary>Which APK do I need for remote shortcuts?</summary>
@@ -113,6 +117,6 @@ Remote keys and the Home and Back commands need Android Accessibility, either in
 - **Other setups** · [Use Herald on its own](docs/STANDALONE.md) · [Google Home and Apple Home](docs/GOOGLE_APPLE_HOME.md) · [ntfy](docs/NTFY.md) · [Switch from TvOverlay, PiPup or Notifications for Android TV](docs/MIGRATION.md)
 - **MQTT** · [Topics and replies](docs/MQTT.md) · [Recipes for Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat](docs/WITHOUT_HOME_ASSISTANT.md). These follow the hubs’ documentation and haven’t been tested on real hubs.
 - **Build your own** · [Make a request in Studio](https://herald.tbrkr.co/editor.html?mode=direct&ref=github) · [Shell examples](examples/curl.md) · [Local HTTPS API](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [0.10.1 changes and upgrade notes](CHANGELOG.md#0101) · [Companion apps](https://herald.tbrkr.co/companion?ref=github) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [0.10.2 changes and upgrade notes](CHANGELOG.md#0102) · [Companion apps](https://herald.tbrkr.co/companion?ref=github) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

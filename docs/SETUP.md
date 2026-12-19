@@ -14,7 +14,7 @@ Each platform has its own version number and release cadence. Every TV uses the 
 
 Home Assistant users can add both TV installers with one click: [Add the Herald add-on repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald). It offers **Herald Tizen Installer** and **Herald webOS Installer**.
 
-To send messages from a phone, get [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [join the Android beta](https://herald.tbrkr.co/companion?ref=github#android), then [pair your phone](COMPANION.md#pair-a-phone). Android TV and Fire TV need Herald 0.9.0 or later.
+To send messages from a phone, get [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [Android on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion), then [pair your phone](COMPANION.md#pair-a-phone). Android TV and Fire TV need Herald 0.9.0 or later.
 
 ## Android TV and Fire TV
 
@@ -51,13 +51,13 @@ Open Herald and follow [Set up with the remote](#set-up-with-the-remote). For wi
 
 ### Updating Herald
 
-On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. Updating to 0.10.1 keeps your existing pairing. [See what changed](../CHANGELOG.md#0101). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
+On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating. For [automatic TV updates](#automatic-tv-updates), keep Home Assistant running with ADB updates enabled for Android TV or Fire TV, or keep the Samsung or LG installer running. You can also update manually. Updating to 0.10.2 keeps your existing pairing. [See what changed](../CHANGELOG.md#0102). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
 
-Choose an update method. Herald itself never needs **Install unknown apps**.
+Choose an Android or Fire TV update method. Herald itself never needs **Install unknown apps**.
 
 | Method | How |
 |---|---|
-| **Home Assistant over local ADB** | On the paired TV entry, open **Configure → TV settings → TV app updates (ADB)**. Use `update.<tv>_herald_app` for one-click updates. Home Assistant checks the SHA-256 hash and release signature and keeps Accessibility enabled. For 0.6.3 or earlier, choose **Standard** or **Remote shortcut** manually. From 0.7.0 on, choose **Match the TV** for automatic detection. Android TV and Fire TV only. [Home Assistant integration](HOME_ASSISTANT.md#what-the-integration-provides) |
+| **Home Assistant over local ADB** | On each paired TV, open **Configure → TV settings → TV app updates (ADB)**. [Daily updates](#automatic-tv-updates) include prereleases and keep the installed edition. For one-click installs use `update.<tv>_herald_app`. For 0.6.3 or earlier, choose **Standard** or **Remote shortcut** manually once. [Setup and verification](HOME_ASSISTANT.md#updates-and-recovery) |
 | **Obtainium** | Track GitHub releases on your TV with the preset for [Standard](obtainium/herald-standard.json) or [Remote shortcut](obtainium/herald-remote-shortcut.json). |
 | **Downloader or TV browser** | Enter **`7352769`** (**Standard**), **`9414112`** (**Remote shortcut**), or **`9247254`** (**Remote Keys add-on**) in Downloader, or open **About → Update Herald** for a QR code and the link for your edition (`herald.tbrkr.co/dl/standard` or `herald.tbrkr.co/dl/remote-shortcut`). Select **Check for update** to check GitHub on demand. |
 
@@ -273,7 +273,7 @@ Fire TV has no Settings toggle for **Display over other apps** (`SYSTEM_ALERT_WI
 2. Open **Pairing & clients → Pair an app or script** on the Fire TV so the 6-digit code appears inside Herald.
 3. In Home Assistant (**Settings → Devices & services**), add the Fire TV (discovered over mDNS as `_herald._tcp.local`, or enter its IP and port manually), verify the fingerprint, and enter the code.
 4. On the Fire TV, enable ADB Debugging if it is not already on: **Settings → My Fire TV → About**, select the device name 7 times, then open **Developer Options → ADB Debugging**.
-5. On the paired TV entry in Home Assistant, open **Configure → TV settings → TV app updates (ADB)** and turn on ADB updates. Check the MD5 fingerprint and accept **Allow USB debugging?** on the Fire TV.
+5. On the paired TV entry in Home Assistant, open **Configure → TV settings → TV app updates (ADB)** and turn on ADB updates. If you only need overlay permission, clear **Keep Herald updated daily, including prereleases** before saving. Check the MD5 fingerprint and accept **Allow USB debugging?** on the Fire TV.
 6. Open the **Overlay permission is missing** repair in Home Assistant and submit the fix to grant overlay access over local ADB.
 
 If you prefer to grant overlay permission from a computer over ADB instead:
@@ -299,6 +299,29 @@ adb shell dumpsys deviceidle whitelist +co.tbrkr.herald
 ### Herald Pro on Fire TV
 
 Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrkr.co` ($5.99 one-time for your whole household, verified offline on the TV), with no Google Play Billing or Amazon In-App Purchasing required. Open **Herald → Herald Pro → Activate by phone** on the Fire TV and scan the QR code (or enter the code at `herald.tbrkr.co/activate`). If you already activated Herald Pro on another TV or in Home Assistant, Home Assistant automatically syncs your household license to the Fire TV after pairing.
+
+## Automatic TV updates
+
+### Android TV and Fire TV over ADB
+
+On each paired TV’s Home Assistant entry, open **Configure → TV settings → TV app updates (ADB)**. Turn on **Allow Home Assistant to update this TV over ADB** and [authorize the connection](HOME_ASSISTANT.md#updates-and-recovery). Leave network debugging available on your trusted network.
+
+**Keep Herald updated daily, including prereleases** is on by default for new and existing authorized TVs. Home Assistant checks GitHub about a minute after setup or restart and then daily. It retries offline TVs and temporary download failures after an hour. It installs only a newer official APK for the installed Standard or Remote shortcut edition. A published prerelease can put the TV ahead of the integration. HACS updates the integration separately.
+
+Clear the daily option for manual updates only, even when the TV is offline. One-click installs and restart recovery stay available. An update can interrupt Herald. An installation already sent to Android may finish. ADB debugging alone, remote buttons and shortcut recovery do not authorize installs. Google Play manages its edition. Update the [Remote Keys add-on](#herald-remote-keys-add-on) separately.
+
+### Samsung Tizen and LG webOS installers
+
+**Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
+
+- **Samsung Tizen** — Keep Developer Mode enabled and Herald running on the TV. The installer uses local discovery to match running Herald receivers with saved Samsung signing profiles. It needs one valid profile for the TV identifier. If the TV cannot be discovered or several profiles match, select the TV and the right profile in the wizard, then choose **Enable for selected TV**. Renew expired certificates manually.
+- **LG webOS** — The installer checks saved TVs using their verified SSH host keys and looks for the installed Herald app. Keep Developer Mode or your existing Homebrew connection available. Developer Mode renewal is separate. If LG removes Herald after a session expires, restore access and reinstall Herald manually.
+
+For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
+
+Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
+
+Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately. A new integration release with the same TV package won't reinstall Herald.
 
 ## Samsung Tizen
 
@@ -337,7 +360,7 @@ The installer reads the TV’s Tizen version and picks the right package: the ma
 
 **Update a Samsung TV.** Open **Herald Tizen Installer** in Home Assistant or reopen the desktop installer. Select the TV and choose **Install / Update Latest Release**. Reuse its signing certificate to keep your settings and pairing. Repeat for each TV.
 
-Updating the Herald integration through HACS or Home Assistant leaves the TV app unchanged. Home Assistant can update the installer app itself when you enable automatic updates for it. You still start each TV update from the installer. The Herald update entity shows the installed Tizen version and does not check for new Tizen packages.
+The running installer [updates eligible TVs automatically](#automatic-tv-updates). The Home Assistant update entity shows the installed Tizen version.
 
 **On the TV:** open Herald from **Apps**. Its home screen has the pairing QR code, **Settings**, a **Gallery** of the 74 built-in Looks and your custom Looks, and **Herald Pro**. In the Gallery, press Right to choose the target (General, Doorbell, Camera, Alert or HUD Chips), then OK to apply the Look. To design your own Look, scan the **Design Studio** QR code and send it to the TV. See the [Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 
@@ -391,7 +414,7 @@ Updating the Herald integration through HACS or Home Assistant leaves the TV app
 
 **Update an LG TV.** Open **Herald webOS Installer**, select the TV and choose **Install / Update Latest Release**. Repeat for each TV. The installer fetches the current overlay package and checks its SHA-256 checksum.
 
-Updating the Herald integration through HACS or Home Assistant leaves the TV app unchanged. Home Assistant can update the installer app itself when you enable automatic updates for it. **Automatic DevMode renewal** keeps the LG developer session active. You still start each TV update from the installer. The Herald update entity shows the installed webOS version and does not check for new webOS packages.
+The running installer [updates eligible TVs automatically](#automatic-tv-updates). The Home Assistant update entity shows the installed webOS version.
 
 **On the TV:** open Herald from the launcher. Its **Gallery** lists the 74 built-in Looks and your custom Looks. With the overlay receiver, press OK to apply the selected Look to general cards. **Settings** sets **Chip position** and **Card position**. To design your own Look, scan the **Design Studio** QR code and send it to the TV. See the [Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 

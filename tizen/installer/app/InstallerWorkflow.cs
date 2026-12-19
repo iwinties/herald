@@ -10,6 +10,7 @@ namespace Herald.TizenInstaller.App;
 
 public sealed record InstallOptions
 {
+    internal UpdateGuard? Automatic { get; init; }
     public required string TvIp { get; init; }
     public string ProfileName { get; init; } = "default";
     public string? LocalTpkPath { get; init; }
@@ -56,6 +57,7 @@ public sealed record InstallResult
     public bool ReinstalledAfterAuthorMismatch { get; init; }
     public bool CertExpiringSoon { get; init; }
     public HeraldReceiverInfo? HeraldInfo { get; init; }
+    public string? UpdateStatus { get; init; }
     public SdbInstallResult? SdbInstall { get; init; }
     public string? BootstrapSecret { get; init; }
     public int? BootstrapExpiresInSeconds { get; init; }
@@ -308,6 +310,11 @@ public sealed partial class InstallerWorkflow
                 18,
                 $"Connected to {caps.ModelName ?? tvIp} (Tizen {tvPlatformVersion ?? "unknown"}, DUID {duid}).");
 
+            if (options.Automatic is { } check && (duid != check.Target.Duid || !check.StillEnabled() ||
+                !Version.TryParse(tvPlatformVersion, out var platform) || platform.Major < 4 ||
+                AutomaticUpdates.Candidate(check.Release, tvPlatformVersion) != check.Candidate))
+                throw new InvalidDataException("TV or enrollment changed during update.");
+
             // 2. Check certificate profile covers this TV DUID and is not expired.
             Emit("cert_check", 24, $"Checking Samsung certificate profile '{profileName}' for DUID {duid}...");
             CertificateProfileStatus certStatus = _profileStore.EvaluateStatus(profileName, duid, _clock());
@@ -409,7 +416,7 @@ public sealed partial class InstallerWorkflow
                     (string.IsNullOrWhiteSpace(options.ReleaseTag) ? " (latest)..." : $" ({options.ReleaseTag})..."));
 
                 using HeraldReleaseClient releaseClient = _releaseClientFactory();
-                HeraldTizenReleaseInfo release = await releaseClient
+                HeraldTizenReleaseInfo release = options.Automatic?.Release ?? await releaseClient
                     .FetchLatestTizenReleaseAsync(
                         options.ReleaseOwner,
                         options.ReleaseRepo,
@@ -471,6 +478,12 @@ public sealed partial class InstallerWorkflow
                     CertExpiringSoon = certExpiringSoon
                 };
             }
+
+            if (options.Automatic is { } guard && (pkgInfo.AppId != CliCommandRouter.DefaultAppId ||
+                pkgInfo.PackageId != CliCommandRouter.DefaultPackageId || pkgInfo.Version != guard.Candidate ||
+                pkgInfo.PackageType != TizenPackageKind.Tpk || compat != TvVersionCompatibility.Compatible ||
+                pkgInfo.ApiVersion != (HeraldReleaseClient.PrefersTizen40Package(tvPlatformVersion) ? "4.0" : "9.0")))
+                throw new InvalidDataException("Unexpected application, version or TV target.");
 
             // 5. Sign package locally with profile's Author + Distributor PKCS#12 certificates.
             string? bootstrapSecret = null;
@@ -548,6 +561,17 @@ public sealed partial class InstallerWorkflow
 
             Emit("verify_sig", 66, $"Verified {sigCheck.VerifiedPayloadEntryCount} payload entries and DUID coverage.");
 
+            if (options.Automatic is { } update)
+            {
+                // The live receiver on the enrolled TV must still be the one we checked.
+                var probe = await TvDiscovery.ProbeHostAsync(tvIp, options.RestPort, options.HeraldPort,
+                    options.SdbPort, probeSdb: false, ct: ct).ConfigureAwait(false);
+                if (probe.HeraldInfo is not { Edition: "tizen" } current ||
+                    current.CertSha256 != update.Target.Pin || current.Version != update.InstalledVersion ||
+                    !update.StillEnabled())
+                    throw new InvalidDataException("Receiver or enrollment changed before upload.");
+            }
+
             // 7. Push device-profile.xml for Tizen <= 4.0 TVs ("Permit to install applications"), then push signed package and install.
             string remoteDir = ResolveRemoteTempDir(caps.SdkToolPath);
             string remotePath = $"{remoteDir}/herald-install-{Guid.NewGuid():N}.{pkgInfo.PackageExtension}";
@@ -612,6 +636,8 @@ public sealed partial class InstallerWorkflow
                     cancellationToken: ct).ConfigureAwait(false);
 
                 Emit("sdb_install", 82, $"Installing {pkgInfo.PackageId} v{pkgInfo.Version} on TV...");
+                if (options.Automatic is { } consent && !consent.StillEnabled())
+                    throw new InvalidDataException("TV is no longer enrolled.");
                 installResult = await sdb.InstallPackageAsync(
                     pkgInfo.PackageId,
                     remotePath,

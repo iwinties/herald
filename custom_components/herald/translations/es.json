@@ -328,13 +328,15 @@
         "submit": "Guardar ajustes",
         "description": "Home Assistant puede instalar versiones firmadas de GitHub mediante ADB en la red local. Primero comprueba el hash SHA-256 y el certificado de firma. Se conservan los permisos de accesibilidad. También puedes cambiar entre las ediciones Standard y Remote shortcut.\n\nEdición detectada · {detected_edition}\nHuella digital de la clave ADB (MD5) · {fingerprint}",
         "data": {
-          "adb_update_enabled": "Permitir actualizaciones de este televisor con un clic mediante ADB",
+          "adb_update_enabled": "Permitir que Home Assistant actualice este televisor por ADB",
+          "adb_auto_update_enabled": "Actualizar Herald a diario, incluidas las versiones preliminares",
           "adb_restart_enabled": "Reiniciar Herald mediante ADB si deja de responder",
           "adb_port": "Puerto TCP de ADB",
-          "adb_edition": "Edición del APK que se instalará",
+          "adb_edition": "Edición del APK para instalaciones manuales",
           "adb_key_path": "Ruta de la clave privada de ADB (déjala en blanco para crear /config/.storage/herald_adbkey)"
         },
         "data_description": {
+          "adb_auto_update_enabled": "Requiere actualizaciones por ADB. Home Assistant busca versiones oficiales en GitHub y mantiene la edición instalada. Una actualización puede reiniciar Herald. Desactiva esta opción para actualizar solo de forma manual.",
           "adb_restart_enabled": "Requiere las actualizaciones por ADB. Tras 2 minutos sin respuesta, Home Assistant solicita el reinicio de Herald. Lo intenta como máximo una vez cada 15 minutos."
         }
       },
@@ -618,7 +620,8 @@
       "monitor_seconds": "Usa segundos enteros entre 10 y 3600.",
       "remote_unavailable": "No se encontró ningún mando compatible. Comprueba la conexión, Herald Pro y el acceso a la entrada por ADB.",
       "tv_screen_off": "Enciende la pantalla del televisor antes de detectar botones del mando.",
-      "no_adb_button": "No se detectó ningún botón compatible en 20 segundos. Algunos botones (como encendido, Inicio, flechas, OK o botones IR exclusivos del televisor) no son compatibles o no llegan a Android. Prueba con otro botón.",
+      "no_adb_button": "No llegó ninguna pulsación desde las entradas de mando detectadas en 20 segundos. Algunos botones usan infrarrojos directos, una entrada tipo teclado o solo funcionan en TV en directo. Prueba con otro botón.",
+      "unsupported_adb_button": "Tu mando envió una pulsación, pero ese botón aún no es compatible. Prueba con Atrás, Menú, volumen, Silencio, multimedia o un botón de color si es compatible.",
       "select_adb_button": "Elige al menos un botón."
     }
   },

@@ -328,13 +328,15 @@
         "submit": "Salva impostazioni",
         "description": "Home Assistant può installare le versioni firmate di GitHub via ADB locale. Prima verifica SHA-256 e certificato di firma. Mantiene i permessi di accessibilità. Puoi passare da Standard a Remote shortcut e viceversa.\n\nEdizione rilevata · {detected_edition}\nImpronta chiave ADB (MD5) · {fingerprint}",
         "data": {
-          "adb_update_enabled": "Consenti aggiornamenti ADB con un clic sulla TV",
+          "adb_update_enabled": "Consenti a Home Assistant di aggiornare questa TV tramite ADB",
+          "adb_auto_update_enabled": "Aggiorna Herald ogni giorno, incluse le versioni preliminari",
           "adb_restart_enabled": "Riavvia Herald tramite ADB se non risponde",
           "adb_port": "Porta TCP di ADB",
-          "adb_edition": "Edizione APK da installare",
+          "adb_edition": "Edizione APK per le installazioni manuali",
           "adb_key_path": "Percorso chiave privata ADB (lascia vuoto per creare /config/.storage/herald_adbkey)"
         },
         "data_description": {
+          "adb_auto_update_enabled": "Richiede gli aggiornamenti tramite ADB. Home Assistant verifica le versioni ufficiali su GitHub e mantiene l’edizione installata. Un aggiornamento può riavviare Herald. Disattiva per eseguire solo aggiornamenti manuali.",
           "adb_restart_enabled": "Richiede aggiornamenti ADB. Dopo 2 minuti senza risposta Home Assistant chiede il riavvio di Herald, al massimo una volta ogni 15 minuti."
         }
       },
@@ -618,7 +620,8 @@
       "monitor_seconds": "Inserisci secondi interi da 10 a 3600.",
       "remote_unavailable": "Nessun telecomando compatibile. Verifica la connessione, Herald Pro e l’accesso agli input tramite ADB.",
       "tv_screen_off": "Accendi lo schermo della TV prima di rilevare i tasti del telecomando.",
-      "no_adb_button": "Nessun tasto supportato rilevato in 20 secondi. Alcuni tasti (come accensione, Home, frecce, OK o tasti IR solo TV) non sono supportati o non raggiungono Android. Prova un altro tasto.",
+      "no_adb_button": "Nessuna pressione è arrivata dagli ingressi telecomando rilevati in 20 secondi. Alcuni tasti usano infrarossi diretti, un ingresso di tipo tastiera o funzionano solo in Live TV. Prova un altro tasto.",
+      "unsupported_adb_button": "Il telecomando ha inviato una pressione, ma quel tasto non è ancora supportato. Prova Indietro, Menu, volume, Muto, multimediali o un tasto colorato se supportato.",
       "select_adb_button": "Scegli almeno un tasto."
     }
   },

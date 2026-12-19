@@ -328,13 +328,15 @@
         "submit": "Save settings",
         "description": "Home Assistant can install signed GitHub releases over local ADB. It checks the SHA-256 hash and signing certificate first and keeps your Accessibility permissions. You can also switch between Standard and Remote shortcut.\n\nDetected edition · {detected_edition}\nADB key fingerprint (MD5) · {fingerprint}",
         "data": {
-          "adb_update_enabled": "Allow one-click ADB updates on this TV",
+          "adb_update_enabled": "Allow Home Assistant to update this TV over ADB",
+          "adb_auto_update_enabled": "Keep Herald updated daily, including prereleases",
           "adb_restart_enabled": "Restart Herald over ADB if it stops answering",
           "adb_port": "ADB TCP port",
-          "adb_edition": "APK edition to install",
+          "adb_edition": "APK edition for manual installs",
           "adb_key_path": "ADB private key path (leave blank to create /config/.storage/herald_adbkey)"
         },
         "data_description": {
+          "adb_auto_update_enabled": "Requires ADB updates. Home Assistant checks official GitHub releases and keeps the installed edition. An update can restart Herald. Turn this off for manual updates only.",
           "adb_restart_enabled": "Requires ADB updates. After 2 minutes without a reply, Home Assistant asks Herald to restart. It tries at most once every 15 minutes."
         }
       },
@@ -618,7 +620,8 @@
       "monitor_seconds": "Use whole seconds from 10 to 3600.",
       "remote_unavailable": "No compatible remote found. Check the connection, Herald Pro and ADB input access.",
       "tv_screen_off": "Turn on the TV screen before detecting remote buttons.",
-      "no_adb_button": "No supported button press detected in 20 seconds. Some buttons (such as Power, Home, arrows, OK, or TV-only IR buttons) aren’t supported or don’t reach Android. Try another button.",
+      "no_adb_button": "No button press arrived from the detected remote inputs in 20 seconds. Some buttons use IR directly, a keyboard-style input, or only work in Live TV. Try another button.",
+      "unsupported_adb_button": "Your remote sent a button press, but that button isn’t supported yet. Try Back, Menu, volume, Mute, media, or a color button if supported.",
       "select_adb_button": "Choose at least one button."
     }
   },

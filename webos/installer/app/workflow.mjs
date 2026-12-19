@@ -973,6 +973,7 @@ export class InstallerWorkflow {
 
   async install({
     tv,
+    automatic = null,
     mode = null,
     sshPort = null,
     ipkPath = null,
@@ -1065,7 +1066,7 @@ export class InstallerWorkflow {
           validateAndNormalizeSha256(expectedSha256);
         }
         emit("resolve_ipk", `Fetching ${profile} release from ${effectiveRepo}${tag ? ` (${tag})` : ""}`);
-        releaseInfo = await this.releaseClient.fetchLatestRelease({
+        releaseInfo = automatic?.release ?? await this.releaseClient.fetchLatestRelease({
           repo: effectiveRepo,
           tag: tag || null,
           profile,
@@ -1097,6 +1098,7 @@ export class InstallerWorkflow {
 
       const transport = this._createTransport(target);
 
+      if (automatic) await automatic.beforeInstall(target, inspected);
       emit("ssh_install", `Uploading and installing ${inspected.id} on ${target.host}`);
       const installResult = await transport.installIpk(resolvedIpkPath, inspected.id, {
         onProgress: (ev) => {
@@ -1127,7 +1129,7 @@ export class InstallerWorkflow {
       }
 
       let devMode = target.saved ? this.store.getPublicDevModeStatus(target.tvId) : null;
-      if (target.mode === "devmode" && target.saved && (!devMode || !devMode.hasSessionToken)) {
+      if (!automatic && target.mode === "devmode" && target.saved && (!devMode || !devMode.hasSessionToken)) {
         emit("devmode_sync_token", "Syncing Developer Mode session token for automated timer renewal");
         try {
           const token = await transport.readDevModeSessionToken();
@@ -1151,7 +1153,7 @@ export class InstallerWorkflow {
         launchResult = await transport.launchApp(inspected.id);
       }
 
-      const heraldProbe = await this._probeHeraldWithRetry(target.host, emit);
+      const heraldProbe = automatic ? null : await this._probeHeraldWithRetry(target.host, emit);
 
       const renewal = this._renewalSchedulerState();
       let bootPersistenceEnabled = false;
@@ -1297,6 +1299,9 @@ export class InstallerWorkflow {
     try {
       const transport = this._createTransport(target);
       const removeResult = await transport.uninstallApp(appId, { onProgress });
+      if (target.saved && appId === HERALD_APP_ID && removeResult.ok) {
+        await this.store.writeUpdateSettings(target.tvId, null);
+      }
       return {
         ok: true,
         tvId: target.tvId,

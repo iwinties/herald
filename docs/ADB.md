@@ -47,7 +47,7 @@ trap - EXIT
 
 The container sees the host’s `out/herald-<version>.apk` as `/apk/herald-<version>.apk`. After the checksum matches, open Herald and follow Setup on the TV.
 
-> **One-click updates.** Enable Network Debugging and **Configure → TV settings → TV app updates (ADB)** on each paired TV. Install from `update.<tv>_herald_app`. Home Assistant checks the SHA-256 hash and pinned signing certificate first. You can reuse `/config/.storage/androidtv_adbkey`. [Setup and verification](HOME_ASSISTANT.md#what-the-integration-provides)
+> **Home Assistant updates.** Enable network debugging on a trusted network and open **Configure → TV settings → TV app updates (ADB)** on each paired TV. Enabling ADB updates also enables [daily updates including published prereleases](SETUP.md#automatic-tv-updates) by default, including on existing connections. Clear the daily option for manual updates from `update.<tv>_herald_app`. Home Assistant verifies the SHA-256 hash and pinned signing certificate. You can reuse `/config/.storage/androidtv_adbkey`. [Setup and verification](HOME_ASSISTANT.md#updates-and-recovery)
 
 **Manual setup.** Connect to the TV, install the verified APK and enable receiving. For container ADB, keep the container running, replace `adb` with `tools/adb.sh` and use the path under `/apk/`. Finish with `tools/adb.sh stop`.
 

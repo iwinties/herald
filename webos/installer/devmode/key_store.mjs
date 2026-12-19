@@ -23,6 +23,7 @@ const LOCK_RETRY_DELAY_MS = 25;
 
 const PROFILE_FILE = "profile.json";
 const KEY_FILE = "webos_rsa.key";
+const UPDATES_FILE = "auto_updates.json";
 const KNOWN_HOSTS_FILE = "known_hosts";
 const DEVMODE_SESSION_FILE = "devmode_session.json";
 const LOCK_FILE = ".lock";
@@ -1108,6 +1109,9 @@ export class TvProfileStore {
         if (!tvDir) {
           return { reset: false, knownHostsPath: path.join(this._resolveTvDir(validId), KNOWN_HOSTS_FILE) };
         }
+        const updates = path.join(tvDir, UPDATES_FILE);
+        // A reset invalidates the pin. Never auto-enroll again with a replacement key.
+        if (assertRegularFileIfExists(updates, UPDATES_FILE)) writeFileAtomic(updates, '{"enabled":false}\n', 0o600);
         const knownHostsPath = path.join(tvDir, KNOWN_HOSTS_FILE);
         const stat = assertRegularFileIfExists(knownHostsPath, KNOWN_HOSTS_FILE);
         if (stat) {
@@ -1118,6 +1122,46 @@ export class TvProfileStore {
       },
       { createDir: false },
     );
+  }
+
+  // Missing means an older installation. Explicitly disabled or damaged settings
+  // must never be treated as permission to apply the default again.
+  hasUpdateChoice(tvId) {
+    const dir = this._resolveTvDir(validateTvId(tvId));
+    this._assertDataDirSafe();
+    return Boolean(assertDirectoryIfExists(this.tvsDir) && assertDirectoryIfExists(dir) &&
+      assertRegularFileIfExists(path.join(dir, UPDATES_FILE), UPDATES_FILE));
+  }
+
+  readUpdateSettings(tvId) {
+    const dir = this._resolveTvDir(validateTvId(tvId));
+    this._assertDataDirSafe();
+    if (!assertDirectoryIfExists(this.tvsDir) || !assertDirectoryIfExists(dir)) return null;
+    const file = path.join(dir, UPDATES_FILE);
+    const stat = assertRegularFileIfExists(file, UPDATES_FILE);
+    if (!stat || stat.size > 4096) return null;
+    try {
+      const r = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (r?.enabled === false) return null;
+      if (/^[a-f0-9]{64}$/.test(r?.pin) && /^[a-f0-9]{32}$/.test(r.consent) &&
+          typeof r.host === "string" && typeof r.version === "string" && Number.isSafeInteger(r.nextCheck) &&
+          ["scheduled", "current", "updated", "retry", "attention"].includes(r.status) &&
+          (r.lastCheck === null || Number.isSafeInteger(r.lastCheck))) return r;
+    } catch { /* Damaged settings never authorize a background installation. */ }
+    return null;
+  }
+
+  async writeUpdateSettings(tvId, value, expected = null, onlyIfMissing = false) {
+    return this._withTvLock(validateTvId(tvId), dir => {
+      if (!dir) return;
+      const file = path.join(dir, UPDATES_FILE);
+      const stat = assertRegularFileIfExists(file, UPDATES_FILE);
+      if (onlyIfMissing && stat) return false;
+      // A completed check must not undo a concurrent opt-out or a new enrollment.
+      if (expected && this.readUpdateSettings(tvId)?.consent !== expected.consent) return;
+      writeFileAtomic(file, JSON.stringify(value ?? { enabled: false }) + "\n", 0o600);
+      return true;
+    }, { createDir: false });
   }
 
   _readDevModeSessionRaw(tvDir) {
@@ -1328,6 +1372,7 @@ export class TvProfileStore {
           PROFILE_FILE,
           KEY_FILE,
           KNOWN_HOSTS_FILE,
+          UPDATES_FILE,
           DEVMODE_SESSION_FILE,
         ];
         for (const name of knownFiles) {

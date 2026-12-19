@@ -1760,7 +1760,20 @@ async def exercise(hass, a, b, root):
         assert entry.options.get("adb_update_enabled") is True
         assert entry.options.get("adb_port") == 5556
         assert entry.options.get("adb_edition") == "auto"
-        print("PASS TV ADB update options validate auth/edition and persist alongside Quick Controls")
+        assert entry.options["adb_auto_update_enabled"] is True
+        adb_menu = await submenu("tv_settings")
+        auto_form = await manager.async_configure(adb_menu["flow_id"], {"next_step_id": "adb_updates"})
+        assert auto_form["data_schema"]({})["adb_auto_update_enabled"] is True
+        with patch.object(_adb_upd, "test_adb_connection", side_effect=AssertionError("TV is offline")):
+            saved_manual = await manager.async_configure(
+                auto_form["flow_id"],
+                {"adb_update_enabled": True, "adb_auto_update_enabled": False, "adb_port": 5556,
+                 "adb_edition": "auto", "adb_key_path": ""},
+            )
+        assert saved_manual["type"] == "create_entry", saved_manual
+        assert entry.options["adb_update_enabled"] and entry.options["adb_restart_enabled"]
+        assert entry.options["adb_auto_update_enabled"] is False
+        print("PASS TV ADB update options validate authorization, default on, and allow offline opt-out")
         # T06: Remote keys options flow (learn, add, edit, remove, errors, id helper)
         from custom_components.herald.config_flow import remote_key_id
 

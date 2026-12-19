@@ -328,13 +328,15 @@
         "submit": "Einstellungen speichern",
         "description": "Home Assistant kann signierte GitHub-Versionen über lokales ADB installieren. Zuerst werden SHA-256-Prüfsumme und Signaturzertifikat geprüft. Die Bedienungshilfen bleiben aktiv. Du kannst zwischen Standard und Remote shortcut wechseln.\n\nErkannte Ausgabe · {detected_edition}\nADB-Schlüsselfingerabdruck (MD5) · {fingerprint}",
         "data": {
-          "adb_update_enabled": "ADB-Updates per Klick auf diesem TV erlauben",
+          "adb_update_enabled": "Home Assistant darf diesen TV über ADB aktualisieren",
+          "adb_auto_update_enabled": "Herald täglich aktualisieren, auch mit Vorabversionen",
           "adb_restart_enabled": "Herald über ADB neu starten, wenn es nicht antwortet",
           "adb_port": "TCP-Port für ADB",
-          "adb_edition": "Zu installierende APK-Ausgabe",
+          "adb_edition": "APK-Ausgabe für manuelle Installationen",
           "adb_key_path": "Pfad zum privaten ADB-Schlüssel (leer lassen für /config/.storage/herald_adbkey)"
         },
         "data_description": {
+          "adb_auto_update_enabled": "Erfordert ADB-Updates. Home Assistant prüft die offiziellen GitHub-Versionen und behält die installierte Ausgabe bei. Ein Update kann Herald neu starten. Für rein manuelle Updates ausschalten.",
           "adb_restart_enabled": "Erfordert ADB-Updates. Nach 2 Minuten ohne Antwort fordert Home Assistant einen Neustart von Herald an, höchstens einmal alle 15 Minuten."
         }
       },
@@ -618,7 +620,8 @@
       "monitor_seconds": "Ganze Sekunden von 10 bis 3600 angeben.",
       "remote_unavailable": "Keine passende Fernbedienung gefunden. Prüfe die Verbindung, Herald Pro und den ADB-Eingabezugriff.",
       "tv_screen_off": "Schalte den TV-Bildschirm ein, bevor du Fernbedienungstasten erkennst.",
-      "no_adb_button": "In 20 Sekunden wurde keine unterstützte Taste erkannt. Manche Tasten (wie Ein/Aus, Home, Pfeiltasten, OK oder reine IR-TV-Tasten) werden nicht unterstützt oder erreichen Android nicht. Versuche eine andere Taste.",
+      "no_adb_button": "In 20 Sekunden ist kein Tastendruck von den erkannten Fernbedienungseingängen eingegangen. Manche Tasten nutzen direkt IR, einen tastaturähnlichen Eingang oder funktionieren nur im Live-TV. Versuche eine andere Taste.",
+      "unsupported_adb_button": "Deine Fernbedienung hat einen Tastendruck gesendet, aber diese Taste wird noch nicht unterstützt. Versuche Zurück, Menü, Lautstärke, Stumm, Medien oder eine Farbtaste, falls unterstützt.",
       "select_adb_button": "Wähle mindestens eine Taste aus."
     }
   },

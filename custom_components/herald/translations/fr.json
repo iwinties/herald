@@ -328,13 +328,15 @@
         "submit": "Enregistrer les réglages",
         "description": "Home Assistant peut installer les versions signées de GitHub par ADB local. Il vérifie d’abord la somme SHA-256 et le certificat de signature, et conserve les autorisations d’accessibilité. Vous pouvez passer de Standard à Remote shortcut et inversement.\n\nÉdition détectée · {detected_edition}\nEmpreinte de la clé ADB (MD5) · {fingerprint}",
         "data": {
-          "adb_update_enabled": "Autoriser les mises à jour ADB en un clic sur cette télé",
+          "adb_update_enabled": "Autoriser Home Assistant à mettre à jour ce téléviseur via ADB",
+          "adb_auto_update_enabled": "Mettre Herald à jour chaque jour, préversions comprises",
           "adb_restart_enabled": "Redémarrer Herald via ADB s’il ne répond plus",
           "adb_port": "Port TCP ADB",
-          "adb_edition": "Édition de l’APK à installer",
+          "adb_edition": "Édition de l’APK pour les installations manuelles",
           "adb_key_path": "Chemin de la clé privée ADB (laisser vide pour créer /config/.storage/herald_adbkey)"
         },
         "data_description": {
+          "adb_auto_update_enabled": "Nécessite les mises à jour via ADB. Home Assistant vérifie les versions officielles sur GitHub et conserve l’édition installée. Une mise à jour peut redémarrer Herald. Désactivez cette option pour les mises à jour manuelles uniquement.",
           "adb_restart_enabled": "Nécessite les mises à jour ADB. Après 2 minutes sans réponse, Home Assistant demande à Herald de redémarrer, au maximum une fois toutes les 15 minutes."
         }
       },
@@ -618,7 +620,8 @@
       "monitor_seconds": "Indiquez un nombre entier de secondes entre 10 et 3600.",
       "remote_unavailable": "Aucune télécommande compatible. Vérifiez la connexion, Herald Pro et l’accès aux entrées via ADB.",
       "tv_screen_off": "Allumez l’écran de la télé avant de détecter les touches de la télécommande.",
-      "no_adb_button": "Aucune touche prise en charge détectée en 20 secondes. Certaines touches (alimentation, Accueil, flèches, OK ou infrarouge uniquement TV) ne sont pas prises en charge ou n’atteignent pas Android. Essayez-en une autre.",
+      "no_adb_button": "Aucune pression n’est arrivée des entrées de télécommande détectées en 20 secondes. Certaines touches utilisent l’infrarouge direct, une entrée de type clavier ou ne fonctionnent qu’en TV en direct. Essayez-en une autre.",
+      "unsupported_adb_button": "Votre télécommande a envoyé une pression, mais cette touche n’est pas encore prise en charge. Essayez Retour, Menu, volume, Muet, multimédia ou une touche de couleur si elle est prise en charge.",
       "select_adb_button": "Sélectionnez au moins une touche."
     }
   },

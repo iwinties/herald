@@ -79,7 +79,7 @@ With **One reply across TVs** enabled, Home Assistant keeps the current visit in
 
 The optional [Message my TV blueprint](HOME_ASSISTANT.md#message-my-tv) sends a separate Home Assistant card. Its draft, activity and reply can be visible in Home Assistant and history. The selected answer travels through your configured mobile notification service and may appear on a lock screen. The blueprint has no access to private Companion replies.
 
-The 0.9 companion preview sends messages, photos, answers and announcements directly between the phone and the paired TV over pinned HTTPS. Everyone watching or listening can see or hear what you send. A configured speech engine may have its own network policy. The TV temporarily queues a voice note for playback. A job record uses a scoped request ID and outcome. The TV holds up to 64 recent card details in memory for up to ten minutes after closure. Restarting clears them. Herald does not forward phone answers to Home Assistant, MQTT or Studio.
+Herald Companion sends messages, photos, answers and announcements directly between the phone and the paired TV over pinned HTTPS. Everyone watching or listening can see or hear what you send. A configured speech engine may have its own network policy. The TV temporarily queues a voice note for playback. A job record uses a scoped request ID and outcome. The TV holds up to 64 recent card details in memory for up to ten minutes after closure. Restarting clears them. Herald does not forward phone answers to Home Assistant, MQTT or Studio.
 
 The TV keeps the last four photos from each phone in its private cache for ten minutes. It also deletes them when Herald restarts and within 30 seconds after you remove the phone. A photo works only on cards from the phone that sent it. Everyone watching can see it while the card is up. Photos stay out of settings backups.
 
@@ -150,7 +150,9 @@ On a GitHub edition, opening **About → Update Herald** makes no network reques
 
 Scanning the QR code or opening `herald.tbrkr.co/dl/standard`, `herald.tbrkr.co/dl/remote-shortcut`, or `herald.tbrkr.co/dl/remote-keys` redirects your browser or Downloader to the matching APK on `github.com/iwinties/herald/releases`. Downloader codes `7352769`, `9414112`, and `9247254` resolve through `go.aftvnews.com` (operated by AFTVnews under its privacy policy) before redirecting to those links.
 
-If you enable **Configure → TV settings → TV app updates (ADB)** and choose **Install** on `update.<tv>_herald_app`, Home Assistant downloads the signed APK and `.sha256` file from `github.com/iwinties/herald/releases`. It verifies the APK and sends it to the TV over your local network.
+On Android TV and Fire TV, **Configure → TV settings → TV app updates (ADB)** enables daily updates by default for new and existing authorized TVs. Home Assistant checks public release metadata at `api.github.com/repos/iwinties/herald/releases` after setup or restart and daily, including published prereleases. Temporary failures can trigger hourly retries. Clear **Keep Herald updated daily, including prereleases** to stop automatic checks and installs for that TV.
+
+For automatic and manual installs, Home Assistant downloads the signed APK and `.sha256` from `github.com/iwinties/herald/releases`, verifies them and updates the TV over local ADB. GitHub receives the requesting host’s public IP address and requested release or file. Herald sends no TV identifier, local address, pairing token or ADB key to GitHub. The per-TV preference, status and next check stay in Home Assistant.
 
 ## Herald Pro on the website
 
@@ -223,9 +225,9 @@ The TV stores its identity, settings, paired client names and token hashes. Opti
 This Home Assistant option starts off. When you turn it on for a TV:
 
 - Home Assistant uses a local ADB key to read the TV’s input device names and button capabilities, discards keyboards inside Home Assistant, and keeps only non-keyboard remote inputs.
-- When you detect a button, a 20-second filter on the TV listens on those remote inputs only for supported non-typing buttons (color, Back, Menu, volume, and media) and closes as soon as one is pressed.
+- When you detect a button, a 20-second filter on the TV listens on those remote inputs only for supported non-typing buttons (color, Back, Menu, volume, and media) and closes as soon as one is pressed. If one of those remote inputs sends another button instead, the filter returns only a fixed unsupported-button signal when the 20 seconds end, never that button’s name.
 - Home Assistant saves the TV address, ADB port, and each selected input’s device number, name, capability fingerprint, and chosen buttons. While the TV screen is on, a filter on the TV forwards only press and release signals for those buttons.
-- Each button creates a Home Assistant button event entity and fires `herald_adb_remote` (TV and entry IDs, button, and gesture), which your automations, logs, and history can retain. Home Assistant diagnostics include connection status, counts, and the last button pressed, without TV addresses or input device names.
+- Each button creates a Home Assistant button event entity and fires `herald_adb_remote` (TV and entry IDs, button, and gesture), which your automations, logs, and history can retain. Home Assistant diagnostics include connection status, counts (including the number of keyboard-like inputs skipped, as a plain integer), and the last button pressed, without TV addresses or input device names.
 - Network debugging grants shell access beyond these buttons, and TCP ADB can be unencrypted, so use only a trusted network. Remove all buttons or turn monitoring off under **Port and monitoring** in TV settings to stop listening and delete saved buttons. Revoke debugging on the TV separately if you no longer need ADB.
 
 ### Remote shortcut and Accessibility
@@ -263,7 +265,11 @@ Neither layer records camera names, Home Assistant entity IDs, card IDs, stream 
 
 ### Samsung Tizen and LG webOS installers (Preview)
 
-The installers run on your Home Assistant host (as add-ons) or on your own computer. They talk to the TV over your local network and download releases only from `github.com/iwinties/herald` after checking SHA-256 checksums. They have no accounts, analytics or cloud relay.
+The installers run on your Home Assistant host or your own computer. They communicate with the TV over your local network. For automatic updates they check the official Herald releases on GitHub and verify package checksums before installation.
+
+**[Automatic TV updates](SETUP.md#automatic-tv-updates)** are on by default in installer 0.1.1 and later for eligible new and existing installations. The Samsung installer uses local discovery to match running Herald receivers with saved signing profiles. The LG installer checks saved TVs with verified SSH host keys. The installer checks GitHub daily for compatible packages, including published prereleases. GitHub receives ordinary requests from the installer host. The installer retries unavailable TVs after an hour.
+
+The TV address, installed version, schedule and check result stay on the installer host. Samsung also stores the TV identifier, receiver certificate fingerprint and signing profile name. LG stores a fingerprint of the saved SSH connection. **Turn off** stops updates and clears the schedule. To remember your choice, Samsung retains the TV address and identifier, and LG retains an off setting with the saved TV. The signing profile or saved SSH connection remains available for manual use.
 
 | | Herald Tizen Installer | Herald webOS Installer |
 |---|---|---|

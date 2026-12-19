@@ -28,6 +28,18 @@ Install and update the **Herald** receiver app on Samsung Tizen 4.0+ TVs directl
 4. **Step 3, Install / Update Herald:** Click **Install / Update Latest Release** (or upload a local unsigned `.tpk`). The add-on verifies the SHA-256 digest, picks the package for the TV's Tizen version, signs it locally, independently verifies the XMLDSIG signatures and TV DUID coverage, pushes over SDB, installs, and launches Herald.
 5. **Step 4, Pair TV:** Confirm Herald's verified TLS SHA-256 fingerprint in Step 4, then add or accept the discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald**.
 
+## Automatic TV updates
+
+**Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
+
+Keep Developer Mode enabled and Herald running on the TV. The installer uses local discovery to match running Herald receivers with saved Samsung signing profiles. It needs one valid profile for the TV identifier. If the TV cannot be discovered or several profiles match, select the TV and the right profile in the wizard, then choose **Enable for selected TV**. Renew expired certificates manually.
+
+For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
+
+Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
+
+Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
+
 ## Security & Privacy
 
 - All connections stay strictly local to your LAN (except Samsung OAuth/VD CA certificate minting and GitHub Release downloads).

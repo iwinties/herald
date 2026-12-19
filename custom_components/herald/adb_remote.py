@@ -60,6 +60,8 @@ _IDENTITY = re.compile(r"[0-9a-f]{64}")
 _HEADER = re.compile(r"^add device [0-9]+: /dev/input/(\S+)\s*$", re.M)
 _HOLD = 0.5
 _EXPIRY = 10.0
+# A stream that ends cleanly after this long is the routine `timeout 1800` rollover.
+_CLEAN_ROLLOVER_MIN_S = 60.0
 
 
 def key_slug(code: str) -> str:
@@ -115,34 +117,53 @@ class AdbRemoteDetectError(Exception):
         self.code = code
 
 
-def sources(report: str) -> dict[str, Source]:
-    """Parse capability metadata only. Refuse keyboards and ambiguous nodes."""
+def _parse_report(report: str) -> tuple[dict[str, Source], int]:
+    """Parse capability metadata only. Refuse keyboards and ambiguous nodes.
+
+    Also counts the keyboard-like nodes that offered a supported key, as a bare integer.
+    """
     if len(report) > MAX_REPORT_BYTES:
-        return {}
+        return {}, 0
     result: dict[str, Source] = {}
+    skipped_keyboard = 0
     seen_nodes: set[str] = set()
     blocks = _HEADER.split(report)
     for node, block in zip(blocks[1::2], blocks[2::2], strict=True):
         if not _NODE.fullmatch(node):
             continue
         if node in seen_nodes:
-            return {}
+            return {}, 0
         seen_nodes.add(node)
         name = re.search(r'^\s*name:\s*"([^"\r\n]{1,100})"\s*$', block, re.M)
         labels = frozenset(re.findall(r"\bKEY_[A-Z0-9_]+\b", block))
         if not name or not (labels & KEYS):
             continue
         if any(len(label) == 5 and label[-1].isalpha() for label in labels):
+            skipped_keyboard += 1
             continue
         title = _clean_title(name[1])
-        if not title or "keyboard" in title.casefold():
+        if not title:
+            continue
+        if "keyboard" in title.casefold():
+            skipped_keyboard += 1
             continue
         identity = hashlib.sha256("\n".join([title, *sorted(labels)]).encode()).hexdigest()
         has_dpad = {"KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT"} <= labels
         result[node] = Source(title, identity, labels & KEYS, has_dpad=has_dpad)
         if len(result) > MAX_SOURCES:
-            return {}
-    return result
+            return {}, 0
+    return result, skipped_keyboard
+
+
+def sources(report: str) -> dict[str, Source]:
+    """Parse capability metadata only. Refuse keyboards and ambiguous nodes."""
+    return _parse_report(report)[0]
+
+
+def inventory_stats(report: str) -> dict[str, int]:
+    """Counts only: no device names, nodes or keys."""
+    found, skipped = _parse_report(report)
+    return {"eligible_sources": len(found), "skipped_keyboard_sources": skipped}
 
 
 def eligible(box):
@@ -177,15 +198,19 @@ async def connection(box, host, port):
         await adb_updater._close_adb(dev)
 
 
-async def inventory(dev):
+async def _inventory_with_stats(dev) -> tuple[dict[str, Source], int]:
     # Strip the currently-held marker before capability metadata crosses the LAN.
     metadata = bytearray()
     async with asyncio.timeout(8):
         async for chunk in dev.streaming_shell("getevent -lp 2>/dev/null | tr -d '*'", decode=False):
             if len(metadata) + len(chunk) > MAX_REPORT_BYTES:
-                return {}
+                return {}, 0
             metadata.extend(chunk)
-    return sources(metadata.decode("utf-8", "replace"))
+    return _parse_report(metadata.decode("utf-8", "replace"))
+
+
+async def inventory(dev):
+    return (await _inventory_with_stats(dev))[0]
 
 
 async def discover(box, port):
@@ -305,25 +330,30 @@ def detect_command(found: Mapping[str, Source], timeout_s: int = 20) -> str:
         ):
             raise ValueError("invalid remote")
         items.append((node, src))
+    # Only a supported key name, or the fixed word UNSUPPORTED once the window closes after
+    # some other press on a listed remote node, leaves the TV. Keyboards are never listed.
     if len(items) == 1:
         node, src = items[0]
         allowed = "|".join(sorted(src.keys))
         return (
             f"timeout {timeout_s} getevent -ql /dev/input/{node} 2>/dev/null | "
-            "while read -r kind button edge extra; do "
+            "( saw=0; while read -r kind button edge extra; do "
             '[ "$kind" = EV_KEY ] && [ "$edge" = DOWN ] && [ -z "$extra" ] || continue; '
-            f'case "$button" in {allowed}) echo "{node} $button"; break;; esac; done'
+            f'case "$button" in {allowed}) echo "{node} $button"; saw=0; break;; '
+            "*) saw=1;; esac; done; "
+            'if [ "$saw" = 1 ]; then echo UNSUPPORTED; fi )'
         )
     branches = " ".join(
         f'/dev/input/{n}:) case "$button" in {"|".join(sorted(s.keys))}) '
-        f'echo "{n} $button"; break;; esac;;'
+        f'echo "{n} $button"; saw=0; break;; *) saw=1;; esac;;'
         for n, s in items
     )
     return (
         f"timeout {timeout_s} getevent -ql 2>/dev/null | "
-        "while read -r dev kind button edge extra; do "
+        "( saw=0; while read -r dev kind button edge extra; do "
         '[ "$kind" = EV_KEY ] && [ "$edge" = DOWN ] && [ -z "$extra" ] || continue; '
-        f'case "$dev" in {branches} esac; done'
+        f'case "$dev" in {branches} esac; done; '
+        'if [ "$saw" = 1 ]; then echo UNSUPPORTED; fi )'
     )
 
 
@@ -364,7 +394,10 @@ async def detect_button(box, port: int, timeout_s: int = 20) -> DetectedButton:
                             for line in lines:
                                 if len(line) > 64:
                                     raise AdbRemoteDetectError("remote_unavailable")
-                                parts = line.rstrip(b"\r").split(b" ")
+                                stripped = line.rstrip(b"\r")
+                                if stripped == b"UNSUPPORTED":
+                                    raise AdbRemoteDetectError("unsupported_adb_button")
+                                parts = stripped.split(b" ")
                                 if len(parts) != 2:
                                     raise AdbRemoteDetectError("remote_unavailable")
                                 try:
@@ -611,6 +644,7 @@ class Monitor:
         self.events_fired: int = 0
         self._connected_at: float | None = None
         self._last_event: tuple[str, str, float] | None = None
+        self._skipped_keyboard_sources: int | None = None
 
     def _inactive_state(self) -> str:
         cfg = configured(self.box)
@@ -701,6 +735,8 @@ class Monitor:
         }
         if self.last_error is not None and self.last_error in ADB_REMOTE_ERRORS:
             snap["last_error"] = self.last_error
+        if self._skipped_keyboard_sources is not None:
+            snap["skipped_keyboard_sources"] = self._skipped_keyboard_sources
         if self.state == "listening" and self._connected_at is not None:
             snap["connected_age_s"] = max(0, int(now - self._connected_at))
         if self._last_event is not None:
@@ -743,9 +779,10 @@ class Monitor:
                 async with connection(box, selected.host, selected.port) as dev:
                     if not current():
                         return
-                    inv = await inventory(dev)
+                    inv, skipped_kb = await _inventory_with_stats(dev)
                     if not current():
                         return
+                    self._skipped_keyboard_sources = skipped_kb
                     if any(b.node not in inv for b in selected.bindings):
                         self.state = "error"
                         self.last_error = "source_missing"
@@ -772,10 +809,21 @@ class Monitor:
                         finally:
                             gestures.close()
                         if current():
+                            # The stream ended without an error. After a healthy run this
+                            # is the routine `timeout 1800` rollover: reconnect promptly.
+                            started_at = self._connected_at
                             self._connected_at = None
                             self.reconnects += 1
-                            self.state = "error"
-                            self.last_error = "stream_error"
+                            if (
+                                started_at is not None
+                                and time.monotonic() - started_at >= _CLEAN_ROLLOVER_MIN_S
+                            ):
+                                self.state = "connecting"
+                                self.last_error = None
+                                delay = 2
+                            else:
+                                self.state = "error"
+                                self.last_error = "stream_error"
             except adb_updater.AdbUpdateError as exc:
                 if current():
                     self._connected_at = None

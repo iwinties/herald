@@ -139,6 +139,12 @@
           </label>
         </div>
 
+        <label class="check">
+          <input id="autoUpdates" type="checkbox" checked aria-describedby="autoUpdateHint">
+          Keep Herald updated daily, including published prereleases
+        </label>
+        <p id="autoUpdateHint" class="muted">On by default for the latest official release. Local or pinned packages pause automatic updates.</p>
+
         <div class="row row-wrap">
           <button id="installReleaseBtn" class="btn btn-primary" type="button">Install / Update Latest Release</button>
           <label class="btn file-btn">
@@ -172,6 +178,17 @@
           <button id="launchBtn" class="btn" type="button">Launch Herald on TV</button>
           <button id="uninstallBtn" class="btn btn-danger" type="button">Uninstall Herald</button>
         </div>
+      </section>
+      <section class="card update-settings" aria-labelledby="updatesTitle">
+        <h2 id="updatesTitle">Automatic TV updates</h2>
+        <p class="muted">On by default for eligible new and existing TVs. The installer checks running Herald receivers against your saved Samsung signing profiles. Keep Herald open and Developer Mode enabled. If several profiles match, select one and enable updates below.</p>
+        <p class="muted">Leave the installer running for daily updates, including published prereleases. Updates may interrupt Herald. You can turn off a TV even while it’s offline.</p>
+        <div class="update-actions">
+          <button id="enableUpdates" class="btn" type="button">Enable for selected TV</button>
+          <button id="refreshUpdates" class="btn" type="button">Refresh status</button>
+        </div>
+        <p id="updateNotice" class="muted" role="status"></p>
+        <div id="updateList"></div>
       </section>
     </main>
   </div>

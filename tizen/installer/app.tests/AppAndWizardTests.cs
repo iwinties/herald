@@ -22,6 +22,7 @@ public static class AppAndWizardTests
     {
         var tests = new (string Name, Func<Task> Run)[]
         {
+            ("AutomaticUpdates_EnrollmentIdentityPrereleaseAndSchedule", TestAutomaticUpdatesAsync),
             ("CLI_StatusCertLoginExportImportSignLaunchUninstall", TestCliLifecycleAsync),
             ("CLI_InstallFromMockGitHubReleaseAndLocalTpk", TestCliInstallFlowsAsync),
             ("Workflow_AuthorMismatchRetryAndTvTooOldAndMissingDuid", TestWorkflowBlockersAndRetryAsync),
@@ -432,6 +433,137 @@ public static class AppAndWizardTests
         }
     }
 
+    private static async Task TestAutomaticUpdatesAsync()
+    {
+        using var temp = new TempTestDir();
+        using var http = new HttpClient();
+        await using var sdb = new MockSdbdServer();
+        await using var cert = new MockSamsungCertServer();
+        await using var rest = new MockTvRestServer("TEST", developerMode: "1", developerIp: "127.0.0.1");
+        await using var receiver = new MockHeraldHttpsServer("0.4.12");
+        var data = Path.Combine(temp.Dir, "data");
+        await ProvisionProfileAsync(data, "default", "TESTDUID0001", cert).ConfigureAwait(false);
+        var bytes = File.ReadAllBytes(CreateSyntheticHeraldTpk(Path.Combine(temp.Dir, "candidate.tpk")));
+        await using var release = new MockGitHubReleaseServer("v0.11.0-beta.1", "HeraldReceiver-0.5.0-unsigned.tpk", bytes);
+        var options = new WebWizardOptions {
+            Port = 0, DataDir = data, DefaultRestPort = rest.Port, DefaultSdbPort = sdb.Port,
+            DefaultHeraldPort = receiver.Port, ReleaseApiBaseUrl = release.BaseUrl, AllowLoopbackReleaseHttp = true
+        };
+        const string tv = "127.0.0.1";
+        DateTimeOffset now = DateTimeOffset.UtcNow.AddMinutes(2);
+        await using (var initial = new WebWizardServer(options))
+        {
+            initial.Start();
+            string endpoint = initial.BaseUrl + "/api/auto-updates";
+            AssertEqual(0, initial.Updates.List().Length, "No enrollment without a verified installation");
+            var found = await TvDiscovery.ProbeHostAsync(tv, rest.Port, receiver.Port, sdb.Port);
+            int searches = 0;
+            Task<IReadOnlyList<DiscoveredTv>> Discover(CancellationToken _)
+            {
+                searches++;
+                return Task.FromResult<IReadOnlyList<DiscoveredTv>>([found]);
+            }
+            sdb.Capabilities["duid"] = "DIFFERENTTV";
+            await initial.Updates.DiscoverExistingAsync(now, default, Discover);
+            AssertEqual(0, initial.Updates.List().Length, "Do not enroll unknown TVs");
+            sdb.Capabilities["duid"] = "TESTDUID0001";
+            await initial.Updates.DiscoverExistingAsync(now.AddMinutes(5), default, Discover);
+            AssertEqual(1, searches, "No discovery storm");
+            await initial.Updates.DiscoverExistingAsync(now.AddHours(1), default, Discover);
+            AssertEqual(1, initial.Updates.List().Length, "Previously installed Herald picked up without UI enrollment");
+            AssertTrue(sdb.PushedFiles.IsEmpty, "Matching alone does not install any package");
+            initial.Updates.Remove(tv);
+            await using (var restart = new WebWizardServer(options))
+            {
+                await restart.Updates.DiscoverExistingAsync(now.AddDays(2), default, Discover);
+                AssertEqual(0, restart.Updates.List().Length, "Turn off survives restart");
+                AssertEqual(1, restart.Updates.DisabledTvs().Length, "Opt-out retained");
+                AssertEqual(2, searches, "No discovery when all saved TVs are accounted for");
+                AssertEqual("off", restart.Updates.AfterInstall(new InstallOptions
+                {
+                    TvIp = "192.0.2.82", SdbPort = sdb.Port, RestPort = rest.Port, HeraldPort = receiver.Port
+                }, new InstallResult
+                {
+                    Success = true, Duid = "TESTDUID0001", HeraldInfo = found.HeraldInfo,
+                    TvPlatformVersion = "9.0", PackageId = CliCommandRouter.DefaultPackageId,
+                    AppId = CliCommandRouter.DefaultAppId, PackageVersion = "0.4.12"
+                }, true), "Changing IP does not discard an opt-out for the same TV");
+            }
+            using var forbidden = await http.PostAsync(endpoint, null).ConfigureAwait(false);
+            AssertEqual(HttpStatusCode.Forbidden, forbidden.StatusCode, "Enrollment needs the wizard header");
+            using var bad = await PostWizardJsonAsync(http, endpoint, new { tv, enabled = true, profile = "missing" }, HttpStatusCode.Conflict);
+            using var enrolled = await PostWizardJsonAsync(http, endpoint, new { tv, enabled = true });
+            AssertEqual(1, enrolled.RootElement.GetProperty("updates").GetArrayLength(), "Enroll an installed receiver");
+            AssertTrue(!enrolled.RootElement.GetRawText().Contains("TESTDUID") &&
+                !enrolled.RootElement.GetRawText().Contains(receiver.CertSha256Hex), "Private identity must stay off the wire");
+        }
+        await using var server = new WebWizardServer(options);
+        server.Start();
+        string url = server.BaseUrl + "/api/auto-updates";
+        async Task<string> Status()
+        {
+            using var doc = JsonDocument.Parse(await http.GetStringAsync(url));
+            return doc.RootElement.GetProperty("updates")[0].GetProperty("status").GetString()!;
+        }
+        AssertEqual("scheduled", await Status(), "Enrollment survives restart");
+        sdb.Capabilities["duid"] = "CHANGEDTV001";
+        await server.Updates.RunDueAsync(now, default);
+        AssertEqual("attention", await Status(), "A changed device must be blocked");
+        AssertTrue(sdb.PushedFiles.IsEmpty, "Changed TV receives no files");
+        sdb.Capabilities["duid"] = "TESTDUID0001";
+        await server.Updates.RunDueAsync(now.AddHours(3), default);
+        AssertTrue(sdb.PushedFiles.IsEmpty, "Wait until the next check");
+        await server.Updates.RunDueAsync(now.AddDays(1), default);
+        AssertEqual("updated", await Status(), "A published prerelease with a newer TV package installs");
+        AssertTrue(sdb.PushedFiles.Keys.Any(key => key.EndsWith(".tpk", StringComparison.Ordinal)), "TPK uploaded");
+        sdb.PushedFiles.Clear();
+        await server.Updates.RunDueAsync(now.AddDays(2), default);
+        AssertEqual("current", await Status(), "Previous installed version prevents repeated installs on stale reports");
+        AssertTrue(sdb.PushedFiles.IsEmpty, "Equal version skipped");
+        await using var missing = new MockHeraldHttpsServer("0.1.0");
+        await using (var other = new WebWizardServer(options with { DefaultHeraldPort = missing.Port }))
+        {
+            await other.Updates.RunDueAsync(now.AddDays(3), default);
+            AssertEqual("attention", await Status(), "A changed receiver certificate blocks the update");
+            AssertTrue(sdb.PushedFiles.IsEmpty, "No upload to a different receiver");
+        }
+        using var removed = await PostWizardJsonAsync(http, url, new { tv, enabled = false });
+        AssertEqual(0, removed.RootElement.GetProperty("updates").GetArrayLength(), "Turn off");
+        await server.Updates.RunDueAsync(now.AddDays(4), default);
+        AssertTrue(sdb.PushedFiles.IsEmpty, "Disabled TV skipped");
+
+        // The advertised receiver version has to agree with the verified archive.
+        await using var mislabeled = new MockGitHubReleaseServer("v0.12.0", "HeraldReceiver-0.6.0-unsigned.tpk", bytes);
+        await using var mismatch = new WebWizardServer(options with { ReleaseApiBaseUrl = mislabeled.BaseUrl });
+        await mismatch.Updates.ConfigureAsync(tv, "default", true, default);
+        await mismatch.Updates.RunDueAsync(now, default);
+        AssertEqual("attention", await Status(), "Wrong package version rejected");
+        AssertTrue(sdb.PushedFiles.IsEmpty, "No payload written on a version mismatch");
+        mismatch.Updates.Remove(tv);
+
+        // Tizen 4.0 uses the legacy package and existing device profile.
+        sdb.Capabilities["platform_version"] = "4.0";
+        var legacyBytes = File.ReadAllBytes(CreateSyntheticHeraldTpk(Path.Combine(temp.Dir, "legacy.tpk"), "4.0"));
+        await using var legacyRelease = new MockGitHubReleaseServer("v0.11.0", "HeraldReceiver-0.5.0-tizen40-unsigned.tpk", legacyBytes);
+        await using var legacy = new WebWizardServer(options with { ReleaseApiBaseUrl = legacyRelease.BaseUrl });
+        await legacy.Updates.ConfigureAsync(tv, "default", true, default);
+        await legacy.Updates.RunDueAsync(now, default);
+        AssertEqual("updated", await Status(), "Tizen 4.0 receives its compatible TPK");
+        AssertTrue(sdb.PushedFiles.Keys.Any(key => key.EndsWith("/device-profile.xml", StringComparison.Ordinal)), "Legacy TV profile");
+        legacy.Updates.Remove(tv);
+
+        var ambiguousData = Path.Combine(temp.Dir, "ambiguous");
+        await ProvisionProfileAsync(ambiguousData, "one", "TESTDUID0001", cert);
+        await ProvisionProfileAsync(ambiguousData, "two", "TESTDUID0001", cert);
+        await using var ambiguous = new WebWizardServer(options with { DataDir = ambiguousData });
+        var candidate = await TvDiscovery.ProbeHostAsync(tv, rest.Port, receiver.Port, sdb.Port);
+        await ambiguous.Updates.DiscoverExistingAsync(now, default,
+            _ => Task.FromResult<IReadOnlyList<DiscoveredTv>>([candidate]));
+        AssertEqual(0, ambiguous.Updates.List().Length, "Do not guess when two profiles cover the same TV");
+        await ambiguous.Updates.ConfigureAsync(tv, "one", true, default);
+        AssertEqual(1, ambiguous.Updates.List().Length, "An explicit profile resolves ambiguity");
+    }
+
     private static async Task TestWebWizardFullFlowAsync()
     {
         using var env = new TempTestDir();
@@ -597,6 +729,21 @@ public static class AppAndWizardTests
                 "Step 4 pairing fingerprint must match mock Herald TLS cert");
         }
 
+        AssertEqual(1, server.Updates.List().Length, "Default-on after verified official install");
+        async Task<string> InstallWithPreference(bool autoUpdates)
+        {
+            using var start = await PostWizardJsonAsync(http, $"{server.BaseUrl}/api/install", new
+            {
+                tvIp = "127.0.0.1", profile = "default", autoUpdates
+            }, HttpStatusCode.Accepted);
+            using var done = await PollJobUntilDoneAsync(http, server.BaseUrl, start.RootElement.GetProperty("jobId").GetString()!);
+            return done.RootElement.GetProperty("result").GetProperty("updateStatus").GetString()!;
+        }
+        AssertEqual("off", await InstallWithPreference(false), "Unchecked box keeps manual updates");
+        AssertEqual("off", await InstallWithPreference(true), "New default does not override saved choice");
+        await server.Updates.ConfigureAsync("127.0.0.1", "default", true, default);
+        AssertEqual(1, server.Updates.List().Length, "Explicit re-enable");
+
         // Step 3b: Install via raw binary .tpk upload
         string uploadJobId;
         using (var upReq = new HttpRequestMessage(HttpMethod.Post, $"{server.BaseUrl}/api/install?tvIp=127.0.0.1&profile=default&noLaunch=true")
@@ -618,6 +765,8 @@ public static class AppAndWizardTests
             AssertEqual("done", upDone.RootElement.GetProperty("status").GetString(), "Uploaded TPK install job should complete with done");
         }
 
+        AssertEqual(0, server.Updates.List().Length, "Never auto-replace a local package");
+        AssertEqual(1, server.Updates.DisabledTvs().Length, "Manual upload suspends automatic updates");
         // Step 4: Launch & Uninstall endpoints
         using (var launchDoc = await PostWizardJsonAsync(http, $"{server.BaseUrl}/api/tv/launch", new { tvIp = "127.0.0.1" }).ConfigureAwait(false))
         {
@@ -663,7 +812,7 @@ public static class AppAndWizardTests
         AssertTrue(configYaml.Contains("ingress: true", StringComparison.Ordinal), "config.yaml must set ingress: true");
         AssertTrue(configYaml.Contains("ingress_port: 8099", StringComparison.Ordinal), "config.yaml must set ingress_port: 8099");
         AssertTrue(configYaml.Contains("host_network: true", StringComparison.Ordinal), "config.yaml must set host_network: true");
-        AssertTrue(configYaml.Contains("boot: manual", StringComparison.Ordinal), "config.yaml must set boot: manual");
+        AssertTrue(configYaml.Contains("boot: auto", StringComparison.Ordinal), "config.yaml must set boot: auto");
 
         // H1: Audit EVERY local COPY instruction in both Dockerfiles against its actual build context.
         AuditDockerfileCopyContext(Path.Combine(addonDir, "Dockerfile"), addonDir);
@@ -1780,7 +1929,7 @@ public static class AppAndWizardTests
                             tag_name = _tag,
                             name = $"Herald {_tag}",
                             draft = false,
-                            prerelease = false,
+                            prerelease = _tag.Contains('-'),
                             published_at = "2026-12-17T00:00:00Z",
                             assets = new[]
                             {

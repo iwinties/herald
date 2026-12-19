@@ -18,7 +18,7 @@ Enable **one** of the following access modes on your LG webOS TV:
 4. Reopen **Developer Mode**, toggle **Key Server** to **ON** (`http://<tv>:9991/webos_rsa`), and note the **6-character Passphrase** shown on screen.
 5. Run Step 2 in the Web Wizard (or `herald-webos-installer pair-key`) once. After the SSH key is synced and decrypted locally, you may turn **Key Server** back off; the installer keeps your decrypted SSH key (`0600`) and DevMode session token (`0600`) to automate future installs, updates, and timer renewals.
 
-> **Why automated DevMode renewal matters:** LG's Developer Mode enforces a **999-hour countdown timer** and automatically removes sideloaded apps if the timer reaches `00:00:00`. When this installer runs as a Home Assistant Add-on (`boot: auto`) or standalone background container/service, it automatically calls LG's session reset endpoint every **24 hours** (configurable `1`–`168` h) so your sideloaded Herald app never expires.
+> **Why automated DevMode renewal matters:** LG's Developer Mode enforces a **999-hour countdown timer** and automatically removes sideloaded apps if the timer reaches `00:00:00`. When this installer runs as a Home Assistant Add-on (`boot: auto`) or standalone background container/service, it automatically calls LG's session reset endpoint every **24 hours** (configurable `1`–`168` h) to keep the session active. Check the timer if the installer or network has been offline. Renewing the session and updating Herald are separate settings.
 
 ### Optional Rooted TVs: `webosbrew` Homebrew Channel
 
@@ -52,6 +52,18 @@ The Home Assistant App/Add-on under [`ha-addon/`](ha-addon/) runs directly on yo
 7. **Step 4: Pair with Home Assistant.** Confirm Herald's verified `:7979/v1/info` TLS SHA-256 fingerprint in Step 4, then accept the auto-discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald** (or add the integration manually with the TV's LAN IP). On an unpaired TV, you can optionally enable **Headless bootstrap pairing** in Step 3 so the wizard displays a one-time `hb_…` secret once after install to paste into Home Assistant's **Pairing secret** field without reading a six-digit code off the TV screen.
 
 ---
+
+## Automatic TV updates
+
+**Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
+
+The installer checks saved TVs using their verified SSH host keys and looks for the installed Herald app. Keep Developer Mode or your existing Homebrew connection available. Developer Mode renewal is separate. If LG removes Herald after a session expires, restore access and reinstall Herald manually.
+
+For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
+
+Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
+
+Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
 
 ## 2. Without Home Assistant (Standalone CLI, Local Web Wizard, or Docker)
 

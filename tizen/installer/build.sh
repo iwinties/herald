@@ -89,7 +89,7 @@ for needle in (
     "ingress: true",
     "ingress_port: 8099",
     "host_network: true",
-    "boot: manual",
+    "boot: auto",
     "amd64",
     "aarch64",
 ):
