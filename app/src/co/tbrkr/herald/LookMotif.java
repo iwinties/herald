@@ -303,6 +303,16 @@ final class LookMotif {
                 bgChanged, accentChanged, relativeLuminance(bg) > 0.36);
     }
 
+    // HA repeats the panel palette on each filled control. A tile with its
+    // own background inherits the Look by name and omits the repeated motif.
+    static boolean sharesPanelPalette(Map<String, Object> row, Map<?, ?> style) {
+        if (style == null || !"quick_controls".equals(row.get("source"))
+                || !"quick_control".equals(row.get("variant"))) return false;
+        Object motif = style.get("motif");
+        return motif instanceof String && !"none".equals(motif)
+                && ((String) motif).replace('_', '-').equals(row.get("look"));
+    }
+
     @SuppressWarnings("unchecked")
     static boolean isActive(Map<String, Object> style) {
         if (style == null) return false;

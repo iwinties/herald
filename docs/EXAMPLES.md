@@ -364,15 +364,24 @@ data:
     background: "#B73520"
 ```
 
-This next action changes the saved Quick Controls panel. Use `layout: look` to follow a Look’s suggested arrangement or select `radial` explicitly for Aperture.
+### Try the dial or the slats
+
+Open [Aperture](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.aperture) or [Louver](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.louver) to try the panels before changing a TV. Both use filled Quick Controls cards. Selecting just a Look leaves your current tile appearance and layout in place.
+
+This Pro action saves the layout for the TV’s existing entities. Change `look` to `louver` for overlapping slats or `whisper` for a compact side rail. Leave `layout: look` to follow each Look’s navigation.
 
 ```yaml
 action: herald.set_quick_controls
 data:
   entity_id: notify.living_room_tv
   look: aperture
-  layout: radial
+  appearance: quick_control
+  layout: look
+  dock: panel
+  show_clock: true
 ```
+
+[See six panel screenshots and their editable designs](QUICK_CONTROLS.md#try-a-sculpted-panel).
 
 ## Choose a Look or reply with the remote
 

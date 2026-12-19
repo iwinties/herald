@@ -31,6 +31,16 @@ final class ChipLayout {
                     if (style.get(key) instanceof String) options.put(key, style.get(key));
                 }
             }
+            for (Map<String, Object> row : all) {
+                if (!(row.get("style") instanceof Map)) continue;
+                Map<?, ?> style = (Map<?, ?>) row.get("style");
+                if (!LookMotif.sharesPanelPalette(row, style)) continue;
+                for (String key : new String[]{"background", "opacity", "chip_focus_background", "chip_focus_text_color",
+                        "chip_focus_border_color"}) {
+                    if (style.containsKey(key)) options.put(key, style.get(key));
+                }
+                break;
+            }
             return options;
         }
 

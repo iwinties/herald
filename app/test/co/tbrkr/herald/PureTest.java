@@ -11090,6 +11090,17 @@ public final class PureTest {
             "0123012301230123 aperture",
         };
         int[] directions = {KeyPolicy.UP, KeyPolicy.RIGHT, KeyPolicy.DOWN, KeyPolicy.LEFT};
+        ChipLayout.Group studioPanel = new ChipLayout.Group();
+        Map<String, Object> shared = Json.fields("motif", "extra_life", "background", "#153732", "opacity", 85);
+        Map<String, Object> studioRow = Json.fields("source", "quick_controls", "variant", "quick_control",
+                "look", "extra-life", "style", shared);
+        Map<String, Object> local = Json.fields("background", "#803AA6");
+        studioPanel.all.add(Json.fields("source", "quick_controls", "variant", "quick_control", "look", "extra-life", "style", local));
+        studioPanel.all.add(studioRow);
+        check(LookMotif.sharesPanelPalette(studioRow, shared), "shared Studio colors keep illustrated controls");
+        check(!LookMotif.sharesPanelPalette(studioPanel.all.get(0), local), "local background wins");
+        eq("#153732", studioPanel.panelOptions().get("background"), "first local tile cannot recolor the dock");
+        eq(85, studioPanel.panelOptions().get("opacity"), "Studio dock opacity");
         ChipLayout.Group four = new ChipLayout.Group();
         for (int k = 0; k < 4; k++) four.all.add(Json.fields("id", "qc" + k, "button", Json.fields("id", "toggle")));
         Map<String, ChipLayout.Group> layoutGroups = new LinkedHashMap<>();

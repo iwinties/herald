@@ -51,7 +51,7 @@ Open Herald and follow [Set up with the remote](#set-up-with-the-remote). For wi
 
 ### Updating Herald
 
-On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. A normal upgrade from 0.8.0, 0.9.0, 0.9.1, 0.9.2, 0.9.3 or 0.9.4 to 0.10.0 keeps your pairing. [See what changed](../CHANGELOG.md#0100). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
+On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating, then install the matching APK over the existing app on each TV. Updating to 0.10.1 keeps your existing pairing. [See what changed](../CHANGELOG.md#0101). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
 
 Choose an update method. Herald itself never needs **Install unknown apps**.
 
@@ -335,7 +335,9 @@ The installer reads the TV’s Tizen version and picks the right package: the ma
 
 **Verify:** Herald’s home screen shows the TV address and a pairing QR code, and the wizard shows the receiver answering on port 7979. Send a [test card](HOME_ASSISTANT.md#test-the-tv-connection).
 
-**Update:** run the installer again and choose **Install / Update Latest Release**. It reuses your certificate so settings and pairing stay. Home Assistant shows the Herald for Tizen version but does not update it over ADB.
+**Update a Samsung TV.** Open **Herald Tizen Installer** in Home Assistant or reopen the desktop installer. Select the TV and choose **Install / Update Latest Release**. Reuse its signing certificate to keep your settings and pairing. Repeat for each TV.
+
+Updating the Herald integration through HACS or Home Assistant leaves the TV app unchanged. Home Assistant can update the installer app itself when you enable automatic updates for it. You still start each TV update from the installer. The Herald update entity shows the installed Tizen version and does not check for new Tizen packages.
 
 **On the TV:** open Herald from **Apps**. Its home screen has the pairing QR code, **Settings**, a **Gallery** of the 74 built-in Looks and your custom Looks, and **Herald Pro**. In the Gallery, press Right to choose the target (General, Doorbell, Camera, Alert or HUD Chips), then OK to apply the Look. To design your own Look, scan the **Design Studio** QR code and send it to the TV. See the [Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 
@@ -387,7 +389,9 @@ The installer reads the TV’s Tizen version and picks the right package: the ma
 
 **Verify:** the installer shows three status lines. `Installed` should be `yes`. `Automatic DevMode renewal` is `active` while the add-on, container or `serve` keeps running, or `not needed` on rooted TVs. `Boot persistence` applies only to rooted TVs.
 
-**Update:** run the installer again. Home Assistant shows the Herald for webOS version but does not update it over ADB.
+**Update an LG TV.** Open **Herald webOS Installer**, select the TV and choose **Install / Update Latest Release**. Repeat for each TV. The installer fetches the current overlay package and checks its SHA-256 checksum.
+
+Updating the Herald integration through HACS or Home Assistant leaves the TV app unchanged. Home Assistant can update the installer app itself when you enable automatic updates for it. **Automatic DevMode renewal** keeps the LG developer session active. You still start each TV update from the installer. The Herald update entity shows the installed webOS version and does not check for new webOS packages.
 
 **On the TV:** open Herald from the launcher. Its **Gallery** lists the 74 built-in Looks and your custom Looks. With the overlay receiver, press OK to apply the selected Look to general cards. **Settings** sets **Chip position** and **Card position**. To design your own Look, scan the **Design Studio** QR code and send it to the TV. See the [Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 

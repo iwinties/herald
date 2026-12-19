@@ -978,6 +978,16 @@ def build_chip_payload(
     ov_meter_color = ov.get("meter_color") or ov_st.pop("meter_color", None)
     merged_style = {**bar_st, **ov_st}
     resolved_look = ov.get("look") or bar_look
+    # A Studio panel sends a complete palette. Carry its named Look so the
+    # receiver can also resolve the dock, even with one tile or a custom first
+    # tile. The repeated motif on a filled tile identifies the shared palette.
+    # A local background deliberately replaces that tile's artwork instead.
+    if is_quick_control and isinstance(bar_st.get("motif"), str):
+        panel_look = bar_st["motif"].replace("_", "-")
+        if panel_look in MOTIF_LOOKS and (not resolved_look or resolved_look == panel_look):
+            resolved_look = panel_look
+            if "background" in ov_st and "motif" not in ov_st:
+                merged_style.pop("motif", None)
     meter_style_pref = ov_meter_style or bar_meter_style
     meter_color_pref = ov_meter_color or bar_meter_color
 

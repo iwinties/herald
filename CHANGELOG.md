@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.10.1
+
+<!-- release:v0.10.1 -->
+### Quick Controls that match your Look
+
+Choose **Quick Controls** in [Design Studio](https://herald.tbrkr.co/editor?ref=release) to see actual panels for all 64 Pro Looks. The 30 sculpted Looks now open with their suggested layout on a new panel. Tap a control to move focus, then try [Louver’s expanding slats](https://herald.tbrkr.co/editor?ref=release#controls.louver), [Aperture’s dial](https://herald.tbrkr.co/editor?ref=release#controls.aperture) or [Whisper’s side rail](https://herald.tbrkr.co/editor?ref=release#controls.whisper).
+
+If you already chose a layout, Studio keeps it. To switch, choose **Use … layout** below the preview. You can recolor the whole panel and still give one tile its own background. This update fixes a problem where importing a panel through Home Assistant could flatten its artwork on the TV.
+
+[Six editable examples](https://github.com/iwinties/herald/blob/v0.10.1/docs/QUICK_CONTROLS.md#try-a-sculpted-panel) · [Home Assistant example](https://github.com/iwinties/herald/blob/v0.10.1/docs/EXAMPLES.md#try-the-dial-or-the-slats) · [All 74 Looks](https://github.com/iwinties/herald/blob/v0.10.1/docs/STYLES.md#browse-all-74)
+
+### More ways to try Herald
+
+Preview a doorbell camera with floating replies or corner icons in Studio and the [Gallery](https://herald.tbrkr.co/themes?ref=release). Follow the new [video guides](https://herald.tbrkr.co/videos) or [setup guide in Spanish](https://herald.tbrkr.co/es).
+
+**Updating** · Update the Home Assistant integration to 0.10.1, restart Home Assistant and update each receiver. Android TV, Google TV and Fire TV use 0.10.1. The preview receivers are Samsung Tizen 0.3.1 and LG webOS 0.1.1. In the Samsung or LG installer, select each TV and choose **Install / Update Latest Release**. HACS updates the integration separately. Your existing pairing carries over. [Installation and updates](https://github.com/iwinties/herald/blob/v0.10.1/docs/SETUP.md)
+<!-- /release -->
+
+- The website and Gallery can open a sculpted Quick Controls panel directly for editing. Card lighting and glass effects appear on notifications. Studio shows how their colors translate to controls.
+- A new panel uses **Look layout**, **Quick Controls cards** and a **Panel** backdrop for sculpted Looks. The exported settings include the layout and appearance. Individual tile overrides stay in place.
+- Home Assistant sends the panel’s named Look with shared colors. Android TV, LG webOS and both Samsung Tizen renderers preserve the artwork when a panel uses a custom background.
+- The [Quick Controls guide](docs/QUICK_CONTROLS.md#try-a-sculpted-panel) and [examples](docs/EXAMPLES.md#try-the-dial-or-the-slats) show how to use the same settings in Studio and Home Assistant.
+
 ## 0.10.0
 
 <!-- release:v0.10.0 -->
@@ -14,6 +37,10 @@ Herald now has **74 built-in Looks**: 10 Free and 64 Pro. The 30 new sculpted Pr
 Samsung Tizen `0.3.0` runs on Tizen 4.0 and later. LG webOS `0.1.0` runs with LG’s Developer Mode app or on a rooted TV, and has not yet been tested on a physical LG TV. [Add the Herald add-on repository to Home Assistant](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald) in one click for **Herald Tizen Installer** (port 8099) and **Herald webOS Installer** (port 8098). For Samsung TVs you can also use the single-file desktop installer for Linux, macOS or Windows below.
 
 [Samsung setup](https://herald.tbrkr.co/samsung-tizen-tv-notifications?ref=release) · [LG setup](https://herald.tbrkr.co/lg-webos-tv-notifications?ref=release) · [All platforms](https://github.com/iwinties/herald/blob/v0.10.0/docs/SETUP.md)
+
+### Remote buttons over ADB, now press to detect
+
+With Pro, **Configure → TV settings → Remote buttons (ADB)** detects a button when you press it, gives each button its own event entity (such as `event.your_tv_menu_adb`) and shows the connection status and last press. [Setup and example](https://github.com/iwinties/herald/blob/v0.10.0/docs/HOME_ASSISTANT.md#remote-buttons-over-adb)
 
 **Updating** · Install 0.10.0 in Home Assistant, restart Home Assistant and update the TV app to match. Existing pairings carry over. A custom Look that shares its ID with a new built-in Look is kept as `<id>_custom`.
 
@@ -47,6 +74,12 @@ Herald now runs on Samsung and LG smart TVs as a preview, alongside Android TV, 
 - **One-click add-on repository.** [Add the Herald add-on repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald) to install **Herald Tizen Installer** (port 8099) and **Herald webOS Installer** (port 8098) side by side, with prebuilt `amd64` and `aarch64` images on GHCR.
 - **Samsung desktop installer.** Single-file `herald-tizen-installer` apps for Linux x64, macOS Apple silicon and Windows x64, each with a `.sha256`. Run `serve` and open `http://127.0.0.1:8799`.
 - **LG Developer Mode renewal.** The webOS add-on renews LG’s Developer Mode timer every 24 hours while it runs. Rooted `webosbrew` TVs can opt into boot persistence. `install`, `update` and `status` report installation, renewal and boot persistence on separate lines.
+
+### Remote buttons over ADB (Android TV, Pro)
+
+- **Press to detect.** Select **Start listening** and press Back, Menu, volume, media or a color button within 20 seconds. Herald listens across all of the remote’s non-keyboard inputs, so a button that the remote sends on a separate Bluetooth input is still found, and only buttons you press are added. **Choose buttons manually** is still available.
+- **One event entity per button.** Each saved button gets an `event.<tv>_<button>_adb` entity with `single_press`, `long_press_start` and `long_press_end`, so automations no longer need `entry_id` or `device_id`. `herald_adb_remote` still fires with the same fields, and existing button setups carry over.
+- **Status and diagnostics.** Reopening the form shows the connection state, any error, the configured entities and the last press. Diagnostics now include the monitor’s state, last error, buttons and last press, without input names or paths. [Setup and example](docs/HOME_ASSISTANT.md#remote-buttons-over-adb)
 
 ### Across every platform
 

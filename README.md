@@ -28,7 +28,7 @@ You can also [download the APK](https://herald.tbrkr.co/dl/standard) or [install
 
 **Samsung Tizen and LG webOS (Preview)** · Install Herald with a free installer. In Home Assistant, [add the Herald add-on repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald) in one click, then install **Herald Tizen Installer** or **Herald webOS Installer**. Without Home Assistant, use the [Tizen desktop app or Docker](docs/SETUP.md#samsung-tizen) or the [webOS CLI or Docker](docs/SETUP.md#lg-webos).
 
-[Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github)
+[Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github) · [Español](https://herald.tbrkr.co/es?ref=github)
 
 ### Send from Home Assistant
 
@@ -108,10 +108,11 @@ Remote keys and the Home and Back commands need Android Accessibility, either in
 
 ## Guides
 
+- [Try six editable Quick Controls panels](docs/QUICK_CONTROLS.md#try-a-sculpted-panel) · [Watch the setup videos](https://herald.tbrkr.co/videos)
 - **Home Assistant** · [Features](docs/HOME_ASSISTANT.md#what-the-integration-provides) · [Automations and dashboards](examples/home-assistant.md) · [REST commands](examples/ha-rest-command.yaml) · [Voices and caching](docs/VOICE.md)
 - **Other setups** · [Use Herald on its own](docs/STANDALONE.md) · [Google Home and Apple Home](docs/GOOGLE_APPLE_HOME.md) · [ntfy](docs/NTFY.md) · [Switch from TvOverlay, PiPup or Notifications for Android TV](docs/MIGRATION.md)
 - **MQTT** · [Topics and replies](docs/MQTT.md) · [Recipes for Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat](docs/WITHOUT_HOME_ASSISTANT.md). These follow the hubs’ documentation and haven’t been tested on real hubs.
 - **Build your own** · [Make a request in Studio](https://herald.tbrkr.co/editor.html?mode=direct&ref=github) · [Shell examples](examples/curl.md) · [Local HTTPS API](docs/API.md) · [Companion protocol](docs/COMPANION.md) · [TvOverlay compatibility](docs/COMPAT.md) · [Build from source](CONTRIBUTING.md)
-- [0.10.0 changes and upgrade notes](CHANGELOG.md#0100) · [Companion apps](https://herald.tbrkr.co/companion?ref=github) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
+- [0.10.1 changes and upgrade notes](CHANGELOG.md#0101) · [Companion apps](https://herald.tbrkr.co/companion?ref=github) · [Privacy policy](docs/PRIVACY.md) · [Apache License 2.0](LICENSE)
 
 [Ask a question or share your setup](https://github.com/iwinties/herald/discussions) · [Tell us how installation went](https://github.com/iwinties/herald/issues/1) · [Report a bug or request a feature](https://github.com/iwinties/herald/issues/new/choose)

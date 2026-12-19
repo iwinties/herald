@@ -3243,7 +3243,8 @@ final class ChipBar extends LinearLayout {
             boolean illustrated = isQuickControl || (!focused && isMotifStatus()
                     && !overrides.containsKey("text_color") && !overrides.containsKey("icon_color")
                     && TextUtils.isEmpty(badgeText));
-            if (illustrated && LookMotif.isActive(resolved) && !overrides.containsKey("background")) {
+            if (illustrated && LookMotif.isActive(resolved)
+                    && (!overrides.containsKey("background") || LookMotif.sharesPanelPalette(row, overrides))) {
                 LookMotif.LiveLevel lv = motifLevelForState(displayedState);
                 String accHex = currentMotifAccent();
                 if (isQuickControl) shape.configureMotifTile(resolved, accHex, slotIndex, focused, lv);
@@ -3439,8 +3440,8 @@ final class ChipBar extends LinearLayout {
         private void setFaceLayout(String layout, boolean left) {
             railLeft = left && isQuickControl && "whisper".equals(LookMotif.motifOf(visual));
             Map<String, Object> own = Settings.object(row.getOrDefault("style", Json.fields()), "style");
-            boolean plain = LookMotif.isActive(visual) && !own.containsKey("background")
-                    && !own.containsKey("text_color") && !own.containsKey("icon_color")
+            boolean plain = LookMotif.isActive(visual) && (LookMotif.sharesPanelPalette(row, own)
+                    || (!own.containsKey("background") && !own.containsKey("text_color") && !own.containsKey("icon_color")))
                     && (iconView == null || iconView instanceof TextView) && TextUtils.isEmpty(badgeText);
             faceLayout = plain ? (isMotifStatus() ? "status" : isQuickControl ? layout : null) : null;
             if (faceLayout != null && faceCanvas == null) faceCanvas = new MotifCanvas();

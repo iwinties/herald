@@ -2,6 +2,10 @@
 optional Quick Controls navigation (look/radial/paged), and older receiver look_motifs_v1 fallback."""
 
 import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import yaml
 
 from fake_herald import action, pair, run, until
 
@@ -63,6 +67,33 @@ async def exercise(hass, east, west, root):
     assert bound["quick_controls_style"]["motif"] == "index", bound
     assert bound["quick_controls_style"]["motif_color"] == "#803AA6", bound
     assert bound["quick_controls_overrides"]["light.lamps"]["style"]["background"] == "#153732", bound
+
+    # A shared background in a Studio export is part of the panel, not a
+    # request to replace every illustrated button with a flat rectangle.
+    state = SimpleNamespace(state="on", attributes={"friendly_name": "Lights", "brightness": 179})
+    for look in pro.MOTIF_LOOKS:
+        motif = look.replace("-", "_")
+        design = {
+            "v": 1, "kind": "controls", "name": "Essentials",
+            "panel": {"layout": "look", "appearance": "quick_control", "dock": "panel", "show_clock": True},
+            "style": {"motif": motif, "background": "#153732", "icon_color": "#64F7E3", "text_color": "#E2EFEE"},
+            "labels": ["Lights", "Porch", "Fan"], "tiles": [{}, {"background": "#803AA6"}, {}],
+        }
+        panel = layout_import.bind_controls(layout_import.parse_design(json.dumps(design), is_pro=True),
+                                            ["light.lamps", "light.porch", "fan.room"], {})
+        def payload(entity):
+            return qc.build_chip_payload(
+                entity, state, "bottom_right", panel["quick_controls_overrides"][entity],
+                appearance=panel["quick_controls_appearance"], bar_style=panel["quick_controls_style"],
+                bar_look=panel["quick_controls_look"],
+            )
+        normal = payload("light.lamps")
+        custom = payload("light.porch")
+        assert normal.get("look") == look, (look, normal)
+        assert normal["style"]["motif"] == motif and normal["style"]["background"] == "#153732"
+        assert custom["look"] == look and custom["style"]["background"] == "#803AA6"
+        assert "motif" not in custom["style"]
+    print("PASS all 30 Studio panels preserve the named Look, group palette and individual background override")
 
     # Free tier refuses motif designs and optional layouts
     for layout in NAV_LAYOUTS:
@@ -171,6 +202,20 @@ async def exercise(hass, east, west, root):
     assert "motif_color" not in (west_chip.get("style") or {}), west_chip
     assert west.settings["display"]["chip_layouts"].get("bottom_right") in ("row", "grid"), west.settings["display"]
     print("PASS Quick Controls fallback: look_motifs_v1 TV gets radial+aperture, older TV falls back cleanly to grid/row without motif keys")
+
+    # Exercise the public example from a default square row on an updated TV.
+    docs = (Path(__file__).parents[2] / "docs/EXAMPLES.md").read_text()
+    snippet = docs.split("### Try the dial or the slats", 1)[1].split("```yaml\n", 1)[1].split("\n```", 1)[0]
+    data = yaml.safe_load(snippet)["data"]
+    data.pop("entity_id")
+    hass.config_entries.async_update_entry(east_entry, options={"quick_controls": ["light.lamps"]})
+    await until(lambda: east.chips.get(chip_id, {}).get("variant") == "square")
+    for look in [data["look"], "louver", "whisper"]:
+        result = await action(hass, "set_quick_controls", device_id=east_dev, **{**data, "look": look})
+        assert result[east_dev]["ok"], result
+        assert east.settings["display"]["chip_layouts"]["bottom_right"] == "look", east.settings["display"]
+        assert east.chips[chip_id]["variant"] == "quick_control" and east.chips[chip_id]["look"] == look
+    print("PASS guide YAML switches a square row to filled Aperture, Louver and Whisper panels")
 
 
 if __name__ == "__main__":

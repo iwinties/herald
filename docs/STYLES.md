@@ -103,57 +103,57 @@ These 30 Pro Looks give cards, status chips and Quick Controls their own shapes 
 
 Use `background` and `opacity` for the base. Set `motif_color`, `motif_secondary_color` or `motif_surface_color` to customize the artwork. Keep `auto` to let the Look choose each color. [Try the three color examples](EXAMPLES.md#recolor-a-sculpted-look-or-use-radial-quick-controls).
 
-Choose `still` for `motif_motion` to stop decorative movement. Choose **Follow Look** for a panel’s layout to use the suggested arrangement, or keep your usual layout. The [API reference](API.md) lists the available motif and navigation options.
+Choose `still` for `motif_motion` to stop decorative movement. Choose **Panel → Layout → Look layout** and **Appearance → Quick Controls cards** to use the suggested arrangement. The final column opens the editable panel for each Look. [Compare six panel examples](QUICK_CONTROLS.md#try-a-sculpted-panel). The [API reference](API.md) lists the available motif and navigation options.
 
 #### Instruments and controls · Pro
 
 | Look | Studio preview | Theme code | Suggested controls |
 |---|---|---|---|
-| [Aperture](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aperture) `aperture` | [![Aperture in Studio](images/looks/studio-aperture.webp)](images/looks/studio-aperture.webp) | `HT-PRME-LENS` | Compass |
-| [Stereo](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.stereo) `stereo` | [![Stereo in Studio](images/looks/studio-stereo.webp)](images/looks/studio-stereo.webp) | `HT-PRME-STRE` | Row |
-| [Louver](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.louver) `louver` | [![Louver in Studio](images/looks/studio-louver.webp)](images/looks/studio-louver.webp) | `HT-PRME-SLAT` | List |
-| [Departures](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.departures) `departures` | [![Departures in Studio](images/looks/studio-departures.webp)](images/looks/studio-departures.webp) | `HT-PRME-FLAP` | List |
-| [Extra Life](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.extra-life) `extra-life` | [![Extra Life in Studio](images/looks/studio-extra-life.webp)](images/looks/studio-extra-life.webp) | `HT-PRME-XLFE` | Row |
-| [Lowlight](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.lowlight) `lowlight` | [![Lowlight in Studio](images/looks/studio-lowlight.webp)](images/looks/studio-lowlight.webp) | `HT-SSET-LWLT` | List |
+| [Aperture](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.aperture) `aperture` | [![Aperture in Studio](images/looks/studio-aperture.webp)](images/looks/studio-aperture.webp) | `HT-PRME-LENS` | [Compass](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.aperture) |
+| [Stereo](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.stereo) `stereo` | [![Stereo in Studio](images/looks/studio-stereo.webp)](images/looks/studio-stereo.webp) | `HT-PRME-STRE` | [Row](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.stereo) |
+| [Louver](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.louver) `louver` | [![Louver in Studio](images/looks/studio-louver.webp)](images/looks/studio-louver.webp) | `HT-PRME-SLAT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.louver) |
+| [Departures](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.departures) `departures` | [![Departures in Studio](images/looks/studio-departures.webp)](images/looks/studio-departures.webp) | `HT-PRME-FLAP` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.departures) |
+| [Extra Life](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.extra-life) `extra-life` | [![Extra Life in Studio](images/looks/studio-extra-life.webp)](images/looks/studio-extra-life.webp) | `HT-PRME-XLFE` | [Row](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.extra-life) |
+| [Lowlight](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.lowlight) `lowlight` | [![Lowlight in Studio](images/looks/studio-lowlight.webp)](images/looks/studio-lowlight.webp) | `HT-SSET-LWLT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.lowlight) |
 
 #### Quiet and practical · Pro
 
 | Look | Studio preview | Theme code | Suggested controls |
 |---|---|---|---|
-| [Index](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.index) `index` | [![Index in Studio](images/looks/studio-index.webp)](images/looks/studio-index.webp) | `HT-PRME-NDEX` | List |
-| [Porcelain](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.porcelain) `porcelain` | [![Porcelain in Studio](images/looks/studio-porcelain.webp)](images/looks/studio-porcelain.webp) | `HT-PRME-PRCL` | Grid |
-| [Whisper](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.whisper) `whisper` | [![Whisper in Studio](images/looks/studio-whisper.webp)](images/looks/studio-whisper.webp) | `HT-PRME-WHSP` | List |
-| [Sidecar](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.sidecar) `sidecar` | [![Sidecar in Studio](images/looks/studio-sidecar.webp)](images/looks/studio-sidecar.webp) | `HT-SSET-SDCR` | List |
-| [Cove](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cove) `cove` | [![Cove in Studio](images/looks/studio-cove.webp)](images/looks/studio-cove.webp) | `HT-SSET-CVEE` | Grid |
-| [Thread](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.thread) `thread` | [![Thread in Studio](images/looks/studio-thread.webp)](images/looks/studio-thread.webp) | `HT-SSET-THRD` | List |
-| [Mist](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.mist) `mist` | [![Mist in Studio](images/looks/studio-mist.webp)](images/looks/studio-mist.webp) | `HT-SSET-MYST` | Grid |
-| [Proof](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.proof) `proof` | [![Proof in Studio](images/looks/studio-proof.webp)](images/looks/studio-proof.webp) | `HT-SSET-PRUF` | List |
-| [Bookmark](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.bookmark) `bookmark` | [![Bookmark in Studio](images/looks/studio-bookmark.webp)](images/looks/studio-bookmark.webp) | `HT-SSET-BKMR` | List |
+| [Index](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.index) `index` | [![Index in Studio](images/looks/studio-index.webp)](images/looks/studio-index.webp) | `HT-PRME-NDEX` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.index) |
+| [Porcelain](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.porcelain) `porcelain` | [![Porcelain in Studio](images/looks/studio-porcelain.webp)](images/looks/studio-porcelain.webp) | `HT-PRME-PRCL` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.porcelain) |
+| [Whisper](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.whisper) `whisper` | [![Whisper in Studio](images/looks/studio-whisper.webp)](images/looks/studio-whisper.webp) | `HT-PRME-WHSP` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.whisper) |
+| [Sidecar](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.sidecar) `sidecar` | [![Sidecar in Studio](images/looks/studio-sidecar.webp)](images/looks/studio-sidecar.webp) | `HT-SSET-SDCR` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.sidecar) |
+| [Cove](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cove) `cove` | [![Cove in Studio](images/looks/studio-cove.webp)](images/looks/studio-cove.webp) | `HT-SSET-CVEE` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.cove) |
+| [Thread](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.thread) `thread` | [![Thread in Studio](images/looks/studio-thread.webp)](images/looks/studio-thread.webp) | `HT-SSET-THRD` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.thread) |
+| [Mist](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.mist) `mist` | [![Mist in Studio](images/looks/studio-mist.webp)](images/looks/studio-mist.webp) | `HT-SSET-MYST` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.mist) |
+| [Proof](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.proof) `proof` | [![Proof in Studio](images/looks/studio-proof.webp)](images/looks/studio-proof.webp) | `HT-SSET-PRUF` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.proof) |
+| [Bookmark](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.bookmark) `bookmark` | [![Bookmark in Studio](images/looks/studio-bookmark.webp)](images/looks/studio-bookmark.webp) | `HT-SSET-BKMR` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.bookmark) |
 
 #### Print and color · Pro
 
 | Look | Studio preview | Theme code | Suggested controls |
 |---|---|---|---|
-| [Satsuma](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.satsuma) `satsuma` | [![Satsuma in Studio](images/looks/studio-satsuma.webp)](images/looks/studio-satsuma.webp) | `HT-SSET-SATS` | Grid |
-| [Bonbon](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.bonbon) `bonbon` | [![Bonbon in Studio](images/looks/studio-bonbon.webp)](images/looks/studio-bonbon.webp) | `HT-PRME-BNBN` | Grid |
-| [Form Club](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.form-club) `form-club` | [![Form Club in Studio](images/looks/studio-form-club.webp)](images/looks/studio-form-club.webp) | `HT-PRME-FRMC` | Row |
-| [Cutout](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cutout) `cutout` | [![Cutout in Studio](images/looks/studio-cutout.webp)](images/looks/studio-cutout.webp) | `HT-PRME-CTUT` | List |
-| [Cobalt](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cobalt) `cobalt` | [![Cobalt in Studio](images/looks/studio-cobalt.webp)](images/looks/studio-cobalt.webp) | `HT-SSET-CBLT` | Grid |
-| [Halftone](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.halftone) `halftone` | [![Halftone in Studio](images/looks/studio-halftone.webp)](images/looks/studio-halftone.webp) | `HT-SSET-HLFT` | List |
-| [Sprint](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.sprint) `sprint` | [![Sprint in Studio](images/looks/studio-sprint.webp)](images/looks/studio-sprint.webp) | `HT-SSET-SPRT` | List |
-| [Fanfare](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.fanfare) `fanfare` | [![Fanfare in Studio](images/looks/studio-fanfare.webp)](images/looks/studio-fanfare.webp) | `HT-PRME-FNFR` | List |
-| [Fringe](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.fringe) `fringe` | [![Fringe in Studio](images/looks/studio-fringe.webp)](images/looks/studio-fringe.webp) | `HT-SSET-FRNG` | List |
+| [Satsuma](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.satsuma) `satsuma` | [![Satsuma in Studio](images/looks/studio-satsuma.webp)](images/looks/studio-satsuma.webp) | `HT-SSET-SATS` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.satsuma) |
+| [Bonbon](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.bonbon) `bonbon` | [![Bonbon in Studio](images/looks/studio-bonbon.webp)](images/looks/studio-bonbon.webp) | `HT-PRME-BNBN` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.bonbon) |
+| [Form Club](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.form-club) `form-club` | [![Form Club in Studio](images/looks/studio-form-club.webp)](images/looks/studio-form-club.webp) | `HT-PRME-FRMC` | [Row](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.form-club) |
+| [Cutout](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cutout) `cutout` | [![Cutout in Studio](images/looks/studio-cutout.webp)](images/looks/studio-cutout.webp) | `HT-PRME-CTUT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.cutout) |
+| [Cobalt](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.cobalt) `cobalt` | [![Cobalt in Studio](images/looks/studio-cobalt.webp)](images/looks/studio-cobalt.webp) | `HT-SSET-CBLT` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.cobalt) |
+| [Halftone](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.halftone) `halftone` | [![Halftone in Studio](images/looks/studio-halftone.webp)](images/looks/studio-halftone.webp) | `HT-SSET-HLFT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.halftone) |
+| [Sprint](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.sprint) `sprint` | [![Sprint in Studio](images/looks/studio-sprint.webp)](images/looks/studio-sprint.webp) | `HT-SSET-SPRT` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.sprint) |
+| [Fanfare](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.fanfare) `fanfare` | [![Fanfare in Studio](images/looks/studio-fanfare.webp)](images/looks/studio-fanfare.webp) | `HT-PRME-FNFR` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.fanfare) |
+| [Fringe](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.fringe) `fringe` | [![Fringe in Studio](images/looks/studio-fringe.webp)](images/looks/studio-fringe.webp) | `HT-SSET-FRNG` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.fringe) |
 
 #### Materials and craft · Pro
 
 | Look | Studio preview | Theme code | Suggested controls |
 |---|---|---|---|
-| [Odeon](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.odeon) `odeon` | [![Odeon in Studio](images/looks/studio-odeon.webp)](images/looks/studio-odeon.webp) | `HT-PRME-DECN` | List |
-| [Koi](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.koi) `koi` | [![Koi in Studio](images/looks/studio-koi.webp)](images/looks/studio-koi.webp) | `HT-PRME-KARP` | List |
-| [Canopy](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.canopy) `canopy` | [![Canopy in Studio](images/looks/studio-canopy.webp)](images/looks/studio-canopy.webp) | `HT-PRME-CNPY` | Grid |
-| [Terrazzo](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.terrazzo) `terrazzo` | [![Terrazzo in Studio](images/looks/studio-terrazzo.webp)](images/looks/studio-terrazzo.webp) | `HT-SSET-TRZZ` | Grid |
-| [Reserve](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.reserve) `reserve` | [![Reserve in Studio](images/looks/studio-reserve.webp)](images/looks/studio-reserve.webp) | `HT-SSET-RSRV` | List |
-| [Selvedge](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.selvedge) `selvedge` | [![Selvedge in Studio](images/looks/studio-selvedge.webp)](images/looks/studio-selvedge.webp) | `HT-SSET-SLVG` | Grid |
+| [Odeon](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.odeon) `odeon` | [![Odeon in Studio](images/looks/studio-odeon.webp)](images/looks/studio-odeon.webp) | `HT-PRME-DECN` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.odeon) |
+| [Koi](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.koi) `koi` | [![Koi in Studio](images/looks/studio-koi.webp)](images/looks/studio-koi.webp) | `HT-PRME-KARP` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.koi) |
+| [Canopy](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.canopy) `canopy` | [![Canopy in Studio](images/looks/studio-canopy.webp)](images/looks/studio-canopy.webp) | `HT-PRME-CNPY` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.canopy) |
+| [Terrazzo](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.terrazzo) `terrazzo` | [![Terrazzo in Studio](images/looks/studio-terrazzo.webp)](images/looks/studio-terrazzo.webp) | `HT-SSET-TRZZ` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.terrazzo) |
+| [Reserve](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.reserve) `reserve` | [![Reserve in Studio](images/looks/studio-reserve.webp)](images/looks/studio-reserve.webp) | `HT-SSET-RSRV` | [List](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.reserve) |
+| [Selvedge](https://herald.tbrkr.co/editor.html?ref=ha_docs#look.selvedge) `selvedge` | [![Selvedge in Studio](images/looks/studio-selvedge.webp)](images/looks/studio-selvedge.webp) | `HT-SSET-SLVG` | [Grid](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.selvedge) |
 
 ### Pattern Looks
 

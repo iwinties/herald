@@ -21,7 +21,7 @@ Dim the lights, check the garage or open a live camera with your TV remote. Quic
 2. Pick an example, name it and drag the preview into position. Use **Next** or the section menu to change spacing, colors, type, focus and buttons.
 3. Try the camera, image and tooltip samples. For Quick Controls, reorder tiles with the handles or arrows. Choose **Individual tiles** to edit just one.
 
-The preview uses sample data and assumes the Glass Look for chips. Your TV’s Look, fonts, video, motion, clipping and live states may differ.
+Studio uses sample data. Controls without a named Look use Glass as their starting point. Your TV’s Look, fonts, video, motion, clipping and live states may differ.
 
 When private review is on, Studio can save your design and control labels in [private examples](PRIVACY.md#private-studio-examples) for up to 30 days. Choose **Keep local** before editing to stop new examples from this browser. Listing a theme publicly is a separate choice in Home Assistant.
 
@@ -47,11 +47,21 @@ Studio hosts Latin samples. It may substitute fonts for unlisted families, missi
 
 Browse the [theme gallery](https://herald.tbrkr.co/themes.html) or enter a code such as `HT-XXXX-XXXX`. Select a Look and choose **Full TV** to check placement or **Close-up** for detail. The first page of **Featured** shows Aperture, Aurora Glass, Index, Porcelain, Stereo and Satsuma. Whisper opens the next page. **Edit a copy** opens your own draft.
 
-For a new panel, try **Index**, **Aperture**, **Stereo**, **Louver**, **Whisper** or **Departures** in **Try a tile style**. Choose **Follow Look** to use its suggested arrangement. With a left dock, Whisper keeps the icons on the left and opens the selected control to the right. Cove shows a flat line at zero. Sprint uses a straight tab for an idle control. Focus and the current value are separate.
+### Try a sculpted panel
 
-**Free TV Looks** includes all 10 Free Looks. Editable copies leave out Pro effects such as blur, just as copies on the TV do. Selecting the original on your TV uses no import. **TV Looks** offers all 64 Pro presets, including 30 sculpted designs with motif colors, stillness controls and optional `look`, `radial` or `paged` Quick Controls navigation. The [16 light effects and five button finishes](STYLES.md#background-light) appear on cards. Their colors and typography carry over to controls. In Quick Controls, **Try a tile style** applies those colors, patterns and text settings to your existing layout. It keeps your labels, tile order and individual overrides.
+Open a picture to edit the four sample controls in Studio. These screenshots use **Mixed with focus** at close range. Tap a control to move focus. Switch to **TV scale** to see how much of the picture the panel will cover.
 
-Use **Colors & frame** to change the group palette or mix a custom accent. This updates the background, text, focus, tooltips and state colors. Your per-tile overrides still win. Chips and panels stay still. [Glass edge](STYLES.md#glass-edge) and animated backgrounds are for cards.
+| Index · file tabs | Aperture · dial | Stereo · level meter |
+|---|---|---|
+| [![Index panel](images/looks/controls-index.webp)](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.index) | [![Aperture panel](images/looks/controls-aperture.webp)](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.aperture) | [![Stereo panel](images/looks/controls-stereo.webp)](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.stereo) |
+| **Louver · overlapping slats** | **Whisper · side rail** | **Departures · split flaps** |
+| [![Louver panel](images/looks/controls-louver.webp)](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.louver) | [![Whisper panel](images/looks/controls-whisper.webp)](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.whisper) | [![Departures panel](images/looks/controls-departures.webp)](https://herald.tbrkr.co/editor.html?ref=ha_docs#controls.departures) |
+
+In **Quick Controls → Start**, choose a sculpted Look to try it with your own labels. On a new panel Studio selects **Look layout**, **Quick Controls cards** and a **Panel** backdrop. The design code includes those settings. A saved layout or tile appearance takes priority. Choose **Use … layout** under the preview to switch to the recommended arrangement. For a tile with its own variant, choose **Individual tiles → Variant → Inherit**. **Undo** restores the previous design.
+
+**Notification Looks** includes 10 Free and 64 Pro Looks. The [30 sculpted Looks](STYLES.md#sculpted-looks) have custom layouts, focus states and icons. The [light and glass effects](STYLES.md#background-light) appear on notification cards. On new panels Studio pairs the darker palettes with a vertical list and the lighter ones with a row of square tiles. Your own layout takes priority. Use **See card effect** for the full notification.
+
+Use **Colors & frame** to change the group palette or mix a custom accent. This updates the background, text, focus, tooltips and state colors. Your per-tile overrides still win. Choose **Still** under **Motif motion** to pause decorative movement. [Glass edge](STYLES.md#glass-edge) and animated backgrounds are for cards.
 
 In **Colors & frame**, set a [pattern or edge stripe](STYLES.md#patterns-and-stripes) for the whole set. Under **Individual tiles**, select one control and change its pattern or stripe. Choose **Inherit** to match the other tiles. A named TV Look can style the dock too.
 
@@ -175,7 +185,7 @@ These settings apply to Quick Controls separately from your other status chips.
 |---|---|---|
 | **Look** | Match TV status chips, pick one of [74 built-in Looks](STYLES.md#named-looks) or use a custom Look. It sets the dock background, border, title, tiles, focus ring, corners, font and tooltips. With Pro, try `quick-controls` for slate and ice blue or one of the 30 sculpted Looks. | Match TV status chips |
 | **HUD position** | `bottom_right`, `bottom`, `bottom_left`, `top_right`, `top`, `top_left` | `bottom_right` |
-| **Bar layout** | `row`, `column`, `auto` or `grid` (Pro). A grid has two columns on the sides or two rows at the top and bottom. | `row` (Free) or `grid` (Pro) |
+| **Bar layout** | Choose `look` for a sculpted layout, `radial` for a dial or `paged` for four controls per page. These require Pro and work best with `appearance: quick_control`. Other choices include `row`, `column`, `auto` and `grid` (Pro). A grid has two columns on the sides or two rows at the top and bottom. | `row` (Free) or `grid` (Pro) |
 | **Dock backdrop** | `scrim` (dark backdrop), `none` (floating) or `panel` (rounded panel, Pro) | `scrim` (Free) or `panel` (Pro) |
 | **Panel title** | One line, up to 40 characters. Leave blank to hide it. | Blank |
 | **Show clock in panel header** | Show the clock opposite the title using the TV’s `clock_format`. | Off |
