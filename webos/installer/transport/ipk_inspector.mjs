@@ -292,6 +292,48 @@ function validateAndNormalizeTarPath(rawPath, typeflag) {
   return normalized;
 }
 
+// The installer and catalog must agree on which path each member represents.
+// Accept local paths and ordinary metadata, never link, global path or size overrides.
+export function parsePaxRecords(data, typeflag) {
+  if (data.length === 0 || data.length > 65_536) {
+    throw createInspectorError("IPK_TAR_INVALID", "Invalid PAX header size");
+  }
+  const records = Object.create(null);
+  let bytePos = 0;
+  while (bytePos < data.length) {
+    const spaceIdx = data.indexOf(0x20, bytePos);
+    if (spaceIdx === -1) {
+      throw createInspectorError("IPK_TAR_INVALID", "Malformed PAX extended header record");
+    }
+    const lenStr = data.subarray(bytePos, spaceIdx).toString("latin1");
+    if (!/^\d+$/.test(lenStr)) {
+      throw createInspectorError("IPK_TAR_INVALID", `Invalid PAX record length: ${lenStr}`);
+    }
+    const byteLen = Number.parseInt(lenStr, 10);
+    if (byteLen <= lenStr.length + 2 || bytePos + byteLen > data.length) {
+      throw createInspectorError("IPK_TAR_INVALID", "Invalid or truncated PAX record length");
+    }
+    if (data[bytePos + byteLen - 1] !== 0x0a) {
+      throw createInspectorError("IPK_TAR_INVALID", "PAX record missing trailing newline");
+    }
+    const body = data.subarray(spaceIdx + 1, bytePos + byteLen - 1).toString("utf8");
+    const eqIdx = body.indexOf("=");
+    if (eqIdx === -1) {
+      throw createInspectorError("IPK_TAR_INVALID", "PAX record missing '=' delimiter");
+    }
+    const key = body.slice(0, eqIdx);
+    const val = body.slice(eqIdx + 1);
+    if (Object.hasOwn(records, key) || !/^(?:path|mtime|ctime|atime|uid|gid|uname|gname)$/.test(key) ||
+        (key === "path" && (typeflag !== "x" || !val || Buffer.byteLength(val) > MAX_LONGLINK_BYTES)) ||
+        /[\0\r\n\ufffd]/.test(val)) {
+      throw createInspectorError("IPK_UNSAFE_ENTRY", "Unsupported or ambiguous PAX record");
+    }
+    records[key] = val;
+    bytePos += byteLen;
+  }
+  return records;
+}
+
 /**
  * Parse a USTAR / GNU-LongLink `tar` buffer with strict safety bounds.
  *
@@ -316,13 +358,14 @@ export function parseTarArchive(buffer, options = {}) {
   let offset = 0;
   let totalPayloadBytes = 0;
   let pendingLongName = null;
+  let pendingPax = null;
 
   while (offset < buf.length) {
     if (isZeroBlock(buf, offset)) {
-      if (pendingLongName !== null) {
+      if (pendingLongName !== null || pendingPax !== null) {
         throw createInspectorError(
           "IPK_TAR_INVALID",
-          "Dangling GNU LongLink header before end of tar archive",
+          "Dangling tar extended header before end of tar archive",
         );
       }
       // Verify all trailing blocks are zero-filled so no smuggled data follows EOF blocks.
@@ -356,8 +399,18 @@ export function parseTarArchive(buffer, options = {}) {
       );
     }
 
+    if (typeflag === "x" || typeflag === "g") {
+      if (pendingLongName !== null || pendingPax !== null) {
+        throw createInspectorError("IPK_TAR_INVALID", "Conflicting tar extended headers");
+      }
+      const records = parsePaxRecords(buf.subarray(dataStart, dataEnd), typeflag);
+      if (typeflag === "x") pendingPax = records;
+      offset = nextOffset;
+      continue;
+    }
+
     if (typeflag === "L") {
-      if (pendingLongName !== null) {
+      if (pendingLongName !== null || pendingPax !== null) {
         throw createInspectorError(
           "IPK_TAR_INVALID",
           "Consecutive GNU LongLink headers are not permitted",
@@ -427,6 +480,11 @@ export function parseTarArchive(buffer, options = {}) {
       rawPath = prefix.length > 0 ? `${prefix}/${namePart}` : namePart;
     }
 
+    if (pendingPax?.path) {
+      validateAndNormalizeTarPath(rawPath, typeflag);
+      rawPath = pendingPax.path;
+    }
+    pendingPax = null;
     const normalizedPath = validateAndNormalizeTarPath(rawPath, typeflag);
 
     if (typeflag === "0") {
@@ -461,10 +519,10 @@ export function parseTarArchive(buffer, options = {}) {
     offset = nextOffset;
   }
 
-  if (pendingLongName !== null) {
+  if (pendingLongName !== null || pendingPax !== null) {
     throw createInspectorError(
       "IPK_TAR_INVALID",
-      "Dangling GNU LongLink header at end of tar archive",
+      "Dangling tar extended header at end of tar archive",
     );
   }
 

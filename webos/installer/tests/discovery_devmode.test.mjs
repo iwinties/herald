@@ -1152,6 +1152,18 @@ test("TvProfileStore enforces 0700/0600 permissions, tvId validation, symlink re
 // 4. session_renewer.mjs: DevModeSessionClient + DevModeRenewalScheduler
 // ---------------------------------------------------------------------------
 
+test("LG success codes are optional and explicit errors still win", async () => {
+  const client = new DevModeSessionClient();
+  for (const [result, errorCode, ok] of [
+    ["success", undefined, true], ["success", 0, true], ["success", "200", true],
+    ["success", "401", false], ["failure", undefined, false],
+  ]) {
+    client._callEndpoint = async () => ({ result, errorCode, errorMsg: "01:00:00" });
+    assert.equal((await client.checkSession("validToken123456")).ok, ok);
+    assert.equal((await client.renewSession("validToken123456")).ok, ok);
+  }
+});
+
 test("validateSessionToken, parseRemainTime, and DevModeSessionClient endpoint URL guards", () => {
   assert.equal(
     DEVMODE_SESSION_ENDPOINTS.checkUrl,

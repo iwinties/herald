@@ -14,7 +14,9 @@
  */
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
+import https from "node:https";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -359,6 +361,22 @@ describe("ipk_inspector", () => {
     assert.throws(() => parseArArchive(ar.subarray(0, 20)), { code: "IPK_AR_INVALID" });
   });
 
+  test("PAX paths are local, bounded and subject to the regular archive checks", () => {
+    const pax = (body, typeflag = "x") => {
+      const record = " " + body + "\n";
+      let len = Buffer.byteLength(record);
+      while (len !== Buffer.byteLength(len + record)) len = Buffer.byteLength(len + record);
+      return { name: "PaxHeader", typeflag, data: Buffer.from(len + record) };
+    };
+    const file = { name: "fallback", data: Buffer.from("ok") };
+    const entries = parseTarArchive(buildTarBuffer([pax("path=usr/long"), file, file]));
+    assert.deepEqual(entries.map(e => e.name), ["usr/long", "fallback"]);
+    for (const bad of [pax("path=../outside"), pax("path=usr/bad", "g"), pax("size=7"), pax("linkpath=usr")]) {
+      assert.throws(() => parseTarArchive(buildTarBuffer([bad, file])));
+    }
+    assert.throws(() => parseTarArchive(buildTarBuffer([pax("path=usr/file")])), { code: "IPK_TAR_INVALID" });
+  });
+
   test("parseTarArchive supports POSIX prefix and GNU LongLink", () => {
     const longPath =
       "./usr/palm/applications/co.tbrkr.herald/assets/deep/nested/directory/with/a/very-long-filename-exceeding-one-hundred-characters-0123456789.txt";
@@ -585,7 +603,7 @@ describe("release_client", () => {
     server = http.createServer((req, res) => {
       const urlPath = req.url || "/";
 
-      if (urlPath === "/repos/iwinties/herald/releases" || urlPath === "/repos/iwinties/herald/releases/tags/v0.2.0") {
+      if (urlPath === "/repos/iwinties/herald/releases?per_page=10&page=1" || urlPath === "/repos/iwinties/herald/releases/tags/v0.2.0") {
         const payload = [
           {
             tag_name: "v0.3.0-draft",
@@ -728,6 +746,30 @@ describe("release_client", () => {
     );
   });
 
+  test("release discovery revalidates metadata and skips nonnumeric IPK names across pages", async () => {
+    const requests = [];
+    const local = http.createServer((req, res) => {
+      requests.push(req.headers["if-none-match"] || req.url);
+      if (req.headers["if-none-match"] === '"first"') {
+        res.writeHead(304);
+        res.end();
+        return;
+      }
+      const first = req.url.endsWith("page=1");
+      if (first) res.setHeader("ETag", '"first"');
+      const name = first ? "co.tbrkr.herald_0.3.0-rc1_all.ipk" : "co.tbrkr.herald_0.3.0_all.ipk";
+      res.end(JSON.stringify(Array(first ? 10 : 1).fill({ tag_name: "test-preview", prerelease: true,
+        assets: [{ name, browser_download_url: baseUrl + "/cdn/" + name, size: 1200 }] })));
+    });
+    await new Promise(resolve => local.listen(0, "127.0.0.1", resolve));
+    try {
+      const client = new HeraldWebosReleaseClient({ allowLoopbackHttp: true, apiBaseUrl: "http://127.0.0.1:" + local.address().port });
+      for (let i = 0; i < 2; i++) assert.equal((await client.fetchLatestRelease()).assetName, "co.tbrkr.herald_0.3.0_all.ipk");
+      assert.equal(requests[2], '"first"');
+      assert.match(requests[1], /page=2$/);
+    } finally { local.close(); }
+  });
+
   test("a missing exact tag retains RELEASE_NOT_FOUND without hiding other HTTP failures", async () => {
     const client = new HeraldWebosReleaseClient({ apiBaseUrl: baseUrl, allowLoopbackHttp: true });
     await assert.rejects(client.fetchLatestRelease({ tag: "v99.99.99" }), { code: "RELEASE_NOT_FOUND" });
@@ -852,6 +894,191 @@ describe("release_client", () => {
 // ---------------------------------------------------------------------------
 
 describe("homebrew_scripts", () => {
+  test("writable Homebrew release uses only the verified private bytes across a source replacement", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-release-"));
+    const service = path.join(dir, HERALD_SERVICE_ID);
+    const runDir = path.join(dir, "run");
+    const parent = path.join(dir, "homebrew");
+    const wrapper = path.join(parent, "run-js-service");
+    const hook = path.join(dir, "hook");
+    const stock = path.join(dir, "stock");
+    const calls = path.join(dir, "calls");
+    const snapshot = path.join(runDir, "verified-run-js-service");
+    const pidFile = path.join(runDir, "herald-receiver.pid");
+    const run = action => spawnSync(hook, [action], {
+      encoding: "utf8", timeout: 15_000, env: { ...process.env, PATH: dir + ":" + process.env.PATH },
+    });
+    const sample = [
+      "#!/bin/sh",
+      'test "$1" = -n && test "$2" = "$PWD" || exit 2',
+      'printf "%s %s\\n" "$0" "$(stat -c %a "$0")" >> "' + calls + '"',
+      "exec node -e 'process.title = \"co.tbrkr.herald.service\"; setInterval(() => {}, 1000)'",
+    ].join("\n");
+    const digest = crypto.createHash("sha256").update(sample).digest("hex");
+    const changed = '#!/bin/sh\necho changed >> "' + calls + '"\nexit 1\n';
+    try {
+      fs.mkdirSync(parent);
+      fs.mkdirSync(service);
+      fs.writeFileSync(path.join(service, "service.js"), "// stub");
+      fs.writeFileSync(stock, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      fs.writeFileSync(wrapper, sample);
+      fs.chmodSync(parent, 0o777);
+      fs.chmodSync(wrapper, 0o777);
+      // Swap the original after validation and before exec, without timing assumptions.
+      fs.writeFileSync(path.join(dir, "nohup"), '#!/bin/sh\ncp "' + dir + '/changed" "' + wrapper +
+        '"\nexec "$@"\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(dir, "changed"), changed);
+      fs.writeFileSync(path.join(dir, "luna-send"), '#!/bin/sh\necho luna >> "' + calls +
+        '"\necho \'{"returnValue":true,"ok":true}\'\n', { mode: 0o755 });
+      fs.writeFileSync(path.join(service, "package.json"), JSON.stringify({ name: HERALD_SERVICE_ID, version: "0.2.0" }));
+      fs.writeFileSync(hook, INITD_HERALD_RECEIVER_SCRIPT
+        .replace("c4a05eb8a57732bded081c22d3e33d4cdb8bf6a5104e6b167773b8c715c77ae3", digest)
+        .replace(/^TRUST_ROOT=.*$/m, 'TRUST_ROOT="' + dir + '"')
+        .replace("/proc/net/tcp /proc/net/tcp6", "/dev/null")
+        .replace(/^HBC_RUNNER=.*$/m, 'HBC_RUNNER="' + wrapper + '"')
+        .replace(/^RUNNER=.*$/m, 'RUNNER="' + stock + '"')
+        .replace(/^RUN_DIR=.*$/m, 'RUN_DIR="' + runDir + '"')
+        .replace(/^SERVICE_DIR=.*$/m, 'SERVICE_DIR="' + service + '"'), { mode: 0o755 });
+      const start = run("start");
+      assert.equal(start.status, 0, start.stderr);
+      assert.equal(fs.readFileSync(wrapper, "utf8"), changed);
+      assert.equal(fs.readFileSync(calls, "utf8"), snapshot + " 500\n");
+      assert.equal(fs.existsSync(snapshot), false);
+      assert.equal(run("status").status, 0);
+      assert.equal(run("stop").status, 0);
+      assert.equal(fs.existsSync(pidFile), false);
+      fs.writeFileSync(wrapper, sample + "\n");
+      assert.equal(run("start").status, 1);
+      fs.writeFileSync(wrapper, sample);
+      fs.chmodSync(stock, 0o777);
+      assert.equal(run("start").status, 1);
+      assert.equal(fs.readFileSync(calls, "utf8"), snapshot + " 500\nluna\nluna\n");
+      assert.equal(fs.existsSync(snapshot), false);
+    } finally {
+      if (fs.existsSync(pidFile)) run("stop");
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("Luna boot survives a permission reset, verifies TLS and stays passive on status and stop", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-luna-"));
+    const runDir = path.join(dir, "run");
+    const wrapperDir = path.join(dir, "homebrew");
+    const wrapper = path.join(wrapperDir, "run-js-service");
+    const service = path.join(dir, HERALD_SERVICE_ID);
+    const hook = path.join(dir, "boot");
+    const log = path.join(runDir, "herald-receiver.log");
+    const calls = path.join(dir, "calls");
+    const readCalls = () => fs.readFileSync(calls, "utf8").trim().split("\n").filter(Boolean);
+    const run = (action, env = {}) => promisify(execFile)(hook, action ? [action] : [], {
+      env: { ...process.env, PATH: dir + ":" + process.env.PATH, ...env }, timeout: 24_000,
+    });
+    let server;
+    try {
+      fs.mkdirSync(wrapperDir);
+      fs.mkdirSync(service);
+      fs.writeFileSync(calls, "");
+      fs.writeFileSync(path.join(service, "service.js"), "// stub");
+      fs.writeFileSync(path.join(service, "package.json"), JSON.stringify({name: HERALD_SERVICE_ID, version: "0.2.0"}));
+      fs.writeFileSync(wrapper, '#!/bin/sh\necho wrapper >> "' + calls + '"\nexit 1\n', { mode: 0o755 });
+      fs.chmodSync(wrapper, 0o777);
+      fs.chmodSync(wrapperDir, 0o777);
+      fs.writeFileSync(path.join(dir, "luna-send"), [
+        "#!/bin/sh",
+        'echo "$*" >> "' + calls + '"',
+        'if [ "$(wc -l < "' + calls + '")" -lt "${READY_ON_CALL:-0}" ]; then exit 1; fi',
+        'cat "' + dir + '/reply"',
+      ].join("\n"), { mode: 0o755 });
+      const shell = INITD_HERALD_RECEIVER_SCRIPT
+        .replace(/^SERVICE_DIR=.*$/m, 'SERVICE_DIR="' + service + '"')
+        .replace(/^HBC_RUNNER=.*$/m, 'HBC_RUNNER="' + wrapper + '"')
+        .replace(/^RUNNER=.*$/m, 'RUNNER="' + dir + '/missing"')
+        .replace(/^RUN_DIR=.*$/m, 'RUN_DIR="' + runDir + '"')
+        .replace(/^TRUST_ROOT=.*$/m, 'TRUST_ROOT="' + dir + '"')
+        .replace("/proc/net/tcp /proc/net/tcp6", '"' + dir + '/tcp"')
+        .replace(/^check_owner\(\) \{/m, [
+          'stat() {',
+          '  if [ "$3" = "' + wrapper + '" ] && [ -n "${MOCK_OWNER:-}" ] && [ "$2" = "%u" ]; then',
+          '    echo "$MOCK_OWNER"',
+          '  else command stat "$@"; fi',
+          '}',
+          'check_owner() {',
+        ].join("\n"));
+      fs.writeFileSync(hook, shell, {mode: 0o755});
+      await promisify(execFile)("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256",
+        "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", "key", "-out", "cert"], { cwd: dir });
+      const cert = fs.readFileSync(path.join(dir, "cert"));
+      const pin = crypto.createHash("sha256").update(new crypto.X509Certificate(cert).raw).digest("hex");
+      const info = { ok: true, app: "herald", edition: "webos", version: "0.2.0", id: "tv-a", cert_sha256: pin };
+      server = https.createServer({ cert, key: fs.readFileSync(path.join(dir, "key")) }, (req, res) => {
+        assert.equal(req.url, "/v1/info");
+        res.end(JSON.stringify(info));
+      });
+      await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+      const reply = { returnValue: true, ok: true, id: info.id, port: server.address().port, cert_sha256: pin };
+      const respond = r => fs.writeFileSync(path.join(dir, "reply"), JSON.stringify(r));
+      respond(reply);
+      const started = await run("start", { MOCK_OWNER: "1001" });
+      assert.match(started.stdout, /running \(Luna\)/);
+      assert.match(fs.readFileSync(log, "utf8"), /1001.*777.*Luna/);
+      assert.equal(fs.statSync(log).mode & 0o777, 0o600);
+      assert.equal(fs.existsSync(path.join(runDir, "herald-receiver.pid")), false);
+      assert.match((await run("status")).stdout, /running \(Luna\)/);
+      await run("start");
+      assert.deepEqual(readCalls(), ["-n 1 luna://" + HERALD_SERVICE_ID + "/status {}"]);
+      info.version = "0.1.3";
+      await assert.rejects(run("status"), { code: 3 });
+      info.version = "0.2.0";
+      info.ok = 1;
+      await assert.rejects(run("status"), { code: 3 });
+      info.ok = true;
+      info.cert_sha256 = pin.toUpperCase();
+      fs.writeFileSync(path.join(dir, "tcp"), "0: 00000000:1F2B 00000000:0000 0A\n");
+      assert.match((await run("restart")).stdout, /running \(Luna\)/);
+      assert.match((await run("stop")).stdout, /left running/);
+      assert.match((await run("status")).stdout, /running \(Luna\)/);
+      fs.writeFileSync(path.join(dir, "tcp"), "");
+      assert.equal(readCalls().length, 1, "status and stop never wake the service");
+      assert.ok(server.listening);
+      fs.rmSync(runDir, { recursive: true });
+      await run("start"); // Owner is now trusted, mode reset to 0777 at boot.
+      assert.match(fs.readFileSync(log, "utf8"), /777.*Luna/);
+      fs.chmodSync(wrapper, 0o755);
+      fs.rmSync(path.join(runDir, "luna.json"));
+      await run("restart"); // Parent alone remains writable.
+      assert.match(fs.readFileSync(log, "utf8"), /homebrew .*777.*Luna/);
+      assert.equal(readCalls().length, 3);
+      fs.rmSync(path.join(runDir, "luna.json"));
+      fs.writeFileSync(path.join(dir, "tcp"), "0: 00000000:1F2B 00000000:0000 0A\n");
+      await assert.rejects(run("start"), { code: 4 });
+      assert.equal(readCalls().length, 3, "an existing listener must never be adopted");
+      fs.writeFileSync(path.join(dir, "tcp"), "");
+      respond({ ...reply, cert_sha256: "0".repeat(64) });
+      await assert.rejects(run("start"), { code: 1 });
+      await assert.rejects(run("status"), { code: 3 });
+      assert.match(fs.readFileSync(log, "utf8"), /HTTPS/);
+      assert.ok(readCalls().every(line => line.startsWith("-n 1 luna://")));
+      assert.equal(fs.statSync(wrapperDir).mode & 0o777, 0o777);
+      assert.equal(fs.statSync(wrapper).mode & 0o777, 0o755);
+      respond({returnValue: false, errorText: "test bus details"});
+      const before = readCalls().length;
+      await assert.rejects(run("start"), { code: 1 });
+      assert.equal(readCalls().length, before + 5, "denied activation is bounded");
+      assert.doesNotMatch(fs.readFileSync(log, "utf8"), /test bus details/);
+      respond(reply);
+      const ready = readCalls().length + 4;
+      await run("start", { READY_ON_CALL: String(ready) });
+      assert.equal(readCalls().length, ready, "retry through three immediate bus failures");
+      assert.equal(fs.statSync(path.join(runDir, "luna.json")).mode & 0o777, 0o600);
+      await new Promise(resolve => server.close(resolve));
+      await assert.rejects(run("status"), { code: 3 });
+      assert.equal(readCalls().length, ready, "a stale receipt must not wake the receiver");
+    } finally {
+      if (server) server.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("listener guard checks the default port even without Node or valid settings and honors custom ports", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-listener-"));
     try {
@@ -892,7 +1119,7 @@ describe("homebrew_scripts", () => {
     const system = path.join(dir, "stock");
     const script = path.join(dir, "hook");
     const pidFile = path.join(runtime, "herald-receiver.pid");
-    const run = (...args) => spawnSync(script, args, { encoding: "utf8", timeout: 20_000 });
+    const run = (action = "start") => spawnSync(script, [action], { encoding: "utf8", timeout: 20_000 });
     let child;
     try {
       fs.mkdirSync(service);
@@ -901,6 +1128,7 @@ describe("homebrew_scripts", () => {
       const sockets = path.join(dir, "tcp");
       fs.writeFileSync(sockets, "");
       fs.writeFileSync(script, INITD_HERALD_RECEIVER_SCRIPT
+        .replace(/^TRUST_ROOT=.*$/m, 'TRUST_ROOT="' + dir + '"')
         .replace("/proc/net/tcp /proc/net/tcp6", '"' + sockets + '"')
         .replace(/^HBC_RUNNER=.*$/m, 'HBC_RUNNER="' + runner + '"')
         .replace(/^RUNNER=.*$/m, 'RUNNER="' + system + '"')
@@ -940,7 +1168,10 @@ describe("homebrew_scripts", () => {
       const lock = path.join(runtime, "control.lock");
       fs.mkdirSync(lock);
       assert.match(run("start").stderr, /in progress/);
-      fs.rmdirSync(lock);
+      const owner = path.join(lock, "owner.99999999.1");
+      fs.mkdirSync(owner);
+      assert.equal(run("stop").status, 0);
+      assert.equal(fs.existsSync(lock), false, "reclaims only a confirmed stale lock");
       fs.writeFileSync(runner, [
         "#!/bin/sh",
         'test "$1" = -n && test "$2" = "$PWD" || exit 2',
@@ -958,7 +1189,7 @@ describe("homebrew_scripts", () => {
       assert.equal(fs.statSync(runtime).mode & 0o777, 0o700);
       assert.equal(run("status").status, 0, start.stderr);
       assert.equal(start.status, 0, start.stderr);
-      const again = spawnSync("sh", ["-c", 'exec "$1" >&-', "test", script], { encoding: "utf8", timeout: 20_000 });
+      const again = spawnSync("sh", ["-c", 'exec "$1" start >&-', "test", script], { encoding: "utf8", timeout: 20_000 });
       assert.equal(again.status, 0, again.stderr);
       assert.equal(run("start").status, 0);
       assert.equal(fs.readFileSync(pidFile, "utf8"), record);
@@ -1053,6 +1284,7 @@ function createMockSshHarness(harnessDir) {
   const mockSftpPath = path.join(harnessDir, "mock-sftp");
 
   const mockSshSource = `#!/usr/bin/env node
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -1112,6 +1344,7 @@ if (remoteCmd === "cat /var/luna/preferences/devmode_enabled") {
   process.exit(0);
 }
 
+if (remoteCmd.includes("chmod 1777")) process.exit(0);
 if (remoteCmd.includes("chmod 0644")) {
   const filename = remoteCmd.split("'")[1];
   fs.chmodSync(path.join(REMOTE_ROOT, filename), 0o644);
@@ -1119,7 +1352,7 @@ if (remoteCmd.includes("chmod 0644")) {
 }
 if (remoteCmd.includes("echo standard")) {
   const hook = path.join(REMOTE_ROOT, "var/lib/webosbrew/init.d/herald-receiver");
-  const digest = fs.existsSync(hook) ? require("crypto").createHash("sha256").update(fs.readFileSync(hook)).digest("hex") : "absent";
+  const digest = fs.existsSync(hook) ? crypto.createHash("sha256").update(fs.readFileSync(hook)).digest("hex") : "absent";
   process.stdout.write(digest + "\\nelevated\\n");
   process.exit(0);
 }
@@ -1132,7 +1365,7 @@ if (remoteCmd.includes("elevate-service")) {
 // Handle init.d chmod + restart
 if (remoteCmd.includes("/var/lib/webosbrew/init.d/herald-receiver") && remoteCmd.includes("restart")) {
   const mapped = path.join(REMOTE_ROOT, "var/lib/webosbrew/init.d/herald-receiver");
-  const tmp = /herald-receiver[.]tmp-[a-f0-9]+/.exec(remoteCmd);
+  const tmp = /[.]herald-receiver[.]tmp-[a-f0-9]+/.exec(remoteCmd);
   if (tmp) fs.renameSync(path.join(path.dirname(mapped),tmp[0]), mapped);
   if (!fs.existsSync(mapped)) {
     process.stderr.write("init.d script not uploaded\\n");
@@ -1146,7 +1379,7 @@ if (remoteCmd.includes("/var/lib/webosbrew/init.d/herald-receiver") && remoteCmd
 // Handle init.d status
 if (remoteCmd.includes("/var/lib/webosbrew/init.d/herald-receiver") && remoteCmd.includes("status")) {
   if (state.initdStatusRunning) {
-    process.stdout.write("herald-receiver: running (pid 4242)\\n");
+    process.stdout.write(state.lunaManaged ? "herald-receiver: running (Luna)\\n" : "herald-receiver: running (pid 4242)\\n");
     process.exit(0);
   }
   process.stdout.write("herald-receiver: stopped\\n");
@@ -1521,6 +1754,11 @@ describe("ssh_transport", () => {
   });
 
   test("Luna status numbers are operation-specific and errors take precedence", () => {
+    for (const event of [{ errorCode: 401 }, { details: { errorCode: 403 } }]) {
+      assert.equal(classifyLunaInstallOutput([{ statusValue: 30, ...event }]).ok, false);
+    }
+    assert.equal(classifyLunaInstallOutput([{ details: { reason: "FAILED_IPKG_INSTALL", errorCode: -5 } }]).code,
+      SSH_ERROR_CODES.INSUFFICIENT_STORAGE);
     for (const statusValue of [22, 23, 24]) assert.equal(classifyLunaInstallOutput([{ statusValue }]).ok, false);
     assert.equal(classifyLunaRemoveOutput([{ statusValue: 31 }]).ok, true);
     assert.equal(classifyLunaRemoveOutput([{ statusValue: 31, returnValue: false }]).ok, false);
@@ -1678,6 +1916,16 @@ describe("ssh_transport", () => {
     assert.equal(await transport.checkReceiverRuntime({ requireNode: false }), null);
     output = "v12.21.0";
     assert.equal(await transport.checkReceiverRuntime(), output);
+    output = "TV shell notice\nv16.20.2-webos";
+    assert.equal(await transport.checkReceiverRuntime(), "v16.20.2-webos");
+    output = "v12.21.0+lg1";
+    assert.equal(await transport.checkReceiverRuntime(), output);
+    output = "v12.20.0-webos";
+    await assert.rejects(transport.checkReceiverRuntime(), { code: "UNSUPPORTED_RUNTIME" });
+    for (const warning of ["missing", "failsafe"]) {
+      output = "absent\n" + warning + "\nelevated";
+      assert.match((await transport.inspectRootedSetup()).bootWarning, /Homebrew/);
+    }
     output = "custom\nstandard";
     await assert.rejects(transport.installBootInitScript(), /left untouched/);
     await assert.rejects(transport.removeBootInitScript("custom"), /unverified/);
@@ -1701,6 +1949,15 @@ describe("ssh_transport", () => {
       return { events: [{ returnValue: true, apps: [app] }], stderr: "" };
     };
     const listing = await transport.listApps();
+    transport._runSsh = async (cmd, options) => {
+      if (cmd.includes("elevate-service")) {
+        assert.equal(options.timeoutMs, 90000);
+        assert.match(cmd, /cryptofs/);
+        throw Object.assign(new Error("simulated timeout"), { code: "CONNECTION_TIMEOUT" });
+      }
+      return { exitCode: 0, stdout: "absent\nready\nelevated", stderr: "" };
+    };
+    assert.equal((await transport.elevateHeraldService()).verifiedAfterTimeout, true);
     assert.equal(listing.apps[0].version, "0.1.3");
     assert.equal(listing.source, "luna://com.webos.applicationManager/listApps");
   });
@@ -1749,11 +2006,55 @@ describe("ssh_transport", () => {
     assert.equal(fs.readFileSync(uploadedInitd, "utf8"), INITD_HERALD_RECEIVER_SCRIPT);
     assert.equal(fs.statSync(uploadedInitd).mode & 0o777, 0o755);
 
+    harness.updateState({ lunaManaged: true });
+    assert.equal((await transport.installBootInitScript()).statusOutput, "herald-receiver: running (Luna)");
     // Fails closed if init.d status reports stopped
     harness.updateState({ initdStatusRunning: false });
     await assert.rejects(() => transport.installBootInitScript(), {
       code: SSH_ERROR_CODES.INSTALL_FAILED,
     });
+  });
+
+  test("recognizes the 0.11.0 hook and stages an atomic, consent-checked upgrade without restart", async () => {
+    const transport = new WebosSshTransport({
+      host: "192.0.2.50", mode: "homebrew_root", user: "root", authMode: "root_none",
+      knownHostsPath: path.join(tmpDir, "boot-refresh"),
+    });
+    const previous = "a3aab4513cae34b11a9757e6f2cfb2f9ab06f5afc904ddc028e4858a7a227943";
+    const digest = crypto.createHash("sha256").update(INITD_HERALD_RECEIVER_SCRIPT).digest("hex");
+    let installed = previous;
+    let failure = "";
+    const calls = [];
+    transport._runSsh = async command => {
+      if (command.includes("echo standard")) return { exitCode: 0, stdout: installed + "\nelevated\n", stderr: "" };
+      assert.ok(command.includes("mv -f") && command.includes(previous) && command.includes(digest));
+      assert.doesNotMatch(command, / restart| stop| start/);
+      calls.push("commit");
+      if (failure) return { exitCode: 255, stdout: "", stderr: failure };
+      return { exitCode: installed === previous ? 0 : 1, stdout: "", stderr: "" };
+    };
+    transport.uploadFile = async (file, dir, name) => {
+      assert.match(name, /^[.]herald-receiver[.]tmp-[a-f0-9]+$/);
+      assert.equal(fs.readFileSync(file, "utf8"), INITD_HERALD_RECEIVER_SCRIPT);
+      calls.push("upload");
+    };
+    transport._cleanupRemoteFile = async () => calls.push("cleanup");
+    const opts = { stageOnly: true, expectedHook: previous, beforeReplace: async () => calls.push("consent") };
+    assert.equal((await transport.installBootInitScript(opts)).staged, true);
+    assert.deepEqual(calls.splice(0), ["upload", "consent", "commit", "cleanup"]);
+    for (const [stderr, code] of [["Host key verification failed", "HOST_KEY_MISMATCH"], ["Permission denied", "AUTH_FAILED"]]) {
+      failure = stderr;
+      await assert.rejects(transport.installBootInitScript(opts), { code });
+      assert.deepEqual(calls.splice(0), ["upload", "consent", "commit", "cleanup"]);
+    }
+    failure = "";
+    await assert.rejects(transport.installBootInitScript({ ...opts, beforeReplace: async () => { throw new Error("opted out"); } }), /opted out/);
+    assert.deepEqual(calls.splice(0), ["upload", "cleanup"]);
+    await assert.rejects(transport.installBootInitScript({ ...opts, beforeReplace: async () => { installed = "custom"; } }), /verify boot script/);
+    assert.deepEqual(calls.splice(0), ["upload", "commit", "cleanup"]);
+    await assert.rejects(transport.installBootInitScript(opts), /left untouched/);
+    await assert.rejects(transport.installBootInitScript({ ...opts, expectedHook: null }), /previous boot script/);
+    assert.deepEqual(calls, []);
   });
 
   test("review regressions: no-arg init.d boot default, high-bit debian-binary, final odd ar pad, token timeout redaction, throwing onProgress cleanup", async () => {
@@ -1768,6 +2069,7 @@ describe("ssh_transport", () => {
     fs.writeFileSync(path.join(fakeSvcDir, "service.js"), "// stub\n");
     fs.writeFileSync(fakeRunner, '#!/bin/sh\n[ "$1" = -k ] && [ "$2" = "$PWD" ] || exit 2\nwhile true; do sleep 1; done\n', { mode: 0o755 });
     const patchedInitd = INITD_HERALD_RECEIVER_SCRIPT
+      .replace(/^TRUST_ROOT=.*$/m, 'TRUST_ROOT="' + bootDir + '"')
       .replace(/^HBC_RUNNER=.*$/m, 'HBC_RUNNER="' + bootDir + '/missing"')
       .replace('SERVICE_DIR="/media/developer/apps/usr/palm/services/co.tbrkr.herald.service"', `SERVICE_DIR="${fakeSvcDir}"`)
       .replace('RUNNER="/usr/bin/run-js-service"', `RUNNER="${fakeRunner}"`)
@@ -1776,6 +2078,9 @@ describe("ssh_transport", () => {
     try {
       const noArgStart = spawnSync(scriptPath, [], { encoding: "utf8" });
       assert.equal(noArgStart.status, 0, `no-arg boot invocation must succeed: ${noArgStart.stderr}`);
+      for (let i = 0; i < 70 && !fs.existsSync(path.join(fakeRunDir, "herald-receiver.pid")); i++) {
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
       const statusRes = spawnSync(scriptPath, ["status"], { encoding: "utf8" });
       assert.equal(statusRes.status, 0);
       assert.match(statusRes.stdout, /running/i);
@@ -1960,7 +2265,7 @@ function record(obj) {
   fs.appendFileSync(EVENTS_LOG, JSON.stringify(obj) + "\\n");
 }
 
-if (cmd.includes("chmod 0644")) { process.exit(0); }
+if (cmd.includes("chmod 1777") || cmd.includes("chmod 0644")) { process.exit(0); }
 // Handle stream upload fallback: mkdir -p -- '<dir>' && cat > '<path>'
 const streamMatch = /^mkdir -p -- '([^']+)' && cat > '([^']+)'$/.exec(cmd);
 if (streamMatch) {

@@ -2,8 +2,8 @@ title: Herald
 iconUri: https://raw.githubusercontent.com/iwinties/herald/main/custom_components/herald/brand/icon.png
 manifestUrl: https://github.com/iwinties/herald/releases/latest/download/co.tbrkr.herald.json
 category: utility
-pool: main
-shortDescription: Local notifications, live cameras, and Quick Controls for LG webOS TVs.
+pool: non-free
+shortDescription: TV alerts and cameras. Use the Herald installer for rooted boot setup.
 description: |
   **Herald** turns your LG webOS TV into a local smart-home notification, live camera, and Quick Controls display — with zero cloud dependency.
 
@@ -17,5 +17,5 @@ description: |
 
   ### Rooted webosbrew Notes
 
-  - Basic installation works without root (`rootRequired: false`).
+  - Installing from Homebrew Channel alone does not enable elevation or startup at boot.
   - On rooted TVs running Homebrew Channel (`org.webosbrew.hbchannel`), you can optionally elevate `co.tbrkr.herald.service` via `elevate-service` and install the `/var/lib/webosbrew/init.d/herald-receiver` boot script for automatic background startup across TV reboots.

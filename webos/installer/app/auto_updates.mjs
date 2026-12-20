@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { validateTvId } from "../devmode/key_store.mjs";
 import { HERALD_APP_ID } from "../transport/homebrew_scripts.mjs";
+import { isPreviousHeraldHook } from "../transport/ssh_transport.mjs";
 import { DEFAULT_RELEASE_REPO } from "../transport/release_client.mjs";
 
 const HOUR = 3_600_000;
@@ -131,6 +132,37 @@ export class AutomaticUpdates {
     }
   }
 
+  // The boot script is shipped by the installer, independently of the TV IPK.
+  // Only refresh an existing opt-in, never launch, stop or elevate the receiver.
+  async refreshBootScript(tv, target, r, current) {
+    const w = this.workflow;
+    const stillEnrolled = () => {
+      const saved = w.store.readUpdateSettings(tv);
+      if (this.stopping || saved?.consent !== r.consent || saved.status === "repair" ||
+          identity(w, w.resolveTvTarget({ tv })) !== r.pin) blocked("TV or automatic update settings changed.");
+    };
+    w._acquireLockOrThrow(target.lockKey, target.host);
+    try {
+      stillEnrolled();
+      const transport = w._createTransport(target);
+      const { hook, bootWarning } = await transport.inspectRootedSetup();
+      if (!isPreviousHeraldHook(hook)) return hook && hook !== "custom" && bootWarning ? "boot_attention" : null;
+      await transport.checkReceiverRuntime({ requireNode: true });
+      const result = await transport.installBootInitScript({
+        expectedHook: hook,
+        stageOnly: true,
+        beforeReplace: async () => {
+          stillEnrolled();
+          if (await installed(w, target, r.pin) !== current) blocked("Installed version changed.");
+          stillEnrolled();
+        },
+      });
+      return result?.message || bootWarning ? "boot_attention" : "boot_staged";
+    } finally {
+      w.activeTvLocks.delete(target.lockKey);
+    }
+  }
+
   async check(tv, r) {
     const w = this.workflow;
     if (!isOfficialRepo(w.defaultRepo) || !versionOK(r.version)) blocked("Verify update settings.");
@@ -142,12 +174,17 @@ export class AutomaticUpdates {
     if (!versionOK(candidate) || !release.sha256Url ||
         release.sha256AssetName !== release.assetName + ".sha256") blocked("No verified LG package.");
     if (!newer(candidate, current) || !newer(candidate, r.version)) {
+      const staged = target.mode === "homebrew_root" && current === candidate && !newer(r.version, current) &&
+        await this.refreshBootScript(tv, target, r, current);
       if (r.status === "pending" || r.verifyPending) {
-        const probe = await w._probeHeraldWithRetry(target.host, () => {}, current);
+        const probe = await w._probeHeraldWithRetry(target.host, () => {}, current, target.heraldPort);
         // A manual upgrade can supersede the pending version. Never accept a rollback.
-        if (!probe.ok || newer(r.version, current)) return { status: "pending" };
+        if (!probe.ok || newer(r.version, current)) {
+          const hint = staged || (r.status === "boot_staged" && r.verifyPending ? r.status : null);
+          return hint ? { status: hint, verifyPending: true } : { status: "pending" };
+        }
       }
-      return { status: "current", version: newer(current, r.version) ? current : r.version };
+      return { status: staged || "current", version: newer(current, r.version) ? current : r.version };
     }
 
     if (this.stopping || w.store.readUpdateSettings(tv)?.consent !== r.consent) blocked("Update cancelled.");
@@ -164,6 +201,9 @@ export class AutomaticUpdates {
     } });
     if (!result.install.ok) blocked("Installation did not complete.");
     if (result.initd?.deferred) return { status: "repair", version: candidate };
+    if (result.initd?.bootUnverified) {
+      return { status: "boot_attention", version: candidate, verifyPending: result.receiverStatus !== "verified" };
+    }
     if (result.attention || result.receiverStatus !== "verified") {
       return { status: "pending", version: candidate };
     }
@@ -194,7 +234,8 @@ export class AutomaticUpdates {
       }
       const now = this.now();
       // An access failure can interrupt verification. Resume it after access returns.
-      const verifyPending = outcome.status === "attention" && (r.status === "pending" || r.verifyPending === true);
+      const verifyPending = outcome.verifyPending === true ||
+        (outcome.status === "attention" && (r.status === "pending" || r.verifyPending === true));
       await store.writeUpdateSettings(tv, { ...r, ...outcome, lastCheck: now, verifyPending,
         nextCheck: now + (outcome.status === "retry" ? HOUR : 24 * HOUR) }, r);
     }

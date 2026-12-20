@@ -11,6 +11,13 @@ name: Installer images
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Installer images to publish
+        type: choice
+        required: true
+        default: both
+        options: [both, webos, tizen]
 
 permissions:
   contents: read
@@ -29,7 +36,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [tizen, webos]
+        # Release events have no manual inputs and always publish both.
+        platform: ${{ fromJSON(inputs.platform == 'webos' && '["webos"]' || inputs.platform == 'tizen' && '["tizen"]' || '["tizen","webos"]') }}
     env:
       PLATFORM: ${{ matrix.platform }}
     steps:

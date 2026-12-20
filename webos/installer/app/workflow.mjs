@@ -38,7 +38,7 @@ import {
   HERALD_SERVICE_ID,
 } from "../transport/homebrew_scripts.mjs";
 import { inspectIpkFile } from "../transport/ipk_inspector.mjs";
-import { importRootKey } from "../transport/root_key.mjs";
+import { generateRootKey, importRootKey } from "../transport/root_key.mjs";
 import {
   DEFAULT_RELEASE_REPO,
   HeraldWebosReleaseClient,
@@ -93,6 +93,14 @@ function validatePortInput(port, label = "port") {
     );
   }
   return port;
+}
+
+function receiverPort(value) {
+  if (value == null) return undefined;
+  if (validatePortInput(value, "heraldPort") < 1024) {
+    throw createWorkflowError("INVALID_PORT", "Herald port must be between 1024 and 65535.");
+  }
+  return value;
 }
 
 function deriveTvIdFromHost(host) {
@@ -564,6 +572,7 @@ export class InstallerWorkflow {
       host,
       mode: resolvedMode,
       sshPort: resolvedPort,
+      heraldPort: receiverPort(saved?.heraldPort),
       sshUser: resolvedUser,
       authMode,
       keyPath,
@@ -663,6 +672,7 @@ export class InstallerWorkflow {
     const host = validateHostInput(saved ? saved.host : tv);
     const probe = await this.probeTvHostFn(host, {
       ...this.probeOptions,
+      heraldPort: receiverPort(saved?.heraldPort) ?? this.probeOptions.heraldPort,
       ...probeOverrides,
       storedProfile: saved || null,
     });
@@ -675,6 +685,7 @@ export class InstallerWorkflow {
     }
 
     const devMode = profile ? this.store.getPublicDevModeStatus(profile.id) : null;
+    const port = probe.heraldPort ?? probe.herald?.port ?? saved?.heraldPort ?? 7979;
     const heraldAnswered = probe.readinessState === TV_READINESS_STATES.HERALD_INSTALLED;
     const rooted =
       profile?.mode === "homebrew_root" || probe.transportState === TV_READINESS_STATES.HOMEBREW_ROOT_READY;
@@ -682,8 +693,8 @@ export class InstallerWorkflow {
     const summary = summarizeInstallerState({
       installed: heraldAnswered,
       installedDetail: heraldAnswered
-        ? "Herald answered on :7979"
-        : "Herald did not answer on :7979; it may be installed but not running",
+        ? `Herald answered on :${port}`
+        : `Herald did not answer on :${port}. It may be installed but stopped.`,
       mode: profile?.mode ?? null,
       hasSessionToken: devMode?.hasSessionToken === true,
       renewalRunning: renewal.running,
@@ -706,6 +717,7 @@ export class InstallerWorkflow {
     passphrase,
     tvId = null,
     name = null,
+    heraldPort,
     keyServerPort = 9991,
     sshPort = 9922,
   } = {}) {
@@ -726,6 +738,7 @@ export class InstallerWorkflow {
       mode: "devmode",
       sshPort,
       sshUser: "prisoner",
+      heraldPort: receiverPort(heraldPort),
       authMode: "key",
     });
 
@@ -772,13 +785,14 @@ export class InstallerWorkflow {
     tvId = null,
     name = null,
     sshPort,
+    heraldPort,
     authMode = "root_none",
     keyPath = null,
     privateKey = null,
   } = {}) {
     const validHost = validateHostInput(host);
-    if (authMode !== "root_none" && authMode !== "key") {
-      throw createWorkflowError("INVALID_ARGUMENT", "Expected root_none or key authentication");
+    if (!["root_none", "key", "generate"].includes(authMode)) {
+      throw createWorkflowError("INVALID_ARGUMENT", "Expected root_none, generate or key authentication");
     }
 
     const resolvedTvId = this._enrollmentId(tvId, validHost, "homebrew_root", sshPort);
@@ -798,20 +812,39 @@ export class InstallerWorkflow {
         mode: "homebrew_root",
         sshPort: port,
         sshUser: "root",
-        authMode,
+        heraldPort: receiverPort(heraldPort),
+        authMode: authMode === "generate" ? "key" : authMode,
       };
-      const key = authMode === "key" ? await importRootKey({ keyPath, privateKey }) : null;
+      let key;
+      if (authMode === "generate") key = await generateRootKey();
+      if (authMode === "key") key = await importRootKey({ keyPath, privateKey });
       const profile = key
-        ? await this.store.saveDecryptedKey(resolvedTvId, key.text, key.fingerprint, fields)
+        ? await this.store.saveDecryptedKey(resolvedTvId, key.text, key.fingerprint, fields, { createOnly: authMode === "generate" })
         : await this.store.upsertTv(resolvedTvId, fields);
       return {
         ok: true,
         tvId: resolvedTvId,
         profile,
+        ...(key?.publicKey && { publicKey: key.publicKey }),
         devMode: this.store.getPublicDevModeStatus(resolvedTvId),
       };
     } finally {
       this.activeTvLocks.delete(lock);
+    }
+  }
+
+  async testRootSsh({ tv } = {}) {
+    const target = this.resolveTvTarget({ tv });
+    if (!target.saved || target.mode !== "homebrew_root") {
+      throw createWorkflowError("ROOT_REQUIRED", "Save a rooted TV before testing SSH.");
+    }
+    this._acquireLockOrThrow(target.lockKey, target.host);
+    try {
+      const uid = await this._createTransport(target)._checkedCommand("id -u", "Cannot confirm root SSH access.");
+      if (uid !== "0") throw createWorkflowError("ROOT_REQUIRED", "SSH connected without root access.");
+      return { ok: true, tvId: target.tvId };
+    } finally {
+      this.activeTvLocks.delete(target.lockKey);
     }
   }
 
@@ -868,8 +901,8 @@ export class InstallerWorkflow {
     };
   }
 
-  async _probeHeraldWithRetry(host, emit, expectedVersion) {
-    const heraldPort = this.probeOptions.heraldPort ?? 7979;
+  async _probeHeraldWithRetry(host, emit, expectedVersion, port) {
+    const heraldPort = port ?? this.probeOptions.heraldPort ?? 7979;
     const deadlineMs = Date.now() + this.heraldProbeMaxTotalMs;
     let lastProbe = null;
 
@@ -944,7 +977,7 @@ d_real=""
 for candidate in "$root" "$home" /media/internal/co.tbrkr.herald; do
   [ -n "$candidate" ] || continue
   [ ! -L "$candidate" ] || exit 1
-  for marker in tls_identity.json auth.json settings.json; do
+  for marker in tls_identity.json auth.json settings.json chips.json free-policy-v1.json; do
     if [ -e "$candidate/$marker" ]; then
       resolved=$(readlink -f "$candidate")
       [ -n "$resolved" ] || exit 1
@@ -1151,13 +1184,16 @@ printf '%s\\n' "$d"`;
       await transport.checkReceiverRuntime({ requireNode: overlay });
       const rooted = target.mode === "homebrew_root";
       const prior = rooted ? await transport.inspectRootedSetup() : null;
-      if (prior?.hook && (!overlay || (prior.hook === "custom" && (installInitd || preserveSetup)))) {
+      if (prior?.hook && (!overlay || (prior.hook === "custom" && (installInitd || preserveSetup === true)))) {
         throw createWorkflowError("UPDATE_BLOCKED", "Resolve the existing boot script before replacing this receiver. No changes made.");
       }
       // Restore only the privileges and boot behavior present before this update.
       const restore = preserveSetup && rooted && overlay;
-      const shouldElevate = elevate || (restore && prior.elevated);
-      const shouldBoot = installInitd || (restore && Boolean(prior.hook));
+      const shouldElevate = elevate || (rooted && prior.elevated && (restore || installInitd || bootOpts.bootstrap));
+      const shouldBoot = installInitd || (restore && Boolean(prior.hook) && prior.hook !== "custom");
+      if (rooted && bootOpts.bootstrap && !shouldElevate) {
+        throw createWorkflowError("UPDATE_BLOCKED", "Rooted bootstrap needs elevation after package replacement. Choose --elevate or pair on screen.");
+      }
       if (automatic) await automatic.beforeInstall(target, inspected);
       emit("ssh_install", `Uploading and installing ${inspected.id} on ${target.host}`);
       const installResult = await transport.installIpk(resolvedIpkPath, inspected.id, {
@@ -1190,6 +1226,10 @@ printf '%s\\n' "$d"`;
       if (rooted && shouldBoot) {
         emit("homebrew_initd", "Installing /var/lib/webosbrew/init.d/herald-receiver boot script");
         initdResult = await transport.installBootInitScript({ expectedHook: prior.hook });
+        if (!shouldElevate && !initdResult.message) {
+          initdResult = { ...initdResult, bootUnverified: true,
+            message: "Boot script installed without elevation. Check startup after reboot. Some TVs require elevation to run the service." };
+        }
       }
 
       let devMode = target.saved ? this.store.getPublicDevModeStatus(target.tvId) : null;
@@ -1234,7 +1274,7 @@ printf '%s\\n' "$d"`;
         } else if (servicePing && servicePing.permissionDenied) {
           emit(
             "service_ping",
-            `Background service ${serviceId} ping was denied over SSH (private Luna method); probing HTTPS :7979`,
+            `Background service ${serviceId} ping was denied over SSH (private Luna method); probing HTTPS :${target.heraldPort ?? this.probeOptions.heraldPort ?? 7979}`,
             {
               serviceId,
               ok: false,
@@ -1244,7 +1284,7 @@ printf '%s\\n' "$d"`;
         } else {
           emit(
             "service_ping",
-            `Background service ${serviceId} ping did not confirm yet (${(servicePing && servicePing.error) || "no response"}); probing HTTPS :7979`,
+            `Background service ${serviceId} ping did not confirm yet (${(servicePing && servicePing.error) || "no response"}); probing HTTPS :${target.heraldPort ?? this.probeOptions.heraldPort ?? 7979}`,
             {
               serviceId,
               ok: false,
@@ -1256,7 +1296,7 @@ printf '%s\\n' "$d"`;
 
       const checkHealth = overlay && Boolean(automatic || launch || initdResult || bootstrapPayload);
       const heraldProbe = checkHealth
-        ? await this._probeHeraldWithRetry(target.host, emit, inspected.version) : null;
+        ? await this._probeHeraldWithRetry(target.host, emit, inspected.version, target.heraldPort) : null;
       const receiverStatus = !overlay ? "not_applicable" : !checkHealth ? "not_checked"
         : heraldProbe.ok ? "verified" : "pending";
       let attention = initdResult?.message || null;
@@ -1280,7 +1320,7 @@ printf '%s\\n' "$d"`;
       let bootPersistenceEnabled = false;
       if (target.mode === "homebrew_root") {
         // Without --install-initd this run did not touch init.d, so an earlier opt-in stays unverified.
-        bootPersistenceEnabled = initdResult?.ok === true ? true : null;
+        bootPersistenceEnabled = initdResult?.ok === true && !initdResult.bootUnverified ? true : null;
       }
       const summary = summarizeInstallerState({
         installed: installResult.ok === true,
@@ -1296,6 +1336,7 @@ printf '%s\\n' "$d"`;
         ok: installResult.ok === true && !attention,
         tvId: target.tvId,
         host: target.host,
+        heraldPort: target.heraldPort ?? this.probeOptions.heraldPort ?? 7979,
         mode: target.mode,
         package: {
           id: inspected.id,
@@ -1398,10 +1439,11 @@ printf '%s\\n' "$d"`;
       }
 
       return {
-        ok: !initdResult?.deferred,
+        ok: !initdResult?.deferred && !initdResult?.bootUnverified,
         tvId: target.tvId,
         host: target.host,
-        attention: initdResult?.message || null,
+        attention: initdResult?.message || (initdResult?.statusOutput?.includes("(Luna)") || !installInitd
+          ? "Elevation registered. A running service may still have its previous permissions. Cold restart the TV and check Herald." : null),
         elevate: elevateResult,
         initd: initdResult,
       };

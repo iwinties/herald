@@ -1,16 +1,28 @@
 #!/bin/sh
 set -eu
 
+# Homebrew Channel can run hooks with no PATH or HOME and waits for run-parts
+# before clearing its failsafe flag. Only the no-argument boot call detaches.
+PATH="${PATH:+$PATH:}/usr/sbin:/usr/bin:/sbin:/bin"
+export PATH
+
 # Boot callers may close stdout. Keep status messages from changing the exit code.
 if [ -d /proc/self/fd ] && [ ! -L /proc/self/fd/1 ]; then exec >/dev/null; fi
 
 SERVICE_DIR="/media/developer/apps/usr/palm/services/co.tbrkr.herald.service"
 RUNNER="/usr/bin/run-js-service"
 HBC_RUNNER="/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/run-js-service"
+ALT_HBC_RUNNER="/media/cryptofs/apps/usr/palm/services/org.webosbrew.hbchannel.service/run-js-service"
+if [ ! -e "$HBC_RUNNER" ] && [ ! -L "$HBC_RUNNER" ] && { [ -e "$ALT_HBC_RUNNER" ] || [ -L "$ALT_HBC_RUNNER" ]; }; then
+  HBC_RUNNER="$ALT_HBC_RUNNER"
+fi
 SERVICE_ID="co.tbrkr.herald.service"
 RUN_DIR="/var/run/herald-receiver"
+VERIFIED_HBC="$RUN_DIR/verified-run-js-service"
 PIDFILE="$RUN_DIR/herald-receiver.pid"
 LOGFILE="$RUN_DIR/herald-receiver.log"
+LUNA_STATE="$RUN_DIR/luna.json"
+TRUST_ROOT="/"
 
 check_owner() {
   target_path="$1"
@@ -66,6 +78,30 @@ same_child() {
   [ -n "$child_pid" ] && [ -n "$birth" ] && [ "$(start_ticks "$child_pid")" = "$birth" ]
 }
 
+# Remove only the exact dead owner's marker. A competing reclaimer can
+# never unlink the marker of a newer live owner. Unknown locks fail closed.
+acquire_control() {
+  ticks="$(start_ticks "$$")" || return 1
+  [ -n "$ticks" ] || return 1
+  lock="$RUN_DIR/control.lock"
+  if ! mkdir "$lock" 2>/dev/null; then
+    [ -d "$lock" ] && [ ! -L "$lock" ] || return 1
+    set -- "$lock"/owner.*
+    [ "$#" = 1 ] || return 1
+    holder="${1##*/owner.}"
+    pid="${holder%.*}"
+    recorded="${holder##*.}"
+    case "$pid:$recorded" in *[!0-9:]*|:*|*:) return 1 ;; esac
+    if [ -d "/proc/$pid" ]; then
+      live="$(start_ticks "$pid")" || return 1
+      [ -n "$live" ] && [ "$live" != "$recorded" ] || return 1
+    fi
+    rmdir "$1" && rmdir "$lock" && mkdir "$lock" || return 1
+  fi
+  marker="$lock/owner.$$.$ticks"
+  mkdir "$marker"
+}
+
 finish_control() {
   # Until the pidfile is published we own this exact child even if exec
   # changed its title or working directory. Never follow it to another PID.
@@ -74,7 +110,8 @@ finish_control() {
     sleep 1
     if same_child; then kill -KILL "$child_pid" 2>/dev/null || true; fi
   fi
-  rmdir "$RUN_DIR/control.lock" 2>/dev/null || true
+  if [ "$snapshot_pending" = yes ]; then rm -f "$VERIFIED_HBC" || true; fi
+  rmdir "$marker" && rmdir "$RUN_DIR/control.lock" 2>/dev/null || true
 }
 
 pid_matches_service() {
@@ -93,7 +130,8 @@ pid_matches_service() {
     first_arg=""
     while IFS= read -r arg || [ -n "$arg" ]; do
       if [ -z "$first_arg" ]; then first_arg="$arg"; fi
-      if [ "$arg" = "$RUNNER" ] || [ "$arg" = "$HBC_RUNNER" ]; then
+      if [ "$arg" = "$RUNNER" ] || [ "$arg" = "$HBC_RUNNER" ] ||
+          { [ -n "$birth" ] && [ "$arg" = "$VERIFIED_HBC" ]; }; then
         has_runner=1
       fi
       if [ "$arg" = "/usr/palm/services/jsservicelauncher/bootstrap-node.js" ]; then
@@ -156,7 +194,176 @@ listener_present() {
   return 1
 }
 
+# Checking the wrapper alone is insufficient if its directory can replace it.
+# Never execute the original path when another user could change it.
+direct_runner_safe() {
+  inspect="$1"
+  uid="$(id -u)"
+  while [ "$inspect" != "$TRUST_ROOT" ] && [ "$inspect" != / ]; do
+    owner="$(stat -c '%u' "$inspect" 2>/dev/null || true)"
+    mode="$(stat -c '%a' "$inspect" 2>/dev/null || true)"
+    reason="untrusted ownership"
+    if [ -L "$inspect" ]; then
+      reason="symlink"
+    elif [ "$owner" = "$uid" ]; then
+      case "$mode" in
+        *[2367]?|*[2367]|''|*[!0-7]*) reason="writable or unverified path" ;;
+        *) inspect="${inspect%/*}"; inspect="${inspect:-/}"; continue ;;
+      esac
+    fi
+    problem="refusing $reason: $inspect (UID ${owner:-unknown}, mode ${mode:-unknown})"
+    return 1
+  done
+}
+
+# Homebrew Channel can be mounted writable after a power cycle. Both reviewed
+# wrappers read the system runner. Only relax the Homebrew path check, and
+# execute exactly the bytes verified here, never a second read of that path.
+snapshot_hbc() (
+  [ -f "$RUNNER" ] && [ -x "$RUNNER" ] || return 1
+  direct_runner_safe "$RUNNER" || return 1
+  direct_runner_safe "$SERVICE_DIR/service.js" || return 1
+  direct_runner_safe "$RUN_DIR" || return 1
+  rm -f "$VERIFIED_HBC" || return 1
+  node - "$HBC_RUNNER" "$VERIFIED_HBC" <<'NODE' || return 1
+const fs = require("fs");
+const crypto = require("crypto");
+const [source, target] = process.argv.slice(2);
+// services/run-js-service in webosbrew/webos-homebrew-channel. Verified
+// against both the tagged sources and the corresponding published IPKs.
+const releases = new Set([
+  "c4a05eb8a57732bded081c22d3e33d4cdb8bf6a5104e6b167773b8c715c77ae3", // 0.8.0
+  "8d65bd23269fe9aff78a5ea4e08d37686e01754f157fde25b11eb288b37d732c", // 0.7.3
+]);
+try {
+  if (fs.realpathSync(source) !== source) process.exit(1);
+  const fd = fs.openSync(source, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  const stat = fs.fstatSync(fd);
+  if (!stat.isFile() || !(stat.mode & 0o111) || stat.size < 1 || stat.size > 1024) process.exit(1);
+  const bytes = Buffer.alloc(stat.size);
+  if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) process.exit(1);
+  fs.closeSync(fd);
+  if (!releases.has(crypto.createHash("sha256").update(bytes).digest("hex"))) process.exit(1);
+  fs.writeFileSync(target, bytes, { flag: "wx", mode: 0o500 });
+} catch (_) { process.exit(1); }
+NODE
+  [ -x "$VERIFIED_HBC" ] && [ "$(stat -c '%u:%a' "$VERIFIED_HBC")" = "$(id -u):500" ]
+)
+
+diagnostic() {
+  printf 'herald-receiver: %s\n' "$1" >> "$LOGFILE"
+  printf 'herald-receiver: %s\n' "$1" >&2 || true
+}
+
+# Luna owns this process. Store only its endpoint identity, never a PID.
+# A status check must not call Luna: that would wake a stopped receiver.
+luna_receiver() {
+  node - "$1" "$LUNA_STATE" "$SERVICE_DIR/package.json" "$SERVICE_ID" <<'NODE'
+const fs = require("fs");
+const https = require("https");
+const crypto = require("crypto");
+const { execFileSync } = require("child_process");
+const [action, state, manifest, service] = process.argv.slice(2);
+const activating = action === "start";
+function fail(message) {
+  if (activating) console.error("herald-receiver: " + message);
+  process.exit(1);
+}
+function read(file) {
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+function failureReason(raw) {
+  // Log only fixed categories, never command output or bus payloads.
+  const message = String(raw || "");
+  if (/denied|permission|unauthorized/i.test(message)) return "access denied";
+  if (/does not exist|unknown service|not registered/i.test(message)) return "service not registered";
+  return "no valid reply";
+}
+function activate() {
+  // A cold boot may reach init.d before the hub has registered the service.
+  // Spread immediate refusals across boot without extending the worst-case wait.
+  const { performance } = require("perf_hooks");
+  const boot = process.env.HERALD_BOOT_WORKER === "1";
+  const deadline = performance.now() + (boot ? 40000 : 18000);
+  let reason = "no reply";
+  for (const delay of boot ? [0, 1000, 3000, 6000, 10000, 10000] : [0, 1000, 2000, 3000, 4000]) {
+    if (performance.now() + delay >= deadline) break;
+    if (delay) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delay);
+    const timeout = Math.min(boot ? 9000 : 6000, Math.floor(deadline - performance.now()));
+    if (timeout < 1) break;
+    try {
+      const raw = execFileSync("luna-send", ["-n", "1", "luna://" + service + "/status", "{}"],
+        { stdio: ["ignore", "pipe", "pipe"], timeout, killSignal: "SIGKILL", maxBuffer: 16384 });
+      const reply = JSON.parse(raw.toString("utf8"));
+      if (reply.returnValue === true && reply.ok === true) {
+        return { port: reply.port, id: reply.id, cert: reply.cert_sha256 };
+      }
+      reason = failureReason(reply.errorText);
+    } catch (err) {
+      if (err.code === "ENOENT") fail("luna-send is missing.");
+      reason = err.code === "ETIMEDOUT" ? "timeout" : failureReason(err.stderr);
+    }
+  }
+  fail("Luna status unavailable (" + reason + "). Check Homebrew Channel and Herald service registration.");
+}
+try {
+  const pkg = read(manifest);
+  if (pkg.name !== service || !/^\d+\.\d+\.\d+$/.test(pkg.version)) fail("Check the installed webOS package.");
+  const endpoint = activating ? activate() : read(state);
+  const { port, id, cert } = endpoint;
+  if (!Number.isInteger(port) || port < 1024 || port > 65535 || typeof id !== "string" || !id ||
+      typeof cert !== "string" || !/^[a-f0-9]{64}$/i.test(cert)) fail("Invalid Luna receiver identity.");
+  const reject = () => fail("HTTPS identity or version mismatch. Check the TV and installed version.");
+  setTimeout(reject, 2500).unref();
+  // The receiver uses a self-signed certificate. Pin the leaf reported by Luna.
+  const request = https.get({ host: "127.0.0.1", port, path: "/v1/info", agent: false,
+    rejectUnauthorized: false }, response => {
+    let peer;
+    try { peer = response.socket.getPeerCertificate(); } catch (_) { return reject(); }
+    if (response.statusCode !== 200 || !peer || !peer.raw ||
+        crypto.createHash("sha256").update(peer.raw).digest("hex") !== cert.toLowerCase()) reject();
+    let body = "";
+    response.setEncoding("utf8");
+    response.on("error", reject);
+    response.on("aborted", reject);
+    response.on("data", chunk => { body += chunk; if (body.length > 65536) reject(); });
+    response.on("end", () => {
+      try {
+        const info = JSON.parse(body);
+        if (info.ok !== true || info.app !== "herald" || info.edition !== "webos" ||
+            info.version !== pkg.version || info.id !== id || typeof info.cert_sha256 !== "string" ||
+            info.cert_sha256.toLowerCase() !== cert.toLowerCase()) reject();
+        if (activating) fs.writeFileSync(state, JSON.stringify(endpoint), { flag: "wx", mode: 0o600 });
+        process.exit(0);
+      } catch (_) { reject(); }
+    });
+  });
+  request.on("error", reject);
+} catch (_) { fail("Cannot verify the installed receiver or Luna state."); }
+NODE
+}
+
 do_start() {
+  check_safe_file "$PIDFILE"
+  check_safe_file "$LOGFILE"
+  check_safe_file "$LUNA_STATE"
+  umask 077
+  touch "$LOGFILE"
+  chmod 0600 "$LOGFILE"
+  if read_validated_pid; then
+    printf 'herald-receiver: running (pid %s)\n' "$running_pid"
+    return 0
+  fi
+  rm -f "$PIDFILE"
+  if [ -f "$LUNA_STATE" ] && luna_receiver status; then
+    printf 'herald-receiver: running (Luna)\n'
+    return 0
+  fi
+  rm -f "$LUNA_STATE"
+  if listener_present; then
+    diagnostic "port $port already in use, startup deferred until reboot"
+    exit 4
+  fi
   executable="$RUNNER"
   flag=-k
   if [ -e "$HBC_RUNNER" ] || [ -L "$HBC_RUNNER" ]; then
@@ -164,42 +371,38 @@ do_start() {
     flag=-n
   fi
   if [ -L "$executable" ] || [ ! -f "$executable" ] || [ ! -x "$executable" ]; then
-    printf 'herald-receiver: unsafe or non-executable runner: %s\n' "$executable" >&2
+    diagnostic "unsafe or non-executable runner: $executable. Check the Homebrew Channel installation."
     exit 1
   fi
-  check_owner "$executable"
-  for tool in awk readlink nohup; do
+  if [ ! -f "$SERVICE_DIR/service.js" ]; then
+    diagnostic "service entrypoint missing: $SERVICE_DIR/service.js"
+    exit 1
+  fi
+  if ! direct_runner_safe "$executable"; then
+    if [ "$executable" != "$HBC_RUNNER" ]; then
+      diagnostic "$problem. Check the system launcher."
+      exit 1
+    fi
+    snapshot_pending=yes
+    if snapshot_hbc; then
+      executable="$VERIFIED_HBC"
+      diagnostic "$problem. Starting a verified private copy of the Homebrew launcher."
+    else
+      diagnostic "$problem. Requesting native Luna startup instead."
+      if ! luna_receiver start >> "$LOGFILE" 2>&1; then
+        diagnostic "Luna startup failed. Check Node, luna-send and service registration. See $LOGFILE"
+        exit 1
+      fi
+      printf 'herald-receiver: running (Luna)\n'
+      return 0
+    fi
+  fi
+  for tool in readlink nohup; do
     if ! command -v "$tool" >/dev/null 2>&1; then
-      printf 'herald-receiver: required utility missing: %s\n' "$tool" >&2
+      diagnostic "required utility missing: $tool"
       exit 1
     fi
   done
-  case "$(stat -c '%a' "$executable" 2>/dev/null || printf '')" in
-    *[2367]?|*[2367]|'')
-      printf 'herald-receiver: refusing writable or unverified runner: %s\n' "$executable" >&2
-      exit 1 ;;
-  esac
-  if [ ! -f "$SERVICE_DIR/service.js" ]; then
-    printf 'herald-receiver: service entrypoint missing: %s/service.js\n' "$SERVICE_DIR" >&2
-    exit 1
-  fi
-
-  check_safe_file "$PIDFILE"
-  check_safe_file "$LOGFILE"
-
-  if read_validated_pid; then
-    printf 'herald-receiver: running (pid %s)\n' "$running_pid"
-    return 0
-  fi
-
-  rm -f "$PIDFILE"
-  if listener_present; then
-    printf 'herald-receiver: port %s already in use, startup deferred until reboot\n' "$port" >&2
-    exit 4
-  fi
-  umask 077
-  touch "$LOGFILE"
-  chmod 0600 "$LOGFILE"
   (cd "$SERVICE_DIR" && exec nohup "$executable" "$flag" "$SERVICE_DIR") >> "$LOGFILE" 2>&1 </dev/null &
   child_pid=$!
   birth="$(start_ticks "$child_pid")" || birth=""
@@ -218,7 +421,7 @@ do_start() {
     tries=$((tries + 1))
   done
   if [ "$matches" -lt 2 ] || ! pid_matches_service "$child_pid"; then
-    printf 'herald-receiver: unable to verify startup with %s %s, see %s\n' "$executable" "$flag" "$LOGFILE" >&2
+    diagnostic "unable to verify startup with $executable $flag, see $LOGFILE"
     exit 1
   fi
 
@@ -248,6 +451,12 @@ do_stop() {
   fi
   check_owner "$RUN_DIR"
   check_safe_file "$PIDFILE"
+  check_safe_file "$LUNA_STATE"
+  if [ -f "$LUNA_STATE" ]; then
+    # Retain the passive receipt while the receiver remains under Luna control.
+    printf 'herald-receiver: Luna manages the service, left running\n'
+    return 0
+  fi
 
   if [ ! -f "$PIDFILE" ]; then
     printf 'herald-receiver: stopped\n'
@@ -308,15 +517,30 @@ do_status() {
   fi
   check_owner "$RUN_DIR"
   check_safe_file "$PIDFILE"
+  check_safe_file "$LUNA_STATE"
 
   if read_validated_pid; then
     printf 'herald-receiver: running (pid %s)\n' "$running_pid"
+    exit 0
+  fi
+  if [ -f "$LUNA_STATE" ] && luna_receiver status; then
+    printf 'herald-receiver: running (Luna)\n'
     exit 0
   fi
 
   printf 'herald-receiver: stopped\n'
   exit 3
 }
+
+if [ "$#" -eq 0 ]; then
+  HERALD_BOOT_WORKER=1 /bin/sh "$0" start </dev/null >/dev/null 2>&1 &
+  exit 0
+fi
+
+if ! command -v awk >/dev/null 2>&1; then
+  printf 'herald-receiver: missing awk, cannot check receiver ownership or listeners\n' >&2
+  exit 1
+fi
 
 if [ "$#" -gt 1 ]; then
   printf 'Usage: %s [start|stop|restart|status]\n' "$0" >&2
@@ -326,9 +550,10 @@ fi
 case "${1:-start}" in
   start|stop|restart)
     ensure_safe_run_dir
+    snapshot_pending=no
     child_pid=""
     birth=""
-    if ! mkdir "$RUN_DIR/control.lock" 2>/dev/null; then
+    if ! acquire_control; then
       printf 'herald-receiver: another control operation is in progress\n' >&2
       exit 1
     fi

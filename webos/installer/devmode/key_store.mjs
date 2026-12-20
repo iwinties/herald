@@ -39,6 +39,7 @@ const PROFILE_ALLOWED_KEYS = Object.freeze([
   "host",
   "mode",
   "sshPort",
+  "heraldPort",
   "sshUser",
   "authMode",
   "modelName",
@@ -1016,7 +1017,7 @@ export class TvProfileStore {
     });
   }
 
-  async saveDecryptedKey(tvId, pkcs8Pem, keyFingerprintSha256 = null, profilePatch = {}) {
+  async saveDecryptedKey(tvId, pkcs8Pem, keyFingerprintSha256 = null, profilePatch = {}, { createOnly = false } = {}) {
     const validId = validateTvId(tvId);
     if (!hasPemBoundaries(pkcs8Pem)) {
       throw createCodedError("KEY_PEM_INVALID", "Decrypted key is not valid PEM");
@@ -1039,6 +1040,9 @@ export class TvProfileStore {
       const profilePath = path.join(tvDir, PROFILE_FILE);
       // Preflight-validate both target files and parse existing profile BEFORE writing the key!
       const priorKeyStat = assertRegularFileIfExists(keyPath, KEY_FILE);
+      if (createOnly && priorKeyStat) {
+        throw createCodedError("INVALID_KEY_TARGET", "A key is already saved. Generation cannot replace an existing SSH key.");
+      }
       const priorKeyBytes = priorKeyStat ? fs.readFileSync(keyPath) : null;
       const existing = this._readProfileRaw(tvDir);
 
@@ -1161,7 +1165,7 @@ export class TvProfileStore {
       if (r?.enabled === false) return null;
       if (/^[a-f0-9]{64}$/.test(r?.pin) && /^[a-f0-9]{32}$/.test(r.consent) &&
           typeof r.host === "string" && typeof r.version === "string" && Number.isSafeInteger(r.nextCheck) &&
-          ["scheduled", "current", "updated", "retry", "attention", "pending", "repair"].includes(r.status) &&
+          ["scheduled", "current", "updated", "boot_staged", "boot_attention", "retry", "attention", "pending", "repair"].includes(r.status) &&
           (r.lastCheck === null || Number.isSafeInteger(r.lastCheck))) return r;
     } catch { /* Damaged settings never authorize a background installation. */ }
     return null;

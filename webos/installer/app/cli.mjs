@@ -38,6 +38,7 @@ const SUBCOMMANDS = new Set([
   "status",
   "pair-key",
   "enroll-root",
+  "test-root",
   "renew-devmode",
   "install",
   "update",
@@ -59,6 +60,7 @@ const BOOLEAN_FLAGS = new Set([
   "sync-token",
   "all",
   "bootstrap",
+  "generate-key",
   "help",
 ]);
 
@@ -73,6 +75,7 @@ const VALUE_FLAGS = new Set([
   "key-port",
   "key",
   "ssh-port",
+  "herald-port",
   "mode",
   "ipk",
   "sha256",
@@ -157,6 +160,10 @@ export function parseCliArgs(argv = [], { env = process.env, existsSyncFn = fs.e
       return { command: "help", flags: {}, positionals: [] };
     }
 
+    if ((name === "generate-key" && command !== "enroll-root") ||
+        (name === "herald-port" && !["pair-key", "enroll-root", "status"].includes(command))) {
+      throw createCliError("INVALID_ARGUMENT", "Unsupported option for this command", 2);
+    }
     if (BOOLEAN_FLAGS.has(name)) {
       if (inlineValue !== null) {
         throw createCliError("INVALID_ARGUMENT", `Flag --${name} does not accept a value`, 2);
@@ -229,8 +236,10 @@ function getUsageText() {
     "  scan           Scan LAN (SSDP + mDNS) and inspect discovered/saved LG TVs",
     "  status         Probe a TV's readiness state (--tv <id|host>)",
     "  pair-key       Fetch & decrypt :9991/webos_rsa (--host <ip> --passphrase <pass>)",
-    "  enroll-root    Save a rooted TV (--host <ip> [--key <file>] [--ssh-port 22] [--tv-id <id>] [--name <name>])",
+    "  enroll-root    Save a rooted TV (--host <ip> [--key <file> | --generate-key] [--ssh-port 22] [--tv-id <id>] [--name <name>])",
     "                 Use a dedicated unencrypted OpenSSH or PEM key (0600). Omit to keep existing access.",
+    "  test-root      Check root SSH access for a saved TV (--tv <id>)",
+    "  --herald-port  Receiver HTTPS port for pair-key, enroll-root and status (default 7979)",
     "  renew-devmode  Renew LG Developer Mode 999h session timer (--tv <id|host> | --all)",
     "  install        Install Herald .ipk from GitHub Release or --ipk <path>",
     "  update         Update Herald .ipk in place on an existing TV",
@@ -292,11 +301,17 @@ function formatHumanSummary(command, result) {
     case "status":
       return `${[
         `${result.host}: ${result.readinessState} (transport: ${result.transportState})`,
+        ...(result.dualSsh ? ["Both SSH ports are open. Check Developer Mode if this TV uses Homebrew."] : []),
         ...formatStatusLines(result),
       ].join("\n")}\n`;
     case "pair-key":
       return `Paired DevMode key for ${result.tvId} (${result.profile?.host}) fingerprint=${result.keyFingerprintSha256}\n`;
+    case "test-root":
+      return "Root SSH verified for " + result.tvId + "\n";
     case "enroll-root":
+      if (result.publicKey) return "Saved " + result.tvId +
+        ". Append this public line to /home/root/.ssh/authorized_keys on your TV, then run test-root --tv " +
+        result.tvId + ".\n" + result.publicKey + "\n";
       return `Saved rooted TV ${result.tvId} (${result.profile.host}:${result.profile.sshPort}, ${result.profile.authMode}). SSH access is checked on first use.\n`;
     case "renew-devmode":
       if (result.sweep) {
@@ -328,7 +343,7 @@ function formatHumanSummary(command, result) {
       return `${lines.join("\n")}\n`;
     }
     case "elevate":
-      if (result.initd?.deferred) return result.initd.message + "\n";
+      if (result.attention || result.initd?.message) return (result.attention || result.initd.message) + "\n";
       return `Elevated Herald service on ${result.host}${result.initd ? " + init.d running" : ""}\n`;
     case "launch":
       return `Launched ${result.appId} on ${result.host}\n`;
@@ -425,6 +440,8 @@ export async function runCli(argv = [], deps = {}) {
     };
 
     const workflow = getWorkflow();
+    const heraldPort = flags["herald-port"] === undefined ? undefined :
+      parseIntStrict(flags["herald-port"], "herald-port", 1024, 65_535);
     const jsonOut = Boolean(flags.json);
     const emitResult = (result) => {
       if (jsonOut) {
@@ -449,7 +466,7 @@ export async function runCli(argv = [], deps = {}) {
         if (!tv) {
           throw createCliError("MISSING_ARGUMENT", "status requires --tv <id|host>", 2);
         }
-        const result = await workflow.status({ tv });
+        const result = await workflow.status({ tv, ...(heraldPort && { heraldPort }) });
         emitResult(result);
         return 0;
       }
@@ -470,6 +487,7 @@ export async function runCli(argv = [], deps = {}) {
           ? parseIntStrict(flags["ssh-port"], "ssh-port", 1, 65_535)
           : 9922;
         const result = await workflow.pairKey({
+          heraldPort,
           host,
           passphrase,
           tvId: flags["tv-id"] || null,
@@ -481,9 +499,14 @@ export async function runCli(argv = [], deps = {}) {
         return 0;
       }
 
+      case "test-root": {
+        if (!flags.tv) throw createCliError("MISSING_ARGUMENT", "test-root requires --tv <id>", 2);
+        emitResult(await workflow.testRootSsh({ tv: flags.tv }));
+        return 0;
+      }
       case "enroll-root": {
         const host = flags.host || flags.tv;
-        if (!host || flags.passphrase !== undefined || parsed.positionals.length) {
+        if (!host || flags.passphrase !== undefined || parsed.positionals.length || (flags.key && flags["generate-key"])) {
           throw createCliError("INVALID_ARGUMENT", "Use enroll-root --host <ip> [--key <file>] without a password");
         }
         emitResult(await workflow.enrollRootedTv({
@@ -491,7 +514,8 @@ export async function runCli(argv = [], deps = {}) {
           tvId: flags["tv-id"] || null,
           name: flags.name || null,
           sshPort: flags["ssh-port"] ? parseIntStrict(flags["ssh-port"], "ssh-port", 1, 65_535) : undefined,
-          authMode: flags.key ? "key" : "root_none",
+          heraldPort,
+          authMode: flags["generate-key"] ? "generate" : flags.key ? "key" : "root_none",
           keyPath: flags.key,
         }));
         return 0;
@@ -561,7 +585,7 @@ export async function runCli(argv = [], deps = {}) {
           sshPort,
         });
         emitResult(result);
-        return result.initd?.deferred ? 1 : 0;
+        return result.ok === false || result.initd?.deferred ? 1 : 0;
       }
 
       case "launch": {

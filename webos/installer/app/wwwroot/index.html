@@ -52,6 +52,10 @@
           </div>
         </div>
 
+        <label class="field">
+          <span>Herald HTTPS port (default 7979)</span>
+          <input id="heraldPort" class="input" type="number" min="1024" max="65535" value="7979">
+        </label>
         <div class="tabs" role="tablist">
           <button id="tabDevMode" class="tab active" type="button" role="tab" aria-selected="true">LG Developer Mode (Port 9922)</button>
           <button id="tabRooted" class="tab" type="button" role="tab" aria-selected="false">Rooted Homebrew Channel (Port 22)</button>
@@ -126,7 +130,13 @@
 
           <div class="row row-wrap">
             <button id="enrollRootBtn" class="btn btn-primary" type="button">Enroll Rooted TV</button>
+            <button id="generateRootBtn" class="btn" type="button">Create TV key &amp; enroll</button>
+            <button id="testRootBtn" class="btn" type="button">Test Root SSH</button>
             <button id="elevateNowBtn" class="btn" type="button">Run Elevate &amp; init.d Now</button>
+          </div>
+          <div id="publicKeyPanel" class="hidden">
+            <p>Append this public key as a single line in <code>/home/root/.ssh/authorized_keys</code> on the TV. Keep existing entries. Then choose <strong>Test Root SSH</strong>.</p>
+            <textarea id="rootPublicKey" class="input" rows="3" readonly aria-label="TV SSH public key"></textarea>
           </div>
           <div id="rootStatusMsg" class="status-line"></div>
         </div>
@@ -186,6 +196,7 @@
         <p id="autoUpdateHint" class="muted">On by default for the latest official release. Local or pinned packages pause automatic updates.</p>
 
         <div class="row row-wrap">
+          <p class="muted">Rooted updates keep existing managed settings. Check elevation and boot persistence to enable them on a new TV. Custom scripts stay untouched.</p>
           <button id="installReleaseBtn" class="btn btn-primary" type="button">Install / Update Latest Release</button>
           <label class="btn file-btn">
             Upload Local .ipk…

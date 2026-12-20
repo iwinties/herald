@@ -31,7 +31,7 @@ import {
 import { InstallerWorkflow, canonicalizeTvLockKey, summarizeInstallerState } from "../app/workflow.mjs";
 import { TvProfileStore } from "../devmode/key_store.mjs";
 import { DevModeRenewalScheduler, DevModeSessionClient } from "../devmode/session_renewer.mjs";
-import { HERALD_APP_ID, HERALD_SERVICE_ID } from "../transport/homebrew_scripts.mjs";
+import { HERALD_APP_ID, HERALD_SERVICE_ID, INITD_HERALD_RECEIVER_SCRIPT } from "../transport/homebrew_scripts.mjs";
 import { MAX_IPK_BYTES } from "../transport/ipk_inspector.mjs";
 import { HeraldWebosReleaseClient } from "../transport/release_client.mjs";
 import { WebosSshTransport } from "../transport/ssh_transport.mjs";
@@ -385,7 +385,7 @@ const delayMs = fs.existsSync(delayFile) ? Number.parseInt(fs.readFileSync(delay
 function run() {
   if (remoteCmd.includes("node --version")) { console.log("v12.21.0"); process.exit(0); }
   if (remoteCmd.includes("echo standard")) { console.log("absent\\nelevated"); process.exit(0); }
-  if (remoteCmd.includes("chmod 0644")) process.exit(0);
+  if (remoteCmd.includes("chmod 1777") || remoteCmd.includes("chmod 0644")) process.exit(0);
   if (remoteCmd.startsWith("test -f") && remoteCmd.includes("bootstrap.accepted")) {
     const uploaded = Object.entries(state.uploadedFiles).find(([key]) =>
       key.endsWith("/bootstrap.json") && remoteCmd.includes(key.replace("bootstrap.json", "bootstrap.accepted")));
@@ -593,7 +593,7 @@ describe("T03 unit helpers & security parsers", () => {
         assert.equal(url, "./api/tvs/enroll-root");
         assert.equal(opts.headers["X-Herald-Wizard"], "1");
         assert.deepEqual(JSON.parse(opts.body), {
-          host: "192.0.2.41", sshPort: 22, authMode: "key", privateKey: "synthetic contents",
+          host: "192.0.2.41", sshPort: 22, heraldPort: 7979, authMode: "key", privateKey: "synthetic contents",
         });
         submits++;
         return { ok: true, text: async () => JSON.stringify({
@@ -617,6 +617,30 @@ describe("T03 unit helpers & security parsers", () => {
       assert.equal(submits, uploads);
       assert.doesNotMatch(wizard.element("rootStatusMsg").textContent, /synthetic contents|fake-path/);
     }
+  });
+
+  test("plain HTTP Ingress can generate and test a TV key without reading a private file", async () => {
+    const host = "192.0.2.76";
+    const profile = { id: "new-tv", host, sshPort: 22, mode: "homebrew_root", authMode: "key", heraldPort: 8778 };
+    const calls = [];
+    const wizard = loadWizardScript({ secure: false, fetchImpl: async (url, options) => {
+      if (options.body) calls.push([url, JSON.parse(options.body)]);
+      const result = url === "./api/tvs" ? { tvs: [profile] } :
+        { ok: true, tvId: profile.id, profile, publicKey: "ssh-ed25519 example" };
+      return { ok: true, text: async () => JSON.stringify(result) };
+    } });
+    wizard.bindEvents();
+    const el = wizard.element;
+    assert.ok(el("rootKey").disabled);
+    el("rootHost").value = host;
+    el("heraldPort").value = "8778";
+    await el("generateRootBtn").listeners.click();
+    assert.deepEqual(calls[0], ["./api/tvs/enroll-root", { host, authMode: "generate", heraldPort: 8778 }]);
+    assert.equal(el("rootPublicKey").value, "ssh-ed25519 example");
+    await el("testRootBtn").listeners.click();
+    assert.deepEqual(calls[1], ["./api/tvs/test-root", { tv: "new-tv" }]);
+    el("rootHost").listeners.input();
+    assert.equal(el("rootPublicKey").value, "");
   });
 
   test("wizard keeps same-host profiles distinct and uses the selected mode, ID and port", async () => {
@@ -644,8 +668,10 @@ describe("T03 unit helpers & security parsers", () => {
     assert.equal(requests.length, 0);
     el("rootSshPort").value = "";
     await el("enrollRootBtn").listeners.click();
-    assert.deepEqual(requests.pop(), { host, tvId: "b-root", authMode: "root_none" });
+    assert.deepEqual(requests.pop(), { host, tvId: "b-root", heraldPort: 7979, authMode: "root_none" });
     assert.match(el("rootStatusMsg").textContent, /:2222/);
+    assert.equal(el("elevateAfterInstall").checked, false);
+    assert.equal(el("installInitdAfterInstall").checked, false);
     el("rootSshPort").value = "2223";
     await el("installReleaseBtn").listeners.click();
     assert.equal(requests.length, 0);
@@ -1053,7 +1079,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
 
     // 5. Mock GitHub Release API + asset server.
     releaseServer = http.createServer((req, res) => {
-      if (req.url === "/repos/iwinties/herald/releases") {
+      if (req.url === "/repos/iwinties/herald/releases?per_page=10&page=1") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify([
@@ -1190,6 +1216,9 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     calls.length = 0;
     await assert.rejects(w.update(opts), { code: "UPDATE_BLOCKED" });
     assert.deepEqual(calls, ["runtime"]);
+    calls.length = 0;
+    await w.install({ ...opts, preserveSetup: "managed" });
+    assert.ok(calls.includes("install") && !calls.includes("boot"), "wizard must leave custom hooks untouched");
     prior = { hook: null, elevated: false };
     for (response of [{ ...good, version: "0.0.9" }, { ...good, edition: "android" }, { ok: false }]) {
       calls.length = 0;
@@ -1209,7 +1238,12 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     w._provisionBootstrap = async () => "/home/root/.herald-webos/bootstrap.accepted";
     const factory = w.transportFactory;
     w.transportFactory = () => ({ ...factory(), _runSsh: async () => ({ exitCode: 1 }) });
-    const unconfirmed = await w.install({ ...opts, bootstrap: true });
+    await assert.rejects(w.install({ ...opts, bootstrap: true }), { code: "UPDATE_BLOCKED" });
+    defer = false;
+    const bootOnly = await w.install({ ...opts, installInitd: true });
+    assert.equal(bootOnly.bootPersistenceEnabled, null);
+    assert.match(bootOnly.attention, /without elevation/);
+    const unconfirmed = await w.install({ ...opts, bootstrap: true, elevate: true });
     assert.equal(Object.hasOwn(unconfirmed, "bootstrapSecret"), false);
     assert.match(unconfirmed.attention, /confirm bootstrap/);
   });
@@ -1524,6 +1558,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv });
     fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
     w.transportFactory = () => ({
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
       listApps: async () => ({ ok: true, apps: [{ id: HERALD_APP_ID, version: "0.1.0" }] }),
     });
     const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
@@ -1537,8 +1572,10 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV");
     const retryAt = updates.list()[0].nextCheck;
     updates.now = () => retryAt;
-    w.probeHeraldReceiverFn = async () => ({ ok: false });
+    let probes = 0;
+    w.probeHeraldReceiverFn = async () => { probes++; return { ok: false }; };
     await updates.runDue();
+    assert.ok(probes > 0, "restored access must reach HTTPS verification");
     assert.equal(updates.list()[0].status, "pending", "restored SSH access still requires HTTPS verification");
     for (const [code, status] of [
       ["UNSUPPORTED_RUNTIME", "attention"], ["INVALID_PROFILE", "attention"],
@@ -1552,6 +1589,73 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     }
   });
 
+  test("current rooted TV stages only an older managed hook, respecting host, version and opt-out changes", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "hook-refresh"));
+    const tv = "boot-tv";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv });
+    const hosts = w.store.getKnownHostsPath(tv);
+    fs.writeFileSync(hosts, "paired TV", { mode: 0o600 });
+    const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    const legacy = "a3aab4513cae34b11a9757e6f2cfb2f9ab06f5afc904ddc028e4858a7a227943";
+    const current = crypto.createHash("sha256").update(INITD_HERALD_RECEIVER_SCRIPT).digest("hex");
+    let hook = legacy, staged = 0, mode = "", version = "0.2.0";
+    const assetName = "co.tbrkr.herald_0.2.0_all.ipk";
+    w.releaseClient.fetchLatestRelease = async () => ({ assetName, sha256Url: "fixture", sha256AssetName: assetName + ".sha256" });
+    w.transportFactory = () => ({
+      listApps: async () => ({ ok: true, apps: [{ id: HERALD_APP_ID, version }] }),
+      inspectRootedSetup: async () => ({ hook, elevated: true }),
+      checkReceiverRuntime: async () => "v12.21.0",
+      installBootInitScript: async opts => {
+        assert.equal(opts.expectedHook, legacy);
+        assert.ok(opts.stageOnly);
+        assert.equal(w.activeTvLocks.size, 1);
+        if (mode === "disable") await updates.configure(tv, false);
+        if (mode === "replace") fs.writeFileSync(hosts, "new host");
+        if (mode === "downgrade") version = "0.1.3";
+        await opts.beforeReplace();
+        staged++;
+        hook = current;
+        return { ok: true, staged: true };
+      },
+    });
+    await updates.configure(tv, true);
+    const sweep = async () => {
+      const when = updates.list()[0].nextCheck;
+      updates.now = () => when;
+      await updates.runDue();
+      assert.equal(w.activeTvLocks.size, 0);
+      return updates.list()[0]?.status;
+    };
+    assert.equal(await sweep(), "boot_staged");
+    assert.equal(staged, 1);
+    assert.equal(await sweep(), "current");
+    for (hook of [null, "custom", "a".repeat(64)]) await sweep();
+    assert.equal(staged, 1);
+    hook = legacy;
+    await w.store.writeUpdateSettings(tv, { ...w.store.readUpdateSettings(tv), status: "pending" });
+    let probedPort;
+    await w.store.upsertTv(tv, { heraldPort: 8765 });
+    w._probeHeraldWithRetry = async (_host, _emit, _version, port) => { probedPort = port; return { ok: false }; };
+    assert.equal(await sweep(), "boot_staged");
+    assert.equal(probedPort, 8765);
+    assert.equal(w.store.readUpdateSettings(tv).verifyPending, true);
+    assert.equal(await sweep(), "boot_staged");
+    w._probeHeraldWithRetry = async () => ({ ok: true });
+    assert.equal(await sweep(), "current");
+    assert.equal(w.store.readUpdateSettings(tv).verifyPending, false);
+    hook = legacy;
+    mode = "downgrade";
+    assert.equal(await sweep(), "attention");
+    version = "0.2.0";
+    mode = "replace";
+    assert.equal(await sweep(), "attention");
+    fs.writeFileSync(hosts, "paired TV");
+    mode = "disable";
+    assert.equal(await sweep(), undefined);
+    assert.equal(staged, 2);
+    assert.equal(updates.disabled()[0].tv, tv);
+  });
+
   test("pending updates accept a newer manual install only after matching HTTPS verification", async () => {
     const w = buildTestWorkflow(path.join(tmpRoot, "manual-recovery"));
     const tv = "manual-recovery";
@@ -1560,6 +1664,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     let version = "0.1.3";
     let running = version;
     w.transportFactory = () => ({
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
       listApps: async () => ({ ok: true, apps: [{ id: HERALD_APP_ID, version }] }),
     });
     w.probeHeraldReceiverFn = async () => ({ ok: true, edition: "webos", version: running });
@@ -1763,6 +1868,21 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
         return res.json;
       };
       try {
+        const generated = await post({ host: "192.0.2.49", tvId: "new-tv", authMode: "generate", heraldPort: 8567 }, 200);
+        assert.match(generated.publicKey, /^ssh-ed25519 [A-Za-z0-9+/=]+ Herald$/);
+        assert.equal(generated.profile.authMode, "key");
+        assert.equal(workflow.resolveTvTarget({ tv: "new-tv" }).heraldPort, 8567);
+        assert.equal(fs.statSync(workflow.store.getKeyPath("new-tv")).mode & 0o777, 0o600);
+        await post({ host: "192.0.2.49", tvId: "new-tv", authMode: "generate" }, 400);
+        assert.equal(workflow.store.getTv("new-tv").keyFingerprintSha256, generated.profile.keyFingerprintSha256);
+        await post({ authMode: "generate", privateKey: pem }, 400);
+        const factory = workflow.transportFactory;
+        workflow.transportFactory = () => ({ _checkedCommand: async cmd => cmd === "id -u" ? "0" : "wrong" });
+        const checked = await httpRequestRaw(port, { method: "POST", path: "/api/tvs/test-root", headers,
+          body: JSON.stringify({ tv: "new-tv" }) });
+        assert.equal(checked.status, 200);
+        assert.equal(checked.json.ok, true);
+        workflow.transportFactory = factory;
         await post({ privateKey: pem }, 403, {});
         await post({ keyPath: "not-a-real-path" }, 400);
         for (const sshPort of [null, "", 0, 65536, [22]]) await post({ privateKey: pem, sshPort }, 400);
@@ -1847,7 +1967,8 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
 
     const statusText = await execCli(["status", "--tv", "living-room"]);
     assert.equal(statusText.code, 0, statusText.err);
-    assert.match(statusText.out, /^Installed: yes \(Herald answered on :7979\)$/m);
+    assert.ok(statusText.out.split("\n").includes("Installed: yes (Herald answered on :" + heraldPort + ")"));
+    assert.match(statusText.out, /Both SSH ports are open/);
     assert.match(statusText.out, /^Automatic DevMode renewal: inactive \(this one-shot command does not renew/m);
     assert.match(statusText.out, /^Boot persistence: off \(rooted webOS opt-in only\)$/m);
 
@@ -1856,7 +1977,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     wizard.renderReadiness({ host: "127.0.0.1", ...statusRes.json });
     const statusSummary = wizard.element("readinessPanel").children.find((c) => c.className === "status-summary");
     assert.ok(statusSummary, "readiness panel must include the status summary");
-    assert.deepEqual(renderedLines(statusSummary), statusText.out.trimEnd().split("\n").slice(1));
+    assert.deepEqual(renderedLines(statusSummary), statusText.out.trimEnd().split("\n").slice(-3));
 
     // Renewal is active only while this process keeps the scheduler running (Web Wizard / add-on daemon).
     workflow.scheduler.start();

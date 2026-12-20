@@ -25,8 +25,8 @@ export const ALLOWED_RELEASE_HOSTS = new Set([
 ]);
 
 export const IPK_ASSET_PATTERNS = Object.freeze({
-  overlay: /^co\.tbrkr\.herald_[0-9A-Za-z._-]+_all\.ipk$/,
-  store: /^co\.tbrkr\.herald-store_[0-9A-Za-z._-]+_all\.ipk$/,
+  overlay: /^co\.tbrkr\.herald_(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})_all\.ipk$/,
+  store: /^co\.tbrkr\.herald-store_(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})_all\.ipk$/,
 });
 
 const MAX_RELEASE_JSON_BYTES = 2 * 1024 * 1024; // 2 MiB
@@ -189,6 +189,8 @@ export class HeraldWebosReleaseClient {
     this.apiBaseUrl = validatedBase.toString().replace(/\/+$/, "");
     this.allowLoopbackHttp = allowLoopbackHttp;
     this.timeoutMs = timeoutMs;
+    // Retain at most one page. Never reuse metadata without revalidation.
+    this.releaseCache = null;
   }
 
   /**
@@ -197,9 +199,8 @@ export class HeraldWebosReleaseClient {
    */
   async _requestWithRedirects(
     initialUrl,
-    { headers = {}, maxBytes, writeToFilePath = null } = {},
+    { headers = {}, maxBytes, writeToFilePath = null, deadlineMs = Date.now() + this.timeoutMs } = {},
   ) {
-    const deadlineMs = Date.now() + this.timeoutMs;
     let currentUrl = initialUrl;
 
     for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
@@ -239,6 +240,8 @@ export class HeraldWebosReleaseClient {
 
       return {
         finalUrl: parsedUrl.toString(),
+        etag: response.etag,
+        notModified: response.notModified,
         buffer: response.buffer,
         sizeBytes: response.sizeBytes,
         sha256: response.sha256,
@@ -328,6 +331,11 @@ export class HeraldWebosReleaseClient {
             return;
           }
 
+          if (status === 304 && headers["If-None-Match"] && writeToFilePath === null) {
+            res.resume();
+            finishResolve({ redirectLocation: null, notModified: true });
+            return;
+          }
           if (status !== 200) {
             res.resume();
             cleanupAndReject(
@@ -478,6 +486,7 @@ export class HeraldWebosReleaseClient {
             finishResolve({
               redirectLocation: null,
               buffer: Buffer.concat(chunks, totalBytes),
+              etag: res.headers.etag,
               sizeBytes: totalBytes,
               sha256: null,
             });
@@ -552,33 +561,43 @@ export class HeraldWebosReleaseClient {
       }
     }
 
-    const url = `${this.apiBaseUrl}/repos/${repo}/releases` + (tag === null ? "" : `/tags/${encodeURIComponent(tag)}`);
-    let buffer;
-    try {
-      ({ buffer } = await this._requestWithRedirects(url, {
-        headers: { Accept: "application/vnd.github+json" },
-        maxBytes: MAX_RELEASE_JSON_BYTES,
-      }));
-    } catch (err) {
-      if (tag !== null && err.code === "RELEASE_HTTP_ERROR" && err.statusCode === 404) {
-        throw createReleaseError("RELEASE_NOT_FOUND", `No release matching tag "${tag}" found in ${repo}`);
+    // webOS packages always have numeric versions, even on GitHub prereleases.
+    // Multi-platform releases can be large. Keep the response cap per page.
+    const base = `${this.apiBaseUrl}/repos/${repo}/releases`;
+    const deadlineMs = Date.now() + this.timeoutMs;
+    const releases = [];
+    for (let page = 1; page <= 10; page++) {
+      const url = tag === null ? `${base}?per_page=10&page=${page}` : `${base}/tags/${encodeURIComponent(tag)}`;
+      const cache = this.releaseCache?.url === url ? this.releaseCache : null;
+      const headers = { Accept: "application/vnd.github+json" };
+      if (cache) headers["If-None-Match"] = cache.etag;
+      let response;
+      try {
+        response = await this._requestWithRedirects(url, { headers, maxBytes: MAX_RELEASE_JSON_BYTES, deadlineMs });
+      } catch (err) {
+        if (tag !== null && err.code === "RELEASE_HTTP_ERROR" && err.statusCode === 404) {
+          throw createReleaseError("RELEASE_NOT_FOUND", `No release matching tag "${tag}" found in ${repo}`);
+        }
+        throw err;
       }
-      throw err;
-    }
-
-    let releases;
-    try {
-      const payload = JSON.parse(buffer.toString("utf8"));
-      releases = tag === null ? payload : [payload];
-    } catch (err) {
-      throw createReleaseError(
-        "RELEASE_JSON_INVALID",
-        `Failed parsing GitHub releases JSON: ${err.message}`,
-      );
-    }
-
-    if (!Array.isArray(releases)) {
-      throw createReleaseError("RELEASE_JSON_INVALID", "Expected JSON array from releases endpoint");
+      const buffer = response.notModified ? cache.buffer : response.buffer;
+      let payload;
+      try {
+        payload = JSON.parse(buffer.toString("utf8"));
+      } catch {
+        throw createReleaseError("RELEASE_JSON_INVALID", "Failed parsing GitHub releases JSON");
+      }
+      if (tag !== null) payload = [payload];
+      if (!Array.isArray(payload)) {
+        throw createReleaseError("RELEASE_JSON_INVALID", "Expected JSON array from releases endpoint");
+      }
+      if (page === 1 && response.etag && response.finalUrl === url) {
+        this.releaseCache = { url, etag: response.etag, buffer };
+      }
+      // Do not retain pages full of releases for other platforms.
+      releases.push(...payload.filter(r => !r?.draft && Array.isArray(r?.assets) &&
+        r.assets.some(a => typeof a?.name === "string" && assetPattern.test(a.name) && a.browser_download_url)));
+      if (tag !== null || releases.length || payload.length < 10) break;
     }
 
     const candidates = releases

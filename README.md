@@ -14,7 +14,7 @@ See the doorbell camera while your show keeps playing. Send a question from your
 | **Amazon Fire TV** (Fire OS 7 and 8) | Stable | `0.11.0` | [Fire TV steps](docs/SETUP.md#amazon-fire-tv) |
 | **Samsung Tizen 9.0+** | Preview | `0.4.0` | [Home Assistant add-on, desktop app or Docker (installer `0.1.2`)](docs/SETUP.md#samsung-tizen) |
 | **Samsung Tizen 4.0-8.x** (2018 and newer) | Preview | `0.4.0` | [Same `0.1.2` installer, `tizen40` package](docs/SETUP.md#samsung-tizen) |
-| **LG webOS** (Overlay & Store Preview) | Preview, not yet tested on LG TVs | `0.2.0` | [Home Assistant add-on, Docker or rooted TV (installer `0.1.5`)](docs/SETUP.md#lg-webos) |
+| **LG webOS** (Overlay & Store Preview) | Preview, not yet tested on LG TVs | `0.2.0` | [Home Assistant add-on, Docker or rooted TV (installer `0.1.6`)](docs/SETUP.md#lg-webos) |
 
 **Android TV or Google TV** (Android 8 or later) · Install **Downloader by AFTVnews** from Google Play on the TV. Enter **`7352769`** for Standard and choose **Install**. If asked, allow Downloader to install apps. You can turn that permission off after installation.
 
@@ -30,7 +30,7 @@ You can also [download the APK](https://herald.tbrkr.co/dl/standard) or [install
 
 **Android TV and Fire TV updates** · With **TV app updates (ADB)** enabled in Home Assistant, sideloaded Standard and Remote shortcut editions [update daily by default](docs/SETUP.md#automatic-tv-updates). This includes existing connections and published prereleases. You can switch individual TVs to manual updates. Always update in place so existing TVs [keep their original Free limits](docs/MIGRATION.md#keep-your-original-free-limits).
 
-**Samsung and LG updates** · Current installers (**Samsung `0.1.2`**, **LG `0.1.5`**) warn before any removal or reinstall that could erase original Free limits, settings and pairings. Daily updates (default on since installer `0.1.1` / `0.1.2`) [update eligible TVs automatically](docs/SETUP.md#automatic-tv-updates), including existing installations and published prereleases. Leave the installer running, or turn updates off for individual TVs.
+**Samsung and LG updates** · Current installers (**Samsung `0.1.2`**, **LG `0.1.6`**) warn before any removal or reinstall that could erase original Free limits, settings and pairings. Daily updates (default on since installer `0.1.1` / `0.1.2`) [update eligible TVs automatically](docs/SETUP.md#automatic-tv-updates), including existing installations and published prereleases. Leave the installer running, or turn updates off for individual TVs.
 
 **Store timing** · GitHub APKs (`0.11.0`), the Home Assistant integration (`0.11.0`) and sideloaded Smart TV packages (`0.4.0` Samsung, `0.2.0` LG) publish together here. Google Play TV updates and Herald TV Companion updates on the App Store and Google Play roll out on each store’s own review schedule. The Herald Remote Keys add-on ships on GitHub releases. Samsung Tizen and LG webOS are sideloaded previews; LG Store Preview is card-only and is not yet listed in the LG Content Store.
 

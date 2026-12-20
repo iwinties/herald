@@ -51,7 +51,7 @@ The Home Assistant App/Add-on under [`ha-addon/`](ha-addon/) runs directly on yo
 4. **Step 1: Discover TV.** Click **Scan LAN for LG TVs** (SSDP `urn:lge-com:service:webos-second-screen:1` & `dial` + mDNS `_herald._tcp.local`) or enter your TV's IP manually and click **Check TV**. The wizard classifies readiness into `herald_installed`, `homebrew_root_ready`, `devmode_ready`, `devmode_key_needed`, `devmode_off`, or `unreachable` and displays exact remote-control steps if anything is disabled.
 5. **Step 2: Pair TV Access & Automated 24 h DevMode Renewal.**
    - **Developer Mode (`prisoner@:9922`):** Enter your TV's 6-character DevMode Passphrase. The add-on fetches `http://<tv>:9991/webos_rsa`, decrypts LG's legacy AES-128-CBC RSA PEM in memory, saves `webos_rsa.key` (`0600`), syncs `/var/luna/preferences/devmode_enabled` over SSH, checks remaining session time, and activates automated 24-hour renewal. View the live countdown or click **Renew Timer Now** anytime.
-   - **Rooted Homebrew Channel (`root@:22`):** Enroll your TV on SSH port `22`. If required, select a dedicated private key using HTTPS or localhost. [Rooted SSH setup](#rooted-ssh-keys) explains what gets saved.
+   - **Rooted Homebrew Channel (`root@:22`):** Enroll your TV on SSH port `22`. Choose **Create TV key & enroll**, or import a dedicated key over HTTPS or localhost. Use **Test Root SSH** before installing. [Rooted SSH setup](#rooted-ssh-keys) explains what gets saved.
 6. **Step 3: 1-Click Install / Update Herald.** Click **Install / Update Latest Release** (or upload a local `.ipk` file). The add-on verifies the SHA-256 checksum, inspects the `.ipk` archive locally, uploads over SFTP, streams `luna://com.webos.appInstallService/dev/install` to completion, cleans up the remote temp `.ipk`, optionally runs rooted `elevate-service` + `init.d` setup, and launches Herald.
 7. **Step 4: Pair with Home Assistant or Phone.** Confirm Herald's verified `:7979/v1/info` TLS SHA-256 fingerprint in Step 4, then accept the auto-discovered `_herald._tcp.local` TV in **Settings → Devices & Services → Herald** (or add the integration manually with the TV's LAN IP and port `7979`). To pair **Herald Companion** (iOS/Android), open the phone app on the same network, choose **Add TV**, and enter the TV's LAN IP and port `7979` so the phone initiates pairing and displays the QR code and 6-digit code on the TV. Advanced CLI users on an unpaired TV can also pass `--bootstrap` to generate a one-time `hb_…` Home Assistant pairing secret.
 
@@ -61,13 +61,15 @@ The Home Assistant App/Add-on under [`ha-addon/`](ha-addon/) runs directly on yo
 
 An installed package and a running service are separate checks. The installer verifies the expected webOS edition and package version over HTTPS. A denied private Luna ping can still be followed by successful verification. The CLI returns a nonzero exit for a result that needs attention. With `--json`, inspect `receiverStatus` and `attention`. An explicit no-launch install skips the foreground app and can leave startup unchecked.
 
-If the boot script finds a listener on the receiver port, it leaves that process running and defers startup until reboot. It checks port 7979 by default. For a custom port, make sure the boot environment can run `node` and read the saved settings. Check the receiver again after a cold restart. A different version or an unreachable receiver needs a manual check.
+If a listener matches the recorded Luna receiver, the boot script verifies it and leaves it running. An unknown listener defers startup until reboot. The default HTTPS port is 7979. For a custom port, save **Herald HTTPS port** in the wizard or pass `--herald-port` with `enroll-root` or `pair-key`. The installer uses that port for verification, including daily updates. You can also override it for a single `status` check. Check the receiver again after a cold restart. A different version or an unreachable receiver needs a manual check.
 
 If automatic updates pause for repair, check elevation and boot settings first, then turn updates off and on. Reinstalling the receiver alone leaves the pause in place. If installer access fails during verification, restore access so the next check can finish verifying the receiver. Uninstall only manages recognized, root-owned Herald hooks. A modified hook remains in place.
 
 If the installer reports conflicting identities or data inside the service directory, back up the TV state before continuing. Keep the original TLS identity, authentication and settings together in one persistent directory. Do not overwrite an existing identity. Bootstrap pairing requires a matching receipt from the running receiver. Use on-screen pairing when the receipt is missing.
 
 ## Automatic TV updates
+
+**Update the installer separately.** In Home Assistant, update the Herald webOS Installer app or enable its automatic updates. Home Assistant Supervisor normally waits at least a day before applying an automatic update. Use **Update** to install it sooner. In Docker, pull the updated image and recreate the container with its existing data volume. For the CLI or local wizard, update the installer files and restart any running wizard. HACS updates the integration separately.
 
 **Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
 
@@ -77,7 +79,7 @@ For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Tu
 
 Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
 
-Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
+Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled.
 
 ### In-place updates and keeping TV data
 
@@ -189,15 +191,33 @@ node webos/installer/app/cli.mjs elevate --tv 192.0.2.50
 ```
 
 - `elevate-service` invokes `/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/elevate-service co.tbrkr.herald.service`.
-- The bundled POSIX `/bin/sh` init script is uploaded to `/var/lib/webosbrew/init.d/herald-receiver`, marked `0755`, restarted, and verified with `status` (`running`). It defaults to `start` when invoked with no arguments by `run-parts` at boot, prefers the Homebrew Channel launcher with `-n` and keeps the legacy system launcher with `-k` only when the Homebrew wrapper is absent. It checks the process start time and launcher or Node service identity, and refuses symlinks or untrusted ownership on `/var/run/herald-receiver`.
-- After updating an older receiver and installer, run `elevate --tv <saved-id>` once to replace the old boot script. The CLI update command and automatic updates restore existing Homebrew elevation and recognized Herald hooks. A custom hook requires manual review. A running PID confirms only the process. Verify the receiver separately with **Check TV** and repeat after reboot. If startup fails, inspect `/var/run/herald-receiver/herald-receiver.log` on the TV.
+- Homebrew runs `/var/lib/webosbrew/init.d/herald-receiver` at startup. New hooks use mode `0755`. The hook uses the Homebrew launcher with `-n` when the launcher and its parent directories are trusted. The system launcher with `-k` is reserved for installations without the Homebrew wrapper.
+- Some LG TVs reset launcher permissions at boot. **Leave the Homebrew files and permissions alone.** When ownership or write permissions prevent direct startup, Herald can run a private temporary copy of the launcher. It checks the bytes against the SHA-256 digests of Homebrew Channel [0.7.3](https://github.com/webosbrew/webos-homebrew-channel/releases/tag/v0.7.3) and [0.8.0](https://github.com/webosbrew/webos-homebrew-channel/releases/tag/v0.8.0) and checks the system launcher, service script and runtime paths. It removes the copy after startup.
+- If the writable wrapper is unfamiliar or the copy cannot be used, Herald asks Luna to start the registered service. It checks the receiver ID, certificate and installed version over local HTTPS. The runtime log identifies which path was used.
+- With installer `0.1.6`, eligible automatic updates replace a recognized older boot script even when the TV package is current. The new script takes effect on the next cold boot. To update it manually, run `elevate --tv <saved-id>` once from the updated CLI. Custom scripts stay untouched. Check paused updates separately.
 - Elevation and `init.d` operations fail closed with `ROOT_REQUIRED` whenever the target TV is in `devmode` mode.
 
-The hook serializes start, stop and restart. If another operation is in progress, wait for it to finish before retrying. A forced interruption may leave a lock in the runtime directory until reboot. The hook checks the process twice during startup. Confirm that the expected receiver version answers over HTTPS before relying on it.
+Open Homebrew Channel on the TV to initialize startup. If the installer reports a missing startup script or failsafe mode, check Homebrew Channel and cold restart the TV. The installer leaves the failsafe flag alone. Enabling elevation changes the registered launcher. A running process may retain its previous privileges until reboot.
+
+At boot the hook queues startup in the background so Homebrew Channel can finish. Allow up to a minute before checking. Manual starts wait for verification. Control operations are serialized. A later command can recover the lock when the previous process has exited. An unidentifiable lock needs a reboot. Confirm that the expected receiver version answers over HTTPS before relying on it.
+
+After a full power cycle, **before opening Herald or sending a Luna ping**, run `/var/lib/webosbrew/init.d/herald-receiver status` on the TV and choose **Check TV**. A Luna ping can wake a stopped receiver and mask a boot failure.
+
+- `running (pid …)` identifies a child launched by the hook. Only a matching PID, start time and service identity allow the hook to signal it.
+- `running (Luna)` means the receiver answered a passive, certificate-checked HTTPS request. Luna owns the process. The hook's `stop` leaves the service and its identity record alone. A restart checks the live identity again. If a package upgrade left an older instance running, cold restart the TV before resuming updates.
+- For `stopped`, inspect `/var/run/herald-receiver/herald-receiver.log` before rebooting again. Look for the launcher owner, mode, Luna availability and HTTPS verification result. The runtime log resets on reboot.
 
 #### Rooted SSH keys
 
-If root SSH asks for a password, first authorize a dedicated public key on the TV using your existing administrative access. The installer cannot set up SSH access on the TV or answer password prompts. Choose the corresponding **unencrypted** private key (OpenSSH or PEM, up to 32 KiB). Avoid using a personal identity shared with other machines.
+**Create a dedicated key in the installer.** Choose **Create TV key & enroll**. The wizard stores the private key on the installer host and displays the public line. This also works on Home Assistant Ingress without a private key upload. Use a trusted connection, preferably HTTPS. Using existing administrative access, append the public line to `/home/root/.ssh/authorized_keys` on the TV, keeping existing entries. Choose **Test Root SSH** before installing. Generation cannot replace a saved key.
+
+```bash
+node webos/installer/app/cli.mjs enroll-root --host 192.0.2.50 --tv-id living-room --generate-key
+# After adding the displayed public line on the TV
+node webos/installer/app/cli.mjs test-root --tv living-room
+```
+
+**Import an existing key.** If root SSH asks for a password, first authorize a dedicated public key on the TV using your existing administrative access. The installer cannot set up SSH access on the TV or answer password prompts. Choose the corresponding **unencrypted** private key (OpenSSH or PEM, up to 32 KiB). Avoid using a personal identity shared with other machines.
 
 In the wizard, open **Rooted Homebrew Channel** over HTTPS or localhost, select the key and click **Enroll Rooted TV**. For the CLI, use a regular file with owner-only permissions (`0600`).
 
@@ -210,7 +230,11 @@ Enrollment saves a private copy in the installer's per-TV data directory. Protec
 
 The wizard lists Developer Mode and rooted profiles separately, even at the same address. Select the profile you want to update. When more than one profile shares a host, use its saved ID with `--tv`. Leave the SSH port blank to keep a saved port. A new rooted TV defaults to port 22.
 
-For API clients, send JSON to `POST ./api/tvs/enroll-root` with `X-Herald-Wizard: 1`, `host`, `authMode` set to `key` and the file contents in `privateKey`. The endpoint rejects server paths and passwords. Only use `root_none` when the installer already has noninteractive SSH access. A fresh container has no personal SSH keys and cannot answer password prompts.
+For API clients, send JSON to `POST ./api/tvs/enroll-root` with `X-Herald-Wizard: 1`, `host`, `authMode` set to `key` and the file contents in `privateKey`. For generation, set `authMode` to `generate` and omit `privateKey`. The response includes `publicKey`. Check a saved TV with `POST ./api/tvs/test-root` and a JSON `tv` field. The endpoints reject server paths and passwords. Only use `root_none` when the installer already has noninteractive SSH access. A fresh container has no personal SSH keys and cannot answer password prompts.
+
+### Release and update checks
+
+A published prerelease can carry a webOS package. The package filename still uses the numeric `X.Y.Z` version required by the TV. Release discovery checks up to 100 recent releases in bounded pages and revalidates cached metadata. The wizard preserves managed elevation and boot options when updating a saved rooted profile. It leaves custom boot scripts alone. Use both setup checkboxes on a new TV to opt in to automatic startup.
 
 ### Self-Hosted Homebrew Channel Repository & `webosbrew/apps-repo` Catalog
 
@@ -254,7 +278,7 @@ webos/installer/
 │   ├── release_client.mjs          # Allowlisted HTTPS GitHub Releases client & SHA-256 verifier
 │   ├── homebrew_scripts.mjs        # Herald identifiers and boot script loader
 │   ├── init.d-herald-receiver     # POSIX boot hook, also used for manual installs
-│   ├── root_key.mjs               # Bounded OpenSSH key import
+│   ├── root_key.mjs               # Dedicated OpenSSH key generation and bounded import
 │   └── ssh_transport.mjs           # Hardened OpenSSH/SFTP + streaming Luna dev/install & rooted helpers
 ├── app/
 │   ├── workflow.mjs                # High-level orchestration, canonical TV lock keys & retryable :7979 probe

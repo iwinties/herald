@@ -57,25 +57,38 @@ const SIGKILL_GRACE_MS = 2000;
 
 // Exact hashes of the previous public manual and installer hooks, plus the
 // preceding tracked-PID revisions. Never run or remove a user-edited script.
+const CURRENT_HOOK = crypto.createHash("sha256").update(INITD_HERALD_RECEIVER_SCRIPT).digest("hex");
 const HERALD_HOOKS = new Set([
   "5b3e238b7b8f398d533d17741381c6b6b566edc29ca8029f9491671159de746f",
   "211eb6cd1cd018dd7829b84b4259fe4603484d17ab7e21236928d9fae743a46c",
   "08f449ad3c6d0b1c84a6f64634c763689d11d45a28b3475c8113cbd80c0a4c86",
   "81d705110572f9ca1841d3a4c9e869ae42d194862d125e69cbead18977b353f5",
   "9c6f53a7eb93cc74ec93d663c79c7e84866c926500b82bc2277afbb7f89930d8",
-  crypto.createHash("sha256").update(INITD_HERALD_RECEIVER_SCRIPT).digest("hex"),
+  "a3aab4513cae34b11a9757e6f2cfb2f9ab06f5afc904ddc028e4858a7a227943", // 0.10.4 and 0.11.0
+  "e8adc5e6e654849a273f641c33d864bbc794b5b650df8415425df0ac4a269b65", // pre-release 0.1.6
+  CURRENT_HOOK,
 ]);
+export function isPreviousHeraldHook(digest) {
+  return digest !== CURRENT_HOOK && HERALD_HOOKS.has(digest);
+}
 const HOOK_CHECK = `hook=${WEBOSBREW_INITD_PATH}
 hook_digest() {
   if [ -L "$hook" ]; then echo custom
   elif [ ! -e "$hook" ]; then echo absent
-  elif [ -f "$hook" ] && [ "$(stat -c '%u:%a' "$hook")" = 0:755 ]; then
-    sha256sum "$hook" | awk '{ print $1 }'
+  elif [ -f "$hook" ]; then
+    case "$(stat -c '%u:%a' "$hook")" in
+      0:700|0:750|0:755) sha256sum "$hook" | awk '{ print $1 }' ;;
+      *) echo custom ;;
+    esac
   else echo custom
   fi
 }`;
-const ELEVATION_CHECK = `for f in /var/luna-service2-dev/services.d/${HERALD_SERVICE_ID}.service /var/luna-service2/services.d/${HERALD_SERVICE_ID}.service; do
-  if [ -f "$f" ] && grep -q '^Exec=/media/developer/apps/usr/palm/services/org[.]webosbrew[.]hbchannel[.]service/run-js-service ' "$f"; then echo elevated; exit 0; fi
+const ELEVATION_CHECK = `if [ ! -x /var/lib/webosbrew/startup.sh ]; then echo missing
+elif [ -e /var/luna/preferences/webosbrew_failsafe ]; then echo failsafe
+else echo ready
+fi
+for f in /var/luna-service2-dev/services.d/${HERALD_SERVICE_ID}.service /var/luna-service2/services.d/${HERALD_SERVICE_ID}.service; do
+  if [ -f "$f" ] && grep -Eq '^Exec=/media/(developer|cryptofs)/apps/usr/palm/services/org[.]webosbrew[.]hbchannel[.]service/run-js-service ' "$f"; then echo elevated; exit 0; fi
 done
 echo standard`;
 
@@ -509,10 +522,10 @@ function isLunaFailureEvent(ev, operation) {
   if (ev.returnValue === false) {
     return true;
   }
-  if (typeof ev.errorCode === "number" && ev.errorCode < 0) {
+  if (typeof ev.errorCode === "number" && ev.errorCode !== 0) {
     return true;
   }
-  if (ev.details && typeof ev.details.errorCode === "number" && ev.details.errorCode < 0) {
+  if (ev.details && typeof ev.details.errorCode === "number" && ev.details.errorCode !== 0) {
     return true;
   }
   const status = ev.statusValue;
@@ -669,7 +682,8 @@ export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = n
 
   if (failureEvent) {
     const diagText = extractEventDiagnostics(failureEvent, stderr);
-    const code = mapInstallFailureCode(diagText);
+    const code = failureEvent.details?.errorCode === -5 && failureEvent.details.reason === "FAILED_IPKG_INSTALL"
+      ? SSH_ERROR_CODES.INSUFFICIENT_STORAGE : mapInstallFailureCode(diagText);
     return {
       ok: false,
       terminal: true,
@@ -1388,6 +1402,17 @@ export class WebosSshTransport {
     const deadlineMs = Date.now() + timeoutMs;
 
     try {
+      if (this.mode === "homebrew_root") {
+        // appinstalld must traverse this shared staging area. A root-created
+        // directory must still allow later Developer Mode uploads.
+        await this._checkedCommand(`set -e
+d=/media/developer/temp
+test ! -L "$d"
+mkdir -p "$d"
+test -d "$d" && test ! -L "$d" || exit 1
+if [ "$(stat -c %u "$d")" = 0 ]; then chmod 1777 "$d"; fi
+test -x "$d"`, "Cannot prepare the shared webOS package staging directory.");
+      }
       await this.uploadFile(localIpkPath, remoteDir, remoteFilename, {
         timeoutMs: Math.max(1000, Math.min(timeoutMs, 60_000)),
       });
@@ -1608,10 +1633,8 @@ export class WebosSshTransport {
 
     let versionless = null;
     const uris = [...LIST_APPS_URIS];
-    if (this.mode === "homebrew_root") {
-      uris.splice(-1, 0, "luna://com.webos.applicationManager/listApps",
-        "luna://com.webos.service.applicationmanager/listApps");
-    }
+    uris.splice(-1, 0, "luna://com.webos.applicationManager/listApps",
+      "luna://com.webos.service.applicationmanager/listApps");
     for (const uri of uris) {
       const result = await this._runLunaSingleShot(uri, {}, { timeoutMs });
 
@@ -1644,7 +1667,7 @@ export class WebosSshTransport {
             raw: item,
           }));
         const listing = { ok: true, source: uri, apps };
-        if (this.mode === "homebrew_root" && apps.some(app => app.id === HERALD_APP_ID && !app.version)) {
+        if (apps.some(app => app.id === HERALD_APP_ID && !app.version)) {
           versionless ??= listing;
           continue;
         }
@@ -1724,14 +1747,15 @@ export class WebosSshTransport {
 
   async checkReceiverRuntime({ requireNode = true } = {}) {
     // Both profiles replace the package tree, including any legacy data.
-    const version = await this._checkedCommand(
+    const output = await this._checkedCommand(
       `d=/media/developer/apps/usr/palm/services/${HERALD_SERVICE_ID}/data
-for file in tls_identity.json auth.json settings.json; do
+for file in tls_identity.json auth.json settings.json chips.json free-policy-v1.json; do
   if [ -e "$d/$file" ]; then echo legacy-storage; exit 0; fi
 done
 ${requireNode ? "node --version" : "echo storage-ok"}`, requireNode
         ? "Cannot determine the TV Node.js version. The full receiver requires webOS TV 22 or later."
         : "Cannot check for existing Herald data.");
+    const version = output.split(/\r?\n/).at(-1);
     if (version === "legacy-storage") {
       throw createSshError("UPDATE_BLOCKED", "Back up and move existing Herald data outside the service directory before updating.");
     }
@@ -1739,7 +1763,7 @@ ${requireNode ? "node --version" : "echo storage-ok"}`, requireNode
       if (version !== "storage-ok") throw createSshError("UPDATE_BLOCKED", "Cannot check for existing Herald data.");
       return null;
     }
-    const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version);
+    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+][\w.+-]+)?$/.exec(version);
     if (!match || +match[1] < 12 || (+match[1] === 12 && +match[2] < 21)) {
       throw createSshError("UNSUPPORTED_RUNTIME", "Herald requires Node.js 12.21 or later (webOS TV 22+). No package was installed.");
     }
@@ -1750,12 +1774,19 @@ ${requireNode ? "node --version" : "echo storage-ok"}`, requireNode
     if (this.mode !== "homebrew_root") throw createSshError(SSH_ERROR_CODES.ROOT_REQUIRED, "Root SSH required");
     const state = await this._checkedCommand(
       `${HOOK_CHECK}\nhook_digest\n${ELEVATION_CHECK}`, "Cannot verify the existing Homebrew setup.");
-    const [digest, elevation] = state.split(/\r?\n/);
-    if (!digest || !["elevated", "standard"].includes(elevation)) {
+    const parts = state.split(/\r?\n/);
+    const elevation = parts.pop();
+    const startup = parts.length === 2 ? parts.pop() : "ready";
+    const [digest] = parts;
+    const bootWarning = startup === "missing"
+      ? "Homebrew startup is missing. Open Homebrew Channel on the TV, then cold restart and check Herald."
+      : startup === "failsafe" ? "Homebrew startup is in progress or in failsafe mode. Check Homebrew Channel before relying on automatic startup." : null;
+    if (parts.length !== 1 || !digest || !["ready", "missing", "failsafe"].includes(startup) ||
+        !["elevated", "standard"].includes(elevation)) {
       throw createSshError(SSH_ERROR_CODES.INSTALL_FAILED, "Could not verify the existing Herald boot hook.");
     }
     return { hook: HERALD_HOOKS.has(digest) ? digest : (digest === "absent" ? null : "custom"),
-      elevated: elevation === "elevated" };
+      elevated: elevation === "elevated", ...(bootWarning && { bootWarning }) };
   }
 
   async removeBootInitScript(digest) {
@@ -1774,7 +1805,7 @@ test "$(hook_digest)" = ${digest} && rm -f -- "$hook"`,
    *
    * @param {{ serviceId?: string, timeoutMs?: number }} [options]
    */
-  async elevateHeraldService({ serviceId = HERALD_SERVICE_ID, timeoutMs = 20_000 } = {}) {
+  async elevateHeraldService({ serviceId = HERALD_SERVICE_ID, timeoutMs = 90_000 } = {}) {
     if (this.mode !== "homebrew_root") {
       throw createSshError(
         SSH_ERROR_CODES.ROOT_REQUIRED,
@@ -1785,9 +1816,19 @@ test "$(hook_digest)" = ${digest} && rm -f -- "$hook"`,
 
     const binQ = shellQuotePosix(WEBOSBREW_ELEVATE_BIN);
     const svcQ = shellQuotePosix(serviceId);
-    const remoteCmd = `if [ ! -x ${binQ} ]; then printf 'elevate-service binary missing or not executable\\n' >&2; exit 127; fi; ${binQ} ${svcQ}`;
-
-    const result = await this._runSsh(remoteCmd, { timeoutMs });
+    const alternate = shellQuotePosix(WEBOSBREW_ELEVATE_BIN.replace("/developer/", "/cryptofs/"));
+    const remoteCmd = `bin=${binQ}
+if [ ! -e "$bin" ] && [ ! -L "$bin" ]; then bin=${alternate}; fi
+if [ ! -x "$bin" ] || [ -L "$bin" ] || [ ! -f "$bin" ]; then printf 'elevate-service binary missing or not executable\\n' >&2; exit 127; fi
+"$bin" ${svcQ}`;
+    let result;
+    try {
+      result = await this._runSsh(remoteCmd, { timeoutMs });
+    } catch (err) {
+      if (err.code !== SSH_ERROR_CODES.CONNECTION_TIMEOUT || serviceId !== HERALD_SERVICE_ID ||
+          !(await this.inspectRootedSetup()).elevated) throw err;
+      return { ok: true, serviceId, verifiedAfterTimeout: true, stdout: "", stderr: "" };
+    }
     if (result.exitCode !== 0) {
       const sshFailure = classifySshStderr(result.stderr);
       if (sshFailure) {
@@ -1821,12 +1862,15 @@ test "$(hook_digest)" = ${digest} && rm -f -- "$hook"`,
    * run `restart`, and verify `status` exits 0 with `"running"`.
    * Fails closed with `ROOT_REQUIRED` outside `homebrew_root` mode.
    *
-   * @param {{ scriptContent?: string, timeoutMs?: number }} [options]
+   * A same-version automatic refresh may only replace a known old script,
+   * without stopping the receiver or changing the TV's elevation.
    */
   async installBootInitScript({
     scriptContent = INITD_HERALD_RECEIVER_SCRIPT,
     expectedHook = undefined,
-    timeoutMs = 30_000,
+    stageOnly = false,
+    beforeReplace = null,
+    timeoutMs = 45_000,
   } = {}) {
     if (this.mode !== "homebrew_root") {
       throw createSshError(
@@ -1846,14 +1890,18 @@ test "$(hook_digest)" = ${digest} && rm -f -- "$hook"`,
       );
     }
 
-    const { hook } = await this.inspectRootedSetup();
+    if (stageOnly && (!isPreviousHeraldHook(expectedHook) || scriptContent !== INITD_HERALD_RECEIVER_SCRIPT ||
+        typeof beforeReplace !== "function")) {
+      throw createSshError(SSH_ERROR_CODES.INVALID_ARGUMENT, "Staging requires a verified previous boot script and update consent.");
+    }
+    const { hook, bootWarning } = await this.inspectRootedSetup();
     if (hook === "custom" || (expectedHook !== undefined && hook !== expectedHook)) {
       throw createSshError(SSH_ERROR_CODES.INSTALL_FAILED, "Existing boot script is modified or has changed. It was left untouched.");
     }
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-initd-"));
     fs.chmodSync(tmpDir, 0o700);
     const localScriptPath = path.join(tmpDir, "herald-receiver");
-    const pending = `${WEBOSBREW_INITD_PATH}.tmp-${crypto.randomBytes(12).toString("hex")}`;
+    const pending = `${path.posix.dirname(WEBOSBREW_INITD_PATH)}/.herald-receiver.tmp-${crypto.randomBytes(12).toString("hex")}`;
 
     try {
       fs.writeFileSync(localScriptPath, scriptContent, { encoding: "utf8", mode: 0o600 });
@@ -1867,13 +1915,20 @@ test "$(hook_digest)" = ${digest} && rm -f -- "$hook"`,
 
       const initdQ = shellQuotePosix(WEBOSBREW_INITD_PATH);
       const digest = crypto.createHash("sha256").update(scriptContent).digest("hex");
+      if (stageOnly) await beforeReplace();
       const restartRes = await this._runSsh(`${HOOK_CHECK}
+mode=755
+if [ -f "$hook" ]; then mode="$(stat -c %a "$hook")" || exit 1; fi
+case "$mode" in 700|750|755) ;; *) exit 1 ;; esac
 test "$(hook_digest)" = ${hook || "absent"} &&
 test ! -L ${pending} && test "$(sha256sum ${pending} | awk '{print $1}')" = ${digest} &&
-chmod 0755 ${pending} && mv -f ${pending} ${initdQ} && ${initdQ} restart`, {
+chmod "$mode" ${pending} && mv -f ${pending} ${initdQ} && ${stageOnly ? 'test "$(hook_digest)" = ' + digest : initdQ + " restart"}`, {
         timeoutMs,
       });
-      if (restartRes.exitCode === 4 && restartRes.stderr.includes("startup deferred until reboot")) {
+      if (stageOnly && restartRes.exitCode === 0) {
+        return { ok: true, staged: true, remotePath: WEBOSBREW_INITD_PATH, message: bootWarning };
+      }
+      if (!stageOnly && restartRes.exitCode === 4 && restartRes.stderr.includes("startup deferred until reboot")) {
         return { ok: false, deferred: true, remotePath: WEBOSBREW_INITD_PATH,
           message: "Boot hook installed. An existing listener was left running. Reboot the TV and check the receiver." };
       }
@@ -1884,6 +1939,9 @@ chmod 0755 ${pending} && mv -f ${pending} ${initdQ} && ${initdQ} restart`, {
             stderr: restartRes.stderr,
             exitCode: restartRes.exitCode,
           });
+        }
+        if (stageOnly) {
+          throw createSshError(SSH_ERROR_CODES.INSTALL_FAILED, "Could not verify boot script replacement. Check the existing hook.");
         }
         const cleanRestartStderr = stripBenignSshWarnings(restartRes.stderr);
         throw createSshError(
@@ -1896,7 +1954,7 @@ chmod 0755 ${pending} && mv -f ${pending} ${initdQ} && ${initdQ} restart`, {
       const statusRes = await this._runSsh(`${initdQ} status`, {
         timeoutMs: Math.min(timeoutMs, 10_000),
       });
-      if (statusRes.exitCode !== 0 || !/^herald-receiver: running \(pid [1-9]\d*\)$/.test(statusRes.stdout.trim())) {
+      if (statusRes.exitCode !== 0 || !/^herald-receiver: running \((?:pid [1-9]\d*|Luna)\)$/.test(statusRes.stdout.trim())) {
         const sshFailure = classifySshStderr(statusRes.stderr);
         if (sshFailure) {
           throw createSshError(sshFailure.code, sshFailure.message, {
@@ -1916,6 +1974,7 @@ chmod 0755 ${pending} && mv -f ${pending} ${initdQ} && ${initdQ} restart`, {
         ok: true,
         remotePath: WEBOSBREW_INITD_PATH,
         statusOutput: statusRes.stdout.trim(),
+        ...(bootWarning && { message: bootWarning, bootUnverified: true }),
       };
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });

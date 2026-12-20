@@ -764,6 +764,12 @@ export class WebWizardServer {
     this.ingress = ingress === true;
     this.wwwrootDir = path.resolve(wwwrootDir);
     this.allowedIngressIps = Array.from(allowedIngressIps);
+    const ingressPeer = process.env.HERALD_WEBOS_INGRESS_IP;
+    if (this.ingress && ingressPeer && allowedIngressIps === DEFAULT_ALLOWED_INGRESS_IPS) {
+      if (!net.isIP(ingressPeer)) throw createHttpError(400, "INVALID_ARGUMENT", "Expected one Supervisor IP address.");
+      this.allowedIngressIps = [ingressPeer, "127.0.0.1", "::1"];
+    }
+    this.debug = process.env.HERALD_WEBOS_LOG_LEVEL === "debug";
     this._clockMs = typeof clockMs === "function" ? clockMs : () => Date.now();
 
     const resolvedHost =
@@ -892,6 +898,8 @@ export class WebWizardServer {
   }
 
   _appendJobEvent(job, event) {
+    // Log only stage identifiers, never payloads, addresses, URLs or credentials.
+    if (this.debug && /^[a-z_]{1,40}$/.test(event.stage)) console.debug("Herald installer stage", event.stage);
     job.updatedUtc = new Date().toISOString();
     if (job.events.length >= MAX_EVENTS_PER_JOB) {
       job.events.shift();
@@ -919,6 +927,8 @@ export class WebWizardServer {
         return { kind: "api", handler: "tvs", methods: ["GET"] };
       case "/api/tvs/pair-key":
         return { kind: "api", handler: "pairKey", methods: ["POST"] };
+      case "/api/tvs/test-root":
+        return { kind: "api", handler: "testRoot", methods: ["POST"] };
       case "/api/tvs/enroll-root":
         return { kind: "api", handler: "enrollRoot", methods: ["POST"] };
       case "/api/tvs/reset-host-key":
@@ -1188,6 +1198,7 @@ export class WebWizardServer {
       const installPromise = this.workflow.install({
         tv: installOpts.tv,
         mode: installOpts.mode,
+        preserveSetup: target.saved && target.mode === "homebrew_root" ? "managed" : false,
         sshPort: installOpts.sshPort,
         ipkPath: installOpts.ipkPath,
         expectedSha256: installOpts.expectedSha256,
@@ -1264,7 +1275,7 @@ export class WebWizardServer {
         }
         this._sendJson(res, 200, {
           ok: true,
-          version: "0.1.5",
+          version: "0.1.6",
           mode: this.ingress ? "ingress" : "standalone",
           ingress: this.ingress,
           defaultRepo: this.workflow.defaultRepo,
@@ -1320,6 +1331,7 @@ export class WebWizardServer {
           passphrase: body.passphrase,
           tvId: body.tvId || null,
           name: body.name || null,
+          heraldPort: parseOptionalIntParam(body.heraldPort, "heraldPort"),
           keyServerPort: parseOptionalIntParam(body.keyServerPort, "keyServerPort") ?? 9991,
           sshPort: parseOptionalIntParam(body.sshPort, "sshPort") ?? 9922,
         });
@@ -1327,18 +1339,27 @@ export class WebWizardServer {
         return;
       }
 
+      case "testRoot": {
+        const body = await parseJsonRequestBody(req, { uniqueFields: true });
+        if (typeof body.tv !== "string" || Object.keys(body).length !== 1) {
+          throw createHttpError(400, "INVALID_ARGUMENT", "Choose a saved rooted TV.");
+        }
+        this._sendJson(res, 200, await this.workflow.testRootSsh({ tv: body.tv }));
+        return;
+      }
+
       case "enrollRoot": {
         const body = await parseJsonRequestBody(req, { uniqueFields: true });
-        const fields = ["host", "tvId", "name", "sshPort", "authMode", "privateKey"];
+        const fields = ["host", "tvId", "name", "sshPort", "heraldPort", "authMode", "privateKey"];
         const { authMode = "root_none" } = body;
         if (Object.hasOwn(body, "sshPort") && (body.sshPort === null ||
             !["string", "number"].includes(typeof body.sshPort) || body.sshPort === "")) {
           throw createHttpError(400, "INVALID_ARGUMENT", "Omit sshPort or supply a valid SSH port.");
         }
         if (Object.keys(body).some(k => !fields.includes(k)) ||
-            !["key", "root_none"].includes(authMode) ||
+            !["key", "root_none", "generate"].includes(authMode) ||
             (authMode === "key" ? typeof body.privateKey !== "string" : Object.hasOwn(body, "privateKey"))) {
-          throw createHttpError(400, "INVALID_ARGUMENT", "Use root_none or key with privateKey file contents. Server paths and passwords are unsupported.");
+          throw createHttpError(400, "INVALID_ARGUMENT", "Choose generate, root_none or key with privateKey file contents. Server paths and passwords are unsupported.");
         }
         const result = await this.workflow.enrollRootedTv({
           host: body.host,
@@ -1346,6 +1367,7 @@ export class WebWizardServer {
           name: body.name || null,
           sshPort: parseOptionalIntParam(body.sshPort, "sshPort") ?? undefined,
           authMode,
+          heraldPort: parseOptionalIntParam(body.heraldPort, "heraldPort"),
           privateKey: body.privateKey,
         });
         this._sendJson(res, 200, result);

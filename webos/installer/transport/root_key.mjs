@@ -77,3 +77,21 @@ export async function importRootKey({ keyPath, privateKey }) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+// Generate in a private scratch directory. Save through the same locked, atomic
+// profile writer as imports. Only the public line is ever returned to the UI.
+export async function generateRootKey() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-root-"));
+  const file = path.join(dir, "identity");
+  try {
+    await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", "Herald", "-f", file],
+      { timeout: 10_000, killSignal: "SIGKILL", windowsHide: true });
+    const publicKey = fs.readFileSync(file + ".pub", "utf8").trim();
+    const key = await importRootKey({ keyPath: file });
+    return { ...key, publicKey };
+  } catch {
+    throw invalid("Cannot create a key. Verify that OpenSSH ssh-keygen with Ed25519 support is installed.");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}

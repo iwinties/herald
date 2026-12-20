@@ -307,7 +307,7 @@ export class DevModeSessionClient {
         : null;
     const errorMsg =
       typeof json.errorMsg === "string" ? redactToken(json.errorMsg, validToken) : null;
-    const ok = result === "success" && errorCode === "200";
+    const ok = result === "success" && [null, "200", "0"].includes(errorCode);
 
     const parsedRemain = ok ? parseRemainTime(errorMsg) : null;
     const remainTimeText = parsedRemain ? errorMsg.trim() : null;
@@ -336,7 +336,7 @@ export class DevModeSessionClient {
         : null;
     const errorMsg =
       typeof json.errorMsg === "string" ? redactToken(json.errorMsg, validToken) : null;
-    const ok = result === "success" && errorCode === "200";
+    const ok = result === "success" && [null, "200", "0"].includes(errorCode);
 
     let remainTimeText = null;
     let remainSeconds = null;

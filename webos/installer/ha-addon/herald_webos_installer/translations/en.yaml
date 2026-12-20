@@ -1,4 +1,7 @@
 configuration:
+  supervisor_ip:
+    name: Supervisor IP override
+    description: Optional exact Supervisor proxy address on a custom network. Leave unset on standard installations.
   log_level:
     name: Log level
     description: Logging verbosity for the Herald webOS Installer add-on.

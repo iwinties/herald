@@ -13,6 +13,7 @@ import net from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import zlib from "node:zlib";
+import { parsePaxRecords } from "../transport/ipk_inspector.mjs";
 
 export const MAX_IPK_BYTES = 67_108_864; // 64 MiB
 export const MAX_UNCOMPRESSED_BYTES = 134_217_728; // 128 MiB
@@ -60,13 +61,18 @@ const VERSION_REGEX = /^[0-9A-Za-z][0-9A-Za-z.+_~-]{0,63}$/;
 const AR_MAGIC = Buffer.from("!<arch>\n", "ascii");
 const MAX_LONGLINK_BYTES = 4096;
 
+function descriptionHtml(description) {
+  const escaped = description.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return Buffer.from("<p>" + escaped.replaceAll("\n", "<br>") + "</p>\n", "utf8");
+}
+
 const DEFAULT_SOURCE_URL = "https://github.com/iwinties/herald";
 const DEFAULT_CATEGORY = "utility";
-const DEFAULT_POOL = "main";
+const DEFAULT_POOL = "non-free";
 const DEFAULT_SHORT_DESCRIPTION =
-  "Local notifications, live cameras, and Quick Controls for LG webOS TVs.";
+  "TV alerts and cameras. Use the Herald installer for rooted boot setup.";
 const DEFAULT_FULL_DESCRIPTION =
-  "Herald displays rich local smart-home notifications, live camera previews, and remote Quick Controls on LG webOS TVs via Home Assistant or Herald TV Companion, with zero cloud dependency.";
+  "Herald displays rich local smart-home notifications, live camera previews, and remote Quick Controls on LG webOS TVs via Home Assistant or Herald TV Companion, with zero cloud dependency. For startup after reboot, open Homebrew Channel and use the Herald installer to enable elevation and boot persistence.";
 
 export class RepoValidationError extends Error {
   constructor(code, message) {
@@ -432,38 +438,6 @@ function verifyTarHeaderChecksum(block) {
   }
 }
 
-function parsePaxRecords(data) {
-  const records = Object.create(null);
-  let bytePos = 0;
-  while (bytePos < data.length) {
-    const spaceIdx = data.indexOf(0x20, bytePos);
-    if (spaceIdx === -1) {
-      throw new RepoValidationError("IPK_TAR_INVALID", "Malformed PAX extended header record");
-    }
-    const lenStr = data.subarray(bytePos, spaceIdx).toString("ascii");
-    if (!/^\d+$/.test(lenStr)) {
-      throw new RepoValidationError("IPK_TAR_INVALID", `Invalid PAX record length: ${lenStr}`);
-    }
-    const byteLen = Number.parseInt(lenStr, 10);
-    if (byteLen <= lenStr.length + 2 || bytePos + byteLen > data.length) {
-      throw new RepoValidationError("IPK_TAR_INVALID", "Invalid or truncated PAX record length");
-    }
-    if (data[bytePos + byteLen - 1] !== 0x0a) {
-      throw new RepoValidationError("IPK_TAR_INVALID", "PAX record missing trailing newline");
-    }
-    const body = data.subarray(spaceIdx + 1, bytePos + byteLen - 1).toString("utf8");
-    const eqIdx = body.indexOf("=");
-    if (eqIdx === -1) {
-      throw new RepoValidationError("IPK_TAR_INVALID", "PAX record missing '=' delimiter");
-    }
-    const key = body.slice(0, eqIdx);
-    const val = body.slice(eqIdx + 1);
-    records[key] = val;
-    bytePos += byteLen;
-  }
-  return records;
-}
-
 function validateAndNormalizeTarPath(rawName, isDir) {
   if (typeof rawName !== "string" || rawName.length === 0) {
     throw new RepoValidationError("IPK_UNSAFE_ENTRY", "Tar entry has empty path");
@@ -513,7 +487,7 @@ function parseTarArchive(tarBuffer, state) {
   let offset = 0;
   let pendingLongName = null;
   let pendingPax = null;
-  let globalPax = Object.create(null);
+
 
   while (offset < tarBuffer.length) {
     const block = tarBuffer.subarray(offset, offset + 512);
@@ -547,7 +521,7 @@ function parseTarArchive(tarBuffer, state) {
     offset = nextOffset;
 
     if (typeflag === "L") {
-      if (pendingLongName !== null) {
+      if (pendingLongName !== null || pendingPax !== null) {
         throw new RepoValidationError("IPK_TAR_INVALID", "Consecutive GNU LongLink headers are not permitted");
       }
       if (size === 0 || size > MAX_LONGLINK_BYTES) {
@@ -565,15 +539,11 @@ function parseTarArchive(tarBuffer, state) {
       if (size > 65_536) {
         throw new RepoValidationError("IPK_TAR_INVALID", `PAX header too large (${size} B)`);
       }
-      const recs = parsePaxRecords(payload);
-      if (Object.prototype.hasOwnProperty.call(recs, "linkpath")) {
-        throw new RepoValidationError("IPK_UNSAFE_ENTRY", "PAX linkpath entries are not permitted in .ipk");
+      if (pendingLongName !== null || pendingPax !== null) {
+        throw new RepoValidationError("IPK_TAR_INVALID", "Conflicting tar extended headers");
       }
-      if (typeflag === "x") {
-        pendingPax = recs;
-      } else {
-        Object.assign(globalPax, recs);
-      }
+      const recs = parsePaxRecords(payload, typeflag);
+      if (typeflag === "x") pendingPax = recs;
       continue;
     }
 
@@ -613,8 +583,6 @@ function parseTarArchive(tarBuffer, state) {
       rawName = pendingLongName;
     } else if (pendingPax && typeof pendingPax.path === "string") {
       rawName = pendingPax.path;
-    } else if (typeof globalPax.path === "string") {
-      rawName = globalPax.path;
     } else {
       rawName = prefix ? `${prefix}/${baseName}` : baseName;
     }
@@ -1043,6 +1011,7 @@ export function buildRepoIndex({
         category,
         shortDescription: resolvedShort,
         fullDescription: resolvedFull,
+        fullDescriptionUrl: new URL(manifest.id + ".html", manifestUrl).href,
       },
     ],
   };
@@ -1704,6 +1673,7 @@ export function verifyRepoDirectory(dirOrOpts, maybeOpts = {}) {
   assertNonEmptyString(pkg.title, "repo.json packages[0].title", { singleLine: true, maxLen: 256 });
   validatePublicHttpsUrl(pkg.iconUri);
   validatePublicHttpsUrl(pkg.manifestUrl);
+  if (pkg.fullDescriptionUrl !== undefined) validatePublicHttpsUrl(pkg.fullDescriptionUrl);
   if (typeof pkg.pool !== "string" || !VALID_POOLS.includes(pkg.pool)) {
     throw new RepoValidationError("INVALID_SCHEMA", `Invalid repo.json packages[0].pool: ${String(pkg.pool)}`);
   }
@@ -1768,6 +1738,15 @@ export function verifyRepoDirectory(dirOrOpts, maybeOpts = {}) {
     throw new RepoValidationError("SHA256SUMS_MISMATCH", `SHA256SUMS digest mismatch for ${manifestFileName}`);
   }
 
+  if (pkg.fullDescriptionUrl !== undefined) {
+    const file = pkg.id + ".html";
+    const html = readRegularFileBounded(path.join(dir, file), MAX_MANIFEST_BYTES, file);
+    if (pkg.fullDescriptionUrl !== new URL(file, pkg.manifestUrl).href ||
+        !html.equals(descriptionHtml(pkg.fullDescription)) || sums.get(file) !== sha256Hex(html)) {
+      throw new RepoValidationError("SHA256SUMS_MISMATCH", "Homebrew description does not match the index");
+    }
+    sums.delete(file);
+  }
   const ipkSumEntries = [...sums.entries()].filter(
     ([name]) => name !== "repo.json" && name !== manifestFileName,
   );
@@ -2007,7 +1986,7 @@ function formatUsage() {
     "  generate_repo.mjs keygen --out-key <priv.pem> --out-pub <repo.pub.pem> [--force]",
     "  generate_repo.mjs build --ipk <path> --ipk-url <https://...> --icon-url <https://...> \\",
     "    --manifest-url <https://...> --out-dir <dir> [--root-required false|true] \\",
-    "    [--source-url <https://...>] [--category utility] [--pool main] \\",
+    "    [--source-url <https://...>] [--category utility] [--pool non-free] \\",
     "    [--short-description <str>] [--full-description <str>] [--app-description <str>] \\",
     "    [--sign-key <priv.pem>]",
     "  generate_repo.mjs verify --dir <out-dir> [--ipk <path>] [--pub <repo.pub.pem>]",
@@ -2109,7 +2088,10 @@ function runBuildCommand(argv, io) {
   const repoJsonBytes = Buffer.from(`${JSON.stringify(repoIndex, null, 2)}\n`, "utf8");
   const manifestJsonBytes = Buffer.from(`${JSON.stringify(manifest, null, 2)}\n`, "utf8");
 
+  const htmlName = manifest.id + ".html";
+  const html = descriptionHtml(fullDescription);
   const sha256SumsContent = [
+    sha256Hex(html) + "  " + htmlName,
     `${sha256Hex(repoJsonBytes)}  repo.json`,
     `${sha256Hex(manifestJsonBytes)}  ${manifestFileName}`,
     `${meta.sha256}  ${ipkBasename}`,
@@ -2117,6 +2099,7 @@ function runBuildCommand(argv, io) {
   ].join("\n");
 
   const fileEntries = [
+    { name: htmlName, content: html, mode: 0o644 },
     { name: "repo.json", content: repoJsonBytes, mode: 0o644 },
     { name: manifestFileName, content: manifestJsonBytes, mode: 0o644 },
     { name: "SHA256SUMS", content: Buffer.from(sha256SumsContent, "utf8"), mode: 0o644 },

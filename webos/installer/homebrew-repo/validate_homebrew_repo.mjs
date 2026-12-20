@@ -354,7 +354,7 @@ function runAll() {
         "https://github.com/iwinties/herald/releases/latest/download/co.tbrkr.herald.json",
       );
       assert.equal(doc.category, "utility");
-      assert.equal(doc.pool, "main");
+      assert.equal(doc.pool, "non-free");
       assert.ok(
         typeof doc.shortDescription === "string" &&
           doc.shortDescription.length >= 10 &&
@@ -449,8 +449,10 @@ function runAll() {
       });
       assert.equal(repo.packages.length, 1);
       assert.equal(repo.packages[0].id, "co.tbrkr.herald");
-      assert.equal(repo.packages[0].pool, "main");
+      assert.equal(repo.packages[0].pool, "non-free");
       assert.equal(repo.packages[0].category, "utility");
+      assert.equal(repo.packages[0].fullDescriptionUrl, new URL("co.tbrkr.herald.html", validManifestUrl).href);
+      assert.match(fs.readFileSync(path.join(signedOutDir, "co.tbrkr.herald.html"), "utf8"), /boot persistence/);
       assert.deepEqual(repo.packages[0].manifest, manifest);
       assert.equal(manifest.ipkHash.sha256, ipkV010.sha256);
       assert.equal(manifest.ipkSize, ipkV010.size);
@@ -580,7 +582,9 @@ function runAll() {
       repoObj.packages[0].manifest.appDescription = "Tampered description";
       const modifiedRepoBytes = Buffer.from(`${JSON.stringify(repoObj, null, 2)}\n`, "utf8");
       fs.writeFileSync(repoPath, modifiedRepoBytes);
+      const html = fs.readFileSync(path.join(dir, "co.tbrkr.herald.html"));
       const recomputedSums = [
+        crypto.createHash("sha256").update(html).digest("hex") + "  co.tbrkr.herald.html",
         `${crypto.createHash("sha256").update(modifiedRepoBytes).digest("hex")}  repo.json`,
         `${crypto.createHash("sha256").update(modifiedBytes).digest("hex")}  co.tbrkr.herald.json`,
         `${ipkV010.sha256}  co.tbrkr.herald_0.1.0_all.ipk`,

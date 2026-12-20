@@ -20,6 +20,9 @@ export const TV_READINESS_STATES = Object.freeze({
 
 const VIRTUAL_INTERFACE_PREFIXES = [
   "docker",
+  "podman",
+  "tailscale",
+  "wg",
   "veth",
   "br-",
   "virbr",
@@ -1133,6 +1136,10 @@ export function classifyTvReadiness(probe, storedProfile = null) {
 
   const guidanceSteps = buildGuidanceSteps(readinessState, transportState, keyServerActive);
 
+  if (sshRootOpen && sshDevModeOpen) {
+    guidanceSteps.push("Both SSH ports are open. Choose Homebrew for a rooted TV and check Developer Mode before relying on automatic startup.");
+  }
+
   return {
     readinessState,
     transportState,
@@ -1151,7 +1158,7 @@ export async function probeTvHost(host, opts = {}) {
   const storedProfile = opts.storedProfile ?? null;
   const devModeSshPort = opts.devModeSshPort ?? (storedProfile?.mode === "devmode" ? storedProfile.sshPort : null) ?? 9922;
   const homebrewSshPort = opts.homebrewSshPort ?? (storedProfile?.mode === "homebrew_root" ? storedProfile.sshPort : null) ?? 22;
-  const heraldPort = opts.heraldPort ?? 7979;
+  const heraldPort = opts.heraldPort ?? storedProfile?.heraldPort ?? 7979;
 
   const [ssap, keyServer, sshDevMode, sshRoot, herald] = await Promise.all([
     probeSsapEndpoint(validHost, { httpPort: ssapHttpPort, httpsPort: ssapHttpsPort, timeoutMs }),
@@ -1177,6 +1184,8 @@ export async function probeTvHost(host, opts = {}) {
     keyServer,
     sshDevMode,
     sshRoot,
+    heraldPort,
+    dualSsh: Boolean(sshRoot.open && sshDevMode.open),
     herald,
   };
 }

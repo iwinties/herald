@@ -62,7 +62,7 @@ node webos/installer/homebrew-repo/generate_repo.mjs build \
   --root-required false \
   --source-url "https://github.com/iwinties/herald" \
   --category utility \
-  --pool main \
+  --pool non-free \
   --sign-key /secure/path/herald-webos-repo.key.pem
 ```
 
@@ -70,7 +70,8 @@ node webos/installer/homebrew-repo/generate_repo.mjs build \
 
 - `repo.json` — `org.webosbrew.hbchannel` / `apps.json`-compatible repository index (`paging` + `packages`).
 - `co.tbrkr.herald.json` — Standalone package manifest (`id`, `title`, `version`, `type`, `iconUri`, `ipkUrl`, `ipkHash.sha256`, `ipkSize`, `rootRequired`, `sourceUrl`, `appDescription`, `shortDescription`, `fullDescription`).
-- `SHA256SUMS` — Lowercase SHA-256 digests covering `repo.json`, `co.tbrkr.herald.json`, and `co.tbrkr.herald_<version>_all.ipk`.
+- `co.tbrkr.herald.html` — Escaped Homebrew description. Host it next to the package manifest at the URL in `fullDescriptionUrl`.
+- `SHA256SUMS` — Lowercase SHA-256 digests covering `repo.json`, `co.tbrkr.herald.json`, `co.tbrkr.herald.html`, and `co.tbrkr.herald_<version>_all.ipk`.
 - `repo.json.sig`, `co.tbrkr.herald.json.sig`, and `repo.pub.pem` — Detached base64 Ed25519 signatures and SPKI public key (emitted when `--sign-key` is supplied).
 
 ### Step 4: Verify independently before publishing
@@ -121,7 +122,7 @@ node webos/installer/homebrew-repo/generate_repo.mjs build \
   --root-required false
 ```
 
-The catalog manifest is a separate publication step. Before submitting a catalog entry, verify the manifest URL resolves to the correct receiver version and that its IPK URL and SHA-256 match the public overlay asset. The Herald release tag and receiver version may differ. Use the actual release tag in the download URL.
+Use the `non-free` catalog pool because the overlay receiver source is private. Installing the package alone does not configure elevation or automatic startup. The catalog manifest is a separate publication step. Before submitting a catalog entry, verify the manifest URL resolves to the correct receiver version and that its IPK URL and SHA-256 match the public overlay asset. The Herald release tag and receiver version may differ. Use the actual release tag in the download URL.
 
 ### Step 2: Attach assets to a public `iwinties/herald` GitHub Release
 

@@ -155,6 +155,11 @@
     return lines;
   }
 
+  function clearPublicKey() {
+    $("publicKeyPanel").classList.add("hidden");
+    $("rootPublicKey").value = "";
+  }
+
   function switchAccessTab(mode) {
     closeUninstallConfirm(false);
     $("rootKey").value = "";
@@ -166,8 +171,9 @@
     $("tabRooted").setAttribute("aria-selected", String(isRoot));
     $("panelDevMode").classList.toggle("hidden", isRoot);
     $("panelRooted").classList.toggle("hidden", !isRoot);
-    $("elevateAfterInstall").checked = isRoot;
-    $("installInitdAfterInstall").checked = isRoot;
+    $("elevateAfterInstall").checked = false;
+    $("installInitdAfterInstall").checked = false;
+    clearPublicKey();
     showUpdateChoice();
   }
 
@@ -195,6 +201,7 @@
       $("devModeHost").value = host;
       $("rootHost").value = host;
     }
+    $("heraldPort").value = String(entry.profile?.heraldPort || entry.heraldPort || 7979);
     $("rootSshPort").value = String((mode === "homebrew_root" && entry.profile?.sshPort) || 22);
     $("devModeSshPort").value = String((mode === "devmode" && entry.profile?.sshPort) || 9922);
     switchAccessTab(mode);
@@ -204,7 +211,7 @@
     if (entry.readinessState) {
       state.lastProbe = entry;
       renderReadiness(entry);
-      renderPairPanel(entry.herald, host);
+      renderPairPanel(entry.herald, host, { heraldPort: entry.heraldPort });
     }
   }
 
@@ -221,6 +228,7 @@
     if ((saved && saved.mode !== state.selectedMode) ||
         (host && host !== (saved?.host || getSelectedTarget())) ||
         input.validity?.badInput || (input.value && Number(input.value) !== expectedPort) ||
+        Number($("heraldPort").value || 7979) !== (saved?.heraldPort || 7979) ||
         (rooted && $("rootKey").files?.length)) {
       showProgress(0, "Save the TV, SSH port and key in Step 2 before installing.", [], "err");
       return false;
@@ -380,7 +388,7 @@
       ["Key Server 9991", Boolean(probe.keyServer && probe.keyServer.hasEncryptedPem)],
       ["DevMode SSH 9922", Boolean(probe.sshDevMode && probe.sshDevMode.open)],
       ["Homebrew SSH 22", Boolean(probe.sshRoot && probe.sshRoot.open)],
-      ["Herald 7979", Boolean(probe.herald && probe.herald.ok)],
+      ["Herald " + (probe.heraldPort || 7979), Boolean(probe.herald && probe.herald.ok)],
     ];
     for (const [label, open] of portItems) {
       const chip = document.createElement("span");
@@ -457,6 +465,7 @@
       }
     }
 
+    const receiverPort = info.heraldPort || herald?.port || 7979;
     if (!herald || !herald.ok) {
       panel.classList.add("warn");
       const p = document.createElement("p");
@@ -470,7 +479,7 @@
         }
       }
       p.textContent = host
-        ? `Herald on ${host}:7979 has not verified yet (${(herald && herald.error) || "not running"}).${pingDetail} Launch Herald on the TV (or click Launch Herald on TV below) and click Check TV.`
+        ? `Herald on ${host}:${receiverPort} has not verified yet (${(herald && herald.error) || "not running"}).${pingDetail} Launch Herald on the TV (or click Launch Herald on TV below) and click Check TV.`
         : "Install or check a TV running Herald for webOS to inspect its verified TLS SHA-256 fingerprint here.";
       panel.appendChild(p);
       return;
@@ -478,7 +487,7 @@
 
     panel.classList.add("ok");
     const title = document.createElement("strong");
-    title.textContent = `Verified Herald Receiver (${herald.edition || "webos"} v${herald.version || "?"}) on ${host}:7979`;
+    title.textContent = `Verified Herald Receiver (${herald.edition || "webos"} v${herald.version || "?"}) on ${host}:${receiverPort}`;
     panel.appendChild(title);
 
     const shortFp = formatShortFingerprint(herald.certSha256);
@@ -492,14 +501,14 @@
     const haHandoff = document.createElement("p");
     haHandoff.className = "muted";
     haHandoff.textContent = state.ingress
-      ? `Home Assistant: make sure the Herald integration (separate from this installer add-on) is installed, then open Settings -> Devices & Services to accept the discovered TV or choose Add Integration -> Herald -> Add a TV with host ${host} (port 7979) and verify the TLS fingerprint above.`
-      : `Home Assistant: install the Herald integration, then open Settings -> Devices & Services -> Add Integration -> Herald -> Add a TV with host ${host} (port 7979) and verify the TLS fingerprint above.`;
+      ? `Home Assistant: make sure the Herald integration (separate from this installer add-on) is installed, then open Settings -> Devices & Services to accept the discovered TV or choose Add Integration -> Herald -> Add a TV with host ${host} (port ${receiverPort}) and verify the TLS fingerprint above.`
+      : `Home Assistant: install the Herald integration, then open Settings -> Devices & Services -> Add Integration -> Herald -> Add a TV with host ${host} (port ${receiverPort}) and verify the TLS fingerprint above.`;
     panel.appendChild(haHandoff);
 
     const phoneHandoff = document.createElement("p");
     phoneHandoff.className = "muted";
     phoneHandoff.textContent =
-      `Phone (Herald Companion): open Herald Companion on your phone on the same network, choose Add TV, and enter host ${host} (port 7979). Your phone starts pairing and displays the QR code and 6-digit code on the TV.`;
+      `Phone (Herald Companion): open Herald Companion on your phone on the same network, choose Add TV, and enter host ${host} (port ${receiverPort}). Your phone starts pairing and displays the QR code and 6-digit code on the TV.`;
     panel.appendChild(phoneHandoff);
   }
 
@@ -726,7 +735,7 @@
   function bindEvents() {
     if (!window.isSecureContext) {
       $("rootKey").disabled = true;
-      $("rootKeyHelp").textContent = "Key upload requires HTTPS or localhost. Reopen the wizard securely or use enroll-root in the installer CLI.";
+      $("rootKeyHelp").textContent = "Private key upload needs HTTPS or localhost. Choose Create TV key to generate a key inside this installer and copy only the public line to your TV.";
     }
     $("tabDevMode").addEventListener("click", () => switchAccessTab("devmode"));
     $("tabRooted").addEventListener("click", () => switchAccessTab("homebrew_root"));
@@ -801,7 +810,7 @@
       setStatus($("pairStatusMsg"), "Fetching /webos_rsa and decrypting key locally…");
       try {
         const tvId = selectedEnrollmentId(host, "devmode");
-        const res = await apiJson("./api/tvs/pair-key", "POST", { host, passphrase, name, sshPort, tvId });
+        const res = await apiJson("./api/tvs/pair-key", "POST", { host, passphrase, name, sshPort, tvId, heraldPort: Number($("heraldPort").value || 7979) });
         $("devModePassphrase").value = "";
         state.selectedTvId = res.tvId;
         state.selectedHost = res.profile.host;
@@ -883,13 +892,34 @@
     for (const id of ["rootHost", "manualIp", "rootSshPort"]) {
       $(id).addEventListener("input", () => {
         $("rootKey").value = "";
+        clearPublicKey();
         closeUninstallConfirm(false);
       });
     }
     $("devModeHost").addEventListener("input", () => {
       closeUninstallConfirm(false);
     });
-    $("enrollRootBtn").addEventListener("click", async () => {
+    $("testRootBtn").addEventListener("click", async () => {
+      const tv = selectedEnrollmentId($("rootHost").value.trim(), "homebrew_root");
+      const saved = state.savedTvs.find(item => item.id === tv);
+      if (saved && ($("rootKey").files?.length || ($("rootSshPort").value &&
+          Number($("rootSshPort").value) !== saved.sshPort))) {
+        return setStatus($("rootStatusMsg"), "Save SSH changes before testing access.", "err");
+      }
+      if (!tv) return setStatus($("rootStatusMsg"), "Select or enroll a rooted TV first.", "err");
+      $("testRootBtn").disabled = true;
+      try {
+        await apiJson("./api/tvs/test-root", "POST", { tv });
+        setStatus($("rootStatusMsg"), "Root SSH verified for " + tv + ".", "ok");
+      } catch (err) {
+        setStatus($("rootStatusMsg"), err.message, "err");
+      } finally {
+        $("testRootBtn").disabled = false;
+      }
+    });
+    $("generateRootBtn").addEventListener("click", () => enrollRoot(true));
+    $("enrollRootBtn").addEventListener("click", () => enrollRoot(false));
+    async function enrollRoot(generate) {
       const host = $("rootHost").value.trim() || $("manualIp").value.trim();
       const name = $("rootName").value.trim() || undefined;
       const input = $("rootSshPort");
@@ -902,10 +932,12 @@
         setStatus($("rootStatusMsg"), "Enter the rooted TV IP address.", "err");
         return;
       }
-      $("enrollRootBtn").disabled = true;
+      $("enrollRootBtn").disabled = $("generateRootBtn").disabled = true;
       try {
         const file = $("rootKey").files?.[0];
-        const body = { host, name, sshPort, tvId: selectedEnrollmentId(host, "homebrew_root"), authMode: "root_none" };
+        if (file && generate) throw new Error("Clear the selected file before creating a new key.");
+        const body = { host, name, sshPort, tvId: selectedEnrollmentId(host, "homebrew_root"),
+          heraldPort: Number($("heraldPort").value || 7979), authMode: generate ? "generate" : "root_none" };
         if (file) {
           if (!window.isSecureContext) throw new Error("Use HTTPS or localhost to upload a private key.");
           if (file.size > 32768) throw new Error("SSH private key exceeds 32 KiB.");
@@ -915,16 +947,19 @@
         const res = await apiJson("./api/tvs/enroll-root", "POST", body);
         state.selectedTvId = res.tvId;
         state.selectedHost = res.profile.host;
+        $("rootHost").value = res.profile.host;
+        $("rootPublicKey").value = res.publicKey || "";
+        $("publicKeyPanel").classList.toggle("hidden", !res.publicKey);
         $("rootSshPort").value = String(res.profile.sshPort);
-        setStatus($("rootStatusMsg"), `Saved rooted TV ${res.tvId} (${res.profile.host}:${res.profile.sshPort})${res.profile.authMode === "key" ? " with SSH key" : ""}. SSH access is checked on first use.`, "ok");
+        setStatus($("rootStatusMsg"), `Saved rooted TV ${res.tvId} (${res.profile.host}:${res.profile.sshPort})${res.profile.authMode === "key" ? " with SSH key" : ""}. Choose Test Root SSH to verify access.`, "warn");
         await refreshSavedTvs();
       } catch (err) {
         setStatus($("rootStatusMsg"), err.message, "err");
       } finally {
         $("rootKey").value = "";
-        $("enrollRootBtn").disabled = false;
+        $("enrollRootBtn").disabled = $("generateRootBtn").disabled = false;
       }
-    });
+    }
 
     $("elevateNowBtn").addEventListener("click", async () => {
       const tv = getSelectedTarget();
@@ -936,8 +971,8 @@
       setStatus($("rootStatusMsg"), "Running elevate-service and installing init.d boot script…");
       try {
         const res = await apiJson("./api/tv/elevate", "POST", { tv, installInitd: true });
-        setStatus($("rootStatusMsg"), res.initd?.message ||
-          `Service elevated on ${res.host}. ${res.initd?.statusOutput || "Boot status unknown"}.`, res.initd?.deferred ? "warn" : "ok");
+        setStatus($("rootStatusMsg"), res.attention || res.initd?.message ||
+          `Service elevated on ${res.host}. ${res.initd?.statusOutput || "Boot status unknown"}.`, res.attention ? "warn" : "ok");
       } catch (err) {
         setStatus($("rootStatusMsg"), err.message, "err");
       } finally {
@@ -1233,6 +1268,8 @@
     const format = ms => new Date(ms).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
     const states = {
       scheduled: "First check queued", current: "Up to date", updated: "Update installed",
+      boot_attention: "Open Homebrew Channel on the TV and check startup or failsafe mode. Cold restart and check Herald.",
+      boot_staged: "Boot script updated. Cold restart the TV, then check Herald before opening it.",
       repair: "Updates paused. Check startup and boot settings, then turn updates off and on again.",
       pending: "Package installed. Verify receiver startup and boot settings.",
       retry: "Could not connect. Retrying later.", attention: "Check the TV and installer access."

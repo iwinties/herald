@@ -8,7 +8,7 @@ Download [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id
 | --- | --- |
 | Android TV, Google TV, Fire TV (`0.11.0`; basic pairing from `0.9.0+`) | Phone roles, sending and photo cards from `0.9.0+`. Update the TV to `0.11.0` for `reply_limit` and Manager shortcuts (viewing modes, saved panels and saved TV camera tours). Bluetooth alerts require Android 12+ and BLE advertising (untested on real hardware). |
 | [Samsung Tizen](SETUP.md#samsung-tizen) (`0.4.0`, Preview; installer `0.1.2`) | Roles, QR pairing, photo cards, shared cameras, camera search, Look review, theme codes, viewing modes, saved panels (with Home Assistant) and saved TV tours. No iPhone alerts over Bluetooth (`ancs_v1: false`). |
-| [LG webOS](SETUP.md#lg-webos) overlay receiver (`0.2.0`, Preview, not yet tested on LG TVs; installer `0.1.5`) | Roles, QR pairing, photo cards, shared cameras, camera search, Look resolution, viewing modes, saved panels (with Home Assistant) and saved TV tours. No iPhone alerts over Bluetooth. |
+| [LG webOS](SETUP.md#lg-webos) overlay receiver (`0.2.0`, Preview, not yet tested on LG TVs; installer `0.1.6`) | Roles, QR pairing, photo cards, shared cameras, camera search, Look resolution, viewing modes, saved panels (with Home Assistant) and saved TV tours. No iPhone alerts over Bluetooth. |
 
 ### TV and mobile access
 
