@@ -51,7 +51,7 @@ Open Herald and follow [Set up with the remote](#set-up-with-the-remote). For wi
 
 ### Updating Herald
 
-On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating. For [automatic TV updates](#automatic-tv-updates), keep Home Assistant running with ADB updates enabled for Android TV or Fire TV, or keep the Samsung or LG installer running. You can also update manually. Updating to 0.10.3 keeps your existing pairing. [See what changed](../CHANGELOG.md#0103). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
+On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating. For [automatic TV updates](#automatic-tv-updates), keep Home Assistant running with ADB updates enabled for Android TV or Fire TV, or keep the Samsung or LG installer running. You can also update manually. Updating to 0.10.4 keeps your existing pairing. [See what changed](../CHANGELOG.md#0104). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
 
 Choose an Android or Fire TV update method. Herald itself never needs **Install unknown apps**.
 
@@ -391,7 +391,7 @@ The running installer [updates eligible TVs automatically](#automatic-tv-updates
 | **Overlay `.ipk`** (sideloaded, full receiver) | Adds Herald’s local background receiver to the webOS overlay app. Needed for the HTTPS API, cards over other apps, Home Assistant pairing, live cameras, MQTT, ntfy, TvOverlay compatibility and Herald Pro. |
 | **Store Preview** (card-only) | The LG Content Store allows no bundled background receiver or transparent overlay, so this build runs as a foreground Look Gallery and preview. It can’t receive alerts or apply Looks. |
 
-**You need:** an LG TV on the same network as the installer, and either LG’s **Developer Mode** app or a rooted TV with Homebrew Channel and SSH.
+The full receiver requires **webOS TV 22 or later** with Node.js 12.21 or newer. Use an LG TV on the same network as the installer and either LG’s **Developer Mode** app or a rooted TV with Homebrew Channel and SSH.
 
 **Choose an installer:**
 
@@ -399,7 +399,7 @@ The running installer [updates eligible TVs automatically](#automatic-tv-updates
 |---|---|---|---|
 | **Home Assistant add-on** | Home Assistant OS or Supervised | Renewed every 24 hours while the add-on runs (it starts with Home Assistant) | [Add the repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald), install **Herald webOS Installer** (port 8098, prebuilt `amd64` and `aarch64` images on GHCR), start it and choose **Open Web UI**. |
 | **Docker or Node CLI** | A server or computer without Home Assistant | Renewed while `serve` or the container runs. Otherwise schedule `renew-devmode --all`. | Run `ghcr.io/iwinties/herald-webos-installer` with host networking, or `node webos/installer/app/cli.mjs serve`, then open `http://127.0.0.1:8798`. |
-| **Rooted (`webosbrew`)** | TVs with Homebrew Channel and SSH on port 22 | None. Rooted TVs have no timer. | Choose root mode in the wizard, or `install --elevate`. Boot persistence (`init.d`) is optional and off by default: add `--install-initd`. |
+| **Rooted (`webosbrew`)** | TVs with Homebrew Channel and SSH on port 22 | None. Rooted TVs have no timer. | Choose root mode in the wizard or use `install --mode homebrew_root --elevate`. For [SSH key access](../webos/installer/README.md#rooted-ssh-keys), enroll the TV first. Boot persistence is optional. Check the wizard selection or add `--install-initd` on the CLI. |
 
 [Installer guide and CLI](../webos/installer/README.md)
 
@@ -413,6 +413,8 @@ The running installer [updates eligible TVs automatically](#automatic-tv-updates
 **Verify:** the installer shows three status lines. `Installed` should be `yes`. `Automatic DevMode renewal` is `active` while the add-on, container or `serve` keeps running, or `not needed` on rooted TVs. `Boot persistence` applies only to rooted TVs.
 
 **Update an LG TV.** Open **Herald webOS Installer**, select the TV and choose **Install / Update Latest Release**. Repeat for each TV. The installer fetches the current overlay package and checks its SHA-256 checksum.
+
+Check that the installer verifies the expected receiver over HTTPS. If a running instance delays boot setup, restart the TV and check again. Store preview replaces the receiver and has no pairing step.
 
 The running installer [updates eligible TVs automatically](#automatic-tv-updates). The Home Assistant update entity shows the installed webOS version.
 

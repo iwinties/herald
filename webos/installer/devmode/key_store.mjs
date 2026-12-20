@@ -447,6 +447,17 @@ function redactSecretInText(text, secret) {
   return out;
 }
 
+// Each profile owns a single identity and a pinned host. Enforce the binding under
+// the store lock, including when a legacy wizard submits root_none a second time.
+function checkKeyTarget(existing, next) {
+  if (!existing || (existing.mode !== "homebrew_root" && next.mode !== "homebrew_root")) return;
+  if ((existing.host && normalizeHostForComparison(existing.host) !== normalizeHostForComparison(next.host)) ||
+      (existing.mode && existing.mode !== next.mode) ||
+      (existing.authMode === "key" && existing.sshPort && existing.sshPort !== next.sshPort)) {
+    throw createCodedError("INVALID_KEY_TARGET", "This TV ID already belongs to another SSH target. Use a separate TV ID.");
+  }
+}
+
 function sanitizeProfileFields(tvId, existing, patch, nowIso) {
   const base = {
     id: tvId,
@@ -993,15 +1004,19 @@ export class TvProfileStore {
     const validId = validateTvId(tvId);
     return this._withTvLock(validId, (tvDir) => {
       const existing = this._readProfileRaw(tvDir);
+      if (patch.mode === "homebrew_root" && existing?.authMode === "key" && patch.authMode === "root_none") {
+        patch = { ...patch, authMode: "key" };
+      }
       const nowIso = new Date().toISOString();
       const next = sanitizeProfileFields(validId, existing, patch, nowIso);
+      checkKeyTarget(existing, next);
       const profilePath = path.join(tvDir, PROFILE_FILE);
       writeFileAtomic(profilePath, `${JSON.stringify(next, null, 2)}\n`, 0o600);
       return this._formatPublicProfile(validId, tvDir, next);
     });
   }
 
-  async saveDecryptedKey(tvId, pkcs8Pem, keyFingerprintSha256 = null) {
+  async saveDecryptedKey(tvId, pkcs8Pem, keyFingerprintSha256 = null, profilePatch = {}) {
     const validId = validateTvId(tvId);
     if (!hasPemBoundaries(pkcs8Pem)) {
       throw createCodedError("KEY_PEM_INVALID", "Decrypted key is not valid PEM");
@@ -1037,7 +1052,8 @@ export class TvProfileStore {
             authMode: "key",
             keyFingerprintSha256: fingerprint,
           };
-      const next = sanitizeProfileFields(validId, existing, defaults, nowIso);
+      const next = sanitizeProfileFields(validId, existing, { ...defaults, ...profilePatch }, nowIso);
+      checkKeyTarget(existing, next);
       const normalizedPem = pkcs8Pem.endsWith("\n") ? pkcs8Pem : `${pkcs8Pem}\n`;
       const profileJson = `${JSON.stringify(next, null, 2)}\n`;
 
@@ -1145,7 +1161,7 @@ export class TvProfileStore {
       if (r?.enabled === false) return null;
       if (/^[a-f0-9]{64}$/.test(r?.pin) && /^[a-f0-9]{32}$/.test(r.consent) &&
           typeof r.host === "string" && typeof r.version === "string" && Number.isSafeInteger(r.nextCheck) &&
-          ["scheduled", "current", "updated", "retry", "attention"].includes(r.status) &&
+          ["scheduled", "current", "updated", "retry", "attention", "pending", "repair"].includes(r.status) &&
           (r.lastCheck === null || Number.isSafeInteger(r.lastCheck))) return r;
     } catch { /* Damaged settings never authorize a background installation. */ }
     return null;

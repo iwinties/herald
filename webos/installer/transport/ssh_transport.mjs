@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 
 import {
+  HERALD_APP_ID,
   HERALD_SERVICE_ID,
   INITD_HERALD_RECEIVER_SCRIPT,
   WEBOSBREW_ELEVATE_BIN,
@@ -53,6 +54,30 @@ const SESSION_TOKEN_REGEX = /^[A-Za-z0-9._+/=-]{8,256}$/;
 const MAX_CAPTURE_BYTES = 1024 * 1024; // 1 MiB cap per stream
 const TERMINATE_EOF_GRACE_MS = 250;
 const SIGKILL_GRACE_MS = 2000;
+
+// Exact hashes of the previous public manual and installer hooks, plus the
+// preceding tracked-PID revisions. Never run or remove a user-edited script.
+const HERALD_HOOKS = new Set([
+  "5b3e238b7b8f398d533d17741381c6b6b566edc29ca8029f9491671159de746f",
+  "211eb6cd1cd018dd7829b84b4259fe4603484d17ab7e21236928d9fae743a46c",
+  "08f449ad3c6d0b1c84a6f64634c763689d11d45a28b3475c8113cbd80c0a4c86",
+  "81d705110572f9ca1841d3a4c9e869ae42d194862d125e69cbead18977b353f5",
+  "9c6f53a7eb93cc74ec93d663c79c7e84866c926500b82bc2277afbb7f89930d8",
+  crypto.createHash("sha256").update(INITD_HERALD_RECEIVER_SCRIPT).digest("hex"),
+]);
+const HOOK_CHECK = `hook=${WEBOSBREW_INITD_PATH}
+hook_digest() {
+  if [ -L "$hook" ]; then echo custom
+  elif [ ! -e "$hook" ]; then echo absent
+  elif [ -f "$hook" ] && [ "$(stat -c '%u:%a' "$hook")" = 0:755 ]; then
+    sha256sum "$hook" | awk '{ print $1 }'
+  else echo custom
+  fi
+}`;
+const ELEVATION_CHECK = `for f in /var/luna-service2-dev/services.d/${HERALD_SERVICE_ID}.service /var/luna-service2/services.d/${HERALD_SERVICE_ID}.service; do
+  if [ -f "$f" ] && grep -q '^Exec=/media/developer/apps/usr/palm/services/org[.]webosbrew[.]hbchannel[.]service/run-js-service ' "$f"; then echo elevated; exit 0; fi
+done
+echo standard`;
 
 const LIST_APPS_URIS = Object.freeze([
   "luna://com.webos.applicationManager/dev/listApps",
@@ -459,7 +484,7 @@ function classifySshStderr(stderr) {
   ) {
     return {
       code: SSH_ERROR_CODES.AUTH_FAILED,
-      message: "SSH authentication failed on TV",
+      message: "SSH authentication failed on TV. Pair Developer Mode or enroll an authorized rooted SSH key. Password prompts are unsupported.",
     };
   }
   if (/Connection refused/i.test(text)) {
@@ -477,7 +502,7 @@ function classifySshStderr(stderr) {
   return null;
 }
 
-function isLunaFailureEvent(ev) {
+function isLunaFailureEvent(ev, operation) {
   if (!ev || typeof ev !== "object") {
     return false;
   }
@@ -490,7 +515,9 @@ function isLunaFailureEvent(ev) {
   if (ev.details && typeof ev.details.errorCode === "number" && ev.details.errorCode < 0) {
     return true;
   }
-  if (ev.statusValue === 31 || (typeof ev.statusValue === "number" && ev.statusValue < 0)) {
+  const status = ev.statusValue;
+  if ((operation === "remove" ? status === 25 : [22, 23, 24].includes(status)) ||
+      (typeof status === "number" && status < 0)) {
     return true;
   }
   if (
@@ -627,7 +654,7 @@ export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = n
     if (!ev || typeof ev !== "object") {
       continue;
     }
-    if (isLunaFailureEvent(ev)) {
+    if (isLunaFailureEvent(ev, "install")) {
       failureEvent = ev;
       break;
     }
@@ -704,7 +731,7 @@ export function classifyLunaInstallOutput(events = [], stderr = "", exitCode = n
   };
 }
 
-function classifyLunaRemoveOutput(events = [], stderr = "", exitCode = null) {
+export function classifyLunaRemoveOutput(events = [], stderr = "", exitCode = null) {
   const list = Array.isArray(events) ? events : [];
   let failureEvent = null;
   let successEvent = null;
@@ -713,7 +740,7 @@ function classifyLunaRemoveOutput(events = [], stderr = "", exitCode = null) {
     if (!ev || typeof ev !== "object") {
       continue;
     }
-    if (isLunaFailureEvent(ev)) {
+    if (isLunaFailureEvent(ev, "remove")) {
       failureEvent = ev;
       break;
     }
@@ -721,7 +748,7 @@ function classifyLunaRemoveOutput(events = [], stderr = "", exitCode = null) {
       ev.details && typeof ev.details.state === "string"
         ? ev.details.state.trim().toLowerCase()
         : "";
-    if (stateLower === "removed" || stateLower.startsWith("success") || ev.statusValue === 30) {
+    if (stateLower === "removed" || stateLower.startsWith("success") || ev.statusValue === 31) {
       successEvent = ev;
     }
   }
@@ -1218,6 +1245,15 @@ export class WebosSshTransport {
     }
   }
 
+  async _checkedCommand(command, message, timeoutMs = 10_000) {
+    const result = await this._runSsh(command, { timeoutMs });
+    if (result.exitCode !== 0) {
+      const failed = classifySshStderr(result.stderr);
+      throw createSshError(failed?.code || SSH_ERROR_CODES.INSTALL_FAILED, failed?.message || message);
+    }
+    return result.stdout.trim();
+  }
+
   /**
    * Upload a local regular file over OpenSSH `sftp -b -`.
    *
@@ -1256,7 +1292,10 @@ export class WebosSshTransport {
       : `${this.user}@${this.host}`;
 
     const argv = [...baseArgs, "-b", "-", "--", sftpDestination];
-    const batchScript = `-mkdir ${escapeSftpPath(remoteDir)}\nput ${escapeSftpPath(resolvedLocalPath)} ${escapeSftpPath(remotePath)}\n`;
+    // SFTP mkdir is not recursive. Ignore existing parents, require put to succeed.
+    const parents = normalizedDir.split("/").slice(1);
+    const mkdir = parents.map((_, i) => "-mkdir " + escapeSftpPath("/" + parents.slice(0, i + 1).join("/")));
+    const batchScript = mkdir.join("\n") + `\nput ${escapeSftpPath(resolvedLocalPath)} ${escapeSftpPath(remotePath)}\n`;
 
     const result = await this._spawnProcess(this.sftpBin, argv, {
       stdinText: batchScript,
@@ -1342,8 +1381,8 @@ export class WebosSshTransport {
     validateSafeLocalPath(localIpkPath, "localIpkPath");
     validatePackageId(appId, "appId");
 
-    const remoteDir = this.mode === "homebrew_root" ? "/tmp" : "/media/developer/temp";
-    const remoteFilename = `herald-${crypto.randomBytes(4).toString("hex")}.ipk`;
+    const remoteDir = "/media/developer/temp";
+    const remoteFilename = `herald-${crypto.randomBytes(16).toString("hex")}.ipk`;
     const remotePath = `${remoteDir}/${remoteFilename}`;
 
     const deadlineMs = Date.now() + timeoutMs;
@@ -1353,6 +1392,10 @@ export class WebosSshTransport {
         timeoutMs: Math.max(1000, Math.min(timeoutMs, 60_000)),
       });
 
+      // Only the public package needs to be readable by appinstalld's UID.
+      const staged = shellQuotePosix(remotePath);
+      await this._checkedCommand(`test -f ${staged} && test ! -L ${staged} && chmod 0644 ${staged}`,
+        "Cannot prepare staged IPK for the TV installer", Math.max(1000, Math.min(10000, deadlineMs - Date.now())));
       const remainingTimeoutMs = Math.max(1000, deadlineMs - Date.now());
       const streamResult = await this._runLunaStreaming(
         "luna://com.webos.appInstallService/dev/install",
@@ -1563,7 +1606,13 @@ export class WebosSshTransport {
     let lastErrorMessage = "No Luna app-listing method succeeded";
     let sawPermissionDenied = false;
 
-    for (const uri of LIST_APPS_URIS) {
+    let versionless = null;
+    const uris = [...LIST_APPS_URIS];
+    if (this.mode === "homebrew_root") {
+      uris.splice(-1, 0, "luna://com.webos.applicationManager/listApps",
+        "luna://com.webos.service.applicationmanager/listApps");
+    }
+    for (const uri of uris) {
       const result = await this._runLunaSingleShot(uri, {}, { timeoutMs });
 
       const sshFailure = classifySshStderr(result.stderr);
@@ -1594,11 +1643,13 @@ export class WebosSshTransport {
             type: typeof item.type === "string" ? item.type : "",
             raw: item,
           }));
-        return {
-          ok: true,
-          source: uri,
-          apps,
-        };
+        const listing = { ok: true, source: uri, apps };
+        if (this.mode === "homebrew_root" && apps.some(app => app.id === HERALD_APP_ID && !app.version)) {
+          versionless ??= listing;
+          continue;
+        }
+        if (versionless && !apps.some(app => app.id === HERALD_APP_ID)) continue;
+        return listing;
       }
 
       const lastEv = result.events[result.events.length - 1] || null;
@@ -1611,6 +1662,7 @@ export class WebosSshTransport {
       }
     }
 
+    if (versionless) return versionless;
     throw createSshError(
       sawPermissionDenied
         ? SSH_ERROR_CODES.DEVMODE_PERMISSION_DENIED
@@ -1670,6 +1722,52 @@ export class WebosSshTransport {
     return token;
   }
 
+  async checkReceiverRuntime({ requireNode = true } = {}) {
+    // Both profiles replace the package tree, including any legacy data.
+    const version = await this._checkedCommand(
+      `d=/media/developer/apps/usr/palm/services/${HERALD_SERVICE_ID}/data
+for file in tls_identity.json auth.json settings.json; do
+  if [ -e "$d/$file" ]; then echo legacy-storage; exit 0; fi
+done
+${requireNode ? "node --version" : "echo storage-ok"}`, requireNode
+        ? "Cannot determine the TV Node.js version. The full receiver requires webOS TV 22 or later."
+        : "Cannot check for existing Herald data.");
+    if (version === "legacy-storage") {
+      throw createSshError("UPDATE_BLOCKED", "Back up and move existing Herald data outside the service directory before updating.");
+    }
+    if (!requireNode) {
+      if (version !== "storage-ok") throw createSshError("UPDATE_BLOCKED", "Cannot check for existing Herald data.");
+      return null;
+    }
+    const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(version);
+    if (!match || +match[1] < 12 || (+match[1] === 12 && +match[2] < 21)) {
+      throw createSshError("UNSUPPORTED_RUNTIME", "Herald requires Node.js 12.21 or later (webOS TV 22+). No package was installed.");
+    }
+    return version;
+  }
+
+  async inspectRootedSetup() {
+    if (this.mode !== "homebrew_root") throw createSshError(SSH_ERROR_CODES.ROOT_REQUIRED, "Root SSH required");
+    const state = await this._checkedCommand(
+      `${HOOK_CHECK}\nhook_digest\n${ELEVATION_CHECK}`, "Cannot verify the existing Homebrew setup.");
+    const [digest, elevation] = state.split(/\r?\n/);
+    if (!digest || !["elevated", "standard"].includes(elevation)) {
+      throw createSshError(SSH_ERROR_CODES.INSTALL_FAILED, "Could not verify the existing Herald boot hook.");
+    }
+    return { hook: HERALD_HOOKS.has(digest) ? digest : (digest === "absent" ? null : "custom"),
+      elevated: elevation === "elevated" };
+  }
+
+  async removeBootInitScript(digest) {
+    if (this.mode !== "homebrew_root" || !HERALD_HOOKS.has(digest)) {
+      throw createSshError(SSH_ERROR_CODES.ROOT_REQUIRED, "Refusing to remove an unverified boot hook.");
+    }
+    await this._checkedCommand(`${HOOK_CHECK}
+test "$(hook_digest)" = ${digest} && "$hook" stop &&
+test "$(hook_digest)" = ${digest} && rm -f -- "$hook"`,
+      "Package removed. Could not safely stop and remove the Herald boot hook.", 25_000);
+  }
+
   /**
    * Elevate Herald's bundled JS service using `webosbrew` `elevate-service`.
    * Fails closed with `ROOT_REQUIRED` outside `homebrew_root` mode.
@@ -1706,6 +1804,10 @@ export class WebosSshTransport {
       );
     }
 
+    if (serviceId === HERALD_SERVICE_ID && !(await this.inspectRootedSetup()).elevated) {
+      throw createSshError(SSH_ERROR_CODES.INSTALL_FAILED,
+        "Homebrew returned without configuring the Herald service launcher. Verify the overlay IPK and Homebrew version.");
+    }
     return {
       ok: true,
       serviceId,
@@ -1723,6 +1825,7 @@ export class WebosSshTransport {
    */
   async installBootInitScript({
     scriptContent = INITD_HERALD_RECEIVER_SCRIPT,
+    expectedHook = undefined,
     timeoutMs = 30_000,
   } = {}) {
     if (this.mode !== "homebrew_root") {
@@ -1743,24 +1846,37 @@ export class WebosSshTransport {
       );
     }
 
+    const { hook } = await this.inspectRootedSetup();
+    if (hook === "custom" || (expectedHook !== undefined && hook !== expectedHook)) {
+      throw createSshError(SSH_ERROR_CODES.INSTALL_FAILED, "Existing boot script is modified or has changed. It was left untouched.");
+    }
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "herald-initd-"));
     fs.chmodSync(tmpDir, 0o700);
     const localScriptPath = path.join(tmpDir, "herald-receiver");
+    const pending = `${WEBOSBREW_INITD_PATH}.tmp-${crypto.randomBytes(12).toString("hex")}`;
 
     try {
       fs.writeFileSync(localScriptPath, scriptContent, { encoding: "utf8", mode: 0o600 });
 
       const remoteDir = path.posix.dirname(WEBOSBREW_INITD_PATH);
-      const remoteFilename = path.posix.basename(WEBOSBREW_INITD_PATH);
+      const remoteFilename = path.posix.basename(pending);
 
       await this.uploadFile(localScriptPath, remoteDir, remoteFilename, {
         timeoutMs: Math.min(timeoutMs, 20_000),
       });
 
       const initdQ = shellQuotePosix(WEBOSBREW_INITD_PATH);
-      const restartRes = await this._runSsh(`chmod 0755 ${initdQ} && ${initdQ} restart`, {
+      const digest = crypto.createHash("sha256").update(scriptContent).digest("hex");
+      const restartRes = await this._runSsh(`${HOOK_CHECK}
+test "$(hook_digest)" = ${hook || "absent"} &&
+test ! -L ${pending} && test "$(sha256sum ${pending} | awk '{print $1}')" = ${digest} &&
+chmod 0755 ${pending} && mv -f ${pending} ${initdQ} && ${initdQ} restart`, {
         timeoutMs,
       });
+      if (restartRes.exitCode === 4 && restartRes.stderr.includes("startup deferred until reboot")) {
+        return { ok: false, deferred: true, remotePath: WEBOSBREW_INITD_PATH,
+          message: "Boot hook installed. An existing listener was left running. Reboot the TV and check the receiver." };
+      }
       if (restartRes.exitCode !== 0) {
         const sshFailure = classifySshStderr(restartRes.stderr);
         if (sshFailure) {
@@ -1780,7 +1896,7 @@ export class WebosSshTransport {
       const statusRes = await this._runSsh(`${initdQ} status`, {
         timeoutMs: Math.min(timeoutMs, 10_000),
       });
-      if (statusRes.exitCode !== 0 || !/\brunning\b/i.test(statusRes.stdout)) {
+      if (statusRes.exitCode !== 0 || !/^herald-receiver: running \(pid [1-9]\d*\)$/.test(statusRes.stdout.trim())) {
         const sshFailure = classifySshStderr(statusRes.stderr);
         if (sshFailure) {
           throw createSshError(sshFailure.code, sshFailure.message, {
@@ -1803,6 +1919,7 @@ export class WebosSshTransport {
       };
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+      await this._cleanupRemoteFile(pending, 10_000);
     }
   }
 }

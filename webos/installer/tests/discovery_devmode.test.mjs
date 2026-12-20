@@ -177,7 +177,7 @@ function generateSelfSignedCert(commonName = "Herald Test TV") {
   const b64 = certDer.toString("base64").match(/.{1,64}/g).join("\n");
   const certPem = `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`;
   const certSha256 = crypto.createHash("sha256").update(certDer).digest("hex").toLowerCase();
-  const pinSha256 = crypto.createHash("sha256").update(spkiDer).digest("hex").toLowerCase();
+  const pinSha256 = crypto.createHash("sha256").update(spkiDer).digest("base64");
 
   return { certPem, keyPem, certDer, certSha256, pinSha256 };
 }

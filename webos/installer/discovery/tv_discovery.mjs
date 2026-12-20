@@ -967,7 +967,7 @@ export function probeHeraldReceiver(host, { port = 7979, timeoutMs = 2500 } = {}
         const reportedCertSha256 =
           typeof json.cert_sha256 === "string" ? json.cert_sha256.trim().toLowerCase() : null;
         const pinSha256 =
-          typeof json.pin_sha256 === "string" ? json.pin_sha256.trim().toLowerCase() : null;
+          typeof json.pin_sha256 === "string" ? json.pin_sha256.trim() : null;
 
         if (app !== "herald") {
           finish({
@@ -1105,8 +1105,8 @@ export function classifyTvReadiness(probe, storedProfile = null) {
   const keyServerActive = Boolean(probe?.keyServer?.reachable && probe?.keyServer?.hasEncryptedPem);
   const isHeraldInstalled = Boolean(probe?.herald?.ok && probe?.herald?.edition === "webos");
 
-  const hasStoredKey = Boolean(storedProfile?.hasKey === true);
   const isStoredRoot = storedProfile?.mode === "homebrew_root";
+  const hasStoredKey = !isStoredRoot && storedProfile?.hasKey === true;
 
   let transportState;
   if (sshRootOpen && (isStoredRoot || !sshDevModeOpen)) {
@@ -1148,10 +1148,10 @@ export async function probeTvHost(host, opts = {}) {
   const ssapHttpPort = opts.ssapHttpPort ?? 3000;
   const ssapHttpsPort = opts.ssapHttpsPort ?? 3001;
   const keyServerPort = opts.keyServerPort ?? 9991;
-  const devModeSshPort = opts.devModeSshPort ?? 9922;
-  const homebrewSshPort = opts.homebrewSshPort ?? 22;
-  const heraldPort = opts.heraldPort ?? 7979;
   const storedProfile = opts.storedProfile ?? null;
+  const devModeSshPort = opts.devModeSshPort ?? (storedProfile?.mode === "devmode" ? storedProfile.sshPort : null) ?? 9922;
+  const homebrewSshPort = opts.homebrewSshPort ?? (storedProfile?.mode === "homebrew_root" ? storedProfile.sshPort : null) ?? 22;
+  const heraldPort = opts.heraldPort ?? 7979;
 
   const [ssap, keyServer, sshDevMode, sshRoot, herald] = await Promise.all([
     probeSsapEndpoint(validHost, { httpPort: ssapHttpPort, httpsPort: ssapHttpsPort, timeoutMs }),
@@ -1438,7 +1438,8 @@ export async function scanNetwork({
         continue;
       }
       const host = profile.host.trim();
-      storedByHost.set(host, profile);
+      // Discovery is host-level. Do not infer credentials from an arbitrary saved ID.
+      storedByHost.set(host, storedByHost.has(host) ? null : profile);
       addCandidate(host, { source: "stored" });
     }
   }

@@ -3,7 +3,7 @@ ARG BUILD_FROM=node:22-alpine
 FROM ${BUILD_FROM} AS base
 WORKDIR /app
 
-RUN apk add --no-cache openssh-client-default jq
+RUN apk add --no-cache openssh-client-default openssh-keygen jq
 
 COPY package.json ./
 COPY discovery/ ./discovery/
@@ -14,7 +14,7 @@ COPY app/ ./app/
 RUN chmod a+x /app/app/cli.mjs
 
 # Home Assistant Add-on target (build from webos/installer/ context):
-#   docker build --target ha-addon -t ghcr.io/iwinties/herald-webos-installer-amd64:0.1.3 .
+#   docker build --target ha-addon -t ghcr.io/iwinties/herald-webos-installer-amd64:0.1.4 .
 FROM base AS ha-addon
 COPY ha-addon/herald_webos_installer/run.sh /run.sh
 RUN chmod a+x /run.sh

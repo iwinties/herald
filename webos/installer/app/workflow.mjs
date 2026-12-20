@@ -38,6 +38,7 @@ import {
   HERALD_SERVICE_ID,
 } from "../transport/homebrew_scripts.mjs";
 import { inspectIpkFile } from "../transport/ipk_inspector.mjs";
+import { importRootKey } from "../transport/root_key.mjs";
 import {
   DEFAULT_RELEASE_REPO,
   HeraldWebosReleaseClient,
@@ -50,7 +51,7 @@ import {
 
 const HOSTNAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/i;
-const REMOTE_DATA_DIR_REGEX = /^\/(?:[A-Za-z0-9._/-]{1,240}\/)?\.herald-webos$/;
+const REMOTE_DATA_DIR_REGEX = /^\/(?:[A-Za-z0-9._/-]{1,240}\/\.herald-webos|media\/internal\/co\.tbrkr\.herald)$/;
 const DEFAULT_BOOTSTRAP_TTL_SECONDS = 600;
 const MIN_BOOTSTRAP_TTL_SECONDS = 30;
 const MAX_BOOTSTRAP_TTL_SECONDS = 600;
@@ -456,10 +457,33 @@ export class InstallerWorkflow {
     this.activeTvLocks = new Set();
   }
 
-  /**
-   * Resolve a TV specifier (saved `tvId` or `host` / canonicalized alias) to a saved profile if present.
-   */
-  _findSavedTv(tv) {
+  _profileForHost(host, mode, port) {
+    const canonical = canonicalizeHost(host);
+    const matches = this.store.listTvs().filter(p => p.host && canonicalizeHost(p.host) === canonical &&
+      (!mode || p.mode === mode));
+    if (matches.length < 2) return matches[0] || null;
+    const exact = matches.filter(p => port != null && p.sshPort === port);
+    if (exact.length === 1) return exact[0];
+    throw createWorkflowError("INVALID_KEY_TARGET", "Multiple profiles share this host. Select a saved TV ID.");
+  }
+
+  _enrollmentId(tvId, host, mode, port) {
+    if (tvId) return validateTvId(tvId);
+    const saved = this._profileForHost(host, mode, port);
+    if (saved) return saved.id;
+    const id = deriveTvIdFromHost(host);
+    const existing = this.store.getTv(id);
+    if (!existing) return id;
+    // Keep the old profile, credentials and host pin when changing modes.
+    const suffix = mode === "devmode" ? "-dev" : "-root";
+    const nextId = id.slice(0, 48 - suffix.length) + suffix;
+    if (this.store.getTv(nextId)) {
+      throw createWorkflowError("INVALID_KEY_TARGET", "Choose a distinct TV ID for this host.");
+    }
+    return nextId;
+  }
+
+  _findSavedTv(tv, mode = null, sshPort = null) {
     if (typeof tv !== "string" || tv.trim().length === 0) {
       return null;
     }
@@ -470,17 +494,7 @@ export class InstallerWorkflow {
         return byId;
       }
     }
-    const direct = this.store.findByHost(trimmed);
-    if (direct) {
-      return direct;
-    }
-    const targetCanonical = canonicalizeHost(trimmed);
-    for (const profile of this.store.listTvs()) {
-      if (profile.host && canonicalizeHost(profile.host) === targetCanonical) {
-        return profile;
-      }
-    }
-    return null;
+    return this._profileForHost(trimmed, mode, sshPort);
   }
 
   /**
@@ -492,7 +506,7 @@ export class InstallerWorkflow {
       throw createWorkflowError("INVALID_ARGUMENT", "TV identifier or host is required");
     }
 
-    const saved = this._findSavedTv(tv);
+    const saved = this._findSavedTv(tv, mode, sshPort);
     const resolvedMode = mode || saved?.mode || "devmode";
     if (resolvedMode !== "devmode" && resolvedMode !== "homebrew_root") {
       throw createWorkflowError(
@@ -519,6 +533,9 @@ export class InstallerWorkflow {
         : "prisoner";
 
     const tvId = saved ? saved.id : deriveTvIdFromHost(host);
+    if (resolvedMode === "homebrew_root" && (saved ? !sameModeAsSaved : this.store.getTv(tvId))) {
+      throw createWorkflowError("INVALID_KEY_TARGET", "Select or enroll a rooted profile for this TV.");
+    }
     const authMode =
       resolvedMode === "devmode"
         ? "key"
@@ -526,7 +543,10 @@ export class InstallerWorkflow {
 
     let keyPath = null;
     if (authMode === "key") {
-      keyPath = saved ? this.store.getKeyPath(saved.id) : null;
+      if (resolvedMode === "homebrew_root" && saved.sshPort !== resolvedPort) {
+        throw createWorkflowError("INVALID_KEY_TARGET", "Use the SSH port enrolled for this rooted TV.");
+      }
+      keyPath = sameModeAsSaved ? this.store.getKeyPath(saved.id) : null;
       if (!keyPath) {
         throw createWorkflowError(
           "NO_STORED_KEY",
@@ -617,7 +637,8 @@ export class InstallerWorkflow {
     });
 
     const tvs = (scanResult.tvs || []).map((entry) => {
-      const profile = this.store.findByHost(entry.host);
+      const matches = storedProfiles.filter(p => p.host === entry.host);
+      const profile = matches.length === 1 ? matches[0] : null;
       return {
         ...entry,
         tvId: profile ? profile.id : null,
@@ -693,24 +714,19 @@ export class InstallerWorkflow {
     validatePortInput(keyServerPort, "keyServerPort");
     validatePortInput(sshPort, "sshPort");
 
-    const existingByHost = this.store.findByHost(validHost);
-    const resolvedTvId = tvId
-      ? validateTvId(tvId)
-      : (existingByHost ? existingByHost.id : deriveTvIdFromHost(validHost));
+    const resolvedTvId = this._enrollmentId(tvId, validHost, "devmode", sshPort);
     const existing = this.store.getTv(resolvedTvId);
 
     const encryptedPem = await this.fetchWebosRsaPemFn(validHost, { port: keyServerPort });
     const { pkcs8Pem, keyFingerprintSha256 } = this.decryptWebosRsaPemFn(encryptedPem, passphrase);
 
-    await this.store.saveDecryptedKey(resolvedTvId, pkcs8Pem, keyFingerprintSha256);
-    const profile = await this.store.upsertTv(resolvedTvId, {
+    const profile = await this.store.saveDecryptedKey(resolvedTvId, pkcs8Pem, keyFingerprintSha256, {
       name: (typeof name === "string" && name.trim()) || existing?.name || resolvedTvId,
       host: validHost,
       mode: "devmode",
       sshPort,
       sshUser: "prisoner",
       authMode: "key",
-      keyFingerprintSha256,
     });
 
     // Best-effort: read DevMode session token via SSH and inspect timer so 24 h auto-renewal starts immediately.
@@ -755,65 +771,48 @@ export class InstallerWorkflow {
     host,
     tvId = null,
     name = null,
-    sshPort = 22,
+    sshPort,
     authMode = "root_none",
     keyPath = null,
+    privateKey = null,
   } = {}) {
     const validHost = validateHostInput(host);
-    validatePortInput(sshPort, "sshPort");
     if (authMode !== "root_none" && authMode !== "key") {
-      throw createWorkflowError(
-        "INVALID_ARGUMENT",
-        `Invalid authMode "${String(authMode)}" (expected "root_none" or "key")`,
-      );
+      throw createWorkflowError("INVALID_ARGUMENT", "Expected root_none or key authentication");
     }
 
-    const existingByHost = this.store.findByHost(validHost);
-    const resolvedTvId = tvId
-      ? validateTvId(tvId)
-      : (existingByHost ? existingByHost.id : deriveTvIdFromHost(validHost));
+    const resolvedTvId = this._enrollmentId(tvId, validHost, "homebrew_root", sshPort);
     const existing = this.store.getTv(resolvedTvId);
 
-    let keyFingerprintSha256 = existing?.keyFingerprintSha256 ?? null;
-
-    if (authMode === "key") {
-      if (typeof keyPath !== "string" || keyPath.trim().length === 0 || keyPath.includes("\0")) {
-        throw createWorkflowError("INVALID_ARGUMENT", 'keyPath is required when authMode is "key"');
-      }
-      const resolvedKeyPath = path.resolve(keyPath);
-      const stat = fs.lstatSync(resolvedKeyPath);
-      if (stat.isSymbolicLink() || !stat.isFile()) {
-        throw createWorkflowError("INVALID_KEY_FILE", "SSH key must be a regular non-symlink file");
-      }
-      if ((stat.mode & 0o077) !== 0) {
-        throw createWorkflowError(
-          "INSECURE_KEY_PERMISSIONS",
-          "SSH private key must have 0600 permissions (no group/other access)",
-        );
-      }
-      const pem = fs.readFileSync(resolvedKeyPath, "utf8");
-      const keyObj = crypto.createPrivateKey({ key: pem, format: "pem" });
-      const spkiDer = crypto.createPublicKey(keyObj).export({ type: "spki", format: "der" });
-      keyFingerprintSha256 = crypto.createHash("sha256").update(spkiDer).digest("hex").toLowerCase();
-      await this.store.saveDecryptedKey(resolvedTvId, pem, keyFingerprintSha256);
+    if (authMode !== "key" && (privateKey !== null || keyPath !== null)) {
+      throw createWorkflowError("INVALID_ARGUMENT", "SSH key supplied without key authentication");
     }
-
-    const profile = await this.store.upsertTv(resolvedTvId, {
-      name: (typeof name === "string" && name.trim()) || existing?.name || resolvedTvId,
-      host: validHost,
-      mode: "homebrew_root",
-      sshPort,
-      sshUser: "root",
-      authMode,
-      keyFingerprintSha256,
-    });
-
-    return {
-      ok: true,
-      tvId: resolvedTvId,
-      profile,
-      devMode: this.store.getPublicDevModeStatus(resolvedTvId),
-    };
+    const port = sshPort ?? (existing?.mode === "homebrew_root" ? existing.sshPort : null) ?? 22;
+    validatePortInput(port, "sshPort");
+    const lock = canonicalizeTvLockKey(validHost, port);
+    this._acquireLockOrThrow(lock, validHost);
+    try {
+      const fields = {
+        name: (typeof name === "string" && name.trim()) || existing?.name || resolvedTvId,
+        host: validHost,
+        mode: "homebrew_root",
+        sshPort: port,
+        sshUser: "root",
+        authMode,
+      };
+      const key = authMode === "key" ? await importRootKey({ keyPath, privateKey }) : null;
+      const profile = key
+        ? await this.store.saveDecryptedKey(resolvedTvId, key.text, key.fingerprint, fields)
+        : await this.store.upsertTv(resolvedTvId, fields);
+      return {
+        ok: true,
+        tvId: resolvedTvId,
+        profile,
+        devMode: this.store.getPublicDevModeStatus(resolvedTvId),
+      };
+    } finally {
+      this.activeTvLocks.delete(lock);
+    }
   }
 
   async resetHostKey({ tv } = {}) {
@@ -847,7 +846,7 @@ export class InstallerWorkflow {
     if (typeof tv !== "string" || tv.trim().length === 0) {
       throw createWorkflowError("INVALID_ARGUMENT", "TV identifier or host is required");
     }
-    const saved = this._findSavedTv(tv);
+    const saved = this._findSavedTv(tv, "devmode");
     if (!saved) {
       throw createWorkflowError("TV_NOT_FOUND", `No saved TV profile found for "${tv}"`);
     }
@@ -869,7 +868,7 @@ export class InstallerWorkflow {
     };
   }
 
-  async _probeHeraldWithRetry(host, emit) {
+  async _probeHeraldWithRetry(host, emit, expectedVersion) {
     const heraldPort = this.probeOptions.heraldPort ?? 7979;
     const deadlineMs = Date.now() + this.heraldProbeMaxTotalMs;
     let lastProbe = null;
@@ -889,8 +888,9 @@ export class InstallerWorkflow {
         port: heraldPort,
         timeoutMs: perAttemptTimeout,
       });
-      if (lastProbe && lastProbe.ok) {
-        return lastProbe;
+      if (lastProbe?.ok) {
+        if (lastProbe.edition === "webos" && lastProbe.version === expectedVersion) return lastProbe;
+        lastProbe = { ...lastProbe, ok: false, error: "UNEXPECTED_RECEIVER" };
       }
 
       if (attempt < this.heraldProbeRetryAttempts) {
@@ -928,11 +928,40 @@ export class InstallerWorkflow {
         mode: 0o600,
       });
 
-      const prepCmd =
-        'if [ -z "${HOME:-}" ] || [ "${HOME#/}" = "$HOME" ]; then printf \'remote HOME is unset or relative\\n\' >&2; exit 1; fi; ' +
-        'd="${HOME%/}/.herald-webos"; ' +
-        'if [ -L "$d" ]; then printf \'refusing symlinked data dir\\n\' >&2; exit 1; fi; ' +
-        'umask 077 && mkdir -p "$d" && chmod 0700 "$d" && rm -f -- "$d/bootstrap.json" && printf \'%s\\n\' "$d"';
+      // Match service.js storage selection, including an existing media identity.
+      const prepCmd = `set -e
+root=""
+if [ "$(id -u)" = 0 ] && [ -d /home/root ]; then root=/home/root/.herald-webos; fi
+home=""
+case "\${HOME:-}" in
+  /|"") [ -n "$root" ] || exit 1 ;;
+  *..*) exit 1 ;;
+  /*) home="\${HOME%/}/.herald-webos" ;;
+  *) exit 1 ;;
+esac
+d=""
+d_real=""
+for candidate in "$root" "$home" /media/internal/co.tbrkr.herald; do
+  [ -n "$candidate" ] || continue
+  [ ! -L "$candidate" ] || exit 1
+  for marker in tls_identity.json auth.json settings.json; do
+    if [ -e "$candidate/$marker" ]; then
+      resolved=$(readlink -f "$candidate")
+      [ -n "$resolved" ] || exit 1
+      # Compare physical identities but upload through the first allowed path.
+      if [ -n "$d_real" ] && [ "$resolved" != "$d_real" ]; then exit 1; fi
+      d_real=$resolved
+      if [ -z "$d" ]; then d=$candidate; fi
+      break
+    fi
+  done
+done
+if [ -z "$d" ]; then d="\${root:-$home}"; fi
+umask 077
+mkdir -p "$d"
+chmod 0700 "$d"
+rm -f -- "$d/bootstrap.json" "$d/bootstrap.accepted"
+printf '%s\\n' "$d"`;
       const prepRes = await transport._runSsh(prepCmd, { timeoutMs: 15_000 });
       if (prepRes.exitCode !== 0) {
         const cleanStderr = stripBenignSshWarnings(prepRes.stderr);
@@ -971,7 +1000,7 @@ export class InstallerWorkflow {
         );
       }
 
-      return { remotePath: remoteBootstrapPath };
+      return `${remoteDataDir}/bootstrap.accepted`;
     } finally {
       fs.rmSync(localTmpDir, { recursive: true, force: true });
     }
@@ -980,6 +1009,7 @@ export class InstallerWorkflow {
   async install({
     tv,
     automatic = null,
+    preserveSetup = false,
     mode = null,
     sshPort = null,
     ipkPath = null,
@@ -1023,6 +1053,8 @@ export class InstallerWorkflow {
 
     let tempDownloadDir = null;
     let bootstrapPayload = null;
+    let receiptPath = null;
+    let installedVersion = null;
 
     try {
       emit("resolve_tv", `Resolved ${target.host} (${target.mode} on SSH port ${target.sshPort})`, {
@@ -1068,6 +1100,9 @@ export class InstallerWorkflow {
         emit("resolve_ipk", `Using local package ${path.basename(resolvedIpkPath)}`);
       } else {
         const effectiveRepo = repo || this.defaultRepo;
+        if (profile === "store" && effectiveRepo.toLowerCase() === DEFAULT_RELEASE_REPO) {
+          throw createWorkflowError("INVALID_PROFILE", "Official releases include only the overlay. Select a local Store preview IPK.");
+        }
         if (expectedSha256 !== null && expectedSha256 !== undefined) {
           validateAndNormalizeSha256(expectedSha256);
         }
@@ -1102,8 +1137,27 @@ export class InstallerWorkflow {
         serviceIds: inspected.serviceIds,
       });
 
+      const overlay = inspected.profileKind === "overlay";
+      if (inspected.id !== HERALD_APP_ID || inspected.profileKind !== profile ||
+          (overlay && (inspected.serviceIds.length !== 1 || inspected.serviceIds[0] !== HERALD_SERVICE_ID))) {
+        throw createWorkflowError("INVALID_PROFILE",
+          "Package does not match the selected Herald profile. Select Store explicitly for the card-only preview, which replaces the receiver.");
+      }
+      if (!overlay && (elevate || installInitd || bootstrap || automatic)) {
+        throw createWorkflowError("INVALID_PROFILE", "Store preview has no service. Disable elevation, boot setup and bootstrap.");
+      }
       const transport = this._createTransport(target);
-
+      emit("preflight", overlay ? "Checking the TV service runtime and existing receiver data" : "Checking for existing receiver data");
+      await transport.checkReceiverRuntime({ requireNode: overlay });
+      const rooted = target.mode === "homebrew_root";
+      const prior = rooted ? await transport.inspectRootedSetup() : null;
+      if (prior?.hook && (!overlay || (prior.hook === "custom" && (installInitd || preserveSetup)))) {
+        throw createWorkflowError("UPDATE_BLOCKED", "Resolve the existing boot script before replacing this receiver. No changes made.");
+      }
+      // Restore only the privileges and boot behavior present before this update.
+      const restore = preserveSetup && rooted && overlay;
+      const shouldElevate = elevate || (restore && prior.elevated);
+      const shouldBoot = installInitd || (restore && Boolean(prior.hook));
       if (automatic) await automatic.beforeInstall(target, inspected);
       emit("ssh_install", `Uploading and installing ${inspected.id} on ${target.host}`);
       const installResult = await transport.installIpk(resolvedIpkPath, inspected.id, {
@@ -1113,8 +1167,12 @@ export class InstallerWorkflow {
         },
       });
 
+      installedVersion = inspected.version;
+      // Store and overlay share an app ID. A later wizard sweep must not
+      // replace a CLI-installed Store preview with the public receiver.
+      if (!overlay && target.saved) await this.store.writeUpdateSettings(target.tvId, null);
       let elevateResult = null;
-      if (target.mode === "homebrew_root" && elevate === true) {
+      if (rooted && shouldElevate) {
         const serviceId = inspected.serviceIds[0] || HERALD_SERVICE_ID;
         emit("homebrew_elevate", `Elevating ${serviceId} via webosbrew elevate-service`);
         elevateResult = await transport.elevateHeraldService({ serviceId });
@@ -1125,13 +1183,13 @@ export class InstallerWorkflow {
           client: bootOpts.bootstrapClient,
           ttlSeconds: bootOpts.bootstrapTtlSeconds,
         });
-        await this._provisionBootstrap(transport, bootstrapPayload, emit);
+        receiptPath = await this._provisionBootstrap(transport, bootstrapPayload, emit);
       }
 
       let initdResult = null;
-      if (target.mode === "homebrew_root" && installInitd === true) {
+      if (rooted && shouldBoot) {
         emit("homebrew_initd", "Installing /var/lib/webosbrew/init.d/herald-receiver boot script");
-        initdResult = await transport.installBootInitScript();
+        initdResult = await transport.installBootInitScript({ expectedHook: prior.hook });
       }
 
       let devMode = target.saved ? this.store.getPublicDevModeStatus(target.tvId) : null;
@@ -1154,16 +1212,14 @@ export class InstallerWorkflow {
       }
 
       let launchResult = null;
-      if (launch === true) {
+      if (launch === true && !initdResult?.deferred) {
         emit("ssh_launch", `Launching ${inspected.id} on ${target.host}`);
         launchResult = await transport.launchApp(inspected.id);
       }
 
       let servicePing = null;
       if (
-        !automatic &&
-        launch === true &&
-        inspected.profileKind === "overlay" &&
+        (automatic || launch === true) && overlay && !initdResult &&
         typeof transport.pingService === "function"
       ) {
         const serviceId = inspected.serviceIds[0] || HERALD_SERVICE_ID;
@@ -1198,13 +1254,33 @@ export class InstallerWorkflow {
         }
       }
 
-      const heraldProbe = automatic ? null : await this._probeHeraldWithRetry(target.host, emit);
+      const checkHealth = overlay && Boolean(automatic || launch || initdResult || bootstrapPayload);
+      const heraldProbe = checkHealth
+        ? await this._probeHeraldWithRetry(target.host, emit, inspected.version) : null;
+      const receiverStatus = !overlay ? "not_applicable" : !checkHealth ? "not_checked"
+        : heraldProbe.ok ? "verified" : "pending";
+      let attention = initdResult?.message || null;
+      if (receiverStatus === "pending" && !attention) {
+        attention = heraldProbe.error === "UNEXPECTED_RECEIVER"
+          ? `Expected webOS ${inspected.version}. A different receiver is still answering. Restart Herald and check the TV.`
+          : "Package installed. Receiver has not answered over HTTPS. Launch Herald and check the TV.";
+      }
+      if (bootstrapPayload) {
+        const receipt = shellQuotePosix(receiptPath);
+        const ack = heraldProbe?.ok && await transport._runSsh(
+          `test -f ${receipt} && test ! -L ${receipt} && test "$(cat ${receipt})" = '${bootstrapPayload.nonce}' && rm -f -- ${receipt}`,
+          { timeoutMs: 5_000 });
+        if (!ack || ack.exitCode !== 0) {
+          bootstrapPayload = null;
+          attention = [attention, "Receiver did not confirm bootstrap. Use on-screen pairing."].filter(Boolean).join(" ");
+        }
+      }
 
       const renewal = this._renewalSchedulerState();
       let bootPersistenceEnabled = false;
       if (target.mode === "homebrew_root") {
         // Without --install-initd this run did not touch init.d, so an earlier opt-in stays unverified.
-        bootPersistenceEnabled = initdResult?.ok === true ? true : (installInitd === true ? false : null);
+        bootPersistenceEnabled = initdResult?.ok === true ? true : null;
       }
       const summary = summarizeInstallerState({
         installed: installResult.ok === true,
@@ -1217,7 +1293,7 @@ export class InstallerWorkflow {
       });
 
       const finalResult = {
-        ok: true,
+        ok: installResult.ok === true && !attention,
         tvId: target.tvId,
         host: target.host,
         mode: target.mode,
@@ -1241,6 +1317,8 @@ export class InstallerWorkflow {
         launch: launchResult,
         servicePing,
         herald: heraldProbe,
+        receiverStatus,
+        attention,
         devMode,
         ...summary,
       };
@@ -1252,13 +1330,18 @@ export class InstallerWorkflow {
         }
       }
 
-      emit("done", `Completed install of ${inspected.id} v${inspected.version}`, {
+      emit("done", attention || `Completed install of ${inspected.id} v${inspected.version}`, {
         heraldOk: Boolean(heraldProbe?.ok),
         certSha256: heraldProbe?.certSha256 || null,
       });
 
       return finalResult;
     } catch (err) {
+      if (automatic && installedVersion) {
+        // A package write succeeded but the boot, elevation or verification
+        // step failed. A later matching listApps result cannot prove recovery.
+        throw createWorkflowError("UPDATE_REPAIR_REQUIRED", "Check the installed receiver and restore its startup settings.", { installedVersion });
+      }
       const safeErrMessage = redactSecretsFromMessage(
         err?.message || "Installation failed",
         bootstrapPayload ? [bootstrapPayload.secret] : [],
@@ -1279,7 +1362,7 @@ export class InstallerWorkflow {
   }
 
   async update(options = {}) {
-    return this.install(options);
+    return this.install({ ...options, preserveSetup: true });
   }
 
   async elevate({
@@ -1289,13 +1372,14 @@ export class InstallerWorkflow {
     sshPort = null,
     onProgress = null,
   } = {}) {
-    const target = this.resolveTvTarget({ tv, sshPort });
-    if (target.mode !== "homebrew_root") {
+    const saved = this._findSavedTv(tv, "homebrew_root", sshPort);
+    if (saved?.mode !== "homebrew_root") {
       throw createWorkflowError(
         "ROOT_REQUIRED",
         "Service elevation and init.d persistence require a TV enrolled in homebrew_root mode",
       );
     }
+    const target = this.resolveTvTarget({ tv: saved.id, sshPort });
     this._acquireLockOrThrow(target.lockKey, target.host);
 
     try {
@@ -1314,9 +1398,10 @@ export class InstallerWorkflow {
       }
 
       return {
-        ok: true,
+        ok: !initdResult?.deferred,
         tvId: target.tvId,
         host: target.host,
+        attention: initdResult?.message || null,
         elevate: elevateResult,
         initd: initdResult,
       };
@@ -1344,12 +1429,27 @@ export class InstallerWorkflow {
 
     try {
       const transport = this._createTransport(target);
+      const setup = target.mode === "homebrew_root" && appId === HERALD_APP_ID
+        ? await transport.inspectRootedSetup() : null;
       const removeResult = await transport.uninstallApp(appId, { onProgress });
       if (target.saved && appId === HERALD_APP_ID && removeResult.ok) {
         await this.store.writeUpdateSettings(target.tvId, null);
       }
+      let attention = null;
+      if (removeResult.ok && setup?.hook) {
+        if (setup.hook === "custom") {
+          attention = "Package removed. The custom boot script was left untouched.";
+        } else {
+          try {
+            await transport.removeBootInitScript(setup.hook);
+          } catch {
+            attention = "Package removed. Herald boot cleanup needs attention. Check the boot script before restarting the TV.";
+          }
+        }
+      }
       return {
-        ok: true,
+        ok: removeResult.ok && !attention,
+        attention,
         tvId: target.tvId,
         host: target.host,
         appId,

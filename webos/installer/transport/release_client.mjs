@@ -544,7 +544,7 @@ export class HeraldWebosReleaseClient {
     if (tag !== null) {
       if (
         typeof tag !== "string" ||
-        tag.trim().length === 0 ||
+        tag.trim().length === 0 || tag === "." || tag === ".." ||
         tag.length > 128 ||
         /[\r\n\0]/.test(tag)
       ) {
@@ -552,17 +552,24 @@ export class HeraldWebosReleaseClient {
       }
     }
 
-    const url = `${this.apiBaseUrl}/repos/${repo}/releases`;
-    const { buffer } = await this._requestWithRedirects(url, {
-      headers: {
-        Accept: "application/vnd.github+json",
-      },
-      maxBytes: MAX_RELEASE_JSON_BYTES,
-    });
+    const url = `${this.apiBaseUrl}/repos/${repo}/releases` + (tag === null ? "" : `/tags/${encodeURIComponent(tag)}`);
+    let buffer;
+    try {
+      ({ buffer } = await this._requestWithRedirects(url, {
+        headers: { Accept: "application/vnd.github+json" },
+        maxBytes: MAX_RELEASE_JSON_BYTES,
+      }));
+    } catch (err) {
+      if (tag !== null && err.code === "RELEASE_HTTP_ERROR" && err.statusCode === 404) {
+        throw createReleaseError("RELEASE_NOT_FOUND", `No release matching tag "${tag}" found in ${repo}`);
+      }
+      throw err;
+    }
 
     let releases;
     try {
-      releases = JSON.parse(buffer.toString("utf8"));
+      const payload = JSON.parse(buffer.toString("utf8"));
+      releases = tag === null ? payload : [payload];
     } catch (err) {
       throw createReleaseError(
         "RELEASE_JSON_INVALID",

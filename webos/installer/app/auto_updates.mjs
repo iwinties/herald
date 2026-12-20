@@ -6,6 +6,11 @@ import { HERALD_APP_ID } from "../transport/homebrew_scripts.mjs";
 import { DEFAULT_RELEASE_REPO } from "../transport/release_client.mjs";
 
 const HOUR = 3_600_000;
+const ATTENTION_ERRORS = new Set([
+  "UPDATE_BLOCKED", "UNSUPPORTED_RUNTIME", "INVALID_PROFILE",
+  "HOST_KEY_MISMATCH", "NO_STORED_KEY", "AUTH_FAILED", "DEVMODE_PERMISSION_DENIED", "LEGACY_SSH_NEGOTIATION_FAILED",
+]);
+const isOfficialRepo = repo => typeof repo === "string" && repo.toLowerCase() === DEFAULT_RELEASE_REPO;
 const versionPattern = /^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})$/;
 const versionOK = v => typeof v === "string" && versionPattern.test(v);
 function newer(a, b) {
@@ -73,7 +78,7 @@ export class AutomaticUpdates {
       await w.store.writeUpdateSettings(validateTvId(tv), null);
       return;
     }
-    if (w.defaultRepo !== DEFAULT_RELEASE_REPO) blocked("Automatic updates require the official Herald repository.");
+    if (!isOfficialRepo(w.defaultRepo)) blocked("Automatic updates require the official Herald repository.");
     const target = w.resolveTvTarget({ tv });
     w._acquireLockOrThrow(target.lockKey, target.host);
     try {
@@ -97,7 +102,7 @@ export class AutomaticUpdates {
     const tv = target.tvId;
     // A manual upload or deliberately pinned package must not be replaced on the next sweep.
     if (!opts.autoUpdates || opts.source !== "release" || opts.tag || opts.expectedSha256 ||
-        (opts.repo || defaultRepo) !== DEFAULT_RELEASE_REPO || result.package.profileKind !== "overlay") {
+        !isOfficialRepo(opts.repo || defaultRepo) || result.package.profileKind !== "overlay") {
       await this.configure(tv, false);
       return "off";
     }
@@ -106,12 +111,14 @@ export class AutomaticUpdates {
     }
     const saved = store.readUpdateSettings(tv);
     if (!saved) return "off";
-    return saved.pin === identity(this.workflow, target) ? "enabled" : "attention";
+    if (saved.pin !== identity(this.workflow, target)) return "attention";
+    // Even a verified HTTPS response cannot confirm repair of boot or elevation.
+    return saved.status === "repair" ? "repair" : "enabled";
   }
 
   async discover() {
     const w = this.workflow;
-    if (this.now() < this.nextDiscovery || w.defaultRepo !== DEFAULT_RELEASE_REPO) return;
+    if (this.now() < this.nextDiscovery || !isOfficialRepo(w.defaultRepo)) return;
     this.nextDiscovery = this.now() + HOUR;
     for (const { id } of w.store.listTvsWithErrors().profiles) {
       if (this.stopping) return;
@@ -126,7 +133,7 @@ export class AutomaticUpdates {
 
   async check(tv, r) {
     const w = this.workflow;
-    if (w.defaultRepo !== DEFAULT_RELEASE_REPO || !versionOK(r.version)) blocked("Verify update settings.");
+    if (!isOfficialRepo(w.defaultRepo) || !versionOK(r.version)) blocked("Verify update settings.");
     const target = w.resolveTvTarget({ tv });
     if (w.isTvLocked(target.host, target.sshPort)) throw new Error("TV busy");
     const current = await installed(w, target, r.pin);
@@ -135,6 +142,11 @@ export class AutomaticUpdates {
     if (!versionOK(candidate) || !release.sha256Url ||
         release.sha256AssetName !== release.assetName + ".sha256") blocked("No verified LG package.");
     if (!newer(candidate, current) || !newer(candidate, r.version)) {
+      if (r.status === "pending" || r.verifyPending) {
+        const probe = await w._probeHeraldWithRetry(target.host, () => {}, current);
+        // A manual upgrade can supersede the pending version. Never accept a rollback.
+        if (!probe.ok || newer(r.version, current)) return { status: "pending" };
+      }
       return { status: "current", version: newer(current, r.version) ? current : r.version };
     }
 
@@ -151,6 +163,10 @@ export class AutomaticUpdates {
       },
     } });
     if (!result.install.ok) blocked("Installation did not complete.");
+    if (result.initd?.deferred) return { status: "repair", version: candidate };
+    if (result.attention || result.receiverStatus !== "verified") {
+      return { status: "pending", version: candidate };
+    }
     return { status: "updated", version: candidate };
   }
 
@@ -160,16 +176,26 @@ export class AutomaticUpdates {
       if (this.stopping) return;
       const store = this.workflow.store;
       const r = store.readUpdateSettings(tv);
-      if (!r || this.now() < r.nextCheck) continue;
+      if (!r || r.status === "repair" || this.now() < r.nextCheck) continue;
       let outcome;
       try {
         outcome = await this.check(tv, r);
       } catch (err) {
         // Never persist raw transport errors, credentials, download URLs or console output.
-        outcome = { status: err.code === "UPDATE_BLOCKED" ? "attention" : "retry" };
+        if (err.code === "UPDATE_REPAIR_REQUIRED") {
+          outcome = { status: "repair", version: err.installedVersion };
+        } else if (ATTENTION_ERRORS.has(err.code)) {
+          outcome = { status: "attention" };
+        } else if (r.status === "pending" || r.verifyPending) {
+          outcome = { status: "pending" };
+        } else {
+          outcome = { status: "retry" };
+        }
       }
       const now = this.now();
-      await store.writeUpdateSettings(tv, { ...r, ...outcome, lastCheck: now,
+      // An access failure can interrupt verification. Resume it after access returns.
+      const verifyPending = outcome.status === "attention" && (r.status === "pending" || r.verifyPending === true);
+      await store.writeUpdateSettings(tv, { ...r, ...outcome, lastCheck: now, verifyPending,
         nextCheck: now + (outcome.status === "retry" ? HOUR : 24 * HOUR) }, r);
     }
   }

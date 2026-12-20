@@ -104,7 +104,7 @@ function buildAr(members) {
   return Buffer.concat(parts);
 }
 
-function createSyntheticOverlayIpk(version = "0.1.0") {
+function createSyntheticOverlayIpk(version = "0.1.0", store = false) {
   const controlText = [
     `Package: ${HERALD_APP_ID}`,
     `Version: ${version}`,
@@ -121,7 +121,7 @@ function createSyntheticOverlayIpk(version = "0.1.0") {
     type: "web",
     main: "index.html",
     title: "Herald",
-    defaultWindowType: "overlay",
+    defaultWindowType: store ? "card" : "overlay",
     transparent: true,
   });
 
@@ -136,8 +136,10 @@ function createSyntheticOverlayIpk(version = "0.1.0") {
     buildTar([
       { name: `./usr/palm/applications/${HERALD_APP_ID}/appinfo.json`, data: appinfo },
       { name: `./usr/palm/applications/${HERALD_APP_ID}/index.html`, data: "<html></html>" },
-      { name: `./usr/palm/services/${HERALD_SERVICE_ID}/services.json`, data: servicesJson },
-      { name: `./usr/palm/services/${HERALD_SERVICE_ID}/service.js`, data: "// service\n" },
+      ...(store ? [] : [
+        { name: `./usr/palm/services/${HERALD_SERVICE_ID}/services.json`, data: servicesJson },
+        { name: `./usr/palm/services/${HERALD_SERVICE_ID}/service.js`, data: "// service\n" },
+      ]),
     ]),
   );
 
@@ -381,6 +383,14 @@ fs.writeFileSync(stateFile, JSON.stringify(state));
 const delayMs = fs.existsSync(delayFile) ? Number.parseInt(fs.readFileSync(delayFile, "utf8").trim(), 10) || 0 : 0;
 
 function run() {
+  if (remoteCmd.includes("node --version")) { console.log("v12.21.0"); process.exit(0); }
+  if (remoteCmd.includes("echo standard")) { console.log("absent\\nelevated"); process.exit(0); }
+  if (remoteCmd.includes("chmod 0644")) process.exit(0);
+  if (remoteCmd.startsWith("test -f") && remoteCmd.includes("bootstrap.accepted")) {
+    const uploaded = Object.entries(state.uploadedFiles).find(([key]) =>
+      key.endsWith("/bootstrap.json") && remoteCmd.includes(key.replace("bootstrap.json", "bootstrap.accepted")));
+    process.exit(uploaded && remoteCmd.includes(JSON.parse(uploaded[1].text).nonce) ? 0 : 1);
+  }
   if (remoteCmd.includes("/var/luna/preferences/devmode_enabled")) {
     process.stdout.write(sessionToken + "\\n");
     process.exit(0);
@@ -403,7 +413,7 @@ function run() {
   }
   if (remoteCmd.includes("com.webos.appInstallService/dev/remove")) {
     process.stdout.write(JSON.stringify({ subscribed: true, returnValue: true }) + "\\n");
-    process.stdout.write(JSON.stringify({ statusValue: 30, details: { state: "removed" } }) + "\\n");
+    process.stdout.write(JSON.stringify({ statusValue: 31, details: { state: "removed" } }) + "\\n");
     process.exit(0);
   }
   if (remoteCmd.includes("com.webos.applicationManager/launch")) {
@@ -490,12 +500,13 @@ function createFakeElement(tagName, id = null) {
     setAttribute(name, value) {
       element.attributes[name] = String(value);
     },
-    addEventListener() {},
+    listeners: {},
+    addEventListener(type, listener) { element.listeners[type] = listener; },
   };
   return element;
 }
 
-function loadWizardScript({ responses = {}, fetchImpl = null, setIntervalImpl = null, clearIntervalImpl = null } = {}) {
+function loadWizardScript({ responses = {}, fetchImpl = null, setIntervalImpl = null, clearIntervalImpl = null, secure = true } = {}) {
   const elements = new Map();
   const document = {
     createElement: (tagName) => createFakeElement(tagName),
@@ -508,6 +519,7 @@ function loadWizardScript({ responses = {}, fetchImpl = null, setIntervalImpl = 
     addEventListener() {},
   };
   const sandbox = {
+    window: { isSecureContext: secure },
     module: { exports: {} },
     setInterval: setIntervalImpl || (() => 1),
     clearInterval: clearIntervalImpl || (() => {}),
@@ -532,6 +544,80 @@ const renderedLines = (container) => container.children.map((row) => row.textCon
 // ---------------------------------------------------------------------------
 
 describe("T03 unit helpers & security parsers", () => {
+  test("wizard submits only key contents over a secure context, clears selection and bounds reads", async () => {
+    for (const [secure, size, uploads] of [[true, 20, 1], [false, 20, 0], [true, 32769, 0]]) {
+      let reads = 0;
+      let submits = 0;
+      const wizard = loadWizardScript({ secure, fetchImpl: async (url, opts) => {
+        if (url === "./api/tvs") return { ok: true, text: async () => '{"tvs":[]}' };
+        assert.equal(url, "./api/tvs/enroll-root");
+        assert.equal(opts.headers["X-Herald-Wizard"], "1");
+        assert.deepEqual(JSON.parse(opts.body), {
+          host: "192.0.2.41", sshPort: 22, authMode: "key", privateKey: "synthetic contents",
+        });
+        submits++;
+        return { ok: true, text: async () => JSON.stringify({
+          tvId: "test", profile: { host: "192.0.2.41", authMode: "key", sshPort: 22 },
+        }) };
+      } });
+      wizard.bindEvents();
+      const input = wizard.element("rootKey");
+      for (const id of ["rootHost", "manualIp", "rootSshPort"]) {
+        input.value = "fake-path";
+        wizard.element(id).listeners.input();
+        assert.equal(input.value, "");
+      }
+      input.files = [{ size, text: async () => { reads++; return "synthetic contents"; } }];
+      input.value = "fake-path";
+      wizard.element("rootSshPort").value = "22";
+      wizard.element("rootHost").value = "192.0.2.41";
+      await wizard.element("enrollRootBtn").listeners.click();
+      assert.equal(input.value, "");
+      assert.equal(reads, uploads);
+      assert.equal(submits, uploads);
+      assert.doesNotMatch(wizard.element("rootStatusMsg").textContent, /synthetic contents|fake-path/);
+    }
+  });
+
+  test("wizard keeps same-host profiles distinct and uses the selected mode, ID and port", async () => {
+    const host = "192.0.2.50";
+    const tvs = [
+      { host, id: "a-dev", mode: "devmode", sshPort: 9922 },
+      { host, id: "b-root", mode: "homebrew_root", sshPort: 2222 },
+    ];
+    const requests = [];
+    const wizard = loadWizardScript({ fetchImpl: async (url, opts) => {
+      if (opts.body) requests.push(JSON.parse(opts.body));
+      const response = url === "./api/tvs/enroll-root" ? { tvId: "b-root", profile: tvs[1] } : { tvs };
+      return { ok: true, text: async () => JSON.stringify(response) };
+    } });
+    wizard.bindEvents();
+    const el = wizard.element;
+    await el("refreshTvsBtn").listeners.click();
+    assert.equal(el("tvList").children.length, 2);
+    el("tvList").children[1].listeners.click();
+    assert.equal(el("rootSshPort").value, "2222");
+    for (const invalid of ["abc", "0", "65536", "1.5"]) {
+      el("rootSshPort").value = invalid;
+      await el("enrollRootBtn").listeners.click();
+    }
+    assert.equal(requests.length, 0);
+    el("rootSshPort").value = "";
+    await el("enrollRootBtn").listeners.click();
+    assert.deepEqual(requests.pop(), { host, tvId: "b-root", authMode: "root_none" });
+    assert.match(el("rootStatusMsg").textContent, /:2222/);
+    el("rootSshPort").value = "2223";
+    await el("installReleaseBtn").listeners.click();
+    assert.equal(requests.length, 0);
+    assert.match(el("progressLabel").textContent, /Save the TV/);
+    el("rootSshPort").value = "2222";
+    await el("installReleaseBtn").listeners.click();
+    assert.equal(requests.at(-1).tv, "b-root");
+    assert.equal(requests.at(-1).mode, "homebrew_root");
+    el("tvList").children[0].listeners.click();
+    assert.equal(el("rootSshPort").value, "22");
+  });
+
   test("canonicalizeTvLockKey normalizes loopback aliases and IPv4-mapped IPv6", () => {
     const expected = "127.0.0.1:9922";
     for (const host of [
@@ -858,6 +944,165 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     assert.equal(serialized.includes("-----BEGIN"), false, "Response leaked private key PEM!");
   }
 
+  test("receiver verification requires matching version and edition even after a successful upload", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "field-health"));
+    const tv = "health";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv });
+    const calls = [];
+    let prior = { hook: "verified", elevated: true };
+    let defer = false;
+    w.transportFactory = () => ({
+      checkReceiverRuntime: async () => calls.push("runtime"),
+      inspectRootedSetup: async () => prior,
+      installIpk: async () => { calls.push("install"); return { ok: true }; },
+      elevateHeraldService: async () => { calls.push("elevate"); return { ok: true }; },
+      installBootInitScript: async ({ expectedHook }) => {
+        assert.equal(expectedHook, prior.hook);
+        calls.push("boot");
+        return defer ? { deferred: true, message: "Reboot TV" } : { ok: true };
+      },
+      launchApp: async () => calls.push("launch"),
+      pingService: async () => { calls.push("ping"); return { permissionDenied: true }; },
+    });
+    const good = { ok: true, edition: "webos", version: "0.1.0" };
+    let response = good;
+    w.probeHeraldReceiverFn = async () => { calls.push("probe"); return response; };
+    const opts = { tv, ipkPath };
+    const updated = await w.update(opts);
+    assert.equal(updated.receiverStatus, "verified");
+    assert.deepEqual(calls, ["runtime", "install", "elevate", "boot", "launch", "probe"]);
+    calls.length = 0;
+    defer = true;
+    const deferred = await w.update(opts);
+    assert.match(deferred.attention, /Reboot/);
+    assert.equal(deferred.ok, false);
+    assert.ok(!calls.includes("launch"));
+    prior = { hook: "custom", elevated: false };
+    calls.length = 0;
+    await assert.rejects(w.update(opts), { code: "UPDATE_BLOCKED" });
+    assert.deepEqual(calls, ["runtime"]);
+    prior = { hook: null, elevated: false };
+    for (response of [{ ...good, version: "0.0.9" }, { ...good, edition: "android" }, { ok: false }]) {
+      calls.length = 0;
+      const pending = await w.update({ ...opts, launch: false, automatic: { beforeInstall: async () => {} } });
+      assert.equal(pending.installed, true);
+      assert.equal(pending.ok, false);
+      assert.equal(pending.receiverStatus, "pending");
+      assert.equal(pending.herald.ok, false);
+      assert.ok(pending.attention);
+      assert.deepEqual(calls, ["runtime", "install", "ping", "probe", "probe"]);
+    }
+    response = good;
+    calls.length = 0;
+    assert.equal((await w.install({ ...opts, launch: false })).receiverStatus, "not_checked");
+    assert.deepEqual(calls, ["runtime", "install"]);
+    assert.equal((await w.install(opts)).receiverStatus, "verified");
+    w._provisionBootstrap = async () => "/home/root/.herald-webos/bootstrap.accepted";
+    const factory = w.transportFactory;
+    w.transportFactory = () => ({ ...factory(), _runSsh: async () => ({ exitCode: 1 }) });
+    const unconfirmed = await w.install({ ...opts, bootstrap: true });
+    assert.equal(Object.hasOwn(unconfirmed, "bootstrapSecret"), false);
+    assert.match(unconfirmed.attention, /confirm bootstrap/);
+  });
+
+  test("bootstrap selection recognizes root HOME aliases and rejects conflicting data and leaf symlinks", async () => {
+    const base = fs.mkdtempSync(path.join(tmpRoot, "home-selection-"));
+    const w = buildTestWorkflow(path.join(base, "installer"));
+    const root = path.join(base, "root");
+    const alias = path.join(base, "alias");
+    const data = path.join(root, ".herald-webos");
+    const media = path.join(base, "internal", "co.tbrkr.herald");
+    const tvMedia = "/media/internal/co.tbrkr.herald";
+    const physical = path.join(base, "physical");
+    fs.mkdirSync(physical);
+    fs.symlinkSync(physical, path.dirname(media));
+    fs.mkdirSync(data, { recursive: true });
+    fs.writeFileSync(path.join(data, "auth.json"), "{}");
+    fs.symlinkSync(root, alias);
+    async function prepare(home, uid = 0) {
+      return w._provisionBootstrap({
+        async _runSsh(cmd) {
+          const script = cmd.replaceAll("/home/root", root).replaceAll(tvMedia, media)
+            .replace("$(id -u)", String(uid));
+          const run = spawnSync("sh", ["-c", script], { env: { ...process.env, HOME: home }, encoding: "utf8" });
+          return { exitCode: run.status, stdout: run.stdout.replace(media, tvMedia), stderr: run.stderr };
+        },
+        async uploadFile(src, folder, name) {
+          assert.ok(folder === data || folder === tvMedia);
+          fs.copyFileSync(src, path.join(folder === tvMedia ? media : data, name));
+        },
+      }, { manifestJson: "{}" }, () => {});
+    }
+    for (const home of [alias, "/", ""]) {
+      assert.equal(await prepare(home), path.join(data, "bootstrap.accepted"));
+    }
+    await assert.rejects(prepare("/", 1000), { code: "BOOTSTRAP_FAILED" });
+    fs.mkdirSync(media);
+    fs.writeFileSync(path.join(media, "settings.json"), "{}");
+    await assert.rejects(prepare(alias), { code: "BOOTSTRAP_FAILED" });
+    fs.unlinkSync(path.join(data, "auth.json"));
+    assert.equal(await prepare(alias), tvMedia + "/bootstrap.accepted");
+    assert.equal(fs.readFileSync(path.join(media, "bootstrap.json"), "utf8"), "{}");
+    fs.unlinkSync(path.join(media, "settings.json"));
+    fs.unlinkSync(alias);
+    fs.mkdirSync(alias);
+    fs.symlinkSync(data, path.join(alias, ".herald-webos"));
+    await assert.rejects(prepare(alias), { code: "BOOTSTRAP_FAILED" });
+  });
+
+  test("Store preview requires an explicit profile and never runs service-only steps", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "store-preview"));
+    const tv = "preview";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv });
+    const file = path.join(tmpRoot, "store.ipk");
+    fs.writeFileSync(file, createSyntheticOverlayIpk("0.1.0", true).ipkBuf);
+    const calls = [];
+    w.transportFactory = () => ({
+      checkReceiverRuntime: async ({ requireNode }) => { assert.equal(requireNode, false); calls.push("storage"); },
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
+      installIpk: async () => { calls.push("install"); return { ok: true }; },
+      launchApp: async () => calls.push("launch"),
+    });
+    w.probeHeraldReceiverFn = () => assert.fail("Store preview has no receiver");
+    const opts = { tv, ipkPath: file, profile: "store" };
+    for (const invalid of [{ profile: "overlay" }, { installInitd: true }, { elevate: true }, { bootstrap: true }, { ipkPath: null }]) {
+      await assert.rejects(w.install({ ...opts, ...invalid }), { code: "INVALID_PROFILE" });
+    }
+    assert.deepEqual(calls, []);
+    const result = await w.install(opts);
+    assert.deepEqual(calls, ["storage", "install", "launch"]);
+    assert.equal(result.receiverStatus, "not_applicable");
+    assert.equal(result.herald, null);
+    assert.equal(w.store.hasUpdateChoice(tv), true);
+    assert.equal(w.store.readUpdateSettings(tv), null);
+  });
+
+  test("rooted removal clears updates only after success and never removes an unknown hook", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "uninstall-cleanup"));
+    const tv = "uninstall-test";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv });
+    const removed = [];
+    let hook = "verified";
+    let fail = true;
+    w.transportFactory = () => ({
+      inspectRootedSetup: async () => ({ hook }),
+      uninstallApp: async () => {
+        if (fail) throw new Error("remove declined");
+        return { ok: true };
+      },
+      removeBootInitScript: async digest => removed.push(digest),
+    });
+    await assert.rejects(w.uninstall({ tv }), /declined/);
+    assert.equal(w.store.hasUpdateChoice(tv), false);
+    fail = false;
+    assert.equal((await w.uninstall({ tv })).ok, true);
+    assert.equal(w.store.hasUpdateChoice(tv), true);
+    assert.deepEqual(removed, ["verified"]);
+    hook = "custom";
+    assert.match((await w.uninstall({ tv })).attention, /untouched/);
+    assert.deepEqual(removed, ["verified"]);
+  });
+
   test("new and existing verified TVs default on and remember opt-out across restarts", async () => {
     const w = buildTestWorkflow(path.join(tmpRoot, "automatic-existing"));
     const tv = "existing-tv";
@@ -867,6 +1112,8 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     const updates = server.updates;
     updates.now = () => now;
     w.transportFactory = () => ({
+      checkReceiverRuntime: async () => "v12.21.0",
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
       listApps: async () => {
         probes++;
         if (!available) throw new Error("Offline");
@@ -911,6 +1158,8 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     fs.writeFileSync(w.store.getKnownHostsPath(tv), "verified key", { mode: 0o600 });
     const { updates } = new WebWizardServer({ workflow: w, port: 0 });
     w.transportFactory = () => ({
+      checkReceiverRuntime: async () => "v12.21.0",
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
       listApps: async () => {
         await updates.configure(tv, false);
         return { ok: true, apps: [{ id: "co.tbrkr.herald", version: "0.1.0" }] };
@@ -927,6 +1176,8 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv, sshPort: rootSshPort, authMode: "root_none" });
     fs.writeFileSync(w.store.getKnownHostsPath(tv), "verified key", { mode: 0o600 });
     w.transportFactory = () => ({
+      checkReceiverRuntime: async () => "v12.21.0",
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
       listApps: async () => ({ ok: true, apps: [{ id: "co.tbrkr.herald", version: "0.1.0" }] }),
       installIpk: async (file, appId) => ({ ok: true, appId }),
     });
@@ -975,6 +1226,8 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     let installs = 0;
     let revoke = false;
     w.transportFactory = () => ({
+      checkReceiverRuntime: async () => "v12.21.0",
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
       listApps: async () => {
         if (offline) throw new Error("Offline");
         if (revoke && w.activeTvLocks.size) await w.store.writeUpdateSettings(tv, null);
@@ -1056,6 +1309,125 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     } finally { await initial.close(); }
   });
 
+  test("blocked updates need attention even while receiver verification is pending", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "auto-blocked"));
+    const tv = "blocked";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
+    w.transportFactory = () => ({
+      listApps: async () => ({ ok: true, apps: [{ id: HERALD_APP_ID, version: "0.1.0" }] }),
+    });
+    const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    await updates.configure(tv, true);
+    const saved = w.store.readUpdateSettings(tv);
+    const pending = { ...saved, status: "pending", nextCheck: 0 };
+    await w.store.writeUpdateSettings(tv, pending);
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "different TV");
+    await updates.runDue();
+    assert.equal(updates.list()[0].status, "attention");
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV");
+    const retryAt = updates.list()[0].nextCheck;
+    updates.now = () => retryAt;
+    w.probeHeraldReceiverFn = async () => ({ ok: false });
+    await updates.runDue();
+    assert.equal(updates.list()[0].status, "pending", "restored SSH access still requires HTTPS verification");
+    for (const [code, status] of [
+      ["UNSUPPORTED_RUNTIME", "attention"], ["INVALID_PROFILE", "attention"],
+      ["HOST_KEY_MISMATCH", "attention"], ["AUTH_FAILED", "attention"], ["DEVMODE_PERMISSION_DENIED", "attention"],
+      ["LEGACY_SSH_NEGOTIATION_FAILED", "attention"], ["CONNECTION_TIMEOUT", "pending"],
+    ]) {
+      await w.store.writeUpdateSettings(tv, pending);
+      updates.check = async () => { throw Object.assign(new Error("check failed"), { code }); };
+      await updates.runDue();
+      assert.equal(updates.list()[0].status, status, code);
+    }
+  });
+
+  test("pending updates accept a newer manual install only after matching HTTPS verification", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "manual-recovery"));
+    const tv = "manual-recovery";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
+    let version = "0.1.3";
+    let running = version;
+    w.transportFactory = () => ({
+      listApps: async () => ({ ok: true, apps: [{ id: HERALD_APP_ID, version }] }),
+    });
+    w.probeHeraldReceiverFn = async () => ({ ok: true, edition: "webos", version: running });
+    w.releaseClient.fetchLatestRelease = async () => {
+      const assetName = "co.tbrkr.herald_" + version + "_all.ipk";
+      return { assetName, sha256AssetName: assetName + ".sha256", sha256Url: "fixture" };
+    };
+    const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    await updates.configure(tv, true);
+    const saved = w.store.readUpdateSettings(tv);
+    await w.store.writeUpdateSettings(tv, { ...saved, status: "pending" });
+    const check = async (expectedStatus, expectedVersion) => {
+      const when = updates.list()[0].nextCheck;
+      updates.now = () => when;
+      await updates.runDue();
+      const record = w.store.readUpdateSettings(tv);
+      assert.equal(record.status, expectedStatus);
+      assert.equal(record.version, expectedVersion);
+      assert.equal(record.consent, saved.consent);
+    };
+    version = running = "0.1.2";
+    await check("pending", "0.1.3");
+    version = "0.1.4";
+    await check("pending", "0.1.3");
+    running = version;
+    await check("current", version);
+  });
+
+  test("a package-only automatic update stays pending until verified and a failed repair stays paused", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "auto-recovery"));
+    const tv = "recovery";
+    await w.enrollRootedTv({ host: "127.0.0.1", tvId: tv });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
+    let version = "0.0.9", installs = 0, fail = false;
+    w.transportFactory = () => ({
+      listApps: async () => ({ ok: true, apps: [{ id: HERALD_APP_ID, version }] }),
+      checkReceiverRuntime: async () => "v12.21.0",
+      inspectRootedSetup: async () => ({ hook: null, elevated: fail }),
+      installIpk: async () => { installs++; version = "0.1.0"; return { ok: true }; },
+      elevateHeraldService: async () => { throw new Error("missing descriptor"); },
+    });
+    const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    w.probeHeraldReceiverFn = async () => ({ ok: false });
+    await updates.configure(tv, true);
+    await updates.runDue();
+    assert.equal(updates.list()[0].status, "pending");
+    const next = async () => {
+      const when = updates.list()[0].nextCheck;
+      updates.now = () => when;
+      await updates.runDue();
+    };
+    await next();
+    assert.equal(updates.list()[0].status, "pending");
+    w.probeHeraldReceiverFn = async () => ({ ok: true, version, edition: "webos" });
+    await next();
+    assert.equal(updates.list()[0].status, "current");
+    assert.equal(installs, 1);
+    await updates.configure(tv, false);
+    version = "0.0.9";
+    fail = true;
+    await updates.configure(tv, true);
+    await next();
+    await next();
+    assert.equal(installs, 2);
+    assert.equal(updates.list()[0].status, "repair");
+    const target = w.resolveTvTarget({ tv });
+    const opts = { autoUpdates: true, source: "release", repo: "iwinties/herald" };
+    const result = { install: { ok: true }, receiverStatus: "verified",
+      package: { id: HERALD_APP_ID, profileKind: "overlay", version } };
+    assert.equal(await updates.afterInstall(target, opts, result), "repair");
+    assert.equal(await updates.afterInstall(target, { ...opts, repo: "Iwinties/Herald" }, result), "repair");
+    assert.equal(updates.list()[0].status, "repair");
+    await updates.configure(tv, false);
+    await updates.configure(tv, true);
+    assert.equal(await updates.afterInstall(target, opts, result), "enabled");
+  });
+
   test("Developer Mode auto-update skips expired access and forgets consent with the host key", async () => {
     const w = buildTestWorkflow(path.join(tmpRoot, "dev-updates-test"));
     const tv = "dev-tv";
@@ -1063,12 +1435,22 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
     let installs = 0;
     w.transportFactory = () => ({
+      checkReceiverRuntime: async () => "v12.21.0",
+      inspectRootedSetup: async () => ({ hook: null, elevated: false }),
       listApps: async () => ({ ok: true, apps: [{ id: "co.tbrkr.herald", version: "0.0.8" }] }),
       installIpk: async () => { installs++; return { ok: true }; },
     });
     const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
     await w.store.saveDevModeSession(tv, { lastStatus: "ok", remainSeconds: 600 });
     await updates.configure(tv, true);
+    const key = w.store.getKeyPath(tv);
+    fs.renameSync(key, key + ".offline");
+    await updates.runDue();
+    assert.equal(updates.list()[0].status, "attention", "missing saved SSH key");
+    assert.equal(installs, 0);
+    fs.renameSync(key + ".offline", key);
+    const nextAfterKey = updates.list()[0].nextCheck;
+    updates.now = () => nextAfterKey;
     await w.store.saveDevModeSession(tv, { lastStatus: "expired", remainSeconds: 0 });
     await updates.runDue();
     assert.equal(updates.list()[0].status, "attention");
@@ -1082,6 +1464,128 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     await w.resetHostKey({ tv });
     assert.deepEqual(updates.list(), []);
     assert.equal(w.store.getPublicDevModeStatus(tv).lastStatus, "ok");
+  });
+
+  test("enroll-root imports OpenSSH identities, enforces local permissions and uses the stored key", async () => {
+    const dir = path.join(tmpRoot, "root-keys");
+    const workflow = buildTestWorkflow(dir);
+    const source = path.join(tmpRoot, "dedicated identity");
+    const args = ["enroll-root", "--host", "127.0.0.1", "--tv-id", "root-key", "--ssh-port", String(rootSshPort)];
+    let output = "";
+    const stream = { write: s => { output += s; } };
+    const cli = argv => runCli(argv, { workflow, stdout: stream, stderr: stream });
+    const keyArgs = [...args, "--key", source];
+    const generate = (type, file, pass = "") => {
+      const gen = spawnSync("ssh-keygen", ["-q", "-t", type, "-N", pass, "-C", "synthetic", "-f", file]);
+      assert.equal(gen.status, 0);
+    };
+    generate("ed25519", source);
+    const original = fs.readFileSync(source, "utf8");
+    assert.equal(await cli([...keyArgs, "--json"]), 0);
+    const profile = JSON.parse(output).profile;
+    assert.equal(profile.authMode, "key");
+    assert.equal(profile.sshPort, rootSshPort);
+    assert.match(profile.keyFingerprintSha256, /^[0-9a-f]{64}$/);
+    const stored = workflow.store.getKeyPath("root-key");
+    assert.notEqual(stored, source);
+    assert.equal(fs.statSync(stored).mode & 0o777, 0o600);
+    assert.ok(fs.readFileSync(stored, "utf8") === original);
+    assert.throws(() => workflow.resolveTvTarget({ tv: "root-key", mode: "devmode" }), { code: "NO_STORED_KEY" });
+    assert.throws(() => workflow.resolveTvTarget({ tv: "root-key", sshPort: rootSshPort === 22 ? 23 : 22 }), { code: "INVALID_KEY_TARGET" });
+    assert.equal(await cli(["enroll-root", "--host", "127.0.0.1"]), 0);
+    assert.equal(workflow.resolveTvTarget({ tv: "root-key" }).keyPath, stored);
+    const renamed = await workflow.store.upsertTv("root-key", { mode: "homebrew_root", name: "Renamed" });
+    assert.equal(renamed.sshPort, rootSshPort);
+    await assert.rejects(workflow.store.upsertTv("root-key", { host: "192.0.2.40" }), { code: "INVALID_KEY_TARGET" });
+    await assert.rejects(workflow.store.upsertTv("root-key", { sshPort: 0 }), { code: "INVALID_KEY_TARGET" });
+    const dev = await workflow.pairKey({ host: profile.host, passphrase: TEST_PASSPHRASE, keyServerPort, sshPort: devModeSshPort });
+    assert.notEqual(dev.tvId, "root-key");
+    assert.equal(workflow.resolveTvTarget({ tv: profile.host, mode: "homebrew_root" }).keyPath, stored);
+    assert.equal(workflow.resolveTvTarget({ tv: profile.host, mode: "devmode" }).tvId, dev.tvId);
+    assert.throws(() => workflow.resolveTvTarget({ tv: dev.tvId, mode: "homebrew_root" }), { code: "INVALID_KEY_TARGET" });
+    await assert.rejects(workflow.elevate({ tv: dev.tvId }), { code: "ROOT_REQUIRED" });
+    assert.throws(() => workflow.resolveTvTarget({ tv: profile.host }), { code: "INVALID_KEY_TARGET" });
+    assert.equal((await workflow.enrollRootedTv({ host: profile.host })).tvId, "root-key");
+    delete workflow.probeOptions.homebrewSshPort;
+    assert.equal((await workflow.status({ tv: "root-key" })).sshRoot.open, true);
+    fs.chmodSync(source, 0o644);
+    assert.equal(await cli(keyArgs), 1);
+    assert.match(output, /INSECURE_KEY_PERMISSIONS/);
+    fs.chmodSync(source, 0o600);
+    fs.symlinkSync(source, source + ".link");
+    assert.equal(await cli([...args, "--key", source + ".link"]), 1);
+    assert.equal(await cli([...args, "--key"]), 2);
+    assert.equal(await cli([...keyArgs, "--key", source]), 2);
+    assert.equal(await cli(["install", "--key", source]), 2);
+    assert.equal(await cli([...args, "--passphrase", TEST_PASSPHRASE]), 2);
+    generate("ed25519", source + ".locked", "fixture-only");
+    assert.equal(await cli([...args, "--key", source + ".locked"]), 1);
+    assert.ok(fs.readFileSync(stored, "utf8") === original);
+    fs.unlinkSync(source);
+    assert.equal(await cli(["elevate", "--tv", "root-key"]), 0);
+    const last = JSON.parse(fs.readFileSync(stateFile, "utf8")).sshCalls.at(-1);
+    assert.equal(last.target, "root@127.0.0.1");
+    assert.equal(last.argv[last.argv.indexOf("-i") + 1], stored);
+    assert.ok(last.argv.includes("IdentitiesOnly=yes") && last.argv.includes("BatchMode=yes"));
+    generate("rsa", source);
+    assert.equal(await cli(keyArgs), 0);
+    assert.notEqual(workflow.store.getTv("root-key").keyFingerprintSha256, profile.keyFingerprintSha256);
+    assertNoSecrets(output);
+    assert.ok(!output.includes(source));
+  });
+
+  test("root key API accepts a bounded PEM in standalone and ingress, preserving credentials on rejected changes", async () => {
+    const pem = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
+      .export({ type: "pkcs8", format: "pem" }).toString();
+    for (const ingress of [false, true]) {
+      const workflow = buildTestWorkflow(path.join(tmpRoot, "root-api-" + ingress));
+      const server = new WebWizardServer({ workflow, bindHost: "127.0.0.1", port: 0, ingress });
+      const { port } = await server.start();
+      const headers = { "Content-Type": "application/json", "X-Herald-Wizard": "1" };
+      const host = "192.0.2.44";
+      const post = async (patch, expected, hdr = headers) => {
+        const res = await httpRequestRaw(port, {
+          method: "POST", path: "/api/tvs/enroll-root", headers: hdr,
+          body: JSON.stringify({ host, tvId: "key-tv", authMode: "key", ...patch }),
+        });
+        assertNoSecrets(res.text);
+        assert.ok(!res.text.includes("not-a-real-path") && !res.text.includes("marker-16"));
+        assert.equal(res.status, expected, res.json?.code);
+        return res.json;
+      };
+      try {
+        await post({ privateKey: pem }, 403, {});
+        await post({ keyPath: "not-a-real-path" }, 400);
+        for (const sshPort of [null, "", 0, 65536, [22]]) await post({ privateKey: pem, sshPort }, 400);
+        await post({ authMode: "root_none", privateKey: pem }, 400);
+        await post({ authMode: "password", password: "marker-16" }, 400);
+        await post({ privateKey: "x".repeat(32769) }, 413);
+        await post({ privateKey: pem + pem }, 400);
+        const duplicate = await httpRequestRaw(port, {
+          method: "POST", path: "/api/tvs/enroll-root", headers,
+          body: '{"host":"192.0.2.1","host":"192.0.2.2","authMode":"root_none"}',
+        });
+        assert.equal(duplicate.status, 400);
+        assert.equal(workflow.store.getTv("key-tv"), null);
+        const initial = await post({ privateKey: pem }, 200);
+        const stored = workflow.store.getKeyPath("key-tv");
+        const pin = workflow.store.getKnownHostsPath("key-tv");
+        fs.writeFileSync(pin, "synthetic host pin", { mode: 0o600 });
+        const repeat = await post({ authMode: "root_none" }, 200);
+        assert.equal(repeat.profile.authMode, "key");
+        assert.equal(repeat.profile.keyFingerprintSha256, initial.profile.keyFingerprintSha256);
+        await post({ privateKey: "marker-16" }, 400);
+        await post({ privateKey: pem, host: "192.0.2.45" }, 400);
+        await post({ authMode: "root_none", sshPort: 2222 }, 400);
+        await post({ keyPath: "not-a-real-path", privateKey: pem }, 400);
+        assert.ok(fs.readFileSync(stored, "utf8") === pem);
+        assert.equal(fs.readFileSync(pin, "utf8"), "synthetic host pin");
+        assert.equal(workflow.resolveTvTarget({ tv: host }).keyPath, stored);
+        assertNoSecrets((await httpRequestRaw(port, { path: "/api/tvs" })).text);
+      } finally {
+        await server.close();
+      }
+    }
   });
 
   test("CLI subcommands (status, pair-key, renew-devmode, install local & release, update, elevate, launch, uninstall)", async () => {
@@ -1231,6 +1735,15 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
       "Automatic DevMode renewal: not needed (rooted Homebrew Channel TVs do not use the Developer Mode timer)",
     ));
     assert.ok(rootedStatus.json.statusLines.some((line) => line.startsWith("Boot persistence: not checked")));
+    const second = buildTestWorkflow(path.join(tmpRoot, "same-host"));
+    const same = { host: "127.0.0.1", keyServerPort, sshPort: devModeSshPort, passphrase: TEST_PASSPHRASE };
+    const dev = await second.pairKey(same);
+    const root = await second.enrollRootedTv({ host: same.host, sshPort: rootSshPort });
+    assert.notEqual(dev.tvId, root.tvId);
+    assert.equal((await second.pairKey(same)).tvId, dev.tvId);
+    assert.equal((await second.enrollRootedTv({ host: same.host })).tvId, root.tvId);
+    assert.equal(second.resolveTvTarget({ tv: same.host, sshPort: rootSshPort }).mode, "homebrew_root");
+    assert.equal(second.resolveTvTarget({ tv: same.host, sshPort: devModeSshPort }).mode, "devmode");
   });
 
   test("summarizeInstallerState keeps installed, renewal and boot persistence separate", () => {
@@ -2075,7 +2588,29 @@ describe("Web Wizard 3-line status summary", () => {
     lines.classList.add("hidden");
     wizard.pollJob("job-1");
     await settle();
-    assert.equal(wizard.element("progressLabel").textContent, "Install completed successfully.");
+    assert.equal(wizard.element("progressLabel").textContent, "Package installed.");
+    const pending = loadWizardScript({
+      responses: {
+        "./api/jobs/job-1": job("done", { result: { receiverStatus: "pending", attention: "Restart Herald." } }),
+        "./api/tvs": { ok: true, tvs: [] },
+        "./api/devmode/status": { ok: true, running: true, intervalHours: 24, tvs: [] },
+      },
+    });
+    pending.pollJob("job-1");
+    await settle();
+    assert.equal(pending.element("progressLabel").textContent, "Restart Herald.");
+    assert.equal(pending.element("progressBar").classList.contains("ok"), false);
+    const repair = loadWizardScript({
+      responses: {
+        "./api/jobs/job-1": job("done", { result: { receiverStatus: "verified", updateStatus: "repair" } }),
+        "./api/tvs": { ok: true, tvs: [] },
+        "./api/devmode/status": { ok: true, running: true, intervalHours: 24, tvs: [] },
+      },
+    });
+    repair.pollJob("job-1");
+    await settle();
+    assert.match(repair.element("progressLabel").textContent, /Updates remain paused/);
+    assert.equal(repair.element("progressBar").classList.contains("ok"), false);
     assert.equal(lines.classList.contains("hidden"), false);
     assert.deepEqual(renderedLines(lines), rooted.statusLines);
     assert.deepEqual(renderedLines(lines), [
@@ -2104,6 +2639,33 @@ describe("Web Wizard 3-line status summary", () => {
       /id="progressLabel"[^>]*><\/div>\s*<div id="installStatusLines" class="status-summary hidden" role="status" aria-label="Installer status"><\/div>/,
     );
     assert.equal(html.includes('id="bootstrapPairing"'), false, "unproven DevMode bootstrap checkbox must stay hidden in wizard UI");
+  });
+
+  test("Store completion clears previous pairing data and a profile change updates applicable controls", async () => {
+    const wizard = loadWizardScript({ responses: {
+      "./api/jobs/store": { ok: true, job: { id: "store", status: "done", events: [],
+        result: { host: "192.0.2.60", receiverStatus: "not_applicable", herald: null } } },
+      "./api/tvs": { ok: true, tvs: [] },
+      "./api/devmode/status": { ok: true, tvs: [] },
+    } });
+    wizard.bindEvents();
+    const panel = wizard.element("pairPanel");
+    wizard.renderPairPanel({ ok: true, certSha256: "a".repeat(64) }, "192.0.2.60", { bootstrapSecret: "old-value" });
+    assert.match(renderedLines(panel).join(" "), /old-value/);
+    wizard.pollJob("store");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.doesNotMatch(renderedLines(panel).join(" "), /old-value|Fingerprint|Verified Herald/);
+    assert.match(renderedLines(panel).join(" "), /no receiver/);
+    const profile = wizard.element("ipkProfile");
+    wizard.element("releaseRepo").value = "Iwinties/Herald";
+    wizard.element("tabRooted").listeners.click();
+    profile.value = "store";
+    profile.listeners.change();
+    assert.ok(wizard.element("installReleaseBtn").disabled);
+    assert.ok(wizard.element("installInitdAfterInstall").disabled);
+    profile.value = "overlay";
+    profile.listeners.change();
+    assert.equal(wizard.element("autoUpdates").disabled, false);
   });
 
   test("renderPairPanel shows short fingerprint, phone-first Companion handoff, permission-denied ping note, and serialized pollJob", async () => {

@@ -1,5 +1,5 @@
 ARG BUILD_FROM=node:22-alpine
-ARG APP_IMAGE=ghcr.io/iwinties/herald-webos-installer:0.1.3
+ARG APP_IMAGE=ghcr.io/iwinties/herald-webos-installer:0.1.4
 
 # Supervisor-context Dockerfile (build context: ha-addon/herald_webos_installer/).
 # Prebuilt per-arch HA add-on images configured via config.yaml `image:` are built from
@@ -11,7 +11,7 @@ FROM ${APP_IMAGE} AS app
 FROM ${BUILD_FROM}
 WORKDIR /app
 
-RUN apk add --no-cache openssh-client-default jq
+RUN apk add --no-cache openssh-client-default openssh-keygen jq
 
 COPY --from=app /app/ /app/
 COPY run.sh /run.sh

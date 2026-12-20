@@ -3,7 +3,7 @@
  * Cross-platform CLI for the Herald LG webOS Sideload, DevMode & Homebrew Installer.
  *
  * Subcommands:
- *   scan, status, pair-key, renew-devmode, install, update, elevate, launch, uninstall, serve
+ *   scan, status, pair-key, enroll-root, renew-devmode, install, update, elevate, launch, uninstall, serve
  *
  * Pure Node.js (>= 20) ESM using only built-in modules; zero third-party deps.
  */
@@ -37,6 +37,7 @@ const SUBCOMMANDS = new Set([
   "scan",
   "status",
   "pair-key",
+  "enroll-root",
   "renew-devmode",
   "install",
   "update",
@@ -70,6 +71,7 @@ const VALUE_FLAGS = new Set([
   "tv-id",
   "name",
   "key-port",
+  "key",
   "ssh-port",
   "mode",
   "ipk",
@@ -163,10 +165,13 @@ export function parseCliArgs(argv = [], { env = process.env, existsSyncFn = fs.e
       continue;
     }
 
-    if (!VALUE_FLAGS.has(name)) {
+    if (!VALUE_FLAGS.has(name) || (name === "key" && command !== "enroll-root")) {
       throw createCliError("UNKNOWN_FLAG", `Unknown option --${name}`, 2);
     }
 
+    if (name === "key" && Object.hasOwn(flags, name)) {
+      throw createCliError("INVALID_ARGUMENT", "Specify --key only once");
+    }
     let val;
     if (inlineValue !== null) {
       val = inlineValue;
@@ -224,6 +229,8 @@ function getUsageText() {
     "  scan           Scan LAN (SSDP + mDNS) and inspect discovered/saved LG TVs",
     "  status         Probe a TV's readiness state (--tv <id|host>)",
     "  pair-key       Fetch & decrypt :9991/webos_rsa (--host <ip> --passphrase <pass>)",
+    "  enroll-root    Save a rooted TV (--host <ip> [--key <file>] [--ssh-port 22] [--tv-id <id>] [--name <name>])",
+    "                 Use a dedicated unencrypted OpenSSH or PEM key (0600). Omit to keep existing access.",
     "  renew-devmode  Renew LG Developer Mode 999h session timer (--tv <id|host> | --all)",
     "  install        Install Herald .ipk from GitHub Release or --ipk <path>",
     "  update         Update Herald .ipk on an existing TV",
@@ -233,6 +240,10 @@ function getUsageText() {
     "  serve          Start embedded zero-CDN Web Wizard (--ingress | standalone)",
     "",
     "Install/update options:",
+    "  --profile overlay|store     Select Store explicitly for a local card preview. It replaces the receiver.",
+    "  --no-launch                 Skip foreground launch. The update command retains verified existing boot setup.",
+    "  --elevate --install-initd    Opt in to rooted service elevation and startup at boot.",
+    "  --tag <tag>                 Fetch one exact release by tag.",
     "  --bootstrap                  Provision one-time hash-only bootstrap.json for headless first pairing",
     "  --bootstrap-client <name>    Bind the one-time bootstrap secret to a specific client name (1..64 chars)",
     "",
@@ -283,6 +294,8 @@ function formatHumanSummary(command, result) {
       ].join("\n")}\n`;
     case "pair-key":
       return `Paired DevMode key for ${result.tvId} (${result.profile?.host}) fingerprint=${result.keyFingerprintSha256}\n`;
+    case "enroll-root":
+      return `Saved rooted TV ${result.tvId} (${result.profile.host}:${result.profile.sshPort}, ${result.profile.authMode}). SSH access is checked on first use.\n`;
     case "renew-devmode":
       if (result.sweep) {
         return `Renew sweep complete: renewed=${result.sweep.renewed.length} skipped=${result.sweep.skipped.length} failed=${result.sweep.failed.length}\n`;
@@ -291,9 +304,10 @@ function formatHumanSummary(command, result) {
     case "install":
     case "update": {
       const lines = [
-        `Installed ${result.package?.id} v${result.package?.version} on ${result.host} (herald=${result.herald?.ok ? "verified" : "pending"})`,
+        `Installed ${result.package?.id} v${result.package?.version} on ${result.host} (herald=${result.receiverStatus})`,
         ...formatStatusLines(result),
       ];
+      if (result.attention) lines.push(result.attention);
       if (result.bootstrapSecret) {
         lines.push(`One-time pairing secret: ${result.bootstrapSecret}`);
         if (result.bootstrapClient) {
@@ -312,10 +326,12 @@ function formatHumanSummary(command, result) {
       return `${lines.join("\n")}\n`;
     }
     case "elevate":
+      if (result.initd?.deferred) return result.initd.message + "\n";
       return `Elevated Herald service on ${result.host}${result.initd ? " + init.d running" : ""}\n`;
     case "launch":
       return `Launched ${result.appId} on ${result.host}\n`;
     case "uninstall":
+      if (result.attention) return result.attention + "\n";
       return `Uninstalled ${result.appId} from ${result.host}\n`;
     default:
       return `${JSON.stringify(result, null, 2)}\n`;
@@ -463,6 +479,22 @@ export async function runCli(argv = [], deps = {}) {
         return 0;
       }
 
+      case "enroll-root": {
+        const host = flags.host || flags.tv;
+        if (!host || flags.passphrase !== undefined || parsed.positionals.length) {
+          throw createCliError("INVALID_ARGUMENT", "Use enroll-root --host <ip> [--key <file>] without a password");
+        }
+        emitResult(await workflow.enrollRootedTv({
+          host,
+          tvId: flags["tv-id"] || null,
+          name: flags.name || null,
+          sshPort: flags["ssh-port"] ? parseIntStrict(flags["ssh-port"], "ssh-port", 1, 65_535) : undefined,
+          authMode: flags.key ? "key" : "root_none",
+          keyPath: flags.key,
+        }));
+        return 0;
+      }
+
       case "renew-devmode": {
         const tv = flags.tv || flags.host || parsed.positionals[0] || null;
         if (tv && !flags.all) {
@@ -509,7 +541,7 @@ export async function runCli(argv = [], deps = {}) {
           ? await workflow.update(opts)
           : await workflow.install(opts);
         emitResult(result);
-        return 0;
+        return result.attention ? 1 : 0;
       }
 
       case "elevate": {
@@ -527,7 +559,7 @@ export async function runCli(argv = [], deps = {}) {
           sshPort,
         });
         emitResult(result);
-        return 0;
+        return result.initd?.deferred ? 1 : 0;
       }
 
       case "launch": {
@@ -561,7 +593,7 @@ export async function runCli(argv = [], deps = {}) {
           sshPort,
         });
         emitResult(result);
-        return 0;
+        return result.attention ? 1 : 0;
       }
 
       case "serve": {

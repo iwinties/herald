@@ -117,7 +117,12 @@
               <span>Homebrew SSH port (default 22)</span>
               <input id="rootSshPort" class="input" type="number" min="1" max="65535" value="22">
             </label>
+            <label class="field">
+              <span>SSH private key (optional)</span>
+              <input id="rootKey" class="input" type="file" aria-describedby="rootKeyHelp">
+            </label>
           </div>
+          <p id="rootKeyHelp" class="muted">Use a dedicated, unencrypted OpenSSH or PEM key (up to 32 KiB) already authorized on this TV. The installer stores a private copy. Leave blank to keep existing access. Password prompts are unsupported. For key upload, use HTTPS or localhost. Save changes to the TV and port before installing.</p>
 
           <div class="row row-wrap">
             <button id="enrollRootBtn" class="btn btn-primary" type="button">Enroll Rooted TV</button>
@@ -133,7 +138,7 @@
           <span class="step-num">3</span>
           <div>
             <h2>Install or Update Herald (.ipk)</h2>
-            <p class="muted">Downloads the latest SHA-256 verified GitHub Release or uploads a local <code>.ipk</code>, inspects the archive locally, and installs over SSH/SFTP.</p>
+            <p class="muted">The full receiver requires webOS TV 22 or later. The installer verifies the package before upload. Store preview replaces the receiver and cannot receive alerts.</p>
           </div>
         </div>
 
@@ -142,7 +147,7 @@
             <span>Package profile</span>
             <select id="ipkProfile" class="input">
               <option value="overlay" selected>Overlay (Recommended: transparent banner + JS service)</option>
-              <option value="store">Store-safe card profile (no bundled JS service)</option>
+              <option value="store">Store preview (replaces the receiver, local IPK or custom repository only)</option>
             </select>
           </label>
           <label class="field">

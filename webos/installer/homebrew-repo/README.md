@@ -51,10 +51,11 @@ node webos/installer/homebrew-repo/generate_repo.mjs keygen \
 Upload `co.tbrkr.herald_<version>_all.ipk` to a public HTTPS host (such as a public `iwinties/herald` GitHub Release), then run `build` (omit `--sign-key` if you do not want detached Ed25519 signatures):
 
 ```bash
-VERSION=0.1.0
+VERSION=0.1.3
+RELEASE_TAG="v<Herald release version>"
 node webos/installer/homebrew-repo/generate_repo.mjs build \
   --ipk "out/webos/co.tbrkr.herald_${VERSION}_all.ipk" \
-  --ipk-url "https://github.com/iwinties/herald/releases/download/v${VERSION}/co.tbrkr.herald_${VERSION}_all.ipk" \
+  --ipk-url "https://github.com/iwinties/herald/releases/download/${RELEASE_TAG}/co.tbrkr.herald_${VERSION}_all.ipk" \
   --icon-url "https://raw.githubusercontent.com/iwinties/herald/main/custom_components/herald/brand/icon.png" \
   --manifest-url "https://herald.tbrkr.co/webos/co.tbrkr.herald.json" \
   --out-dir /tmp/herald-webos-repo \
@@ -109,15 +110,18 @@ node webos/installer/homebrew-repo/generate_repo.mjs verify \
 ### Step 1: Generate `co.tbrkr.herald.json` for the GitHub Release
 
 ```bash
-VERSION=0.1.0
+VERSION=0.1.3
+RELEASE_TAG="v<Herald release version>"
 node webos/installer/homebrew-repo/generate_repo.mjs build \
   --ipk "out/webos/co.tbrkr.herald_${VERSION}_all.ipk" \
-  --ipk-url "https://github.com/iwinties/herald/releases/download/v${VERSION}/co.tbrkr.herald_${VERSION}_all.ipk" \
+  --ipk-url "https://github.com/iwinties/herald/releases/download/${RELEASE_TAG}/co.tbrkr.herald_${VERSION}_all.ipk" \
   --icon-url "https://raw.githubusercontent.com/iwinties/herald/main/custom_components/herald/brand/icon.png" \
   --manifest-url "https://github.com/iwinties/herald/releases/latest/download/co.tbrkr.herald.json" \
   --out-dir /tmp/herald-webos-release \
   --root-required false
 ```
+
+The catalog manifest is a separate publication step. Before submitting a catalog entry, verify the manifest URL resolves to the correct receiver version and that its IPK URL and SHA-256 match the public overlay asset. The Herald release tag and receiver version may differ. Use the actual release tag in the download URL.
 
 ### Step 2: Attach assets to a public `iwinties/herald` GitHub Release
 

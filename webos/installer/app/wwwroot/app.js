@@ -149,6 +149,7 @@
   }
 
   function switchAccessTab(mode) {
+    $("rootKey").value = "";
     state.selectedMode = mode === "homebrew_root" ? "homebrew_root" : "devmode";
     const isRoot = state.selectedMode === "homebrew_root";
     $("tabDevMode").classList.toggle("active", !isRoot);
@@ -159,6 +160,7 @@
     $("panelRooted").classList.toggle("hidden", !isRoot);
     $("elevateAfterInstall").checked = isRoot;
     $("installInitdAfterInstall").checked = isRoot;
+    showUpdateChoice();
   }
 
   function selectTv(entry) {
@@ -184,13 +186,8 @@
       $("devModeHost").value = host;
       $("rootHost").value = host;
     }
-    if (entry.profile && entry.profile.sshPort) {
-      if (mode === "homebrew_root") {
-        $("rootSshPort").value = String(entry.profile.sshPort);
-      } else {
-        $("devModeSshPort").value = String(entry.profile.sshPort);
-      }
-    }
+    $("rootSshPort").value = String((mode === "homebrew_root" && entry.profile?.sshPort) || 22);
+    $("devModeSshPort").value = String((mode === "devmode" && entry.profile?.sshPort) || 9922);
     switchAccessTab(mode);
     showUpdateChoice();
     renderTvList();
@@ -200,6 +197,26 @@
       renderReadiness(entry);
       renderPairPanel(entry.herald, host);
     }
+  }
+
+  function selectedEnrollmentId(host, mode) {
+    return state.savedTvs.find(tv => tv.id === state.selectedTvId && tv.host === host && tv.mode === mode)?.id;
+  }
+
+  function readyForInstall() {
+    const rooted = state.selectedMode === "homebrew_root";
+    const saved = state.savedTvs.find(tv => tv.id === state.selectedTvId);
+    const input = $(rooted ? "rootSshPort" : "devModeSshPort");
+    const host = $(rooted ? "rootHost" : "devModeHost").value.trim();
+    const expectedPort = saved?.sshPort || (rooted ? 22 : 9922);
+    if ((saved && saved.mode !== state.selectedMode) ||
+        (host && host !== (saved?.host || getSelectedTarget())) ||
+        input.validity?.badInput || (input.value && Number(input.value) !== expectedPort) ||
+        (rooted && $("rootKey").files?.length)) {
+      showProgress(0, "Save the TV, SSH port and key in Step 2 before installing.", [], "err");
+      return false;
+    }
+    return true;
   }
 
   function getSelectedTarget() {
@@ -225,30 +242,20 @@
         byHost.set(tv.host, tv);
       }
     }
+    const items = [];
+    const savedHosts = new Set();
     for (const saved of state.savedTvs) {
       if (!saved || !saved.host) {
         continue;
       }
-      if (byHost.has(saved.host)) {
-        const merged = Object.assign({}, byHost.get(saved.host), {
-          tvId: saved.id,
-          profile: saved,
-          devMode: saved.devMode || byHost.get(saved.host).devMode,
-        });
-        byHost.set(saved.host, merged);
-      } else {
-        byHost.set(saved.host, {
-          host: saved.host,
-          tvId: saved.id,
-          profile: saved,
-          devMode: saved.devMode,
-          mode: saved.mode,
-          readinessState: null,
-        });
-      }
+      savedHosts.add(saved.host);
+      items.push({
+        ...byHost.get(saved.host), host: saved.host, tvId: saved.id,
+        profile: saved, devMode: saved.devMode, mode: saved.mode,
+      });
     }
 
-    const items = Array.from(byHost.values());
+    for (const tv of byHost.values()) if (!savedHosts.has(tv.host)) items.push(tv);
     if (items.length === 0) {
       const empty = document.createElement("p");
       empty.className = "muted";
@@ -259,8 +266,7 @@
 
     for (const item of items) {
       const row = document.createElement("div");
-      const isSelected = (state.selectedHost && item.host === state.selectedHost) ||
-        (state.selectedTvId && item.tvId === state.selectedTvId);
+      const isSelected = state.selectedTvId ? item.tvId === state.selectedTvId : item.host === state.selectedHost;
       row.className = isSelected ? "tv-item selected" : "tv-item";
 
       const main = document.createElement("div");
@@ -415,6 +421,12 @@
     clearChildren(panel);
     panel.classList.remove("ok", "warn", "err");
     const info = extra && typeof extra === "object" ? extra : {};
+    if (info.receiverStatus === "not_applicable") {
+      const message = document.createElement("p");
+      message.textContent = "The Store preview has no receiver or pairing step.";
+      panel.appendChild(message);
+      return;
+    }
 
     if (typeof info.bootstrapSecret === "string" && info.bootstrapSecret.length > 0) {
       const bootBox = document.createElement("div");
@@ -659,11 +671,20 @@
 
         if (job.status === "done") {
           stopJobPolling();
-          showProgress(100, "Install completed successfully." + updateMessage(job.result?.updateStatus), job.events, "ok");
+          const result = job.result;
+          const message = result?.attention || ({
+            verified: "Receiver installed and verified over HTTPS.",
+            not_applicable: "Store preview installed. This profile has no receiver.",
+            not_checked: "Package installed. Receiver startup was not requested.",
+            pending: "Package installed. Check receiver startup.",
+          }[result?.receiverStatus] || "Package installed.");
+          const needsAttention = result?.attention || ["attention", "repair"].includes(result?.updateStatus);
+          showProgress(100, message + updateMessage(result?.updateStatus), job.events, needsAttention ? "warn" : "ok");
           refreshAutomaticUpdates();
           renderStatusSummary($("installStatusLines"), job.result);
-          if (job.result && (job.result.herald || job.result.bootstrapSecret)) {
+          if (job.result && (job.result.receiverStatus || job.result.herald || job.result.bootstrapSecret)) {
             renderPairPanel(job.result.herald, job.result.host, {
+              receiverStatus: job.result.receiverStatus,
               servicePing: job.result.servicePing || null,
               bootstrapSecret: job.result.bootstrapSecret || null,
               bootstrapExpiresInSeconds: job.result.bootstrapExpiresInSeconds || null,
@@ -693,8 +714,13 @@
   }
 
   function bindEvents() {
+    if (!window.isSecureContext) {
+      $("rootKey").disabled = true;
+      $("rootKeyHelp").textContent = "Key upload requires HTTPS or localhost. Reopen the wizard securely or use enroll-root in the installer CLI.";
+    }
     $("tabDevMode").addEventListener("click", () => switchAccessTab("devmode"));
     $("tabRooted").addEventListener("click", () => switchAccessTab("homebrew_root"));
+    $("ipkProfile").addEventListener("change", showUpdateChoice);
 
     $("scanBtn").addEventListener("click", async () => {
       $("scanBtn").disabled = true;
@@ -722,7 +748,8 @@
       }
       $("probeBtn").disabled = true;
       try {
-        const res = await apiJson("./api/probe", "POST", { host });
+        const tv = (state.selectedHost === host && state.selectedTvId) || host;
+        const res = await apiJson("./api/probe", "POST", { tv });
         const existingIdx = state.discoveredTvs.findIndex((t) => t.host === res.host);
         if (existingIdx >= 0) {
           state.discoveredTvs[existingIdx] = res;
@@ -750,7 +777,12 @@
       const host = $("devModeHost").value.trim() || $("manualIp").value.trim();
       const passphrase = $("devModePassphrase").value;
       const name = $("devModeName").value.trim() || undefined;
-      const sshPort = Number.parseInt($("devModeSshPort").value, 10) || 9922;
+      const portField = $("devModeSshPort");
+      const sshPort = Number(portField.value || 9922);
+      if (portField.validity?.badInput || !Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535) {
+        setStatus($("pairStatusMsg"), "Enter an SSH port between 1 and 65535.", "err");
+        return;
+      }
       if (!host || !passphrase) {
         setStatus($("pairStatusMsg"), "Enter both TV IP and the 6-character DevMode passphrase.", "err");
         return;
@@ -758,7 +790,8 @@
       $("pairKeyBtn").disabled = true;
       setStatus($("pairStatusMsg"), "Fetching /webos_rsa and decrypting key locally…");
       try {
-        const res = await apiJson("./api/tvs/pair-key", "POST", { host, passphrase, name, sshPort });
+        const tvId = selectedEnrollmentId(host, "devmode");
+        const res = await apiJson("./api/tvs/pair-key", "POST", { host, passphrase, name, sshPort, tvId });
         $("devModePassphrase").value = "";
         state.selectedTvId = res.tvId;
         state.selectedHost = res.profile.host;
@@ -837,24 +870,42 @@
       }
     });
 
+    for (const id of ["rootHost", "manualIp", "rootSshPort"]) {
+      $(id).addEventListener("input", () => { $("rootKey").value = ""; });
+    }
     $("enrollRootBtn").addEventListener("click", async () => {
       const host = $("rootHost").value.trim() || $("manualIp").value.trim();
       const name = $("rootName").value.trim() || undefined;
-      const sshPort = Number.parseInt($("rootSshPort").value, 10) || 22;
+      const input = $("rootSshPort");
+      const sshPort = input.value === "" ? undefined : Number(input.value);
+      if (input.validity?.badInput || (sshPort !== undefined && (!Number.isInteger(sshPort) || sshPort < 1 || sshPort > 65535))) {
+        setStatus($("rootStatusMsg"), "Enter an SSH port between 1 and 65535.", "err");
+        return;
+      }
       if (!host) {
         setStatus($("rootStatusMsg"), "Enter the rooted TV IP address.", "err");
         return;
       }
       $("enrollRootBtn").disabled = true;
       try {
-        const res = await apiJson("./api/tvs/enroll-root", "POST", { host, name, sshPort, authMode: "root_none" });
+        const file = $("rootKey").files?.[0];
+        const body = { host, name, sshPort, tvId: selectedEnrollmentId(host, "homebrew_root"), authMode: "root_none" };
+        if (file) {
+          if (!window.isSecureContext) throw new Error("Use HTTPS or localhost to upload a private key.");
+          if (file.size > 32768) throw new Error("SSH private key exceeds 32 KiB.");
+          body.authMode = "key";
+          body.privateKey = await file.text();
+        }
+        const res = await apiJson("./api/tvs/enroll-root", "POST", body);
         state.selectedTvId = res.tvId;
         state.selectedHost = res.profile.host;
-        setStatus($("rootStatusMsg"), `Enrolled rooted TV ${res.tvId} (${res.profile.host}:${sshPort}).`, "ok");
+        $("rootSshPort").value = String(res.profile.sshPort);
+        setStatus($("rootStatusMsg"), `Saved rooted TV ${res.tvId} (${res.profile.host}:${res.profile.sshPort})${res.profile.authMode === "key" ? " with SSH key" : ""}. SSH access is checked on first use.`, "ok");
         await refreshSavedTvs();
       } catch (err) {
         setStatus($("rootStatusMsg"), err.message, "err");
       } finally {
+        $("rootKey").value = "";
         $("enrollRootBtn").disabled = false;
       }
     });
@@ -869,7 +920,8 @@
       setStatus($("rootStatusMsg"), "Running elevate-service and installing init.d boot script…");
       try {
         const res = await apiJson("./api/tv/elevate", "POST", { tv, installInitd: true });
-        setStatus($("rootStatusMsg"), `Service elevated on ${res.host}; init.d status: ${(res.initd && res.initd.statusOutput) || "running"}.`, "ok");
+        setStatus($("rootStatusMsg"), res.initd?.message ||
+          `Service elevated on ${res.host}. ${res.initd?.statusOutput || "Boot status unknown"}.`, res.initd?.deferred ? "warn" : "ok");
       } catch (err) {
         setStatus($("rootStatusMsg"), err.message, "err");
       } finally {
@@ -878,6 +930,7 @@
     });
 
     $("installReleaseBtn").addEventListener("click", async () => {
+      if (!readyForInstall()) return;
       const tv = getSelectedTarget();
       if (!tv) {
         showProgress(0, "Select or enter a target TV in Step 1 or Step 2 first.", [], "err");
@@ -921,7 +974,9 @@
         showProgress(0, "Select or enter a target TV before uploading an .ipk.", [], "err");
         return;
       }
+      if (!readyForInstall()) return;
       const form = new FormData();
+      form.append("profile", $("ipkProfile").value);
       form.append("tv", tv);
       form.append("mode", state.selectedMode);
       form.append("launch", String($("launchAfterInstall").checked));
@@ -964,7 +1019,7 @@
       }
       try {
         const res = await apiJson("./api/tv/uninstall", "POST", { tv });
-        setStatus($("actionStatusMsg"), `Uninstalled ${res.appId} from ${res.host}.`, "ok");
+        setStatus($("actionStatusMsg"), res.attention || `Uninstalled ${res.appId} from ${res.host}.`, res.attention ? "warn" : "ok");
       } catch (err) {
         setStatus($("actionStatusMsg"), err.message, "err");
       }
@@ -979,8 +1034,14 @@
     const input = $("autoUpdates");
     const target = getSelectedTarget();
     const off = savedOptOuts.some(item => item.tv === target || item.host === target);
-    const repo = $("releaseRepo").value.trim();
-    const pinned = $("releaseTag").value.trim() || (repo && repo !== "iwinties/herald") || $("expectedSha256").value.trim() || $("ipkProfile").value !== "overlay";
+    const repo = ($("releaseRepo").value.trim() || state.defaultRepo).toLowerCase();
+    const store = $("ipkProfile").value === "store";
+    $("installReleaseBtn").disabled = store && repo === "iwinties/herald";
+    for (const id of ["elevateAfterInstall", "installInitdAfterInstall"]) {
+      $(id).disabled = store || state.selectedMode !== "homebrew_root";
+      if ($(id).disabled) $(id).checked = false;
+    }
+    const pinned = $("releaseTag").value.trim() || repo !== "iwinties/herald" || $("expectedSha256").value.trim() || store;
     input.disabled = Boolean(off || pinned);
     input.checked = !input.disabled && installChoices.get(target) !== false;
     $("autoUpdateHint").textContent = off
@@ -991,6 +1052,7 @@
 
   function updateMessage(status) {
     if (status === "enabled") return " Daily updates are on.";
+    if (status === "repair") return " Updates remain paused. Check startup and boot settings before re-enabling them.";
     if (status === "off") return " Automatic updates are off.";
     return status ? " Check Automatic TV updates below to verify access." : "";
   }
@@ -1003,6 +1065,8 @@
     const format = ms => new Date(ms).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
     const states = {
       scheduled: "First check queued", current: "Up to date", updated: "Update installed",
+      repair: "Updates paused. Check startup and boot settings, then turn updates off and on again.",
+      pending: "Package installed. Verify receiver startup and boot settings.",
       retry: "Could not connect. Retrying later.", attention: "Check the TV and installer access."
     };
     let busy = false;
@@ -1027,8 +1091,9 @@
           name.textContent = item.host + " · Herald " + item.version + (item.profile ? " · " + item.profile : "");
           const when = document.createElement("div");
           when.className = "muted";
-          when.textContent = (item.lastCheck ? "Last check " + format(item.lastCheck) + " · " : "") +
-            (item.nextCheck <= Date.now() ? "Due shortly" : "Next check " + format(item.nextCheck));
+          when.textContent = item.status === "repair" ? "No check scheduled" :
+            (item.lastCheck ? "Last check " + format(item.lastCheck) + " · " : "") +
+              (item.nextCheck <= Date.now() ? "Due shortly" : "Next check " + format(item.nextCheck));
           const off = document.createElement("button");
           off.type = "button";
           off.className = "btn";
@@ -1066,7 +1131,8 @@
       const host = $("manualIp").value.trim();
       if (host !== state.selectedHost) {
         state.selectedHost = host;
-        state.selectedTvId = state.savedTvs.find(tv => tv.host === host)?.id || "";
+        const matches = state.savedTvs.filter(tv => tv.host === host);
+        state.selectedTvId = matches.length === 1 ? matches[0].id : "";
       }
     });
     for (const id of ["manualIp", "releaseRepo", "releaseTag", "ipkProfile", "expectedSha256"]) $(id).addEventListener("input", showUpdateChoice);
@@ -1092,6 +1158,6 @@
 
   // Node tests load this file in a sandbox; browsers have no `module`.
   if (typeof module === "object" && module !== null && module.exports) {
-    module.exports = { statusSummaryLines, renderStatusSummary, renderReadiness, renderPairPanel, pollJob };
+    module.exports = { bindEvents, statusSummaryLines, renderStatusSummary, renderReadiness, renderPairPanel, pollJob };
   }
 })();

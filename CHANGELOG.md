@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.10.4
+
+<!-- release:v0.10.4 -->
+### LG webOS startup and installer recovery
+
+**LG receiver `0.1.3`** fixes a startup crash on LG firmware that calls the service with an undefined name. On rooted TVs, the new boot script prefers the Homebrew Channel launcher and keeps a fallback for older installations. If another process is already listening on the receiver port, the script leaves it running. Cold restart the TV and use **Check TV** to confirm the new version. LG support remains in preview. These fixes passed automated checks and still need confirmation on a retail TV.
+
+**Update the LG installer to `0.1.4`** separately from the Home Assistant integration. Open the updated add-on or standalone wizard, select the saved TV and choose **Install / Update Latest Release**. If you already upgraded the receiver with an older boot script, run `node webos/installer/app/cli.mjs elevate --tv living-room` once with your saved TV ID. [LG setup](https://github.com/iwinties/herald/blob/v0.10.4/docs/SETUP.md#lg-webos)
+
+**Rooted TV asking for an SSH password?** Authorize a dedicated public key on the TV first. Enroll its unencrypted private key in the wizard over HTTPS or localhost, or use the CLI’s `enroll-root --key` option. Password prompts are unsupported. [Rooted SSH keys](https://github.com/iwinties/herald/blob/v0.10.4/webos/installer/README.md#rooted-ssh-keys)
+
+### Updating Herald
+
+Update the Home Assistant integration to `0.10.4` and restart Home Assistant. HACS updates the integration separately from TV apps. Android TV and Fire TV move to `0.10.4`. Samsung stays at `0.3.2` with installer `0.1.1`.
+
+Daily updates, including published prereleases, default to on for existing and new eligible TVs. Updates can interrupt Herald. On Android TV and Fire TV, this requires permission for Herald to update over ADB. Clear **Keep Herald updated daily, including prereleases** to opt out. On LG and Samsung, the installer must be running. Both installer add-ons default to **Start on boot**. Choose **Turn off** beside a TV to opt out. [Automatic TV updates](https://github.com/iwinties/herald/blob/v0.10.4/docs/SETUP.md#automatic-tv-updates)
+<!-- /release -->
+
 ## 0.10.3
 
 <!-- release:v0.10.3 -->

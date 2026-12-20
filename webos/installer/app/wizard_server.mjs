@@ -251,10 +251,10 @@ function parseOptionalIntParam(raw, label) {
 }
 
 /**
- * Scan top-level JSON object keys to detect duplicate `"sha256"` / `"expectedSha256"`
- * properties before `JSON.parse` collapses them.
+ * Check top-level fields before JSON.parse can discard duplicate values. Install
+ * requests treat sha256 and expectedSha256 as aliases. Enrollment requires unique fields.
  */
-function assertNoDuplicateTopLevelSha256Keys(rawJson) {
+function checkTopLevelKeys(rawJson, uniqueFields) {
   let i = 0;
   const len = rawJson.length;
   const skipWs = () => {
@@ -325,7 +325,7 @@ function assertNoDuplicateTopLevelSha256Keys(rawJson) {
     return;
   }
   i += 1;
-  let shaKeyCount = 0;
+  const seen = new Set();
 
   while (i < len) {
     skipWs();
@@ -336,11 +336,14 @@ function assertNoDuplicateTopLevelSha256Keys(rawJson) {
     if (key === null) {
       break;
     }
-    if (key === "sha256" || key === "expectedSha256") {
-      shaKeyCount += 1;
-      if (shaKeyCount > 1) {
+    if (uniqueFields) {
+      if (seen.has(key)) throw createHttpError(400, "INVALID_ARGUMENT", "Duplicate enrollment field");
+      seen.add(key);
+    } else if (key === "sha256" || key === "expectedSha256") {
+      if (seen.has("sha256")) {
         throw createHttpError(400, "INVALID_SHA256", "Duplicate sha256 keys in JSON body are not allowed");
       }
+      seen.add("sha256");
     }
     skipWs();
     if (rawJson[i] !== ":") {
@@ -657,15 +660,12 @@ function parseMultipartFormDataStrict(bodyBuffer, boundary) {
   return parts;
 }
 
-async function parseJsonRequestBody(req, { checkDuplicateSha256 = false } = {}) {
+async function parseJsonRequestBody(req, { checkDuplicateSha256 = false, uniqueFields = false } = {}) {
   const buf = await readRequestBodyBounded(req, MAX_JSON_BYTES);
   if (buf.length === 0) {
     return {};
   }
   const text = buf.toString("utf8");
-  if (checkDuplicateSha256) {
-    assertNoDuplicateTopLevelSha256Keys(text);
-  }
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -675,6 +675,7 @@ async function parseJsonRequestBody(req, { checkDuplicateSha256 = false } = {}) 
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw createHttpError(400, "INVALID_JSON", "JSON request body must be an object");
   }
+  if (checkDuplicateSha256 || uniqueFields) checkTopLevelKeys(text, uniqueFields);
   return parsed;
 }
 
@@ -1263,7 +1264,7 @@ export class WebWizardServer {
         }
         this._sendJson(res, 200, {
           ok: true,
-          version: "0.1.3",
+          version: "0.1.4",
           mode: this.ingress ? "ingress" : "standalone",
           ingress: this.ingress,
           defaultRepo: this.workflow.defaultRepo,
@@ -1327,21 +1328,25 @@ export class WebWizardServer {
       }
 
       case "enrollRoot": {
-        const body = await parseJsonRequestBody(req);
-        const authMode = body.authMode || "root_none";
-        if (authMode !== "root_none") {
-          throw createHttpError(
-            400,
-            "INVALID_ARGUMENT",
-            'HTTP root enrollment supports authMode "root_none" only (use CLI for local SSH key files)',
-          );
+        const body = await parseJsonRequestBody(req, { uniqueFields: true });
+        const fields = ["host", "tvId", "name", "sshPort", "authMode", "privateKey"];
+        const { authMode = "root_none" } = body;
+        if (Object.hasOwn(body, "sshPort") && (body.sshPort === null ||
+            !["string", "number"].includes(typeof body.sshPort) || body.sshPort === "")) {
+          throw createHttpError(400, "INVALID_ARGUMENT", "Omit sshPort or supply a valid SSH port.");
+        }
+        if (Object.keys(body).some(k => !fields.includes(k)) ||
+            !["key", "root_none"].includes(authMode) ||
+            (authMode === "key" ? typeof body.privateKey !== "string" : Object.hasOwn(body, "privateKey"))) {
+          throw createHttpError(400, "INVALID_ARGUMENT", "Use root_none or key with privateKey file contents. Server paths and passwords are unsupported.");
         }
         const result = await this.workflow.enrollRootedTv({
           host: body.host,
           tvId: body.tvId || null,
           name: body.name || null,
-          sshPort: parseOptionalIntParam(body.sshPort, "sshPort") ?? 22,
-          authMode: "root_none",
+          sshPort: parseOptionalIntParam(body.sshPort, "sshPort") ?? undefined,
+          authMode,
+          privateKey: body.privateKey,
         });
         this._sendJson(res, 200, result);
         return;

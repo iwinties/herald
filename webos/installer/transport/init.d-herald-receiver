@@ -1,0 +1,358 @@
+#!/bin/sh
+set -eu
+
+# Boot callers may close stdout. Keep status messages from changing the exit code.
+if [ -d /proc/self/fd ] && [ ! -L /proc/self/fd/1 ]; then exec >/dev/null; fi
+
+SERVICE_DIR="/media/developer/apps/usr/palm/services/co.tbrkr.herald.service"
+RUNNER="/usr/bin/run-js-service"
+HBC_RUNNER="/media/developer/apps/usr/palm/services/org.webosbrew.hbchannel.service/run-js-service"
+SERVICE_ID="co.tbrkr.herald.service"
+RUN_DIR="/var/run/herald-receiver"
+PIDFILE="$RUN_DIR/herald-receiver.pid"
+LOGFILE="$RUN_DIR/herald-receiver.log"
+
+check_owner() {
+  target_path="$1"
+  my_uid="$(id -u)"
+  owner_uid="$(stat -c '%u' "$target_path" 2>/dev/null || printf '')"
+  if [ -z "$owner_uid" ] || [ "$owner_uid" != "$my_uid" ]; then
+    printf 'herald-receiver: untrusted ownership on %s (expected UID %s, found %s)\n' "$target_path" "$my_uid" "${owner_uid:-unknown}" >&2
+    return 1
+  fi
+  return 0
+}
+
+ensure_safe_run_dir() {
+  if [ -L "$RUN_DIR" ]; then
+    printf 'herald-receiver: refusing symlinked run directory %s\n' "$RUN_DIR" >&2
+    return 1
+  fi
+  if [ ! -e "$RUN_DIR" ]; then
+    umask 077
+    mkdir -p "$RUN_DIR"
+  fi
+  if [ -L "$RUN_DIR" ] || [ ! -d "$RUN_DIR" ]; then
+    printf 'herald-receiver: refusing unsafe run directory %s\n' "$RUN_DIR" >&2
+    return 1
+  fi
+  check_owner "$RUN_DIR" || return 1
+  chmod 0700 "$RUN_DIR"
+  return 0
+}
+
+check_safe_file() {
+  file_path="$1"
+  if [ -L "$file_path" ]; then
+    printf 'herald-receiver: refusing symlink at %s\n' "$file_path" >&2
+    return 1
+  fi
+  if [ -e "$file_path" ]; then
+    if [ ! -f "$file_path" ]; then
+      printf 'herald-receiver: refusing non-regular file at %s\n' "$file_path" >&2
+      return 1
+    fi
+    check_owner "$file_path" || return 1
+  fi
+  return 0
+}
+
+start_ticks() {
+  # Field 22 is stable across exec. The parenthesized comm field may contain spaces.
+  awk '{ sub(/^.*\) /, ""); if ($1 != "Z" && $20 ~ /^[0-9]+$/) print $20 }' "/proc/$1/stat" 2>/dev/null
+}
+
+same_child() {
+  [ -n "$child_pid" ] && [ -n "$birth" ] && [ "$(start_ticks "$child_pid")" = "$birth" ]
+}
+
+finish_control() {
+  # Until the pidfile is published we own this exact child even if exec
+  # changed its title or working directory. Never follow it to another PID.
+  if same_child; then
+    kill -TERM "$child_pid" 2>/dev/null || true
+    sleep 1
+    if same_child; then kill -KILL "$child_pid" 2>/dev/null || true; fi
+  fi
+  rmdir "$RUN_DIR/control.lock" 2>/dev/null || true
+}
+
+pid_matches_service() {
+  check_pid="$1"
+  case "$check_pid" in ''|0*|1|*[!0-9]*) return 1 ;; esac
+  kill -0 "$check_pid" 2>/dev/null || return 1
+  current_ticks="$(start_ticks "$check_pid")" || return 1
+  [ -n "$current_ticks" ] || return 1
+  # An older pidfile containing just the PID may only match the original runner.
+  [ -z "$birth" ] || [ "$birth" = "$current_ticks" ] || return 1
+  [ -r "/proc/$check_pid/cmdline" ] || return 1
+  (tr '\n\000' '\037\n' < "/proc/$check_pid/cmdline" 2>/dev/null || true) | {
+    has_runner=0
+    has_service=0
+    has_bootstrap=0
+    first_arg=""
+    while IFS= read -r arg || [ -n "$arg" ]; do
+      if [ -z "$first_arg" ]; then first_arg="$arg"; fi
+      if [ "$arg" = "$RUNNER" ] || [ "$arg" = "$HBC_RUNNER" ]; then
+        has_runner=1
+      fi
+      if [ "$arg" = "/usr/palm/services/jsservicelauncher/bootstrap-node.js" ]; then
+        has_bootstrap=1
+      fi
+      if [ "$arg" = "$SERVICE_DIR" ]; then
+        has_service=1
+      fi
+    done
+    if [ "$has_runner" -eq 1 ] && [ "$has_service" -eq 1 ]; then exit 0; fi
+    # LG may exec Node, then replace argv with the Luna service ID. A title alone
+    # never authorizes a signal. Do not adopt a fork server or scan other PIDs.
+    [ -n "$birth" ] || exit 1
+    case "$(readlink "/proc/$check_pid/exe" 2>/dev/null)" in */node|*/nodejs) ;; *) exit 1 ;; esac
+    service_path="$(readlink -f "$SERVICE_DIR" 2>/dev/null)" || exit 1
+    [ -n "$service_path" ] || exit 1
+    # An IPK replacement can unlink the old instance's working directory.
+    case "$(readlink "/proc/$check_pid/cwd" 2>/dev/null)" in
+      "$service_path"|"$service_path (deleted)") ;;
+      *) exit 1 ;;
+    esac
+    [ "$first_arg" = "$SERVICE_ID" ] || { [ "$has_bootstrap" -eq 1 ] && [ "$has_service" -eq 1 ]; }
+  }
+}
+
+read_validated_pid() {
+  if [ ! -f "$PIDFILE" ]; then
+    return 1
+  fi
+  running_pid=""
+  birth=""
+  IFS=' ' read -r running_pid birth < "$PIDFILE" || [ -n "$running_pid" ] || return 1
+  pid_matches_service "$running_pid"
+}
+
+# A Luna-launched instance has no hook PID file. Never adopt or signal
+# a process based on a listening port. Defer this start until the next boot.
+listener_present() {
+  port=7979
+  home_settings=""
+  case "${HOME:-}" in /|"") ;; /*) home_settings="${HOME%/}/.herald-webos/settings.json" ;; esac
+  for settings in /home/root/.herald-webos/settings.json "$home_settings" /media/internal/co.tbrkr.herald/settings.json "$SERVICE_DIR/data/settings.json"; do
+    if [ -f "$settings" ] && [ ! -L "$settings" ]; then
+      # A minimal boot PATH or unreadable settings must not skip the socket check.
+      parsed="$(node -e '
+        const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+        const p = s.schema === 2 && s.device && s.device.port;
+        if (Number.isInteger(p) && p >= 1024 && p <= 65535) console.log(p);
+      ' "$settings" 2>/dev/null)" || parsed=""
+      if [ -n "$parsed" ]; then port="$parsed"; fi
+      break
+    fi
+  done
+  for table in /proc/net/tcp /proc/net/tcp6; do
+    if [ -r "$table" ] && awk -v suffix="$(printf ':%04X' "$port")" '
+      $4 == "0A" && index($2, suffix) { found = 1 }
+      END { exit !found }
+    ' "$table"; then return 0; fi
+  done
+  return 1
+}
+
+do_start() {
+  executable="$RUNNER"
+  flag=-k
+  if [ -e "$HBC_RUNNER" ] || [ -L "$HBC_RUNNER" ]; then
+    executable="$HBC_RUNNER"
+    flag=-n
+  fi
+  if [ -L "$executable" ] || [ ! -f "$executable" ] || [ ! -x "$executable" ]; then
+    printf 'herald-receiver: unsafe or non-executable runner: %s\n' "$executable" >&2
+    exit 1
+  fi
+  check_owner "$executable"
+  for tool in awk readlink nohup; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+      printf 'herald-receiver: required utility missing: %s\n' "$tool" >&2
+      exit 1
+    fi
+  done
+  case "$(stat -c '%a' "$executable" 2>/dev/null || printf '')" in
+    *[2367]?|*[2367]|'')
+      printf 'herald-receiver: refusing writable or unverified runner: %s\n' "$executable" >&2
+      exit 1 ;;
+  esac
+  if [ ! -f "$SERVICE_DIR/service.js" ]; then
+    printf 'herald-receiver: service entrypoint missing: %s/service.js\n' "$SERVICE_DIR" >&2
+    exit 1
+  fi
+
+  check_safe_file "$PIDFILE"
+  check_safe_file "$LOGFILE"
+
+  if read_validated_pid; then
+    printf 'herald-receiver: running (pid %s)\n' "$running_pid"
+    return 0
+  fi
+
+  rm -f "$PIDFILE"
+  if listener_present; then
+    printf 'herald-receiver: port %s already in use, startup deferred until reboot\n' "$port" >&2
+    exit 4
+  fi
+  umask 077
+  touch "$LOGFILE"
+  chmod 0600 "$LOGFILE"
+  (cd "$SERVICE_DIR" && exec nohup "$executable" "$flag" "$SERVICE_DIR") >> "$LOGFILE" 2>&1 </dev/null &
+  child_pid=$!
+  birth="$(start_ticks "$child_pid")" || birth=""
+  # Require two consecutive samples so a slow bootstrap failure is visible.
+  tries=0
+  matches=0
+  while [ -n "$birth" ] && [ "$tries" -lt 5 ]; do
+    sleep 1
+    if pid_matches_service "$child_pid"; then
+      matches=$((matches + 1))
+      if [ "$matches" -ge 2 ]; then break; fi
+    else
+      matches=0
+      same_child || break
+    fi
+    tries=$((tries + 1))
+  done
+  if [ "$matches" -lt 2 ] || ! pid_matches_service "$child_pid"; then
+    printf 'herald-receiver: unable to verify startup with %s %s, see %s\n' "$executable" "$flag" "$LOGFILE" >&2
+    exit 1
+  fi
+
+  tmp_pid="$RUN_DIR/.herald-receiver.pid.$$"
+  rm -f "$tmp_pid"
+  printf '%s %s\n' "$child_pid" "$birth" > "$tmp_pid"
+  chmod 0600 "$tmp_pid"
+  running_pid="$child_pid"
+  mv -f "$tmp_pid" "$PIDFILE"
+  child_pid=""
+  printf 'herald-receiver: running (pid %s)\n' "$running_pid"
+  return 0
+}
+
+do_stop() {
+  if [ -L "$RUN_DIR" ]; then
+    printf 'herald-receiver: refusing symlinked run directory %s\n' "$RUN_DIR" >&2
+    exit 1
+  fi
+  if [ ! -e "$RUN_DIR" ]; then
+    printf 'herald-receiver: stopped\n'
+    return 0
+  fi
+  if [ ! -d "$RUN_DIR" ]; then
+    printf 'herald-receiver: refusing non-directory %s\n' "$RUN_DIR" >&2
+    exit 1
+  fi
+  check_owner "$RUN_DIR"
+  check_safe_file "$PIDFILE"
+
+  if [ ! -f "$PIDFILE" ]; then
+    printf 'herald-receiver: stopped\n'
+    return 0
+  fi
+
+  if ! read_validated_pid; then
+    rm -f "$PIDFILE"
+    printf 'herald-receiver: stopped\n'
+    return 0
+  fi
+
+  kill -TERM "$running_pid" 2>/dev/null || true
+
+  wait_sec=0
+  while [ "$wait_sec" -lt 10 ]; do
+    if ! kill -0 "$running_pid" 2>/dev/null || ! pid_matches_service "$running_pid"; then
+      break
+    fi
+    sleep 1
+    wait_sec=$((wait_sec + 1))
+  done
+
+  if kill -0 "$running_pid" 2>/dev/null && pid_matches_service "$running_pid"; then
+    kill -KILL "$running_pid" 2>/dev/null || true
+    kill_wait=0
+    while [ "$kill_wait" -lt 3 ]; do
+      if ! kill -0 "$running_pid" 2>/dev/null || ! pid_matches_service "$running_pid"; then
+        break
+      fi
+      sleep 1
+      kill_wait=$((kill_wait + 1))
+    done
+  fi
+
+  if kill -0 "$running_pid" 2>/dev/null && pid_matches_service "$running_pid"; then
+    printf 'herald-receiver: failed to stop pid %s\n' "$running_pid" >&2
+    exit 1
+  fi
+
+  rm -f "$PIDFILE"
+  printf 'herald-receiver: stopped\n'
+  return 0
+}
+
+do_status() {
+  if [ -L "$RUN_DIR" ]; then
+    printf 'herald-receiver: refusing symlinked run directory %s\n' "$RUN_DIR" >&2
+    exit 1
+  fi
+  if [ ! -e "$RUN_DIR" ]; then
+    printf 'herald-receiver: stopped\n'
+    exit 3
+  fi
+  if [ ! -d "$RUN_DIR" ]; then
+    printf 'herald-receiver: refusing non-directory %s\n' "$RUN_DIR" >&2
+    exit 1
+  fi
+  check_owner "$RUN_DIR"
+  check_safe_file "$PIDFILE"
+
+  if read_validated_pid; then
+    printf 'herald-receiver: running (pid %s)\n' "$running_pid"
+    exit 0
+  fi
+
+  printf 'herald-receiver: stopped\n'
+  exit 3
+}
+
+if [ "$#" -gt 1 ]; then
+  printf 'Usage: %s [start|stop|restart|status]\n' "$0" >&2
+  exit 2
+fi
+
+case "${1:-start}" in
+  start|stop|restart)
+    ensure_safe_run_dir
+    child_pid=""
+    birth=""
+    if ! mkdir "$RUN_DIR/control.lock" 2>/dev/null; then
+      printf 'herald-receiver: another control operation is in progress\n' >&2
+      exit 1
+    fi
+    trap finish_control EXIT
+    trap 'exit 1' HUP INT TERM
+    ;;
+esac
+
+case "${1:-start}" in
+  start)
+    do_start
+    ;;
+  stop)
+    do_stop
+    ;;
+  restart)
+    do_stop
+    do_start
+    ;;
+  status)
+    do_status
+    ;;
+  *)
+    printf 'Usage: %s {start|stop|restart|status}\n' "$0" >&2
+    exit 2
+    ;;
+esac
