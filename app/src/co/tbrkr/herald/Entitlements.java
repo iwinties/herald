@@ -27,8 +27,7 @@ final class Entitlements {
     private static volatile boolean playBuild = false;
     static final String PRO_BASE_URL = "https://herald.tbrkr.co";
     static final String PRO_PRICE = "$5.99";
-    static final int FREE_QUICK_CONTROLS_LIMIT = 3;
-    static final int FREE_CARD_BUTTONS = 4;
+    final FreePolicy policy;
 
     static boolean isPlayBuild() { return playBuild; }
 
@@ -64,6 +63,11 @@ final class Entitlements {
     }
 
     Entitlements(File file, byte[] customPublicKey) {
+        this(file, customPublicKey, FreePolicy.EXISTING);
+    }
+
+    Entitlements(File file, byte[] customPublicKey, FreePolicy policy) {
+        this.policy = policy;
         this.file = file;
         this.deactivatedFile = file == null ? null : new File(file.getParentFile(), file.getName() + ".deactivated");
         this.publicKey = customPublicKey;
@@ -72,13 +76,22 @@ final class Entitlements {
 
     /** Test/helper constructor for an in-memory entitlement state with no disk backing. */
     static Entitlements memory(boolean pro) {
-        Entitlements e = new Entitlements(null, null);
+        return memory(pro, FreePolicy.EXISTING);
+    }
+
+    static Entitlements memory(boolean pro, FreePolicy policy) {
+        Entitlements e = new Entitlements(null, null, policy);
         e.playPro = pro;
         return e;
     }
 
     void setOnChange(Runnable listener) {
         this.onChange = listener;
+    }
+
+    /** An unreadable or rejected token must never trigger an upgrade reminder. */
+    synchronized boolean knownFree() {
+        return !isPro() && (claim != null || file == null || java.nio.file.Files.notExists(file.toPath()));
     }
 
     synchronized boolean isPro() {
@@ -246,20 +259,30 @@ final class Entitlements {
         return cleaned;
     }
 
-    void enforceMonitor(MonitorSpec monitor) {
+    synchronized void enforceMonitor(MonitorSpec monitor) {
+        if (!policy.existing && !isPro()) {
+            if ("rotate".equals(monitor.mode)) requirePro("automatic camera rotation");
+            if (monitor.wall() && monitor.interval > 0) requirePro("automatic wall paging");
+            if (monitor.wall() && Math.min(monitor.max, monitor.streams.size()) > 4)
+                requirePro("more than four wall feeds");
+            if ("all".equals(monitor.preload)) requirePro("preloading all cameras");
+        }
         if (monitor.hasFeedButtons) requirePro("different buttons for each camera");
         for (CardSpec stream : monitor.streams) enforceCard(stream);
     }
 
-    void enforceCard(CardSpec spec) {
+    synchronized void enforceCard(CardSpec spec) {
         if (isPro() || spec == null) return;
+        if (spec.deferred()) requirePro("deferred delivery");
         if (spec.replySession != null) requirePro("shared camera replies");
-        if (spec.buttons.size() > FREE_CARD_BUTTONS) requirePro("more than four buttons");
+        if (spec.buttons.size() > policy.buttons())
+            requirePro(policy.existing ? "more than four buttons" : "more than two buttons");
         if (!spec.metrics.isEmpty()) requirePro("metrics cards");
         if (spec.web != null) requirePro("web cards");
         if (isProBuiltinLook(spec.requestedLook)) requirePro("the " + spec.requestedLook + " look");
         enforceStyle(null, spec.requestedStyle, "advanced visual effects");
         if (spec.wall != null) {
+            if (!policy.existing && spec.wall.size() > 4) requirePro("more than four wall feeds");
             for (CardSpec cell : spec.wall) enforceCard(cell);
         }
     }

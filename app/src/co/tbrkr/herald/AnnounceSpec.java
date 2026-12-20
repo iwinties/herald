@@ -30,6 +30,8 @@ final class AnnounceSpec {
     }
 
     private AnnounceSpec(Map<String,Object> doc, Settings settings, CardSpec owner) {
+        if (doc.containsKey("delivery") || doc.containsKey("wait_s") || owner != null && owner.deferred())
+            throw CardSpec.bad("delivery");
         spokenCard = owner != null;
         Object level = doc.get("volume");
         Object tone = doc.getOrDefault("chime", audioSettings(settings).get("chime"));
@@ -74,6 +76,7 @@ final class AnnounceSpec {
                 : trimmed == null ? null : SpokenCards.cut(trimmed, 500);
         if (spokenCard && !owner.idGiven && requestId != null) owner = owner.withId(requestId);
         card = spokenCard ? owner.silent() : nested;
+        if (card != null) card.voice = true;
     }
 
     private AnnounceSpec(String sound, int volume, String audioFocus) {
@@ -120,7 +123,7 @@ final class AnnounceSpec {
     private static CardSpec card(Object value, Settings settings) {
         try {
             Map<String,Object> fields = new LinkedHashMap<>(CardSpec.object(value, "card"));
-            if (fields.containsKey("id")) throw CardSpec.bad("card");
+            if (fields.containsKey("id") || fields.containsKey("delivery") || fields.containsKey("wait_s")) throw CardSpec.bad("card");
             Map<String,Object> style = new LinkedHashMap<>(CardSpec.object(fields.getOrDefault("style", Json.fields()), "card"));
             style.put("sound", "none");
             fields.put("style", style);

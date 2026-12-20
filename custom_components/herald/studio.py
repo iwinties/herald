@@ -13,7 +13,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import pro
+from . import allowances, pro
 from .client import ApiError
 from .const import DOMAIN
 
@@ -101,6 +101,15 @@ async def live_pro(box):
     if not isinstance(result, dict) or type(result.get("pro")) is not bool:
         raise HomeAssistantError("Unknown TV license status")
     return result["pro"]
+
+
+async def live_access(box):
+    """Join the two authenticated snapshots inside the installation-wide import lock."""
+    paid = await live_pro(box)
+    limits = await allowances.checked(box, live=True)
+    if limits.advertised and paid != pro.box_has_pro(box):
+        raise allowances.RefreshRequired
+    return paid, limits
 
 
 async def share(hass, entry, *, design=None, listed=False, remove=None):

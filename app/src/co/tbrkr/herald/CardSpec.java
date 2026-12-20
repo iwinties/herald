@@ -16,6 +16,13 @@ final class CardSpec {
     final List<Map<String, Object>> buttons, metrics;
     final Style style;
     final boolean idGiven, phoneReply;
+    final String delivery;
+    final int waitSeconds;
+    final boolean urgent;
+    // Set at the authenticated boundary only, never from a JSON key.
+    String owner = "";
+    boolean voice, privateOrigin, redacted;
+    volatile boolean forceMute;
     final long previewTimestamp;
     /** Cells of a camera wall page (PLAN-20261201-camera-wall); null for every other card. */
     final List<CardSpec> wall;
@@ -267,7 +274,18 @@ final class CardSpec {
 
     CardSpec(Map<String, Object> doc, Settings settings, boolean phoneReply) {
         this.phoneReply = phoneReply;
+        privateOrigin = phoneReply;
         wall = null;
+        Object requested = doc.getOrDefault("delivery", "now");
+        if (!java.util.Arrays.asList("now", "on_pause", "next_available").contains(requested)) throw bad("delivery");
+        delivery = doc.containsKey("delivery") ? (String)requested : null;
+        Object wait = doc.getOrDefault("wait_s", 300);
+        if (!(wait instanceof Number) || ((Number)wait).doubleValue() != ((Number)wait).intValue()
+                || ((Number)wait).intValue() < 5 || ((Number)wait).intValue() > 900
+                || doc.containsKey("wait_s") && !deferred()) throw bad("wait_s");
+        waitSeconds = ((Number)wait).intValue();
+        if (!(doc.getOrDefault("urgent", false) instanceof Boolean)) throw bad("urgent");
+        urgent = Boolean.TRUE.equals(doc.get("urgent"));
         title = text(doc, "title", 120);
         message = text(doc, "message", 1000);
         from = text(doc, "from", 40);
@@ -316,6 +334,7 @@ final class CardSpec {
         Object p = doc.getOrDefault("priority", "normal");
         if (!(p instanceof String) || !((String) p).matches("low|normal|high|critical")) throw bad("priority");
         priority = (String) p;
+        if (deferred() && (!holdable() || !Boolean.FALSE.equals(doc.getOrDefault("announce", false)))) throw bad("delivery");
         try {
             synchronized (settings) {
                 category = settings.categoryId((String) cat);
@@ -342,25 +361,43 @@ final class CardSpec {
     }
 
     private CardSpec(CardSpec source, String id, Style style, String title, Map<String, Object> video, List<CardSpec> wall) {
+        this(source, id, style, title, video, wall, false);
+    }
+
+    /** A Gaming glance never constructs hidden media, actions or accessibility content. */
+    CardSpec pill() {
+        return new CardSpec(this, id, style, title.isEmpty() ? "Activity" : title, null, null, true);
+    }
+
+    private CardSpec(CardSpec source, String id, Style style, String title, Map<String, Object> video,
+            List<CardSpec> wall, boolean pill) {
         this.id = id;
         this.style = style;
         this.title = title;
         this.video = video;
         this.wall = wall;
-        this.web = wall != null ? null : source.web;
-        this.metrics = source.metrics;
+        this.web = pill ? null : wall != null ? null : source.web;
+        this.metrics = pill ? java.util.Collections.emptyList() : source.metrics;
         idGiven = source.idGiven;
         phoneReply = source.phoneReply;
+        owner = source.owner;
+        delivery = source.delivery;
+        waitSeconds = source.waitSeconds;
+        urgent = source.urgent;
+        voice = source.voice;
+        privateOrigin = source.privateOrigin;
+        redacted = source.redacted;
+        forceMute = source.forceMute;
         category = source.category;
-        message = source.message;
-        from = source.from;
+        message = pill ? "" : source.message;
+        from = pill ? "" : source.from;
         priority = source.priority;
         requestedLook = source.requestedLook;
         requestedStyle = source.requestedStyle;
         previewTimestamp = wall != null ? 0 : source.previewTimestamp;
-        image = wall != null ? null : source.image;
-        buttons = source.buttons;
-        replySession = source.replySession;
+        image = pill ? null : wall != null ? null : source.image;
+        buttons = pill ? java.util.Collections.emptyList() : source.buttons;
+        replySession = pill ? null : source.replySession;
     }
 
     CardSpec withId(String id) { return new CardSpec(this, id, style); }
@@ -380,6 +417,37 @@ final class CardSpec {
     CardSpec preview(Look sample) { return new CardSpec(this, id, style.merge(sample.style, "look")); }
 
     CardSpec silent() { return new CardSpec(this, id, style.merge(Json.fields("sound", "none"), "style")); }
+
+    /** Muted, silent tour stream/page copy; test samples also disable focus (12s lifetime uses monotonic clock). */
+    CardSpec forTour(String cardId, boolean test) {
+        Map<String, Object> patch = Json.fields("sound", "none", "audio_focus", "none",
+                "focus_while_shown", false, "video_sound", "off", "duration", 0, "sticky_cap", 0, "stacking", "stack");
+        if (test) {
+            patch.put("focus", "never");
+        }
+        Style nextStyle = style.merge(patch, "style");
+        Map<String, Object> nextVideo = video;
+        if (video != null) {
+            nextVideo = new java.util.LinkedHashMap<>(video);
+            nextVideo.put("muted", true);
+        }
+        List<CardSpec> nextWall = null;
+        if (wall != null) {
+            List<CardSpec> cells = new ArrayList<>(wall.size());
+            for (CardSpec cell : wall) cells.add(cell.forTour(cardId, test));
+            nextWall = java.util.Collections.unmodifiableList(cells);
+        }
+        CardSpec copy = new CardSpec(this, cardId, nextStyle, title, nextVideo, nextWall);
+        copy.forceMute = true;
+        return copy;
+    }
+
+    boolean deferred() { return delivery != null && !"now".equals(delivery); }
+    boolean holdable() {
+        return video == null && wall == null && web == null && metrics.isEmpty() && buttons.isEmpty()
+                && replySession == null && !voice && !redacted;
+    }
+    boolean immediate() { return urgent || rank() >= 2 || "doorbell".equals(category); }
 
     boolean sticky() { return style.fields.get("duration").equals(0); }
     int rank() { return java.util.Arrays.asList("low", "normal", "high", "critical").indexOf(priority); }

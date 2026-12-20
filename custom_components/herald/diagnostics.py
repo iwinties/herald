@@ -10,7 +10,7 @@ import re
 import time
 from collections.abc import Mapping
 
-from . import adb_remote, pro
+from . import adb_remote, allowances, pro
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, PORT, SPEAKERS
 
@@ -123,6 +123,11 @@ def receiver_status(source):
         ntfy=(*CONNECTION, "unauthorized"),
         compat=("off", "listening", "port in use"),
     )
+    if "allowances_v1" in source:
+        try:
+            result["allowances_v1"] = allowances.resolve(source).summary()
+        except allowances.RefreshRequired:
+            pass  # Do not echo malformed or unknown fields into a support report.
     age = source.get("screen_changed_s")
     if "screen_on" in result and type(age) is int and 0 <= age <= 315360000:
         result["screen_changed_s"] = age
@@ -945,6 +950,9 @@ async def async_get_config_entry_diagnostics(hass, entry):
             auth_failed=box.auth_failed, last_update_success=box.last_update_success
         )
         result["connection"] = box.health.snapshot()
+        manager = getattr(getattr(box, "quick_controls", None), "panels", None)
+        if manager and manager.capable:
+            result["panel_status"] = {"linked": manager.linked, "pending": manager.pending}
         result["adb_restart"] = getattr(box, "adb_restart", None)
         adb_mon = getattr(box, "adb_remote", None)
         if adb_mon is not None and (

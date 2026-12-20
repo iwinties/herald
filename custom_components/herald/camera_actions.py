@@ -8,6 +8,8 @@ import unicodedata
 
 import voluptuous as vol
 
+from . import allowances
+
 _LOGGER = logging.getLogger(__name__)
 
 # Keep the public card/monitor APIs usable without the blueprint. A feed number is
@@ -100,6 +102,7 @@ def validate_crop(crop):
 def prepare(data, status, *, monitor=False):
     """Expand HA-only control labels per receiver. Never change a shared fan-out payload."""
     data = dict(data)
+    limits = allowances.resolve(status)
     limit = status.get("max_card_buttons", LEGACY_BUTTONS)
     if type(limit) is not int or not LEGACY_BUTTONS <= limit <= MAX_BUTTONS:
         limit = LEGACY_BUTTONS
@@ -107,7 +110,8 @@ def prepare(data, status, *, monitor=False):
     if style.get("camera_buttons") == "floating" and status.get("floating_icons_v1") is not True:
         data["style"] = {**style, "camera_buttons": "on_focus"}
     controls = data.pop("camera_controls", None)
-    navigation_first = data.pop("camera_navigation_first", False)
+    navigation_first = data.pop("camera_navigation_first", controls is not None
+                                and limits.advertised and limits.card_buttons == 2)
     if navigation_first and controls is None:
         raise ValueError("Choose camera controls before setting navigation order")
     streams = data.get("streams", []) if monitor else []
@@ -135,11 +139,12 @@ def prepare(data, status, *, monitor=False):
             ]
             has_feed_buttons = True
         else:
-            # Only adapt an optional Expand. Leave explicit layouts and the
-            # final entitlement decision to the receiver, including stale tiers.
+            # Only omit generated Expand. Dismiss and explicit replies are mandatory.
             free = status.get("free_card_buttons")
             layout_limit = limit
-            if (status.get("pro") is False and type(free) is int
+            if limits.advertised:
+                layout_limit = max(len(controls) + 1, limits.card_buttons)
+            elif (status.get("pro") is False and type(free) is int
                     and LEGACY_BUTTONS <= free < limit and len(controls) + 1 == free):
                 layout_limit = free
             data["buttons"] = buttons(controls, layout_limit, navigation_first=navigation_first,
@@ -150,11 +155,24 @@ def prepare(data, status, *, monitor=False):
         if "buttons" in source and (not isinstance(source["buttons"], list)
                                     or len(source["buttons"]) > limit):
             raise ValueError(UPDATE if limit < MAX_BUTTONS else "Use up to six buttons")
+        if monitor and limits.advertised and "buttons" in source:
+            actions = [b.get("action") for b in source["buttons"] if isinstance(b, dict)]
+            if actions.count("dismiss") != 1 or actions.count("expand") > 1:
+                raise ValueError("Include exactly one Dismiss and at most one Expand per monitor layout")
     for video in streams if monitor else [data.get("video") or {}]:
         if "crop" in video:
             validate_crop(video["crop"])
             if status.get("camera_crop_v1") is not True:
                 raise ValueError("Update the TV app to 0.7.8 to frame a camera")
+    if limits.advertised:
+        if monitor:
+            allowances.check_monitor(data, limits)
+        if has_feed_buttons and status.get("pro") is not True:
+            raise allowances.Locked("per-camera buttons")
+        if any(len(item.get("buttons", [])) > limits.card_buttons for item in [data, *streams]):
+            count = "two" if limits.card_buttons == 2 else "four"
+            note = " including Dismiss" if monitor or controls is not None else ""
+            raise allowances.Locked(f"more than {count} buttons{note}")
     return data
 
 

@@ -34,7 +34,7 @@ Commands are on by default. Herald subscribes at QoS 1 and ignores retained deli
 | R/cmd/stop | Any payload, including empty | 65536 |
 | R/cmd/notify | Plain UTF-8 text, at most 1000 UTF-16 units. Creates a general card with the text as its message and uses the category look and announce default. | 1572864 |
 
-An oversized payload returns `body too large`. Invalid UTF-8 or required JSON returns `bad json`. A long notification returns `message too long`. Validation and admission errors match HTTP. Unexpected failures return `command failed`.
+An oversized payload returns `body too large`. Invalid UTF-8 or required JSON returns `bad json`. A long notification returns `message too long`. Validation and admission errors match HTTP, including this TV’s [installation limits](MIGRATION.md#keep-your-original-free-limits) (2 buttons and 3 status chips on New Free, 4 buttons and 12 chips on Original Free, 6 buttons and 12 chips on Pro); a rejected over-limit write leaves the active card or chip board intact. Unexpected failures return `command failed`.
 
 For a blue doorbell with a white label, publish this to `R/cmd/chip` with retain off. It clears after three minutes. Configure a persistent clock on the TV or with the authenticated settings API.
 

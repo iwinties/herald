@@ -1,0 +1,7 @@
+{
+  "draft": ["edit.cinema", "bottom", "zone.add", "zone.0.x", "stack", "back"],
+  "layout": ["edit.cinema", "bottom", "zone.add", "zone.0.x", "stack", "save"],
+  "rules": ["rules", "add.time", "rule.0.0.hour", "rule.0.1.minute", "add.playback", "add.source", "add.presence", "rule.3.up", "save"],
+  "reset": ["edit.cinema", "reset", "save", "rules", "clear", "save"],
+  "modes": ["choose.auto", "choose.night", "choose.gaming", "choose.cinema", "choose.normal", "choose.guest"]
+}

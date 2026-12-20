@@ -5,6 +5,9 @@
     info: null,
     tvs: [],
     selectedTv: null,
+    pendingUninstallTvIp: null,
+    uninstallInFlight: false,
+    reinstallChoice: null,
     oauthFlowId: null,
     oauthPollTimer: null,
     jobPollTimer: null,
@@ -79,6 +82,10 @@
   }
 
   function selectTv(tv) {
+    if ($("manualIp").value.trim() !== tv.ip) $("reinstallMismatch").checked = false;
+    if (state.pendingUninstallTvIp && state.pendingUninstallTvIp !== tv.ip) {
+      closeUninstallConfirm();
+    }
     state.selectedTv = tv;
     $("manualIp").value = tv.ip;
     showUpdateChoice();
@@ -309,7 +316,19 @@
     state.jobPollTimer = setInterval(poll, 700);
   }
 
+  // An author mismatch can erase local data. A prior opt-in belongs only to the
+  // specific TV and signing profile, even if autofill did not dispatch input.
+  function allowReinstall(tvIp) {
+    const choice = state.reinstallChoice;
+    const box = $("reinstallMismatch");
+    if (!choice || choice.ip !== tvIp || choice.profile !== $("profileName").value.trim()) {
+      box.checked = false;
+    }
+    return box.checked;
+  }
+
   async function onInstallRelease() {
+    closeUninstallConfirm();
     const tvIp = $("manualIp").value.trim();
     if (!tvIp) return alert("Enter or select a TV IP in Step 1 first.");
     const res = await apiJson("./api/install", "POST", {
@@ -319,19 +338,20 @@
       tag: $("releaseTag").value.trim() || null,
       autoUpdates: $("autoUpdates").checked,
       noLaunch: $("noLaunch").checked,
-      reinstallOnAuthorMismatch: $("reinstallMismatch").checked,
+      reinstallOnAuthorMismatch: allowReinstall(tvIp),
     });
     startJobPolling(res.jobId);
   }
 
   async function onUploadLocalTpk(file) {
+    closeUninstallConfirm();
     const tvIp = $("manualIp").value.trim();
     if (!tvIp) return alert("Enter or select a TV IP in Step 1 first.");
     const qs = new URLSearchParams({
       tvIp,
       profile: ($("profileName").value || "default").trim(),
       noLaunch: String($("noLaunch").checked),
-      reinstallOnAuthorMismatch: String($("reinstallMismatch").checked),
+      reinstallOnAuthorMismatch: String(allowReinstall(tvIp)),
     });
     const resp = await apiFetch(`./api/install?${qs.toString()}`, {
       method: "POST",
@@ -357,6 +377,7 @@
   }
 
   async function onLaunch() {
+    closeUninstallConfirm();
     const tvIp = $("manualIp").value.trim();
     if (!tvIp) return alert("Select a TV IP first.");
     try {
@@ -367,15 +388,67 @@
     }
   }
 
+  function closeUninstallConfirm(restoreFocus = false) {
+    state.pendingUninstallTvIp = null;
+    const panel = $("uninstallConfirmPanel");
+    if (panel) {
+      panel.classList.add("hidden");
+    }
+    if (restoreFocus) {
+      $("uninstallBtn")?.focus();
+    }
+  }
+
   async function onUninstall() {
+    if (state.uninstallInFlight) return;
     const tvIp = $("manualIp").value.trim();
-    if (!tvIp) return alert("Select a TV IP first.");
-    if (!confirm(`Uninstall Herald from ${tvIp}?`)) return;
+    if (!tvIp) {
+      closeUninstallConfirm();
+      return alert("Select a TV IP first.");
+    }
+    const panel = $("uninstallConfirmPanel");
+    const title = $("uninstallConfirmTitle");
+    const warning = $("uninstallConfirmWarning");
+    const cancelBtn = $("uninstallCancelBtn");
+    if (!panel || !title || !warning?.textContent.trim() || !cancelBtn) {
+      return;
+    }
+    state.pendingUninstallTvIp = tvIp;
+    title.textContent = `Uninstall Herald from ${tvIp}?`;
+    panel.classList.remove("hidden");
+    cancelBtn.focus();
+  }
+
+  async function confirmUninstall() {
+    if (state.uninstallInFlight) return;
+    const tvIp = state.pendingUninstallTvIp;
+    if (!tvIp || tvIp !== $("manualIp").value.trim()) {
+      closeUninstallConfirm();
+      return;
+    }
+    const confirmBtn = $("uninstallConfirmBtn");
+    const cancelBtn = $("uninstallCancelBtn");
+    const uninstallBtn = $("uninstallBtn");
+    state.uninstallInFlight = true;
+    if (confirmBtn) confirmBtn.disabled = true;
+    if (cancelBtn) cancelBtn.disabled = true;
+    if (uninstallBtn) uninstallBtn.disabled = true;
+    let succeeded = false;
     try {
       await apiJson("./api/tv/uninstall", "POST", { tvIp });
-      alert("Uninstalled Herald from TV.");
+      succeeded = true;
     } catch (err) {
       alert(`Uninstall failed: ${err.message}`);
+    } finally {
+      state.uninstallInFlight = false;
+      if (confirmBtn) confirmBtn.disabled = false;
+      if (cancelBtn) cancelBtn.disabled = false;
+      if (uninstallBtn) uninstallBtn.disabled = false;
+    }
+    if (succeeded) {
+      closeUninstallConfirm(true);
+      refreshAutomaticUpdates();
+      alert("Uninstalled Herald from TV.");
     }
   }
 
@@ -506,8 +579,18 @@
         alert(`Export failed: ${err.message}`);
       }
     });
+    $("reinstallMismatch").checked = false;
+    $("reinstallMismatch").addEventListener("change", (event) => {
+      state.reinstallChoice = event.target.checked
+        ? { ip: $("manualIp").value.trim(), profile: $("profileName").value.trim() } : null;
+    });
+    $("profileName").addEventListener("input", () => { $("reinstallMismatch").checked = false; });
     $("manualIp").addEventListener("input", () => {
       const typed = $("manualIp").value.trim();
+      $("reinstallMismatch").checked = false;
+      if (state.pendingUninstallTvIp && state.pendingUninstallTvIp !== typed) {
+        closeUninstallConfirm();
+      }
       if (state.selectedTv && state.selectedTv.ip !== typed) {
         state.selectedTv = null;
         renderTvList();
@@ -527,6 +610,16 @@
     });
     $("launchBtn").addEventListener("click", onLaunch);
     $("uninstallBtn").addEventListener("click", onUninstall);
+    $("uninstallCancelBtn").addEventListener("click", () => {
+      if (!state.uninstallInFlight) closeUninstallConfirm(true);
+    });
+    $("uninstallConfirmBtn").addEventListener("click", confirmUninstall);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && state.pendingUninstallTvIp && !state.uninstallInFlight) {
+        e.preventDefault();
+        closeUninstallConfirm(true);
+      }
+    });
     loadInfo().catch((e) => { $("modeBadge").textContent = `Error: ${e.message}`; });
   });
 })();

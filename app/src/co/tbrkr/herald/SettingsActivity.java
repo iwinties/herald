@@ -103,6 +103,7 @@ public final class SettingsActivity extends Activity {
     private int proSessionGen, proConsecutiveErrors;
     private long proDeadlineElapsedMs, proMaxDeadlineElapsedMs;
     private Entitlements fallbackEntitlements;
+    private FreePolicy settingsPolicy = FreePolicy.CURRENT;
     private PlayStore playStore;
     private String playPrice;
     private String playStatus;
@@ -110,9 +111,190 @@ public final class SettingsActivity extends Activity {
     private boolean playActivating;
     private boolean playRestoreRequested;
 
+    private ShowcasePolicy.Launch settingsLaunch;
+    private long openingUntil;
+    private boolean ownershipChecked;
+    private FrameLayout demoPanel;
+    private Dialog previewDialog;
+    private MenuSample menuSample;
+    private View demoFocus, settingsFrame;
+    private HeraldService demoOwner;
+    private final Runnable endDemo = this::closeDemo;
+
+    private void beginSettingsLaunch(Bundle state) {
+        Intent intent = getIntent();
+        boolean direct = intent != null && SettingsModel.explicitLaunch(state == null,
+                Intent.ACTION_MAIN.equals(intent.getAction()),
+                intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER) || intent.hasCategory(Intent.CATEGORY_LAUNCHER),
+                intent.getData() != null || intent.getSelector() != null ||
+                (intent.getFlags() & (Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY | Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT)) != 0);
+        settingsLaunch = new ShowcasePolicy.Launch(direct && HeraldService.instance() != null);
+        openingUntil = SystemClock.elapsedRealtime() + 1000;
+    }
+
+    @Override public void onUserInteraction() {
+        super.onUserInteraction();
+        settingsLaunch.cancel();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (!focus) {
+            settingsLaunch.cancel();
+            // A voluntary preview is a dialog with its own focused window.
+            if (demoPanel != null) closeDemo();
+        } else considerDemo();
+    }
+
+    @Override protected void onPause() {
+        settingsLaunch.cancel();
+        closeDemo();
+        super.onPause();
+    }
+
+    private boolean clearForDemo() {
+        return started && receiving && !isFinishing() && hasWindowFocus() && section == 0
+                && service != null && service == HeraldService.instance() && !resumedOnOpen
+                && !HeraldService.startPending && !HeraldService.startRefused && !settingsPolicy.repair
+                && !getSharedPreferences("herald", MODE_PRIVATE).getBoolean("start_error", false)
+                && proCode == null && !proBusy && !playActivating && !playRestoreRequested && !playUnavailable
+                && playStatus == null && (!Entitlements.isPlayBuild() || ownershipChecked)
+                && service.clearForShowcase();
+    }
+
+    private void considerDemo() {
+        if (!hasWindowFocus() || demoPanel != null) return;
+        // Resolve ownership during the initial window opening only. A delayed store callback,
+        // user input, a cancellation or a return from another screen never schedules a prompt.
+        if (SystemClock.elapsedRealtime() > openingUntil) settingsLaunch.cancel();
+        if (Entitlements.isPlayBuild() && !ownershipChecked) return;
+        int index = settingsLaunch.take(service == null ? null : service.showcase,
+                System.currentTimeMillis() / 1000L, this::clearForDemo);
+        if (index < 0) return;
+        demoOwner = service;
+        demoOwner.showcaseInterrupted = endDemo;
+        if (!clearForDemo()) { closeDemo(); return; }
+        demoFocus = getCurrentFocus();
+        FrameLayout host = findViewById(android.R.id.content);
+        FrameLayout panel = demoPanel = new FrameLayout(this);
+        panel.setBackgroundColor(0xff0b1018);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(cardBox(0xff1b2a3b, 0xff0f1825, 0x665797ae, .025f));
+        int pad = sh(.04f);
+        card.setPadding(pad, pad, pad, pad);
+        String[] scene = getResources().getStringArray(R.array.showcase_scenes);
+        int offset = SettingsModel.sceneLine(index, 0);
+        heading(card, "HERALD PRO   ·   " + (index + 1) + " / 3", .021f, GOLD_LIGHT, true);
+        heading(card, scene[offset], .048f, TEXT, true).setPadding(0, sh(.012f), 0, 0);
+        heading(card, scene[offset + 1], .026f, TEXT, false);
+        TextView picture = heading(card, getString(R.string.tips_sample), .026f, 0xff9ee5ef, true);
+        picture.setGravity(Gravity.CENTER);
+        picture.setBackground(shape(0xff0b141e, false));
+        LinearLayout.LayoutParams area = new LinearLayout.LayoutParams(-1, sh(.125f));
+        area.topMargin = area.bottomMargin = sh(.018f);
+        picture.setLayoutParams(area);
+        if (settingsPolicy.existing) heading(card, getString(R.string.tips_kept), .021f, MUTED, false);
+        Button keep = button(card, getString(R.string.tips_continue));
+        keep.setOnClickListener(v -> closeDemo());
+        button(card, getString(R.string.tips_try)).setOnClickListener(v -> {
+            if (!clearForDemo()) { closeDemo(); return; }
+            // Text frames only. No real HUD, audio, stream, notification or remote action.
+            picture.animate().cancel();
+            if (sceneStep != null) picture.removeCallbacks(sceneStep);
+            sceneStep = new Runnable() {
+                int step;
+                public void run() {
+                    if (demoPanel != panel) return;
+                    if (!clearForDemo()) { closeDemo(); return; }
+                    picture.setText(step < 3 ? scene[offset + 2 + step] : getString(R.string.tips_sample));
+                    picture.setAlpha(.62f);
+                    picture.animate().alpha(1f).setDuration(220).start();
+                    if (++step <= 3) picture.postDelayed(this, step == 3 ? 3400 : 3300);
+                }
+            };
+            sceneStep.run();
+        });
+        button(card, getString(R.string.tips_unlock)).setOnClickListener(v -> {
+            boolean ready = clearForDemo();
+            closeDemo();
+            if (ready) openHeraldProSection(false);
+        });
+        button(card, getString(R.string.restore)).setOnClickListener(v -> {
+            boolean ready = clearForDemo();
+            closeDemo();
+            if (!ready) return;
+            openHeraldProSection(!Entitlements.isPlayBuild());
+            if (Entitlements.isPlayBuild()) restorePlay();
+        });
+        button(card, getString(R.string.tips_never)).setOnClickListener(v -> {
+            if (demoOwner != null && !demoOwner.showcase.setReminders(false)) feedback(getString(R.string.tips_failed));
+            closeDemo();
+        });
+        panel.addView(card, new FrameLayout.LayoutParams(Math.min(sh(1.14f),
+                (int)(getResources().getDisplayMetrics().widthPixels * .92f)), -2, Gravity.CENTER));
+        if (!clearForDemo()) { closeDemo(); return; }
+        settingsFrame.setVisibility(View.INVISIBLE);
+        host.addView(panel);
+        keep.requestFocus();
+    }
+
+    private Runnable sceneStep;
+
+    /** Only promotional dialogs yield to a real event. Leave editors, drafts and checkout alone. */
+    private void watchPreview(Dialog dialog) {
+        settingsLaunch.cancel();
+        if (previewDialog != null) closeDemo();
+        previewDialog = dialog;
+        dialog.setOnDismissListener(ignored -> {
+            // Dismiss callbacks can arrive after switching from the gallery to the sample room.
+            if (previewDialog == dialog) closeDemo();
+        });
+        demoOwner = HeraldService.instance();
+        if (demoOwner != null) {
+            demoOwner.showcaseInterrupted = endDemo;
+            if (demoOwner.previewInterrupted()) closeDemo();
+        }
+    }
+
+    private boolean currentPreview(Dialog dialog) {
+        return dialog != null && dialog == previewDialog && dialog.isShowing()
+                && demoOwner == HeraldService.instance() && (demoOwner == null || !demoOwner.previewInterrupted());
+    }
+
+    private void closeDemo() {
+        if (demoOwner != null && demoOwner.showcaseInterrupted == endDemo) demoOwner.showcaseInterrupted = null;
+        demoOwner = null;
+        if (menuSample != null) {
+            menuSample.reset();
+            menuSample = null;
+        }
+        Dialog dialog = previewDialog;
+        previewDialog = null;
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+        if (demoPanel == null) return;
+        if (demoPanel.getParent() != null) ((FrameLayout)demoPanel.getParent()).removeView(demoPanel);
+        demoPanel = null;
+        sceneStep = null;
+        settingsFrame.setVisibility(View.VISIBLE);
+        if (demoFocus == null || !demoFocus.requestFocus()) tabs.get(section).requestFocus();
+        demoFocus = null;
+    }
+
+    private void restorePlay() {
+        playRestoreRequested = true;
+        playStatus = getString(R.string.play_check);
+        render(0);
+        if (playStore == null) startPlayStore();
+        else playStore.queryOwned();
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        beginSettingsLaunch(state);
         Entitlements.setPlayBuild(HeraldService.readPlayBuildFlag(this));
+        try { settingsPolicy = HeraldService.readPolicy(this); }
+        catch (java.io.IOException unavailable) { /* Setup offers a retry. */ }
         receiving = HeraldService.receiving(this);
         section = state == null ? 0 : Math.max(0, SettingsModel.SECTIONS.indexOf(state.getString("sectionName")));
         if (state != null && SettingsModel.INTEGRATIONS.contains(state.getString("integration")))
@@ -291,6 +473,7 @@ public final class SettingsActivity extends Activity {
             });
         }
         rendering = true;
+        settingsFrame = frame;
         setContentView(frame);
         refreshChrome();
         tabs.get(section).requestFocus();
@@ -332,6 +515,7 @@ public final class SettingsActivity extends Activity {
     @Override public void onResume() {
         super.onResume();
         fallbackEntitlements = null;
+        ownershipChecked = false;
         if (Entitlements.isPlayBuild()) {
             if (playStore == null) {
                 startPlayStore();
@@ -369,6 +553,8 @@ public final class SettingsActivity extends Activity {
 
             @Override public void onUnavailable(int responseCode) {
                 if (playStore != loaded) return;
+                settingsLaunch.cancel();
+                closeDemo();
                 playUnavailable = true;
                 playPrice = null;
                 playRestoreRequested = false;
@@ -377,6 +563,9 @@ public final class SettingsActivity extends Activity {
 
             @Override public void onOwned(List<PlayStore.Owned> owned, boolean fromPurchaseFlow) {
                 if (playStore != loaded) return;
+                ownershipChecked = owned != null && owned.isEmpty() && !fromPurchaseFlow && !playRestoreRequested;
+                if (ownershipChecked) considerDemo();
+                else { settingsLaunch.cancel(); closeDemo(); }
                 boolean restore = playRestoreRequested;
                 playRestoreRequested = false;
                 // onResume after the purchase sheet can report the same purchase again.
@@ -423,6 +612,8 @@ public final class SettingsActivity extends Activity {
 
             @Override public void onCanceled() {
                 if (playStore != loaded) return;
+                settingsLaunch.cancel();
+                closeDemo();
                 playRestoreRequested = false;
                 playStatus = null;
                 if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
@@ -430,6 +621,8 @@ public final class SettingsActivity extends Activity {
 
             @Override public void onError(int responseCode) {
                 if (playStore != loaded) return;
+                settingsLaunch.cancel();
+                closeDemo();
                 playRestoreRequested = false;
                 playStatus = getString(R.string.play_error, responseCode);
                 if (isHeraldProSection()) render(rows.indexOfChild(rows.getFocusedChild()));
@@ -458,7 +651,10 @@ public final class SettingsActivity extends Activity {
     private Boolean setupListenerConnected;
     private final Runnable poll = new Runnable() {
         public void run() {
+            if (demoPanel != null && !clearForDemo()) closeDemo();
             HeraldService current = HeraldService.instance();
+            if (previewDialog != null && !currentPreview(previewDialog)) closeDemo();
+            if (menuSample != null && !menuSample.ready()) closeDemo();
             boolean on = HeraldService.receiving(SettingsActivity.this);
             boolean error = HeraldService.startRefused || getSharedPreferences("herald", MODE_PRIVATE).getBoolean("start_error", false);
             String status = Setup.receivingStatus(on, HeraldService.startPending, error);
@@ -499,6 +695,7 @@ public final class SettingsActivity extends Activity {
 
     @Override public void onBackPressed() { back(); }
     private void back() {
+        if (demoPanel != null) { closeDemo(); return; }
         if (liveLookOverlay != null) { dismissLookPreview(); return; }
         if (testCard != null && testCard.dismiss()) return;
         if (pickingLook) {
@@ -883,7 +1080,9 @@ public final class SettingsActivity extends Activity {
             }
             if (posLabel != null) {
                 LinearLayout pos = accentCtaButton(btnRow, posGold ? "mdi:qrcode-scan" : null, posLabel, posGold, () -> {
-                    if (holder[0] != null) holder[0].dismiss();
+                    if (holder[0] == null || !holder[0].isShowing()) return;
+                    if (previewDialog == holder[0] && !currentPreview(holder[0])) { closeDemo(); return; }
+                    holder[0].dismiss();
                     if (onPos != null) onPos.run();
                 });
                 pos.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.054f)));
@@ -898,6 +1097,257 @@ public final class SettingsActivity extends Activity {
                 : (secondaryBtn != null ? secondaryBtn : primaryBtn);
         presentFramelessDialog(dialog, width, toFocus);
         return dialog;
+    }
+
+    /** Inline examples stay inside their menu. No receiver operation, saved draft or reminder is involved. */
+    private final class MenuSample implements Runnable {
+        final Dialog dialog;
+        final HeraldService owner;
+        final LinearLayout options;
+        final TextView caption;
+        final String[] scenes = getResources().getStringArray(R.array.showcase_scenes);
+        boolean home;
+        int index;
+        long start;
+
+        MenuSample(Dialog dialog, HeraldService owner, LinearLayout body, int... choices) {
+            this.dialog = dialog;
+            this.owner = owner;
+            options = new LinearLayout(SettingsActivity.this);
+            options.setOrientation(LinearLayout.VERTICAL);
+            body.addView(options, 1, new LinearLayout.LayoutParams(-1, -2));
+            for (int scene : choices) {
+                String title = scenes[SettingsModel.sceneLine(scene, 0)];
+                Button b = button(options, getString(R.string.tips_try) + "  ·  " + title + "  ·  Pro  10 s");
+                b.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.021f));
+                b.setOnClickListener(v -> {
+                    if (!ready()) return;
+                    closeDemo();
+                    menuSample = this;
+                    demoOwner = owner;
+                    owner.showcaseInterrupted = endDemo;
+                    index = scene;
+                    start = SystemClock.elapsedRealtime();
+                    run();
+                });
+            }
+            caption = heading(options, getString(R.string.tips_sample), .020f, 0xff9ee5ef, true);
+            caption.setGravity(Gravity.CENTER);
+            caption.setBackground(shape(0xff0b141e, false));
+            caption.setLayoutParams(new LinearLayout.LayoutParams(-1, sh(.066f)));
+            options.setVisibility(View.GONE);
+        }
+
+        boolean ready() {
+            return home && dialog.isShowing() && started && !isFinishing() && owner == HeraldService.instance()
+                    && !settingsPolicy.repair && activeEntitlements().knownFree() && !owner.previewInterrupted();
+        }
+        void refresh(String page) {
+            home = "home".equals(page);
+            boolean visible = ready();
+            if (!visible && menuSample == this) closeDemo();
+            options.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+        void reset() {
+            main.removeCallbacks(this);
+            caption.setText(R.string.tips_sample);
+        }
+        @Override public void run() {
+            if (menuSample != this) return;
+            long elapsed = SystemClock.elapsedRealtime() - start;
+            int frame = ShowcasePolicy.sceneFrame(elapsed);
+            if (frame < 0 || !ready()) { closeDemo(); return; }
+            caption.setText(scenes[SettingsModel.sceneLine(index, frame + 2)]);
+            main.postDelayed(this, (frame == 2 ? 10_000 : (frame + 1) * 3300) - elapsed);
+        }
+    }
+
+    // The TV editor works with a D-pad and touch. Clock/source changes refresh
+    // the heading without moving focus or silently discarding an unsaved draft.
+    private void viewingMode() {
+        HeraldService owner = service;
+        if (owner == null) return;
+        ViewingEditor editor = owner.viewingEditor();
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView status = heading(body, "", .020f, 0xff93e8d0, false);
+        status.setPadding(0, 0, 0, sh(.012f));
+        View preview = new View(this) {
+            final android.graphics.Paint ink = new android.graphics.Paint();
+            @Override protected void onDraw(android.graphics.Canvas canvas) {
+                Map<String,Object> p = editor.preview();
+                if (p == null) return;
+                int w = getWidth(), h = getHeight();
+                canvas.drawColor(0xff102039);
+                ink.setColor(0xffefae56);
+                for (Object item : (List<?>)p.get("zones")) {
+                    Map<?,?> z = (Map<?,?>)item;
+                    float left = w * ((Number)z.get("x")).floatValue() / 100;
+                    float top = h * ((Number)z.get("y")).floatValue() / 100;
+                    canvas.drawRect(left, top, left + w * ((Number)z.get("w")).floatValue() / 100,
+                            top + h * ((Number)z.get("h")).floatValue() / 100, ink);
+                }
+                ink.setColor(0xff68d8c3);
+                canvas.drawRect(0, h * (100 - ((Number)p.get("safe_bottom")).floatValue()) / 100, w, h, ink);
+            }
+        };
+        LinearLayout.LayoutParams screen = new LinearLayout.LayoutParams(sh(.288f), sh(.162f));
+        screen.gravity = Gravity.CENTER_HORIZONTAL;
+        screen.bottomMargin = sh(.012f);
+        body.addView(preview, screen);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, sh(.43f)));
+        LinearLayout card = dialogCard(getString(R.string.view_title), false, body);
+        Dialog dialog = createFramelessDialog(card);
+        MenuSample examples = new MenuSample(dialog, owner, body, 0, 1);
+        class Menu implements Runnable {
+            String drawn;
+            void choose(String key, int delta) {
+                if (menuSample == examples) closeDemo();
+                if (service != owner || !editor.press(key, delta)) { dialog.dismiss(); return; }
+                draw(drawn.equals(editor.page()) ? key : null);
+            }
+            void draw(String focus) {
+                list.removeAllViews();
+                List<ViewingEditor.Row> entries = editor.rows();
+                drawn = editor.page();
+                status.setText(editor.status());
+                examples.refresh(drawn);
+                preview.setVisibility(editor.preview() == null ? View.GONE : View.VISIBLE);
+                preview.invalidate();
+                View target = null;
+                for (ViewingEditor.Row row : entries) {
+                    Button b = button(list, row.label + "    ·    " + row.value);
+                    if (target == null || row.key.equals(focus)) target = b;
+                    b.setOnClickListener(v -> choose(row.key, 1));
+                    b.setOnKeyListener((v, code, event) -> {
+                        if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                        if (event.getAction() == KeyEvent.ACTION_DOWN && row.adjustable())
+                            choose(row.key, code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                        return true;
+                    });
+                }
+                if (target != null) target.requestFocus();
+            }
+            @Override public void run() {
+                if (!dialog.isShowing()) return;
+                if (service != owner || isFinishing() || isDestroyed()) { dialog.dismiss(); return; }
+                List<ViewingEditor.Row> entries = editor.rows();
+                boolean stale = !editor.page().equals(drawn) || entries.size() != list.getChildCount();
+                for (int i = 0; !stale && i < entries.size(); i++) {
+                    ViewingEditor.Row row = entries.get(i);
+                    stale = !(row.label + "    ·    " + row.value).contentEquals(((Button)list.getChildAt(i)).getText());
+                }
+                if (stale) draw(null);
+                else {
+                    status.setText(editor.status());
+                    examples.refresh(editor.page());
+                }
+                main.postDelayed(this, 1000);
+            }
+        }
+        Menu menu = new Menu();
+        dialog.setOnKeyListener((d, code, event) -> {
+            if (code != KeyEvent.KEYCODE_BACK) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) menu.choose("back", 1);
+            return true;
+        });
+        dialog.setOnDismissListener(d -> {
+            main.removeCallbacks(menu);
+            if (menuSample == examples) closeDemo();
+        });
+        presentFramelessDialog(dialog, Math.round(getResources().getDisplayMetrics().widthPixels * .58f), null);
+        menu.draw(null);
+        main.postDelayed(menu, 1000);
+    }
+
+    private void cameraTours() {
+        HeraldService owner = service;
+        if (owner == null) return;
+        TourEditor editor = owner.tourEditor();
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        TextView status = heading(body, "", .020f, 0xff93e8d0, false);
+        status.setPadding(0, 0, 0, sh(.012f));
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFocusable(false);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(list);
+        body.addView(scroll, new LinearLayout.LayoutParams(-1, sh(.50f)));
+        LinearLayout card = dialogCard("Camera tours", false, body);
+        Dialog dialog = createFramelessDialog(card);
+        MenuSample examples = new MenuSample(dialog, owner, body, 2);
+        class Menu implements Runnable {
+            String drawn;
+            void choose(String key, int delta) {
+                if (menuSample == examples) closeDemo();
+                if (service != owner || !editor.press(key, delta)) { dialog.dismiss(); return; }
+                draw(drawn != null && drawn.equals(editor.page()) ? key : null);
+            }
+            void draw(String focus) {
+                list.removeAllViews();
+                List<TourEditor.Row> entries = editor.rows();
+                drawn = editor.page();
+                status.setText(editor.status());
+                examples.refresh(drawn);
+                View target = null;
+                for (TourEditor.Row row : entries) {
+                    Button b = button(list, row.label + "    ·    " + row.value);
+                    if (target == null || row.key.equals(focus)) target = b;
+                    b.setOnClickListener(v -> {
+                        if (row.needsTextInput()) {
+                            edit("Tour name", editor.draftName(), false, nextName -> {
+                                editor.setDraftName(nextName);
+                                draw(row.key);
+                            });
+                        } else {
+                            choose(row.key, 1);
+                        }
+                    });
+                    b.setOnKeyListener((v, code, event) -> {
+                        if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+                        if (event.getAction() == KeyEvent.ACTION_DOWN && row.adjustable())
+                            choose(row.key, code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                        return true;
+                    });
+                }
+                if (target != null) target.requestFocus();
+            }
+            @Override public void run() {
+                if (!dialog.isShowing()) return;
+                if (service != owner || isFinishing() || isDestroyed()) { dialog.dismiss(); return; }
+                List<TourEditor.Row> entries = editor.rows();
+                boolean stale = !editor.page().equals(drawn) || entries.size() != list.getChildCount();
+                for (int i = 0; !stale && i < entries.size(); i++) {
+                    TourEditor.Row row = entries.get(i);
+                    stale = !(row.label + "    ·    " + row.value).contentEquals(((Button) list.getChildAt(i)).getText());
+                }
+                if (stale) draw(null);
+                else {
+                    status.setText(editor.status());
+                    examples.refresh(editor.page());
+                }
+                main.postDelayed(this, 1000);
+            }
+        }
+        Menu menu = new Menu();
+        dialog.setOnKeyListener((d, code, event) -> {
+            if (code != KeyEvent.KEYCODE_BACK) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) menu.choose("back", 1);
+            return true;
+        });
+        dialog.setOnDismissListener(d -> {
+            main.removeCallbacks(menu);
+            if (menuSample == examples) closeDemo();
+        });
+        presentFramelessDialog(dialog, Math.round(getResources().getDisplayMetrics().widthPixels * .58f), null);
+        menu.draw(null);
+        main.postDelayed(menu, 1000);
     }
 
     private void showStyledListDialog(String title, String[] labels, boolean[] proFlags, int selectedIndex,
@@ -964,11 +1414,11 @@ public final class SettingsActivity extends Activity {
         hl.setPadding(0, 0, 0, sh(.010f));
 
         String[] perks = new String[]{
-                "Dashboards, web cards and live Metrics over your show",
-                "Up to 10 Quick Controls, two-column grid, two actions per tile and live adjustments",
-                "Up to 16 remote keys with press, hold and double-press actions plus Home and Back commands",
-                "Camera actions (up to 6 buttons per camera) and automatic motion follow",
-                "All " + Look.BUILTIN_IDS.size() + " Looks, animated backgrounds, custom typography, patterns and button styles"
+                getString(R.string.pro_dash_info),
+                getString(R.string.pro_controls_info),
+                getString(R.string.pro_camera_info),
+                getString(R.string.pro_remote_info),
+                getString(R.string.pro_looks_info)
         };
         for (String perk : perks) {
             LinearLayout item = new LinearLayout(this);
@@ -1006,14 +1456,19 @@ public final class SettingsActivity extends Activity {
         plBtnLp.rightMargin = sh(.010f);
         previewLooks.setLayoutParams(plBtnLp);
         previewLooks.setOnClickListener(v -> {
-            if (upgradeDialog[0] != null) upgradeDialog[0].dismiss();
+            if (!currentPreview(upgradeDialog[0])) return;
+            closeDemo();
             previewProShowcase(showcaseStart);
         });
 
         Button demo = button(previewRow, getString(R.string.demo_try));
         demo.setGravity(Gravity.CENTER);
         demo.setLayoutParams(new LinearLayout.LayoutParams(0, sh(.056f), 1f));
-        demo.setOnClickListener(v -> demoRoom());
+        demo.setOnClickListener(v -> {
+            if (!currentPreview(upgradeDialog[0])) return;
+            closeDemo();
+            demoRoom();
+        });
 
         TextView price = new TextView(this);
         price.setText(Entitlements.isPlayBuild()
@@ -1028,8 +1483,9 @@ public final class SettingsActivity extends Activity {
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
 
         upgradeDialog[0] = showStyledDialog("Herald", true, scroll, getString(R.string.not_now),
-                Entitlements.isPlayBuild() ? getString(R.string.view_pro) : getString(R.string.activate_phone), true, true,
+                Entitlements.isPlayBuild() ? getString(R.string.view_pro) : getString(R.string.activate_phone), true, false,
                 () -> openHeraldProSection(!Entitlements.isPlayBuild()));
+        watchPreview(upgradeDialog[0]);
     }
     private void act(Runnable action) {
         try { action.run(); }
@@ -1249,6 +1705,8 @@ public final class SettingsActivity extends Activity {
     private void populate(int focus) {
         cancelPendingLooks();
         rows.removeAllViews();
+        if (HeraldService.policyWarning)
+            note("Herald could not verify this TV’s original Free limits. Check storage and retry setup.");
         setupListenerConnected = null;
         ntfyStatus = null;
         pairingStatus = null;
@@ -1273,6 +1731,8 @@ public final class SettingsActivity extends Activity {
                 break;
             case "Categories": categories(); break;
             case "Display":
+                action(getString(R.string.view_title), this::viewingMode);
+                action("Camera tours", this::cameraTours);
                 groupHeading("Cards");
                 group("display", "max_visible", "night_start", "night_end");
                 groupHeading("HUD & status overlay");
@@ -1525,6 +1985,7 @@ public final class SettingsActivity extends Activity {
             if (toggle != null) toggle.requestFocus();
         }
         if (!open) return;
+        note(settings.lookCapacity());
         action("New Look", this::newLook);
         for (Map.Entry<Look, List<String>> entry : entries) {
             Look look = entry.getKey();
@@ -1689,6 +2150,7 @@ public final class SettingsActivity extends Activity {
         Look look = settings.look(id);
         if (look == null) { editingLook = null; render(0); return; }
         heading(rows, look.name, .028f, TEXT, true);
+        if (!settings.availableLook(id)) note("Saved beyond this TV’s limit. Remove another Look or restore Pro to edit.");
         action("Preview buttons", () -> previewButtons(lookCard(look)));
         lookFields(settings, look, "background", "opacity", "corner", "button_style", "button_shape", "button_spacing", "focus_ring");
         if (!moreOptions()) return;
@@ -2181,7 +2643,7 @@ public final class SettingsActivity extends Activity {
             line(PairingWindow.roleLabel(this, selectedClient.role));
             Auth.Client client = selectedClient;
             action(getString(R.string.remove_client), () -> confirm(getString(R.string.remove_title, client.name), getString(R.string.remove_help),
-                    getString(R.string.remove), () -> { auth.remove(client); selectedClient = null; render(0); }));
+                    getString(R.string.remove), () -> { auth.remove(client); service.onClientRemoved(); selectedClient = null; render(0); }));
             return;
         }
         if (!service.settings().pairingAllowed()) group("pairing", "allowed");
@@ -2195,6 +2657,7 @@ public final class SettingsActivity extends Activity {
         lastPairing = auth.pairedName();
         updatePairing();
         action(getString(R.string.shared_cameras, service.cameraProfiles().summaries().size()), this::phoneCameras);
+        action("Camera tours", this::cameraTours);
         action(getString(R.string.phone_look), this::reviewPhoneLook);
         iphoneAlerts();
         for (Auth.Client c : auth.localClients())
@@ -3101,7 +3564,7 @@ public final class SettingsActivity extends Activity {
             return service.entitlements();
         }
         if (fallbackEntitlements == null) {
-            fallbackEntitlements = new Entitlements(new java.io.File(getFilesDir(), "license.token"));
+            fallbackEntitlements = new Entitlements(new java.io.File(getFilesDir(), "license.token"), null, settingsPolicy);
         }
         return fallbackEntitlements;
     }
@@ -3159,8 +3622,10 @@ public final class SettingsActivity extends Activity {
                 });
             }
         }
-        showStyledDialog(getString(R.string.demo_title), true, body, getString(R.string.close_preview), null, false, false, null);
+        Dialog dialog = showStyledDialog(getString(R.string.demo_title), true, body,
+                getString(R.string.close_preview), null, false, false, null);
         tiles[0].requestFocus();
+        watchPreview(dialog);
     }
 
     private void openHeraldProSection(boolean startQr) {
@@ -3254,7 +3719,8 @@ public final class SettingsActivity extends Activity {
             if (holder[0] != null) holder[0].dismiss();
         });
         dialogSecondaryButton(btnRow, getString(R.string.demo_short), sh(.014f), () -> {
-            if (holder[0] != null) holder[0].dismiss();
+            if (!currentPreview(holder[0])) return;
+            closeDemo();
             demoRoom();
         });
         Button nextBtn = dialogSecondaryButton(btnRow, getString(R.string.next_look), sh(.014f), () -> {
@@ -3268,7 +3734,8 @@ public final class SettingsActivity extends Activity {
                 playBuild ? getString(R.string.view_pro) : getString(R.string.activate_phone),
                 true,
                 () -> {
-                    if (holder[0] != null) holder[0].dismiss();
+                    if (!currentPreview(holder[0])) return;
+                    closeDemo();
                     openHeraldProSection(!playBuild);
                 });
         primaryBtn.setLayoutParams(new LinearLayout.LayoutParams(-2, sh(.054f)));
@@ -3279,6 +3746,7 @@ public final class SettingsActivity extends Activity {
             if (activeScene[0] != null) activeScene[0].arrive();
         });
         presentFramelessDialog(dialog, width, nextBtn);
+        watchPreview(dialog);
     }
 
     private void addProFeatureGrid(boolean unlocked) {
@@ -3355,8 +3823,33 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private void addProFreeFooter(FreePolicy effective) {
+        LinearLayout freeFoot = new LinearLayout(this);
+        freeFoot.setOrientation(LinearLayout.HORIZONTAL);
+        freeFoot.setGravity(Gravity.CENTER_VERTICAL);
+        freeFoot.setBackground(cardBox(0xff131a24, 0xff11161f, 0x1affffff, .013f));
+        freeFoot.setPadding(sh(.020f), sh(.013f), sh(.020f), sh(.013f));
+        LinearLayout.LayoutParams ffp = new LinearLayout.LayoutParams(-1, -2);
+        ffp.topMargin = sh(.016f);
+        View fCheck = IconViews.make(this, "mdi:shield-check", sh(.022f), BLUE, null);
+        if (fCheck != null) {
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(sh(.026f), sh(.026f));
+            flp.rightMargin = sh(.012f);
+            freeFoot.addView(fCheck, flp);
+        }
+        TextView freeTxt = new TextView(this);
+        freeTxt.setText(getString(effective.existing ? R.string.pro_free_existing : R.string.pro_free,
+                effective.buttons(), effective.controls(), effective.chips(), effective.looks()));
+        freeTxt.setTextColor(MUTED);
+        freeTxt.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
+        freeTxt.setLineSpacing(0f, 1.2f);
+        freeFoot.addView(freeTxt, new LinearLayout.LayoutParams(0, -2, 1f));
+        rows.addView(freeFoot, ffp);
+    }
+
     private void heraldPro() {
         Entitlements ent = activeEntitlements();
+        FreePolicy policy = ent.policy != null ? ent.policy : settingsPolicy;
         Map<String, Object> st = ent.status();
         boolean pro = Boolean.TRUE.equals(st.get("pro"));
         if (pro) {
@@ -3409,6 +3902,14 @@ public final class SettingsActivity extends Activity {
             }
             return;
         }
+        if (service != null && service.showcase != null && ShowcasePolicy.ENABLED) {
+            ShowcasePolicy tips = service.showcase;
+            action(getString(tips.reminders() ? R.string.tips_never : R.string.tips_enable), () -> {
+                if (!tips.setReminders(!tips.reminders())) feedback(getString(R.string.tips_failed));
+                else if (tips.reminders()) feedback(getString(R.string.tips_enabled));
+                render(0);
+            });
+        }
         if (Entitlements.isPlayBuild()) {
             LinearLayout hero = new LinearLayout(this);
             hero.setOrientation(LinearLayout.VERTICAL);
@@ -3436,6 +3937,7 @@ public final class SettingsActivity extends Activity {
                         .setPadding(0, sh(.010f), 0, 0);
                 rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
                 addProFeatureGrid(false);
+                addProFreeFooter(policy);
                 return;
             }
             heading(hero, getString(R.string.play_once),
@@ -3472,13 +3974,7 @@ public final class SettingsActivity extends Activity {
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-2, sh(.056f));
             rlp.rightMargin = sh(.014f);
             restoreBtn.setLayoutParams(rlp);
-            restoreBtn.setOnClickListener(v -> {
-                playRestoreRequested = true;
-                playStatus = getString(R.string.play_check);
-                render(0);
-                if (playStore == null) startPlayStore();
-                else playStore.queryOwned();
-            });
+            restoreBtn.setOnClickListener(v -> restorePlay());
 
             Button previewBtn = button(btnRow, getString(R.string.preview_pro));
             previewBtn.setGravity(Gravity.CENTER);
@@ -3487,6 +3983,7 @@ public final class SettingsActivity extends Activity {
             previewBtn.setOnClickListener(v -> previewProShowcase(0));
 
             addProFeatureGrid(false);
+            addProFreeFooter(policy);
             return;
         }
         if (proBusy) {
@@ -3688,27 +4185,7 @@ public final class SettingsActivity extends Activity {
         rows.addView(hero, new LinearLayout.LayoutParams(-1, -2));
 
         addProFeatureGrid(false);
-
-        LinearLayout freeFoot = new LinearLayout(this);
-        freeFoot.setOrientation(LinearLayout.HORIZONTAL);
-        freeFoot.setGravity(Gravity.CENTER_VERTICAL);
-        freeFoot.setBackground(cardBox(0xff131a24, 0xff11161f, 0x1affffff, .013f));
-        freeFoot.setPadding(sh(.020f), sh(.013f), sh(.020f), sh(.013f));
-        LinearLayout.LayoutParams ffp = new LinearLayout.LayoutParams(-1, -2);
-        ffp.topMargin = sh(.016f);
-        View fCheck = IconViews.make(this, "mdi:shield-check", sh(.022f), BLUE, null);
-        if (fCheck != null) {
-            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(sh(.026f), sh(.026f));
-            flp.rightMargin = sh(.012f);
-            freeFoot.addView(fCheck, flp);
-        }
-        TextView freeTxt = new TextView(this);
-        freeTxt.setText(getString(R.string.pro_free));
-        freeTxt.setTextColor(MUTED);
-        freeTxt.setTextSize(TypedValue.COMPLEX_UNIT_PX, sh(.0175f));
-        freeTxt.setLineSpacing(0f, 1.2f);
-        freeFoot.addView(freeTxt, new LinearLayout.LayoutParams(0, -2, 1f));
-        rows.addView(freeFoot, ffp);
+        addProFreeFooter(policy);
     }
 
     private void startProActivation() {

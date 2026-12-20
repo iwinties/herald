@@ -75,5 +75,7 @@ interface Backend {
     Object admissionLock();
     Object checkSpeech(AnnounceSpec spec, boolean journalFull);
     void queueSpeech(Object checked, String job, CardSpec owned, long generation);
+    default void refreshViewing(ViewingPolicy policy) {}
+    default void silenceForViewing() {}
     void stop();
 }

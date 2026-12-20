@@ -16,7 +16,7 @@ Samsung requires Developer Mode to be turned on once per TV via the remote:
 4. Enter **Host PC IP** = the LAN IP of the machine running this installer (your Home Assistant host IP when using the HA Add-on, or your desktop/Docker host IP when running standalone). The installer automatically detects and displays the exact IP to enter.
 5. **Cold-reboot the TV:** hold the remote **Power** button for 5 seconds until the Samsung logo reappears (or unplug power for 10 seconds). A quick standby toggle does not start SDB (`TCP :26101`).
 
-> **Note:** Each free Samsung Account can mint a Distributor certificate covering up to **50 TVs** (1-year validity). When you add another TV later, this installer automatically reuses your existing `author.p12` untouched so in-place upgrades never hit `[118, -22]` Author certificate mismatches.
+> **Original signing identity and in-place upgrades.** Each free Samsung Account can mint a Distributor certificate covering up to **50 TVs** (1-year validity). When you add another TV later, this installer reuses your existing `author.p12` untouched so in-place upgrades keep the same Author certificate and avoid `[118, -22]` Author certificate mismatches. Update in place with your original Author certificate profile to keep the TV's original Free limits, settings and pairings. Export a `.zip` backup of your certificate profile in Step 2 (or with `cert export`) so you can reuse the same Author certificate on another machine. Removing Herald with **Uninstall Herald**, `uninstall`, or the opt-in author-mismatch reinstall option (`--reinstall-on-mismatch`) can erase the TV's original Free limits, settings and pairings. Both the reinstall checkbox and CLI mismatch flag stay off by default, and canceling removal leaves the existing installation intact.
 
 ---
 
@@ -48,7 +48,7 @@ Keep Developer Mode enabled and Herald running on the TV. The installer uses loc
 
 For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
 
-Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
+Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish. Automatic updates always use the in-place update path with your saved Author certificate profile and leave the existing TV app intact if an Author certificate mismatch occurs.
 
 Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
 
@@ -105,18 +105,20 @@ herald-tizen-installer cert import --file ./herald-tizen-cert-default.zip
 
 # 4. Install latest SHA-256 verified release (or a local unsigned .tpk)
 herald-tizen-installer install --tv 192.0.2.50
-herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.3.2-unsigned.tpk
+herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.4.0-unsigned.tpk
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 herald-tizen-installer install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
 
 # 5. Update, sign offline, launch, or uninstall
 herald-tizen-installer update --tv 192.0.2.50
-herald-tizen-installer sign ./HeraldReceiver-0.3.2-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
+herald-tizen-installer sign ./HeraldReceiver-0.4.0-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
 herald-tizen-installer launch --tv 192.0.2.50
 herald-tizen-installer uninstall --tv 192.0.2.50
 ```
 
 Data defaults to `/data` when `/data/options.json` exists, `$HERALD_TIZEN_DATA_DIR` if set, or `~/.config/herald-tizen-installer`.
+
+Updating with `update` or `install` using the original Author certificate profile keeps the TV's original Free limits, settings and pairings. Passing `--reinstall-on-mismatch` or running `uninstall` removes the existing TV app and can erase those local limits, settings and pairings.
 
 ### Option D: Standalone Docker (`network_mode: host`)
 

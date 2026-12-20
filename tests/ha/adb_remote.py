@@ -39,6 +39,43 @@ add device 4: /dev/input/event6
     KEY (0001): KEY_A KEY_BACK
 """
 
+XIAOMI_CAPS = b"""add device 1: /dev/input/event6
+  name:     "virtual-remote"
+  events:
+    KEY (0001): KEY_UP KEY_LEFT KEY_RIGHT KEY_DOWN KEY_BACK KEY_MENU
+                KEY_STOPCD KEY_PAUSECD KEY_SEARCH KEY_WWW KEY_INFO KEY_AUDIO
+                KEY_CHANNELUP KEY_CHANNELDOWN KEY_SUBTITLE KEY_RED
+add device 2: /dev/input/event4
+  name:     "shanwan Android GamePad"
+  events:
+    KEY (0001): BTN_GAMEPAD BTN_EAST BTN_NORTH BTN_WEST
+add device 3: /dev/input/event3
+  name:     "Xiaomi RC Keyboard"
+  events:
+    KEY (0001): KEY_ESC KEY_1 KEY_2 KEY_ENTER KEY_BACKSPACE KEY_SPACE
+add device 4: /dev/input/event2
+  name:     "Xiaomi RC Consumer Control"
+  events:
+    KEY (0001): KEY_UP KEY_LEFT KEY_RIGHT KEY_DOWN KEY_BACK KEY_MENU
+                KEY_VOLUMEUP KEY_VOLUMEDOWN KEY_MUTE KEY_STOPCD KEY_EJECTCD
+                KEY_SHUFFLE KEY_SEARCH KEY_EXIT KEY_WWW KEY_INFO KEY_AUDIO
+                KEY_CHANNELUP KEY_CHANNELDOWN KEY_SUBTITLE KEY_VOICECOMMAND KEY_ASSISTANT
+add device 5: /dev/input/event5
+  name:     "virtual-search"
+  events:
+    KEY (0001): KEY_UP KEY_LEFT KEY_RIGHT KEY_DOWN KEY_BACK KEY_MENU
+                KEY_STOPCD KEY_PAUSECD KEY_SEARCH KEY_WWW KEY_INFO KEY_AUDIO
+add device 6: /dev/input/event0
+  name:     "MTK TV KEYPAD"
+  events:
+    KEY (0001): KEY_ENTER KEY_VOLUMEDOWN KEY_VOLUMEUP KEY_POWER KEY_MENU
+                KEY_CHANNELUP KEY_CHANNELDOWN
+add device 7: /dev/input/event1
+  name:     "MStar Smart TV IR Receiver"
+  events:
+    KEY (0001): KEY_A KEY_B KEY_Z KEY_BACK KEY_MENU KEY_RED KEY_INFO
+"""
+
 
 class Device:
     def __init__(self, inventory=CAPS, port=5557):
@@ -71,8 +108,17 @@ async def exercise(hass, east, west, root):
     from custom_components.herald.const import DOMAIN
     from custom_components.herald.diagnostics import async_get_config_entry_diagnostics
 
-    assert len(remote.KEY_LABELS) == 17 and remote.KEYS == frozenset(remote.KEY_LABELS)
+    assert len(remote.KEY_LABELS) == 39 and remote.KEYS == frozenset(remote.KEY_LABELS)
+    assert len(set(remote.KEY_LABELS.values())) == 39
+    assert len({remote.key_slug(k) for k in remote.KEYS}) == 39
+    for expected_key in (
+        "KEY_STOPCD", "KEY_EJECTCD", "KEY_SHUFFLE", "KEY_SEARCH",
+        "KEY_EXIT", "KEY_WWW", "KEY_INFO", "KEY_AUDIO",
+        "KEY_CHANNELUP", "KEY_SUBTITLE", "KEY_PAUSECD",
+    ):
+        assert expected_key in remote.KEYS, expected_key
     assert remote.key_slug("KEY_VOLUMEUP") == "volumeup"
+    assert remote.key_slug("KEY_STOPCD") == "stopcd"
     try:
         remote.key_slug("KEY_A")
     except ValueError:
@@ -122,9 +168,16 @@ async def exercise(hass, east, west, root):
     for node, keys in [
         ("event32;id", ["KEY_RED"]),
         ("event0", ["KEY_A"]),
+        ("event0", ["KEY_0"]),
+        ("event0", ["KEY_ENTER"]),
+        ("event0", ["KEY_UP"]),
+        ("event0", ["KEY_HOME"]),
+        ("event0", ["KEY_HOMEPAGE"]),
         ("event0", ["KEY_POWER"]),
         ("event0", []),
         ("event0", ["KEY_ASSIST"]),
+        ("event0", ["KEY_ASSISTANT"]),
+        ("event0", ["KEY_VOICECOMMAND"]),
     ]:
         try:
             remote.command(node, keys)
@@ -254,7 +307,41 @@ async def exercise(hass, east, west, root):
     assert len(reset) == 1 and reset[0].keys == {"KEY_MUTE"} and reset[0].name == "CC2"
     assert remote.remove_keys_from_bindings(moved, {"KEY_MENU"})[0].keys == {"KEY_BACK"}
     assert remote.remove_keys_from_bindings(moved, {"KEY_MENU", "KEY_BACK"}) == ()
-    print("PASS split-node discovery, multi-node shell filters, detect_command and binding helpers")
+
+    # Xiaomi-shaped capability report, identity migration, and unique-identity node relocation.
+    mi_found = remote.sources(XIAOMI_CAPS.decode())
+    assert set(mi_found) == {"event0", "event2", "event5", "event6"}
+    assert remote.inventory_stats(XIAOMI_CAPS.decode()) == {
+        "eligible_sources": 4,
+        "skipped_keyboard_sources": 1,
+    }
+    mi_cc = mi_found["event2"]
+    for code in ("KEY_STOPCD", "KEY_EJECTCD", "KEY_SHUFFLE", "KEY_SEARCH", "KEY_EXIT", "KEY_WWW", "KEY_INFO", "KEY_AUDIO"):
+        assert code in mi_cc.keys, code
+    assert "KEY_VOICECOMMAND" not in mi_cc.keys and "KEY_ASSISTANT" not in mi_cc.keys
+
+    migrated = remote.merge_detected_binding(
+        (remote.Binding("event2", mi_cc.identity, frozenset({"KEY_BACK"}), mi_cc.name),),
+        remote.DetectedButton("event7", mi_cc.name, mi_cc.identity, "KEY_INFO"),
+    )
+    assert len(migrated) == 1 and migrated[0].node == "event7" and migrated[0].keys == {"KEY_BACK", "KEY_INFO"}
+
+    b_mi = remote.Binding("event2", mi_cc.identity, frozenset({"KEY_STOPCD", "KEY_INFO"}), mi_cc.name)
+    res_exact, err_exact = remote.resolve_bindings((b_mi,), mi_found)
+    assert err_exact is None and res_exact == (b_mi,)
+
+    swapped_inv = {
+        "event2": mi_found["event6"],
+        "event7": mi_cc,
+    }
+    res_reloc, err_reloc = remote.resolve_bindings((b_mi,), swapped_inv)
+    assert err_reloc is None and len(res_reloc) == 1 and res_reloc[0].node == "event7" and res_reloc[0].keys == b_mi.keys
+
+    dup_inv = {"event7": mi_cc, "event8": mi_cc}
+    assert remote.resolve_bindings((b_mi,), dup_inv) == (None, "source_changed")
+    assert remote.resolve_bindings((b_mi,), {"event2": mi_found["event6"]}) == (None, "source_changed")
+    assert remote.resolve_bindings((b_mi,), {"event6": mi_found["event6"]}) == (None, "source_missing")
+    print("PASS split-node discovery, Xiaomi keys, unique-identity relocation, detect_command and binding helpers")
 
     east.flags.update(edition="play", remote_keys_v1=False)
     entry = await pair(hass, east)
@@ -689,12 +776,80 @@ async def exercise(hass, east, west, root):
         await until(lambda: len(devices) > before and devices[-1].closed and box.adb_remote.last_error == "source_changed")
         assert box.adb_remote.state == "error" and len(devices[-1].commands) == 1
 
+        # Shifted node with the same live identity relocates and keeps listening on event32.
         before = len(devices)
         hass.config_entries.async_update_entry(
             entry, options={**opts, remote.OPTION: dict(legacy_cfg, node="event99")}
         )
+        await until(
+            lambda: len(devices) > before
+            and len(devices[-1].commands) == 2
+            and box.adb_remote.state == "listening"
+        )
+        assert "getevent -ql /dev/input/event32 " in devices[-1].commands[-1]
+        pre_reloc_events = len(events)
+        await devices[-1].queue.put(b"KEY_RED DOWN\nKEY_RED UP\n")
+        await until(lambda: len(events) > pre_reloc_events)
+        assert events[-1]["key"] == "red" and events[-1]["gesture"] == "single_press"
+
+        # Missing node whose identity is also absent fails closed with source_missing.
+        before = len(devices)
+        hass.config_entries.async_update_entry(
+            entry, options={**opts, remote.OPTION: dict(legacy_cfg, node="event99", identity="0" * 64)}
+        )
         await until(lambda: len(devices) > before and devices[-1].closed and box.adb_remote.last_error == "source_missing")
         assert box.adb_remote.state == "error"
+
+        # Xiaomi fixture: physical remote sorted first, KEY_STOPCD detects and emits stopcd, port update relocates shifted node.
+        next_inventory[0] = XIAOMI_CAPS
+        menu_flow = await open_options()
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_manual"})
+        assert flow["step_id"] == "adb_remote_source"
+        src_selector = next(iter(flow["data_schema"].schema.values()))
+        ordered_nodes = [opt["value"] for opt in src_selector.config["options"]]
+        assert ordered_nodes == ["event2", "event0", "event6", "event5"], ordered_nodes
+        await manager.async_configure(flow["flow_id"], {"node": "event2"})
+
+        before_devs = len(devices)
+
+        async def feed_stopcd():
+            await until(lambda: len(devices) > before_devs and len(devices[-1].commands) == 2)
+            await devices[-1].queue.put(b"event2 KEY_STOPCD\n")
+
+        feeder = asyncio.create_task(feed_stopcd())
+        det_mi = await remote.detect_button(box, 5557, timeout_s=5)
+        await feeder
+        assert det_mi == remote.DetectedButton("event2", mi_cc.name, mi_cc.identity, "KEY_STOPCD")
+
+        mi_shifted_cfg = remote.serialize_config(
+            entry.data["host"],
+            5557,
+            [remote.Binding("event9", mi_cc.identity, frozenset({"KEY_STOPCD"}), mi_cc.name)],
+        )
+        before = len(devices)
+        hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: mi_shifted_cfg})
+        await until(
+            lambda: len(devices) > before
+            and len(devices[-1].commands) == 2
+            and box.adb_remote.state == "listening"
+        )
+        assert "getevent -ql /dev/input/event2 " in devices[-1].commands[-1]
+        pre_mi_events = len(events)
+        await devices[-1].queue.put(b"KEY_STOPCD DOWN\nKEY_STOPCD UP\n")
+        await until(lambda: len(events) > pre_mi_events)
+        assert events[-1]["key"] == "stopcd" and events[-1]["gesture"] == "single_press"
+        assert adb_entity_id("stopcd") is not None
+
+        expected_port[0] = 5559
+        menu_flow = await open_options()
+        flow = await manager.async_configure(menu_flow["flow_id"], {"next_step_id": "adb_remote_setup"})
+        flow = await manager.async_configure(flow["flow_id"], {"enabled": True, "port": 5559})
+        assert flow["type"] == "create_entry"
+        assert entry.options[remote.OPTION]["port"] == 5559
+        assert entry.options[remote.OPTION]["bindings"][0]["node"] == "event2"
+        expected_port[0] = 5557
+        next_inventory[0] = CAPS
+        print("PASS Xiaomi detection/events, physical-first source ordering, and identity node relocation")
 
         before = len(devices)
         hass.config_entries.async_update_entry(entry, options={**opts, remote.OPTION: legacy_cfg})

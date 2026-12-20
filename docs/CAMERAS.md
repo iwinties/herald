@@ -1,6 +1,6 @@
 # Cameras and doorbell replies
 
-Show the front door over a movie. Choose **Coming**, **Leave it**, **Expand** or **Dismiss** with the TV remote. Home Assistant can play a sentence on a speaker, turn on a light or run an existing script. The visitor hears a reply only if you set up a speaker or an action that can play it outside.
+Show the front door over a movie. Choose **Expand** and **Dismiss**, or add quick replies such as **Coming** and **Leave it** with the TV remote (2 buttons total on New Free, 4 on Original Free, up to 6 with Pro). Home Assistant can play a sentence on a speaker, turn on a light or run an existing script. The visitor hears a reply only if you set up a speaker or an action that can play it outside.
 
 [Open the Studio YAML editor](https://herald.tbrkr.co/editor.html?mode=yaml) · [Install Herald](HOME_ASSISTANT.md#install) · [Compare camera playback](HOME_ASSISTANT.md#test-a-camera-on-one-tv) · [Google Home, Apple Home & local bridges](GOOGLE_APPLE_HOME.md)
 
@@ -69,12 +69,41 @@ After 15 seconds without confirmation, the TV shows **Reply unconfirmed**. The a
 | TV | Available on a card or monitor |
 |---|---|
 | 0.7.7 and earlier | Up to three buttons. With two blueprint replies, Herald keeps both replies and Dismiss. |
-| 0.7.8+ Free | Two blueprint replies with Expand and Dismiss, or three replies with Dismiss. |
+| New Free | 2 buttons total. Choose Expand and Dismiss, or Dismiss and one reply. |
+| Original Free, including Free receivers from 0.7.8 before the change | 4 total. Use two replies with Expand and Dismiss, or three replies with Dismiss. |
 | 0.7.8+ Pro | Up to six buttons. Each camera in a single or rotating monitor can have its own layout. |
 
-The 0.8.0 blueprints put Expand and Dismiss before the replies so the first OK press is a navigation action. Both count toward the total. If you need Expand on Free, use up to two replies. A fourth reply needs Pro. Custom button lists keep the layout you chose. Four buttons use two rows of two. Five use three above two. Six use three above three. Use the arrows to move between buttons and OK to press one. On a monitor, press Down to enter the actions. The [monitor guide](HOME_ASSISTANT.md#camera-monitors) explains navigation and focus.
+The blueprints put navigation before the replies so the first OK press is a navigation action. Both Expand and Dismiss count. On New Free, the first reply replaces the generated Expand button. A second camera reply would require three buttons including Dismiss. Herald asks you to edit the layout and keeps all requested actions intact. Custom button lists keep the layout you chose. Four buttons use two rows of two. Five use three above two. Six use three above three. Use the arrows to move between buttons and OK to press one. On a monitor, press Down to enter the actions. The [monitor guide](HOME_ASSISTANT.md#camera-monitors) explains navigation and focus.
 
 Use the [doorbell camera wall blueprint](../blueprints/automation/herald/doorbell_camera_wall.yaml) for two to four cameras. Choose a binary sensor or event, then match the settings for **Camera 1**, **Camera 2** and so on to your selected order. Add a short label and an HA action for each button you want. **Camera wall** uses one shared row or grid of buttons. **Browse one at a time** shows the current feed’s own button when configured, which requires Pro. Framing and snapshots are independent for each camera.
+
+## Saved camera tours
+
+**Try it first.** [Three-camera watch](https://herald.tbrkr.co/recipes#watch) is a local, preview-only demo using sample pictures. Step between them, pause the rotation or preview what happens when Pro ends. Manual switching, preload-next on compatible streams and manual pages of up to four cameras are Free.
+
+**On the TV (`0.11.0`, Samsung Tizen `0.4.0` or LG webOS `0.2.0`)**, add cameras under **Pairing & clients → Shared cameras** on Android TV or Fire TV (or via a paired Manager phone on Samsung and LG). Open **Display → Camera tours** (or **Pairing & clients → Camera tours**) on Android TV and Fire TV, **Settings → Camera Tours** on Samsung, or **Settings → Camera tours** on LG. Name a tour and choose the cameras in order. The silent 12-second test leaves the running tour and its position alone. Start a saved tour explicitly from the TV, the HUD or a [Manager phone](COMPANION.md#switch-modes-panels-and-camera-tours).
+
+**In Home Assistant (`0.11.0`)**, open **Configure → Camera tours** for the target TV. Use **Create a camera tour** or **Three-camera watch starter**. Choose the cameras, edit their order, save and use **Copy automation YAML**. Home Assistant stores entity IDs, checks camera access and gets new streams at each start. A tour you create here remains under Home Assistant’s control.
+
+With TV Pro, each collection holds up to 8 tours per TV with 1–16 distinct camera references per tour. Choose **Rotate** for one camera at a time or **Wall** for pages of 1–9 feeds. The interval is 5–600 seconds. Choose a minimized or expanded start. Both start muted. Rotating views can preload compatible streams as resources allow. Walls load on demand.
+
+**If only one camera moves on a Samsung TV**, try setting `transport: push` for each Home Assistant camera in the wall. That sends JPEG frames over the paired connection and avoids asking the TV to decode several movies at once. For full-motion video, try a rotating tour. Herald [preloads compatible feeds](API.md#camera-monitors) without starting a second video decoder on Samsung.
+
+For an existing Home Assistant tour with the ID `watch_three`, try this action on one TV. Replace both IDs with yours.
+
+```yaml
+action: herald.run_camera_tour
+data:
+  entity_id: notify.living_room_tv
+  source: home_assistant
+  tour_id: watch_three
+  action: start
+```
+
+- Use `source: tv` to start a tour saved on the receiver. The two collections are separate. Only one tour runs on a TV at a time.
+- Choose `pause` to freeze automatic changes. Use `previous` or `next` to step manually, `resume` to start a full interval, and `stop` to release the players. The TV won’t restart a tour on boot or when a purchase is restored.
+- For `409 camera missing`, replace the missing camera. For `409 tour inactive`, check the collection, ID and current state. After a timeout, check the TV before starting again.
+- If Pro ends, the running tour drops extra preloads and becomes a muted manual view within the TV’s Free limits. You can still step or stop. [Original Free](MIGRATION.md#keep-your-original-free-limits) keeps ordinary monitor rotation, timed paging, preload-all and up to nine visible cameras. Named tours require Pro on either Free version.
 
 ## Toggle from a remote
 
@@ -102,18 +131,17 @@ data:
   camera_navigation_first: true
   camera_controls:
     - {id: coming, label: Coming}
-    - {id: leave_it, label: Leave it}
   style:
     duration: 30
     camera_header: overlay
     camera_buttons: always
 ```
 
-`camera_controls` adds Expand and Dismiss where supported and sends `card.button` events for your labels. This example alone does not run a reply. Use the blueprint or write an automation for the event. For an explicit layout, use `buttons` instead of `camera_controls`. Never put a service call, credentials or a speech script in a TV button. Home Assistant should own the action.
+On a TV without `camera_crop_v1`, omit `crop`. On a new Free TV the example shows Dismiss and Coming. Original Free and Pro also have room for Expand. The reply sends a `card.button` event. This example alone does not run a reply. Use the blueprint or write an automation for the event. For an explicit layout, use `buttons` instead of `camera_controls`. Never put a service call, credentials or a speech script in a TV button. Home Assistant should own the action.
 
 ## Floating camera icons
 
-[Open the four-button example](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs). Under **HA YAML → Buttons & replies**, choose a layout for a camera card, single or rotating monitor, or camera wall.
+[Open the four-button example for Original Free or Pro](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs). Under **HA YAML → Buttons & replies**, choose a layout for a camera card, single or rotating monitor, or camera wall.
 
 | Layout | On TV |
 |---|---|
@@ -162,7 +190,7 @@ The 0.8.0 integration uses `on_focus` when an earlier TV supports corner icons b
 
 Use **Show on TV** in Studio to switch the example to a notification, single or rotating monitor, wall or chip. Save the generated parts before reloading. Replace both the show action and the automation after changing IDs, reassigning buttons or reordering feeds.
 
-Editing, previewing and copying YAML are free. A Pro TV is required for paid features. **Use Free layout** reduces the layout and keeps the current feed’s controls where possible. Undo restores the original. The Studio import allowance applies to saving shared designs through Home Assistant. Copying YAML does not consume an import. Sample messages, entities and actions stay out of shared design codes.
+Editing, previewing and copying YAML are free. A Pro TV is required for paid features. **Use Free layout** proposes changes for the Free version you selected. Review which buttons, feeds and settings will change before applying it. Undo restores the draft. The Studio import allowance applies to saving shared designs through Home Assistant. Copying YAML does not consume an import. Sample messages, entities and actions stay out of shared design codes.
 
 By default, Studio can save [private examples](PRIVACY.md#private-studio-examples) for the maintainer for up to 30 days, including entity IDs, camera names, button actions, messages, replies and original pattern images. Select **Keep local** before editing if you prefer. Never enter credentials.
 

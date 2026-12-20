@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import RETRYABLE, ApiError, HeraldClient
-from . import adb_remote, button_receipts, camera_actions, camera_health, const, pro, push_stream, webrtc
+from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, pro, push_stream, tours, viewing, webrtc
 from .const import DOMAIN
 from .diagnostics import receiver_status, visible_tv
 from .monitor_setup import MonitorReport
@@ -124,6 +124,7 @@ class Box(DataUpdateCoordinator):
         self.health = ConnectionHealth()
         self.button_receipts = button_receipts.ButtonReceipts()
         self._probe_task = None
+        self._allowance_task = None
         self.camera_events = CameraEvents()
         self.camera_controls = camera_actions.CameraControls()
         self.camera_cards = OrderedDict()
@@ -182,6 +183,8 @@ class Box(DataUpdateCoordinator):
         self._tv_apps_at = 0.0
         self._tv_apps_task = None
         self._last_pro = None
+        self.viewing = viewing.Publisher(self)
+        self.tours = tours.Tours(self)
 
     def clear_receiver_diagnostics(self):
         self.last_receiver_diagnostics = None
@@ -315,6 +318,24 @@ class Box(DataUpdateCoordinator):
                 self.clear_receiver_diagnostics()
             self._track_remote_capability(data, seq)
             self._check_shortcut(data)
+            # Include manual probes and in-place TV upgrades with no license event.
+            previous = self.data if isinstance(self.data, dict) else {}
+            changed = ("allowances_v1" in previous) != ("allowances_v1" in data) or (
+                previous.get("allowances_v1") != data.get("allowances_v1")
+            )
+            try:
+                allowances.resolve(data)
+            except allowances.RefreshRequired:
+                if self.quick_controls:
+                    self.quick_controls.suspend_limits()
+                return True
+            if "pro" in data:
+                observed = data["pro"] is True
+                if self._last_pro is not None and observed != self._last_pro:
+                    self.hass.async_create_task(self._reconcile_observed_tier())
+                elif previous and changed and self.quick_controls:
+                    self.hass.async_create_task(self.quick_controls.async_reload())
+                self._last_pro = observed
             return True
         # An older concurrent status read finished after a newer one: keep self.data on the newer status,
         # but honor any intervening removal, provider switch or capability drop that occurred after the
@@ -592,6 +613,27 @@ class Box(DataUpdateCoordinator):
         else:
             ir.async_delete_issue(self.hass, DOMAIN, self.media_listener_issue_id())
 
+    async def async_refresh_allowances(self):
+        """One shared status read. It cannot initiate ADB repair, restart or a write retry."""
+        if self._allowance_task is None or self._allowance_task.done():
+            self._allowance_task = self.hass.async_create_task(self._read_allowances())
+        return await asyncio.shield(self._allowance_task)
+
+    async def _read_allowances(self):
+        seq = self._begin_status_read()
+        try:
+            async with asyncio.timeout(3):
+                snapshot = await self.request("GET", "status")
+        except (ApiError, TimeoutError, OSError):
+            return False
+        if (self.hass.data[DOMAIN]["boxes"].get(self.device_id) is not self
+                or not isinstance(snapshot, dict)
+                or "allowances_v1" in (self.data or {}) and "allowances_v1" not in snapshot):
+            return False
+        if self._apply_status(seq, snapshot):
+            self.async_set_updated_data(snapshot)
+        return allowances.usable(self)
+
     async def probe_connection(self):
         """Share concurrent checks. A cancelled automation cannot cancel another check."""
         if self._probe_task is None or self._probe_task.done():
@@ -677,13 +719,6 @@ class Box(DataUpdateCoordinator):
             self._check_tv_grants(data)
             if is_non_android_edition(data) or not (self.entry.options or {}).get("adb_update_enabled"):
                 ir.async_delete_issue(self.hass, DOMAIN, self.adb_issue_id())
-            if "pro" in data:
-                observed_pro = bool(data.get("pro"))
-                if self._last_pro is not None and observed_pro != self._last_pro:
-                    self._last_pro = observed_pro
-                    self.hass.async_create_task(self._reconcile_observed_tier())
-                else:
-                    self._last_pro = observed_pro
             if (
                 data.get("tv_control_v1") is True
                 and (not self.tv_apps or (time.monotonic() - self._tv_apps_at) >= 300.0)
@@ -844,13 +879,19 @@ class Box(DataUpdateCoordinator):
                             await self.async_refresh_tv_apps(force=True)
                         if self.quick_controls:
                             self.quick_controls.on_card_ended(None)
-                            await self.quick_controls.async_sync_all(force=True)
+                            if not self.quick_controls.panels.managed:
+                                await self.quick_controls.async_sync_all(force=True)
                     else:
                         self.camera_events.pending.clear()
                     reconcile_due = True
                 else:
                     for event in batch["events"]:
-                        await self.process_event(event)
+                        # After an outage, reconcile the live panel below. Never replay a
+                        # held press or an expired selection from the disconnected interval.
+                        if recovering and (event["type"] == "panel.requested" or
+                                           event["type"] == "chip.button" and "generation" in event):
+                            continue
+                        await self.process_event(event, recovering=recovering)
                         cursor = event["seq"]
                     cursor = batch["seq"]
                 if recovering:
@@ -865,6 +906,7 @@ class Box(DataUpdateCoordinator):
                     pro_retry = await pro.async_reconcile_box(self.hass, self)
                     pro_retry_at = (time.monotonic() + 30.0) if pro_retry else 0.0
                     if self.quick_controls:
+                        await self.quick_controls.panels.reconnect()
                         await self.quick_controls.async_retry_dirty()
                         last_dirty_retry = time.monotonic()
                     reconcile_due = False
@@ -894,7 +936,7 @@ class Box(DataUpdateCoordinator):
                     self.health.backoff = 0
                 delay = min(60, delay * 2)
 
-    async def process_event(self, event):
+    async def process_event(self, event, *, recovering=False):
         # Keep correlation off entity state. Only a fresh kept button may expose it to HA.
         event = dict(event)
         receipt = event.pop("receipt", None)
@@ -904,6 +946,17 @@ class Box(DataUpdateCoordinator):
         event.pop("camera_control", None)
         event.pop("camera_offered_at", None)
         kind = event["type"]
+        if kind == "panel.requested":
+            if self.quick_controls:
+                await self.quick_controls.panels.requested(event)
+            return  # The short-lived request key is private to the controller.
+        if kind == "chip.button" and ("generation" in event or str(event.get("id", "")).startswith("qp_")):
+            if (self.quick_controls and type(event.get("time")) is int
+                    and -5000 <= time.time() * 1000 - event["time"] <= 30000):
+                self.quick_controls.enqueue_chip_button(event)
+            return
+        if not recovering and kind == "viewing.changed" and event.get("mode") in viewing.MODES and self.quick_controls:
+            await self.quick_controls.panels.changed_mode(event["mode"])
         if kind == "video.offer":
             webrtc.start_offer(self, event)
             return

@@ -8,7 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.function.Consumer;
 
 /** Mutations are validated on a candidate, then persisted and published under one lock. */
@@ -23,7 +22,7 @@ final class Settings {
     private Entitlements entitlements = Entitlements.memory(true);
     private Map<String, Object> groups;
     private Map<String, Category> categories = Category.defaults();
-    private Map<String, Look> customLooks = new TreeMap<>();
+    private Map<String, Look> customLooks = new LinkedHashMap<>();
     private Map<String, String> migratedLookIds = Collections.emptyMap();
     private Map<String, String> lookAliases = Collections.emptyMap();
     private boolean discardedStored;
@@ -188,6 +187,20 @@ final class Settings {
     synchronized String categoryId(String id) { return categories.containsKey(id) ? id : "general"; }
     synchronized boolean hasCategory(String id) { return id != null && categories.containsKey(id); }
     synchronized Map<String, Object> display() { return object(groups.get("display"), "display"); }
+    // An active panel overlays only these rendering choices. Saving or exporting unrelated TV
+    // settings must not copy the transient dock into the user's ordinary display defaults.
+    private volatile Map<String,Object> panel = Collections.emptyMap();
+    void panel(Map<String,Object> patch) { panel = patch; }
+    synchronized Map<String,Object> hudDisplay() {
+        Map<String,Object> current = display();
+        Map<String,Object> applied = panel;
+        if (applied.isEmpty() || !entitlements.isPro()) return current;
+        return mergeGroup("display", current, applied, groups, Json.fields(), false, false);
+    }
+    synchronized Map<String,Object> validatePanel(Map<String,Object> patch) {
+        mergeGroup("display", display(), patch, groups, Json.fields(), false, true);
+        return Collections.unmodifiableMap(patch);
+    }
     synchronized String videoDecoder() { return (String) display().get("video_decoder"); }
 
     static boolean isProChipLayout(Object value) {
@@ -195,7 +208,7 @@ final class Settings {
     }
 
     synchronized String chipLayout(String position) {
-        Map<String, Object> d = display();
+        Map<String, Object> d = hudDisplay();
         Object raw = d.get("chip_layouts");
         String resolved = (String) d.get("chip_layout");
         if (raw instanceof Map && position != null) {
@@ -207,7 +220,7 @@ final class Settings {
     }
 
     synchronized String chipDock(String position) {
-        Map<String, Object> d = display();
+        Map<String, Object> d = hudDisplay();
         Object raw = d.get("chip_docks");
         if (raw instanceof Map && position != null) {
             Object perPos = ((Map<?, ?>) raw).get(position);
@@ -217,7 +230,7 @@ final class Settings {
     }
 
     synchronized String chipDockTitle(String position) {
-        Map<String, Object> d = display();
+        Map<String, Object> d = hudDisplay();
         Object raw = d.get("chip_dock_titles");
         if (raw instanceof Map && position != null) {
             Object perPos = ((Map<?, ?>) raw).get(position);
@@ -227,7 +240,7 @@ final class Settings {
     }
 
     synchronized boolean chipDockClock(String position) {
-        Map<String, Object> d = display();
+        Map<String, Object> d = hudDisplay();
         Object raw = d.get("chip_dock_clocks");
         if (raw instanceof Map && position != null) {
             return Boolean.TRUE.equals(((Map<?, ?>) raw).get(position));
@@ -236,7 +249,7 @@ final class Settings {
     }
 
     synchronized String chipDockColor(String position) {
-        Map<String, Object> d = display();
+        Map<String, Object> d = hudDisplay();
         Object raw = d.get("chip_dock_colors");
         if (raw instanceof Map && position != null) {
             Object perPos = ((Map<?, ?>) raw).get(position);
@@ -246,7 +259,7 @@ final class Settings {
     }
 
     synchronized Integer chipDockOpacity(String position) {
-        Map<String, Object> d = display();
+        Map<String, Object> d = hudDisplay();
         Object raw = d.get("chip_dock_opacities");
         if (raw instanceof Map && position != null) {
             Object perPos = ((Map<?, ?>) raw).get(position);
@@ -256,7 +269,7 @@ final class Settings {
     }
 
     synchronized String chipDockTransition(String position) {
-        Map<String, Object> d = display();
+        Map<String, Object> d = hudDisplay();
         Object raw = d.get("chip_dock_transitions");
         if (raw instanceof Map && position != null) {
             Object perPos = ((Map<?, ?>) raw).get(position);
@@ -269,7 +282,42 @@ final class Settings {
         return resolve(categoryId, null, requestStyle);
     }
 
-    private static Map<String, Object> renderedLook(Look look, boolean paid) {
+    synchronized String lookCapacity() {
+        int total = entitlements.isPro() ? 32 : entitlements.policy.looks();
+        return customLooks.size() + " of " + total + " saved custom Looks"
+                + (entitlements.isPro() ? "" : "  ·  " + (phoneImport.isEmpty() ? "Phone import available" : "Phone import used"));
+    }
+
+    synchronized boolean availableLook(String id) {
+        if (entitlements.isPro() || !customLooks.containsKey(id)) return true;
+        int slots = entitlements.policy.looks();
+        for (String stored : customLooks.keySet()) {
+            if (--slots < 0) break;
+            if (stored.equals(id)) return true;
+        }
+        return false;
+    }
+
+    private boolean blockedLook(String id) {
+        return !entitlements.isPro() && (customLooks.containsKey(id)
+                ? !availableLook(id) : customLooks.size() >= entitlements.policy.looks());
+    }
+
+    private void enforceSavedLooks(Map<String,Look> next) {
+        if (entitlements.isPro() || next.size() <= entitlements.policy.looks()) return;
+        List<String> retained = new ArrayList<>(customLooks.keySet());
+        retained.retainAll(next.keySet());
+        if (!retained.equals(new ArrayList<>(next.keySet())))
+            entitlements.requirePro("more than three saved Looks");
+        for (Look look : next.values()) {
+            Look prior = customLooks.get(look.id);
+            if (prior == null || (!availableLook(look.id) && !prior.document().equals(look.document())))
+                entitlements.requirePro("more than three saved Looks");
+        }
+    }
+
+    private Map<String, Object> renderedLook(Look look, boolean paid) {
+        if (!paid && !availableLook(look.id)) return Look.builtin("classic").style;
         if (paid || Entitlements.isFreeLook(look.id)) return look.style;
         return Entitlements.isProBuiltinLook(look.id)
                 ? Look.builtin("classic").style : Entitlements.freeOverrides(look.style);
@@ -340,7 +388,8 @@ final class Settings {
     synchronized List<Map<String, Object>> looks() {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (String id : Look.BUILTIN_IDS) rows.add(Look.builtin(id).row());
-        for (Look look : customLooks.values()) rows.add(look.row());
+        // Preserve the documented API sort without changing which saved IDs survive a downgrade.
+        for (Look look : new java.util.TreeMap<>(customLooks).values()) rows.add(look.row());
         return rows;
     }
 
@@ -356,6 +405,7 @@ final class Settings {
         if (existing != null && !existing.name.equals(look.name)) rule = PhoneLooks.Rule.CONFLICT;
         else if (existing == null && customLooks.size() >= 32) rule = PhoneLooks.Rule.FULL;
         else if (entitlements.isPro()) rule = PhoneLooks.Rule.PRO;
+        else if (blockedLook(look.id)) rule = PhoneLooks.Rule.CAPACITY;
         else {
             try {
                 entitlements.enforceStyle(null, look.style, "this Look");
@@ -377,11 +427,12 @@ final class Settings {
         PhoneLooks.Review current = reviewPhoneLook(shown.offer, now);
         if (current.rule != shown.rule || current.existing != shown.existing)
             throw new Api.Failure(409, "This Look or your access changed. Review it again.");
+        if (current.rule == PhoneLooks.Rule.CAPACITY) entitlements.requirePro("more than three saved Looks");
         if (!current.rule.canSave()) throw new Api.Failure(409, current.rule.description);
         Look look = current.offer.look;
         writableLookId(look.id);
         entitlements.enforceStyle(null, look.style, "this Look");
-        Map<String, Look> next = new TreeMap<>(customLooks);
+        Map<String, Look> next = new LinkedHashMap<>(customLooks);
         next.put(look.id, look);
         Map<String,Object> receipt = current.rule == PhoneLooks.Rule.FREE
                 ? Json.fields("saved_at", now, "id", look.id) : phoneImport;
@@ -394,7 +445,8 @@ final class Settings {
         Look existing = customLooks.get(key);
         entitlements.enforceStyle(existing == null ? null : existing.style, updated.style, "advanced visual effects");
         if (customLooks.size() == 32 && !customLooks.containsKey(key)) throw new Api.Failure(409, "too many looks");
-        Map<String, Look> next = new TreeMap<>(customLooks);
+        if (blockedLook(key)) entitlements.requirePro("more than three saved Looks");
+        Map<String, Look> next = new LinkedHashMap<>(customLooks);
         next.put(key, updated);
         commit(groups, categories, next, lookAliases);
         return updated.row();
@@ -415,7 +467,7 @@ final class Settings {
     synchronized void deleteLook(String key) {
         writableLookId(key);
         if (!customLooks.containsKey(key)) throw new Api.Failure(404, "unknown look");
-        Map<String, Look> remaining = new TreeMap<>(customLooks);
+        Map<String, Look> remaining = new LinkedHashMap<>(customLooks);
         remaining.remove(key);
         Map<String, Category> entries = new LinkedHashMap<>(categories);
         entries.replaceAll((id, c) -> key.equals(c.look) ? c.merge(Json.fields("look", "glass"), "category", true) : c);
@@ -1009,7 +1061,7 @@ final class Settings {
 
     private static Map<String, Look> replaceLooks(Object value) {
         if (!(value instanceof List) || ((List<?>) value).size() > 32) throw new Invalid("looks");
-        Map<String, Look> result = new TreeMap<>();
+        Map<String, Look> result = new LinkedHashMap<>();
         for (Object item : (List<?>) value) {
             String path = "looks." + result.size();
             Map<String, Object> row = new LinkedHashMap<>(object(item, path));
@@ -1200,6 +1252,7 @@ final class Settings {
 
     private void commit(Map<String, Object> next, Map<String, Category> entries, Map<String, Look> looks,
             Map<String, String> nextAliases, Map<String,Object> receipt) {
+        enforceSavedLooks(looks);
         if (groups.equals(next) && rows(categories).equals(rows(entries))
                 && lookDocuments(customLooks).equals(lookDocuments(looks))
                 && lookAliases.equals(nextAliases)) return;

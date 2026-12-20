@@ -214,18 +214,31 @@ async def exercise(hass, a, b, root):
             pending["step_id"] == "code"
             and pending["errors"]["base"] == "existing_code"
         )
-        result = await step(hass, pending, {"code": fire.code})
+        fire.code = "0" + fire.code[1:]
+        result = await step(hass, pending, {"code": f" {fire.code}\t"})
         assert result["type"] == "create_entry"
         await hass.config_entries.async_remove(result["result"].entry_id)
         print("PASS TV-initiated pairing completes in Home Assistant when overlay permission is missing")
         flow = await begin(hass, "127.0.0.1", a.port)
-        assert (await step(hass, flow, {"code": "invalid"}))["errors"][
+        finishes = len(a.seen("POST", "pair/finish"))
+        for malformed in ("   ", a.code[:-1], a.code + "0", "ABCDEF", "１２３４５６", a.code[:3] + " " + a.code[3:]):
+            retry = await step(hass, flow, {"code": malformed})
+            assert retry["errors"] == {"code": "invalid_code_format"}
+            assert retry["description_placeholders"] == flow["description_placeholders"]
+        assert len(a.seen("POST", "pair/finish")) == finishes
+        wrong = ("1" if a.code[0] == "0" else "0") + a.code[1:]
+        assert (await step(hass, flow, {"code": wrong}))["errors"][
             "base"
         ] == "wrong_code"
-        a.next["POST", "pair/finish"] = (410, {"ok": False, "error": "pairing expired"})
-        assert (await step(hass, flow, {"code": "invalid"}))["errors"][
-            "base"
-        ] == "expired"
+        assert len(a.seen("POST", "pair/finish")) == finishes + 1
+        for status, error, expected in (
+            (410, "pairing expired", "expired"),
+            (404, "no pairing", "expired"),
+            (429, "try later", "pairing_locked"),
+        ):
+            a.next["POST", "pair/finish"] = (status, {"ok": False, "error": error})
+            assert (await step(hass, flow, {"code": a.code}))["errors"]["base"] == expected
+        print("PASS local code format checks preserve retries, leading zeroes and receiver errors")
         hass.config_entries.flow.async_abort(flow["flow_id"])
         flow = await begin(hass, "127.0.0.1", 1)
         assert flow["errors"]["base"] == "cannot_connect"
@@ -243,7 +256,7 @@ async def exercise(hass, a, b, root):
         flows = hass.config_entries.flow.async_progress_by_handler("herald")
         flow = next(f for f in flows if f["context"].get("entry_id") == entry.entry_id)
         flow = await step(hass, flow, {})
-        flow = await step(hass, flow, {"code": b.code})
+        flow = await step(hass, flow, {"code": f" {b.code} "})
         assert flow["reason"] == "reauth_successful"
         await until(
             lambda: (
@@ -1071,7 +1084,7 @@ async def exercise(hass, a, b, root):
             await herald_pro.async_save_stored_token(hass, None)
             # Play-edition households omit external checkout URLs and non-Play prices on the Pro step.
             assert len(hass.data["herald"]["boxes"]) == 1
-            with patch.dict(box_rt.data, edition="play"):
+            with patch.object(box_rt, "data", dict(box_rt.data, edition="play")):
                 for target_id in (entry.entry_id, settings.entry_id):
                     play_menu = await manager.async_init(target_id)
                     play_pro = await manager.async_configure(play_menu["flow_id"], {"next_step_id": "pro"})
@@ -1113,6 +1126,37 @@ async def exercise(hass, a, b, root):
         design = {"v": 1, "kind": "controls", "name": "Den", "labels": ["Lamp", "Door"],
                   "panel": {}, "tiles": [{"chip_padding": "compact", "icon_on": "bell"}, {}],
                   "style": {"chip_padding": "roomy", "text_color": "#11ABFF"}}
+        before_options = dict(entry.options)
+        with patch.object(box_rt, "data", {**box_rt.data, **b.policy()}), patch.dict(b.flags, b.policy()):
+            menu = await manager.async_init(entry.entry_id)
+            initial = await manager.async_configure(menu["flow_id"], {"next_step_id": "quick_controls"})
+            assert "up to 2" in initial["description_placeholders"]["tv_summary"]
+            inputs = {"quick_controls": ["light.a", "light.b", "light.c"],
+                      "panel_styling": {}, "hud_behavior": {}, "advanced_overrides": {}}
+            invalid = await manager.async_configure(initial["flow_id"], inputs)
+            assert invalid["errors"] == {"quick_controls": "too_many_entities_current"}, invalid
+            assert dict(entry.options) == before_options
+            manager.async_abort(initial["flow_id"])
+            rejected = await import_design({**design, "labels": ["One", "Two", "Three"], "tiles": [{}, {}, {}]})
+            assert rejected["errors"]["design"] == "design_pro", rejected
+            manager.async_abort(rejected["flow_id"])
+            # A paid review is not permission to commit a changed allowance.
+            box_rt.data = {**box_rt.data, **b.policy(license="pro")}
+            pending = await import_design({**design, "labels": ["One", "Two", "Three"], "tiles": [{}, {}, {}]})
+            assert pending["step_id"] == "review_design", pending
+            declined = await manager.async_configure(pending["flow_id"], {
+                "slot_1": "light.a", "slot_2": "light.b", "slot_3": "light.c", "confirm": True,
+            })
+            assert declined["errors"].get("base") == "design_pro", declined
+            assert dict(entry.options) == before_options
+            manager.async_abort(pending["flow_id"])
+            box_rt.data = {**box_rt.data, "allowances_v1": {}}
+            with patch.object(box_rt, "async_refresh_allowances") as refresh:
+                invalid = await import_design(design)
+                assert invalid["errors"]["design"] == "refresh_tv", invalid
+                refresh.assert_awaited_once()
+                manager.async_abort(invalid["flow_id"])
+        print("PASS current Free form cap, invalid status and stale import review leave options and Free import intact")
         type_look = {"v": 1, "kind": "look", "name": "Type",
                      "style": {"title_font": "google:Rubik:500", "body_text_scale": 115, "button_font_weight": "medium"}}
         type_style = {"chip_font": "system:serif", "chip_font_weight": "medium", "chip_text_scale": 85}
@@ -1342,7 +1386,7 @@ async def exercise(hass, a, b, root):
         again = await manager.async_configure(flow, {"next_step_id": "import_design"})
         assert again["step_id"] == "import_design" and entry.options == old_options
         manager.async_abort(flow)
-        with patch.dict(box_rt.data, edition="play"):
+        with patch.object(box_rt, "data", dict(box_rt.data, edition="play")):
             play_limit = await import_design(ink)
             assert play_limit["step_id"] == "import_limit", play_limit
             play_hint = play_limit["description_placeholders"]["pro_hint"]
@@ -1362,7 +1406,11 @@ async def exercise(hass, a, b, root):
             ("nl", "Check this TV again", "reach"),
         ):
             for edition in ("standard", "play"):
-                with patch.object(hass.config, "language", lang), patch.dict(box_rt.data, edition=edition):
+                # A pushed event replaces the entire status snapshot, so restore the
+                # attribute itself instead of an abandoned dictionary after the test.
+                with patch.object(hass.config, "language", lang), patch.object(
+                    box_rt, "data", dict(box_rt.data, edition=edition)
+                ):
                     limit = await import_design(ink)
                     hint = limit["description_placeholders"]["pro_hint"]
                     if edition == "play":

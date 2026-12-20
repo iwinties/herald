@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
+from . import allowances
 from .client import ApiError
 from .const import DOMAIN, SPEAKERS
 from .editor_fields import DETAILS, EFFECTS, MOTIFS, PRO_BUTTONS, TYPOGRAPHY
@@ -28,7 +29,6 @@ from .editor_fields import DETAILS, EFFECTS, MOTIFS, PRO_BUTTONS, TYPOGRAPHY
 _LOGGER = logging.getLogger(__name__)
 
 PRO_BASE_URL = "https://herald.tbrkr.co"
-FREE_QUICK_CONTROLS = 3
 
 
 def box_has_pro(box) -> bool:
@@ -618,7 +618,7 @@ async def async_push_license(box, token: str) -> str:
         return "unreachable"
     if isinstance(box.data, dict) and isinstance(reply, dict):
         data = dict(box.data)
-        data["pro"] = bool(reply.get("pro", True))
+        allowances.changed_access(data, bool(reply.get("pro", True)))
         if isinstance(reply.get("source"), str):
             data["pro_source"] = reply["source"]
         data["pro_deactivated"] = False
@@ -758,7 +758,7 @@ async def async_on_license_changed(hass, box, event: dict) -> None:
     source = event.get("source")
     if isinstance(box.data, dict):
         data = dict(box.data)
-        data["pro"] = pro_active
+        allowances.changed_access(data, pro_active)
         if isinstance(source, str):
             data["pro_source"] = source
         if "deactivated" in event:

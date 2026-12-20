@@ -4,7 +4,7 @@ Turn on the receiver in **Setup** on the TV and allow it to display over other a
 
 | What you want | Start here |
 | --- | --- |
-| Send a message, hear an announcement, ask for a reply or open a saved camera from a phone | [Herald Companion](COMPANION.md), with Herald 0.9 or later |
+| Send a message, hear an announcement, ask for a reply, open a saved camera or switch viewing modes and TV camera tours from a phone | [Herald Companion](COMPANION.md), with Herald `0.9.0+` (`0.11.0`, Samsung `0.4.0` or LG `0.2.0` for Manager shortcuts) |
 | Send a simple alert from a phone or a service | [ntfy](NTFY.md), including the Tasker and Shortcuts example below |
 | Connect a doorbell, camera or sensor through a broker | [MQTT](MQTT.md) and the Frigate example below |
 | Send cards from Homey, openHAB, ioBroker, Node-RED, Jeedom or Hubitat, or keep a TvOverlay add-on | [Other smart homes](WITHOUT_HOME_ASSISTANT.md) |
@@ -15,7 +15,7 @@ A paired phone can only use its own cards, announcements and approved cameras. K
 
 ## Design a TV request
 
-From Herald 0.9.0, open **Design Studio → TV API** (`/editor.html?mode=direct`). Choose **Notification** and change the text. Use **Buttons & replies** to add remote buttons. Choose a Look, then select **View request**. Previewing and copying a request are free. The TV checks whether your design needs Pro.
+From Herald 0.9.0, open **Design Studio → TV API** (`/editor.html?mode=direct`). Choose **Notification** and change the text. Use **Buttons & replies** to add remote buttons. Choose **New Free**, **Original Free** or **Pro** to simulate a TV’s button, chip and camera limits locally without contacting a TV. Choose a Look, then select **View request**. Previewing and copying a request are free. The TV checks whether your design needs Pro.
 
 | Format | How to use the output |
 | --- | --- |
@@ -48,7 +48,7 @@ Set up a protected topic like `tv-notices` on a trusted HTTPS [ntfy server](http
 
 Run once with yourself in front of the TV. A successful publish confirms that the server received the message. Check the TV separately. For speech, turn on **Speak priority 5** for that topic and use priority `5` for a message you want spoken. Everyone in earshot may hear it. The ntfy server can see your messages.
 
-For direct iPhone actions with the 0.9 companion, choose **Send a Message**, **Announce** or **Show a Camera** in Shortcuts. A TV selected explicitly stays the destination. If it’s unavailable, the request fails. For Google Home and Apple Home alert forwarding plus Scrypted / `go2rtc` local camera bridges, see [Google Home, Apple Home, and local cameras](GOOGLE_APPLE_HOME.md).
+For direct iPhone actions with Herald TV Companion, choose **Send a Message**, **Announce** or **Show a Camera** in Shortcuts. A TV selected explicitly stays the destination. If it’s unavailable, the request fails. For Google Home and Apple Home alert forwarding plus Scrypted / `go2rtc` local camera bridges, see [Google Home, Apple Home, and local cameras](GOOGLE_APPLE_HOME.md).
 
 ## Show a Frigate person alert with Node-RED
 

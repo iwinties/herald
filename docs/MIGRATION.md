@@ -2,7 +2,34 @@
 
 Move existing automations to Herald one at a time. Jump to [TvOverlay](#moving-from-tvoverlay), [PiPup](#moving-from-pipup) or [Notifications for Android TV and Fire TV](#moving-from-nfandroidtv) (`nfandroidtv`). The PiPup examples also cover forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup` and the `ha-pipup` integration.
 
-Herald runs on Android TV and Google TV with Android 8 or later. It pairs with Home Assistant 2026.10 or later over local HTTPS.
+Herald runs on Android TV and Google TV (Android 8 or later) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.4.0`) and LG webOS (`0.2.0`). It pairs with Home Assistant 2026.10 or later over local HTTPS.
+
+## Keep your original Free limits
+
+Already use Herald? **Update in place and keep this TV’s app data.** A TV initialized before `0.11.0` (Samsung `0.4.0`, LG `0.2.0`) keeps its original Free allowances with no data loss, including actions your automations send without saving them first. This also applies if the TV has Pro when you update or skips an intermediate release. A fresh installation starts with the new limits. A second TV has its own history.
+
+| Per TV | New Free | Original Free | TV Pro or Complete |
+| --- | ---: | ---: | ---: |
+| Status chips | 3 | 12 | 12 |
+| Active Quick Controls | 2 | 3 | 10 |
+| Saved custom Looks | 3 | 32 | 32 |
+| Card or monitor buttons | 2 | 4 | 6 |
+| Companion reply choices | 2 | 4 | 4 |
+| Simultaneous wall feeds | 4 | 9 | 9 |
+| Sources for manual switching | 16 | 16 | 16 |
+| Automatic rotation, timed paging and preload-all | No | Yes | Yes |
+| Quick Controls panels | 1 | 1 | 8 |
+| Saved camera tours and viewing modes | No | No | Yes |
+
+The 10 Free built-in Looks use no slots. Copy and edit a Free Look on the TV (**Looks → More options → New Look** on Android TV and Fire TV, **Look Gallery → Edit** on Samsung, or **Gallery → Edit (Red)** on LG) to use a slot without spending an import. [Import allowances](QUICK_CONTROLS.md#free-import-and-custom-look-policy) have their own receipts and 24-hour edit windows. The TV counts Expand and Dismiss as buttons. Manual switching and compatible preload-next remain Free.
+
+### Upgrade checklist
+
+1. Note the TV’s edition and your update method. Keep the app installed. On Android and Fire TV, use a compatible package and signing identity (`install -r`, Downloader, Home Assistant ADB updates or Google Play). On Samsung, keep the original author profile and choose **Cancel** if installer `0.1.2` warns of a mismatch or removal. On LG, renew Developer Mode before it expires and choose **Cancel** on any removal prompt in installer `0.1.5`. [See update methods](SETUP.md#keeping-your-free-limits).
+2. Update the receiver in place. Update the integration and phone apps separately. The TV saves a local record of which Free limits apply. Uninstalling, clearing app data, losing a Developer Mode installation or resetting the device can erase it, along with settings and pairings. Exporting settings or restoring a purchase can’t copy that record to a fresh installation.
+3. Check each TV in Herald or read the authenticated [status response](API.md#installation-limits). `existing` means Original Free, `current` means New Free. On an older receiver without that field, keep using its original capabilities. If the app reports a storage error, fix the storage problem and restart Herald with the data intact.
+4. Test an existing automation on one TV. In a mixed group, check the smallest limit before sending. For example, a two-button camera monitor can use **Expand + Dismiss** or **Dismiss + one reply**. A phone question can offer two answers. To use a larger layout, select just the TVs that support it or review a Free copy in Studio.
+5. If paid access ends, the TV returns to its own Free limits. Saved originals remain. Extra controls become inactive, unavailable Looks fall back to Classic and active tours become muted manual views. Choose **Restore** on the original purchase channel or check another eligible paired TV before buying again. Review the configuration and explicitly start any new action.
 
 ## Before you switch
 
@@ -303,22 +330,22 @@ For full styling options, see [Card styles and display policy](STYLES.md) and [H
 
 - **Update a card in place.** Reuse its `id`. Set `style.duration: 0` for a sticky card. Add `style.sticky_cap: 0` for no timeout. Use `herald.clear_card` to close it from another automation.
 - **Reach several TVs.** List them in `entity_id` or `device_id`. Omit targets for every connected TV. Add `announce: true` and optional `speakers` to speak on TVs and Cast speakers.
-- **Keep cameras visible.** Use `herald.show_monitor` for one camera, a rotation or a wall with up to 9 feeds per page. Sources include RTSP, RTSPS, WebRTC, WHEP, MJPEG and snapshots. Timed camera cards can also use Backup view.
-- **Add remote actions.** Add up to 4 `buttons` on Free or 6 on Pro and listen for `herald_event`. Older TVs accept up to 3. Set `style.focus_while_shown: true` with `style.audio_focus: pause` to pause playback while a card is open. Try the [Home Assistant blueprints](HOME_ASSISTANT.md#blueprints).
+- **Keep cameras visible.** Use `herald.show_monitor` for one camera or a manual wall with up to 4 feeds per page on a new Free TV. Original Free and Pro also support rotation and up to 9 feeds per page. Sources include RTSP, RTSPS, WebRTC, WHEP, MJPEG and snapshots. Timed camera cards can also use Backup view.
+- **Add remote actions.** Add up to 2 `buttons` on New Free, 4 on Original Free or 6 on Pro and listen for `herald_event`. Check the receiver’s capabilities on older releases. Set `style.focus_while_shown: true` with `style.audio_focus: pause` to pause playback while a card is open. Try the [Home Assistant blueprints](HOME_ASSISTANT.md#blueprints).
 - **Reuse a style.** Choose a Look such as `look: glass`, `viewport` or `on-air`. Save colors, fonts and margins as category defaults on the TV.
 
 ## Free vs Herald Pro
 
-The feature list assumes 0.9.0 on the TV and in Home Assistant. [Check upgrade notes](../CHANGELOG.md#090) for mixed versions.
+The list below describes a new installation with the updated receiver and integration. See the [per-TV comparison](#keep-your-original-free-limits) for an in-place upgrade.
 
 ### Included free (Apache 2.0)
 
 - Unlimited local notifications, remote/local/camera images, and live camera cards (RTSP, RTSPS, HLS, DASH, Home Assistant WebRTC relay, WHEP, MJPEG, snapshot, and timed-card Backup view).
-- Persistent camera monitors (`herald.show_monitor`), framing, single, rotating and wall views, and up to four shared buttons. [Float icons over the picture](CAMERAS.md#floating-camera-icons) and [confirm presses from HA](HA_ACTIONS.md#confirm-a-button-press).
+- Persistent camera monitors (`herald.show_monitor`), framing, manual switching, walls with up to 4 visible feeds and up to 2 shared buttons. [Float icons over the picture](CAMERAS.md#floating-camera-icons) and [confirm presses from HA](HA_ACTIONS.md#confirm-a-button-press).
 - Cast and TV voice announcements (`herald.announce`, `herald.play_sound`, and spoken cards).
-- 10 built-in Looks (`classic`, `glass`, `minimal`, `banner`, `alert`, `pill`, `paper-note`, `night-shift`, `on-air`, `viewport`), plus custom Looks and Google Fonts.
-- Status chips, actionable HUD chips, and live countdown timer chips (`timer_entity`, `countdown_until`).
-- Quick Controls for up to 3 entities (`row` or `column` with `square`, `tile`, `icon`, `chip` or `compact`, and a `scrim` or floating dock).
+- 10 built-in Looks (`classic`, `glass`, `minimal`, `banner`, `alert`, `pill`, `paper-note`, `night-shift`, `on-air`, `viewport`), plus 3 saved custom Looks and Google Fonts.
+- Up to 3 status chips, actionable HUD chips, and live countdown timer chips (`timer_entity`, `countdown_until`).
+- Quick Controls for up to 2 entities (`row` or `column` with `square`, `tile`, `icon`, `chip` or `compact`, and a `scrim` or floating dock).
 - Pause during a card (`style.focus_while_shown`) and the Doorbell or motion camera blueprint with playback pause, doorbell audio and quick replies.
 - One shortcut with Accessibility, in the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). Use **Hold Back**, **Hold OK** or **Mute**, or teach one key to open the HUD or focus a monitor.
 - Request headers for protected image and camera URLs (`headers`, for example a bearer token), animated GIFs, and a larger remote focus ring (`style.focus_ring`).
@@ -327,12 +354,15 @@ The feature list assumes 0.9.0 on the TV and in Home Assistant. [Check upgrade n
 
 ### Optional Herald Pro
 
-[Herald Pro](https://herald.tbrkr.co/#pro) costs $5.99 once for the household. There’s no subscription. Activate on one TV and Home Assistant can sync the license to the others you’ve paired. Each TV verifies it offline.
+[Herald Pro](https://herald.tbrkr.co/#pro) costs $5.99 once for the household. The TV purchase has no recurring fee. Activate on one TV and Home Assistant can sync the license to the others you’ve paired. Each TV verifies it offline. Herald Complete adds mobile reply history, sending to multiple TVs and advanced editing from the phone. The current answer stays Free. Eligible TV Pro purchases before January 1, 2027 (00:00 UTC) keep mobile Complete. Supporter includes Complete regardless of purchase date. GitHub APKs (`0.11.0`) and the Home Assistant integration ship together; Google Play TV updates and App Store / Google Play Companion updates follow each store’s review schedule.
+
+- Cinema, Gaming, Guest and Night, [pause-aware alerts](HOME_ASSISTANT.md#viewing-modes), 8 saved Quick Controls panels, 8 saved camera tours and 32 custom Look slots.
+- Up to 6 buttons on a card or monitor, 4 choices on a phone message, 12 status chips, rotation, automatic wall paging, 9 simultaneous wall feeds and preload-all on compatible streams.
 
 - Embedded Home Assistant Lovelace and web cards (`web.url`, `web.lovelace_path`) and the Show a dashboard blueprint.
 - Native Metrics cards (`metrics`) with up to 6 key/value rows and progress bars, plus the Live Metrics card blueprint.
 - Up to 10 Quick Controls, a two-column grid, filled `quick_control` cards and panels with room titles, clocks, slide animations and idle timers. Adjust dimmers, fans, thermostats, volume and covers with the remote.
-- 34 extra Pro Looks (`terminal`, `daylight`, `spotlight`, `turntable`, `ember`, `editorial`, `chyron`, `ambient-glow`, `blueprint`, `swiss`, `terracotta`, `subtitle`, `vfd`, `quick-controls`, `pit-lane`, `pink-press`, `lunar-tide`, `mint-grid`, `northern-lights`, `marquee`, `prism`, `after-rain`, `golden-hour`, `ridgeline`, `soundcheck`, `atlas`, `orbit`, `weave`, `aurora-glass`, `tidal-glass`, `fluted-glass`, `glass-orchid`, `liquid-pearl`, `levitate`), [16 background effects and five button finishes](STYLES.md#background-light), [patterns and stripes](STYLES.md#patterns-and-stripes), [individual typography](STYLES.md#individual-typography) and visual effects (`blur`, `surface`, `frame_accent`, `edge_glow`).
+- 64 extra Pro Looks, including [30 sculpted designs](STYLES.md#sculpted-looks) and these 34 Looks (`terminal`, `daylight`, `spotlight`, `turntable`, `ember`, `editorial`, `chyron`, `ambient-glow`, `blueprint`, `swiss`, `terracotta`, `subtitle`, `vfd`, `quick-controls`, `pit-lane`, `pink-press`, `lunar-tide`, `mint-grid`, `northern-lights`, `marquee`, `prism`, `after-rain`, `golden-hour`, `ridgeline`, `soundcheck`, `atlas`, `orbit`, `weave`, `aurora-glass`, `tidal-glass`, `fluted-glass`, `glass-orchid`, `liquid-pearl`, `levitate`), [16 background effects and five button finishes](STYLES.md#background-light), [patterns and stripes](STYLES.md#patterns-and-stripes), [individual typography](STYLES.md#individual-typography) and visual effects (`blur`, `surface`, `frame_accent`, `edge_glow`).
 - Up to 16 learned keys with Accessibility, in the Remote shortcut edition or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on). Assign a press, hold or double press to a Home Assistant trigger. Keep the classic shortcut alongside learned keys.
 - Switch cameras using `herald.select_monitor_feed`, `POST /v1/monitors/{id}/select` or the [Follow motion blueprint](HOME_ASSISTANT.md#follow-motion). Re-import the blueprint after updating the integration to 0.7.8. Keep any explicit monitor ID, including `follow`. Existing monitors need TV app 0.7.5 or later. Automatic opening, optional restart recovery and motion-only closing require selected TVs with TV app 0.7.8 or later.
 - Open apps or deep links and control playback and volume with `herald.launch_app`, `herald.media_command` and `media_player`. Home and Back also need Accessibility, in Remote shortcut or the Herald Remote Keys add-on.

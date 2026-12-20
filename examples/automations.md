@@ -20,7 +20,7 @@ Shortcuts to the examples
 
 ## Doorbell and a reply
 
-**Automation.** When the front door rings, show a muted picture for 30 seconds. Use the first trigger for an `event.*` doorbell that reports `ring`. Check your event entity’s `event_type` in Developer tools and change it if necessary. The second trigger is for a binary sensor. Keep only the trigger that matches your doorbell. Install the companion automation below to handle **Coming**.
+**Automation.** When the front door rings, show a muted picture for 30 seconds. Use the first trigger for an `event.*` doorbell that reports `ring`. Check your event entity’s `event_type` in Developer tools and change it if necessary. The second trigger is for a binary sensor. Keep only the trigger that matches your doorbell. Install the companion automation below to handle **Coming**. On a new Free TV, this fits Dismiss and Coming in two buttons. The same setup on Original Free or Pro can also show Expand.
 
 ```yaml
 alias: Front door on the living room TV
@@ -63,7 +63,7 @@ actions:
 mode: queued
 ```
 
-**Companion automation.** Test with a private notification in Home Assistant. The camera stays open. **Expand** and **Dismiss** come first. On TV 0.8.0 a blue arrow marks the press and a green check means HA reached the confirmation step. The conditions check the originating TV and that Herald offered this control. Keep the two IDs and the TV consistent across both automations.
+**Companion automation.** Test with a private notification in Home Assistant. The camera stays open. **Dismiss** comes before the reply. TVs with room for **Expand** show it first. On TV 0.8.0 a blue arrow marks the press and a green check means HA reached the confirmation step. The conditions check the originating TV and that Herald offered this control. Keep the two IDs and the TV consistent across both automations.
 
 ```yaml
 alias: Respond to the front door from the living room TV
@@ -201,7 +201,7 @@ mode: queued
 
 ## Doorbell camera wall
 
-**Automation.** Show the doorstep and driveway together for 30 seconds. This example uses a binary sensor. To use a doorbell event, copy the first trigger and conditions from [Doorbell and a reply](#doorbell-and-a-reply).
+**Automation.** Show the doorstep and driveway together for 30 seconds. This example uses a binary sensor. To use a doorbell event, copy the first trigger and conditions from [Doorbell and a reply](#doorbell-and-a-reply). The two-feed manual wall and its Expand and Dismiss buttons fit a new Free TV. [Named tours](../docs/CAMERAS.md#saved-camera-tours) and [pause-aware reminders](../docs/HOME_ASSISTANT.md#viewing-modes) have separate examples.
 
 ```yaml
 alias: See both angles of the front door

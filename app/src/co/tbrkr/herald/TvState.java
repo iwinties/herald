@@ -607,6 +607,22 @@ final class TvState {
         return out;
     }
 
+    boolean playbackInProgress() {
+        Map<String,Object> snapshot = currentMedia;
+        if (snapshot == null) return false;
+        Object state = snapshot.get("state");
+        return !"stopped".equals(state) && !"none".equals(state) && !"paused".equals(state);
+    }
+
+    // Only the existing optional session and foreground grants may supply these values.
+    void refreshViewing(ViewingPolicy policy) {
+        Map<String,Object> app = usageStatsAllowed() ? currentApp : null;
+        Map<String,Object> media = notificationListenerSupported && TvStateNotificationListener.isConnected() ? currentMedia : null;
+        String player = media == null ? null : (String)media.get("state");
+        if (!"playing".equals(player) && !"paused".equals(player) && !"stopped".equals(player)) player = null;
+        policy.nativeState(app == null ? null : (String)app.get("package"), player);
+    }
+
     Map<String, Object> status() {
         Map<String, Object> out = accessStatus();
         Map<String, Object> appSnap = Boolean.TRUE.equals(out.get("usage_stats_allowed")) ? copyMap(currentApp) : null;

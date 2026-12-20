@@ -3,7 +3,8 @@ blueprint:
   description: >-
     Open a camera on a ring, motion or learned remote key. Use Herald integration 0.8.0+ in HA
     (with Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+ receivers).
-    Free fits three replies and Dismiss. With up to two replies, you also get Expand.
+    New Free TVs fit one reply and Dismiss. Updated Free TVs keep three replies and Dismiss.
+    Expand appears when there is room.
     Pro fits four replies and both controls. A new ring can interrupt the view while a reply continues.
     Expand and Dismiss come before replies. Supported receivers show a check when HA finishes the steps.
     Older Android TV builds fit two replies and Dismiss. Each automation controls its own view.
@@ -176,7 +177,7 @@ blueprint:
           selector:
             action: {}
     reply_2_settings:
-      name: Button 2
+      name: Button 2 · Existing Free or Pro
       description: Set a label for an action, a spoken message or both. Actions run first.
       collapsed: true
       input:
@@ -199,7 +200,7 @@ blueprint:
           selector:
             action: {}
     reply_3_settings:
-      name: Button 3
+      name: Button 3 · Existing Free or Pro
       description: Set a label for an action, a spoken message or both. Actions run first.
       collapsed: true
       input:

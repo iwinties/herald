@@ -5,7 +5,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import adb_remote, pro, push_stream, webrtc
+from . import adb_remote, panels, pro, push_stream, webrtc
 from .coordinator import Box, offline_warnings_enabled
 from .preview import PreviewView
 from .quick_controls import QuickControls, owned_store_for
@@ -93,7 +93,8 @@ async def _options_updated(hass, entry):
         box._check_overlay(box.data)
         box._check_shortcut(box.data)
         box._check_tv_grants(box.data)
-    if getattr(box, "quick_controls", None):
+    tour_save = getattr(box, "tours", None) and box.tours.internal_update()
+    if getattr(box, "quick_controls", None) and not box.quick_controls.panels.internal_update() and not tour_save:
         await box.quick_controls.async_reload()
 
 
@@ -111,9 +112,13 @@ async def async_unload_entry(hass, entry):
         if box.event_task:
             box.event_task.cancel()
         if getattr(box, "quick_controls", None):
+            await box.quick_controls.panels.stop()
             box.quick_controls.async_stop()
         if getattr(box, "adb_remote", None):
             box.adb_remote.stop()
+        if getattr(box, "tours", None):
+            await box.tours.stop()
+        await box.viewing.stop()
         await webrtc.shutdown(box)
         await push_stream.shutdown(box)
         hass.data[DOMAIN]["boxes"].pop(box.device_id, None)
@@ -141,15 +146,23 @@ async def async_remove_entry(hass, entry):
         pass
     await pro.async_forget_device_opt_outs(hass, opt_out_ids)
     store = owned_store_for(hass, entry.entry_id)
+    transition = panels.journal(hass, entry.entry_id)
     try:
+        unfinished = await transition.async_load()
         owned = await store.async_load()
     except Exception:
         return
     data = entry.data or {}
     if not isinstance(owned, dict):
-        await store.async_remove()
-        return
-    has_owned = bool(owned.get("chips") or owned.get("positions") or owned.get("idle") or owned.get("open_camera"))
+        owned = {}
+    binding = bool(unfinished or (getattr(entry, "options", None) or {}).get(panels.BINDING)
+                   or owned.get("panels"))
+    if unfinished:
+        # Preserve cleanup intent, but drop any unconfirmed draft and its HA bindings.
+        owned = {**owned, "panels": True}
+        await store.async_save(owned)
+        await transition.async_remove()
+    has_owned = bool(binding or owned.get("chips") or owned.get("positions") or owned.get("idle") or owned.get("open_camera"))
     if not has_owned:
         await store.async_remove()
         return
@@ -157,8 +170,18 @@ async def async_remove_entry(hass, entry):
         # Retain non-empty cleanup records when connection data is missing rather than discarding them.
         return
     client = HeraldClient(hass, data["host"], data["port"], data["token"], data.get("cert_sha256"))
+    remaining_panels = False
+    if binding:
+        try:
+            state = panels.check_state(await client.request("GET", "panels"))
+            if state["publisher"] == "self":
+                await client.request("DELETE", "panels", {"revision": state["revision"]})
+        except (ApiError, panels.PanelError):
+            remaining_panels = True
     remaining_chips: list[str] = []
     for cid in owned.get("chips") or ():
+        if binding and isinstance(cid, str) and cid.startswith("qp_"):
+            continue
         if isinstance(cid, str) and cid:
             try:
                 await client.request("DELETE", f"chips/{cid}")
@@ -216,12 +239,14 @@ async def async_remove_entry(hass, entry):
                     remaining_idle = owned_idle
                 elif key in positions:
                     remaining_positions[key] = positions[key]
-    if remaining_chips or remaining_positions or remaining_idle or remaining_open_camera:
+    if remaining_panels or remaining_chips or remaining_positions or remaining_idle or remaining_open_camera:
         rem_payload = {
             "chips": remaining_chips,
             "positions": remaining_positions,
             "idle": remaining_idle,
         }
+        if remaining_panels:
+            rem_payload["panels"] = True
         if remaining_open_camera:
             rem_payload["open_camera"] = remaining_open_camera
         await store.async_save(rem_payload)

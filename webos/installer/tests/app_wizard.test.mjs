@@ -451,11 +451,23 @@ run();
 // Browser-free Web Wizard harness: runs wwwroot/app.js against a minimal fake DOM.
 // ---------------------------------------------------------------------------
 
-function createFakeElement(tagName, id = null) {
+function createFakeElement(tagName, id = null, ownerDocument = null) {
   const classes = new Set();
+  const registerTree = (node) => {
+    if (!ownerDocument || !node) {
+      return;
+    }
+    if (node.id) {
+      ownerDocument._registerElement(node);
+    }
+    for (const child of node.children || []) {
+      registerTree(child);
+    }
+  };
   const element = {
     tagName,
     id,
+    parentNode: null,
     children: [],
     attributes: {},
     style: {},
@@ -490,12 +502,34 @@ function createFakeElement(tagName, id = null) {
       return element.children[0] || null;
     },
     appendChild(child) {
+      child.parentNode = element;
       element.children.push(child);
+      registerTree(child);
+      return child;
+    },
+    insertBefore(child, ref) {
+      child.parentNode = element;
+      const idx = ref ? element.children.indexOf(ref) : -1;
+      if (idx >= 0) {
+        element.children.splice(idx, 0, child);
+      } else {
+        element.children.push(child);
+      }
+      registerTree(child);
       return child;
     },
     removeChild(child) {
-      element.children.splice(element.children.indexOf(child), 1);
+      const idx = element.children.indexOf(child);
+      if (idx >= 0) {
+        element.children.splice(idx, 1);
+      }
+      child.parentNode = null;
       return child;
+    },
+    focus() {
+      if (ownerDocument) {
+        ownerDocument.activeElement = element;
+      }
     },
     setAttribute(name, value) {
       element.attributes[name] = String(value);
@@ -509,10 +543,16 @@ function createFakeElement(tagName, id = null) {
 function loadWizardScript({ responses = {}, fetchImpl = null, setIntervalImpl = null, clearIntervalImpl = null, secure = true } = {}) {
   const elements = new Map();
   const document = {
-    createElement: (tagName) => createFakeElement(tagName),
+    activeElement: null,
+    _registerElement: (el) => {
+      if (el && el.id) {
+        elements.set(el.id, el);
+      }
+    },
+    createElement: (tagName) => createFakeElement(tagName, null, document),
     getElementById: (id) => {
       if (!elements.has(id)) {
-        elements.set(id, createFakeElement("div", id));
+        elements.set(id, createFakeElement("div", id, document));
       }
       return elements.get(id);
     },
@@ -703,6 +743,175 @@ describe("T03 unit helpers & security parsers", () => {
       encoding: "utf8",
     });
     assert.equal(proc.status, 2);
+  });
+
+  test("CLI help and installer guide warn about uninstall data loss, in-place updates and Developer Mode expiry", async () => {
+    for (const argv of [[], ["--help"], ["-h"], ["help"], ["uninstall", "--help"]]) {
+      let out = "";
+      let err = "";
+      const code = await runCli(argv, {
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: (s) => { err += s; } },
+      });
+      assert.equal(code, 0, err);
+      assert.equal(err, "");
+      assert.match(out, /uninstall\s+Remove Herald from TV \(--tv <id\|host>\)/);
+      assert.ok(
+        out.includes("Removing Herald can erase this TV's original Free limits, settings and pairings."),
+        `Help for ${JSON.stringify(argv)} must include uninstall data-loss warning`,
+      );
+      assert.ok(
+        out.includes("Update in place to keep them."),
+        `Help for ${JSON.stringify(argv)} must advise updating in place`,
+      );
+    }
+
+    const proc = spawnSync(process.execPath, [CLI_PATH, "--help"], { encoding: "utf8" });
+    assert.equal(proc.status, 0, proc.stderr);
+    assert.ok(proc.stdout.includes("Removing Herald can erase this TV's original Free limits, settings and pairings."));
+    assert.ok(proc.stdout.includes("Update in place to keep them."));
+
+    const readme = fs.readFileSync(path.join(INSTALLER_ROOT, "README.md"), "utf8");
+    assert.ok(readme.includes("Developer Mode renewal is separate."));
+    assert.ok(readme.includes("Removing Herald can erase this TV's original Free limits, settings and pairings."));
+    assert.match(readme, /update in place to keep this TV's original Free limits, settings and pairings/i);
+    assert.match(readme, /keeps \*\*Cancel\*\* as the safe choice/i);
+    assert.match(readme, /If the Developer Mode session expires, LG can remove the app\./);
+    assert.match(readme, /A removed installation has no guaranteed local recovery\./);
+  });
+
+  test("wizard uninstall confirmation warns, focuses Cancel, cancels with zero removal calls and removes only when confirmed", async () => {
+    const tvs = [
+      { id: "living-room", host: "192.0.2.50", name: "Living Room", mode: "devmode", sshPort: 9922 },
+      { id: "den-tv", host: "192.0.2.51", mode: "homebrew_root", sshPort: 22 },
+    ];
+    const uninstallCalls = [];
+    let failNextUninstall = false;
+    const wizard = loadWizardScript({
+      fetchImpl: async (url, opts = {}) => {
+        if (url === "./api/tvs") {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ tvs }) };
+        }
+        if (url === "./api/devmode/status") {
+          return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, tvs: [] }) };
+        }
+        if (url === "./api/tv/uninstall") {
+          assert.equal(opts.method, "POST");
+          assert.equal(opts.headers["X-Herald-Wizard"], "1");
+          const body = JSON.parse(opts.body);
+          uninstallCalls.push(body);
+          if (failNextUninstall) {
+            failNextUninstall = false;
+            return { ok: false, status: 500, text: async () => JSON.stringify({ error: "TV unreachable" }) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ ok: true, appId: HERALD_APP_ID, host: body.tv }),
+          };
+        }
+        assert.fail(`Unexpected wizard request: ${url}`);
+      },
+    });
+    const el = wizard.element;
+    el("step4").appendChild(el("actionStatusMsg"));
+    wizard.bindEvents();
+
+    // Clicking Uninstall without a selected TV shows guidance and never calls the API.
+    el("uninstallBtn").listeners.click();
+    assert.equal(uninstallCalls.length, 0);
+    assert.equal(el("actionStatusMsg").textContent, "Select or enter a TV first.");
+
+    await el("refreshTvsBtn").listeners.click();
+    assert.equal(el("tvList").children.length, 2);
+
+    // Clicking Uninstall opens the warning dialog with Cancel as the primary focused choice.
+    el("uninstallBtn").listeners.click();
+    assert.equal(uninstallCalls.length, 0);
+    const panel = el("uninstallConfirmPanel");
+    const cancelBtn = el("cancelUninstallBtn");
+    const confirmBtn = el("confirmUninstallBtn");
+    assert.equal(panel.classList.contains("hidden"), false);
+    assert.equal(panel.attributes.role, "alertdialog");
+    assert.equal(panel.attributes["aria-labelledby"], "uninstallConfirmTitle");
+    assert.equal(panel.attributes["aria-describedby"], "uninstallConfirmMessage");
+    assert.equal(el("uninstallBtn").attributes["aria-expanded"], "true");
+    assert.equal(el("uninstallConfirmTitle").textContent, "Uninstall Herald from Living Room (192.0.2.50)?");
+    assert.equal(
+      el("uninstallConfirmMessage").textContent,
+      "Removing Herald can erase this TV's original Free limits, settings and pairings. Update in place to keep them.",
+    );
+    const actionsRow = panel.children[2];
+    assert.equal(actionsRow.children[0], cancelBtn);
+    assert.equal(actionsRow.children[1], confirmBtn);
+    assert.equal(cancelBtn.textContent, "Cancel");
+    assert.equal(cancelBtn.classList.contains("btn-primary"), true);
+    assert.equal(confirmBtn.classList.contains("btn-danger"), true);
+    assert.equal(wizard.document.activeElement, cancelBtn);
+    assert.equal(el("step4").children.indexOf(panel) < el("step4").children.indexOf(el("actionStatusMsg")), true);
+
+    // Real cancellation via Cancel button makes zero removal calls and restores focus.
+    cancelBtn.listeners.click();
+    assert.equal(uninstallCalls.length, 0);
+    assert.equal(panel.classList.contains("hidden"), true);
+    assert.equal(el("uninstallBtn").attributes["aria-expanded"], "false");
+    assert.equal(wizard.document.activeElement, el("uninstallBtn"));
+    assert.equal(el("actionStatusMsg").textContent, "Uninstall canceled.");
+
+    // Real cancellation via Escape key makes zero removal calls.
+    el("uninstallBtn").listeners.click();
+    assert.equal(panel.classList.contains("hidden"), false);
+    let prevented = false;
+    panel.listeners.keydown({ key: "Escape", preventDefault: () => { prevented = true; } });
+    assert.equal(prevented, true);
+    assert.equal(uninstallCalls.length, 0);
+    assert.equal(panel.classList.contains("hidden"), true);
+    assert.equal(wizard.document.activeElement, el("uninstallBtn"));
+    assert.equal(el("actionStatusMsg").textContent, "Uninstall canceled.");
+
+    // Changing the selected TV closes a stale confirmation and blocks stale confirm triggers.
+    el("uninstallBtn").listeners.click();
+    assert.equal(panel.classList.contains("hidden"), false);
+    el("tvList").children[1].listeners.click();
+    assert.equal(panel.classList.contains("hidden"), true);
+    await confirmBtn.listeners.click();
+    assert.equal(uninstallCalls.length, 0);
+
+    // Editing manualIp also closes an open confirmation.
+    el("uninstallBtn").listeners.click();
+    assert.equal(panel.classList.contains("hidden"), false);
+    el("manualIp").listeners.input();
+    assert.equal(panel.classList.contains("hidden"), true);
+    await confirmBtn.listeners.click();
+    assert.equal(uninstallCalls.length, 0);
+
+    // A saved ID can survive an address change during an open confirmation.
+    el("uninstallBtn").listeners.click();
+    tvs[1].host = "192.0.2.52";
+    await el("refreshTvsBtn").listeners.click();
+    await confirmBtn.listeners.click();
+    assert.equal(uninstallCalls.length, 0);
+    assert.equal(panel.classList.contains("hidden"), true);
+    assert.match(el("actionStatusMsg").textContent, /selected TV changed/);
+    tvs[1].host = "192.0.2.51";
+    await el("refreshTvsBtn").listeners.click();
+
+    // Confirming removal sends POST ./api/tv/uninstall for the confirmed target.
+    el("uninstallBtn").listeners.click();
+    assert.equal(el("uninstallConfirmTitle").textContent, "Uninstall Herald from den-tv (192.0.2.51)?");
+    await confirmBtn.listeners.click();
+    assert.deepEqual(uninstallCalls, [{ tv: "den-tv" }]);
+    assert.equal(panel.classList.contains("hidden"), true);
+    assert.equal(el("uninstallBtn").disabled, false);
+    assert.match(el("actionStatusMsg").textContent, /Uninstalled co\.tbrkr\.herald/);
+
+    // Failed removal re-enables the button and reports the error.
+    failNextUninstall = true;
+    el("uninstallBtn").listeners.click();
+    await confirmBtn.listeners.click();
+    assert.equal(uninstallCalls.length, 2);
+    assert.equal(el("uninstallBtn").disabled, false);
+    assert.equal(el("actionStatusMsg").textContent, "TV unreachable");
   });
 });
 
@@ -2134,6 +2343,180 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
 
       // Confirm ZERO secrets appeared in ANY response body across the entire session.
       assertNoSecrets(allResponses.join("\n"));
+    } finally {
+      await server.close();
+    }
+  });
+
+  test("wizard cancel-before-removal and regular in-place updates execute zero dev/remove calls end to end", async () => {
+    const dataDir = path.join(tmpRoot, "inplace-cancel-data");
+    const workflow = buildTestWorkflow(dataDir);
+    const server = new WebWizardServer({
+      workflow,
+      ingress: false,
+      bindHost: "127.0.0.1",
+      port: 0,
+    });
+    const { port } = await server.start();
+
+    const synth011 = createSyntheticOverlayIpk("0.1.1");
+    const ipk011Path = path.join(tmpRoot, "co.tbrkr.herald_0.1.1_all.ipk");
+    fs.writeFileSync(ipk011Path, synth011.ipkBuf);
+
+    const execCli = async (argv) => {
+      let out = "";
+      let err = "";
+      const code = await runCli(argv, {
+        workflow,
+        stdout: { write: (s) => { out += s; } },
+        stderr: { write: (s) => { err += s; } },
+      });
+      assertNoSecrets(out);
+      assertNoSecrets(err);
+      return { code, out, err, json: out.trim().startsWith("{") ? JSON.parse(out) : null };
+    };
+
+    const resetSshState = () => {
+      fs.writeFileSync(stateFile, JSON.stringify({ sshCalls: [], sftpCalls: [], uploadedFiles: {}, timeline: [] }));
+    };
+    const readSshCalls = () => JSON.parse(fs.readFileSync(stateFile, "utf8")).sshCalls;
+    const countRemoves = () =>
+      readSshCalls().filter((call) => call.remoteCmd.includes("com.webos.appInstallService/dev/remove")).length;
+    const countInstalls = () =>
+      readSshCalls().filter((call) => call.remoteCmd.includes("com.webos.appInstallService/dev/install")).length;
+
+    const wizardFetch = async (relPath, opts = {}) => {
+      const reqPath = relPath.replace(/^\./, "");
+      const res = await httpRequestRaw(port, {
+        method: opts.method || "GET",
+        path: reqPath,
+        headers: opts.headers || {},
+        body: opts.body ?? null,
+      });
+      return {
+        ok: res.status >= 200 && res.status < 300,
+        status: res.status,
+        text: async () => res.text,
+      };
+    };
+
+    const waitForJobsDone = async () => {
+      for (let i = 0; i < 100; i += 1) {
+        const active = Array.from(server.jobs.values()).some((j) => j.status === "running");
+        if (!active && server.jobs.size > 0) {
+          return;
+        }
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      assert.fail("Timed out waiting for wizard install job");
+    };
+
+    try {
+      await workflow.pairKey({
+        host: "127.0.0.1",
+        tvId: "inplace-devmode",
+        passphrase: TEST_PASSPHRASE,
+        keyServerPort,
+        sshPort: devModeSshPort,
+      });
+      await workflow.enrollRootedTv({
+        host: "127.0.0.1",
+        tvId: "inplace-rooted",
+        sshPort: rootSshPort,
+        authMode: "root_none",
+      });
+
+      const initialInstall = await execCli([
+        "install",
+        "--tv",
+        "inplace-devmode",
+        "--ipk",
+        ipkPath,
+        "--sha256",
+        ipkSha256,
+        "--json",
+      ]);
+      assert.equal(initialInstall.code, 0, initialInstall.err);
+
+      // 1. Real wizard cancel-before-removal against live WebWizardServer executes zero removal calls.
+      resetSshState();
+      const wizard = loadWizardScript({ fetchImpl: wizardFetch });
+      const el = wizard.element;
+      el("step4").appendChild(el("actionStatusMsg"));
+      el("ipkProfile").value = "overlay";
+      el("releaseRepo").value = "iwinties/herald";
+      el("autoUpdates").checked = true;
+      el("launchAfterInstall").checked = true;
+      wizard.bindEvents();
+
+      await el("refreshTvsBtn").listeners.click();
+      el("uninstallBtn").listeners.click();
+      assert.equal(el("uninstallConfirmPanel").classList.contains("hidden"), false);
+      assert.equal(wizard.document.activeElement, el("cancelUninstallBtn"));
+      el("cancelUninstallBtn").listeners.click();
+      assert.equal(el("uninstallConfirmPanel").classList.contains("hidden"), true);
+      assert.equal(readSshCalls().length, 0);
+      assert.equal(countRemoves(), 0);
+
+      // 2. Regular CLI in-place update on Developer Mode and rooted TVs runs dev/install with zero dev/remove calls.
+      const originalProbe = workflow.probeHeraldReceiverFn;
+      workflow.probeHeraldReceiverFn = async () => ({
+        ok: true,
+        edition: "webos",
+        version: "0.1.1",
+        certSha256: heraldCertSha256,
+      });
+      try {
+        const devUpdate = await execCli([
+          "update",
+          "--tv",
+          "inplace-devmode",
+          "--ipk",
+          ipk011Path,
+          "--sha256",
+          synth011.sha256,
+          "--json",
+        ]);
+        assert.equal(devUpdate.code, 0, devUpdate.err);
+        assert.equal(devUpdate.json.ok, true);
+        assert.equal(devUpdate.json.receiverStatus, "verified");
+        assert.equal(devUpdate.json.package.version, "0.1.1");
+
+        const rootUpdate = await execCli([
+          "update",
+          "--tv",
+          "inplace-rooted",
+          "--ipk",
+          ipk011Path,
+          "--sha256",
+          synth011.sha256,
+          "--json",
+        ]);
+        assert.equal(rootUpdate.code, 0, rootUpdate.err);
+        assert.equal(rootUpdate.json.ok, true);
+        assert.equal(rootUpdate.json.receiverStatus, "verified");
+      } finally {
+        workflow.probeHeraldReceiverFn = originalProbe;
+      }
+      assert.equal(countInstalls(), 2);
+      assert.equal(countRemoves(), 0);
+
+      // 3. Regular Web Wizard release update uses dev/install in place with zero dev/remove calls.
+      resetSshState();
+      await el("installReleaseBtn").listeners.click();
+      await waitForJobsDone();
+      const jobs = Array.from(server.jobs.values());
+      assert.equal(jobs.at(-1).status, "done", jobs.at(-1).error);
+      assert.equal(countInstalls(), 1);
+      assert.equal(countRemoves(), 0);
+
+      // 4. Explicit confirmation in the Web Wizard executes POST /api/tv/uninstall once.
+      resetSshState();
+      el("uninstallBtn").listeners.click();
+      assert.equal(countRemoves(), 0);
+      await el("confirmUninstallBtn").listeners.click();
+      assert.equal(countRemoves(), 1);
+      assert.match(el("actionStatusMsg").textContent, /Uninstalled co\.tbrkr\.herald/);
     } finally {
       await server.close();
     }

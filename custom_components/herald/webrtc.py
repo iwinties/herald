@@ -198,7 +198,8 @@ def _entry(entity_id, state):
 
 
 def _table(box):
-    return {"tokens": {token: entry["entity_id"] for token, entry in box.webrtc.items()}}
+    return {"tokens": {token: entry["entity_id"] for token, entry in box.webrtc.items()
+                       if not entry.get("transient")}}
 
 
 def _save(box):
@@ -671,7 +672,7 @@ async def resolve(
     return {"webrtc": result}
 
 
-def bind(box, video):
+def bind(box, video, *, transient=False):
     """Swap a resolved webrtc camera for a fresh token registered on this TV."""
     webrtc = video.get("webrtc")
     if not isinstance(webrtc, dict) or "camera" not in webrtc:
@@ -697,18 +698,20 @@ def bind(box, video):
     entity_id = fields.pop("camera")
     token = secrets.token_urlsafe(16)
     box.webrtc[token] = _entry(entity_id, "sending")
+    if transient:
+        box.webrtc[token]["transient"] = True
     _save(box)
     return {**video, "webrtc": {**fields, "token": token}}
 
 
-def bind_monitor(box, data):
+def bind_monitor(box, data, *, transient=False):
     streams = data.get("streams", [])
     if box.webrtc_closed:
         raise Closed
     bound = []
     try:
         for stream in streams:
-            bound.append(bind(box, stream))
+            bound.append(bind(box, stream, transient=True) if transient else bind(box, stream))
     except Exception:
         # A monitor that cannot bind every source is never sent; release what it took.
         for video in bound:
@@ -1161,6 +1164,11 @@ def receiver_restarted(box):
     for entry in box.webrtc.values():
         _close(box.hass, entry)
         entry["seen"] = 0
+
+
+def bound_tokens(body):
+    """Retain only opaque handles for the lifetime of a temporary camera tour."""
+    return _tokens(body)
 
 
 def _tokens(body):

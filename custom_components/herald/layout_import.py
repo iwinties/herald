@@ -5,7 +5,8 @@ import json
 import re
 
 from .editor_fields import DETAILS, HUD, HUD_KEYS, MOTIFS, NAV_LAYOUTS, TILES, TYPOGRAPHY, VISUAL, uses_card_effects, uses_motifs, valid_detail, valid_named_font, valid_stops, valid_typography
-from .pro import FREE_QUICK_CONTROLS, is_pro_style_override
+from .allowances import LEGACY_CONTROLS
+from .pro import is_pro_style_override
 from .quick_controls import MAX_QUICK_CONTROLS, QUICK_CONTROL_DOMAINS
 
 
@@ -106,7 +107,7 @@ def _fields(values, specs):
             raise ValueError
 
 
-def parse_design(raw, is_pro):
+def parse_design(raw, is_pro, control_limit=LEGACY_CONTROLS):
     if not isinstance(raw, str) or len(raw) > 8192:
         raise ValueError
     try:
@@ -141,7 +142,7 @@ def parse_design(raw, is_pro):
         premium = (
             any(t.get("variant") == "quick_control" for t in tiles)
             or any(v != "inherit" and is_pro_style_override(k, v) for t in tiles for k, v in t.items())
-            or len(labels) > FREE_QUICK_CONTROLS or panel["layout"] in ("grid", *NAV_LAYOUTS)
+            or len(labels) > control_limit or panel["layout"] in ("grid", *NAV_LAYOUTS)
             or panel["appearance"] == "quick_control" or panel["dock"] == "panel"
             or panel["transition"] == "slide" or panel["auto_close"] != "unchanged"
             or panel["show_clock"] or panel["dock_color"] != HUD["dock_color"][0]
@@ -209,4 +210,26 @@ def bind_controls(design, entities, old):
             options_for_tile.pop("style", None)
         overrides[entity] = options_for_tile
     options["quick_controls_overrides"] = overrides
+    return options
+
+
+def panel_revision(entry):
+    """Snapshot the active selection when a controls form first opens."""
+    from .panels import COLLECTION
+
+    stored = entry.options.get(COLLECTION)
+    return stored.get("revision") if isinstance(stored, dict) else None
+
+
+async def async_apply_controls(entry, options, revision):
+    """A Studio import or Quick Controls form may race a TV or mode switch."""
+    from .panels import BINDING, PanelError
+
+    if panel_revision(entry) != revision:
+        raise PanelError("conflict", 409)
+    manager = getattr(getattr(getattr(entry, "runtime_data", None), "quick_controls", None), "panels", None)
+    if getattr(manager, "managed", False):
+        return await manager.apply_options(options, revision)
+    if entry.options.get(BINDING) or options.get(BINDING):
+        raise PanelError()
     return options

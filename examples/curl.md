@@ -19,7 +19,7 @@ herald -fsS -H @<(auth) "$box/v1/cards" --json '{
 
 ## Ask for a reply
 
-Free TVs running 0.7.8 accept up to four buttons. Pro accepts six. Check `max_card_buttons` in `/v1/status` and use at most three if absent. For a camera, [frame the picture](../docs/CAMERAS.md#frame-a-camera) and give each reply an `event` action with `keep: true`. Home Assistant or your client handles the resulting `card.button` event.
+Read `allowances_v1.card_buttons` in `/v1/status` for the effective limit. New Free accepts two, Original Free four and Pro six. The legacy `max_card_buttons` is the protocol ceiling. A pre-0.7.8 TV without that field accepts up to three. For a camera, [frame the picture](../docs/CAMERAS.md#frame-a-camera) and give each reply an `event` action with `keep: true`. Home Assistant or your client handles the resulting `card.button` event.
 
 ```bash
 herald -fsS -H @<(auth) "$box/v1/cards" --json \
@@ -30,13 +30,13 @@ Inspect that card with `GET /v1/cards/update`. To dismiss it from the sender, us
 
 ## Try a camera button
 
-This example uses a paired TV running 0.7.8 or later. On 0.8.0, a paired handler can [confirm a kept press](../docs/API.md#post-v1buttonsconfirm). Replace the sample RTSP URL with a reachable camera. The card stays open for 30 seconds. Press **Coming** or **Leave it**. The loop prints the selected ID without running a device action. **Expand** and **Dismiss** are handled on the TV.
+**Original Free or Pro.** This four-button example checks for a compatible TV. On a new Free TV, use the [two-button camera example](../docs/CAMERAS.md#floating-camera-icons). On 0.8.0, a paired handler can [confirm a kept press](../docs/API.md#post-v1buttonsconfirm). Replace the sample RTSP URL with a reachable camera. The card stays open for 30 seconds. Press **Coming** or **Leave it**. The loop prints the selected ID without running a device action. **Expand** and **Dismiss** are handled on the TV.
 
 ```bash
 (
   set -euo pipefail
   status=$(herald -fsS -H @<(auth) "$box/v1/status")
-  jq -e '.camera_crop_v1 and .max_card_buttons >= 4 and .free_card_buttons >= 4' <<<"$status" >/dev/null
+  jq -e '.camera_crop_v1 and (if has("allowances_v1") then (.allowances_v1.card_buttons | . == 4 or . == 6) else (.max_card_buttons >= 4 and (.pro == true or .free_card_buttons == 4)) end)' <<<"$status" >/dev/null
   stream=$(jq -er '.stream' <<<"$status")
   sent=$(herald -fsS -H @<(auth) "$box/v1/cards" --json '{
     "id":"porch_sample","title":"Front door","announce":false,

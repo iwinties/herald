@@ -10,6 +10,13 @@ import java.util.Set;
 import java.util.Map;
 
 final class SettingsModel {
+    static boolean explicitLaunch(boolean fresh, boolean main, boolean launcher, boolean indirect) {
+        return fresh && main && launcher && !indirect;
+    }
+
+    /** Header, invitation and three local frames per sample. */
+    static int sceneLine(int demo, int frame) { return demo * 5 + frame; }
+
     static final List<String> SECTIONS = Collections.unmodifiableList(Arrays.asList("Setup", "Pairing & clients", "Looks",
             "Categories", "Display", "Remote", "Sound & voice", "Integrations", "Status", "Herald Pro", "About"));
 

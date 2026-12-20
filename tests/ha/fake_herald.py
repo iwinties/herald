@@ -155,6 +155,10 @@ class FakeHerald:
         self.stream_list_stream = None
         self.diagnostics_payload = None
         self.diagnostics_attempts = []
+        self.tours = dict(revision=0, items=[], active="", state="idle")
+        self.panels = dict(revision=0, publisher="none", generation=0, active="", items=[], pending=False, outcome="idle")
+        self.viewing = dict(revision=0, publisher="none", selection="normal", mode="normal",
+                            context_epoch=uuid4().hex, last_seq=0, context_active=False)
         self.diagnostics_last_probe = None
         self.diagnostics_probe_mode = "ok"
         self.diagnostics_oversized = False
@@ -321,6 +325,16 @@ class FakeHerald:
         self.wake.set()
         self.wake = asyncio.Event()
 
+    def policy(self, baseline="current", license="free", platform="android_tv"):
+        """Opt a fixture into the exact authenticated Release 1 wire contract."""
+        cases = json.loads((Path(__file__).parents[1] / "fixtures/paid_r1.json").read_text())["cases"]
+        expected = next(c["expect"] for c in cases if (c["platform"], c["baseline"], c["license"]) ==
+                        (platform, baseline, license))
+        return dict(allowances_v1=expected["allowances_v1"], max_card_buttons=6,
+                    free_card_buttons=4 if baseline == "existing" else 2,
+                    pro=license in ("pro", "complete"), companion_pro=license == "complete",
+                    pro_source="license" if license in ("pro", "complete") else "free")
+
     def license_report(self):
         """The fields a 0.9 TV adds to its license replies and events."""
         report = {"companion_pro": bool(self.flags["companion_pro"])} if "companion_pro" in self.flags else {}
@@ -406,6 +420,14 @@ class FakeHerald:
             "buttons/confirm": {"POST"},
             "buttons/reply": {"POST"},
             "monitors": {"POST"},
+            "tours": {"GET"} if self.flags.get("tours_v1") else None,
+            "tours/run": {"POST"} if self.flags.get("tours_v1") else None,
+            "panels": {"GET", "PUT", "DELETE"} if self.flags.get("panels_v1") else None,
+            "panels/active": {"PUT"} if self.flags.get("panels_v1") else None,
+            "panels/select": {"DELETE"} if self.flags.get("panels_v1") else None,
+            "viewing": {"GET", "PUT"} if self.flags.get("viewing_v1") else None,
+            "viewing/publisher": {"PUT"} if self.flags.get("viewing_v1") else None,
+            "viewing/context": {"POST", "DELETE"} if self.flags.get("viewing_v1") else None,
             "hud": {"PUT"},
             "cards": {"GET", "POST"},
             "cards/clear": {"GET", "POST", "DELETE"},
@@ -702,6 +724,99 @@ class FakeHerald:
                 suffix = "" if self.flags.get("edition") == "play" else " (https://herald.tbrkr.co)"
                 return fail(402, f"Herald Pro required for TV media control{suffix}")
             return ok(command=body.get("command"), method="transport", package=body.get("package"))
+        if group == "tours":
+            if self.flags.get("viewing_mode") == "guest":
+                if method == "GET":
+                    return ok(revision=self.tours["revision"], items=[], active="", state="idle", reason="privacy")
+                return fail(409, "privacy")
+            if method == "GET":
+                return ok(**self.tours)
+            tour, operation = body["id"], body["action"]
+            if not self.flags.get("pro") and operation not in ("stop", "previous", "next"):
+                return fail(402, "Herald Pro required for named camera tours")
+            if operation == "start":
+                if "monitor" not in body and not any(t["id"] == tour for t in self.tours["items"]):
+                    return fail(404, "unknown tour")
+                self.tours.update(active=tour, state="running")
+            elif self.tours["active"] != tour:
+                return fail(409, "tour inactive")
+            elif operation == "stop":
+                self.tours.update(active="", state="idle")
+            elif operation in ("pause", "resume"):
+                self.tours["state"] = "paused" if operation == "pause" else "running"
+            if (method, path) in self.drops:
+                self.drops.remove((method, path))
+                req.transport.close()
+            return ok(**self.tours)
+        if group == "panels":
+            p = self.panels
+            if method == "GET":
+                if self.flags.get("viewing_mode") == "guest":
+                    return ok(**{**p, "items": [], "active": "", "pending": False})
+                return ok(**p)
+            if p["publisher"] == "other":
+                return fail(403, "access denied")
+            if body["revision"] != p["revision"]:
+                return fail(409, "revision conflict")
+            if method == "DELETE":
+                p.pop("request_id", None)
+                p.pop("requested", None)
+                p.update(pending=False, outcome="unavailable")
+                if path == "panels":
+                    self.chips = {i: c for i, c in self.chips.items() if not i.startswith("qp_")}
+                    p.update(revision=p["revision"] + 1, publisher="none", items=[], active="")
+                return ok(**p)
+            if not self.flags.get("pro"):
+                return fail(402, "Herald Pro required for panels")
+            if path == "panels":
+                if (p["active"] and body["active"] != p["active"]
+                        or body["active"] not in {i["id"] for i in body["items"]}):
+                    return fail(409, "panel conflict")
+                p.update(items=body["items"], active=body["active"], publisher="self", revision=p["revision"] + 1)
+            else:
+                generation = body["generation"]
+                if (p["publisher"] != "self" or generation <= p["generation"]
+                        or body.get("request_id") != p.get("request_id")
+                        or p["pending"] and p.get("requested") != body["id"]
+                        or body["id"] not in {i["id"] for i in p["items"]}):
+                    return fail(409, "panel conflict")
+                assert all(c["id"].startswith(f"qp_{generation}_") and c["source"] == "quick_controls"
+                           and c["visibility"] == "on_demand" for c in body["chips"])
+                self.chips = {i: c for i, c in self.chips.items()
+                              if not (i.startswith(("qp_", "qc_")) and c.get("source") == "quick_controls")}
+                self.chips.update({c["id"]: c for c in body["chips"]})
+                p.pop("request_id", None)
+                p.pop("requested", None)
+                p.update(generation=generation, active=body["id"], revision=p["revision"] + 1,
+                         pending=False, outcome="confirmed")
+            if (method, path) in self.drops:
+                self.drops.remove((method, path))
+                req.transport.close()
+            return ok(**p)
+        if group == "viewing":
+            state = self.viewing
+            if method == "PUT":
+                if body["revision"] != state["revision"]:
+                    return fail(409, "revision conflict")
+                if body.get("selection") != "normal" and not self.flags["pro"]:
+                    return fail(402, "Herald Pro required for viewing profiles")
+                if path == "viewing/publisher":
+                    state.update(publisher=body["id"], context_epoch=uuid4().hex, last_seq=0, context_active=False)
+                else:
+                    state.update(mode=body["selection"], selection=body["selection"])
+                state["revision"] += 1
+            elif path == "viewing/context":
+                if state["publisher"] != "self":
+                    return fail(403, "access denied")
+                if body["epoch"] != state["context_epoch"]:
+                    return fail(409, "stale context")
+                if method == "DELETE":
+                    state.update(context_epoch=uuid4().hex, last_seq=0, context_active=False)
+                elif body["seq"] <= state["last_seq"]:
+                    return fail(409, "stale context")
+                else:
+                    state.update(last_seq=body["seq"], context_active=True)
+            return ok(**state)
         if path == "hud" and method == "PUT":
             self.flags["hud_open"] = bool(body["open"])
             self.emit("hud", open=self.flags["hud_open"])
@@ -937,6 +1052,8 @@ class FakeHerald:
             return ok(chips=list(self.chips.values()))
         if path.startswith("chips/"):
             key = path.split("/")[1]
+            if key.startswith("qp_") and (key not in self.chips or method == "DELETE"):
+                return fail(409, "panel conflict")
             if method == "DELETE":
                 return ok(found=self.chips.pop(key, None) is not None)
             self.chips[key] = {

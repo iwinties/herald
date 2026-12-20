@@ -1,5 +1,5 @@
 name: "Herald webOS Installer"
-version: "0.1.4"
+version: "0.1.5"
 slug: "herald_webos_installer"
 description: "Install and update Herald on LG TVs over SSH. Renew Developer Mode and update eligible TVs daily by default, including prereleases."
 url: "https://github.com/iwinties/herald"

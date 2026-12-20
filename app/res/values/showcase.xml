@@ -1,4 +1,21 @@
 <resources>
     <string-array name="showcase_lamps">
     </string-array>
+    <string-array name="showcase_scenes">
+        <item>Cinema</item>
+        <item>Let routine messages wait for a pause.</item>
+        <item>Playing    ▸    Laundry ready  ·  Waiting</item>
+        <item>Paused    Ⅱ    Laundry ready</item>
+        <item>Resume    ▸    Movie controls return</item>
+        <item>Saved panels</item>
+        <item>Keep a different set of controls for movie night.</item>
+        <item>Home    ·    Lights    Heat    Shades</item>
+        <item>Movies    ·    Dim    Pause    Subtitles</item>
+        <item>Home    ·    Lights    Heat    Shades</item>
+        <item>Saved camera tours</item>
+        <item>Save a route and switch views with one choice.</item>
+        <item>Evening    1 / 3    Porch</item>
+        <item>Evening    2 / 3    Driveway</item>
+        <item>Evening    3 / 3    Garden</item>
+    </string-array>
 </resources>

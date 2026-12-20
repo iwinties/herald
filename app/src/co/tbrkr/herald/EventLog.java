@@ -69,7 +69,9 @@ final class EventLog {
         java.util.Iterator<Object> owner = owners.iterator();
         for (Map<String, Object> event : ring) {
             Object by = owner.next();
-            if ((long) event.get("seq") > after && (by == NONE || by == viewer)) events.add(event);
+            boolean ownPanel = by instanceof String && viewer instanceof Auth.Client
+                    && ((Auth.Client)viewer).role.canManage() && by.equals(((Auth.Client)viewer).opaqueId());
+            if ((long) event.get("seq") > after && (by == NONE || by == viewer || ownPanel)) events.add(event);
         }
         return Json.fields("ok", true, "stream", stream, "seq", seq, "events", events,
                 "gap", after < seq - ring.size(), "reset", after > seq);

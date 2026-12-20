@@ -22,7 +22,7 @@ Enable **one** of the following access modes on your LG webOS TV:
 4. Reopen **Developer Mode**, toggle **Key Server** to **ON** (`http://<tv>:9991/webos_rsa`), and note the **6-character Passphrase** shown on screen.
 5. Run Step 2 in the Web Wizard (or `herald-webos-installer pair-key`) once. After the SSH key is synced and decrypted locally, you may turn **Key Server** back off; the installer keeps your decrypted SSH key (`0600`) and DevMode session token (`0600`) to automate future installs, updates, and timer renewals.
 
-> **Why automated DevMode renewal matters:** LG's Developer Mode enforces a **999-hour countdown timer** and automatically removes sideloaded apps if the timer reaches `00:00:00`. When this installer runs as a Home Assistant Add-on (`boot: auto`) or standalone background container/service, it automatically calls LG's session reset endpoint every **24 hours** (configurable `1`–`168` h) to keep the session active. Check the timer if the installer or network has been offline. Renewing the session and updating Herald are separate settings.
+> **Why automated DevMode renewal matters:** LG's Developer Mode enforces a **999-hour countdown timer** and automatically removes sideloaded apps if the timer reaches `00:00:00`. When this installer runs as a Home Assistant Add-on (`boot: auto`) or standalone background container/service, it automatically calls LG's session reset endpoint every **24 hours** (configurable `1`–`168` h) to keep the session active. Check the timer if the installer or network has been offline. Renewing the session and updating Herald are separate settings. If the session expires and LG removes Herald, local data including original Free limits, settings and pairings can be erased with no guaranteed local recovery.
 
 ### Optional Rooted TVs: `webosbrew` Homebrew Channel
 
@@ -71,13 +71,21 @@ If the installer reports conflicting identities or data inside the service direc
 
 **Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
 
-The installer checks saved TVs using their verified SSH host keys and looks for the installed Herald app. Keep Developer Mode or your existing Homebrew connection available. Developer Mode renewal is separate. If LG removes Herald after a session expires, restore access and reinstall Herald manually.
+The installer checks saved TVs using their verified SSH host keys and looks for the installed Herald app. Keep Developer Mode or your existing Homebrew connection available. Developer Mode renewal is separate. Keep your Developer Mode session active because an expired session can cause LG to remove Herald, and a removed installation has no guaranteed local recovery. If LG removes Herald after a session expires, restore access and reinstall Herald manually.
 
 For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
 
 Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
 
 Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled. HACS updates the Home Assistant integration separately.
+
+### In-place updates and keeping TV data
+
+Regular updates install the new Herald overlay package in place on both Developer Mode and rooted Homebrew TVs. Automatic updates, **Install / Update Latest Release** in the Web Wizard, and `herald-webos-installer update` all update in place to keep this TV's original Free limits, settings and pairings.
+
+Removing Herald is a separate action. Removing Herald can erase this TV's original Free limits, settings and pairings. In the Web Wizard, **Uninstall Herald** asks for confirmation first and keeps **Cancel** as the safe choice.
+
+On Developer Mode TVs, maintain the 999-hour session by keeping the Home Assistant add-on, Docker container or `serve` running, or by scheduling `renew-devmode --all`. If the Developer Mode session expires, LG can remove the app. A removed installation has no guaranteed local recovery.
 
 ## 2. Without Home Assistant (Standalone CLI, Local Web Wizard, or Docker)
 
@@ -111,7 +119,7 @@ node webos/installer/app/cli.mjs pair-key --host 192.0.2.50 --passphrase AB12CD
 # 3. Install latest SHA-256 verified release (or a local .ipk with optional --sha256)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 \
-  --ipk ./co.tbrkr.herald_0.1.3_all.ipk \
+  --ipk ./co.tbrkr.herald_0.2.0_all.ipk \
   --sha256 <64-hex-sha256>
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
@@ -120,7 +128,7 @@ node webos/installer/app/cli.mjs install --tv 192.0.2.50 --bootstrap --bootstrap
 node webos/installer/app/cli.mjs renew-devmode --tv 192.0.2.50
 node webos/installer/app/cli.mjs renew-devmode --all
 
-# 5. Update, launch, or uninstall Herald
+# 5. Update in place, launch, or uninstall Herald
 node webos/installer/app/cli.mjs update --tv 192.0.2.50
 node webos/installer/app/cli.mjs launch --tv 192.0.2.50
 node webos/installer/app/cli.mjs uninstall --tv 192.0.2.50
@@ -172,7 +180,7 @@ On rooted LG TVs with Homebrew Channel SSH enabled on port `22`, install Herald 
 node webos/installer/app/cli.mjs install \
   --tv 192.0.2.50 \
   --mode homebrew_root \
-  --ipk ./co.tbrkr.herald_0.1.3_all.ipk \
+  --ipk ./co.tbrkr.herald_0.2.0_all.ipk \
   --elevate \
   --install-initd
 

@@ -1,5 +1,5 @@
 name: "Herald Tizen Installer"
-version: "0.1.1"
+version: "0.1.2"
 slug: "herald_tizen_installer"
 description: "Install and update Herald on Samsung TVs over SDB. Manage signing certificates and update eligible TVs daily by default, including prereleases."
 url: "https://github.com/iwinties/herald"

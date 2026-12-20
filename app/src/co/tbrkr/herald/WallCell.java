@@ -18,19 +18,27 @@ final class WallCell implements MediaState.Output {
         private final java.util.function.IntConsumer played;
         private final java.util.function.BiConsumer<String, Integer> failedAll;
         private final int cells;
+        private final CameraTours.WallHealth tour;
         private int failures;
         private String firstFailure;
         private int firstFailureSeq;
         private boolean done;
 
         /** failedAll receives the first cell's failure reason (or null) and diagnostic seq (or 0). */
-        Report(java.util.function.IntConsumer played, java.util.function.BiConsumer<String, Integer> failedAll, int cells) {
+        Report(java.util.function.IntConsumer played, java.util.function.BiConsumer<String, Integer> failedAll, int cells, boolean touring) {
+            tour = touring ? new CameraTours.WallHealth(cells) : null;
             this.played = played;
             this.failedAll = failedAll;
             this.cells = cells;
         }
 
-        void cell(String status, String failure, int diagSeq) {
+        void cell(int index, String status, String failure, int diagSeq) {
+            if (tour != null) {
+                String update = tour.update(index, status);
+                if ("playing".equals(update)) played.accept(diagSeq);
+                else if ("failed".equals(update)) failedAll.accept(failure, diagSeq);
+                return;
+            }
             if (done) return;
             if ("playing".equals(status)) {
                 done = true;
@@ -380,9 +388,9 @@ final class WallCell implements MediaState.Output {
                 if (framePoll != this || !state.owns(generation)) return;
                 long count = frames.get();
                 int change = watch.sample(android.os.SystemClock.elapsedRealtime(), count);
-                // Texture feeds: keep a healthy frame every few seconds (page/image players send their own).
-                if (++ticks % StallWatch.STILL_EVERY == 0 && count > kept && watch.state() == StallWatch.LIVE
-                        && !pageOrImage) {
+                // Texture feeds: keep an early healthy frame, then refresh periodically (page/image players send their own).
+                if ((++ticks == 1 || ticks % StallWatch.STILL_EVERY == 0) && count > kept
+                        && watch.state() == StallWatch.LIVE && !pageOrImage) {
                     kept = count;
                     view.wallLastSeen(index, view.wallCapture(index));
                 }
@@ -409,6 +417,7 @@ final class WallCell implements MediaState.Output {
             scheduleRetry();
         }
         // The page report counts each cell once: a retry reports only that it plays.
-        if (!afterFirstFrame && (first || "playing".equals(status))) report.cell(status, failure, lastDiagSeq);
+        if (report.tour != null || !afterFirstFrame && (first || "playing".equals(status)))
+            report.cell(index, status, failure, lastDiagSeq);
     }
 }

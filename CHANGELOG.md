@@ -1,5 +1,46 @@
 # Changelog
 
+## 0.11.0
+
+<!-- release:v0.11.0 -->
+### Keep your Free limits when you update
+
+**Update in place and keep Herald’s app data.** A TV set up before this release keeps its original Free limits through future updates, even if you skip a version or have Pro today. This includes requests sent only by an automation. You can still use 12 chips, 3 Quick Controls, 32 saved custom Looks, 4 buttons or phone answers, 9 simultaneous feeds, automatic rotation, timed paging and preload-all.
+
+Use the same Android edition or Google Play. On Samsung, use the same author profile and cancel if asked to reinstall. Renew LG Developer Mode before it expires. Removing the app or clearing its data can erase your original limits, settings and pairings. [Update checklist](https://github.com/iwinties/herald/blob/v0.11.0/docs/MIGRATION.md#keep-your-original-free-limits)
+
+### Let the laundry wait for a pause
+
+With TV Pro, Cinema keeps cards clear of subtitles, Gaming leaves room for your HUD, Night quiets routine alerts and Guest hides personal items. Group updates in Activity, set rules or switch modes yourself. Save up to 8 [Quick Controls panels](https://github.com/iwinties/herald/blob/v0.11.0/docs/QUICK_CONTROLS.md#saved-panels) and 8 [camera tours](https://github.com/iwinties/herald/blob/v0.11.0/docs/CAMERAS.md#saved-camera-tours) per TV. Manager phones can switch modes and panels and run tours.
+
+Try [Cinema in Studio](https://herald.tbrkr.co/recipes#cinema). With a [playback signal](https://github.com/iwinties/herald/blob/v0.11.0/docs/HOME_ASSISTANT.md#viewing-modes), this card waits up to two minutes for a pause. Leave your doorbell immediate.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: laundry
+  message: The washing machine has finished
+  announce: false
+  delivery: on_pause
+  wait_s: 120
+```
+
+### What a new TV includes
+
+- **Free** includes 3 chips, 2 Quick Controls, 3 saved custom Looks, 2 buttons per card or monitor (including Expand and Dismiss), 2 phone answers and 4 simultaneous feeds. Manual switching, compatible preload-next, sending to one TV and the current reply stay Free. Home Assistant and Companion keep separate one-import allowances and 24-hour edit windows.
+- **TV Pro** raises those limits to 12 chips, 10 controls, 32 Looks, 6 buttons, 4 answers and 9 feeds. It adds automatic rotation, timed paging and preload-all. [Herald Complete](https://github.com/iwinties/herald/blob/v0.11.0/docs/COMPANION.md#tv-and-mobile-access) includes the mobile reply inbox and multi-TV sending.
+- **Preview Pro** in settings. After regular use, a Free TV may offer a dismissible settings demo at most monthly. You can turn it off. Paid TVs skip it.
+
+### Other fixes and updates
+
+Home Assistant recognizes more Android remote keys and can follow a controller when its input number changes. LG clears expired pairing codes, preserves leading zeros and reports notification health separately.
+
+Update Home Assistant’s integration to **0.11.0** and restart Home Assistant. HACS and Marketplace update only the integration. TV versions are **0.11.0** on Android TV and Fire TV, **0.4.0** on Samsung and **0.2.0** on LG. Update the Samsung installer or add-on to **0.1.2** and LG’s to **0.1.5**.
+
+**Daily TV updates, including published prereleases, default to on for eligible existing and new TVs.** Updates can interrupt Herald. Android TV and Fire TV need ADB update permission and keep the installed edition. Google Play and Remote Keys update separately. Samsung and LG need the installer running. Both installer add-ons start on boot by default. [How to opt out per TV](https://github.com/iwinties/herald/blob/v0.11.0/docs/SETUP.md#automatic-tv-updates)
+<!-- /release -->
+
 ## 0.10.4
 
 <!-- release:v0.10.4 -->

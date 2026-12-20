@@ -42,6 +42,79 @@ confirm_button:
       selector:
         text: {}
 
+run_camera_tour:
+  name: Run a camera tour
+  description: Choose one or more TVs explicitly. Start uses fresh camera connections. Stop and manual steps remain available after Pro expires.
+  fields:
+    device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
+    entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
+    tour_id:
+      name: Tour ID
+      description: Use the exact ID from the selected collection on each TV.
+      required: true
+      selector: {text: {}}
+    source:
+      name: Saved in
+      default: home_assistant
+      selector: {select: {options: [home_assistant, tv]}}
+    action:
+      name: Action
+      required: true
+      selector: {select: {options: [start, pause, resume, previous, next, stop]}}
+select_quick_controls_panel:
+  name: Choose a Quick Controls panel
+  description: Choose a saved Pro panel on each selected TV. Manual selection lasts until the viewing mode changes.
+  fields:
+    device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
+    entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
+    panel_id:
+      name: Panel ID
+      description: Use the exact ID shown in the saved panels for each TV.
+      required: true
+      selector: {text: {}}
+set_viewing_mode:
+  name: Choose viewing mode
+  description: Explicit TV targets only. Normal works without Pro. Returning from Guest requires Exit Guest.
+  fields:
+    device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
+    entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
+    mode:
+      name: Mode
+      required: true
+      selector: {select: {options: [normal, auto, cinema, gaming, guest, night]}}
+    exit_guest:
+      name: Exit Guest
+      description: Only enable for a deliberate switch out of private viewing.
+      selector: {boolean: {}}
+set_viewing_context:
+  name: Update viewing context
+  description: Select TVs and send a complete temporary snapshot. Omitted fields expire immediately. Link once before using the viewing blueprint.
+  fields:
+    device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
+    entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
+    entities:
+      name: Source entities
+      description: One per type. Use an external player, input select with simple source keys or an occupancy sensor (present or away).
+      selector: {entity: {domain: [media_player, input_select, binary_sensor], multiple: true}}
+    ttl_s: {name: Expires after, selector: {number: {min: 1, max: 300, mode: box, unit_of_measurement: s}}}
+    link:
+      name: Link this Home Assistant as publisher
+      description: Only when the TV has no publisher. Do this once, outside recurring automations.
+      selector: {boolean: {}}
+    withdraw: {name: Withdraw current snapshot, selector: {boolean: {}}}
+    mapping:
+      name: Map one player input
+      collapsed: true
+      fields:
+        source_match: {name: Exact player source, selector: {text: {}}}
+        source_key: {name: Source key on match, selector: {text: {}}}
+    literal:
+      name: Explicit values
+      collapsed: true
+      fields:
+        playback: {name: Playback, selector: {select: {options: [playing, paused, stopped]}}}
+        source: {name: Source key, selector: {text: {}}}
+        presence: {name: Presence key, selector: {text: {}}}
 show_card:
   name: Show card
   description: Show text, buttons, an image or live video over the current TV app.
@@ -115,7 +188,7 @@ show_card:
       fields:
         camera_controls: &herald_camera_controls
           name: Camera controls
-          description: Give each reply an ID and a label, icon or both. Omit all labels for icon-only navigation. Free fits three replies and Dismiss. With up to two replies, you also get Expand. Pro fits four replies and both controls. Pro can limit a button to one feed on a single or rotating monitor, starting at index 0.
+          description: Give each reply an ID and a label, icon or both. Omit all labels for icon-only navigation. New Free TVs fit one reply and Dismiss. Updated Free TVs keep three replies and Dismiss. Expand appears when there is room. Pro fits four replies and both controls. Pro can limit a button to one feed on a single or rotating monitor, starting at index 0.
           selector:
             object: {}
         first_reply: &herald_first_reply
@@ -130,7 +203,7 @@ show_card:
             boolean: {}
         buttons:
           name: Buttons
-          description: Use up to 4 buttons on Free, 6 on Pro or 3 on older TVs. Give each an id, an action (event, expand or dismiss) and a label, icon (mdi:… or emoji:…) or both. Set keep to true on an event button to report the press and leave the card open.
+          description: Use up to 2 buttons on new Free TVs, 4 on existing Free TVs, 6 on Pro or 3 on older TVs. Give each an id, an action (event, expand or dismiss) and a label, icon (mdi:… or emoji:…) or both. Set keep to true on an event button to report the press and leave the card open.
           selector:
             object: {}
     appearance:
@@ -557,6 +630,14 @@ show_card:
       name: Category and delivery
       collapsed: true
       fields:
+        delivery:
+          name: When to show
+          description: Leave empty to follow the viewing mode. With Pro, text and still images can wait for playback.
+          selector: {select: {options: [now, on_pause, next_available]}}
+        wait_s:
+          name: Maximum wait
+          description: Only for deferred delivery. Defaults to 300 seconds.
+          selector: {number: {min: 5, max: 900, unit_of_measurement: s, mode: box}}
         category:
           name: Category
           selector:
@@ -1730,7 +1811,7 @@ show_monitor:
           multiple: true
     mode:
       name: Mode
-      description: Show one camera, rotate through cameras or show a camera wall.
+      description: Switch cameras manually or show a wall. Automatic rotation needs Pro on new Free TVs.
       selector:
         select:
           options:
@@ -1751,17 +1832,17 @@ show_monitor:
               - {label: Expanded, value: expanded}
         interval:
           name: Rotate every
-          description: Seconds between cameras or wall pages. Leave blank to change wall pages only with the remote.
+          description: Seconds between cameras or wall pages. Leave blank for manual wall paging. Automatic paging needs Pro on new Free TVs.
           selector:
             number: {min: 5, max: 600, unit_of_measurement: s}
         max:
           name: Cameras per screen
-          description: Show up to 9 cameras per wall page. Some TVs can play fewer streams at once.
+          description: New Free TVs show up to 4 cameras at a time. Existing Free TVs and Pro allow up to 9. Page manually through up to 16 sources. Some TVs play fewer streams at once.
           selector:
             number: {min: 1, max: 9}
         preload:
           name: Preload streams
-          description: Keep extra cameras connected while the monitor is visible.
+          description: On demand and Next camera stay Free. All cameras needs Pro on new TVs. Walls use On demand.
           selector:
             select:
               options:
@@ -1785,7 +1866,7 @@ show_monitor:
         camera_navigation_first: *herald_camera_navigation_first
         buttons:
           name: Buttons
-          description: Replace the default controls. Free fits 4 buttons, Pro fits 6 and older TVs fit 3. Include exactly one dismiss button. Event buttons report the press and monitor mode without closing the monitor.
+          description: Replace the default controls. New Free TVs fit 2 buttons, existing Free TVs fit 4, Pro fits 6 and older TVs fit 3. Include exactly one dismiss button. Event buttons report the press and monitor mode without closing the monitor.
           selector:
             object: {}
     appearance:

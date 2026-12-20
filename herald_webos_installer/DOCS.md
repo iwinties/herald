@@ -33,7 +33,7 @@ Install, update, and keep **Herald** running on LG webOS TVs directly from Home 
 
 ## If installation or pairing fails
 
-The overlay requires webOS TV 22 or later and Node.js 12.21 or newer. Installer 0.1.4 verifies the actual receiver version over HTTPS after installation. A pending result means the package was installed but startup still needs confirmation. If the boot hook found an existing listener, restart the TV and use **Check TV**. Verify Homebrew Channel settings before resuming paused updates. For Ingress access problems, check that Supervisor is proxying the app from its expected address. Keep direct access restricted.
+The overlay requires webOS TV 22 or later and Node.js 12.21 or newer. Installer 0.1.5 verifies the actual receiver version over HTTPS after installation. A pending result means the package was installed but startup still needs confirmation. If the boot hook found an existing listener, restart the TV and use **Check TV**. Verify Homebrew Channel settings before resuming paused updates. For Ingress access problems, check that Supervisor is proxying the app from its expected address. Keep direct access restricted.
 
 ## Automatic TV updates
 

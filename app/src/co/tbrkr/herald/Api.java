@@ -62,6 +62,9 @@ final class Api {
         this.model = model;
         this.version = version;
         this.entitlements = entitlements == null ? Entitlements.memory(true) : entitlements;
+        cards.configureViewing(this.entitlements, auth);
+        if (chips != null) cards.panels = new PanelState(cards, chips, auth, settings, events, this.entitlements);
+        cards.configureTours(this.entitlements, backend, auth);
         this.phoneLooks = new PhoneLooks(auth, settings);
         this.phoneImages = new PhoneImages(auth, images.phones);
         this.companion = new Companion(backend, auth, settings, cards, id, this.entitlements, phoneLooks, phoneImages);
@@ -137,6 +140,56 @@ final class Api {
     }
 
     /** A fingerprint prevents one automation from taking over a different view. */
+    private Map<String,Object> viewing(Http.Request req, InputStream in, String path, Auth.Client client) throws IOException {
+        boolean get = "GET".equals(req.method);
+        boolean disconnect = "DELETE".equals(req.method);
+        if (path.equals("/v1/viewing/context")) {
+            if (!disconnect) method(req, "POST");
+        } else if (!get || !path.equals("/v1/viewing")) method(req, "PUT");
+        Map<String,Object> doc = get ? null : body(req, in);
+        synchronized (cards) {
+            if (!auth.active(client) || !client.role.canManage()) throw new Failure(403, "access denied");
+            String id = client.opaqueId();
+            ViewingPolicy policy = cards.viewing();
+            policy.checkPublisher(auth::mayPublish);
+            if (path.equals("/v1/viewing/context")) policy.context(id, doc, disconnect);
+            else if (path.equals("/v1/viewing/publisher")) policy.publisher(doc, id, auth::mayPublish);
+            else if (!get) policy.put(doc);
+            cards.tick();
+            if (policy.guest()) phoneLooks.clearPreview();
+            return policy.state(id);
+        }
+    }
+
+    private Map<String, Object> tours(Http.Request req, InputStream in, String path, Auth.Client client) throws IOException {
+        if (path.equals("/v1/tours")) {
+            boolean get = "GET".equals(req.method);
+            if (!get) method(req, "PUT");
+            Map<String, Object> doc = get ? null : body(req, in);
+            synchronized (cards) {
+                if (!auth.active(client) || !client.role.canManage()) throw new Failure(403, "access denied");
+                cards.tick();
+                return get ? cards.tours().state(cards.guest()) : cards.tours().put(doc, cards);
+            }
+        }
+        method(req, "POST");
+        Map<String, Object> doc = body(req, in);
+        WebRtcSessions.Claim claim = null;
+        if (doc.get("monitor") instanceof Map) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> mon = (Map<String, Object>) doc.get("monitor");
+            claim = WebRtcSessions.claim(mon, client);
+        }
+        try {
+            synchronized (cards) {
+                if (!auth.active(client) || !client.role.canManage()) throw new Failure(403, "access denied");
+                return cards.tours().run(doc, client, cards);
+            }
+        } finally {
+            if (claim != null) cards.settle(claim);
+        }
+    }
+
     private Map<String, Object> motion(String id, Map<String, Object> data, Auth.Client client) {
         Object owner = data.get("owner");
         if (!(owner instanceof String) || !((String) owner).matches("[a-f0-9]{32}"))
@@ -161,6 +214,7 @@ final class Api {
         WebRtcSessions.Claim claim = WebRtcSessions.claim(request, client);
         try {
             MonitorSpec spec = new MonitorSpec(request, settings, (String) owner, index);
+            for (CardSpec source : spec.streams) source.owner = client.opaqueId();
             settings.enforceMonitor(spec);
             return cards.postMonitor(spec);
         } finally { cards.settle(claim); }
@@ -216,7 +270,28 @@ final class Api {
             case "/v1/clients/self":
                 method(req, "DELETE");
                 auth.remove(client);
+                cards.tick();
                 return Json.fields("ok", true);
+            case "/v1/panels":
+            case "/v1/panels/select":
+            case "/v1/panels/active": {
+                if (queryAt >= 0) throw new Failure(400, "bad query");
+                boolean get = "GET".equals(req.method);
+                if (path.endsWith("/active")) method(req, "PUT");
+                else if (path.endsWith("/select")) {
+                    if (!"DELETE".equals(req.method)) method(req, "POST");
+                } else if (!get && !"DELETE".equals(req.method)) method(req, "PUT");
+                return cards.panels.handle(req.method, path, get ? null : body(req, in), client);
+            }
+            case "/v1/viewing":
+            case "/v1/viewing/context":
+            case "/v1/viewing/publisher":
+                if (queryAt >= 0) throw new Failure(400, "bad query");
+                return viewing(req, in, path, client);
+            case "/v1/tours":
+            case "/v1/tours/run":
+                if (queryAt >= 0) throw new Failure(400, "bad query");
+                return tours(req, in, path, client);
             case "/v1/status":
                 method(req, "GET");
                 Map<String, Object> status = Json.fields("ok", true, "version", version, "api", 2,
@@ -242,7 +317,9 @@ final class Api {
                 status.put("monitor_select_v1", true);
                 status.put("monitor_motion_v1", true);
                 status.put("max_card_buttons", ButtonGrid.MAX);
-                status.put("free_card_buttons", Entitlements.FREE_CARD_BUTTONS);
+                Map<String,Object> access = entitlements.status();
+                status.put("free_card_buttons", entitlements.policy.buttons());
+                status.put("allowances_v1", entitlements.policy.allowances(Boolean.TRUE.equals(access.get("pro"))));
                 status.put("monitor_buttons_v1", true);
                 status.put("camera_crop_v1", true);
                 status.put("media_target_v1", true);
@@ -256,17 +333,17 @@ final class Api {
                 status.put("tv_control_v1", true);
                 status.put("remote_pairing_v1", true);
                 status.put("diagnostics_v1", true);
-                status.put("pro", entitlements.isPro());
-                status.put("pro_source", entitlements.status().get("source"));
-                status.put("pro_deactivated", entitlements.isDeactivated());
-                status.put("companion_pro", entitlements.isCompanionPro());
-                Object proExpires = entitlements.status().get("expires_at");
+                status.put("pro", access.get("pro"));
+                status.put("pro_source", access.get("source"));
+                status.put("pro_deactivated", access.get("deactivated"));
+                status.put("companion_pro", access.get("companion_pro"));
+                Object proExpires = access.get("expires_at");
                 if (proExpires != null) status.put("pro_expires_at", proExpires); // A subscription. Permanent licenses have none.
                 status.put("edition", backend.edition());
                 // Video URL schemes this app plays; the integration sends rtsps only when listed (PLAN-20261204-rtsps-direct).
                 status.put("video_schemes", Arrays.asList("http", "https", "rtsp", "rtsps"));
                 status.put("video_transports", Arrays.asList("direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback"));
-                status.put("chips", chips.rows().size());
+                status.put("chips", chips.storedRows().size());
                 status.put("images", images.count());
                 status.put("event_seq", events.latest());
                 return status;
@@ -317,6 +394,7 @@ final class Api {
                         settings.enforceCard(announcement.card);
                     }
                     if (announcement.card != null && !cameras.keys.isEmpty()) announcement.cameras = cameras;
+                    if (cards.silentAudio(announcement.urgent)) throw new Failure(409, cards.guest() ? "privacy" : "quiet");
                     return backend.announce(announcement);
                 } finally { cards.settle(cameras); }
             case "/v1/stop":
@@ -371,6 +449,7 @@ final class Api {
                 WebRtcSessions.Claim streams = WebRtcSessions.claim(monitor, client);
                 try {
                     MonitorSpec spec = new MonitorSpec(monitor, settings);
+                    for (CardSpec source : spec.streams) source.owner = client.opaqueId();
                     settings.enforceMonitor(spec);
                     return cards.postMonitor(spec);
                 }
@@ -381,6 +460,7 @@ final class Api {
                     WebRtcSessions.Claim camera = WebRtcSessions.claim(doc, client);
                     try {
                         CardSpec spec = new CardSpec(doc, settings);
+                        spec.owner = client.opaqueId();
                         settings.enforceCard(spec);
                         return SpokenCards.post(spec, doc.containsKey("announce"), doc.get("announce"),
                                 settings, backend, cards, ids);
@@ -396,7 +476,7 @@ final class Api {
                 method(req, "GET");
                 return Json.fields("ok", true, "system", FontNames.systemFamilies(), "downloaded", backend.downloadedFonts());
             case "/v1/chips":
-                if (req.method.equals("GET")) return Json.fields("ok", true, "chips", chips.rows());
+                if (req.method.equals("GET")) return Json.fields("ok", true, "chips", chips.storedRows());
                 method(req, "PUT");
                 chips.replace(body(req, in));
                 return Json.fields("ok", true);
@@ -486,7 +566,7 @@ final class Api {
                     if (req.method.equals("DELETE")) return Json.fields("ok", true, "found", chips.delete(key));
                     method(req, "PUT");
                     ChipBoard.checkId(key);
-                    chips.put(key, body(req, in));
+                    chips.put(key, body(req, in), client.opaqueId());
                     return Json.fields("ok", true);
                 }
                 if (path.startsWith("/v1/looks/") && path.indexOf('/', "/v1/looks/".length()) < 0) {

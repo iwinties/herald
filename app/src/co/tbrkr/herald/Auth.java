@@ -643,6 +643,12 @@ final class Auth {
         return clock.getAsLong() < confirmationUntil ? pairedName : null;
     }
 
+    synchronized boolean mayPublish(String id) {
+        if (!closed) for (Client client : clients)
+            if (client.role.canManage() && client.opaqueId().equals(id)) return true;
+        return false;
+    }
+
     synchronized List<Client> localClients() { return new ArrayList<>(clients); }
     synchronized boolean active(Client client) { return !closed && clients.contains(client); }
 

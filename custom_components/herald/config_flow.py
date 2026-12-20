@@ -13,11 +13,14 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector, translation
 from homeassistant.loader import async_get_integration
 
-from . import adb_remote, adb_updater, camera_test, layout_import, monitor_setup, pro, studio
+from . import adb_remote, adb_updater, allowances, camera_test, layout_import, monitor_setup, pro, studio
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .coordinator import offline_warnings_enabled
 from .editor_fields import TYPOGRAPHY
+from .panel_flow import PanelOptionsMixin, panel_error_key
+from .panels import PanelError
+from .tour_flow import TourOptionsMixin
 from .quick_controls import (
     AUTO_CLOSE_ELIGIBLE_DOMAINS,
     BUILTIN_LOOK_LABELS,
@@ -229,10 +232,13 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def async_step_code(self, user_input=None, *, existing=False):
         errors = {"base": "existing_code"} if existing else {}
-        if user_input is not None:
+        code = user_input["code"].strip() if user_input is not None else None
+        if code is not None and not re.fullmatch(r"[0-9]{6}", code):
+            errors["code"] = "invalid_code_format"
+        elif code is not None:
             try:
                 reply = await self.client.request(
-                    "POST", "pair/finish", {"client": "Home Assistant", **user_input}
+                    "POST", "pair/finish", {"client": "Home Assistant", "code": code}
                 )
                 if reply.get("id") != self.unique_id:
                     return self.async_abort(reason="wrong_device")
@@ -358,7 +364,7 @@ def _remote_key_form_schema(defaults: dict, *, has_device: bool) -> vol.Schema:
 _EDITOR_URL = "https://herald.tbrkr.co/editor.html"
 
 
-class SpeakerOptions(config_entries.OptionsFlow):
+class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.OptionsFlow):
     def _merge_options(self, updates=None, *, remove=()):
         """Merge only edited option keys into live entry.options at save time."""
         merged = dict(self.config_entry.options or {})
@@ -399,6 +405,10 @@ class SpeakerOptions(config_entries.OptionsFlow):
             menu = ["connection_test", "camera_test", "quick_controls"]
             if self.config_entry.options.get("quick_controls"):
                 menu.append("quick_controls_labels")
+            if self._panel_manager() is not None:
+                menu.append("quick_controls_panels")
+            if self._tour_manager() is not None:
+                menu.append("camera_tours")
             menu.append("studio")
             if self._tv_settings():
                 menu.append("tv_settings")
@@ -1164,30 +1174,28 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     else:
                         self._sources = found
                         cfg = adb_remote.configured(box)
-                        if cfg is not None and all(
-                            b.node in found
-                            and found[b.node].identity == b.identity
-                            and b.keys <= found[b.node].keys
-                            for b in cfg.bindings
-                        ):
+                        resolved, _ = (
+                            adb_remote.resolve_bindings(cfg.bindings, found)
+                            if cfg is not None
+                            else (None, None)
+                        )
+                        if resolved is not None:
                             updated = adb_remote.serialize_config(
-                                self._remote_host, port, cfg.bindings
+                                self._remote_host, port, resolved
                             )
                             return self.async_create_entry(
                                 title="",
                                 data={**entry.options, adb_remote.OPTION: updated},
                             )
-                        self._adb_draft_bindings = (
-                            tuple(
-                                b
-                                for b in cfg.bindings
-                                if b.node in found
-                                and found[b.node].identity == b.identity
-                                and b.keys <= found[b.node].keys
-                            )
-                            if cfg is not None
-                            else ()
-                        )
+                        kept: list[adb_remote.Binding] = []
+                        used_nodes: set[str] = set()
+                        if cfg is not None:
+                            for b in cfg.bindings:
+                                one, _ = adb_remote.resolve_bindings((b,), found)
+                                if one is not None and one[0].node not in used_nodes:
+                                    used_nodes.add(one[0].node)
+                                    kept.append(one[0])
+                        self._adb_draft_bindings = tuple(kept)
                         self._adb_last_detected = None
                         return await self.async_step_adb_remote_detect()
         return self.async_show_form(
@@ -1368,13 +1376,22 @@ class SpeakerOptions(config_entries.OptionsFlow):
             if node in self._sources:
                 self._remote_node = node
                 return await self.async_step_adb_remote_keys()
+        ordered = sorted(
+            self._sources.items(),
+            key=lambda item: (
+                item[1].name.casefold().startswith("virtual"),
+                not item[1].has_dpad,
+                item[1].name.casefold(),
+                item[0],
+            ),
+        )
         return self.async_show_form(
             step_id="adb_remote_source",
             data_schema=vol.Schema({
                 vol.Required("node"): selector.SelectSelector(
                     selector.SelectSelectorConfig(options=[
                         {"value": node, "label": f"{src.name} ({node})"}
-                        for node, src in self._sources.items()
+                        for node, src in ordered
                     ])
                 )
             }),
@@ -1405,7 +1422,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 others = []
                 if cfg is not None:
                     for b in cfg.bindings:
-                        if b.node == node:
+                        if b.node == node or b.identity == source.identity:
                             continue
                         remaining = b.keys - key_set
                         if remaining:
@@ -1431,6 +1448,13 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 if b.node == node and b.identity == source.identity:
                     saved = sorted(b.keys, key=key_order.index)
                     break
+            else:
+                same_id = [
+                    b for b in cfg.bindings
+                    if b.identity == source.identity and b.keys <= source.keys
+                ]
+                if len(same_id) == 1:
+                    saved = sorted(same_id[0].keys, key=key_order.index)
         key_options = [
             selector.SelectOptionDict(value=k, label=adb_remote.KEY_LABELS[k])
             for k in sorted(source.keys, key=key_order.index)
@@ -1732,12 +1756,15 @@ class SpeakerOptions(config_entries.OptionsFlow):
         if user_input is not None:
             try:
                 raw = user_input["design"]
+                await allowances.checked(self.config_entry.runtime_data)
                 self._read_design(raw, sharing=True)
                 if len(raw.encode()) > 8192:
                     raise ValueError
                 self._share_design = json.loads(raw)
             except PermissionError:
                 errors["design"] = "design_pro"
+            except allowances.RefreshRequired:
+                errors["design"] = "refresh_tv"
             except (ValueError, RecursionError):
                 errors["design"] = "invalid_design"
             else:
@@ -1804,7 +1831,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
     def _read_design(self, raw, *, sharing=False):
         box = getattr(self.config_entry, "runtime_data", None)
         status = getattr(box, "data", None) or {}
-        design = layout_import.parse_design(raw, status.get("pro") is True)
+        design = layout_import.parse_design(raw, status.get("pro") is True,
+                                            allowances.resolve(status).quick_controls)
         if sharing:
             return design
         if design["style"].get("camera_buttons") == "floating" and status.get("floating_icons_v1") is not True:
@@ -1841,7 +1869,10 @@ class SpeakerOptions(config_entries.OptionsFlow):
         if user_input is not None:
             try:
                 raw = await studio.resolve(self.hass, user_input["design"])
+                await allowances.checked(getattr(self.config_entry, "runtime_data", None))
                 self._read_design(raw)
+            except allowances.RefreshRequired:
+                errors["design"] = "refresh_tv"
             except layout_import.UnsupportedDesign as exc:
                 errors["design"] = exc.error
             except studio.LookupFailed:
@@ -1901,7 +1932,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
         # Check the current tier again on submit. Never accept a TV address from a preset.
         try:
             design = self._read_design(self._design)
-        except (PermissionError, layout_import.UnsupportedDesign):
+        except (PermissionError, layout_import.UnsupportedDesign, allowances.RefreshRequired):
             return await self.async_step_import_design({
                 "design": self._design, "report_outcome": self._report_outcome,
             })
@@ -1910,6 +1941,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
         box = getattr(entry, "runtime_data", None)
         fields = {}
         labels = design.get("labels", [])
+        if labels and user_input is None:
+            self._studio_panel_revision = layout_import.panel_revision(entry)
         if labels:
             for i in range(len(labels)):
                 fields[vol.Required(f"slot_{i+1}")] = selector.EntitySelector(
@@ -1937,8 +1970,8 @@ class SpeakerOptions(config_entries.OptionsFlow):
         async def current_pro():
             # Query the TV inside the shared lock, even when the review showed Pro.
             nonlocal verified_pro
-            verified_pro = await studio.live_pro(box)
-            layout_import.parse_design(self._design, verified_pro)
+            verified_pro, limits = await studio.live_access(box)
+            layout_import.parse_design(self._design, verified_pro, limits.quick_controls)
             return verified_pro
 
         async def save():
@@ -1948,8 +1981,12 @@ class SpeakerOptions(config_entries.OptionsFlow):
             self._read_design(self._design)
             if labels:
                 options = layout_import.bind_controls(design, entities, entry.options)
-                # Commit before accounting. The options flow will see identical data.
-                self.hass.config_entries.async_update_entry(entry, options=options)
+                # Commit before accounting. A lost or rejected switch keeps the receipt unused.
+                options = await layout_import.async_apply_controls(
+                    entry, options, getattr(self, "_studio_panel_revision", None)
+                )
+                if entry.options != options:
+                    self.hass.config_entries.async_update_entry(entry, options=options)
             else:
                 await self.hass.services.async_call(
                     DOMAIN, "save_look",
@@ -1972,10 +2009,14 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     errors["base"] = "design_pro"
                 except layout_import.UnsupportedDesign as exc:
                     errors["base"] = exc.error
+                except allowances.RefreshRequired:
+                    errors["base"] = "refresh_tv"
                 except vol.Invalid:
                     errors["base"] = "design_unavailable"
                 except ValueError:
                     errors["base"] = "design_entities"
+                except PanelError as exc:
+                    errors["base"] = panel_error_key(exc)
                 except (HomeAssistantError, OSError):
                     errors["base"] = "design_unavailable"
                 else:
@@ -2006,19 +2047,26 @@ class SpeakerOptions(config_entries.OptionsFlow):
         )
 
     async def async_step_quick_controls(self, user_input=None):
+        if user_input is None:
+            self._qc_revision = layout_import.panel_revision(self.config_entry)
         old = self.config_entry.options
         box = getattr(self.config_entry, "runtime_data", None)
         custom_looks = getattr(box, "custom_look_ids", frozenset())
-        box_data = getattr(box, "data", None) if box is not None else None
-        is_pro = isinstance(box_data, dict) and box_data.get("pro") is True
-        cap = MAX_QUICK_CONTROLS if is_pro else pro.FREE_QUICK_CONTROLS
         errors: dict[str, str] = {}
+        try:
+            cap = (await allowances.checked(box, live=user_input is not None)).quick_controls
+        except allowances.RefreshRequired:
+            errors["base"] = "refresh_tv"
+            cap = MAX_QUICK_CONTROLS  # Keep the whole draft while writes are blocked.
+        box_data = getattr(box, "data", None)
+        is_pro = isinstance(box_data, dict) and box_data.get("pro") is True
         flat_input = _flatten_qc_input(user_input) if user_input is not None else None
         if flat_input is not None:
             raw_entities = list(dict.fromkeys(flat_input.get("quick_controls") or []))
-            if len(raw_entities) > cap:
-                errors["quick_controls"] = "too_many_entities" if is_pro else "too_many_entities_free"
-            entities = raw_entities[:cap]
+            if not errors and len(raw_entities) > cap:
+                errors["quick_controls"] = ("too_many_entities" if is_pro else
+                                            "too_many_entities_current" if cap == 2 else "too_many_entities_free")
+            entities = raw_entities
             layout = flat_input.get("quick_controls_layout", DEFAULT_LAYOUT)
             if layout not in VALID_LAYOUTS:
                 layout = DEFAULT_LAYOUT
@@ -2112,9 +2160,15 @@ class SpeakerOptions(config_entries.OptionsFlow):
                 if flat_input.get("edit_labels") and entities:
                     self._qc_draft = (qc_patch, frozenset(qc_remove))
                     return await self.async_step_quick_controls_labels()
-                return self.async_create_entry(
-                    data=self._merge_options(qc_patch, remove=qc_remove)
-                )
+                try:
+                    options = await layout_import.async_apply_controls(
+                        self.config_entry, self._merge_options(qc_patch, remove=qc_remove),
+                        getattr(self, "_qc_revision", None),
+                    )
+                except PanelError as exc:
+                    errors["base"] = panel_error_key(exc)
+                else:
+                    return self.async_create_entry(data=options)
 
         old_ac = old.get("quick_controls_auto_close")
         ac_default = str(old_ac) if isinstance(old_ac, int) and not isinstance(old_ac, bool) else "unchanged"
@@ -2351,7 +2405,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
         if advanced_sug:
             suggested_qc["advanced_overrides"] = advanced_sug
 
-        if isinstance(box_data, dict) and (box_data.get("style_v3") is not True or "pro" not in box_data):
+        if errors.get("base") == "refresh_tv":
+            tv_summary = allowances.REFRESH + "."
+        elif isinstance(box_data, dict) and (box_data.get("style_v3") is not True or "pro" not in box_data):
             tv_summary = "This TV runs an older Herald app. Update it to use Quick Controls."
         elif is_pro:
             tv_summary = (
@@ -2360,7 +2416,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
             )
         else:
             tv_summary = (
-                "Free includes up to 3 controls in a row or column with a subtle backdrop. "
+                f"Free includes up to {cap} controls in a row or column with a subtle backdrop. "
                 "With Pro, you can use up to 10 controls, a two-column grid, panel styling "
                 "and live adjustments."
             )
@@ -2373,6 +2429,9 @@ class SpeakerOptions(config_entries.OptionsFlow):
 
     async def async_step_quick_controls_labels(self, user_input=None):
         draft = getattr(self, "_qc_draft", None)
+        errors = {}
+        if draft is None and user_input is None:
+            self._qc_revision = layout_import.panel_revision(self.config_entry)
         if draft is not None:
             qc_patch, qc_remove = draft
             base = self._merge_options(qc_patch, remove=qc_remove)
@@ -2400,12 +2459,17 @@ class SpeakerOptions(config_entries.OptionsFlow):
                     overrides[entity].pop("name", None)
                     if not overrides[entity]:
                         overrides.pop(entity, None)
-            return self.async_create_entry(
-                data=self._merge_options(
-                    {**qc_patch, "quick_controls_overrides": normalize_overrides(overrides)},
-                    remove=qc_remove,
+            try:
+                options = await layout_import.async_apply_controls(
+                    self.config_entry,
+                    self._merge_options({**qc_patch, "quick_controls_overrides": normalize_overrides(overrides)},
+                                        remove=qc_remove),
+                    getattr(self, "_qc_revision", None),
                 )
-            )
+            except PanelError as exc:
+                errors["base"] = panel_error_key(exc)
+            else:
+                return self.async_create_entry(data=options)
         schema = vol.Schema(
             {
                 vol.Optional(entity): selector.TextSelector({"type": "text"})
@@ -2422,7 +2486,7 @@ class SpeakerOptions(config_entries.OptionsFlow):
             for e in entities
         )
         return self.async_show_form(
-            step_id="quick_controls_labels",
+            step_id="quick_controls_labels", errors=errors,
             description_placeholders={"entities": names_hint},
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
         )

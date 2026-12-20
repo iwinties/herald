@@ -40,6 +40,7 @@ final class WallGrid extends FrameLayout {
     private final List<Float> aspects = new ArrayList<>();
     private final List<Still> shown = new ArrayList<>();
     private final boolean[] playing, web, played;
+    private final long[] staleAt;
     /** Each cell's latest healthy frame while it played; it covers the cell when the feed stalls or fails. */
     private final Still[] lastSeen;
     /** Each cell's pending snapshot-expiry callback; cancelled when replaced or when the grid leaves the window. */
@@ -83,6 +84,7 @@ final class WallGrid extends FrameLayout {
         setBackgroundColor(Color.BLACK);
         playing = new boolean[specs.size()];
         played = new boolean[specs.size()];
+        staleAt = new long[specs.size()];
         lastSeen = new Still[specs.size()];
         clears = new Runnable[specs.size()];
         web = new boolean[specs.size()];
@@ -331,9 +333,21 @@ final class WallGrid extends FrameLayout {
         playing[i] = live;
         if (sharedWeb != null) cells.get(i).setBackgroundColor(live ? Color.TRANSPARENT : 0xff181818);
         if (live) {
+            staleAt[i] = 0;
             played[i] = true;
             clearStill(i);
-        } else if (played[i]) cover(i);
+        } else {
+            if (played[i]) cover(i);
+            if (stamps.get(i).getVisibility() != VISIBLE && caption != null && !caption.isEmpty()
+                    && !"Connecting…".equals(caption)) {
+                if (staleAt[i] == 0) staleAt[i] = System.currentTimeMillis() / 1000;
+                TextView stamp = stamps.get(i);
+                stamp.setText("Stale · " + java.time.format.DateTimeFormatter
+                        .ofLocalizedTime(java.time.format.FormatStyle.MEDIUM).withLocale(java.util.Locale.getDefault())
+                        .withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochSecond(staleAt[i])));
+                stamp.setVisibility(VISIBLE);
+            }
+        }
         TextView status = statuses.get(i);
         status.setText(caption);
         status.setVisibility(live ? View.GONE : View.VISIBLE);

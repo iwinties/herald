@@ -42,7 +42,422 @@ public final class PureTest {
     static File testRoot;
     public static void main(String[] args) throws Exception {
         testRoot = Files.createTempDirectory("herald-fixtures").toFile();
-        try { runTests(); } finally { deleteTree(testRoot); }
+        try { panelTrace(); editorTrace(); placementTrace(); viewingTrace(); settingsShowcase(); runTests(); } finally { deleteTree(testRoot); }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void editorTrace() throws Exception {
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> steps = Json.parse(Files.readString(new File(dir, "viewing_editor_r1.json").toPath()));
+        Fake tv = new Fake();
+        Entitlements ent = Entitlements.memory(true);
+        tv.cards.configureViewing(ent, tv.auth);
+        ViewingPolicy p = tv.cards.viewing();
+        ViewingEditor editor = new ViewingEditor(tv.cards, tv.auth, s -> s);
+        java.util.function.Consumer<String> run = name -> {
+            for (String key : (List<String>)steps.get(name)) {
+                check(editor.rows().stream().anyMatch(r -> key.equals(r.key)), "reachable " + key);
+                check(editor.press(key, 1), "key " + key);
+            }
+        };
+        run.accept("draft");
+        eq(0, p.state("").get("revision"), "cancel");
+        eq(18, p.preset("cinema").get("safe_bottom"), "editor isolated");
+        run.accept("layout");
+        eq(19, p.preset("cinema").get("safe_bottom"), "editor bottom");
+        eq(false, p.preset("cinema").get("stack"), "editor stack");
+        eq(5, ((List<Map<String,Object>>)p.preset("cinema").get("zones")).get(0).get("x"), "editor preview");
+        run.accept("rules");
+        eq(List.of("23:00-07:01", "playing", "away", "console"),
+                ((List<Map<String,Object>>)p.state("").get("rules")).stream().map(r -> r.get("value")).toList(), "editor rules");
+        editor.press("edit.cinema", 1);
+        editor.press("bottom", -1);
+        p.put(Json.fields("revision", 2, "selection", "gaming"));
+        editor.press("save", 1);
+        eq(19, p.preset("cinema").get("safe_bottom"), "revision conflict");
+        run.accept("reset");
+        eq(18, p.preset("cinema").get("safe_bottom"), "editor restore");
+        tv.settings.put(at("display.clock_enabled", true));
+        tv.cards.setHud(true);
+        check(tv.cards.localAction("@viewing"), "HUD mode picker");
+        String pick = (String)tv.cards.withLocalRows(List.of()).stream().filter(r ->
+                r.get("id").toString().startsWith("@mode.night.")).findFirst().get().get("id");
+        check(tv.cards.localAction(pick) && !tv.cards.localAction(pick), "one local key");
+        eq("night", p.mode(), "HUD selected");
+        editor.rows();
+        run.accept("modes");
+        ent.setPlayPro(false);
+        check(p.guest() && !tv.cards.hudOpen(), "guest closes HUD");
+        eq(1, editor.rows().size(), "only exit");
+        editor.press("choose.normal", 1);
+        eq("normal", p.mode(), "exit free");
+        pass("viewing editor safe drafts, stale edits, rule order, HUD and Guest exit");
+    }
+
+    private static void panelSetup(Fake tv, Entitlements access) {
+        tv.settings.setEntitlements(access);
+        tv.chips.setEntitlements(access);
+        tv.api = new Api(tv, tv.auth, tv.events, tv.settings, (r, p) -> {},
+                "receiver", "Fixture", "0.10.4", tv.cards, tv.chips, tv.images, tv.requestIds, access);
+    }
+    @SuppressWarnings("unchecked")
+    private static void panelTrace() throws IOException {
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> trace = Json.parse(Files.readString(new File(dir, "panels_r1.json").toPath()));
+        // The real HA integration produces this complete dock, lock, meter and disabled tile.
+        Map<String,Object> example = Json.parse(Files.readString(new File(dir, "panel_ha_r1.json").toPath()));
+        Fake ha = new Fake();
+        panelSetup(ha, Entitlements.memory(true, FreePolicy.CURRENT));
+        String admin = ha.issue("HA");
+        eq(200, ha.request("PUT", "/v1/panels", bearer(admin), Json.stringify(example.get("catalog"))).code, "HA catalog");
+        Reply applied = ha.request("PUT", "/v1/panels/active", bearer(admin), Json.stringify(example.get("activation")));
+        eq(200, applied.code, "HA activation " + applied.body);
+        eq(3, ha.chips.rows().size(), "HA tiles");
+        Fake tv = new Fake();
+        Entitlements access = Entitlements.memory(true, FreePolicy.CURRENT);
+        panelSetup(tv, access);
+        String owner = tv.issue("owner"), peer = tv.issue("peer"), request = "";
+        ChipSpec armed = null;
+        int index = 0;
+        for (Map<String,Object> row : (List<Map<String,Object>>)trace.get("http")) {
+            String label = "panel " + index++ + " " + row;
+            if (row.containsKey("method")) {
+                String who = "peer".equals(row.get("caller")) ? peer : owner;
+                String body = Json.stringify(row.getOrDefault("body", Map.of())).replace("$request", request);
+                String path = "/v1/" + row.get("path");
+                int before = tv.redraws;
+                Reply response = tv.request((String)row.get("method"), path, bearer(who), body);
+                Map<String,Object> result = Json.parse(response.body);
+                eq(((Number)row.getOrDefault("status", 200)).intValue(), response.code, label + " " + result);
+                if (result.containsKey("request_id")) request = (String)result.get("request_id");
+                Map<String,Object> expect = (Map<String,Object>)row.getOrDefault("expect", Map.of());
+                for (String key : expect.keySet()) eq(expect.get(key), result.get(key), label + " " + key);
+                if (path.endsWith("/active") && response.code == 200) {
+                    int gen = ((Number)result.get("generation")).intValue();
+                    if (tv.redraws != before) {
+                        eq(before + 1, tv.redraws, "one panel update");
+                        check(!tv.cards.hudOpen(), "no focus");
+                        if (armed != null) {
+                            check(!tv.chips.press(armed, tv.events), "reject stale press");
+                            check(!tv.chips.step(armed, true, tv.events), "reject held step");
+                        }
+                        Map<String,Object> current = tv.chips.rows().stream()
+                                .filter(r -> ("qp_" + gen + "_fixture").equals(r.get("id"))).findFirst().get();
+                        armed = tv.chips.capture(current);
+                        check(tv.chips.press(armed, tv.events), "current panel press");
+                        String privatePress = Json.stringify(tv.events.await(0, 0, tv.auth.authorize("Bearer " + owner)));
+                        check(privatePress.contains("\"generation\":" + gen), "callback scoped by active generation");
+                        check(!Json.stringify(tv.since(0)).contains("chip.button"), "no press sent to MQTT");
+                        check(!tv.settings.display().get("hud_idle_timeout").equals(15), "base display intact");
+                        eq(15, tv.settings.hudDisplay().get("hud_idle_timeout"), "derived timeout");
+                    }
+                }
+            } else if (row.containsKey("private")) {
+                String event = (String)row.get("private");
+                check(request.matches("[a-f0-9]{32}"), "opaque request");
+                check(!Json.stringify(tv.since(0)).contains(event), "no public event");
+                check(!Json.stringify(tv.events.await(0, 0, tv.auth.authorize("Bearer " + peer))).contains(event), "no peer event");
+                check(Json.stringify(tv.events.await(0, 0, tv.auth.authorize("Bearer " + owner))).contains(request), "controller event");
+            } else if (row.containsKey("chips")) {
+                eq(row.get("chips"), tv.chips.rows().stream().map(c -> c.get("id")).toList(), label);
+                check(!Json.stringify(tv.chips.storedRows()).contains("local_owner"), "no owner leak");
+            } else {
+                if (row.containsKey("lapse")) access.setPlayPro(false);
+                tv.now += ((Number)row.getOrDefault("ms", 0)).longValue();
+                tv.cards.tick();
+            }
+        }
+        access.setPlayPro(true);
+        List<Map<String,Object>> steps = (List<Map<String,Object>>)trace.get("http");
+        Map<String,Object> catalog = new LinkedHashMap<>((Map<String,Object>)steps.get(9).get("body"));
+        catalog.put("revision", 6);
+        ok(tv.settingsRequest("PUT", "/v1/panels", owner, catalog));
+        String activation = Json.stringify(steps.get(18).get("body")).replace("\"generation\":1", "\"generation\":3")
+                .replace("\"revision\":1", "\"revision\":7").replace("qp_1_", "qp_3_");
+        File temp = new File(tv.directory, ".chips.tmp");
+        check(temp.mkdir(), "obstruct chip storage");
+        eq(500, tv.request("PUT", "/v1/panels/active", bearer(owner), activation).code, "activation rollback");
+        eq(7, tv.chips.panel().get("revision"), "staged selection discarded");
+        tv.cards.setHud(true);
+        check(tv.cards.localAction("@panels.7"), "select with D-pad");
+        check(tv.cards.localAction("@panel.movie.7"), "wait for controller");
+        check(!tv.cards.localAction("@panel.default.7"), "pending blocks second action");
+        check(Json.stringify(tv.cards.withLocalRows(List.of())).contains("Waiting for Home Assistant"), "accessible waiting");
+        tv.now += 10000;
+        tv.cards.tick();
+        check(Json.stringify(tv.cards.withLocalRows(List.of())).contains("Unavailable"), "accessible timeout");
+        ok(tv.request("PUT", "/v1/panels/active", bearer(owner), activation));
+        tv.restart();
+        panelSetup(tv, access);
+        int before = tv.redraws;
+        ok(tv.request("PUT", "/v1/panels/active", bearer(owner), activation));
+        eq(before, tv.redraws, "durable retry no refresh");
+        eq(15, tv.settings.hudDisplay().get("hud_idle_timeout"), "durable dock");
+        tv.auth.remove(tv.auth.authorize("Bearer " + owner));
+        tv.cards.tick();
+        check(!tv.cards.panels.linked(), "revocation unlinks publisher");
+        eq(2, tv.chips.rows().size(), "revocation keeps only unrelated rows");
+        pass("panel HTTP " + index + " transitions, atomic storage, private callbacks, selectors, unpair");
+    }
+
+    private static int[] pixels(Object row) {
+        return row == null ? null : ((List<?>)row).stream().mapToInt(x -> ((Number)x).intValue()).toArray();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void placementTrace() throws IOException {
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> trace = Json.parse(Files.readString(new File(dir, "placement_r1.json").toPath()));
+        for (Map<String,Object> g : (List<Map<String,Object>>)trace.get("geometry")) {
+            String before = Json.stringify(g);
+            int[] screen = pixels(g.get("screen"));
+            List<int[]> occupied = new ArrayList<>();
+            for (Object r : (List<?>)g.get("occupied")) occupied.add(pixels(r));
+            SafePlacement area = new SafePlacement(screen[0], screen[1], pixels(g.get("insets")),
+                    (Map<String,Object>)g.get("preset"), occupied);
+            int[] actual = area.place((String)g.get("corner"), pixels(g.get("size")), pixels(g.get("compact")),
+                    pixels(g.get("fixed")), Boolean.TRUE.equals(g.get("urgent")));
+            check(Arrays.equals(pixels(g.get("expect")), actual), g.get("name") + " " + screen[0]);
+            eq(before, Json.stringify(g), "no geometry side effects");
+        }
+        pass("safe placement at 720p, 1080p and 4K");
+        viewingHttp(Json.fields("http", trace.get("activity")));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void viewingTrace() throws Exception {
+        class Store implements FreePolicy.Store {
+            long ms;
+            int minute = 720;
+            String raw;
+            boolean fail;
+            final Entitlements access = Entitlements.memory(true);
+            final EventLog log = new EventLog(() -> ms, new SecureRandom());
+            ViewingPolicy open() { return new ViewingPolicy(this, access, "people"::equals, () -> ms, () -> minute, log); }
+            public String read() { return raw; }
+            public void commit(String value) throws IOException {
+                if (fail) throw new IOException();
+                raw = value;
+            }
+        }
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> contract = Json.parse(Files.readString(new File(dir, "viewing_r1.json").toPath()));
+        Store s = new Store();
+        ViewingPolicy p = s.open();
+        String self = "1111111111111111", old = null;
+        eq(18, p.preset("cinema").get("safe_bottom"), "subtitle band");
+        eq(List.of(Json.fields("x",0,"y",0,"w",30,"h",20)), p.preset("gaming").get("zones"), "gaming");
+        int i = 0;
+        for (Map<String,Object> row : (List<Map<String,Object>>)contract.get("steps")) {
+            String before = (String)p.state(self).get("context_epoch");
+            s.ms += ((Number)row.getOrDefault("ms", 0)).longValue();
+            s.minute = ((Number)row.getOrDefault("minute", s.minute)).intValue();
+            s.fail = row.containsKey("fail");
+            if (row.containsKey("lapse")) s.access.setPlayPro(false);
+            if (row.containsKey("broken")) s.raw = "{";
+            if (row.containsKey("restart") || row.containsKey("broken")) p = s.open();
+            int status = 200;
+            try {
+                if (row.containsKey("native")) {
+                    Map<String,Object> nat = (Map<String,Object>)row.get("native");
+                    p.nativeState((String)nat.get("app"), (String)nat.get("playback"));
+                }
+                if (row.containsKey("put")) p.put((Map<String,Object>)row.get("put"));
+                if (row.containsKey("bind")) p.publisher((Map<String,Object>)row.get("bind"), self, self::equals);
+                if (row.containsKey("revoke")) p.checkPublisher(id -> false);
+                if (row.containsKey("sample") || row.containsKey("disconnect")) {
+                    Map<String,Object> doc = new LinkedHashMap<>((Map<String,Object>)row.getOrDefault("sample", Map.of()));
+                    doc.put("epoch", row.containsKey("old") ? old : before);
+                    p.context(row.containsKey("other") ? "2222222222222222" : self, doc, row.containsKey("disconnect"));
+                }
+            } catch (Api.Failure failure) { status = failure.status; }
+            eq(((Number)row.getOrDefault("status", 200)).intValue(), status, "viewing status " + i);
+            Map<String,Object> state = p.state(self);
+            String epoch = (String)state.get("context_epoch");
+            check(epoch.matches("[0-9a-f]{32}"), "epoch");
+            boolean rotated = !epoch.equals(before);
+            if (rotated) old = before;
+            for (Map.Entry<String,Object> field : ((Map<String,Object>)row.get("expect")).entrySet()) {
+                String k = field.getKey();
+                Object want = field.getValue();
+                eq(want instanceof Number ? ((Number)want).intValue() : want,
+                        k.equals("rotated") ? rotated : state.get(k), i + " " + k);
+            }
+            if (s.raw != null && s.raw.length() > 1)
+                eq(Set.of("revision","selection","presets","rules","publisher"), Json.parse(s.raw).keySet(), "no saved context");
+            if (s.access.isPro() && (int)state.get("revision") > 0) check(p.privateCategory("people"), "privacy persisted");
+            i++;
+        }
+        check(s.log.latest() >= 10, "mode changes");
+        for (Map<String,Object> e : (List<Map<String,Object>>)s.log.await(0, 0).get("events")) {
+            eq("viewing.changed", e.get("type"), "event");
+            eq(Set.of("time","type","seq","mode","revision"), e.keySet(), "no context in events");
+        }
+        pass("viewing policy " + i + " transitions");
+        viewingHttp(contract);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void viewingHttp(Map<String,Object> contract) throws IOException {
+        Fake tv = new Fake();
+        Entitlements access = Entitlements.memory(true, FreePolicy.CURRENT);
+        tv.settings.setEntitlements(access);
+        tv.api = new Api(tv, tv.auth, tv.events, tv.settings, (r, p) -> {},
+                "receiver", "Fixture", "0.10.3", tv.cards, tv.chips, tv.images, tv.requestIds, access);
+        String owner = tv.issue("owner"), peer = tv.issue("peer"), epoch = "";
+        int index = 0;
+        for (Map<String,Object> row : (List<Map<String,Object>>)contract.get("http")) {
+            String label = "viewing HTTP " + index++ + " " + row;
+            if (row.containsKey("method")) {
+                String who = "peer".equals(row.get("caller")) ? peer : owner;
+                Map<String,Object> body = new LinkedHashMap<>((Map<String,Object>)row.getOrDefault("body", Map.of()));
+                if (body.containsKey("epoch")) body.put("epoch", epoch);
+                Reply response = tv.request((String)row.get("method"), "/v1/" + row.get("resource"),
+                        "anonymous".equals(row.get("caller")) ? "" : bearer(who), Json.stringify(body));
+                Map<String,Object> result = Json.parse(response.body);
+                eq(((Number)row.getOrDefault("status", 200)).intValue(), response.code, label + " " + result.get("error"));
+                if (result.containsKey("context_epoch")) epoch = (String)result.get("context_epoch");
+                Map<String,Object> expect = (Map<String,Object>)row.getOrDefault("expect", Map.of());
+                for (String key : expect.keySet()) eq(expect.get(key), result.get(key), label + " " + key);
+                continue;
+            }
+            if (row.containsKey("fill")) {
+                for (int k = 0; k < ((Number)row.get("fill")).intValue(); k++)
+                    eq("queued", ok(tv.settingsRequest("POST", "/v1/cards", owner, Json.fields("title", "Held",
+                            "id", "held_" + k, "delivery", "on_pause", "wait_s", 30))).get("state"), "slot " + k);
+            }
+            if (row.containsKey("lapse")) access.setPlayPro(false);
+            tv.now += ((Number)row.getOrDefault("ms", 0)).longValue();
+            tv.cards.tick();
+            if (row.containsKey("next")) check(tv.cards.nextActivity(), label);
+            if (row.containsKey("back")) check(tv.cards.collapseActivity(), label);
+            if (row.containsKey("block")) {
+                CardSpec stale = tv.cards.showing().stream().filter(e -> e.spec.id.equals(row.get("block"))).findFirst().get().spec;
+                tv.cards.noSafeSlot(stale);
+                tv.cards.attached(stale, tv.now);
+            }
+            if (row.containsKey("attach")) tv.attach();
+            if (row.containsKey("focus")) {
+                CardSpec ownerNow = tv.cards.focusOwner();
+                eq(row.get("focus"), ownerNow == null ? null : ownerNow.id, label + " focus");
+                check(tv.since(0).stream().noneMatch(e -> "card.button".equals(((Map<?,?>)e).get("type"))), label + " no action");
+            }
+            if (row.containsKey("pending")) eq(((Number)row.get("pending")).intValue(), tv.cards.blockedCount(), label);
+            if (row.containsKey("id")) {
+                CardBoard.Entry item = tv.cards.showing().stream().filter(e -> e.spec.id.equals(row.get("id"))).findFirst()
+                        .orElseThrow(() -> new AssertionError(label + " missing top"));
+                eq(((Number)row.get("remaining")).intValue(), tv.cards.stackCount(item), label);
+                if (row.containsKey("reading")) eq(row.get("reading"), tv.cards.reading(item), label);
+                if (row.containsKey("pill")) eq(row.get("pill"), tv.cards.pill(item), label);
+            }
+            Map<String,Object> stats = tv.cards.status();
+            for (String key : List.of("visible", "queued")) if (row.containsKey(key))
+                eq(((Number)row.get(key)).intValue(), stats.get("cards_" + key), label + " " + key);
+            if (row.containsKey("shown")) eq(((Number)row.get("shown")).longValue(),
+                    tv.since(0).stream().filter(e -> "card.shown".equals(((Map<?,?>)e).get("type"))).count(), label + " shown");
+            if (row.containsKey("generic")) {
+                CardSpec visible = tv.cards.showing().get(0).spec;
+                check(visible.title.equals("Private alert") && visible.video == null && visible.image == null
+                        && visible.message.isEmpty() && visible.buttons.isEmpty(), "only generic content");
+            }
+            if (row.containsKey("night")) {
+                Style style = tv.cards.showing().get(0).appearance;
+                eq(55, style.fields.get("opacity"), "Night");
+                eq("medium", style.fields.get("size"), "one smaller");
+            }
+            if (row.containsKey("gaming")) check(tv.cards.focusOwner() == null && tv.cardFocus.isEmpty(), "no automatic focus");
+            eq(0, tv.sounds, "no quiet or waiting sound");
+        }
+
+        Fake free = withPolicy(FreePolicy.CURRENT, false);
+        Reply denied = free.route("PUT", "viewing", Json.fields("revision", 0, "selection", "cinema"));
+        eq(402, denied.code, "viewing requires Pro");
+        check(((String)Json.parse(denied.body).get("error")).startsWith("Herald Pro required for viewing profiles"),
+                "edition-specific Pro guidance");
+        eq(402, free.route("POST","cards", Json.fields("title","Hello","delivery","on_pause")).code, "paid delivery");
+        eq(400, free.route("POST","cards", Json.fields("title","Hello","delivery","on_pause","announce",true)).code, "shape first");
+        ok(free.route("POST","cards", Json.fields("title","Hello","delivery","now")));
+        pass("viewing HTTP " + index + " transitions, fresh requests, finite queue, privacy, audio and focus");
+    }
+
+    private static void settingsShowcase() {
+        class Store implements FreePolicy.Store {
+            String raw;
+            boolean fail;
+            int writes;
+            public String read() { return raw; }
+            public void commit(String text) throws java.io.IOException {
+                if (fail) throw new java.io.IOException();
+                writes++;
+                raw = text;
+            }
+        }
+        Store store = new Store();
+        java.time.ZoneId utc = java.time.ZoneOffset.UTC;
+        ShowcasePolicy p = new ShowcasePolicy(store, utc, true);
+        long day = ShowcasePolicy.DAY, start = java.time.Instant.parse("2025-12-25T12:00:00Z").getEpochSecond();
+        p.rendered(5);
+        check(store.raw == null, "invalid clock");
+        for (String id : new String[]{"check_123", "demo_preview", "diagnostic", "test-card", "replay_42", "gallery_preview_x"})
+            check(!ShowcasePolicy.realCard(id), "skip " + id);
+        check(ShowcasePolicy.realCard("phone_dinner"), "ordinary card");
+        p.rendered(start);
+        p.rendered(start + 999);
+        p.rendered(start - day);
+        eq(1, store.writes, "at most once per local date");
+        p.rendered(start + day);
+        long launch = start + 7 * day;
+        eq(-1, new ShowcasePolicy.Launch(true).take(p, launch, () -> true), "two days");
+        p.rendered(start + 2 * day);
+        eq(-1, new ShowcasePolicy.Launch(true).take(p, launch - 1, () -> true), "seven full days");
+        eq(-1, new ShowcasePolicy.Launch(false).take(p, launch, () -> true), "boot, deep link, shortcut or resume");
+        for (int flags = 0; flags < 16; flags++)
+            eq(flags == 7, SettingsModel.explicitLaunch((flags & 1) != 0, (flags & 2) != 0,
+                    (flags & 4) != 0, (flags & 8) != 0), "only direct fresh launcher intents");
+        Store pacific = new Store();
+        ShowcasePolicy local = new ShowcasePolicy(pacific, java.time.ZoneId.of("America/Los_Angeles"), true);
+        local.rendered(start + 19 * 3600);
+        local.rendered(start + 20 * 3600);
+        eq(2, pacific.writes, "two local dates in the same UTC day");
+        for (String blocked : new String[]{"setup", "pairing", "repair", "payment", "offline", "review",
+                "unknown", "playing", "alert", "camera", "controls", "Pro", "Complete"}) {
+            ShowcasePolicy.Launch session = new ShowcasePolicy.Launch(true);
+            eq(-1, session.take(p, launch, () -> false), blocked);
+            eq(-1, session.take(p, launch, () -> true), "no deferred sales prompt");
+        }
+        eq(-1, new ShowcasePolicy.Launch(true).take(new ShowcasePolicy(store, utc, false), launch, () -> true), "kill switch");
+        eq(0, new ShowcasePolicy.Launch(true).take(p, launch, () -> true), "Cinema first");
+        check(store.raw.length() < 512, "local bounded state");
+        p = new ShowcasePolicy(store, utc, true);
+        for (int days : new int[]{-1, 0, 29, 30})
+            eq(-1, new ShowcasePolicy.Launch(true).take(p, launch + days * day, () -> true), "same month or rollback");
+        long feb = launch + 31 * day;
+        eq(1, new ShowcasePolicy.Launch(true).take(p, feb, () -> true), "panels");
+        eq(-1, new ShowcasePolicy.Launch(true).take(p, feb + 29 * day, () -> true), "new month with 29 days");
+        check(p.setReminders(false), "save opt-out");
+        p = new ShowcasePolicy(store, utc, true);
+        eq(-1, new ShowcasePolicy.Launch(true).take(p, feb + 30 * day, () -> true), "forever after restart");
+        check(p.setReminders(true), "re-enable");
+        eq(2, new ShowcasePolicy.Launch(true).take(p, feb + 30 * day, () -> true), "tours after 30 days");
+        int[] calls = {0};
+        eq(-1, new ShowcasePolicy.Launch(true).take(p, feb + 61 * day, () -> ++calls[0] == 1), "paid during commit");
+        eq(2, calls[0], "recheck");
+        eq(-1, new ShowcasePolicy.Launch(true).take(p, feb + 62 * day, () -> true), "reservation survives collision");
+        store.fail = true;
+        eq(-1, new ShowcasePolicy.Launch(true).take(p, feb + 93 * day, () -> true), "disk failure");
+        store.raw = "{}";
+        check(!new ShowcasePolicy(store, utc, true).reminders(), "corrupt state");
+        for (int[] boundary : new int[][]{{-1, -1}, {0, 0}, {3299, 0}, {3300, 1},
+                {6599, 1}, {6600, 2}, {9999, 2}, {10000, -1}, {18000, -1}})
+            eq(boundary[1], ShowcasePolicy.sceneFrame(boundary[0]), "ten-second sample " + boundary[0]);
+        Fake tv = new Fake();
+        check(!tv.cards.interruptsSettings(), "manual preview available before an alert");
+        boolean[] preview = {true};
+        tv.onSettingsInterrupted = () -> preview[0] = false;
+        tv.post("arrival", "urgent", true);
+        check(!preview[0] && tv.cards.interruptsSettings(), "real card closes preview on arrival");
+        eq("arrival", tv.cards.showing().get(0).spec.id, "alert stays visible after preview closes");
+        System.out.println("PASS settings-only showcase cadence, exclusions, live interruption and durable dismissal");
     }
 
     /** PLAN-20261209-reliability-pack T01: the remote_shortcut status helpers. */
@@ -810,6 +1225,8 @@ public final class PureTest {
         apiHeaders();
         pass("api keeps one authorization header and refuses a duplicate");
         CompanionTest.run();
+        TourTest.run();
+        allowanceCases();
         CameraDiscoveryTest.run();
         AncsProtocolTest.run();
         authStart();
@@ -1367,8 +1784,11 @@ public final class PureTest {
         downgraded.chips.setEntitlements(Entitlements.memory(false));
         ok(downgraded.route("PUT", "chips/door", Json.fields("text", "Front door open", "priority", "high")));
         eq(402, downgraded.route("PUT", "chips/qc5", Json.fields("text", "Q5", "kind", "status", "source", "quick_controls")).code, "downgraded: new Quick Control needs Pro");
+        ok(downgraded.route("PUT", "chips/qc0", Json.fields("text","New value","kind","status","source","quick_controls")));
+        eq(402, downgraded.route("PUT", "chips/qc4", Json.fields("text","Changed","kind","status","source","quick_controls")).code, "locked tile read only");
         ok(downgraded.route("DELETE", "chips/qc4", Json.fields()));
-        eq(5, downgraded.chips.rows().size(), "downgraded: status chip kept, Quick Control removed");
+        eq(5, downgraded.chips.storedRows().size(), "downgraded: status chip kept, Quick Control removed");
+        eq(4, downgraded.chips.rows().size(), "only three original controls and a status chip render");
         pass("chips: Quick Controls chips have their own budget (10 Pro, 3 Free) beside 12 status chips; unmarked chips keep one limit of 12; Free and Pro rules unchanged, including after a downgrade");
     }
 
@@ -1704,13 +2124,15 @@ public final class PureTest {
                 Json.fields("text", "AC", "kind", "control", "variant", "square",
                         "button", Json.fields("id", "toggle", "label", "AC", "keep", true, "step", true))).code, "step chip created on Pro");
         eq(200, freeTv.route("PUT", "categories/general", Json.fields("look", "ember")).code, "category set to ember on Pro");
-        ent.clearLicense();
-        eq(false, ent.isPro(), "downgraded back to Free");
-        // Stored stepping chip cannot step after downgrade to Free.
+        // Arm a press before the downgrade, while this row still renders.
         Map<String, Object> stepRow = freeTv.chips.rows().stream()
                 .filter(r -> "qc_step".equals(r.get("id"))).findFirst().orElseThrow();
         ChipSpec capturedStep = freeTv.chips.capture(stepRow);
         check(capturedStep != null, "step chip captured");
+        ent.clearLicense();
+        eq(false, ent.isPro(), "downgraded back to Free");
+        eq(null, freeTv.chips.capture(stepRow), "hidden control cannot be captured");
+        check(!freeTv.chips.press(capturedStep, freeTv.events), "hidden control ignores a pending press");
         eq(false, freeTv.chips.step(capturedStep, true, freeTv.events), "step blocked at runtime when downgraded to Free");
         // Unrelated category edit (toggling announce) succeeds despite pre-existing Pro look, while changing to another Pro look fails.
         eq(200, freeTv.route("PUT", "categories/general", Json.fields("announce", true)).code, "unrelated edit on downgraded category allowed");
@@ -4661,21 +5083,32 @@ public final class PureTest {
         Map<String,Integer> commands = new LinkedHashMap<>();
         List<String> replies = new ArrayList<>();
         Fake f = null;
-        CardSpec doorbell = null;
+        CardSpec doorbell = null, basic = null;
         java.util.regex.Matcher fence = java.util.regex.Pattern.compile("(?ms)^```(\\S+) ?(\\S*)\\n(.*?)^```$").matcher(guide);
         while (fence.find()) {
             String language = fence.group(1), use = fence.group(2), text = fence.group(3);
-            if (use.startsWith("cmd/")) {
-                String command = topics.commandName("herald/" + tv + "/" + use, false);
+            boolean original = use.equals("original-free");
+            if (original || use.startsWith("cmd/")) {
+                String command = topics.commandName("herald/" + tv + "/" + (original ? "cmd/card" : use), false);
                 check(command != null, "a topic the TV listens on: " + use);
-                if (f == null || !command.equals("clear")) f = freeTv();
+                if (f == null || !command.equals("clear")) f = freeTv(original ? FreePolicy.EXISTING : FreePolicy.CURRENT);
                 else check(!f.cards.showing().isEmpty(), "a card to clear");
+                if (original) {
+                    Fake fresh = freeTv(FreePolicy.CURRENT);
+                    fresh.cards.post(basic);
+                    try {
+                        command(fresh, "card", text.strip());
+                        throw new AssertionError("legacy layout on a new Free TV");
+                    } catch (Api.Failure limit) { eq(402, limit.status, "legacy example requires four"); }
+                    eq(basic, fresh.cards.showing().get(0).spec, "a rejected layout preserves the two-button card");
+                }
                 eq(Json.fields("cmd", command, "ok", true, "error", null), MqttTopics.run(command, bytes(text.strip()),
                         f, f.settings, f.cards, f.chips, f.requestIds), "accepted on Free: " + text);
                 if (command.equals("clear")) check(f.cards.showing().isEmpty(), "cleared");
                 else {
                     CardSpec card = f.cards.showing().get(0).spec;
-                    if (card.id.equals("doorbell")) doorbell = card;
+                    if (original) doorbell = card;
+                    else if (card.id.equals("doorbell")) basic = card;
                     if (command.equals("notify")) eq(text.strip(), card.message, "plain text");
                 }
                 commands.merge(command, 1, Integer::sum);
@@ -4686,7 +5119,7 @@ public final class PureTest {
                 java.util.regex.Matcher card = java.util.regex.Pattern.compile("(?m)va?l card = '(\\{.*})'$|const card = (\\{.*});$").matcher(text);
                 int found = 0;
                 for (; card.find(); found++) {
-                    f = freeTv();
+                    f = freeTv(FreePolicy.CURRENT);
                     command(f, "card", card.group(1) != null ? card.group(1) : card.group(2));
                     CardSpec shown = f.cards.showing().get(0).spec;
                     eq("doorbell/coming", shown.id + "/" + shown.buttons.get(0).get("id"), "the reply the script waits for");
@@ -4695,8 +5128,11 @@ public final class PureTest {
                 commands.merge("script", found, Integer::sum);
             }
         }
-        eq(Map.of("card", 2, "notify", 1, "clear", 1, "script", 2), commands, "every example ran");
-        pass("guide: every card, text and clear example runs on a Free TV as written");
+        eq(Map.of("card", 3, "notify", 1, "clear", 1, "script", 2), commands, "every example ran");
+        eq(2, basic.buttons.size(), "new Free doorbell");
+        eq("coming", basic.buttons.get(0).get("id"), "reply action on new Free");
+        eq("dismiss", basic.buttons.get(1).get("action"), "dismiss action on new Free");
+        pass("guide: card, text and clear examples respect New and Original Free");
 
         eq(List.of("rtsp://192.0.2.20:554/front", 60, 4), List.of(doorbell.video.get("url"), doorbell.style.fields.get("duration"),
                 doorbell.buttons.size()), "the doorbell card");
@@ -4728,7 +5164,7 @@ public final class PureTest {
             command(free, "card", tooMany);
             throw new AssertionError("five buttons on Free");
         } catch (Api.Failure limit) { eq(402, limit.status, "Free stops at four buttons"); }
-        pass("guide: pressing the doorbell's buttons sends exactly the replies on the page, and Free stops at four buttons");
+        pass("guide: pressing the doorbell's buttons sends exactly the replies on the page, and Original Free stops at four buttons");
 
         Set<String> published = Set.of("availability", "result", "button");
         java.util.regex.Matcher topic = java.util.regex.Pattern.compile("herald/(?:<TV ID>|\\$\\{tv})/([a-z/]+)").matcher(guide);
@@ -4742,9 +5178,11 @@ public final class PureTest {
         pass("guide: every topic on the page exists, and a retained command is ignored");
     }
 
-    static Fake freeTv() {
+    static Fake freeTv() { return freeTv(FreePolicy.EXISTING); }
+
+    static Fake freeTv(FreePolicy policy) {
         Fake f = new Fake();
-        f.settings.setEntitlements(Entitlements.memory(false));
+        f.settings.setEntitlements(Entitlements.memory(false, policy));
         return f;
     }
 
@@ -4838,6 +5276,7 @@ public final class PureTest {
     }
 
     static final class Fake implements Backend {
+        int redraws;
         final AtomicInteger failures = new AtomicInteger();
         public String certSha256() { return fixtureIdentity.fingerprint(); }
         public String pinSha256() { return fixtureIdentity.pin(); }
@@ -4993,6 +5432,7 @@ public final class PureTest {
             return request(method, path, bearer(token), Json.stringify(patch));
         }
 
+        Runnable onSettingsInterrupted;
         Fake() { restart(); }
 
         void restart() {
@@ -5009,7 +5449,10 @@ public final class PureTest {
             chips = new ChipBoard(new File(directory, "chips.json"), () -> now, settings::hasLook);
             images = new ImageStore(new File(directory, "images"), data -> decoded(data) != null);
             cards = new CardBoard(settings, events, this, new CardBoard.Display() {
-                public void changed() {}
+                public void changed() { redraws++; }
+                public void settingsInterrupted() {
+                    if (onSettingsInterrupted != null) onSettingsInterrupted.run();
+                }
                 public void buttonConfirmed(CardSpec spec, int index, String receipt) { paintedConfirmations++; }
                 public void loadImage(CardSpec spec) {
                     imageAttempts.add(spec);
@@ -5431,12 +5874,163 @@ public final class PureTest {
         eq(Json.fields("time", f.now, "type", "screen", "on", true, "seq", 1L), events.get(0), "event wire fields");
     }
 
+    static Fake withPolicy(FreePolicy policy, boolean paid) {
+        Fake tv = new Fake();
+        Entitlements access = Entitlements.memory(paid, policy);
+        tv.settings.setEntitlements(access);
+        tv.chips.setEntitlements(access);
+        tv.api = new Api(tv, tv.auth, tv.events, tv.settings, (r, p) -> {},
+                "receiver", "Fixture", "0.10.3", tv.cards, tv.chips, tv.images, tv.requestIds, access);
+        return tv;
+    }
+
+    static Map<String,Object> paidFixtures() throws IOException {
+        File root = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        return Json.parse(Files.readString(new File(root, "paid_r1.json").toPath()));
+    }
+
+    static void allowanceCases() throws IOException {
+        File root = Files.createTempDirectory(testRoot.toPath(), "baseline").toFile();
+        File marker = new File(root, FreePolicy.FILENAME);
+        FreePolicy.Store disk = FreePolicy.disk(root);
+        check(FreePolicy.resolve(disk, () -> false, null) == FreePolicy.CURRENT, "new on first start");
+        check(FreePolicy.resolve(disk, () -> true, null) == FreePolicy.CURRENT, "new stays new after ID creation");
+        check(marker.delete(), "clear isolated fixture");
+        check(FreePolicy.resolve(disk, () -> true, null) == FreePolicy.EXISTING, "direct legacy update");
+        check(FreePolicy.resolve(disk, () -> false, null) == FreePolicy.EXISTING, "unpair retains baseline");
+        for (String bad : List.of("", "?", "x".repeat(257), "{\"v\":2,\"baseline\":\"current\"}")) {
+            Files.writeString(marker.toPath(), bad);
+            FreePolicy safe = FreePolicy.resolve(disk, () -> true, FreePolicy.CURRENT);
+            check(safe.repair && !safe.existing, "preserve verified new baseline");
+            check(FreePolicy.resolve(disk, () -> true, null).repair, "old fallback marked");
+            try { FreePolicy.resolve(disk, () -> false, null); throw new AssertionError("unreadable marker"); }
+            catch (IOException expected) { eq(bad, Files.readString(marker.toPath()), "no marker overwrite"); }
+        }
+        FreePolicy.Store failed = new FreePolicy.Store() {
+            public String read() { return null; }
+            public void commit(String value) throws IOException { throw new IOException("full"); }
+        };
+        try { FreePolicy.resolve(failed, () -> false, null); throw new AssertionError("identity before commit"); }
+        catch (IOException expected) { eq("full", expected.getMessage(), "new setup retry"); }
+        check(FreePolicy.resolve(failed, () -> true, null).repair, "existing fallback after failed write");
+        File chips = new File(root, "chips.json");
+        check(!FreePolicy.initialized("bad", "{}", "{\"schema\":2,\"revision\":0}", chips), "no default proof");
+        check(FreePolicy.initialized(java.util.UUID.randomUUID().toString(), null, null, chips), "installed identity");
+        Fake prior = new Fake();
+        prior.issue("controller");
+        check(FreePolicy.initialized(null, prior.saved, null, chips), "old pairing");
+        prior.settings.putLook("sample", Json.fields("style", Json.fields()));
+        check(FreePolicy.initialized(null, null, Json.stringify(prior.settings.document()), chips), "old settings");
+        Files.writeString(chips.toPath(), "{\"chips\":[{\"id\":\"kept\",\"text\":\"Here\"}]}");
+        check(FreePolicy.initialized(null, null, null, chips), "old chips");
+        pass("Free baseline survives direct and skipped updates, settings recovery, unpairing and storage errors");
+
+        Map<String,Object> fixtures = paidFixtures();
+        int count = 0;
+        for (Object row : (List<?>)fixtures.get("cases")) {
+            Map<?,?> sample = (Map<?,?>)row;
+            if (!List.of("android_tv", "fire_tv").contains(sample.get("platform"))) continue;
+            Map<?,?> expect = (Map<?,?>)sample.get("expect");
+            FreePolicy policy = "current".equals(sample.get("baseline")) ? FreePolicy.CURRENT : FreePolicy.EXISTING;
+            boolean paid = List.of("pro","complete").contains(sample.get("license"));
+            Fake tv = withPolicy(policy, paid);
+            Map<String,Object> status = ok(tv.route("GET","status", Json.fields()));
+            eq(expect.get("allowances_v1"), status.get("allowances_v1"), "complete allowance object");
+            eq(expect.get("free_card_buttons"), status.get("free_card_buttons"), "Free baseline");
+            check(!ok(tv.request("GET", "/v1/info", "", "")).containsKey("allowances_v1"), "private allowances");
+            for (Object item : (List<?>)fixtures.get("scenarios")) {
+                Map<?,?> scene = (Map<?,?>)item;
+                if (!"POST /v1/monitors".equals(scene.get("route"))) continue;
+                Object result = scene.get("expect");
+                int code = ((Number)(result instanceof String ? expect.get(result) : result)).intValue();
+                eq(code, tv.route("POST", "monitors", CardSpec.object(scene.get("body"),"monitor")).code,
+                        "monitor vector " + scene.get("id"));
+            }
+            count++;
+        }
+        eq(20,count,"all Android and Fire matrix cases");
+        Fake tv = withPolicy(FreePolicy.CURRENT, false);
+        String feed = "rtsp://fixture.invalid/door";
+        List<String> feeds = java.util.Collections.nCopies(16,feed);
+        ok(tv.route("POST", "monitors", Json.fields("id","wall","mode","wall","max",4,"streams",feeds)));
+        for (Map<String,Object> config : List.of(Json.fields("mode","rotate"), Json.fields("mode","wall","max",5),
+                Json.fields("mode","wall","interval",60), Json.fields("preload","all"))) {
+            config.put("id","wall");
+            config.put("streams",feeds);
+            eq(402,tv.route("POST","monitors",config).code,"gated monitor setting");
+            eq(0,tv.cards.detail("wall").get("stream_index"),"refusal kept manual wall");
+        }
+        ok(tv.route("POST","monitors",Json.fields("id","next","streams",feeds,"preload","next")));
+        List<Object> actions = List.of(Json.fields("id","a","label","A"),Json.fields("id","b","label","B"),
+                Json.fields("id","c","label","C"));
+        Map<String,Object> alert = Json.fields("title","Three","buttons",actions);
+        eq(402,tv.route("POST","cards", alert).code, "third action");
+        eq(402,tv.route("POST","announce",Json.fields("text","Alert","card",alert)).code, "nested action");
+        failure(() -> MqttTopics.run("card", Json.stringify(alert).getBytes(StandardCharsets.UTF_8), tv,
+                tv.settings,tv.cards,tv.chips,tv.requestIds),402,
+                "Herald Pro required for more than two buttons (" + Entitlements.PRO_BASE_URL + ")");
+        for (int i=0; i<3; i++) ok(tv.route("PUT","chips/s"+i,Json.fields("text","S"+i)));
+        for (int i=0; i<2; i++) ok(tv.route("PUT","chips/q"+i,Json.fields("text","Q"+i,"source","quick_controls","kind","control")));
+        ok(tv.route("PUT","chips/s0",Json.fields("text","Updated")));
+        eq(402,tv.route("PUT","chips/q2",Json.fields("text","C","source","quick_controls")).code,"third tile");
+        eq(402,tv.route("PUT","chips/s3",Json.fields("text","S")).code,"fourth status");
+        List<Map<String,Object>> all = tv.chips.storedRows();
+        all.add(Json.fields("id","s3","text","S"));
+        eq(402,tv.route("PUT","chips",Json.fields("chips",all)).code,"bulk overflow");
+        eq(5,tv.chips.storedRows().size(),"unchanged board");
+        Map<String,Object> look = Json.fields("style",Json.fields("background","#123456"));
+        for (String id : List.of("z","x","w")) ok(tv.route("PUT","looks/"+id,look));
+        eq(402,tv.route("PUT","looks/a",look).code,"fourth local design");
+        ok(tv.route("PUT","looks/x",look));
+        List<Object> candidates = new ArrayList<>((List<?>)tv.settings.document().get("looks"));
+        candidates.add(Json.fields("id","a","style",Json.fields()));
+        eq(402,tv.route("PUT","settings",Json.fields("looks",candidates)).code,"fourth bulk design");
+        tv.settings.setEntitlements(Entitlements.memory(true,FreePolicy.CURRENT));
+        tv.settings.putLook("a",look);
+        tv.settings.setEntitlements(Entitlements.memory(false,FreePolicy.CURRENT));
+        check(!tv.settings.availableLook("a") && tv.settings.availableLook("z"),"preserve original saved order");
+        check(tv.settings.look("a") != null,"downgrade preserved overflow");
+        eq(Look.builtin("classic").style.get("background"),tv.settings.resolve("general","a",null).fields.get("background"),
+                "overflow falls back to Classic");
+        eq(402,tv.route("PUT","looks/a",look).code,"overflow read only");
+        List<Object> reordered = new ArrayList<>((List<?>)tv.settings.document().get("looks"));
+        java.util.Collections.reverse(reordered);
+        eq(402,tv.route("PUT","settings",Json.fields("looks",reordered)).code,"locked designs cannot be activated via reorder");
+        check(!tv.settings.availableLook("a"), "locked design remains inactive");
+        ok(tv.route("DELETE","looks/z",Json.fields()));
+        check(tv.settings.availableLook("a"),"deleting frees a local slot");
+        Fake concurrent = withPolicy(FreePolicy.CURRENT, false);
+        concurrent.settings.putLook("z",look);
+        concurrent.settings.putLook("y",look);
+        PhoneLooks.Offer offer = new PhoneLooks.Offer(null, PhoneLooks.parse(Json.fields("v",1,"kind","look",
+                "name","Spring","style",Json.fields("background","#ffffff"))),1);
+        PhoneLooks.Review draft = concurrent.settings.reviewPhoneLook(offer,1);
+        eq(PhoneLooks.Rule.FREE,draft.rule,"import eligible before a simultaneous save");
+        java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            List<java.util.concurrent.Future<Integer>> attempts = new ArrayList<>();
+            for (String id : List.of("last1","last2")) attempts.add(workers.submit(() -> {
+                start.await(5,java.util.concurrent.TimeUnit.SECONDS);
+                try { concurrent.settings.putLook(id,look); return 200; }
+                catch (Api.Failure denied) { return denied.status; }
+            }));
+            eq(java.util.Set.of(200,402),java.util.Set.of(attempts.get(0).get(),attempts.get(1).get()),"single winner");
+        } catch (Exception failure) { throw new AssertionError(failure); }
+        finally { workers.shutdownNow(); }
+        failure(() -> concurrent.settings.savePhoneLook(draft,2),409,"This Look or your access changed. Review it again.");
+        eq(PhoneLooks.Rule.CAPACITY,concurrent.settings.reviewPhoneLook(offer,2).rule,"full before receipt");
+        concurrent.settings.deleteLook("z");
+        eq(PhoneLooks.Rule.FREE,concurrent.settings.reviewPhoneLook(offer,2).rule,"denial consumed no receipt");
+        pass("Release 1 Android and Fire fixtures, quotas, camera modes, nested messages and recoverable downgrade");
+    }
+
     static void statusFields() throws IOException {
         Fake f = new Fake();
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 chip_alt_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 chip_alt_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
         eq(true, status.get("monitor_buttons_v1"), "per-feed button support");

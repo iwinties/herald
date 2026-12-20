@@ -130,9 +130,15 @@
 
         <div class="row row-wrap">
           <label class="check">
-            <input id="reinstallMismatch" type="checkbox">
+            <input id="reinstallMismatch" type="checkbox" aria-describedby="reinstallMismatchWarning">
             Reinstall if existing TV app has a different Author certificate ([118, -22])
           </label>
+        </div>
+        <div id="reinstallMismatchWarning" class="callout warn" role="note">
+          Removing Herald can erase this TV's original Free limits, settings and pairings. Update in place with your original Author certificate profile to keep them.
+        </div>
+
+        <div class="row row-wrap">
           <label class="check">
             <input id="noLaunch" type="checkbox">
             Do not auto-launch after install
@@ -177,6 +183,15 @@
         <div class="row">
           <button id="launchBtn" class="btn" type="button">Launch Herald on TV</button>
           <button id="uninstallBtn" class="btn btn-danger" type="button">Uninstall Herald</button>
+        </div>
+
+        <div id="uninstallConfirmPanel" class="callout warn hidden" role="alertdialog" aria-labelledby="uninstallConfirmTitle" aria-describedby="uninstallConfirmWarning">
+          <strong id="uninstallConfirmTitle">Uninstall Herald from this TV?</strong>
+          <p id="uninstallConfirmWarning">Removing Herald can erase this TV's original Free limits, settings and pairings. Update in place with your original Author certificate profile to keep them.</p>
+          <div class="row row-wrap">
+            <button id="uninstallCancelBtn" class="btn btn-primary" type="button">Cancel</button>
+            <button id="uninstallConfirmBtn" class="btn btn-danger" type="button">Remove Herald</button>
+          </div>
         </div>
       </section>
       <section class="card update-settings" aria-labelledby="updatesTitle">

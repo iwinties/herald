@@ -1,0 +1,544 @@
+{
+  "v": 1,
+  "cases": [
+    {
+      "label": "current_free_manager",
+      "role": "manager",
+      "pro": false,
+      "companion_pro": false,
+      "reply_limit": 2,
+      "flags": {
+        "viewing_v1": true,
+        "panels_v1": true,
+        "tours_v1": true
+      },
+      "can_control": false
+    },
+    {
+      "label": "existing_free_manager",
+      "role": "manager",
+      "pro": false,
+      "companion_pro": false,
+      "reply_limit": 4,
+      "flags": {
+        "viewing_v1": true,
+        "panels_v1": true,
+        "tours_v1": true
+      },
+      "can_control": false
+    },
+    {
+      "label": "current_tv_pro_manager",
+      "role": "manager",
+      "pro": true,
+      "companion_pro": false,
+      "reply_limit": 4,
+      "flags": {
+        "viewing_v1": true,
+        "panels_v1": true,
+        "tours_v1": true
+      },
+      "can_control": true
+    },
+    {
+      "label": "existing_tv_pro_manager",
+      "role": "manager",
+      "pro": true,
+      "companion_pro": false,
+      "reply_limit": 4,
+      "flags": {
+        "viewing_v1": true,
+        "panels_v1": true,
+        "tours_v1": true
+      },
+      "can_control": true
+    },
+    {
+      "label": "current_complete_manager",
+      "role": "manager",
+      "pro": true,
+      "companion_pro": true,
+      "reply_limit": 4,
+      "flags": {
+        "viewing_v1": true,
+        "panels_v1": true,
+        "tours_v1": true
+      },
+      "can_control": true
+    },
+    {
+      "label": "existing_complete_manager",
+      "role": "manager",
+      "pro": true,
+      "companion_pro": true,
+      "reply_limit": 4,
+      "flags": {
+        "viewing_v1": true,
+        "panels_v1": true,
+        "tours_v1": true
+      },
+      "can_control": true
+    },
+    {
+      "label": "current_free_sender",
+      "role": "sender",
+      "pro": false,
+      "companion_pro": false,
+      "reply_limit": 2,
+      "flags": {},
+      "can_control": false
+    },
+    {
+      "label": "existing_free_sender",
+      "role": "sender",
+      "pro": false,
+      "companion_pro": false,
+      "reply_limit": 4,
+      "flags": {},
+      "can_control": false
+    },
+    {
+      "label": "current_free_household",
+      "role": "household",
+      "pro": false,
+      "companion_pro": false,
+      "reply_limit": 2,
+      "flags": {},
+      "can_control": false
+    },
+    {
+      "label": "existing_free_household",
+      "role": "household",
+      "pro": false,
+      "companion_pro": false,
+      "reply_limit": 4,
+      "flags": {},
+      "can_control": false
+    },
+    {
+      "label": "current_tv_pro_sender",
+      "role": "sender",
+      "pro": true,
+      "companion_pro": false,
+      "reply_limit": 4,
+      "flags": {},
+      "can_control": false
+    },
+    {
+      "label": "current_complete_household",
+      "role": "household",
+      "pro": true,
+      "companion_pro": true,
+      "reply_limit": 4,
+      "flags": {},
+      "can_control": false
+    },
+    {
+      "label": "legacy_tv_pro_manager",
+      "role": "manager",
+      "pro": true,
+      "companion_pro": false,
+      "reply_limit": 4,
+      "flags": {},
+      "can_control": false
+    },
+    {
+      "label": "legacy_complete_manager",
+      "role": "manager",
+      "pro": true,
+      "companion_pro": true,
+      "reply_limit": 4,
+      "flags": {},
+      "can_control": false
+    }
+  ],
+  "responses": {
+    "viewing": {
+      "ok": true,
+      "revision": 2,
+      "selection": "cinema",
+      "presets": [
+        {
+          "id": "cinema",
+          "safe_bottom": 22,
+          "zones": [],
+          "private_categories": [],
+          "stack": true,
+          "panel_id": "movie"
+        },
+        {
+          "id": "gaming",
+          "safe_bottom": 0,
+          "zones": [
+            {
+              "x": 0,
+              "y": 0,
+              "w": 30,
+              "h": 20
+            }
+          ],
+          "private_categories": [],
+          "stack": true
+        },
+        {
+          "id": "guest",
+          "safe_bottom": 0,
+          "zones": [],
+          "private_categories": [
+            "camera"
+          ],
+          "stack": false
+        },
+        {
+          "id": "night",
+          "safe_bottom": 0,
+          "zones": [],
+          "private_categories": [],
+          "stack": false
+        }
+      ],
+      "rules": [
+        {
+          "mode": "cinema",
+          "kind": "playback",
+          "value": "playing"
+        },
+        {
+          "mode": "gaming",
+          "kind": "source",
+          "value": "console"
+        }
+      ],
+      "mode": "cinema",
+      "mode_source": "manual",
+      "publisher": "none",
+      "context_epoch": "0123456789abcdef0123456789abcdef",
+      "last_seq": 0,
+      "context_active": false,
+      "playback": "unknown",
+      "playback_source": "unavailable",
+      "repair_required": false
+    },
+    "viewing_guest": {
+      "ok": true,
+      "revision": 4,
+      "selection": "guest",
+      "presets": [
+        {
+          "id": "cinema",
+          "safe_bottom": 22,
+          "zones": [],
+          "private_categories": [],
+          "stack": true,
+          "panel_id": "movie"
+        },
+        {
+          "id": "gaming",
+          "safe_bottom": 0,
+          "zones": [
+            {
+              "x": 0,
+              "y": 0,
+              "w": 30,
+              "h": 20
+            }
+          ],
+          "private_categories": [],
+          "stack": true
+        },
+        {
+          "id": "guest",
+          "safe_bottom": 0,
+          "zones": [],
+          "private_categories": [
+            "camera"
+          ],
+          "stack": false
+        },
+        {
+          "id": "night",
+          "safe_bottom": 0,
+          "zones": [],
+          "private_categories": [],
+          "stack": false
+        }
+      ],
+      "rules": [
+        {
+          "mode": "cinema",
+          "kind": "playback",
+          "value": "playing"
+        },
+        {
+          "mode": "gaming",
+          "kind": "source",
+          "value": "console"
+        }
+      ],
+      "mode": "guest",
+      "mode_source": "guest",
+      "publisher": "none",
+      "context_epoch": "0123456789abcdef0123456789abcdef",
+      "last_seq": 0,
+      "context_active": false,
+      "playback": "unknown",
+      "playback_source": "unavailable",
+      "repair_required": false
+    },
+    "panels": {
+      "ok": true,
+      "revision": 3,
+      "generation": 2,
+      "active": "movie",
+      "items": [
+        {
+          "id": "default",
+          "name": "Everyday"
+        },
+        {
+          "id": "movie",
+          "name": "Movie"
+        }
+      ],
+      "publisher": "other",
+      "pending": false,
+      "outcome": "confirmed"
+    },
+    "panels_pending": {
+      "ok": true,
+      "revision": 2,
+      "generation": 1,
+      "active": "default",
+      "items": [
+        {
+          "id": "default",
+          "name": "Everyday"
+        },
+        {
+          "id": "movie",
+          "name": "Movie"
+        }
+      ],
+      "publisher": "other",
+      "pending": true,
+      "outcome": "pending",
+      "requested": "movie",
+      "request_id": "fedcba9876543210fedcba9876543210"
+    },
+    "panels_guest": {
+      "ok": true,
+      "revision": 3,
+      "generation": 2,
+      "active": "",
+      "items": [],
+      "publisher": "other",
+      "pending": false,
+      "outcome": "idle"
+    },
+    "tours": {
+      "ok": true,
+      "revision": 1,
+      "items": [
+        {
+          "id": "patrol",
+          "name": "Entry Patrol",
+          "mode": "rotate",
+          "feeds": [
+            "cam1",
+            "cam2"
+          ],
+          "interval": 15,
+          "preload": "next",
+          "start": "minimized"
+        },
+        {
+          "id": "garage_check",
+          "name": "Garage Wall",
+          "mode": "wall",
+          "feeds": [
+            "cam1",
+            "cam3"
+          ],
+          "interval": 30,
+          "preload": "on_demand",
+          "max": 2,
+          "start": "expanded"
+        }
+      ],
+      "active": "patrol",
+      "state": "running"
+    },
+    "tours_guest": {
+      "ok": true,
+      "revision": 1,
+      "items": [],
+      "active": "",
+      "state": "idle",
+      "reason": "privacy"
+    },
+    "tours_restored": {
+      "ok": true,
+      "revision": 1,
+      "items": [
+        {
+          "id": "patrol",
+          "name": "Entry Patrol",
+          "mode": "rotate",
+          "feeds": [
+            "cam1",
+            "cam2"
+          ],
+          "interval": 15,
+          "preload": "next",
+          "start": "minimized"
+        },
+        {
+          "id": "garage_check",
+          "name": "Garage Wall",
+          "mode": "wall",
+          "feeds": [
+            "cam1",
+            "cam3"
+          ],
+          "interval": 30,
+          "preload": "on_demand",
+          "max": 2,
+          "start": "expanded"
+        }
+      ],
+      "active": "",
+      "state": "idle"
+    },
+    "tours_expired": {
+      "ok": true,
+      "revision": 1,
+      "items": [
+        {
+          "id": "patrol",
+          "name": "Entry Patrol",
+          "mode": "rotate",
+          "feeds": [
+            "cam1",
+            "cam2"
+          ],
+          "interval": 15,
+          "preload": "next",
+          "start": "minimized"
+        },
+        {
+          "id": "garage_check",
+          "name": "Garage Wall",
+          "mode": "wall",
+          "feeds": [
+            "cam1",
+            "cam3"
+          ],
+          "interval": 30,
+          "preload": "on_demand",
+          "max": 2,
+          "start": "expanded"
+        }
+      ],
+      "active": "patrol",
+      "state": "manual",
+      "reason": "pro_expired"
+    }
+  },
+  "http": [
+    {"method":"GET","path":"companion","actor":"anonymous","status":401},
+    {"method":"GET","path":"companion","actor":"manager","status":200,"expect":{"ok":true,"role":"manager","pro":true,"companion_pro":false,"reply_limit":4,"manager_v1":true,"viewing_v1":true,"panels_v1":true,"tours_v1":true}},
+    {"method":"GET","path":"companion","actor":"household","status":200,"expect":{"ok":true,"role":"household","pro":true,"companion_pro":false,"reply_limit":4,"manager_v1":false,"studio_v1":true},"absent":["viewing_v1","panels_v1","tours_v1"]},
+    {"method":"GET","path":"companion","actor":"sender","status":200,"expect":{"ok":true,"role":"sender","pro":true,"companion_pro":false,"reply_limit":4,"manager_v1":false,"studio_v1":false,"cameras":[]},"absent":["viewing_v1","panels_v1","tours_v1"]},
+    {"method":"PUT","path":"tours","actor":"manager","body":{"revision":0,"items":"malformed"},"status":400,"expect":{"ok":false,"error":"bad tour"}},
+    {"method":"GET","path":"viewing","actor":"anonymous","status":401},
+    {"method":"GET","path":"panels","actor":"anonymous","status":401},
+    {"method":"GET","path":"tours","actor":"anonymous","status":401},
+    {"method":"GET","path":"viewing","actor":"sender","status":403,"expect":{"ok":false,"error":"access denied"}},
+    {"method":"PUT","path":"viewing","actor":"household","body":{"selection":"cinema","revision":0},"status":403,"expect":{"ok":false,"error":"access denied"}},
+    {"method":"GET","path":"panels","actor":"sender","status":403,"expect":{"ok":false,"error":"access denied"}},
+    {"method":"POST","path":"panels/select","actor":"household","body":{"id":"movie","revision":0},"status":403,"expect":{"ok":false,"error":"access denied"}},
+    {"method":"GET","path":"tours","actor":"household","status":403,"expect":{"ok":false,"error":"access denied"}},
+    {"method":"POST","path":"tours/run","actor":"sender","body":{"id":"patrol","action":"start"},"status":403,"expect":{"ok":false,"error":"access denied"}},
+    {"method":"GET","path":"viewing","actor":"manager","status":200,"expect":{"ok":true,"revision":0,"selection":"normal","mode":"normal","mode_source":"manual","rules":[]}},
+    {"method":"PUT","path":"viewing","actor":"admin","body":{"revision":0,"selection":"auto","rules":[{"mode":"cinema","kind":"playback","value":"playing"},{"mode":"gaming","kind":"source","value":"console"}],"presets":[{"id":"cinema","safe_bottom":22,"zones":[],"private_categories":[],"stack":true,"panel_id":"movie"},{"id":"gaming","safe_bottom":0,"zones":[{"x":0,"y":0,"w":30,"h":20}],"private_categories":[],"stack":true},{"id":"guest","safe_bottom":0,"zones":[],"private_categories":["camera"],"stack":false},{"id":"night","safe_bottom":0,"zones":[],"private_categories":[],"stack":false}]},"status":200,"expect":{"ok":true,"revision":1,"selection":"auto","mode":"normal","mode_source":"default"}},
+    {"method":"PUT","path":"viewing","actor":"manager","body":{"selection":"cinema","revision":1},"status":200,"expect":{"ok":true,"revision":2,"selection":"cinema","mode":"cinema","mode_source":"manual","rules":[{"mode":"cinema","kind":"playback","value":"playing"},{"mode":"gaming","kind":"source","value":"console"}]},"snapshot":"viewing"},
+    {"method":"PUT","path":"viewing","actor":"manager","body":{"selection":"night","revision":1},"status":409,"expect":{"ok":false,"error":"revision conflict"}},
+    {"method":"GET","path":"viewing","actor":"manager","status":200,"expect":{"ok":true,"revision":2,"selection":"cinema","mode":"cinema"}},
+    {"method":"PUT","path":"viewing","actor":"manager","body":{"selection":"normal","revision":2},"status":200,"expect":{"ok":true,"revision":3,"selection":"normal","mode":"normal","mode_source":"manual"}},
+    {"method":"GET","path":"panels","actor":"manager","status":200,"expect":{"ok":true,"revision":0,"generation":0,"active":"","publisher":"none","items":[],"pending":false,"outcome":"idle"}},
+    {"method":"PUT","path":"panels","actor":"admin","body":{"revision":0,"active":"default","items":[{"id":"default","name":"Everyday"},{"id":"movie","name":"Movie"}]},"status":200,"expect":{"ok":true,"revision":1,"generation":0,"active":"default","publisher":"self","pending":false}},
+    {"method":"PUT","path":"panels/active","actor":"admin","body":{"id":"default","revision":1,"generation":1,"display":{"chip_layouts":{"bottom_left":"grid"},"chip_docks":{"bottom_left":"panel"},"chip_dock_titles":{"bottom_left":"Everyday"},"hud_idle_timeout":15},"chips":[{"id":"qp_1_lamp","text":"Lamp","kind":"control","source":"quick_controls","position":"bottom_left","visibility":"on_demand","button":{"id":"toggle","label":"Toggle","keep":true}}]},"status":200,"expect":{"ok":true,"revision":2,"generation":1,"active":"default","pending":false,"outcome":"confirmed"}},
+    {"method":"GET","path":"panels","actor":"manager","status":200,"expect":{"ok":true,"revision":2,"generation":1,"active":"default","publisher":"other","pending":false,"outcome":"confirmed"}},
+    {"method":"PUT","path":"panels/active","actor":"manager","body":{"id":"movie","revision":2,"generation":2,"display":{"hud_idle_timeout":15},"chips":[{"id":"qp_2_dimmer","text":"Dimmer","kind":"control","source":"quick_controls","position":"bottom_left","visibility":"on_demand","button":{"id":"toggle","label":"Toggle","keep":true}}]},"status":403,"expect":{"ok":false,"error":"access denied"}},
+    {"method":"POST","path":"panels/select","actor":"manager","body":{"id":"movie","revision":1},"status":409,"expect":{"ok":false,"error":"revision conflict"}},
+    {"method":"POST","path":"panels/select","actor":"manager","body":{"id":"unknown_panel","revision":2},"status":404,"expect":{"ok":false,"error":"unknown panel"}},
+    {"method":"POST","path":"panels/select","actor":"manager","body":{"id":"movie","revision":2},"status":200,"expect":{"ok":true,"revision":2,"generation":1,"active":"default","pending":true,"requested":"movie","outcome":"pending"},"snapshot":"panels_pending"},
+    {"private_event":"panel.requested"},
+    {"method":"POST","path":"panels/select","actor":"manager","body":{"id":"default","revision":2},"status":409,"expect":{"ok":false,"error":"panel conflict"}},
+    {"method":"PUT","path":"panels/active","actor":"admin","body":{"id":"movie","revision":2,"generation":2,"request_id":"00000000000000000000000000000000","display":{"chip_layouts":{"bottom_left":"grid"},"chip_docks":{"bottom_left":"panel"},"chip_dock_titles":{"bottom_left":"Movie"},"hud_idle_timeout":15},"chips":[{"id":"qp_2_dimmer","text":"Dimmer","kind":"control","source":"quick_controls","position":"bottom_left","visibility":"on_demand","button":{"id":"toggle","label":"Toggle","keep":true}}]},"status":409,"expect":{"ok":false,"error":"panel conflict"}},
+    {"method":"PUT","path":"panels/active","actor":"admin","body":{"id":"default","revision":2,"generation":2,"request_id":"$request","display":{"chip_layouts":{"bottom_left":"grid"},"chip_docks":{"bottom_left":"panel"},"chip_dock_titles":{"bottom_left":"Everyday"},"hud_idle_timeout":15},"chips":[{"id":"qp_2_dimmer","text":"Dimmer","kind":"control","source":"quick_controls","position":"bottom_left","visibility":"on_demand","button":{"id":"toggle","label":"Toggle","keep":true}}]},"status":409,"expect":{"ok":false,"error":"panel conflict"}},
+    {"method":"PUT","path":"panels/active","actor":"admin","body":{"id":"movie","revision":2,"generation":1,"request_id":"$request","display":{"chip_layouts":{"bottom_left":"grid"},"chip_docks":{"bottom_left":"panel"},"chip_dock_titles":{"bottom_left":"Movie"},"hud_idle_timeout":15},"chips":[{"id":"qp_1_dimmer","text":"Dimmer","kind":"control","source":"quick_controls","position":"bottom_left","visibility":"on_demand","button":{"id":"toggle","label":"Toggle","keep":true}}]},"status":409,"expect":{"ok":false,"error":"panel conflict"}},
+    {"method":"PUT","path":"panels/active","actor":"admin","body":{"id":"movie","revision":2,"generation":2,"request_id":"$request","display":{"chip_layouts":{"bottom_left":"grid"},"chip_docks":{"bottom_left":"panel"},"chip_dock_titles":{"bottom_left":"Movie"},"hud_idle_timeout":15},"chips":[{"id":"qp_2_dimmer","text":"Dimmer","kind":"control","source":"quick_controls","position":"bottom_left","visibility":"on_demand","button":{"id":"toggle","label":"Toggle","keep":true}}]},"status":200,"expect":{"ok":true,"revision":3,"generation":2,"active":"movie","pending":false,"outcome":"confirmed"}},
+    {"method":"GET","path":"panels","actor":"manager","status":200,"expect":{"ok":true,"revision":3,"generation":2,"active":"movie","publisher":"other","pending":false,"outcome":"confirmed"},"snapshot":"panels"},
+    {"method":"POST","path":"panels/select","actor":"manager","body":{"id":"default","revision":3},"status":200,"expect":{"ok":true,"revision":3,"generation":2,"active":"movie","pending":true,"requested":"default","outcome":"pending"}},
+    {"ms":9999},
+    {"method":"GET","path":"panels","actor":"manager","status":200,"expect":{"ok":true,"revision":3,"generation":2,"active":"movie","pending":true,"requested":"default","outcome":"pending"}},
+    {"ms":1},
+    {"method":"PUT","path":"panels/active","actor":"admin","body":{"id":"default","revision":3,"generation":3,"request_id":"$request","display":{"hud_idle_timeout":15},"chips":[{"id":"qp_3_lamp","text":"Lamp","kind":"control","source":"quick_controls","position":"bottom_left","visibility":"on_demand","button":{"id":"toggle","label":"Toggle","keep":true}}]},"status":409,"expect":{"ok":false,"error":"panel conflict"}},
+    {"method":"GET","path":"panels","actor":"manager","status":200,"expect":{"ok":true,"revision":3,"generation":2,"active":"movie","pending":false,"outcome":"unavailable"}},
+    {"method":"GET","path":"tours","actor":"manager","status":200,"expect":{"ok":true,"revision":0,"items":[],"active":"","state":"idle"}},
+    {"method":"PUT","path":"tours","actor":"manager","body":{"revision":0,"items":[{"id":"missing_feed","name":"Missing","mode":"rotate","feeds":["cam9"],"interval":15,"preload":"next","start":"minimized"}]},"status":409,"expect":{"ok":false,"error":"camera missing"}},
+    {"method":"PUT","path":"tours","actor":"manager","body":{"revision":0,"items":[{"id":"patrol","name":"Entry Patrol","mode":"rotate","feeds":["cam1","cam2"],"interval":15,"preload":"next","start":"minimized"},{"id":"garage_check","name":"Garage Wall","mode":"wall","feeds":["cam1","cam3"],"interval":30,"preload":"on_demand","max":2,"start":"expanded"}]},"status":200,"expect":{"ok":true,"revision":1,"active":"","state":"idle"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"unknown_tour","action":"start"},"status":404,"expect":{"ok":false,"error":"unknown tour"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"pause"},"status":409,"expect":{"ok":false,"error":"tour inactive"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"resume"},"status":409,"expect":{"ok":false,"error":"tour inactive"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"stop"},"status":409,"expect":{"ok":false,"error":"tour inactive"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"start"},"status":200,"expect":{"ok":true,"active":"patrol","state":"running"},"snapshot":"tours"},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"resume"},"status":409,"expect":{"ok":false,"error":"tour inactive"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"pause"},"status":200,"expect":{"ok":true,"active":"patrol","state":"paused"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"pause"},"status":409,"expect":{"ok":false,"error":"tour inactive"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"garage_check","action":"resume"},"status":409,"expect":{"ok":false,"error":"tour inactive"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"garage_check","action":"test"},"status":200,"expect":{"ok":true,"active":"patrol","state":"paused"}},
+    {"ms":12000},
+    {"method":"GET","path":"tours","actor":"manager","status":200,"expect":{"ok":true,"active":"patrol","state":"paused"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"next"},"status":200,"expect":{"ok":true,"active":"patrol","state":"paused"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"resume"},"status":200,"expect":{"ok":true,"active":"patrol","state":"running"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"previous"},"status":200,"expect":{"ok":true,"active":"patrol","state":"running"}},
+    {"method":"DELETE","path":"companion/cameras/cam3","actor":"manager","status":200,"expect":{"ok":true}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"garage_check","action":"start"},"status":409,"expect":{"ok":false,"error":"camera missing"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"garage_check","action":"test"},"status":409,"expect":{"ok":false,"error":"camera missing"}},
+    {"method":"GET","path":"tours","actor":"manager","status":200,"expect":{"ok":true,"active":"patrol","state":"running"}},
+    {"method":"PUT","path":"viewing","actor":"manager","body":{"selection":"guest","revision":3},"status":200,"expect":{"ok":true,"revision":4,"selection":"guest","mode":"guest","mode_source":"guest"},"snapshot":"viewing_guest"},
+    {"method":"GET","path":"companion","actor":"manager","status":200,"expect":{"ok":true,"role":"manager","cameras":[]}},
+    {"method":"GET","path":"companion","actor":"household","status":200,"expect":{"ok":true,"role":"household","cameras":[]}},
+    {"method":"GET","path":"companion/cameras","actor":"manager","status":200,"expect":{"ok":true,"cameras":[]}},
+    {"method":"GET","path":"panels","actor":"manager","status":200,"expect":{"ok":true,"revision":3,"generation":2,"active":"","items":[],"pending":false,"outcome":"idle"},"snapshot":"panels_guest"},
+    {"method":"POST","path":"panels/select","actor":"manager","body":{"id":"default","revision":3},"status":409,"expect":{"ok":false,"error":"privacy"}},
+    {"method":"GET","path":"tours","actor":"manager","status":200,"expect":{"ok":true,"revision":1,"active":"","state":"idle","items":[],"reason":"privacy"},"snapshot":"tours_guest"},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"start"},"status":409,"expect":{"ok":false,"error":"privacy"}},
+    {"method":"PUT","path":"tours","actor":"manager","body":{"revision":1,"items":[]},"status":409,"expect":{"ok":false,"error":"privacy"}},
+    {"pro":false},
+    {"method":"GET","path":"companion","actor":"manager","status":200,"expect":{"ok":true,"role":"manager","pro":false,"companion_pro":false,"reply_limit":2,"manager_v1":true,"viewing_v1":true,"panels_v1":true,"tours_v1":true}},
+    {"method":"GET","path":"viewing","actor":"manager","status":200,"expect":{"ok":true,"revision":4,"selection":"guest","mode":"guest","mode_source":"guest"}},
+    {"method":"PUT","path":"viewing","actor":"manager","body":{"selection":"cinema","revision":4},"status":402,"expect":{"ok":false}},
+    {"method":"PUT","path":"viewing","actor":"manager","body":{"selection":"auto","revision":4},"status":402,"expect":{"ok":false}},
+    {"method":"PUT","path":"viewing","actor":"manager","body":{"selection":"normal","revision":4},"status":200,"expect":{"ok":true,"revision":5,"selection":"normal","mode":"normal","mode_source":"default"}},
+    {"method":"GET","path":"panels","actor":"manager","status":200,"expect":{"ok":true,"revision":3,"generation":2,"active":"movie","items":[{"id":"default","name":"Everyday"},{"id":"movie","name":"Movie"}],"pending":false,"outcome":"unavailable"}},
+    {"method":"POST","path":"panels/select","actor":"manager","body":{"id":"default","revision":3},"status":402,"expect":{"ok":false}},
+    {"method":"GET","path":"tours","actor":"manager","status":200,"expect":{"ok":true,"revision":1,"active":"","state":"idle"},"absent":["reason"],"snapshot":"tours_restored"},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"start"},"status":402,"expect":{"ok":false}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"test"},"status":402,"expect":{"ok":false}},
+    {"pro":true},
+    {"method":"GET","path":"companion","actor":"manager","status":200,"expect":{"ok":true,"role":"manager","pro":true,"companion_pro":false,"reply_limit":4,"manager_v1":true,"viewing_v1":true,"panels_v1":true,"tours_v1":true}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"start"},"status":200,"expect":{"ok":true,"active":"patrol","state":"running"}},
+    {"pro":false},
+    {"method":"GET","path":"tours","actor":"manager","status":200,"expect":{"ok":true,"revision":1,"active":"patrol","state":"manual","reason":"pro_expired"},"snapshot":"tours_expired"},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"next"},"status":200,"expect":{"ok":true,"active":"patrol","state":"manual","reason":"pro_expired"}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"pause"},"status":402,"expect":{"ok":false}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"resume"},"status":402,"expect":{"ok":false}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"test"},"status":402,"expect":{"ok":false}},
+    {"method":"POST","path":"tours/run","actor":"manager","body":{"id":"patrol","action":"stop"},"status":200,"expect":{"ok":true,"active":"","state":"idle","reason":"stopped"}},
+    {"method":"PUT","path":"tours","actor":"manager","body":{"revision":1,"items":[{"id":"patrol","name":"Entry Patrol","mode":"rotate","feeds":["cam1","cam2"],"interval":15,"preload":"next","start":"minimized"}]},"status":200,"expect":{"ok":true,"revision":2,"active":"","state":"idle"}},
+    {"method":"PUT","path":"tours","actor":"manager","body":{"revision":2,"items":[{"id":"patrol","name":"Edited Patrol","mode":"rotate","feeds":["cam1","cam2"],"interval":15,"preload":"next","start":"minimized"}]},"status":402,"expect":{"ok":false}}
+  ]
+}

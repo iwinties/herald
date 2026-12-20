@@ -6,4 +6,21 @@
         <item>Abbassa</item>
         <item>Spegni</item>
     </string-array>
+    <string-array name="showcase_scenes">
+        <item>Cinema</item>
+        <item>I messaggi ordinari attendono la pausa.</item>
+        <item>Riproduzione    ▸    Bucato pronto  ·  In attesa</item>
+        <item>Pausa    Ⅱ    Bucato pronto</item>
+        <item>Riprendi    ▸    Tornano i comandi del film</item>
+        <item>Pannelli salvati</item>
+        <item>Salva comandi diversi per le serate cinema.</item>
+        <item>Casa    ·    Luci    Calore    Tende</item>
+        <item>Film    ·    Luci soffuse    Pausa    Sottotitoli</item>
+        <item>Casa    ·    Luci    Calore    Tende</item>
+        <item>Tour delle telecamere</item>
+        <item>Salva un percorso e cambia vista con una scelta.</item>
+        <item>Sera    1 / 3    Ingresso</item>
+        <item>Sera    2 / 3    Vialetto</item>
+        <item>Sera    3 / 3    Giardino</item>
+    </string-array>
 </resources>

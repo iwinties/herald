@@ -10,6 +10,7 @@ import java.util.Map;
 /** Validated stream order and the optional policy for keeping other sources ready. */
 final class MonitorSpec {
     final List<CardSpec> streams;
+    final List<CardSpec> rawSources;
     final String preload;
     final String motionOwner;
     final int initialIndex;
@@ -21,12 +22,21 @@ final class MonitorSpec {
     final int interval;
     /** Cells per wall page. */
     final int max;
+    final String wallTitle;
+    /** Non-null when owned by CameraTours (release-1.md C); tourTest marks a 12s silent sample. */
+    final String tourId;
+    final boolean tourTest;
 
     boolean wall() { return "wall".equals(mode); }
+    boolean isTour() { return tourId != null; }
 
     boolean wantsWarm(int selected, int direction, int index) {
+        if (wall() || "on_demand".equals(preload) || index < 0 || index >= streams.size() || index == selected)
+            return false;
         CardSpec stream = streams.get(index);
-        if (index == selected || CardSpec.web(stream) || CardSpec.imageStream(stream)) return false;
+        if (CardSpec.web(stream) || CardSpec.imageStream(stream)) return false;
+        Object rawUrl = stream.video == null ? null : stream.video.get("url");
+        if (!(rawUrl instanceof String) || !MjpegParser.surelyVideoUrl((String) rawUrl)) return false;
         return "all".equals(preload) || "next".equals(preload)
                 && index == Math.floorMod(selected + direction, streams.size());
     }
@@ -133,13 +143,79 @@ final class MonitorSpec {
             parsed.add(new CardSpec(card, settings));
         }
         hasFeedButtons = perFeed;
+        rawSources = Collections.unmodifiableList(parsed);
+        tourId = null;
+        tourTest = false;
         if (wall()) {
             Object title = request.get("title");
             String pageTitle = title instanceof String ? (String) title : "Cameras";
+            wallTitle = pageTitle;
             List<CardSpec> pages = new ArrayList<>();
             for (int i = 0; i < parsed.size(); i += max)
                 pages.add(parsed.get(i).asWall(parsed.subList(i, Math.min(i + max, parsed.size())), pageTitle));
             streams = Collections.unmodifiableList(pages);
-        } else streams = Collections.unmodifiableList(parsed);
+        } else {
+            wallTitle = null;
+            streams = rawSources;
+        }
+    }
+
+    private MonitorSpec(List<CardSpec> streams, List<CardSpec> rawSources, String preload, String motionOwner,
+            int initialIndex, boolean withHud, boolean hasFeedButtons, String mode, int interval, int max,
+            String wallTitle, String tourId, boolean tourTest) {
+        this.streams = streams;
+        this.rawSources = rawSources;
+        this.preload = preload;
+        this.motionOwner = motionOwner;
+        this.initialIndex = initialIndex;
+        this.withHud = withHud;
+        this.hasFeedButtons = hasFeedButtons;
+        this.mode = mode;
+        this.interval = interval;
+        this.max = max;
+        this.wallTitle = wallTitle;
+        this.tourId = tourId;
+        this.tourTest = tourTest;
+    }
+
+    /** Produces a muted, tour-tagged MonitorSpec using the supplied isolated card ID. */
+    MonitorSpec asTour(String tourId, boolean test, String cardId) {
+        List<CardSpec> mutedRaw = new ArrayList<>(rawSources.size());
+        for (CardSpec source : rawSources) mutedRaw.add(source.forTour(cardId, test));
+        List<CardSpec> unmodRaw = Collections.unmodifiableList(mutedRaw);
+        List<CardSpec> nextStreams;
+        if (wall()) {
+            String title = wallTitle == null ? "Cameras" : wallTitle;
+            List<CardSpec> pages = new ArrayList<>();
+            for (int i = 0; i < unmodRaw.size(); i += max)
+                pages.add(unmodRaw.get(i).asWall(unmodRaw.subList(i, Math.min(i + max, unmodRaw.size())), title));
+            nextStreams = Collections.unmodifiableList(pages);
+        } else {
+            nextStreams = unmodRaw;
+        }
+        String nextPreload = test ? "on_demand" : preload;
+        int nextInterval = test ? 0 : interval;
+        return new MonitorSpec(nextStreams, unmodRaw, nextPreload, null, 0, false, hasFeedButtons,
+                mode, nextInterval, max, wallTitle, tourId, test);
+    }
+
+    /** Downgrades a running Pro tour on expiry to a muted manual view sized to the Free baseline. */
+    MonitorSpec downgradeToManual(int baselineWallCells, String cardId, int startIndex) {
+        List<CardSpec> mutedRaw = new ArrayList<>(rawSources.size());
+        for (CardSpec source : rawSources) mutedRaw.add(source.forTour(cardId, false));
+        List<CardSpec> unmodRaw = Collections.unmodifiableList(mutedRaw);
+        if (wall()) {
+            int nextMax = Math.max(1, Math.min(max, baselineWallCells));
+            String title = wallTitle == null ? "Cameras" : wallTitle;
+            List<CardSpec> pages = new ArrayList<>();
+            for (int i = 0; i < unmodRaw.size(); i += nextMax)
+                pages.add(unmodRaw.get(i).asWall(unmodRaw.subList(i, Math.min(i + nextMax, unmodRaw.size())), title));
+            int clamped = Math.max(0, Math.min(startIndex, pages.size() - 1));
+            return new MonitorSpec(Collections.unmodifiableList(pages), unmodRaw, "on_demand", null, clamped,
+                    false, hasFeedButtons, "wall", 0, nextMax, title, tourId, false);
+        }
+        int clamped = Math.max(0, Math.min(startIndex, unmodRaw.size() - 1));
+        return new MonitorSpec(unmodRaw, unmodRaw, "on_demand", null, clamped, false, hasFeedButtons,
+                "single", 0, max, null, tourId, false);
     }
 }

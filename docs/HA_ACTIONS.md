@@ -8,8 +8,11 @@ Choose the TV first. A device or its notification entity is enough. For a ready-
 
 | Action | Where to look |
 |---|---|
-| Show card | **Camera and media** for a feed, **Buttons and replies** for controls, **Speak this card** for speech |
+| Show card | **Camera and media** for a feed, **Buttons and replies** for controls, **When to show** / **Maximum wait** for deferred delivery (TV Pro), **Speak this card** for speech |
 | Show camera monitor | **Playback and rotation** for timing, **Buttons and replies** for controls |
+| Choose viewing mode / Update viewing context | Explicit TV target required (`0.11.0`, Samsung `0.4.0`, LG `0.2.0`; TV Pro). Pick `mode` (`normal`, `auto`, `cinema`, `gaming`, `guest`, `night`) and optional `exit_guest`, or publish source entities / explicit `playback`, `source` or `presence` with `ttl_s`. |
+| Select Quick Controls panel | Explicit TV target and saved `panel_id` (`0.11.0`, Samsung `0.4.0`, LG `0.2.0`; TV Pro) |
+| Run a camera tour | Explicit TV target, `tour_id`, `source` (`home_assistant` or `tv`) and `action` (`start`, `pause`, `resume`, `previous`, `next`, `stop`; TV Pro) |
 | Set status chip | **Button and reminders** for interaction, **Timer and countdown** for time, **Tile and state** for live values |
 | Announce | **Voice and language** for speech, **Recorded audio** for a file, **On-screen card** for text |
 | Play sound | **Sound and volume** for playback options |
@@ -27,7 +30,11 @@ For a custom gradient, set `style.surface` to `gradient`, `sweep` or `radial`. A
 
 | When you need to… | Set |
 |---|---|
-| Target one TV | Put its Herald notify entity in `entity_id`, or select its device in the editor. Untargeted visual actions reach every paired TV. |
+| Target one TV | Put its Herald notify entity in `entity_id` or select its device. Viewing, panel selection and tour actions require explicit targets. An untargeted ordinary card or monitor goes to every paired TV. |
+| Hold a routine card | For a silent text or still-image card without actions, use `delivery: on_pause` or `next_available` with `wait_s: 120` (TV Pro). [Link playback first](HOME_ASSISTANT.md#viewing-modes). |
+| Choose a mode or supply playback | `herald.set_viewing_mode` uses `mode`. `herald.set_viewing_context` publishes one expiring snapshot. [Setup and examples](HOME_ASSISTANT.md#viewing-modes) |
+| Switch a saved panel | `herald.select_quick_controls_panel` with `panel_id`. [Choose the ID](QUICK_CONTROLS.md#saved-panels) |
+| Run a tour | `herald.run_camera_tour` with `tour_id` and `action`. Choose `source: tv` only for tours saved on that TV. [Camera tours](CAMERAS.md#saved-camera-tours) |
 | Target a speaker | Put the Cast media player in `speakers`. Untargeted announcements, sounds and explicitly spoken cards reach every paired TV and configured speaker. |
 | Show and speak a card | Set `announce: true` on `herald.show_card`. The title and message supply the speech. Override it with `announce_text`, or use `announce: false` to silence a speaking category. |
 | Change speech timing | On a spoken card, `announce_timing: now` shows the card immediately. Use `with_voice` to show it when speech starts. |
@@ -45,15 +52,15 @@ For a custom gradient, set `style.surface` to `gradient`, `sweep` or `radial`. A
 
 For a ready-made listener, [generate both parts in Studio](CAMERAS.md#generate-the-yaml) or [use a blueprint](HOME_ASSISTANT.md#blueprints). A button label by itself never runs a Home Assistant action.
 
-- With `herald.show_card`, set a stable `id`, `video` and `announce: false`. With `herald.show_monitor`, set an `id` and `streams`. Use `camera_controls` for up to four reply definitions. Each needs a distinct `id` other than `expand` or `dismiss`, and a `label`, `icon` or both. An empty list gives you Expand and Dismiss. If every reply has only an icon, the navigation buttons use icons too.
+- With `herald.show_card`, set a stable `id`, `video` and `announce: false`. With `herald.show_monitor`, set an `id` and `streams`. Use `camera_controls` for one reply on New Free, up to three on Original Free or four on Pro. Herald keeps every requested reply and Dismiss. It adds Expand only if there’s room. A request over the limit fails before opening the camera. Each needs a distinct `id` other than `expand` or `dismiss`, and a `label`, `icon` or both. An empty list gives you Expand and Dismiss. If every reply has only an icon, the navigation buttons use icons too.
 - To show only Expand and Dismiss as icons, use `camera_controls: []` and `style: {camera_buttons: floating, camera_header: none}`. With icon-only replies on some feeds, the other feeds keep icon navigation.
-- Set `camera_navigation_first: true` alongside `camera_controls` to start on Expand or Dismiss. The 0.8.0 doorbell blueprints use this order. Existing direct calls keep replies first by default. [Hide the button bar](CAMERAS.md#floating-camera-icons).
+- Set `camera_navigation_first: true` alongside `camera_controls` to start on Expand or Dismiss. The doorbell blueprints and new two-button Free TVs default to navigation first. Existing direct calls on Original Free TVs keep replies first. Set the flag explicitly to choose your order. [Hide the button bar](CAMERAS.md#floating-camera-icons).
 - For a custom layout, use `buttons` instead. Never combine it with `camera_controls` in the same call, including inside a stream. A monitor layout needs exactly one Dismiss. [Compare Free and Pro](CAMERAS.md#choose-a-button-layout).
 - `camera_toggle: true` needs one explicitly selected TV, a dedicated card ID, video and no announcement. [Try the toggle](../examples/home-assistant.md#toggle-one-camera). The native [TV API](API.md#camera-framing-and-button-events) receives ordinary buttons and card requests.
 
 ## One reply across TVs
 
-Set `first_reply: true` on **Show card** or **Show monitor** and select at least two different Herald Pro TVs running 0.8.0 or later. Provide an explicit card ID and at least one `camera_controls` item. Use a camera card or an independent monitor. A remote toggle still targets one TV. Omit the option for independent replies.
+Set `first_reply: true` on **Show card** or **Show monitor** and select at least two different Herald Pro TVs (Android TV / Fire TV `0.8.0+`, Samsung Tizen `0.3+`, or LG webOS `0.1+`). Provide an explicit card ID and at least one `camera_controls` item. Use a camera card or an independent monitor. A remote toggle still targets one TV. Omit the option for independent replies.
 
 [Copy a complete, silent automation from Studio](STUDIO_RECIPES.md#reply), or use the [doorbell blueprints](CAMERAS.md#one-reply-across-tvs). For your own listener, filter `herald_event` for `type: card.button`, `camera_control: true`, `first_reply: true`, the expected card ID, button, originating TV and feed. Claim the press **before** your actions.
 

@@ -1,16 +1,26 @@
 """Run the unmodified non-blueprint examples with two paired receivers in HA."""
 from datetime import UTC, datetime, timedelta
+import json
 from pathlib import Path
 import re
+import sys
 import time
 from unittest.mock import patch
 
 import yaml
+from homeassistant.components.automation.config import async_validate_config_item
 from homeassistant.core import SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 
-from fake_herald import pair, run
+from fake_herald import action, pair, run, until
+
+STUDIO_SAMPLES = None
+if not sys.stdin.isatty():
+    _raw_stdin = sys.stdin.read().strip()
+    if _raw_stdin:
+        STUDIO_SAMPLES = json.loads(_raw_stdin)
 
 
 async def exercise(hass, a, b, root):
@@ -197,6 +207,276 @@ async def exercise(hass, a, b, root):
     assert cards("energy_dashboard")[-1]["web"]["url"].endswith("/lovelace/energy")
     assert not b.seen("POST", "cards") and not b.seen("POST", "monitors") and not b.chips and not b.motion
     print("PASS cookbook metrics, saved message and dashboard scripts target the selected TV")
+
+    if STUDIO_SAMPLES is not None:
+        peer = next(entry.entity_id for entry in er.async_entries_for_config_entry(
+            er.async_get(hass), y.entry.entry_id) if entry.domain == "notify")
+        await exercise_studio_templates(hass, a, b, x, y, tv, peer, STUDIO_SAMPLES)
+
+
+async def exercise_studio_templates(hass, a, b, x, y, tv, peer, raw_samples):
+    """Validate and execute real Studio Cinema, Quick Controls and watch outputs offline."""
+    import voluptuous as vol
+    from custom_components.herald import quick_controls as qc
+    from custom_components.herald.const import DOMAIN
+
+    samples = dict(raw_samples)
+
+    def load(text):
+        return yaml.safe_load(text.replace("notify.living_room_tv", tv).replace("notify.kitchen_tv", peer))
+
+    for text in samples.pop("validate"):
+        assert await async_validate_config_item(hass, "automation", load(text)), text
+    inputs = {k: {label: load(code) for label, code in group.items()} for k, group in samples.items()}
+    print("PASS HA validates all Cinema starter and three-camera watch Studio automations")
+
+    async def reload_automations(items):
+        cfg_path = Path(hass.config.config_dir) / "configuration.yaml"
+        cfg = (yaml.safe_load(cfg_path.read_text()) if cfg_path.exists() else {}) or {}
+        cfg["automation"] = items
+        cfg_path.write_text(yaml.safe_dump(cfg))
+        await hass.services.async_call("automation", "reload", blocking=True)
+        await hass.async_block_till_done()
+
+    async def set_state(entity, value, **attrs):
+        hass.states.async_set(entity, value, attrs)
+        await hass.async_block_till_done()
+
+    async def invoke(step):
+        domain, service = step["action"].split(".", 1)
+        assert domain == "herald", step
+        return await action(hass, service, **step["data"])
+
+    async def tap_button(card):
+        tap = card["tap_action"]
+        assert tap["action"] == "perform-action"
+        domain, service = tap["perform_action"].split(".", 1)
+        assert domain == "herald", card
+        return await action(hass, service, **tap["data"])
+
+    # 1. Cinema starter: explicit TV, positive playback context, laundry on_pause, silent doorbell, Free fallback.
+    for receiver in (a, b):
+        receiver.flags.update(receiver.policy("current", "pro"), viewing_v1=True, panels_v1=True)
+    await x.async_refresh()
+    await y.async_refresh()
+    b_calls_before = len(b.calls)
+
+    hass.states.async_set("media_player.living_room_player", "idle")
+    hass.states.async_set("binary_sensor.washer_done", "off")
+    hass.states.async_set("binary_sensor.front_doorbell", "off")
+    hass.states.async_set("camera.front_door", "idle")
+    hass.states.async_set("camera.driveway", "idle")
+    hass.states.async_set("camera.backyard", "idle")
+    hass.states.async_set("input_boolean.watch_cameras", "off")
+
+    cinema_player = inputs["cinema_player"]
+    cinema_tv = inputs["cinema_tv"]
+    cinema_free = inputs["cinema_free"]
+    await reload_automations([{"id": "studio_cinema_player", **cinema_player["Automation"]}])
+    assert not a.seen("GET", "viewing") and not a.seen("POST", "viewing/context")
+
+    link_reply = (await invoke(cinema_player["Link publisher"]))[x.device_id]
+    assert link_reply["ok"] and a.viewing["publisher"] == "self", link_reply
+    assert a.seen("POST", "viewing/context")[-1]["playback"] == "stopped"
+    assert a.seen("POST", "viewing/context")[-1]["ttl_s"] == 60
+
+    await set_state("media_player.living_room_player", "playing")
+    assert a.seen("POST", "viewing/context")[-1]["playback"] == "playing"
+    await set_state("media_player.living_room_player", "paused")
+    assert a.seen("POST", "viewing/context")[-1]["playback"] == "paused"
+    await set_state("media_player.living_room_player", "unavailable")
+    assert a.seen("DELETE", "viewing/context")
+
+    assert (await invoke(cinema_player["Start Cinema"]))[x.device_id]["ok"]
+    assert a.viewing["selection"] == "cinema"
+    assert (await invoke(cinema_player["Restore Normal"]))[x.device_id]["ok"]
+    assert a.viewing["selection"] == "normal"
+
+    # Restore Normal must not silently bypass an active Guest privacy lock.
+    assert (await action(hass, "set_viewing_mode", entity_id=tv, mode="guest"))[x.device_id]["ok"]
+    assert (await invoke(cinema_player["Restore Normal"]))[x.device_id]["status"] == 409
+    assert (await action(hass, "set_viewing_mode", entity_id=tv, mode="normal", exit_guest=True))[x.device_id]["ok"]
+    assert (await invoke(cinema_player["Start Cinema"]))[x.device_id]["ok"]
+
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/live"):
+        await set_state("binary_sensor.washer_done", "on")
+        laundry = a.seen("POST", "cards")[-1]
+        assert laundry["id"] == "cinema_laundry" and laundry["delivery"] == "on_pause"
+        assert laundry["wait_s"] == 300 and laundry["announce"] is False
+        assert laundry["style"]["sound"] == "none" and laundry["style"]["audio_focus"] == "none"
+        assert "buttons" not in laundry and "video" not in laundry
+
+        await set_state("binary_sensor.front_doorbell", "on")
+        bell = a.seen("POST", "cards")[-1]
+        assert bell["id"] == "cinema_doorbell" and bell["category"] == "doorbell"
+        assert bell["delivery"] == "now" and "wait_s" not in bell and bell["video"]["muted"] is True
+        assert bell["style"]["placement"] == "top_right" and bell["style"]["size"] == "small"
+        assert bell["style"]["sound"] == "none" and bell["style"]["audio_focus"] == "none"
+        assert bell["style"]["focus"] == "never"
+        assert [btn["id"] for btn in bell["buttons"]] == ["expand", "dismiss"]
+
+        dash_cards = cinema_player["Dashboard"]["cards"]
+        assert [c["name"] for c in dash_cards] == ["Cinema", "Normal", "Clear laundry"]
+        assert (await tap_button(dash_cards[2]))[x.device_id]["ok"]
+        assert a.seen("DELETE", "cards/cinema_laundry")
+
+        # Downgrade to New Free: Cinema and on_pause lock with 402; Restore Normal and Free fallback work.
+        a.flags.update(a.policy("current", "free"), viewing_v1=True, panels_v1=True)
+        await x.async_refresh()
+        assert (await invoke(cinema_player["Start Cinema"]))[x.device_id]["status"] == 402
+        assert (await invoke(cinema_player["Restore Normal"]))[x.device_id]["ok"]
+        await set_state("binary_sensor.washer_done", "off")
+        before_free_laundry = len(a.seen("POST", "cards"))
+        await set_state("binary_sensor.washer_done", "on")
+        assert len(a.seen("POST", "cards")) == before_free_laundry
+
+        await reload_automations([{"id": "studio_cinema_free", **cinema_free["Automation"]}])
+        await set_state("binary_sensor.washer_done", "off")
+        await set_state("binary_sensor.front_doorbell", "off")
+        await set_state("binary_sensor.washer_done", "on")
+        free_laundry = a.seen("POST", "cards")[-1]
+        assert free_laundry["id"] == "cinema_laundry" and "delivery" not in free_laundry and "wait_s" not in free_laundry
+        await set_state("binary_sensor.front_doorbell", "on")
+        free_bell = a.seen("POST", "cards")[-1]
+        assert free_bell["id"] == "cinema_doorbell" and "delivery" not in free_bell and free_bell["video"]["muted"] is True
+        assert (await invoke(cinema_free["Clear"]))[x.device_id]["ok"]
+
+        # Documented TV media-session variant omits viewing context and keeps wait_s=45.
+        a.flags.update(a.policy("current", "pro"), viewing_v1=True, panels_v1=True)
+        await x.async_refresh()
+        context_count = len(a.seen("POST", "viewing/context"))
+        await reload_automations([{"id": "studio_cinema_tv", **cinema_tv["Automation"]}])
+        await set_state("binary_sensor.washer_done", "off")
+        await set_state("binary_sensor.washer_done", "on")
+        tv_laundry = a.seen("POST", "cards")[-1]
+        assert tv_laundry["delivery"] == "on_pause" and tv_laundry["wait_s"] == 45
+        assert len(a.seen("POST", "viewing/context")) == context_count
+    # Herald's own media_player must be rejected as a viewing context source (no feedback loop).
+    herald_player = next(entry.entity_id for entry in er.async_entries_for_config_entry(
+        er.async_get(hass), x.entry.entry_id) if entry.domain == "media_player")
+    try:
+        await action(hass, "set_viewing_context", entity_id=tv, entities=[herald_player], ttl_s=60)
+    except ServiceValidationError:
+        pass
+    else:
+        raise AssertionError("Herald's own media_player must not be accepted as playback context")
+    assert len(b.calls) == b_calls_before
+    print("PASS Studio Cinema starter (explicit TV, context, on_pause, silent doorbell, Guest safety, Free fallback)")
+
+    # 2. Two-control Quick Controls: Free HUD vs paid Pro services (set_quick_controls / select_quick_controls_panel).
+    controls_free = inputs["controls_free"]
+    controls_pro = inputs["controls_pro"]
+    hass.states.async_set("light.living_room", "on", {"friendly_name": "Lights"})
+    hass.states.async_set("switch.porch", "off", {"friendly_name": "Porch"})
+    for baseline in ("current", "existing"):
+        a.flags.update(a.policy(baseline, "free"), viewing_v1=True, panels_v1=True)
+        await x.async_refresh()
+        assert (await invoke(controls_free["Open HUD"]))[x.device_id]["ok"]
+        assert a.seen("PUT", "hud")[-1] == {"open": True}
+        saved_opts = dict(x.entry.options)
+        free_style_reply = (await invoke(controls_pro["Style panel (Pro)"]))[x.device_id]
+        assert not free_style_reply["ok"] and free_style_reply["status"] == 402, (baseline, free_style_reply)
+        assert dict(x.entry.options) == saved_opts
+        free_switch_reply = (await invoke(controls_pro["Switch panel (Pro)"]))[x.device_id]
+        assert not free_switch_reply["ok"]
+    for card, expected_open in zip(controls_free["Dashboard"]["cards"], (True, False), strict=True):
+        assert (await tap_button(card))[x.device_id]["ok"]
+        assert a.seen("PUT", "hud")[-1] == {"open": expected_open}
+
+    # Upgrade to Pro, bind the two entities manually in HA options and create saved panel "movie".
+    a.flags.update(a.policy("current", "pro"), viewing_v1=True, panels_v1=True)
+    await x.async_refresh()
+    hass.config_entries.async_update_entry(
+        x.entry,
+        options={"quick_controls": ["light.living_room", "switch.porch"], "quick_controls_position": "bottom_left"},
+    )
+    await until(lambda: qc.chip_id_for("switch.porch") in a.chips)
+    await x.quick_controls.async_wait_idle()
+    panel_mgr = x.quick_controls.panels
+    await panel_mgr.edit("save_as", panel_mgr.describe()["revision"], panel_id="movie", name="Movie")
+    await panel_mgr.edit("choose", panel_mgr.describe()["revision"], panel_id="default")
+    # Failed panel update rolls back options cleanly; retrying once receiver recovers succeeds.
+    before_fail = dict(x.entry.options)
+    a.next["PUT", "panels/active"] = (500, {"ok": False, "error": "store failed"})
+    failed_style = (await invoke(controls_pro["Style panel (Pro)"]))[x.device_id]
+    assert not failed_style["ok"] and failed_style["status"] == 500
+    assert dict(x.entry.options) == before_fail
+    assert (await invoke(controls_pro["Style panel (Pro)"]))[x.device_id]["ok"]
+    assert a.seen("PUT", "panels/active")[-1]["display"]["chip_dock_titles"]["bottom_left"] == "Movie night"
+    assert x.entry.options["quick_controls"] == ["light.living_room", "switch.porch"]
+    assert (await invoke(controls_pro["Switch panel (Pro)"]))[x.device_id]["ok"]
+    assert a.panels["active"] == "movie"
+    for card in controls_pro["Dashboard"]["cards"]:
+        assert (await tap_button(card))[x.device_id]["ok"]
+    # Pro expiry preserves saved entities and panels while locking paid services with 402.
+    a.flags.update(a.policy("current", "free"), viewing_v1=True, panels_v1=True)
+    await x.async_refresh()
+    assert (await invoke(controls_pro["Style panel (Pro)"]))[x.device_id]["status"] == 402
+    assert (await invoke(controls_pro["Switch panel (Pro)"]))[x.device_id]["status"] == 402
+    assert x.entry.options["quick_controls"] == ["light.living_room", "switch.porch"]
+    assert len(b.calls) == b_calls_before
+    print("PASS Studio Quick Controls (New/Original Free HUD vs 402 Pro services, rollback, retry, expiry)")
+
+    # 3. Three-camera watch: Free manual stepping fallback + saved named tour via herald.run_camera_tour.
+    watch_manual = inputs["watch_manual"]
+    watch_tour = inputs["watch_tour"]
+    for baseline in ("current", "existing"):
+        a.flags.update(a.policy(baseline, "free"), viewing_v1=True, panels_v1=True)
+        await x.async_refresh()
+        with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/live"):
+            assert (await invoke(watch_manual["Show"]))[x.device_id]["ok"]
+            mon = a.seen("POST", "monitors")[-1]
+            assert mon["id"] == "watch_three" and mon["mode"] == "single"
+            assert mon["preload"] == "next" and mon["start"] == "minimized"
+            assert [s["name"] for s in mon["streams"]] == ["Camera 1", "Camera 2", "Camera 3"]
+            assert [btn["id"] for btn in mon["buttons"]] == ["expand", "dismiss"]
+            assert mon["style"]["sound"] == "none" and mon["style"]["audio_focus"] == "none"
+            assert (await invoke(watch_manual["Clear"]))[x.device_id]["ok"]
+            assert a.seen("DELETE", "cards/watch_three")
+
+    assert hass.services.has_service(DOMAIN, "run_camera_tour")
+    a.flags.update(a.policy("current", "pro"), tours_v1=True)
+    await x.async_refresh()
+    await x.tours.save(0, [{
+        "id": "watch_three", "name": "Watch three",
+        "feeds": ["camera.front_door", "camera.driveway", "camera.backyard"],
+        "mode": "rotate", "interval": 15, "preload": "next", "start": "minimized",
+    }])
+    a.flags.update(a.policy("current", "free"))
+    await x.async_refresh()
+
+    # Free TV rejects named tour; explicit target required (no implicit broadcast).
+    assert (await invoke(watch_tour["Start"]))[x.device_id]["status"] == 402
+    try:
+        await action(hass, "run_camera_tour", tour_id="watch_three", action="start")
+    except (ServiceValidationError, vol.Invalid):
+        pass
+    else:
+        raise AssertionError("run_camera_tour must reject empty target")
+
+    a.flags.update(a.policy("current", "pro"), viewing_v1=True, panels_v1=True)
+    await x.async_refresh()
+    def operations():
+        return [c["action"] for c in a.seen("POST", "tours/run")]
+
+    await reload_automations([{"id": "studio_watch_tour", **watch_tour["Automation"]}])
+    assert not operations(), "watch automation must wait for an explicit trigger"
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/live"):
+        await set_state("input_boolean.watch_cameras", "on")
+        assert operations() == ["start"]
+        monitor = a.seen("POST", "tours/run")[0]["monitor"]
+        assert (monitor["interval"], monitor["preload"], monitor["start"]) == (15, "next", "minimized")
+        assert len(monitor["streams"]) == 3
+        for card in watch_tour["Dashboard"]["cards"]:
+            reply = (await tap_button(card))[x.device_id]
+            assert reply["ok"], (card, reply)
+        assert operations()[1:] == ["start", "pause", "resume", "previous", "next", "stop"]
+        assert (await invoke(watch_tour["Start"]))[x.device_id]["ok"]
+        await set_state("input_boolean.watch_cameras", "off")
+        assert operations()[-2:] == ["start", "stop"]
+        assert (await invoke(watch_tour["Stop"]))[x.device_id]["status"] == 409
+    assert not b.seen("POST", "tours/run") and len(b.calls) == b_calls_before
+    print("PASS Studio three-camera watch with Free manual fallback, real tour service, no auto-start or broadcast")
 
 
 run(exercise)

@@ -102,6 +102,62 @@ async def exercise(hass, a, b, root):
 
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+    # Exercise the real fan-out and admission path without changing either receiver's stored policy.
+    ids = [x.device_id, y.device_id]
+    fake_stream = "rtsp://fixture.invalid/front"
+    rows = [{"id": f"r{i}", "label": str(i)} for i in range(3)]
+    with patch.object(x, "data", {**x.data, **a.policy(), "edition": "play"}), \
+         patch.object(y, "data", {**y.data, **b.policy("existing")}), \
+         patch.object(x, "request", wraps=x.request) as first, patch.object(y, "request", wraps=y.request) as second:
+        accepted = await action(hass, "show_monitor", device_id=ids, id="p1", streams=[fake_stream],
+                                camera_controls=rows[:1])
+        assert all(value["ok"] for value in accepted.values()), accepted
+        assert [z["id"] for z in first.await_args.args[2]["buttons"]] == ["dismiss", "r0"]
+        assert [z["id"] for z in second.await_args.args[2]["buttons"]] == ["r0", "expand", "dismiss"]
+        first.reset_mock()
+        split = await action(hass, "show_monitor", device_id=ids, id="p2", streams=[fake_stream],
+                             camera_controls=rows)
+        assert split[ids[1]]["ok"] and split[ids[0]]["status"] == 402
+        assert "including Dismiss" in split[ids[0]]["error"] and "https:" not in split[ids[0]]["error"]
+        assert [z["id"] for z in second.await_args.args[2]["buttons"]] == ["r0", "r1", "r2", "dismiss"]
+        first.assert_not_awaited()
+        with patch("custom_components.herald.webrtc.resolve") as resolve, \
+             patch("custom_components.herald.webrtc.bind_monitor") as bind, \
+             patch("custom_components.herald.services.prepare_for_tv") as media:
+            for opts in ({"mode": "rotate"}, {"preload": "all"}, {"mode": "wall", "max": 5},
+                         {"mode": "wall", "interval": 20}):
+                failed = await east("show_monitor", id="p1", streams=["camera.fixture"] * 5, **opts)
+                assert failed["status"] == 402, failed
+            failed = await east("show_card", id="p1", image={"camera": "camera.fixture"}, buttons=rows)
+            assert failed["status"] == 402 and "two buttons" in failed["error"], failed
+            resolve.assert_not_awaited()
+            bind.assert_not_called()
+            media.assert_not_awaited()
+            assert (await east("show_monitor", streams=[fake_stream], mode="wall", preload="all"))["status"] != 402
+        first.assert_not_awaited()
+        for opts, count in (({"mode": "wall", "max": 9}, 3), ({"mode": "wall", "max": 4}, 16),
+                            ({"mode": "single", "preload": "next"}, 6)):
+            assert (await east("show_monitor", streams=[fake_stream] * count, **opts))["ok"]
+        with patch.object(a, "chips", {r["id"]: dict(r) for r in rows}):
+            assert (await east("set_chip", id="four", text="No slot"))["status"] == 402
+            assert "four" not in a.chips
+            assert (await east("set_chip", id="r0", text="Same slot"))["ok"]
+            a.chips["r2"]["expires_at"] = 1
+            assert (await east("set_chip", id="four", text="Recovered"))["ok"]
+        with patch.dict(a.settings, looks=[dict(r) for r in rows]):
+            assert (await east("save_look", id="four", style={"padding": "compact"}))["status"] == 402
+            assert (await east("save_look", id="r1", style={"padding": "compact"}))["ok"]
+            assert len(a.settings["looks"]) == 3 and all(r["id"] != "four" for r in a.settings["looks"])
+        with patch.object(x, "data", {**x.data, "allowances_v1": None}), patch.object(x, "async_refresh_allowances") as refresh:
+            first.reset_mock()
+            failed = await east("set_chip", id="a", text="Unknown")
+            assert "Refresh this TV" in failed["error"] and failed["status"] != 402
+            refresh.assert_awaited_once()
+            first.assert_not_awaited()
+        for key in ("p1", "p2"):
+            await action(hass, "clear_card", device_id=ids, id=key)
+    print("PASS independent receiver budgets, chip expiry, Look replacement and preflight before media or payments")
+
     # Exercise the registered services, source normalization, TV selection and local focus route.
     stream = "rtsp://fixture.invalid/live"
     with patch.object(type(x), "request", new_callable=AsyncMock) as send:

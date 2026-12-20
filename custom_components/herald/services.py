@@ -26,7 +26,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import camera_actions, camera_health, panel_action, pro, push_stream, webrtc
+from . import allowances, camera_actions, camera_health, panel_action, panels, pro, push_stream, tours, viewing, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
@@ -215,8 +215,24 @@ SPOKEN_FIELDS = {
 }
 LOOK_ID = vol.Match(r"^[a-z0-9_]{1,32}\Z")
 FIELDS = {
+    "run_camera_tour": {"tour_id": KEY, "action": vol.In(tours.ACTIONS),
+                        "source": vol.In(("home_assistant", "tv"))},
+    "set_viewing_mode": {"mode": vol.In(viewing.MODES), "exit_guest": bool},
+    "set_viewing_context": {
+        "entities": vol.All(cv.ensure_list, [cv.entity_id], vol.Length(min=1, max=3)),
+        "source_match": vol.All(str, vol.Length(max=128)),
+        "source_key": KEY,
+        "playback": vol.In(("playing", "paused", "stopped")),
+        "source": KEY,
+        "presence": KEY,
+        "ttl_s": vol.All(integer, vol.Range(min=1, max=300)),
+        "link": bool,
+        "withdraw": bool,
+    },
     "show_card": {
         **SPOKEN_FIELDS,
+        "delivery": vol.In(("now", "on_pause", "next_available")),
+        "wait_s": vol.All(integer, vol.Range(min=5, max=900)),
         "look": str,
         "id": KEY,
         "category": str,
@@ -254,6 +270,7 @@ FIELDS = {
     },
     "set_hud": {"state": vol.In(["open", "closed"])},
     "set_quick_controls": panel_action.FIELDS,
+    "select_quick_controls_panel": {"panel_id": KEY},
     "focus_monitor": {"id": KEY},
     "select_monitor_feed": {"id": KEY, "index": vol.All(int, vol.Range(min=0, max=15))},
     "launch_app": {
@@ -442,6 +459,8 @@ async def request(box, stage, method, path, body=None, retry=False):
                 raise
             return await box.request(method, path, body)
     except ApiError as exc:
+        if exc.status == 402 and "allowances_v1" in (box.data or {}):
+            box.hass.async_create_task(box.async_refresh_allowances())
         raise Failure(stage, exc.error, exc.status, exc.lost) from None
 
 
@@ -894,6 +913,8 @@ async def _prepare_card_payload(hass, box, data, preview):
     await _require_motifs(box, data)
     try:
         data = camera_actions.prepare(data, box.data or {})
+    except allowances.Locked as exc:
+        raise Failure("prepare", pro.pro_required_message(box, str(exc)), 402) from None
     except ValueError as exc:
         raise Failure("prepare", str(exc)) from None
     style = data.get("style") or {}
@@ -938,6 +959,8 @@ async def card_action(hass, box, data, preview):
         if any(row.get("id") == data["id"] and row.get("state") in
                ("showing", "queued", "hidden", "waiting") for row in current["cards"]):
             return await simple(hass, box, "clear_card", {"id": data["id"]}, preview)
+        # A toggle can always close its own camera, including after downgrade.
+        await _preflight(box, "show_card", data)
     data = {k: v for k, v in data.items() if k != "camera_toggle"}
     video = data.get("video")
     camera_entity = (
@@ -953,6 +976,42 @@ async def card_action(hass, box, data, preview):
     if camera_entity and isinstance(reply, dict) and isinstance(reply.get("id"), str):
         camera_health.remember_card(box, reply["id"], camera_entity)
     return reply
+
+
+async def _preflight(box, name, data):
+    """Test each TV before preparing shared streams, binding media or changing settings."""
+    try:
+        limits = await allowances.checked(box, live=name == "set_quick_controls")
+        status = box.data or {}
+        if name == "show_card" and "delivery" in data:
+            await require_flag(box, "viewing_v1", "Update the TV app to set alert delivery")
+            if data["delivery"] != "now" and status.get("pro") is False:
+                raise allowances.Locked("waiting for playback")
+        if name == "set_chip":
+            shared = allowances.shared_chip_budget(status)
+            if limits.advertised or shared:
+                rows = (await request(box, "prepare", "GET", "chips"))["chips"]
+                allowances.check_chip(rows, data, limits, shared=shared)
+        elif name == "restore_settings" and limits.advertised:
+            rows = [r for r in box.snapshots if "snapshot" not in data or r["id"] == data["snapshot"]]
+            if rows:
+                custom = {row["id"] for row in rows[-1]["settings"].get("looks", [])}
+                if len(custom) > limits.custom_looks:
+                    current = (await request(box, "prepare", "GET", "looks"))["looks"]
+                    saved = {r["id"] for r in current if not r.get("builtin")}
+                    if not custom.issubset(saved):
+                        raise allowances.Locked("more than three saved custom Looks")
+        elif name == "save_look" and limits.advertised:
+            rows = (await request(box, "prepare", "GET", "looks"))["looks"]
+            allowances.check_look(rows, data["id"], limits)
+        elif limits.advertised and name in ("show_card", "show_monitor", "announce"):
+            card = data["card"] if name == "announce" else data
+            camera_actions.prepare(card, status, monitor=name == "show_monitor")
+        return {"ok": True}
+    except allowances.Locked as exc:
+        raise Failure("prepare", pro.pro_required_message(box, str(exc)), 402) from None
+    except ValueError as exc:
+        raise Failure("prepare", str(exc)) from None
 
 
 async def simple(hass, box, name, data, preview):
@@ -985,12 +1044,26 @@ async def simple(hass, box, name, data, preview):
         current = await request(box, "prepare", "GET", "settings")
         if "video_decoder" not in current.get("display", {}):
             raise Failure("prepare", "update the TV app to change the Video decoder setting")
+    if name in viewing.SERVICES:
+        return await box.viewing.apply(name, data)
     if name == "set_quick_controls":
         return await panel_action.apply(hass, box, data)
+    if name == "select_quick_controls_panel":
+        manager = getattr(getattr(box, "quick_controls", None), "panels", None)
+        if not manager or not manager.capable:
+            raise Failure("check", "Update the TV app to select a saved Quick Controls panel", 409)
+        try:
+            selection = await manager.edit("choose", manager.describe()["revision"],
+                                           panel_id=data["panel_id"], actor=data.get("_actor"))
+            return {"ok": True, "panel_id": selection["active"], "revision": selection["revision"]}
+        except panels.PanelError as exc:
+            raise Failure("request", str(exc), exc.status) from None
     if name == "set_hud":
         return await request(box, "request", "PUT", "hud", {"open": data["state"] == "open"})
     if name == "show_card":
         card = {k: v for k, v in data.items() if k not in SPOKEN_FIELDS}
+        if "urgent" in data and (box.data or {}).get("viewing_v1") is True:
+            card["urgent"] = data["urgent"]
         if "announce" in data:
             card["announce"] = False
         return await card_action(hass, box, card, preview)
@@ -1008,6 +1081,8 @@ async def simple(hass, box, name, data, preview):
             if "reply_session" in data:
                 await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
             return result
+        except allowances.Locked as exc:
+            raise Failure("prepare", pro.pro_required_message(box, str(exc)), 402) from None
         except ValueError as exc:
             raise Failure("prepare", str(exc)) from None
         except (webrtc.Full, push_stream.Full):
@@ -1174,6 +1249,7 @@ async def simple(hass, box, name, data, preview):
         if (box.data or {}).get("style_v3") is True:
             payload = {**payload, "replace": True}
         return await request(box, "request", "PUT", "settings", payload)
+    original = data
     data = dict(data)
     path = "chips/" + data.pop("id")
     if name == "clear_chip":
@@ -1226,6 +1302,8 @@ async def simple(hass, box, name, data, preview):
         await require_style_v3(box, "stateful Quick Controls chip options")
     if isinstance(data.get("button"), dict) and {"alt", "alt_hint"} & data["button"].keys():
         await require_flag(box, "chip_alt_v1", CHIP_ALT_MESSAGE)
+    if "timer_entity" in original:
+        await _preflight(box, "set_chip", {**data, "id": original["id"]})
     return await request(box, "request", "PUT", path, data)
 
 
@@ -1526,10 +1604,6 @@ def register(hass):
         available = hass.data[DOMAIN]["boxes"]
         options = hass.data[DOMAIN]["speakers"].options
         preview = "not_requested"
-        if call.service == "show_card":
-            data, preview = await prepare_preview(hass, data, call.context.user_id)
-        elif call.service == "announce" and isinstance(data.get("card"), dict):
-            data["card"], preview = await prepare_preview(hass, data["card"], call.context.user_id)
         # Every camera a card reads, live or still, gets the same read check as monitor sources.
         card = data if call.service == "show_card" else data.get("card") if call.service == "announce" else None
         for field in ("video", "image"):
@@ -1558,6 +1632,22 @@ def register(hass):
                     )
                 selected.append(entry.device_id)
             ids = list(dict.fromkeys(selected))
+        if call.service == "run_camera_tour":
+            await viewing.authorize(hass, call, ids, notify_ids)
+        if call.service == "select_quick_controls_panel":
+            await viewing.authorize(hass, call, ids, notify_ids)
+            data["_actor"] = call.context.user_id
+        if call.service in viewing.SERVICES:
+            await viewing.authorize(hass, call, ids, notify_ids, data.get("entities", ()))
+            if call.service == "set_viewing_context":
+                viewing.validate(data)
+        if call.service == "show_card":
+            delayed = data.get("delivery", "now") != "now"
+            if (not delayed and "wait_s" in data or delayed and any(data.get(k) for k in (
+                    "announce", "video", "buttons", "first_reply", "web", "metrics", "camera_controls", "camera_toggle"))):
+                raise viewing.invalid("viewing_delivery")
+        if call.service == "announce" and isinstance(card, dict) and ("wait_s" in card or card.get("delivery", "now") != "now"):
+            raise viewing.invalid("viewing_delivery")
         entities = data.pop("speakers", None)
         if entities is not None and (
             not entities
@@ -1596,6 +1686,32 @@ def register(hass):
                 raise ServiceValidationError("Select at least one camera or stream URL")
             if len(sources) > 16:
                 raise ServiceValidationError("Select at most 16 streams in total")
+            for source in sources:
+                entity = source if isinstance(source, str) and source.startswith("camera.") else (
+                    source.get("camera") if isinstance(source, dict) else None
+                )
+                if entity is not None:
+                    await check_camera(hass, entity, call.context.user_id)
+            data["streams"] = [source if isinstance(source, dict) else {} for source in sources]
+
+        all_boxes = boxes
+        denied = {}
+        if (call.service in ("show_card", "show_monitor", "save_look", "restore_settings", "set_quick_controls")
+                or call.service == "set_chip" and "timer_entity" not in data
+                or call.service == "announce" and isinstance(card, dict)):
+            if not data.get("camera_toggle"):
+                checks = await asyncio.gather(*(guarded(_preflight(box, call.service, data))
+                                                for box in boxes.values()))
+                denied = {key: reply for key, reply in zip(boxes, checks, strict=True) if not reply["ok"]}
+            if denied and data.get("first_reply"):
+                raise ServiceValidationError(next(iter(denied.values()))["error"])
+            boxes = {key: box for key, box in boxes.items() if key not in denied}
+
+        if boxes and call.service == "show_card":
+            data, preview = await prepare_preview(hass, data, call.context.user_id)
+        elif boxes and call.service == "announce" and isinstance(card, dict):
+            data["card"], preview = await prepare_preview(hass, card, call.context.user_id)
+        if boxes and call.service == "show_monitor":
             src_kinds = {
                 (
                     "camera"
@@ -1654,11 +1770,16 @@ def register(hass):
             result = await audio(
                 hass, call.service, data, boxes, list(dict.fromkeys(selected)), preview
             )
+        elif call.service == "run_camera_tour":
+            result = await tours.run(hass, call, boxes, notify_ids, data)
         else:
             jobs = [
                 guarded(simple(hass, b, call.service, data, preview)) for b in boxes.values()
             ]
             result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
+        if denied:
+            result = {**denied, **result}
+            result = {key: result[key] for key in dict.fromkeys([*all_boxes, *result]) if key in result}
         if call.return_response:
             return result
         if not result:
@@ -1668,7 +1789,7 @@ def register(hass):
         failures = []
         for target, reply in result.items():
             if reply.get("ok") is False:
-                name = boxes[target].entry.title if target in boxes else target
+                name = all_boxes[target].entry.title if target in all_boxes else target
                 failures.append(f"{name} ({reply['error']})")
         if failures:
             detail = ", ".join(failures)
@@ -1685,6 +1806,10 @@ def register(hass):
                 vol.Required(key)
                 if (name, key)
                 in (
+                    ("run_camera_tour", "tour_id"),
+                    ("run_camera_tour", "action"),
+                    ("set_viewing_mode", "mode"),
+                    ("select_quick_controls_panel", "panel_id"),
                     ("set_hud", "state"),
                     ("select_monitor_feed", "index"),
                     ("media_command", "command"),

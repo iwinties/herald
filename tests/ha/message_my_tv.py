@@ -81,6 +81,20 @@ async def exercise(hass, a, b, root):
     await until(lambda: len(notices) == 2)
     assert notices == ["Call me", "Yes"]
     print("PASS Message my TV dashboard, owner, exact target, reply and stale event isolation")
+    data["automation"][0]["use_blueprint"]["input"]["include_call"] = False
+    config.write_text(yaml.safe_dump(data))
+    await hass.services.async_call("automation", "reload", blocking=True)
+    a.flags.update(a.policy())
+    await box.async_refresh()
+    await press(7)
+    await until(lambda: len(a.seen("POST", "cards")) == 3)
+    final = a.seen("POST", "cards")[2]
+    assert [b["id"] for b in final["buttons"]] == ["yes_reply", "no_reply"]
+    a.emit("card.button", id=final["id"], button="call")
+    a.emit("card.button", id=final["id"], button="no_reply")
+    await until(lambda: len(notices) == 3)
+    assert notices[-1] == "No"
+    print("PASS Message my TV sends two explicit replies on new Free and ignores unoffered actions")
 
 
 run(exercise)

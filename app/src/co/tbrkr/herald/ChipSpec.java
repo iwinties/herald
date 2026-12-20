@@ -13,6 +13,8 @@ final class ChipSpec {
     final String countdownFormat, state, kind, variant, indicator, iconAnimation, badge, tileSize, onColor;
     /** "quick_controls" for a chip the integration manages as a Quick Control; it uses that budget, not the 12 status chips. */
     final String source;
+    // Trusted storage metadata. Never accepted from the wire or returned in row().
+    String quickOwner;
     final Integer order;
     final Map<String,Object> button, meter;
     final String occurrence;

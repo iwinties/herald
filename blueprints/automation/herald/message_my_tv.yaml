@@ -24,6 +24,12 @@ blueprint:
       name: Herald TV
       selector:
         device: {integration: herald}
+    include_call:
+      name: Offer “Call me” as a third reply
+      description: Turn off on a new Free TV for Yes and No. Existing Free TVs and Pro can show all three.
+      default: true
+      selector:
+        boolean: {}
     phone:
       name: Reply notification action
       description: Enter the complete notify.mobile_app_ action for this user's phone.
@@ -43,6 +49,7 @@ variables:
   tv: !input tv
   phone: !input phone
   draft: !input draft
+  include_call: !input include_call
 conditions:
   - condition: template
     value_template: >-
@@ -85,7 +92,7 @@ actions:
                   type: card.button
                   device_id: "{{ tv }}"
                   id: "{{ card }}"
-                  button: call
+                  button: "{{ 'call' if include_call else 'yes_reply' }}"
             timeout: "00:02:00"
             continue_on_timeout: false
           - action: "{{ phone }}"
@@ -101,7 +108,7 @@ actions:
               message: "{{ message }}"
               announce: false
               style: {duration: 90, sound: none, audio_focus: none}
-              buttons:
-                - {id: yes_reply, label: "Yes", action: event}
-                - {id: no_reply, label: "No", action: event}
-                - {id: call, label: "Call me", action: event}
+              buttons: >-
+                {{ [{'id':'yes_reply', 'label':'Yes', 'action':'event'},
+                    {'id':'no_reply', 'label':'No', 'action':'event'}]
+                   + ([{'id':'call', 'label':'Call me', 'action':'event'}] if include_call else []) }}

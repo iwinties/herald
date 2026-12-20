@@ -25,6 +25,7 @@ final class ChipBoard {
     private final UnaryOperator<String> externalAlias;
     private Entitlements entitlements = Entitlements.memory(true);
     private boolean discardedStored;
+    private Map<String,Object> panel = PanelState.empty();
 
     ChipBoard(File file, LongSupplier clock, Predicate<String> knownLook) {
         this(file, clock, knownLook, UnaryOperator.identity(), UnaryOperator.identity());
@@ -54,7 +55,15 @@ final class ChipBoard {
                 boolean[] remapped = new boolean[1];
                 Map<String, ChipSpec> loaded;
                 try {
-                    loaded = parse(Json.parse(json), true, remapped);
+                    Map<String,Object> source = Json.parse(json);
+                    loaded = parse(source, true, remapped);
+                    if (source.containsKey("panel")) {
+                        try { panel = PanelState.restore(source.get("panel"), loaded); }
+                        catch (RuntimeException damaged) {
+                            discardedStored = true;
+                            loaded.keySet().removeIf(PanelState::scoped);
+                        }
+                    }
                 } catch (RuntimeException e) {
                     discardedStored = true;
                     backupCorrupt(file);
@@ -128,7 +137,10 @@ final class ChipBoard {
                 }
                 Object id = row.get("id");
                 if (!CardSpec.key(id) || result.containsKey(id)) throw CardSpec.bad("chip");
-                result.put((String) id, ChipSpec.parse((String) id, row, clock.getAsLong() / 1000, stored, knownLook));
+                ChipSpec parsed = ChipSpec.parse((String) id, row, clock.getAsLong() / 1000, stored, knownLook);
+                if (stored && quickControl(parsed) && row.get("local_owner") instanceof String
+                        && ((String)row.get("local_owner")).matches("[a-f0-9]{16}")) parsed.quickOwner = (String)row.get("local_owner");
+                result.put((String)id, parsed);
             } catch (RuntimeException e) {
                 if (!stored) throw e;
                 discardedStored = true;
@@ -140,22 +152,56 @@ final class ChipBoard {
 
     /** Status chips a TV keeps, whatever its Quick Controls use. */
     static final int STATUS_CHIP_LIMIT = 12;
-    /** Quick Controls chips (source quick_controls) a TV keeps with Pro; Free stops at FREE_QUICK_CONTROLS_LIMIT. */
+    /** Protocol ceiling for chips with source quick_controls. */
     static final int QUICK_CONTROL_CHIP_LIMIT = 10;
 
-    private void save(Map<String, ChipSpec> next) {
+    private void save(Map<String, ChipSpec> next) { save(next, panel); }
+
+    private void save(Map<String, ChipSpec> next, Map<String,Object> meta) {
         int quickControls = countQuickControls(next);
         if (next.size() - quickControls > STATUS_CHIP_LIMIT || quickControls > QUICK_CONTROL_CHIP_LIMIT)
             throw new Api.Failure(409, "too many chips");
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (ChipSpec chip : next.values()) rows.add(chip.row());
+        for (ChipSpec chip : next.values()) {
+            Map<String,Object> row = chip.row();
+            if (chip.quickOwner != null) row.put("local_owner", chip.quickOwner);
+            rows.add(row);
+        }
+        Map<String,Object> document = Json.fields("chips", rows);
+        if (((Number)meta.get("revision")).intValue() > 0) document.put("panel", meta);
         File tmp = new File(file.getParentFile(), ".chips.tmp");
         try {
-            Files.write(tmp.toPath(), Json.stringify(Json.fields("chips", rows)).getBytes(StandardCharsets.UTF_8));
+            Files.write(tmp.toPath(), Json.stringify(document).getBytes(StandardCharsets.UTF_8));
             Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) { throw storeFailed(); }
         finally { tmp.delete(); }
         chips = next;
+        panel = meta;
+    }
+
+    synchronized Map<String,Object> panel() { return panel; }
+
+    // The same rename commits the active pointer, revision, owned controls and whitelisted dock.
+    synchronized void commitPanel(Map<String,Object> meta, List<?> rows, boolean revoked) {
+        Map<String,ChipSpec> next = live();
+        if (rows != null) {
+            String owner = (String)panel.get("owner");
+            next.values().removeIf(c -> quickControl(c) && owner.equals(c.quickOwner)
+                    && (PanelState.owns(panel, c.id) || !meta.get("owner").equals("") && c.id.startsWith("qc_")));
+            Map<String,ChipSpec> added = parse(Json.fields("chips", rows), false);
+            for (ChipSpec item : added.values()) {
+                if (next.containsKey(item.id)) throw PanelState.conflict();
+                item.quickOwner = (String)meta.get("owner");
+                next.put(item.id, item);
+            }
+        }
+        try { save(next, meta); }
+        catch (Api.Failure failure) {
+            if (!revoked) throw failure;
+            // Revocation takes effect now. The next write repairs storage.
+            chips = next;
+            panel = meta;
+        }
     }
 
     synchronized void setEntitlements(Entitlements entitlements) {
@@ -187,34 +233,61 @@ final class ChipBoard {
         return count;
     }
 
-    /** Free keeps the integration's three Quick Controls; the marker never buys more without Pro. */
-    private void enforceProQuickControlCount(Map<String, ChipSpec> previous, Map<String, ChipSpec> next, ChipSpec incoming) {
-        if (entitlements.isPro()) return;
-        int nextCount = countQuickControls(next);
-        if (nextCount <= Entitlements.FREE_QUICK_CONTROLS_LIMIT) return;
-        // As with controls: an over-limit board (after Pro -> Free) never blocks status chips or a write that lowers the count.
-        if (incoming != null && !quickControl(incoming)) return;
-        if (nextCount < countQuickControls(previous)) return;
-        entitlements.requirePro("more than " + Entitlements.FREE_QUICK_CONTROLS_LIMIT + " quick controls");
-    }
+    private static boolean control(ChipSpec c) { return "control".equals(c.kind); }
 
-    private static int countControls(Map<String, ChipSpec> board) {
-        int controls = 0;
-        for (ChipSpec c : board.values()) {
-            if ("control".equals(c.kind)) controls++;
+    private void checkBudget(Map<String,ChipSpec> previous, Map<String,ChipSpec> next,
+            Predicate<ChipSpec> counts, int limit, String feature) {
+        long proposed = next.values().stream().filter(counts).count();
+        if (proposed <= limit || proposed < previous.values().stream().filter(counts).count()) return;
+        // A downgraded board must still permit unrelated changes and removal of excess rows.
+        List<ChipSpec> active = available(previous);
+        List<ChipSpec> proposedActive = available(next);
+        for (ChipSpec item : next.values()) {
+            if (!counts.test(item)) continue;
+            ChipSpec old = previous.get(item.id);
+            if (old == null || !counts.test(old) || active.contains(old) != proposedActive.contains(item)
+                    || (!active.contains(old) && !item.row().equals(old.row()))) {
+                entitlements.requirePro(feature);
+                return;
+            }
         }
-        return controls;
     }
 
-    private void enforceProControlCount(Map<String, ChipSpec> previous, Map<String, ChipSpec> next, ChipSpec incoming) {
-        if (entitlements.isPro()) return;
-        int nextControls = countControls(next);
-        if (nextControls <= Entitlements.FREE_QUICK_CONTROLS_LIMIT) return;
-        // On an already over-limit board (e.g., after Pro -> Free downgrade), never block unrelated
-        // non-control chips (reminders/status), and allow any write that reduces the control count.
-        if (incoming != null && !"control".equals(incoming.kind)) return;
-        if (nextControls < countControls(previous)) return;
-        entitlements.requirePro("more than " + Entitlements.FREE_QUICK_CONTROLS_LIMIT + " quick controls");
+    private void saveChecked(Map<String,ChipSpec> current, Map<String,ChipSpec> next) {
+        synchronized (entitlements) {
+            if (!entitlements.isPro()) {
+                int limit = entitlements.policy.controls();
+                String reason = "more than " + limit + " quick controls";
+                checkBudget(current, next, ChipBoard::quickControl, limit, reason);
+                checkBudget(current, next, ChipBoard::control, limit, reason);
+                if (!entitlements.policy.existing)
+                    checkBudget(current, next, c -> !quickControl(c), 3, "more than three status chips");
+                for (ChipSpec item : next.values()) {
+                    ChipSpec old = current.get(item.id);
+                    if (old == null || !old.row().equals(item.row())) enforceProChip(item);
+                }
+            }
+            save(next);
+        }
+    }
+
+    /** Decide visibility in configured order before the normal newest-first display sort. */
+    private List<ChipSpec> available(Map<String,ChipSpec> live) {
+        List<ChipSpec> result = new ArrayList<>(live.values());
+        if (entitlements.isPro()) return result;
+        List<ChipSpec> ordered = new ArrayList<>(result);
+        ordered.sort(Comparator.comparing(c -> c.order, Comparator.nullsLast(Comparator.naturalOrder())));
+        int status = entitlements.policy.chips(), quick = entitlements.policy.controls(), buttons = quick;
+        for (ChipSpec c : ordered) {
+            boolean q = quickControl(c);
+            if ((q ? quick : status) == 0 || (control(c) && buttons == 0)) {
+                result.remove(c);
+                continue;
+            }
+            if (q) quick--; else status--;
+            if (control(c)) buttons--;
+        }
+        return result;
     }
 
     private Map<String, Object> applyExternalAlias(Map<String, Object> doc) {
@@ -227,33 +300,39 @@ final class ChipBoard {
         return copy;
     }
 
-    synchronized void put(String id, Map<String, Object> doc) {
+    synchronized void put(String id, Map<String, Object> doc) { put(id, doc, null); }
+
+    synchronized void put(String id, Map<String,Object> doc, String actor) {
         checkId(id);
+        if (PanelState.scoped(id)) {
+            if (!PanelState.owns(panel, id)) throw PanelState.conflict();
+            if (!panel.get("owner").equals(actor)) throw PanelState.denied();
+            PanelState.validateRow(doc, id, ((Number)panel.get("generation")).intValue());
+        }
         ChipSpec chip = ChipSpec.parse(id, applyExternalAlias(doc), clock.getAsLong() / 1000, false, knownLook);
+        if (quickControl(chip)) chip.quickOwner = actor;
         enforceProChip(chip);
         Map<String, ChipSpec> current = live();
         Map<String, ChipSpec> next = new LinkedHashMap<>(current);
         // Renewing a reminder lease preserves its place while still invalidating any armed press.
         ChipSpec previous = next.get(id);
-        if (previous != null && (!previous.text.equals(chip.text)
+        if (previous != null && available(current).size() == current.size() && (!previous.text.equals(chip.text)
                 || !java.util.Objects.equals(previous.occurrence, chip.occurrence))) next.remove(id);
         next.put(id, chip);
-        enforceProControlCount(current, next, chip);
-        enforceProQuickControlCount(current, next, chip);
-        save(next);
+        saveChecked(current, next);
     }
 
     synchronized void replace(Map<String, Object> doc) {
         Map<String, ChipSpec> current = live();
         Map<String, ChipSpec> next = parse(doc, false);
-        for (ChipSpec chip : next.values()) enforceProChip(chip);
-        enforceProControlCount(current, next, null);
-        enforceProQuickControlCount(current, next, null);
-        save(next);
+        for (String id : next.keySet()) if (PanelState.scoped(id)) throw PanelState.conflict();
+        for (ChipSpec prior : current.values()) if (PanelState.owns(panel, prior.id)) next.put(prior.id, prior);
+        saveChecked(current, next);
     }
 
     synchronized boolean delete(String id) {
         checkId(id);
+        if (PanelState.owns(panel, id)) throw PanelState.conflict();
         Map<String, ChipSpec> next = live();
         boolean found = next.remove(id) != null;
         if (next.size() != chips.size()) save(next);
@@ -263,7 +342,8 @@ final class ChipBoard {
     /** Capture the actual stored instance on key-down. A later upsert can reuse even an identical ID and label. */
     synchronized ChipSpec capture(Map<String,Object> displayed) {
         ChipSpec chip = chips.get(displayed.get("id"));
-        return chip != null && chip.button != null && chip.row().equals(displayed) ? chip : null;
+        return chip != null && chip.button != null && chip.row().equals(displayed)
+                && available(live()).contains(chip) ? chip : null;
     }
 
     synchronized boolean press(ChipSpec selected, EventLog events) {
@@ -285,19 +365,26 @@ final class ChipBoard {
     }
 
     private boolean pressAction(ChipSpec selected, String buttonId, boolean keep, EventLog events) {
-        if (selected == null || selected.button == null || chips.get(selected.id) != selected
+        if (selected == null || selected.button == null || chips.get(selected.id) != selected || !available(live()).contains(selected)
                 || selected.expiresAt != 0 && selected.expiresAt <= clock.getAsLong() / 1000) return false;
         if (!keep && !delete(selected.id)) return false;
         Map<String,Object> fields = Json.fields("id", selected.id, "button", buttonId);
         if (selected.occurrence != null) fields.put("occurrence", selected.occurrence);
-        events.add("chip.button", fields);
+        if (PanelState.owns(panel, selected.id)) {
+            fields.put("generation", panel.get("generation"));
+            events.add("chip.button", fields, panel.get("owner"));
+        } else events.add("chip.button", fields);
         return true;
     }
 
-    synchronized List<Map<String, Object>> rows() {
+    synchronized List<Map<String, Object>> rows() { return rows(true); }
+
+    synchronized List<Map<String, Object>> storedRows() { return rows(false); }
+
+    private List<Map<String,Object>> rows(boolean visibleOnly) {
         Map<String, ChipSpec> next = live();
         if (next.size() != chips.size()) save(next);
-        List<ChipSpec> sorted = new ArrayList<>(next.values());
+        List<ChipSpec> sorted = visibleOnly ? available(next) : new ArrayList<>(next.values());
         Collections.reverse(sorted);
         sorted.sort((a, b) -> {
             int p = Boolean.compare(!a.priority.equals("high"), !b.priority.equals("high"));

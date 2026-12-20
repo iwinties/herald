@@ -1,5 +1,187 @@
 {
   "title": "Herald",
+  "services": {
+    "set_viewing_mode": {
+      "name": "Scegli modalità di visione",
+      "description": "Solo per TV selezionate esplicitamente. Normale funziona senza Pro. Per uscire da Ospite serve Esci da Ospite.",
+      "fields": {
+        "device_id": {
+          "name": "TV"
+        },
+        "entity_id": {
+          "name": "Entità TV"
+        },
+        "mode": {
+          "name": "Modalità"
+        },
+        "exit_guest": {
+          "name": "Esci da Ospite",
+          "description": "Attiva solo per uscire intenzionalmente dalla visione privata."
+        }
+      }
+    },
+    "set_viewing_context": {
+      "name": "Aggiorna contesto di visione",
+      "description": "Seleziona le TV e invia un’istantanea temporanea completa. I campi omessi scadono subito. Collega una volta prima di usare il blueprint di visione.",
+      "fields": {
+        "device_id": {
+          "name": "TV"
+        },
+        "entity_id": {
+          "name": "Entità TV"
+        },
+        "entities": {
+          "name": "Entità di origine",
+          "description": "Una per tipo. Usa un lettore esterno, un selettore con chiavi sorgente semplici o un sensore di presenza (presente o assente)."
+        },
+        "ttl_s": {
+          "name": "Scade dopo"
+        },
+        "link": {
+          "name": "Collega questo Home Assistant come origine",
+          "description": "Solo quando la TV non ha un’origine collegata. Fallo una sola volta, fuori dalle automazioni ricorrenti."
+        },
+        "withdraw": {
+          "name": "Ritira i dati attuali"
+        },
+        "source_match": {
+          "name": "Nome esatto della sorgente"
+        },
+        "source_key": {
+          "name": "Chiave se corrisponde"
+        },
+        "playback": {
+          "name": "Riproduzione"
+        },
+        "source": {
+          "name": "Chiave sorgente"
+        },
+        "presence": {
+          "name": "Chiave presenza"
+        }
+      },
+      "sections": {
+        "mapping": {
+          "name": "Associa un ingresso"
+        },
+        "literal": {
+          "name": "Valori diretti"
+        }
+      }
+    },
+    "show_card": {
+      "name": "Mostra scheda",
+      "description": "Mostra testo, pulsanti, un’immagine o video in diretta sopra l’app TV attuale.",
+      "fields": {
+        "delivery": {
+          "name": "Quando mostrare",
+          "description": "Lascia vuoto per seguire la modalità di visione. Con Pro, testo e immagini fisse possono attendere durante la riproduzione."
+        },
+        "wait_s": {
+          "name": "Attesa massima",
+          "description": "Solo per la consegna differita. Il valore predefinito è 300 secondi."
+        }
+      }
+    },
+    "run_camera_tour": {
+      "name": "Controlla un tour delle telecamere",
+      "description": "Seleziona i televisori. Avvia un tour salvato con nuove connessioni alle telecamere o passa manualmente da una vista all’altra. Dopo la scadenza di Pro puoi ancora interrompere il tour e cambiare vista manualmente.",
+      "fields": {
+        "device_id": {
+          "name": "TV"
+        },
+        "entity_id": {
+          "name": "Entità TV"
+        },
+        "tour_id": {
+          "name": "ID del tour",
+          "description": "Usa l’ID esatto della raccolta selezionata su ogni TV."
+        },
+        "source": {
+          "name": "Salvato in"
+        },
+        "action": {
+          "name": "Azione"
+        }
+      }
+    },
+    "select_quick_controls_panel": {
+      "name": "Seleziona pannello Quick Controls",
+      "description": "Cambia il pannello Quick Controls attivo sulle TV selezionate. Sono richiesti destinatari TV espliciti e un ID di pannello salvato.",
+      "fields": {
+        "device_id": {
+          "name": "TV"
+        },
+        "entity_id": {
+          "name": "Entità TV"
+        },
+        "panel_id": {
+          "name": "ID pannello",
+          "description": "ID di un pannello Quick Controls salvato sulla TV selezionata."
+        }
+      }
+    },
+    "set_quick_controls": {
+      "name": "Modifica il pannello Quick Controls attuale",
+      "description": "Modifica l’aspetto del pannello Quick Controls attuale sulle TV selezionate con Herald Pro. Salva le stesse impostazioni di Configura → Quick Controls solo per il pannello attivo. Lascia vuoti i destinatari per tutte le TV abbinate."
+    }
+  },
+  "exceptions": {
+    "viewing_target": {
+      "message": "Seleziona almeno una TV Herald."
+    },
+    "viewing_source": {
+      "message": "Scegli al massimo un lettore esterno, un sensore di presenza e un selettore. Non ripetere origini e non usare Herald come ingresso di sé stesso."
+    },
+    "viewing_delivery": {
+      "message": "Solo testo e immagini fisse senza pulsanti o voce possono attendere. Imposta il limite solo per la consegna differita."
+    },
+    "panel_invalid": {
+      "message": "Controlla l’ID e il nome del pannello. L’ID usa da 1 a 64 lettere, numeri, trattini bassi, trattini o punti e non può iniziare con un punto. Il nome usa da 1 a 40 caratteri semplici senza link, markup o segreti."
+    },
+    "panel_conflict": {
+      "message": "Questa modifica è in conflitto con i pannelli salvati su questa TV. I pannelli potrebbero essere cambiati altrove, l’ID potrebbe già esistere, tutti gli 8 slot potrebbero essere occupati oppure il pannello è attivo o è l’ultimo rimasto."
+    },
+    "panel_missing": {
+      "message": "Quel pannello salvato non è stato trovato su questa TV. Aggiorna l’elenco dei pannelli e riprova."
+    },
+    "panel_locked": {
+      "message": "I pannelli Quick Controls salvati richiedono Herald Pro su questa TV."
+    },
+    "panel_unavailable": {
+      "message": "Impossibile confermare la modifica del pannello con questa TV. Controlla che la TV sia online e riprova."
+    },
+    "panel_unlinked": {
+      "message": "Home Assistant non è più collegato come controller dei pannelli per questa TV. Ricollega questa TV in Pannelli salvati e riprova."
+    },
+    "panel_denied": {
+      "message": "Questa TV ha rifiutato la modifica del pannello. Controlla la modalità Ospite, l’accesso di abbinamento e i permessi, poi riprova."
+    },
+    "panel_busy": {
+      "message": "Su questa TV è già in corso un altro cambio di pannello. Attendi un momento e riprova."
+    },
+    "tour_invalid": {
+      "message": "Controlla i dettagli del tour telecamere. Un ID usa da 1 a 64 lettere, numeri, trattini bassi, trattini o punti e non può iniziare con un punto. Un nome usa da 1 a 40 caratteri semplici senza link, markup o segreti. Scegli da 1 a 16 entità telecamera, un intervallo da 5 a 600 secondi e precaricamento Su richiesta con dimensione da 1 a 9 per i tour a mosaico."
+    },
+    "tour_missing": {
+      "message": "Quel tour telecamere o una delle sue telecamere non è stato trovato. Riapri Tour telecamere, controlla le telecamere e riprova."
+    },
+    "tour_unavailable": {
+      "message": "I tour telecamere non sono disponibili su questa TV al momento. Verifica che questa TV supporti i tour telecamere e sia online, poi riprova."
+    },
+    "tour_conflict": {
+      "message": "Questa modifica è in conflitto con i tour telecamere salvati su questa TV. I tour potrebbero essere cambiati altrove, l’ID potrebbe esistere già o tutti gli 8 slot potrebbero essere pieni. Riapri Tour telecamere per rivedere l’elenco aggiornato prima di salvare di nuovo."
+    },
+    "tour_locked": {
+      "message": "I tour telecamere salvati con nome richiedono Herald Pro su questa TV."
+    },
+    "tour_denied": {
+      "message": "Questa modifica non è stata consentita su questa TV. Controlla la modalità Ospite, l’accesso di abbinamento e i permessi, poi riprova."
+    },
+    "tour_busy": {
+      "message": "Un altro aggiornamento dei tour telecamere è già in corso su questa TV. Attendi un momento e riprova."
+    }
+  },
   "common": {
     "pro_all": "Herald Pro è attivo su tutte le TV compatibili ({count}).",
     "pro_some": "Herald Pro è attivo su {count} TV compatibili su {total}.",
@@ -13,7 +195,74 @@
     "pro_import_play": "Attiva Herald Pro sulla TV, poi scegli **Ricontrolla la TV**.",
     "pro_import_web": "{purchase}, poi scegli **Herald Pro** qui sotto e incolla la licenza di casa (HRLD1) che hai copiato.",
     "pro_offline": "TV non raggiungibile. Controlla la connessione e riprova.",
-    "pro_still_free": "La TV indica ancora la versione gratuita."
+    "pro_still_free": "La TV indica ancora la versione gratuita.",
+    "panel_mode_normal": "Normale",
+    "panel_mode_cinema": "Cinema",
+    "panel_mode_gaming": "Gioco",
+    "panel_mode_night": "Notte",
+    "panel_mode_none": "Nessun pannello collegato",
+    "panel_active_tag": "Attivo",
+    "panel_active_line": "Pannello attivo · {panel}",
+    "panel_status_connected": "Stato · Collegato a questa TV.",
+    "panel_status_pending": "Stato · In attesa che questa TV confermi il cambio di pannello.",
+    "panel_status_unlinked": "Stato · Scollegato da questa TV. Scegli Ricollega TV per ripristinare il cambio dei pannelli.",
+    "panel_status_offline": "Stato · Questa TV non è raggiungibile in questo momento. I comandi HUD esistenti restano attivi finché non si ricollega.",
+    "panel_guest_notice": "La modalità Ospite è attiva su questa TV. I nomi dei pannelli salvati restano nascosti finché la modalità Ospite è attiva.",
+    "panel_list_heading": "Pannelli salvati ({count} di {limit})",
+    "panel_automation_hint": "Usa un ID pannello con l’azione herald.select_quick_controls_panel nelle automazioni.",
+    "panel_limit_reached": "Tutti gli {limit} slot per i pannelli salvati sono occupati. Elimina un pannello inattivo per aggiungerne un altro.",
+    "panel_modes_heading": "Collegamenti alle modalità di visione",
+    "panel_free_unchanged": "Il tuo pannello Quick Controls gratuito resta invariato. Puoi modificarlo in qualsiasi momento in Quick Controls.",
+    "panel_free_readonly": "{count} pannelli salvati restano conservati in sola lettura mentre il tuo pannello attivo continua a funzionare.",
+    "panel_notice_saved": "Il nuovo pannello è stato salvato e attivato.",
+    "panel_notice_duplicated": "È stata salvata una copia del pannello scelto mantenendo attivo il pannello attuale.",
+    "panel_notice_renamed": "Il pannello è stato rinominato.",
+    "panel_notice_deleted": "Il pannello è stato eliminato.",
+    "panel_notice_chosen": "Il pannello attivo è stato aggiornato.",
+    "panel_notice_modes_updated": "I collegamenti dei pannelli alle modalità di visione sono stati aggiornati.",
+    "panel_notice_reconnected": "I pannelli salvati sono stati ricollegati a questa TV.",
+    "tour_mode_rotate": "Rotazione",
+    "tour_mode_option_rotate": "Ruota una alla volta",
+    "tour_mode_option_wall": "Mosaico multi-telecamera",
+    "tour_preload_on_demand": "Su richiesta",
+    "tour_preload_next": "Precarica successiva (solo rotazione)",
+    "tour_preload_all": "Precarica tutte (solo rotazione)",
+    "tour_preload_label_on_demand": "su richiesta",
+    "tour_preload_label_next": "precarica successiva",
+    "tour_preload_label_all": "precarica tutte",
+    "tour_start_minimized": "Angolo (ridotto)",
+    "tour_start_expanded": "Schermo intero (espanso)",
+    "tour_start_label_minimized": "ridotto",
+    "tour_start_label_expanded": "espanso",
+    "tour_action_start": "Avvia",
+    "tour_action_pause": "Pausa",
+    "tour_action_resume": "Riprendi",
+    "tour_action_previous": "Telecamera precedente",
+    "tour_action_next": "Telecamera successiva",
+    "tour_action_stop": "Ferma",
+    "tour_starter_name": "Controllo a tre telecamere",
+    "tour_status_offline": "Stato · Questa TV al momento non è raggiungibile. I tour salvati restano in Home Assistant finché non ne avvii uno.",
+    "tour_list_heading": "Tour telecamere salvati ({count} di {limit})",
+    "tour_empty": "Nessun tour telecamere salvato. Crea un tour oppure parti dal modello Controllo a tre telecamere.",
+    "tour_limit_reached": "Tutti gli {limit} slot per i tour salvati sono occupati. Elimina un tour per aggiungerne un altro.",
+    "tour_camera_one": "1 telecamera",
+    "tour_camera_many": "{count} telecamere",
+    "tour_wall_size": "Mosaico (fino a {max})",
+    "tour_interval_short": "{seconds} s",
+    "tour_missing_cameras": "Non disponibile in Home Assistant · {cameras}",
+    "tour_unavailable_tag": "Non disponibile",
+    "tour_edit_hint": "Modifica il nome visualizzato, le telecamere selezionate o le opzioni di riproduzione. L’ID automazione resta invariato. Nessuna telecamera viene aperta o riprodotta sulla TV mentre modifichi.",
+    "tour_automation_hint": "Usa un ID tour con l’azione herald.run_camera_tour nelle automazioni.",
+    "tour_free_current": "I tour telecamere con nome richiedono Herald Pro su questa TV. I tuoi monitor telecamere gratuiti e i controlli manuali restano invariati.",
+    "tour_free_existing": "Hai mantenuto i tuoi limiti gratuiti originali su questa TV. I tour telecamere con nome richiedono Herald Pro su ogni TV.",
+    "tour_free_preview": "Anteprima · Controllo a tre telecamere (watch_three): ruota le telecamere scelte ogni 15 secondi, precarica la successiva, avvia ridotto e si controlla con herald.run_camera_tour (start, pause, resume, previous, next, stop).",
+    "tour_free_expired": "{count} tour telecamere salvati restano archiviati in sola lettura su questa TV. Ripristina Herald Pro per modificarli o avviarli, oppure elimina i tour che non ti servono più.",
+    "tour_yaml_target_missing": "Destinazione dispositivo non disponibile per questa TV al momento. In Strumenti per sviluppatori → Azioni, scegli herald.run_camera_tour, seleziona questa TV come dispositivo di destinazione e imposta tour_id su {tour_id}.",
+    "tour_notice_created": "Nuovo tour telecamere salvato.",
+    "tour_notice_updated": "Tour telecamere aggiornato.",
+    "tour_notice_duplicated": "Copia del tour telecamere salvata.",
+    "tour_notice_reordered": "Ordine delle telecamere aggiornato.",
+    "tour_notice_deleted": "Tour telecamere eliminato."
   },
   "config": {
     "step": {
@@ -60,15 +309,16 @@
     },
     "error": {
       "screen_off": "Accendi lo schermo della TV e riprova.",
-      "wrong_code": "Controlla il codice sulla TV e riprova.",
+      "invalid_code_format": "Inserisci le sei cifre mostrate sulla TV, inclusi gli zeri iniziali.",
+      "wrong_code": "La TV non ha accettato il codice. Controlla le cifre. Se il codice è scomparso, attendi un minuto e riavvia l’associazione.",
       "pairing_disabled": "Consenti l’associazione sulla TV in «Associazione».",
       "too_many_clients": "L’elenco è pieno. Rimuovi un client inutilizzato in «Associazione» sulla TV.",
-      "expired": "Codice scaduto. Ripeti l’associazione.",
+      "expired": "L’associazione è terminata. Ricomincia con un nuovo codice o segreto di abbinamento.",
       "cannot_connect": "Herald non risponde. Controlla indirizzo e porta in Configurazione sulla TV.",
       "other_app": "Un’altra app ha risposto senza HTTPS. Anche PiPup usa la porta 7979. Sulla TV apri Herald → Configurazione → Usa porta e inserisci qui la nuova porta.",
       "existing_code": "La TV mostra già un codice. Usalo solo se hai avviato tu l’associazione sulla TV o in Home Assistant. Altrimenti attendi due minuti e ricomincia.",
       "overlay_required": "Su Android TV consenti la visualizzazione sopra le altre app in Herald → Configurazione. Su Fire TV apri Herald → Associazione → Associa app o script, poi riprova qui con il codice mostrato.",
-      "pairing_locked": "Associazione bloccata. Riprova tra un minuto.",
+      "pairing_locked": "L’associazione è temporaneamente bloccata. Attendi un minuto e riavviala.",
       "wrong_secret": "Questo segreto di abbinamento non è stato accettato. Controllalo e riprova.",
       "already_paired": "Questa TV è già abbinata. Usa un invito remoto da un amministratore abbinato oppure abbina con un codice a 6 cifre sulla TV.",
       "remote_pairing_unsupported": "Aggiorna Herald su questa TV per usare i segreti di abbinamento remoto."
@@ -97,6 +347,8 @@
           "camera_test": "Prova telecamera",
           "quick_controls": "Quick Controls",
           "quick_controls_labels": "Etichette Quick Controls",
+          "quick_controls_panels": "Pannelli salvati",
+          "camera_tours": "Tour telecamere",
           "studio": "Design Studio",
           "tv_settings": "Impostazioni TV",
           "pro": "Herald Pro"
@@ -108,6 +360,8 @@
           "camera_test": "Prova di 12 secondi senza audio.",
           "quick_controls": "Scegli comandi e disposizione.",
           "quick_controls_labels": "Rinomina i comandi solo su questa TV.",
+          "quick_controls_panels": "Salva, cambia e collega i pannelli Quick Controls.",
+          "camera_tours": "Crea e gestisci i tour telecamere salvati.",
           "studio": "Copia YAML o importa un design.",
           "tv_settings": "Gestisci i comandi per questa TV.",
           "pro": "Gestisci la licenza per la casa."
@@ -483,6 +737,316 @@
         "description": "Assegna nomi brevi ai comandi su questa TV. Lascia vuoto per usare il nome di Home Assistant.\n\nNomi attuali · {entities}",
         "submit": "Salva etichette"
       },
+      "quick_controls_panels": {
+        "title": "Pannelli salvati",
+        "description": "{summary}",
+        "menu_options": {
+          "panels_connect": "Ricollega TV",
+          "panels_choose": "Scegli pannello attivo",
+          "panels_save_as": "Salva pannello attuale come",
+          "panels_duplicate": "Duplica un pannello",
+          "panels_rename": "Rinomina un pannello",
+          "panels_delete": "Elimina un pannello",
+          "panels_link_modes": "Collega modalità di visione",
+          "init": "Torna a Herald"
+        },
+        "menu_option_descriptions": {
+          "panels_connect": "Collega di nuovo Home Assistant come controller dei pannelli per questa TV.",
+          "panels_choose": "Cambia il pannello Quick Controls attivo su questa TV.",
+          "panels_save_as": "Copia il pannello attuale con un nuovo nome e attivalo.",
+          "panels_duplicate": "Copia un pannello salvato mantenendo attivo il pannello attuale.",
+          "panels_rename": "Cambia il nome mostrato di un pannello salvato.",
+          "panels_delete": "Rimuovi un pannello salvato inattivo.",
+          "panels_link_modes": "Scegli quale pannello aprire per Normale, Cinema, Gioco e Notte."
+        }
+      },
+      "panels_free": {
+        "title": "Pannelli salvati (Pro)",
+        "description": "{summary}\n\nHerald Pro ti consente di salvare fino a 8 pannelli Quick Controls su **{tv}**, cambiarli dall’HUD della TV o dalle automazioni con `herald.select_quick_controls_panel` e collegare i pannelli alle modalità di visione Normale, Cinema, Gioco e Notte.\n\n{pro_hint}",
+        "menu_options": {
+          "quick_controls": "Modifica Quick Controls attuali",
+          "pro": "Herald Pro",
+          "init": "Torna a Herald"
+        },
+        "menu_option_descriptions": {
+          "quick_controls": "Continua a modificare il tuo pannello gratuito attuale.",
+          "pro": "Gestisci la licenza per la casa."
+        }
+      },
+      "panels_unavailable": {
+        "title": "Pannelli salvati non disponibili",
+        "description": "I dettagli dei pannelli salvati per **{tv}** non sono disponibili in questo momento. Controlla la connessione della TV e riprova.",
+        "submit": "Torna a Herald"
+      },
+      "panels_save_as": {
+        "title": "Salva pannello attuale come",
+        "description": "Salva una copia del pannello attuale ({active}) con un nuovo nome e attivalo subito.",
+        "data": {
+          "name": "Nome del nuovo pannello",
+          "panel_id": "ID pannello (facoltativo)"
+        },
+        "data_description": {
+          "name": "Inserisci da 1 a 40 caratteri semplici, ad esempio Serata cinema.",
+          "panel_id": "Lascia vuoto per generare un ID dal nome. Usa questo ID nelle automazioni."
+        },
+        "submit": "Salva e attiva"
+      },
+      "panels_duplicate": {
+        "title": "Duplica un pannello",
+        "description": "Copia un pannello salvato esistente in un nuovo slot mantenendo attivo il pannello attuale.",
+        "data": {
+          "source": "Pannello da copiare",
+          "name": "Nome del nuovo pannello",
+          "panel_id": "ID pannello (facoltativo)"
+        },
+        "data_description": {
+          "name": "Inserisci da 1 a 40 caratteri semplici.",
+          "panel_id": "Lascia vuoto per generare un ID dal nome. Usa questo ID nelle automazioni."
+        },
+        "submit": "Crea copia"
+      },
+      "panels_rename": {
+        "title": "Rinomina un pannello",
+        "description": "Cambia come un pannello salvato appare in Home Assistant e nell’HUD della TV. Il suo ID per le automazioni resta invariato.",
+        "data": {
+          "panel_id": "Pannello",
+          "name": "Nuovo nome"
+        },
+        "data_description": {
+          "name": "Inserisci da 1 a 40 caratteri semplici."
+        },
+        "submit": "Salva nome"
+      },
+      "panels_delete": {
+        "title": "Elimina un pannello",
+        "description": "Rimuovi un pannello salvato inattivo da **{tv}**. Il pannello attivo ({active}) e l’ultimo pannello rimasto restano protetti.",
+        "data": {
+          "panel_id": "Pannello da eliminare"
+        },
+        "submit": "Elimina pannello"
+      },
+      "panels_choose": {
+        "title": "Scegli pannello attivo",
+        "description": "Pannello attivo attuale · {active}\n\nScegli quale pannello salvato mostrare su **{tv}**. Una scelta manuale resta attiva fino al successivo cambio effettivo della modalità di visione.",
+        "data": {
+          "panel_id": "Pannello attivo"
+        },
+        "submit": "Cambia pannello"
+      },
+      "panels_link_modes": {
+        "title": "Collega modalità di visione",
+        "description": "Scegli un pannello salvato per ogni modalità di visione effettiva su **{tv}**. Lascia una modalità scollegata per mantenere il pannello già attivo.",
+        "data": {
+          "normal": "Normale",
+          "cinema": "Cinema",
+          "gaming": "Gioco",
+          "night": "Notte"
+        },
+        "submit": "Salva collegamenti"
+      },
+      "panels_connect": {
+        "title": "Ricollega i pannelli salvati",
+        "description": "Collega di nuovo questa istanza di Home Assistant come controller dei pannelli per **{tv}** così i pannelli salvati si sincronizzano e possono essere cambiati dall’HUD della TV.",
+        "submit": "Ricollega"
+      },
+      "camera_tours": {
+        "title": "Tour telecamere",
+        "description": "{summary}",
+        "menu_options": {
+          "tours_create": "Crea un tour telecamere",
+          "tours_starter": "Modello Controllo a tre telecamere",
+          "tours_edit": "Modifica o rinomina un tour",
+          "tours_reorder": "Riordina le telecamere del tour",
+          "tours_duplicate": "Duplica un tour",
+          "tours_yaml": "Copia YAML automazione",
+          "tours_delete": "Elimina un tour",
+          "init": "Torna a Herald"
+        },
+        "menu_option_descriptions": {
+          "tours_create": "Crea un tour a rotazione o a mosaico con un ID automazione stabile.",
+          "tours_starter": "Precompila un modello a rotazione ogni 15 s (watch_three) e scegli le tue telecamere.",
+          "tours_edit": "Rinomina un tour o cambia telecamere, modalità, intervallo, precaricamento o dimensione iniziale.",
+          "tours_reorder": "Cambia l’ordine di riproduzione delle telecamere selezionate.",
+          "tours_duplicate": "Copia un tour esistente in un nuovo slot.",
+          "tours_yaml": "Copia un’azione herald.run_camera_tour per questa TV.",
+          "tours_delete": "Rimuovi un tour telecamere salvato dopo la conferma."
+        }
+      },
+      "tours_free": {
+        "title": "Tour telecamere (Pro)",
+        "description": "{summary}\n\nHerald Pro ti consente di salvare fino a 8 tour telecamere con nome su **{tv}** e di avviarli dall’HUD della TV o dalle automazioni con `herald.run_camera_tour`.\n\n{pro_hint}",
+        "menu_options": {
+          "tours_delete": "Elimina un tour salvato",
+          "tours_yaml": "Copia YAML automazione",
+          "pro": "Herald Pro",
+          "init": "Torna a Herald"
+        },
+        "menu_option_descriptions": {
+          "tours_delete": "Rimuovi un tour salvato mentre Pro non è attivo.",
+          "tours_yaml": "Controlla l’ID e lo YAML di un tour salvato.",
+          "pro": "Gestisci la licenza di casa."
+        }
+      },
+      "tours_guest": {
+        "title": "Tour telecamere nascosti in modalità Ospite",
+        "description": "La modalità Ospite è attiva su **{tv}**. I nomi dei tour salvati, le entità telecamera e le bozze restano nascosti e non possono essere modificati finché la modalità Ospite è attiva.",
+        "submit": "Torna a Herald"
+      },
+      "tours_unavailable": {
+        "title": "Tour telecamere non disponibili",
+        "description": "Le impostazioni dei tour telecamere non sono disponibili per **{tv}** al momento. Controlla la connessione della TV e riprova.",
+        "submit": "Torna a Herald"
+      },
+      "tours_create": {
+        "title": "Crea un tour telecamere",
+        "description": "Crea un tour telecamere con nome per **{tv}**. Mentre modifichi non viene aperta alcuna telecamera né avviato alcun video sulla TV.",
+        "data": {
+          "name": "Nome del tour",
+          "tour_id": "ID automazione (facoltativo)",
+          "feeds": "Telecamere",
+          "mode": "Modalità",
+          "interval": "Intervallo",
+          "max": "Max telecamere mosaico per pagina",
+          "preload": "Precaricamento",
+          "start": "Dimensione iniziale"
+        },
+        "data_description": {
+          "name": "Inserisci da 1 a 40 caratteri semplici, ad esempio Controllo ingresso.",
+          "tour_id": "Lascia vuoto per generare un ID stabile dal nome. Usa questo ID con herald.run_camera_tour.",
+          "feeds": "Scegli da 1 a 16 entità telecamera di Home Assistant in ordine.",
+          "interval": "Secondi interi da 5 a 600 tra le telecamere o le pagine del mosaico.",
+          "max": "Usato solo nella modalità Mosaico multi-telecamera (da 1 a 9 per pagina).",
+          "preload": "I tour a mosaico usano sempre Su richiesta."
+        },
+        "submit": "Salva tour"
+      },
+      "tours_starter": {
+        "title": "Modello Controllo a tre telecamere",
+        "description": "Impostazioni iniziali per **{tv}**: rotazione ogni 15 secondi, precarica successiva, avvio ridotto con ID suggerito `watch_three`. Scegli qui sotto le tue telecamere — Herald non collega mai telecamere in automatico né avvia video in diretta da qui.",
+        "data": {
+          "name": "Nome del tour",
+          "tour_id": "ID automazione (facoltativo)",
+          "feeds": "Telecamere",
+          "mode": "Modalità",
+          "interval": "Intervallo",
+          "max": "Max telecamere mosaico per pagina",
+          "preload": "Precaricamento",
+          "start": "Dimensione iniziale"
+        },
+        "data_description": {
+          "name": "Inserisci da 1 a 40 caratteri semplici.",
+          "tour_id": "L’ID suggerito è watch_three. Usa questo ID stabile con herald.run_camera_tour.",
+          "feeds": "Scegli le tue entità telecamera di Home Assistant (da 1 a 16).",
+          "interval": "Secondi interi da 5 a 600 tra le telecamere o le pagine del mosaico.",
+          "max": "Usato solo nella modalità Mosaico multi-telecamera (da 1 a 9 per pagina).",
+          "preload": "I tour a mosaico usano sempre Su richiesta."
+        },
+        "submit": "Salva tour"
+      },
+      "tours_edit": {
+        "title": "Modifica o rinomina un tour",
+        "description": "Scegli un tour telecamere salvato su **{tv}** da modificare o rinominare. Il suo ID automazione resta lo stesso.",
+        "data": {
+          "tour_id": "Tour telecamere"
+        },
+        "submit": "Continua"
+      },
+      "tours_edit_form": {
+        "title": "Modifica tour telecamere",
+        "description": "TV · **{tv}** · ID automazione · `{tour_id}`\n\n{details}",
+        "data": {
+          "name": "Nome del tour",
+          "feeds": "Telecamere",
+          "mode": "Modalità",
+          "interval": "Intervallo",
+          "max": "Max telecamere mosaico per pagina",
+          "preload": "Precaricamento",
+          "start": "Dimensione iniziale"
+        },
+        "data_description": {
+          "name": "Inserisci da 1 a 40 caratteri semplici.",
+          "feeds": "Scegli da 1 a 16 entità telecamera di Home Assistant in ordine.",
+          "interval": "Secondi interi da 5 a 600 tra le telecamere o le pagine del mosaico.",
+          "max": "Usato solo nella modalità Mosaico multi-telecamera (da 1 a 9 per pagina).",
+          "preload": "I tour a mosaico usano sempre Su richiesta."
+        },
+        "submit": "Salva modifiche"
+      },
+      "tours_reorder": {
+        "title": "Riordina le telecamere del tour",
+        "description": "Scegli un tour telecamere salvato su **{tv}** con almeno due telecamere per cambiare l’ordine.",
+        "data": {
+          "tour_id": "Tour telecamere"
+        },
+        "submit": "Continua"
+      },
+      "tours_reorder_form": {
+        "title": "Imposta ordine telecamere",
+        "description": "Tour · {tour}\n\nScegli una telecamera selezionata diversa per ogni posizione.",
+        "data": {
+          "camera_1": "Telecamera 1",
+          "camera_2": "Telecamera 2",
+          "camera_3": "Telecamera 3",
+          "camera_4": "Telecamera 4",
+          "camera_5": "Telecamera 5",
+          "camera_6": "Telecamera 6",
+          "camera_7": "Telecamera 7",
+          "camera_8": "Telecamera 8",
+          "camera_9": "Telecamera 9",
+          "camera_10": "Telecamera 10",
+          "camera_11": "Telecamera 11",
+          "camera_12": "Telecamera 12",
+          "camera_13": "Telecamera 13",
+          "camera_14": "Telecamera 14",
+          "camera_15": "Telecamera 15",
+          "camera_16": "Telecamera 16"
+        },
+        "submit": "Salva ordine"
+      },
+      "tours_duplicate": {
+        "title": "Duplica un tour telecamere",
+        "description": "Copia un tour telecamere salvato su **{tv}** in un nuovo slot con un proprio ID automazione.",
+        "data": {
+          "source": "Tour da copiare",
+          "name": "Nuovo nome del tour",
+          "tour_id": "ID automazione (facoltativo)"
+        },
+        "data_description": {
+          "name": "Inserisci da 1 a 40 caratteri semplici.",
+          "tour_id": "Lascia vuoto per generare un ID stabile dal nome."
+        },
+        "submit": "Crea copia"
+      },
+      "tours_delete": {
+        "title": "Elimina un tour telecamere",
+        "description": "Scegli un tour telecamere salvato su **{tv}** da rivedere prima di eliminarlo.",
+        "data": {
+          "tour_id": "Tour telecamere da eliminare"
+        },
+        "submit": "Continua"
+      },
+      "tours_delete_confirm": {
+        "title": "Conferma eliminazione tour",
+        "description": "Eliminare {tour} da **{tv}**? Le automazioni che usano `tour_id: {tour_id}` non troveranno più questo tour.",
+        "data": {
+          "confirm": "Elimina definitivamente questo tour telecamere"
+        },
+        "submit": "Elimina tour"
+      },
+      "tours_yaml": {
+        "title": "Copia YAML automazione",
+        "description": "Genera un’azione `herald.run_camera_tour` copiabile per **{tv}**. Da questa schermata non viene eseguito nulla sulla TV.",
+        "data": {
+          "tour_id": "Tour telecamere",
+          "action": "Azione del tour"
+        },
+        "submit": "Mostra YAML"
+      },
+      "tours_yaml_show": {
+        "title": "YAML automazione tour",
+        "description": "Tour · {tour}\n\nCopia questo blocco in **Strumenti per sviluppatori → Azioni → Modalità YAML** o in un’automazione. Valori validi per `action`: `start`, `pause`, `resume`, `previous`, `next`, `stop`. Qui non viene eseguito nulla.\n\n{yaml}",
+        "submit": "Torna a Tour telecamere"
+      },
       "import_limit": {
         "title": "Importazione gratuita già usata",
         "description": "I design salvati restano disponibili. Herald Pro permette importazioni illimitate su **{tv}**.\n\n{pro_hint}\n\nPer modifiche entro 24 ore inserisci il codice aggiornato sulla TV originale. Mantieni nome e tipo.\n\n{status}",
@@ -532,12 +1096,12 @@
       },
       "adb_remote_detect": {
         "title": "Rileva un tasto del telecomando (ADB)",
-        "description": "Tieni acceso lo schermo della TV. Seleziona Avvia rilevamento e premi un tasto del telecomando entro 20 secondi (come Indietro, Menu, volume, controlli multimediali o un tasto colorato se presente). Android continua a eseguire l’azione normale del tasto.\n\nTasti selezionati: {buttons}",
+        "description": "Tieni acceso lo schermo della TV. Seleziona Avvia rilevamento e premi un tasto del telecomando entro 20 secondi (come Indietro, Menu, Esci, Info, canale, volume, controlli multimediali o un tasto colorato se presente). Android continua a eseguire l’azione normale del tasto.\n\nTasti selezionati: {buttons}",
         "submit": "Avvia rilevamento"
       },
       "adb_remote_detected": {
         "title": "Tasto rilevato",
-        "description": "Rilevato **{button}** su {remote}.\n\nTasti selezionati: {buttons}",
+        "description": "Rilevato **{button}** su {remote}. Alcuni telecomandi inviano un nome interno diverso dall’etichetta stampata sul tasto: puoi rinominare l’entità in Home Assistant.\n\nTasti selezionati: {buttons}",
         "menu_options": {
           "adb_remote_save": "Salva tasti",
           "adb_remote_detect": "Rileva un altro tasto",
@@ -595,6 +1159,8 @@
       "invalid_color": "Inserisci un colore come #87D1EB o #800F1416 con alfa all’inizio.",
       "invalid_title": "Una riga di massimo 40 caratteri.",
       "too_many_entities": "Scegli fino a 10 comandi rapidi.",
+      "too_many_entities_current": "Free consente 2 comandi su questa TV. Il layout rimane invariato. Scegli fino a 2 comandi o fino a 10 con Pro.",
+      "refresh_tv": "Aggiorna lo stato della TV per verificare i limiti. Le modifiche non sono state salvate.",
       "too_many_entities_free": "Free consente 3 comandi. Layout invariato. In Configura → Herald Pro sblocca fino a 10 comandi e due colonne. Sulla TV prova gli stili Pro e la stanza di esempio in Herald Pro.",
       "invalid_license": "Chiave non verificata. Controllala o scegli Herald Pro → Attiva con il telefono sulla TV.",
       "cannot_connect": "Impossibile raggiungere herald.tbrkr.co. Verifica Internet o incolla un token offline HRLD1.",
@@ -621,8 +1187,27 @@
       "remote_unavailable": "Nessun telecomando compatibile. Verifica la connessione, Herald Pro e l’accesso agli input tramite ADB.",
       "tv_screen_off": "Accendi lo schermo della TV prima di rilevare i tasti del telecomando.",
       "no_adb_button": "Nessuna pressione è arrivata dagli ingressi telecomando rilevati in 20 secondi. Alcuni tasti usano infrarossi diretti, un ingresso di tipo tastiera o funzionano solo in Live TV. Prova un altro tasto.",
-      "unsupported_adb_button": "Il telecomando ha inviato una pressione, ma quel tasto non è ancora supportato. Prova Indietro, Menu, volume, Muto, multimediali o un tasto colorato se supportato.",
-      "select_adb_button": "Scegli almeno un tasto."
+      "unsupported_adb_button": "Il telecomando ha inviato una pressione, ma quel tasto non è ancora supportato. Prova Indietro, Menu, Esci, Info, canale, volume, Muto, multimediali o un tasto colorato se supportato.",
+      "select_adb_button": "Scegli almeno un tasto.",
+      "panel_invalid": "Controlla l’ID e il nome del pannello. L’ID usa da 1 a 64 lettere, numeri, trattini bassi, trattini o punti e non può iniziare con un punto. Il nome usa da 1 a 40 caratteri semplici senza link, markup o segreti.",
+      "panel_conflict": "Questa modifica è in conflitto con i pannelli salvati su questa TV. I pannelli potrebbero essere cambiati altrove, l’ID potrebbe già esistere, tutti gli 8 slot potrebbero essere occupati oppure il pannello è attivo o è l’ultimo rimasto.",
+      "panel_missing": "Quel pannello salvato non è stato trovato su questa TV. Aggiorna l’elenco dei pannelli e riprova.",
+      "panel_locked": "I pannelli Quick Controls salvati richiedono Herald Pro su questa TV.",
+      "panel_unavailable": "Impossibile confermare la modifica del pannello con questa TV. Controlla che la TV sia online e riprova.",
+      "panel_unlinked": "Home Assistant non è più collegato come controller dei pannelli per questa TV. Ricollega questa TV in Pannelli salvati e riprova.",
+      "panel_denied": "Questa TV ha rifiutato la modifica del pannello. Controlla la modalità Ospite, l’accesso di abbinamento e i permessi, poi riprova.",
+      "panel_busy": "Su questa TV è già in corso un altro cambio di pannello. Attendi un momento e riprova.",
+      "tour_invalid": "Controlla i dettagli del tour telecamere. Un ID usa da 1 a 64 lettere, numeri, trattini bassi, trattini o punti e non può iniziare con un punto. Un nome usa da 1 a 40 caratteri semplici senza link, markup o segreti. Scegli da 1 a 16 entità telecamera, un intervallo da 5 a 600 secondi e precaricamento Su richiesta con dimensione da 1 a 9 per i tour a mosaico.",
+      "tour_missing": "Quel tour telecamere o una delle sue telecamere non è stato trovato. Riapri Tour telecamere, controlla le telecamere e riprova.",
+      "tour_unavailable": "I tour telecamere non sono disponibili su questa TV al momento. Verifica che questa TV supporti i tour telecamere e sia online, poi riprova.",
+      "tour_conflict": "Questa modifica è in conflitto con i tour telecamere salvati su questa TV. I tour potrebbero essere cambiati altrove, l’ID potrebbe esistere già o tutti gli 8 slot potrebbero essere pieni. Riapri Tour telecamere per rivedere l’elenco aggiornato prima di salvare di nuovo.",
+      "tour_locked": "I tour telecamere salvati con nome richiedono Herald Pro su questa TV.",
+      "tour_denied": "Questa modifica non è stata consentita su questa TV. Controlla la modalità Ospite, l’accesso di abbinamento e i permessi, poi riprova.",
+      "tour_busy": "Un altro aggiornamento dei tour telecamere è già in corso su questa TV. Attendi un momento e riprova.",
+      "tour_camera_missing": "Scegli telecamere attualmente disponibili in Home Assistant.",
+      "tour_wall_preload": "I tour a mosaico supportano solo il precaricamento Su richiesta.",
+      "tour_duplicate_camera": "Scegli ciascuna telecamera una sola volta.",
+      "tour_confirm": "Seleziona la casella di conferma per eliminare questo tour telecamere."
     }
   },
   "issues": {

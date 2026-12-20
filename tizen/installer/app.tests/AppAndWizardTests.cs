@@ -8,6 +8,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Herald.TizenInstaller.Cert;
 using Herald.TizenInstaller.Cert.Tests;
 using Herald.TizenInstaller.Sdb;
@@ -34,6 +35,7 @@ public static class AppAndWizardTests
             ("Workflow_Tizen4DeviceProfilePermitToInstallAndGuard", TestTizen4DeviceProfileWorkflowAsync),
             ("Workflow_DualReleaseAutoSelectionTizen40And90", TestDualReleaseAutoSelectionAsync),
             ("BootstrapProvisioning_CliWorkflowAndWizardOneTimeRead", TestBootstrapProvisioningCliWorkflowAndWizardAsync),
+            ("RemovalWarnings_MismatchOptInCliHelpAndInPlaceUpdates", TestRemovalWarningsAndNonDestructiveUpdatesAsync),
         };
 
         int passed = 0;
@@ -363,6 +365,46 @@ public static class AppAndWizardTests
         AssertTrue(!js.Contains("\"/api/", StringComparison.Ordinal) && !js.Contains("'/api/", StringComparison.Ordinal) && !js.Contains("`/api/", StringComparison.Ordinal),
             "JS must never use leading-slash /api/ URLs (breaks HA Ingress)");
         AssertTrue(js.Contains("X-Herald-Wizard", StringComparison.Ordinal), "JS must attach X-Herald-Wizard CSRF header");
+
+        const string expectedWarning =
+            "Removing Herald can erase this TV's original Free limits, settings and pairings. " +
+            "Update in place with your original Author certificate profile to keep them.";
+
+        Match mismatchInput = Regex.Match(html, @"<input\b[^>]*\bid=""reinstallMismatch""[^>]*>", RegexOptions.None);
+        AssertTrue(mismatchInput.Success, "HTML must include #reinstallMismatch checkbox");
+        AssertTrue(!Regex.IsMatch(mismatchInput.Value, @"\bchecked\b", RegexOptions.IgnoreCase),
+            "#reinstallMismatch must stay unchecked by default");
+        AssertTrue(mismatchInput.Value.Contains("aria-describedby=\"reinstallMismatchWarning\"", StringComparison.Ordinal),
+            "#reinstallMismatch must reference #reinstallMismatchWarning");
+
+        int mismatchPos = html.IndexOf("id=\"reinstallMismatch\"", StringComparison.Ordinal);
+        int warningPos = html.IndexOf("id=\"reinstallMismatchWarning\"", StringComparison.Ordinal);
+        AssertTrue(warningPos > mismatchPos && warningPos - mismatchPos < 320,
+            "#reinstallMismatchWarning must appear directly beside #reinstallMismatch");
+        AssertTrue(html.Contains(expectedWarning, StringComparison.Ordinal),
+            "HTML must include the plain removal and in-place update warning");
+
+        int panelPos = html.IndexOf("id=\"uninstallConfirmPanel\"", StringComparison.Ordinal);
+        int cancelPos = html.IndexOf("id=\"uninstallCancelBtn\"", StringComparison.Ordinal);
+        int confirmPos = html.IndexOf("id=\"uninstallConfirmBtn\"", StringComparison.Ordinal);
+        AssertTrue(panelPos > 0 && cancelPos > panelPos && confirmPos > cancelPos,
+            "Uninstall confirmation panel must place Cancel before Remove Herald");
+        AssertTrue(html.Contains("id=\"uninstallConfirmPanel\" class=\"callout warn hidden\" role=\"alertdialog\"", StringComparison.Ordinal),
+            "Uninstall confirmation panel must start hidden with role=alertdialog");
+        AssertTrue(html.Contains("id=\"uninstallCancelBtn\" class=\"btn btn-primary\"", StringComparison.Ordinal),
+            "Cancel must be styled as the safe primary choice");
+        AssertTrue(js.Contains("async function onUninstall()", StringComparison.Ordinal),
+            "JS must keep onUninstall handler");
+        AssertTrue(js.Contains("cancelBtn.focus()", StringComparison.Ordinal),
+            "Uninstall confirmation must focus Cancel by default");
+        AssertTrue(html[panelPos..cancelPos].Contains(expectedWarning, StringComparison.Ordinal),
+            "The confirmation must contain the same warning as the reinstall option");
+        int onUninstallStart = js.IndexOf("async function onUninstall()", StringComparison.Ordinal);
+        int confirmUninstallStart = js.IndexOf("async function confirmUninstall()", StringComparison.Ordinal);
+        AssertTrue(onUninstallStart > 0 && confirmUninstallStart > onUninstallStart,
+            "JS must define onUninstall before confirmUninstall");
+        AssertTrue(!js[onUninstallStart..confirmUninstallStart].Contains("confirm(", StringComparison.Ordinal),
+            "onUninstall must use the in-page safe-default confirmation panel without calling window.confirm");
     }
 
     private static async Task TestWebWizardSecurityGuardsAsync()
@@ -1540,6 +1582,354 @@ public static class AppAndWizardTests
             "Second GET /api/jobs/<id> poll must wipe bootstrapSecret");
         AssertTrue(!secondRaw.Contains(wizSecret!, StringComparison.Ordinal),
             "Second poll payload must not contain bootstrapSecret anywhere");
+    }
+
+    private static async Task TestRemovalWarningsAndNonDestructiveUpdatesAsync()
+    {
+        // 1. CLI help text covers removal data loss, original signing identity, in-place retention and default refusal.
+        string? baselineHelp = null;
+        foreach (string helpArg in new[] { "--help", "-h", "help" })
+        {
+            var (helpCode, helpOut, helpErr) = await RunCliAsync(
+                new[] { helpArg },
+                new CliRuntimeOptions()).ConfigureAwait(false);
+            AssertEqual(0, helpCode, $"CLI {helpArg} exit code");
+            AssertEqual(string.Empty, helpErr, $"CLI {helpArg} stderr");
+            if (baselineHelp is null)
+            {
+                baselineHelp = helpOut;
+            }
+            else
+            {
+                AssertEqual(baselineHelp, helpOut, $"CLI {helpArg} output matches --help");
+            }
+        }
+
+        AssertTrue(baselineHelp!.Contains("--reinstall-on-mismatch", StringComparison.Ordinal),
+            "CLI help must document --reinstall-on-mismatch");
+        AssertTrue(baselineHelp.Contains("herald-tizen-installer uninstall --tv <ip>", StringComparison.Ordinal),
+            "CLI help must document uninstall command");
+        AssertTrue(baselineHelp.Contains(
+                "Removing Herald with uninstall or --reinstall-on-mismatch can erase this TV's original Free limits, settings and pairings.",
+                StringComparison.Ordinal),
+            "CLI help must warn that removal can erase original Free limits, settings and pairings");
+        AssertTrue(baselineHelp.Contains(
+                "Update in place with your original Author certificate profile to keep them.",
+                StringComparison.Ordinal),
+            "CLI help must explain original Author certificate profile and in-place retention");
+        AssertTrue(baselineHelp.Contains(
+                "By default, an Author certificate mismatch ([118, -22]) stops and leaves the existing TV app intact.",
+                StringComparison.Ordinal),
+            "CLI help must explain default non-destructive behavior on author mismatch");
+
+        int helpNoteStart = baselineHelp.IndexOf("In-place updates and removal", StringComparison.Ordinal);
+        AssertTrue(helpNoteStart > 0, "CLI help must include the in-place updates and removal note");
+        string helpNote = baselineHelp[helpNoteStart..];
+        AssertTrue(!helpNote.Contains(';', StringComparison.Ordinal) && !helpNote.Contains(':', StringComparison.Ordinal),
+            "CLI help note must stay clear without semicolons or colons before explanations");
+
+        // 2. Offline simulated TV storage plus MockSdbdServer proving in-place retention vs removal data loss.
+        using var env = new TempTestDir();
+        await using var sdbd = new MockSdbdServer();
+        await using var certServer = new MockSamsungCertServer();
+        await using var restServer = new MockTvRestServer("QN65WARN", developerMode: "1", developerIp: "127.0.0.1");
+        await using var oldHeraldServer = new MockHeraldHttpsServer("0.4.12");
+        await using var currentHeraldServer = new MockHeraldHttpsServer("0.5.0");
+
+        string unsignedTpk = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldReceiver-0.5.0-unsigned.tpk"));
+        byte[] tpkBytes = File.ReadAllBytes(unsignedTpk);
+        await using var releaseServer = new MockGitHubReleaseServer("v0.11.0", "HeraldReceiver-0.5.0-unsigned.tpk", tpkBytes);
+
+        string simTvDataDir = Path.Combine(env.Dir, "sim-tv-app-data");
+        void SeedDisposableTvData()
+        {
+            Directory.CreateDirectory(simTvDataDir);
+            File.WriteAllText(Path.Combine(simTvDataDir, "free-policy-v1.json"), "{\"v\":1,\"baseline\":\"existing\"}");
+            File.WriteAllText(Path.Combine(simTvDataDir, "settings.json"), "{\"customLooks\":4,\"statusChips\":12}");
+            File.WriteAllText(Path.Combine(simTvDataDir, "pairings.json"), "{\"clients\":[\"ha-home\"]}");
+        }
+
+        void AssertDisposableTvDataIntact(string context)
+        {
+            AssertTrue(Directory.Exists(simTvDataDir), $"{context}: TV data dir must survive");
+            AssertEqual("{\"v\":1,\"baseline\":\"existing\"}",
+                File.ReadAllText(Path.Combine(simTvDataDir, "free-policy-v1.json")),
+                $"{context}: free-policy-v1.json");
+            AssertEqual("{\"customLooks\":4,\"statusChips\":12}",
+                File.ReadAllText(Path.Combine(simTvDataDir, "settings.json")),
+                $"{context}: settings.json");
+            AssertEqual("{\"clients\":[\"ha-home\"]}",
+                File.ReadAllText(Path.Combine(simTvDataDir, "pairings.json")),
+                $"{context}: pairings.json");
+        }
+
+        void AssertDisposableTvDataErased(string context)
+        {
+            AssertTrue(!Directory.Exists(simTvDataDir), $"{context}: simulated uninstall must erase disposable TV data");
+        }
+
+        int installCalls = 0;
+        int uninstallCalls = 0;
+        bool simulateAuthorMismatch = false;
+        sdbd.CustomShellHandler = cmd =>
+        {
+            if (string.Equals(cmd, "0 getduid", StringComparison.Ordinal))
+            {
+                return "TESTDUID0001\n";
+            }
+            if (cmd.StartsWith("0 vd_appinstall ", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref installCalls);
+                return Volatile.Read(ref simulateAuthorMismatch)
+                    ? "processing result : Author certificate not match [118, -22] failed\n"
+                    : "install completed\n";
+            }
+            if (cmd.StartsWith("0 vd_appuninstall ", StringComparison.Ordinal))
+            {
+                Interlocked.Increment(ref uninstallCalls);
+                Volatile.Write(ref simulateAuthorMismatch, false);
+                if (Directory.Exists(simTvDataDir))
+                {
+                    Directory.Delete(simTvDataDir, recursive: true);
+                }
+                return "uninstall completed\n";
+            }
+            if (cmd.StartsWith("0 execute ", StringComparison.Ordinal))
+            {
+                return "successfully launched (pid: 4242)\n";
+            }
+            if (cmd.StartsWith("0 rmfile ", StringComparison.Ordinal))
+            {
+                sdbd.RemovedFiles.Enqueue(cmd.Substring("0 rmfile ".Length).Trim());
+                return "rmfile ok\n";
+            }
+            return string.Empty;
+        };
+
+        string cliDataDir = Path.Combine(env.Dir, "cli-data");
+        await ProvisionProfileAsync(cliDataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+        SeedDisposableTvData();
+
+        var cliRuntime = new CliRuntimeOptions
+        {
+            ReleaseApiBaseUrl = releaseServer.BaseUrl,
+            AllowLoopbackReleaseHttp = true,
+            HeraldProbeTimeout = TimeSpan.FromSeconds(2)
+        };
+
+        // 2a. Normal CLI in-place update keeps disposable TV data with zero uninstalls.
+        var (updRc, updOut, updErr) = await RunCliAsync(
+            new[]
+            {
+                "update", "--tv", "127.0.0.1",
+                "--data-dir", cliDataDir,
+                "--sdb-port", sdbd.Port.ToString(),
+                "--herald-port", currentHeraldServer.Port.ToString(),
+                "--no-launch", "--json"
+            },
+            cliRuntime).ConfigureAwait(false);
+        AssertEqual(0, updRc, $"CLI in-place update failed: {updErr}\n{updOut}");
+        using (var doc = JsonDocument.Parse(updOut))
+        {
+            AssertTrue(doc.RootElement.GetProperty("success").GetBoolean(), "CLI in-place update should succeed");
+            AssertTrue(!doc.RootElement.GetProperty("reinstalledAfterAuthorMismatch").GetBoolean(),
+                "CLI in-place update must not reinstall after mismatch");
+        }
+        AssertEqual(0, Volatile.Read(ref uninstallCalls), "CLI in-place update must issue zero uninstalls");
+        AssertTrue(Volatile.Read(ref installCalls) == 1, "CLI in-place update should issue one install");
+        AssertDisposableTvDataIntact("CLI in-place update");
+
+        // 2b. Author mismatch without --reinstall-on-mismatch fails closed on both update and install.
+        Volatile.Write(ref simulateAuthorMismatch, true);
+        foreach (string cmdName in new[] { "update", "install" })
+        {
+            var (refuseRc, refuseOut, _) = await RunCliAsync(
+                new[]
+                {
+                    cmdName, "--tv", "127.0.0.1",
+                    "--data-dir", cliDataDir,
+                    "--sdb-port", sdbd.Port.ToString(),
+                    "--herald-port", currentHeraldServer.Port.ToString(),
+                    "--no-launch", "--json"
+                },
+                cliRuntime).ConfigureAwait(false);
+            AssertEqual(1, refuseRc, $"CLI {cmdName} must fail closed on author mismatch by default");
+            using var refuseDoc = JsonDocument.Parse(refuseOut);
+            AssertEqual(InstallerWorkflow.BlockerAuthorCertMismatch,
+                refuseDoc.RootElement.GetProperty("blocker").GetString(),
+                $"CLI {cmdName} mismatch blocker");
+            AssertEqual(0, Volatile.Read(ref uninstallCalls),
+                $"CLI {cmdName} without --reinstall-on-mismatch must run zero uninstalls");
+            AssertDisposableTvDataIntact($"CLI {cmdName} mismatch refusal");
+        }
+
+        // 2c. Explicit CLI --reinstall-on-mismatch opts into uninstall + reinstall and simulates data loss.
+        var (optInRc, optInOut, optInErr) = await RunCliAsync(
+            new[]
+            {
+                "install", "--tv", "127.0.0.1",
+                "--data-dir", cliDataDir,
+                "--sdb-port", sdbd.Port.ToString(),
+                "--herald-port", currentHeraldServer.Port.ToString(),
+                "--no-launch", "--reinstall-on-mismatch", "--json"
+            },
+            cliRuntime).ConfigureAwait(false);
+        AssertEqual(0, optInRc, $"CLI --reinstall-on-mismatch failed: {optInErr}\n{optInOut}");
+        using (var optInDoc = JsonDocument.Parse(optInOut))
+        {
+            AssertTrue(optInDoc.RootElement.GetProperty("reinstalledAfterAuthorMismatch").GetBoolean(),
+                "CLI --reinstall-on-mismatch should report reinstalledAfterAuthorMismatch=true");
+        }
+        AssertEqual(1, Volatile.Read(ref uninstallCalls), "CLI --reinstall-on-mismatch runs exactly one uninstall");
+        AssertDisposableTvDataErased("CLI --reinstall-on-mismatch");
+
+        // 3. Automatic TV updates stay non-destructive on mismatch and preserve data on normal in-place update.
+        SeedDisposableTvData();
+        string autoDataDir = Path.Combine(env.Dir, "auto-data");
+        await ProvisionProfileAsync(autoDataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+        int uninstallBeforeAuto = Volatile.Read(ref uninstallCalls);
+
+        await using (var autoServer = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = autoDataDir,
+            DefaultRestPort = restServer.Port,
+            DefaultHeraldPort = oldHeraldServer.Port,
+            DefaultSdbPort = sdbd.Port,
+            ReleaseApiBaseUrl = releaseServer.BaseUrl,
+            AllowLoopbackReleaseHttp = true,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }))
+        {
+            autoServer.Start();
+            await autoServer.Updates.ConfigureAsync("127.0.0.1", "default", true, default).ConfigureAwait(false);
+
+            using var http = new HttpClient();
+            async Task<string> ReadAutoStatusAsync()
+            {
+                using var doc = JsonDocument.Parse(await http.GetStringAsync($"{autoServer.BaseUrl}/api/auto-updates").ConfigureAwait(false));
+                return doc.RootElement.GetProperty("updates")[0].GetProperty("status").GetString()!;
+            }
+
+            DateTimeOffset checkTime = DateTimeOffset.UtcNow.AddMinutes(5);
+            Volatile.Write(ref simulateAuthorMismatch, true);
+            await autoServer.Updates.RunDueAsync(checkTime, default).ConfigureAwait(false);
+            AssertEqual("attention", await ReadAutoStatusAsync().ConfigureAwait(false),
+                "Automatic updates must fail closed on author mismatch");
+            AssertEqual(uninstallBeforeAuto, Volatile.Read(ref uninstallCalls),
+                "Automatic updates must never uninstall on author mismatch");
+            AssertDisposableTvDataIntact("Automatic updates author mismatch refusal");
+
+            Volatile.Write(ref simulateAuthorMismatch, false);
+            await autoServer.Updates.RunDueAsync(checkTime.AddDays(2), default).ConfigureAwait(false);
+            AssertEqual("updated", await ReadAutoStatusAsync().ConfigureAwait(false),
+                "Automatic updates must succeed in place with original author profile");
+            AssertEqual(uninstallBeforeAuto, Volatile.Read(ref uninstallCalls),
+                "Automatic in-place update must run zero uninstalls");
+            AssertDisposableTvDataIntact("Automatic in-place update");
+        }
+
+        // Exercise both wizard upload paths against the real web and workflow layers.
+        // Keyboard, target changes and zero requests on cancellation run in installers-smoke.py.
+        string wizardDataDir = Path.Combine(env.Dir, "wizard-data");
+        await ProvisionProfileAsync(wizardDataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+        await using var wizard = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = wizardDataDir,
+            IngressMode = false,
+            DefaultRestPort = restServer.Port,
+            DefaultHeraldPort = currentHeraldServer.Port,
+            DefaultSdbPort = sdbd.Port,
+            ReleaseApiBaseUrl = releaseServer.BaseUrl,
+            AllowLoopbackReleaseHttp = true,
+            HeraldProbeTimeout = TimeSpan.FromSeconds(2),
+            LocalLanIpsOverride = new[] { "127.0.0.1" }
+        });
+        wizard.Start();
+
+        using var client = new HttpClient();
+        async Task InstallAsync(bool upload = false, bool allowRemoval = false, bool expectMismatch = false)
+        {
+            string endpoint = $"{wizard.BaseUrl}/api/install";
+            string jobId;
+            if (upload)
+            {
+                string uri = $"{endpoint}?tvIp=127.0.0.1&profile=default&noLaunch=true&reinstallOnAuthorMismatch={allowRemoval.ToString().ToLowerInvariant()}";
+                using var request = new HttpRequestMessage(HttpMethod.Post, uri) { Content = new ByteArrayContent(tpkBytes) };
+                request.Headers.Add(WebWizardServer.WizardCsrfHeader, "1");
+                request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                using var reply = await client.SendAsync(request).ConfigureAwait(false);
+                AssertEqual(HttpStatusCode.Accepted, reply.StatusCode, "Wizard accepts local package");
+                using var result = JsonDocument.Parse(await reply.Content.ReadAsStringAsync().ConfigureAwait(false));
+                jobId = result.RootElement.GetProperty("jobId").GetString()!;
+            }
+            else
+            {
+                using var result = await PostWizardJsonAsync(client, endpoint, new
+                {
+                    tvIp = "127.0.0.1", profile = "default", repo = "iwinties/herald",
+                    noLaunch = true, autoUpdates = true, reinstallOnAuthorMismatch = allowRemoval
+                }, HttpStatusCode.Accepted).ConfigureAwait(false);
+                jobId = result.RootElement.GetProperty("jobId").GetString()!;
+            }
+            using var job = await PollJobUntilDoneAsync(client, wizard.BaseUrl, jobId).ConfigureAwait(false);
+            AssertEqual(expectMismatch ? "failed" : "done", job.RootElement.GetProperty("status").GetString(), "Wizard job");
+            if (expectMismatch)
+                AssertEqual("AuthorCertificateMismatch", job.RootElement.GetProperty("blocker").GetString(), "Wizard refusal");
+        }
+
+        // Default release update must leave the saved data in place.
+        SeedDisposableTvData();
+        Volatile.Write(ref simulateAuthorMismatch, false);
+        int uninstallBeforeCancel = Volatile.Read(ref uninstallCalls);
+        int installBeforeWizard = Volatile.Read(ref installCalls);
+        await InstallAsync().ConfigureAwait(false);
+        AssertEqual(uninstallBeforeCancel, Volatile.Read(ref uninstallCalls),
+            "Wizard normal in-place update must execute zero SDB uninstalls");
+        AssertEqual(installBeforeWizard + 1, Volatile.Read(ref installCalls),
+            "Wizard normal in-place update must execute one SDB install");
+        AssertEqual(1, wizard.Updates.List().Length,
+            "Wizard normal official update keeps default-on automatic updates");
+        AssertDisposableTvDataIntact("Wizard normal in-place update");
+
+        // 4b. Author mismatch with unchecked checkbox fails closed for both release install and local .tpk upload.
+        Volatile.Write(ref simulateAuthorMismatch, true);
+        int uninstallBeforeMismatchDefault = Volatile.Read(ref uninstallCalls);
+        await InstallAsync(expectMismatch: true).ConfigureAwait(false);
+        await InstallAsync(upload: true, expectMismatch: true).ConfigureAwait(false);
+        AssertEqual(uninstallBeforeMismatchDefault, Volatile.Read(ref uninstallCalls),
+            "Wizard unchecked mismatch option must execute zero SDB uninstalls");
+        AssertDisposableTvDataIntact("Wizard unchecked mismatch refusal");
+
+        // 4c. Explicit mismatch opt-in via release install uninstalls and reinstalls (simulated data loss).
+        Volatile.Write(ref simulateAuthorMismatch, true);
+        int uninstallBeforeReleaseOptIn = Volatile.Read(ref uninstallCalls);
+        await InstallAsync(allowRemoval: true).ConfigureAwait(false);
+        AssertEqual(uninstallBeforeReleaseOptIn + 1, Volatile.Read(ref uninstallCalls),
+            "Wizard checked mismatch opt-in release install runs one SDB uninstall");
+        AssertDisposableTvDataErased("Wizard mismatch opt-in release install");
+
+        // 4d. Explicit mismatch opt-in via local .tpk upload uninstalls and reinstalls.
+        SeedDisposableTvData();
+        Volatile.Write(ref simulateAuthorMismatch, true);
+        int uninstallBeforeUploadOptIn = Volatile.Read(ref uninstallCalls);
+        await InstallAsync(upload: true, allowRemoval: true).ConfigureAwait(false);
+        AssertEqual(uninstallBeforeUploadOptIn + 1, Volatile.Read(ref uninstallCalls),
+            "Wizard checked mismatch opt-in local upload runs one SDB uninstall");
+        AssertDisposableTvDataErased("Wizard mismatch opt-in local upload");
+
+        // 4e. Explicit confirmation on uninstall panel removes Herald and simulates data loss.
+        SeedDisposableTvData();
+        Volatile.Write(ref simulateAuthorMismatch, false);
+        int uninstallBeforeConfirm = Volatile.Read(ref uninstallCalls);
+        using var removal = await PostWizardJsonAsync(client, $"{wizard.BaseUrl}/api/tv/uninstall",
+            new { tvIp = "127.0.0.1" }).ConfigureAwait(false);
+        AssertEqual(uninstallBeforeConfirm + 1, Volatile.Read(ref uninstallCalls),
+            "Wizard confirmed uninstall must execute one SDB uninstall");
+        AssertDisposableTvDataErased("Wizard confirmed uninstall");
     }
 
     private static string CreateSyntheticHeraldTpk(string destPath, string apiVersion = "9.0")

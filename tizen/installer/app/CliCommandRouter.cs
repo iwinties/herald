@@ -25,7 +25,7 @@ public sealed record CliRuntimeOptions
 /// </summary>
 public static class CliCommandRouter
 {
-    public const string AppVersion = "0.1.1";
+    public const string AppVersion = "0.1.2";
     public const string DefaultAppId = "co.tbrkr.herald.tv";
     public const string DefaultPackageId = "co.tbrkr.herald";
 
@@ -846,6 +846,11 @@ public static class CliCommandRouter
               herald-tizen-installer launch --tv <ip> [--app-id {DefaultAppId}]
               herald-tizen-installer uninstall --tv <ip> [--pkg-id {DefaultPackageId}]
               herald-tizen-installer serve [--bind 127.0.0.1] [--port 8799] [--data-dir <dir>] [--ingress]
+
+            In-place updates and removal
+              Removing Herald with uninstall or --reinstall-on-mismatch can erase this TV's original Free limits, settings and pairings.
+              Update in place with your original Author certificate profile to keep them.
+              By default, an Author certificate mismatch ([118, -22]) stops and leaves the existing TV app intact.
             """);
     }
 

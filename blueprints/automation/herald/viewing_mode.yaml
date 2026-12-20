@@ -1,0 +1,67 @@
+blueprint:
+  name: "Herald · Viewing context"
+  description: >-
+    On each target TV, choose this Home Assistant as the viewing publisher first
+    (or run herald.set_viewing_context once with link enabled). Choose Auto and
+    add a viewing rule on the TV. Requires TV Pro.
+    Only the selected inputs are sent. No receiver state, media title or channel
+    goes back to the TV. A missing signal drops out of the next snapshot. When
+    updates stop, context expires. A manual mode or Guest lock always wins.
+  domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald/viewing_mode.yaml
+  input:
+    target_tvs:
+      name: TVs
+      selector:
+        device: {integration: herald, multiple: true}
+    sources:
+      name: Inputs
+      description: >-
+        Choose at most one of each type. Use an external player for playback,
+        an input select with short keys such as console for source, or an occupancy
+        sensor for present and away. Do not choose Herald's own player.
+      selector:
+        entity: {domain: [media_player, input_select, binary_sensor], multiple: true}
+    source_match:
+      name: Optional exact input name
+      description: With a player and no input select, map this input (for example HDMI 1) to a source key.
+      default: ""
+      selector: {text: {}}
+    source_key:
+      name: Key sent only on a matching input
+      default: console
+      selector: {text: {}}
+    ttl_s:
+      name: Expire after
+      description: Send a full update at half this interval and on every selected change.
+      default: 60
+      selector:
+        number: {min: 10, max: 300, step: 10, mode: slider, unit_of_measurement: s}
+mode: queued
+max: 4
+variables:
+  lifetime: !input ttl_s
+  tvs: !input target_tvs
+  origins: !input sources
+triggers:
+  - trigger: state
+    entity_id: !input sources
+  - trigger: homeassistant
+    event: start
+  - trigger: time_pattern
+    seconds: "/5"
+    id: beat
+conditions:
+  - condition: template
+    value_template: >-
+      {{ tvs | count > 0 and origins | count > 0 and lifetime | int(0) in range(10, 301, 10)
+         and (trigger.id | default('') != 'beat'
+              or (as_timestamp(trigger.now) | int % (lifetime | int // 2)) < 5) }}
+actions:
+  - action: herald.set_viewing_context
+    data:
+      device_id: !input target_tvs
+      entities: !input sources
+      source_match: !input source_match
+      source_key: !input source_key
+      ttl_s: !input ttl_s

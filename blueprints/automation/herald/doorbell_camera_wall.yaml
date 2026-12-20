@@ -4,8 +4,9 @@ blueprint:
     Show 2–4 cameras together or browse them individually on a ring or motion.
     Each trigger restarts the same timer. Optional actions use the camera order below.
     Use Herald integration 0.8.0+ in HA (with Android/Fire TV 0.8.0+, Samsung Tizen 0.3+, or LG webOS 0.1+ receivers).
-    On supported receivers a check means HA finished the steps. Free includes framing and three actions
-    with Dismiss. With up to two actions, you also get Expand. Pro fits four
+    On supported receivers a check means HA finished the steps. Free includes framing and
+    one action with Dismiss. Updated Free TVs keep three actions with Dismiss.
+    Expand appears when there is room. Pro fits four
     actions and both controls, or separate buttons when browsing one camera at a time.
     Navigation comes first so a reply takes a deliberate press.
     A new ring can show the wall while an earlier action continues.

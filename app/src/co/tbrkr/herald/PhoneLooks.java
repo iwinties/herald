@@ -16,6 +16,7 @@ final class PhoneLooks {
         PRO("pro", "This TV has Pro. Phone imports are unlimited."),
         PAID_STYLE("requires_pro", "You can preview this Look. Its effects need Pro to save."),
         SPENT("requires_pro", "You can preview this Look. This TV has used its free phone import."),
+        CAPACITY("requires_pro", "This TV has three saved Looks. Delete one or unlock Pro to save another."),
         FULL("full", "Delete a saved Look to make room, then try again."),
         CONFLICT("conflict", "Choose a different design name in Studio and try again.");
 
@@ -94,6 +95,8 @@ final class PhoneLooks {
         return Json.fields("ok", true, "state", "review", "expires_in", REVIEW_MS / 1000,
                 "access", review.rule.key, "replaces", review.existing != null);
     }
+
+    synchronized void clearPreview() { pending = null; }
 
     synchronized Offer current() {
         if (pending != null) {

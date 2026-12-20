@@ -111,6 +111,38 @@ async def exercise(hass, a, b, root):
             except ValueError:
                 pass
     print("PASS three shared Free replies keep Dismiss, two or Pro also keep Expand")
+    from custom_components.herald import allowances
+    from custom_components.herald.diagnostics import receiver_status
+    import json
+    for scenario in json.loads((Path(__file__).parents[1] / "fixtures/paid_r1.json").read_text())["cases"]:
+        status = a.policy(scenario["baseline"], scenario["license"], scenario["platform"])
+        limits = allowances.resolve(status)
+        assert limits.summary() == scenario["expect"]["allowances_v1"]
+        assert receiver_status(status)["allowances_v1"] == limits.summary()
+        send = {**shared, "camera_controls": replies[:1]}
+        ids = [item["id"] for item in camera_actions.prepare(send, {**a.flags, **status}, monitor=True)["buttons"]]
+        assert ids == (["dismiss", "c0"] if limits.card_buttons == 2 else ["c0", "expand", "dismiss"])
+        if limits.card_buttons == 2:
+            try:
+                camera_actions.prepare(shared, {**a.flags, **status}, monitor=True)
+                raise AssertionError("lost explicit replies")
+            except allowances.Locked as exc:
+                assert "including Dismiss" in str(exc)
+    good = a.policy()
+    for bad in (None, {}, {"baseline": "current"}, dict(good["allowances_v1"], quick_controls=2.0),
+                dict(good["allowances_v1"], rotation=0), dict(good["allowances_v1"], other="private")):
+        source = {**good, "allowances_v1": bad}
+        assert "allowances_v1" not in receiver_status(source)
+        try:
+            allowances.resolve(source)
+            raise AssertionError("malformed allowance was accepted")
+        except allowances.RefreshRequired:
+            pass
+    assert allowances.resolve({}).card_buttons == 3
+    assert allowances.shared_chip_budget({"version": "0.7.3"})
+    assert not allowances.shared_chip_budget({"version": "0.7.4"})
+    assert not allowances.shared_chip_budget({"edition": "tizen", "version": "0.3.0"})
+    print("PASS all 50 receiver allowances, navigation order, safe diagnostics and historical budgets")
     posted, spoken, calls = [], [], []
 
     async def save(call):

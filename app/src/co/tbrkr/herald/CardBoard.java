@@ -14,6 +14,9 @@ final class CardBoard {
     interface Display {
         void changed();
         void loadImage(CardSpec spec);
+        default void realCardRendered() {}
+        default void settingsInterrupted() {}
+        default void scrubPrivate() {}
         default void buttonConfirmed(CardSpec spec, int index, String receipt) {}
     }
 
@@ -21,9 +24,11 @@ final class CardBoard {
         CardSpec spec;
         final long accepted, order;
         String state, reason;
+        long spaceUntil, retryAt;
         Style appearance;
-        long deadline, position, minimumDurationMs;
-        boolean attached, expanded, controls;
+        long deadline, position, minimumDurationMs, waitUntil;
+        boolean quietFallback;
+        boolean attached, expanded, controls, noAutoFocus;
         MonitorSpec monitor;
         int streamIndex, streamDirection = 1;
         /** Epoch ms of the next automatic advance for a rotating monitor; 0 until first shown. */
@@ -64,8 +69,13 @@ final class CardBoard {
             deadline = e.deadline;
             position = e.position;
             minimumDurationMs = e.minimumDurationMs;
+            waitUntil = e.waitUntil;
+            spaceUntil = e.spaceUntil;
+            retryAt = e.retryAt;
+            quietFallback = e.quietFallback;
             attached = e.attached;
             expanded = e.expanded;
+            noAutoFocus = e.noAutoFocus;
             button = e.button;
             shared = e.shared;
         }
@@ -81,7 +91,7 @@ final class CardBoard {
     private static final Comparator<Entry> WEAKEST = Comparator.comparingInt((Entry e) -> e.spec.rank())
             .thenComparingLong(e -> e.order);
     private static final Comparator<Entry> NEXT = Comparator.comparingInt((Entry e) -> -e.spec.rank())
-            .thenComparingLong(e -> e.order);
+            .thenComparingLong(e -> e.position);
 
     private final Map<String, Entry> active = new LinkedHashMap<>();
     private final Settings settings;
@@ -118,6 +128,425 @@ final class CardBoard {
         this.interactive = backend.screenOn();
         this.display = display;
         this.clock = clock;
+        viewing = new ViewingPolicy(null, Entitlements.memory(true), settings::hasCategory, clock, ViewingPolicy::wallMinute, events);
+        tours = new CameraTours(null, Entitlements.memory(true), () -> safeProfiles(backend), settings, () -> viewing.elapsed(), events);
+    }
+
+    private static CameraProfiles safeProfiles(Backend backend) {
+        if (backend == null) return null;
+        try { return backend.cameraProfiles(); }
+        catch (Api.Failure unavailable) { return null; }
+    }
+
+    private ViewingPolicy viewing;
+    private CameraTours tours;
+    private Auth clients;
+    private String activeMode = "normal";
+    private boolean modeChoices, tourChoices, suppressingTourFinish;
+    PanelState panels;
+    private java.util.function.Function<String,String> modeWord = key -> key;
+    synchronized void viewingLabels(java.util.function.Function<String,String> word) { modeWord = word; }
+
+    synchronized void configureViewing(Entitlements access, Auth auth) {
+        viewing = new ViewingPolicy(null, access, settings::hasCategory, clock, ViewingPolicy::wallMinute, events);
+        clients = auth;
+    }
+    synchronized void installViewing(ViewingPolicy policy, Auth auth) {
+        viewing = policy;
+        clients = auth;
+        refreshViewing();
+    }
+    synchronized void configureTours(Entitlements access, Backend backend, Auth auth) {
+        clients = auth;
+        tours = new CameraTours(null, access, () -> safeProfiles(backend), settings, () -> viewing.elapsed(), events);
+        CameraProfiles profiles = safeProfiles(backend);
+        if (profiles != null) profiles.setOnRemoved(this::onCameraRemoved);
+    }
+    synchronized void installTours(CameraTours next, Auth auth) {
+        tours = next;
+        clients = auth;
+    }
+    synchronized CameraTours tours() { return tours; }
+    synchronized void onCameraRemoved(String key) {
+        tick();
+        if (tours != null) tours.onCameraRemoved(this, key);
+    }
+    synchronized void tourStateChanged() { changed(); }
+    synchronized ViewingPolicy viewing() { return viewing; }
+    synchronized boolean guest() { return viewing.guest(); }
+    synchronized boolean silentAudio(boolean urgent) {
+        return guest() || "gaming".equals(activeMode) || "night".equals(activeMode) && !urgent;
+    }
+    synchronized boolean silent(CardSpec spec) {
+        return silentAudio(spec.immediate()) || "cinema".equals(activeMode) && "doorbell".equals(spec.category);
+    }
+    private boolean sensitive(CardSpec s) {
+        return !s.redacted && (s.privateOrigin || s.image != null || s.video != null || s.wall != null
+                || s.web != null || s.voice || "camera".equals(s.category) || "doorbell".equals(s.category)
+                || viewing.privateCategory(s.category) || !ShowcasePolicy.realCard(s.id));
+    }
+
+    private CardSpec anonymous(CardSpec spec) {
+        CardSpec copy = new CardSpec(Json.fields("id", spec.id, "title", "Private alert", "priority", spec.priority,
+                "style", Json.fields("duration", 5, "focus", "never", "sound", "none", "label", "none",
+                        "size", "small", "placement", "top_right")), settings, spec.phoneReply);
+        copy.redacted = true;
+        copy.owner = spec.owner;
+        return copy;
+    }
+
+    synchronized void checkOwner(CardSpec spec) {
+        Entry previous = active.get(spec.id);
+        if (previous != null && previous.monitor != null && previous.monitor.isTour())
+            throw new Api.Failure(409, "monitor conflict");
+        if (previous != null && (previous.waitUntil > 0 || previous.spaceUntil > 0 || groups(previous) || spec.deferred()) && !previous.spec.owner.equals(spec.owner))
+            throw new Api.Failure(409, "card owner conflict");
+    }
+
+    // Local focus belongs to an entry position, never a remotely supplied button or ID.
+    private long reading = -1;
+    private Map<String,Object> layoutPreset;
+    synchronized Map<String,Object> safeArea() { return layoutPreset; }
+    synchronized boolean needsSafePlacement(Entry e) {
+        return e.monitor == null && (layoutPreset != null || e.spec.deferred() || e.waitUntil > 0);
+    }
+
+    private boolean groups(Entry e) {
+        return layoutPreset != null && Boolean.TRUE.equals(layoutPreset.get("stack")) &&
+                e.monitor == null && e.spec.holdable() && !e.spec.immediate() && !e.spec.phoneReply &&
+                !e.spec.owner.isEmpty() && ShowcasePolicy.realCard(e.spec.id);
+    }
+    private boolean together(Entry a, Entry b) {
+        return groups(a) && groups(b) && a.spec.owner.equals(b.spec.owner) && a.spec.category.equals(b.spec.category);
+    }
+    private boolean ready(Entry e) {
+        if ("showing".equals(e.state)) return true;
+        if (!"queued".equals(e.state) || e.retryAt > viewing.elapsed()) return false;
+        if (e.waitUntil == 0 || e.attached) return true;
+        String p = viewing.playback();
+        return "paused".equals(p) || "stopped".equals(p) && !"on_pause".equals(e.spec.delivery);
+    }
+
+    synchronized int stackCount(Entry top) {
+        int count = 0;
+        if (groups(top)) for (Entry e : active.values())
+            if (e != top && "queued".equals(e.state) && together(top, e) && ready(e)) count++;
+        return count;
+    }
+    synchronized boolean pill(Entry e) {
+        return "gaming".equals(activeMode) && e.monitor == null && e.position != reading;
+    }
+    synchronized boolean reading(Entry e) { return e.position == reading; }
+    synchronized boolean reading() { return reading >= 0; }
+    private List<Entry> activity() {
+        List<Entry> items = new ArrayList<>();
+        for (Entry top : in("showing")) {
+            if (top.monitor != null || !(pill(top) || reading(top) || stackCount(top) > 0)) continue;
+            items.add(top);
+            for (Entry e : in("queued")) if (together(top, e) && ready(e)) items.add(e);
+        }
+        items.sort(NEXT);
+        return items;
+    }
+    synchronized int blockedCount() {
+        int count = 0;
+        for (Entry e : active.values()) if ("no_safe_slot".equals(e.reason)) count++;
+        return count;
+    }
+    synchronized String activityLabel() {
+        if (!hudOpen || guest()) return null;
+        List<Entry> items = activity();
+        if (items.isEmpty()) return null;
+        for (int i = 0; i < items.size(); i++) if (reading(items.get(i)))
+            return "Activity " + (i + 1) + "/" + items.size() + (items.size() > 1 ? " · Next" : " · Back");
+        return "Activity · " + items.size();
+    }
+
+    // '@' is outside the wire key alphabet. Local rows never enter the chip store or its action queue.
+    static Map<String,Object> localRow(String id, String label, String action) {
+        Map<String,Object> row = Json.fields("id", id, "text", label, "color", "#FFFFFF", "icon", "none",
+                "position", "top", "priority", "high", "visibility", "on_demand");
+        if (action != null) row.put("button", Json.fields("id", "open", "label", action));
+        return row;
+    }
+    synchronized List<Map<String,Object>> withLocalRows(List<Map<String,Object>> rows) {
+        if (!hudOpen || guest()) return rows;
+        List<Map<String,Object>> result = new ArrayList<>(rows);
+        if (tourChoices && tours != null) {
+            result.clear();
+            String activeTourId = tours.activeId();
+            if (!activeTourId.isEmpty()) {
+                String st = tours.activeState();
+                if ("running".equals(st)) result.add(localRow("@tour.pause", "Pause · " + tours.activeLabel(), "Pause"));
+                else if ("paused".equals(st) && tours.paid()) result.add(localRow("@tour.resume", "Resume · " + tours.activeLabel(), "Resume"));
+                result.add(localRow("@tour.prev", "Previous camera", "Prev"));
+                result.add(localRow("@tour.next", "Next camera", "Next"));
+                result.add(localRow("@tour.stop", "Stop · " + tours.activeLabel(), "Stop"));
+            }
+            if (tours.paid() && !tours.activeIsDynamic()) {
+                for (CameraTours.Tour t : tours.catalog()) {
+                    result.add(localRow("@tour.start." + t.id + "." + tours.revision(), t.name,
+                            t.id.equals(activeTourId) ? "Restart" : "Start"));
+                    result.add(localRow("@tour.test." + t.id + "." + tours.revision(), t.name + " · Test", "12s"));
+                }
+            }
+            result.add(localRow("@tour.back", "Back", "HUD"));
+            return result;
+        }
+        if (viewing.paid()) {
+            Map<String,Object> s = viewing.state("");
+            if (modeChoices) {
+                result.clear();
+                for (String m : java.util.Arrays.asList("normal", "auto", "cinema", "gaming", "night", "guest"))
+                    result.add(localRow("@mode." + m + "." + s.get("revision"), modeWord.apply(m),
+                            modeWord.apply("guest".equals(m) ? "hide" : "choose")));
+                return result;
+            }
+            if (panels != null && panels.rows(result)) return result;
+            result.add(localRow("@viewing", modeWord.apply((String)s.get("mode")) + " · " +
+                    modeWord.apply((String)s.get("mode_source")), modeWord.apply(
+                    Boolean.TRUE.equals(s.get("context_active")) ? "fresh" : "stale")));
+        }
+        if (tours != null && tours.hasHudContent(false)) {
+            if (!tours.activeId().isEmpty()) {
+                result.add(localRow("@tours", "Tour · " + tours.activeLabel() + " · " + tours.activeState(), "Controls"));
+            } else {
+                result.add(localRow("@tours", "Tours · " + tours.count(), "Start"));
+            }
+        }
+        String label = activityLabel();
+        if (label != null) result.add(localRow("@activity", label, "View one alert at a time · Back to collapse"));
+        int count = blockedCount();
+        if (count > 0) result.add(localRow("@pending", "Waiting for space · " + count, null));
+        return result;
+    }
+    synchronized boolean localAction(String key) {
+        if (!hudOpen || guest()) return false;
+        if ("@activity".equals(key)) return nextActivity();
+        if (tours != null && (key.equals("@tours") || key.startsWith("@tour."))) {
+            return localTourAction(key);
+        }
+        if (!viewing.paid()) return false;
+        if (key.startsWith("@panel") && !modeChoices && panels != null) return panels.press(key);
+        if ("@viewing".equals(key) && !modeChoices) {
+            tourChoices = false;
+            modeChoices = true;
+            changed();
+            return true;
+        }
+        if (!modeChoices) return false;
+        Object revision = viewing.state("").get("revision");
+        modeChoices = false;
+        for (String m : ViewingPolicy.MODES) if (("@mode." + m + "." + revision).equals(key)) {
+            try {
+                viewing.put(Json.fields("selection", m, "revision", revision));
+                tick();
+                changed();
+                return true;
+            } catch (Api.Failure failed) { break; }
+        }
+        changed();
+        return false;
+    }
+    private boolean localTourAction(String key) {
+        if ("@tours".equals(key)) {
+            if (!tours.hasHudContent(false)) return false;
+            modeChoices = false;
+            tourChoices = true;
+            changed();
+            return true;
+        }
+        if ("@tour.back".equals(key)) {
+            tourChoices = false;
+            changed();
+            return true;
+        }
+        try {
+            if (key.startsWith("@tour.start.") || key.startsWith("@tour.test.")) {
+                if (!tourChoices) return false;
+                String[] parts = key.split("\\.", -1);
+                if (parts.length != 4 || !String.valueOf(tours.revision()).equals(parts[3])) {
+                    changed();
+                    return false;
+                }
+                tours.run(Json.fields("id", parts[2], "action", parts[1]), null, this);
+                tourChoices = false;
+                changed();
+                return true;
+            }
+            String activeId = tours.activeId();
+            if (activeId.isEmpty()) { tourChoices = false; changed(); return false; }
+            if ("@tour.pause".equals(key)) {
+                tours.run(Json.fields("id", activeId, "action", "pause"), null, this);
+                changed();
+                return true;
+            }
+            if ("@tour.resume".equals(key)) {
+                tours.run(Json.fields("id", activeId, "action", "resume"), null, this);
+                changed();
+                return true;
+            }
+            if ("@tour.prev".equals(key)) {
+                tours.run(Json.fields("id", activeId, "action", "previous"), null, this);
+                changed();
+                return true;
+            }
+            if ("@tour.next".equals(key)) {
+                tours.run(Json.fields("id", activeId, "action", "next"), null, this);
+                changed();
+                return true;
+            }
+            if ("@tour.stop".equals(key)) {
+                tours.run(Json.fields("id", activeId, "action", "stop"), null, this);
+                tourChoices = false;
+                changed();
+                return true;
+            }
+        } catch (Api.Failure refused) {
+            tourChoices = false;
+            changed();
+            return false;
+        }
+        return false;
+    }
+
+    // Switch without finishing the previous card. Reading does not buy a new display duration.
+    private void reveal(Entry target) {
+        if (!"queued".equals(target.state) || !ready(target)) return;
+        for (Entry top : in("showing")) if (together(top, target)) {
+            withdraw(top);
+            Decision decision = new Decision();
+            decision.admit(target, target, interactive);
+            run(decision.changes);
+            return;
+        }
+    }
+    synchronized boolean nextActivity() {
+        tick();
+        if (!hudOpen || guest()) return false;
+        List<Entry> items = activity();
+        if (items.isEmpty()) return false;
+        int i = 0;
+        while (i < items.size() && !reading(items.get(i))) i++;
+        if (i == 0 && items.size() == 1) return collapseActivity();
+        Entry next = items.get(i == items.size() ? 0 : (i + 1) % items.size());
+        reveal(next);
+        Entry live = active.get(next.spec.id);
+        if (live == null || !"showing".equals(live.state)) return false;
+        reading = live.position;
+        changed();
+        return true;
+    }
+    synchronized boolean collapseActivity() {
+        if (!reading()) return false;
+        List<Entry> items = activity();
+        reading = -1;
+        for (Entry item : items) {
+            if (!groups(item)) continue;
+            boolean first = true;
+            for (Entry other : items) {
+                if (other == item) break;
+                if (together(item, other)) { first = false; break; }
+            }
+            if (first) reveal(item);
+        }
+        changed();
+        return true;
+    }
+
+    synchronized void noSafeSlot(CardSpec spec) {
+        Entry e = active.get(spec.id);
+        if (e == null || e.spec != spec || !"showing".equals(e.state) || !needsSafePlacement(e)) return;
+        if (in("queued").size() >= 32) { finish(e, "skipped", "no_safe_slot"); return; }
+        if (!e.attached) {
+            if (e.spaceUntil == 0) e.spaceUntil = viewing.elapsed() + spec.waitSeconds * 1000L;
+            e.deadline = Long.MAX_VALUE;
+        }
+        if (reading(e)) reading = -1;
+        e.reason = "no_safe_slot";
+        e.retryAt = viewing.elapsed() + 1000;
+        withdraw(e);
+    }
+
+    private void refreshViewing() {
+        if (clients != null) viewing.checkPublisher(clients::mayPublish);
+        backend.refreshViewing(viewing);
+        String next = viewing.mode();
+        Map<String,Object> preset = viewing.preset(next);
+        boolean switched = !next.equals(activeMode) || !java.util.Objects.equals(preset, layoutPreset);
+        if (switched) reading = -1;
+        layoutPreset = preset;
+        activeMode = next;
+        if (guest()) {
+            if (switched) display.scrubPrivate();
+            last = null;
+            camera = null;
+            cameraOrder = -1;
+            details.clear();
+            pending.clear();
+            if (hudOpen || hudPaused) closeHud();
+            if (tours != null) tours.tick(this);
+            for (Entry entry : new ArrayList<>(active.values()))
+                if (entry.monitor != null || sensitive(entry.spec))
+                    finish(entry, "skipped", "privacy");
+        }
+        if (!switched) return;
+        if (silentAudio(false)) backend.silenceForViewing();
+        for (Entry entry : active.values()) {
+            if (!"showing".equals(entry.state)) continue;
+            appearance(entry);
+            if ("night".equals(next) && !entry.spec.sticky())
+                entry.deadline = Math.min(entry.deadline, clock.getAsLong() + 6000L);
+        }
+        changed();
+    }
+
+    private void appearance(Entry e) {
+        Map<String,Object> s = e.spec.style.fields;
+        boolean night = "night".equals(activeMode)
+                || night(settings.display(), clock.getAsLong()) && "dim".equals(s.get("night"));
+        boolean gaming = "gaming".equals(activeMode);
+        boolean compact = gaming || e.quietFallback || "cinema".equals(activeMode) && "doorbell".equals(e.spec.category);
+        Map<String,Object> patch = Json.fields();
+        if (night) patch.putAll(Json.fields("opacity", 5 * Math.round((int)s.get("opacity") * .6f / 5),
+                "size", smaller(s.get("size")), "text_size", smaller(s.get("text_size"))));
+        if (compact) {
+            patch.putAll(Json.fields("size", "small", "placement", "top_right", "focus", "never"));
+            e.expanded = false;
+        }
+        if (gaming) patch.put("corner", "pill");
+        e.spec.forceMute = compact || silent(e.spec) || (e.monitor != null && e.monitor.isTour());
+        if (e.spec.forceMute) patch.putAll(Json.fields("audio_focus", "none", "sound", "none",
+                "focus_while_shown", false, "video_sound", "off"));
+        e.appearance = patch.isEmpty() ? e.spec.style : e.spec.style.merge(patch, "style");
+    }
+
+    // Evaluated only after privacy, ownership and the existing screen and quiet guards.
+    private boolean waitForPlayer(Entry e, Entry previous) {
+        CardSpec s = e.spec;
+        if (e.attached || s.immediate() || !s.holdable() || "now".equals(s.delivery)) return false;
+        String player = viewing.playback();
+        if (e.waitUntil == 0) {
+            if (s.delivery == null) {
+                if (!"cinema".equals(activeMode)) return false;
+                if (player == null) { e.quietFallback = true; appearance(e); return false; }
+                if (!"playing".equals(player)) return false;
+            } else if (player == null && (previous == null || previous.waitUntil == 0)) {
+                throw new Api.Failure(409, "playback unavailable");
+            }
+            e.waitUntil = viewing.elapsed() + 1000L * s.waitSeconds;
+            if (previous != null && previous.waitUntil > 0) {
+                e.waitUntil = Math.min(e.waitUntil, previous.waitUntil);
+                e.position = previous.position;
+            }
+            e.deadline = Long.MAX_VALUE;
+        }
+        return !"paused".equals(player) && ("on_pause".equals(s.delivery) || !"stopped".equals(player));
+    }
+
+    private long duration(Entry e) {
+        long ms = Math.max(e.minimumDurationMs, 1000L * (int)e.spec.style.fields.get("duration"));
+        return "night".equals(activeMode) ? Math.min(ms, 6000L) : ms;
     }
 
     private int setting(String key) { return (int) settings.display().get(key); }
@@ -131,6 +560,7 @@ final class CardBoard {
 
     /** Redraws, and tells each paired client which of its camera tokens no card can use any more. */
     private void changed() {
+        if (interruptsSettings()) display.settingsInterrupted();
         if (holding == 0) settled();
         display.changed();
     }
@@ -154,8 +584,8 @@ final class CardBoard {
         Map<String, String> want = new LinkedHashMap<>();
         for (Entry e : active.values()) {
             if (!"showing".equals(e.state) || !(e.attached || focusHeld.containsKey(e.spec.id))) continue;
-            Object mode = e.spec.style.fields.get("audio_focus");
-            if (Boolean.TRUE.equals(e.spec.style.fields.get("focus_while_shown")) && !"none".equals(mode))
+            Object mode = e.appearance.fields.get("audio_focus");
+            if (Boolean.TRUE.equals(e.appearance.fields.get("focus_while_shown")) && !"none".equals(mode))
                 want.put(e.spec.id, (String) mode);
         }
         for (Map.Entry<String, String> held : new ArrayList<>(focusHeld.entrySet())) {
@@ -208,6 +638,7 @@ final class CardBoard {
     }
 
     private String eligibility(Entry e, boolean screenOn) {
+        if (guest() && sensitive(e.spec)) return "privacy";
         if (!screenOn) return e.spec.sticky() ? "waiting" : "screen_off";
         Map<String, Object> s = e.spec.style.fields;
         boolean night = night(settings.display(), clock.getAsLong());
@@ -218,17 +649,12 @@ final class CardBoard {
             if (night && "hide".equals(s.get("night"))) return "night";
             if ("skip".equals(s.get("over_playback")) && backend.soundPlaying()) return "over_playback";
         }
-        e.appearance = e.spec.style;
-        if (night && "dim".equals(s.get("night"))) {
-            int opacity = 5 * Math.round((int) s.get("opacity") * .6f / 5);
-            e.appearance = e.spec.style.merge(Json.fields("opacity", opacity, "size", smaller(s.get("size")),
-                    "text_size", smaller(s.get("text_size"))), "style");
-        }
+        appearance(e);
         return "showing";
     }
 
     private static String smaller(Object value) {
-        if ("xlarge".equals(value)) return "large";
+        if ("xlarge".equals(value) || "full".equals(value)) return "large";
         if ("large".equals(value)) return "medium";
         return "small";
     }
@@ -236,7 +662,7 @@ final class CardBoard {
     private void event(Entry e, String type, Map<String, Object> fields) {
         fields.put("id", e.spec.id);
         cameraEvent(e, "card." + type, fields);
-        last = Json.fields("id", e.spec.id, "category", e.spec.category, "state", e.state);
+        if (!guest()) last = Json.fields("id", e.spec.id, "category", e.spec.category, "state", e.state);
     }
 
     private void finish(Entry e, String state, String reason) {
@@ -245,6 +671,7 @@ final class CardBoard {
 
     private void finish(Entry e, String state, String reason, long until) {
         active.remove(e.spec.id);
+        if (reading(e)) reading = -1;
         e.state = state;
         e.reason = reason;
         e.deadline = until;
@@ -253,7 +680,10 @@ final class CardBoard {
             camera.put("state", state);
             camera.put("reason", reason);
         }
-        remember(e);
+        if (!guest()) remember(e);
+        if (tours != null && !suppressingTourFinish && e.monitor != null && e.monitor.isTour()) {
+            tours.onTourCardFinished(e.spec.id, reason);
+        }
         event(e, state, Json.fields("reason", reason));
         changed();
     }
@@ -326,10 +756,23 @@ final class CardBoard {
             List<Entry> victims = new ArrayList<>();
             List<Entry> visible = in(view, "showing");
             visible.remove(old);
+            if (old != null && !reconsider && together(e, old)) {
+                e.position = old.position;
+                e.spaceUntil = old.spaceUntil;
+                e.retryAt = old.retryAt;
+                if (e.retryAt > 0) e.reason = old.reason;
+            }
+            if ("showing".equals(state) && (waitForPlayer(e, old) || e.retryAt > viewing.elapsed()
+                    || (e.waitUntil > 0 || e.spaceUntil > 0) && visible.size() >= setting("max_visible"))) state = "queued";
             if ("showing".equals(state)) {
                 Object mode = e.spec.style.fields.get("stacking");
+                boolean urgent = layoutPreset != null && e.spec.immediate();
+                if (urgent || "queue".equals(mode) && e.spec.immediate()
+                        && (e.spec.urgent || e.spec.deferred() || !"normal".equals(activeMode))) mode = "stack";
                 for (Entry v : visible) {
                     if (!v.spec.category.equals(e.spec.category)) continue;
+                    if (together(e, v)) { state = "queued"; break; }
+                    if (groups(e) && groups(v)) continue;
                     if ("queue".equals(mode) || "replace".equals(mode) && v.spec.rank() == 3 && e.spec.rank() < 3) {
                         state = "queued";
                         break;
@@ -340,26 +783,61 @@ final class CardBoard {
                     visible.removeAll(victims);
                     visible.sort(WEAKEST);
                     while (visible.size() >= setting("max_visible")) {
-                        Entry weakest = visible.remove(0);
-                        if (weakest.spec.rank() == 3) { state = "queued"; break; }
+                        Entry weakest = null;
+                        boolean isTour = e.monitor != null && e.monitor.isTour();
+                        for (Entry candidate : visible) {
+                            if (isTour && (candidate.monitor != null || reading(candidate) || candidate.spec.rank() == 3)) continue;
+                            if (urgent && (candidate.monitor != null || candidate.spec.immediate()
+                                    || reading(candidate) || candidate.spec == focusOwner())) continue;
+                            weakest = candidate;
+                            break;
+                        }
+                        if (isTour && weakest == null) throw new Api.Failure(409, "monitor conflict");
+                        if (weakest == null || urgent && in(view, "queued").size() >= 32) {
+                            e.reason = "no_safe_slot";
+                            if (e.spaceUntil == 0) e.spaceUntil = viewing.elapsed() + e.spec.waitSeconds * 1000L;
+                            state = "queued";
+                            break;
+                        }
+                        visible.remove(weakest);
+                        if (weakest.spec.rank() == 3) {
+                            if (isTour) throw new Api.Failure(409, "monitor conflict");
+                            state = "queued";
+                            break;
+                        }
                         victims.add(weakest);
                     }
                 }
             }
+            if ("queued".equals(state) && groups(e) && e.spaceUntil == 0 && !e.attached) {
+                e.spaceUntil = viewing.elapsed() + e.spec.waitSeconds * 1000L;
+                e.deadline = Long.MAX_VALUE;
+            }
             if ("queued".equals(state) || "waiting".equals(state)) {
                 List<Entry> peers = in(view, state);
                 peers.remove(old);
+                if ("queued".equals(state)) for (Entry preparing : visible)
+                    if (preparing.waitUntil > 0) peers.add(preparing);
                 if (peers.size() >= ("waiting".equals(state) ? 16 : 32)) throw new Api.Failure(429, "too many cards");
                 victims.clear();
             }
-            boolean update = !reconsider && old != null && "showing".equals(old.state)
+            boolean update = !reconsider && e.waitUntil == 0 && old != null && "showing".equals(old.state)
                     && "showing".equals(state) && e.spec.category.equals(old.spec.category);
             if (reconsider && "queued".equals(state) && state.equals(old.state)) return;
             String id = e.spec.id;
             view.remove(id);
             changes.add(() -> { active.remove(id); details.remove(id); });
             for (Entry v : victims) {
-                if (v.monitor == null || !v.monitor.withHud) end(v, "ended", "replaced");
+                if (layoutPreset != null && e.spec.immediate() && !v.spec.immediate() && v.monitor == null
+                        && in(view, "queued").size() < 32) {
+                    Entry yielded = new Entry(v);
+                    yielded.state = "queued";
+                    yielded.spec = v.spec.withId(v.spec.id);
+                    if (!v.attached && yielded.spaceUntil == 0)
+                        yielded.spaceUntil = viewing.elapsed() + v.spec.waitSeconds * 1000L;
+                    view.put(v.spec.id, yielded);
+                    changes.add(() -> { active.put(v.spec.id, yielded); changed(); });
+                } else if (v.monitor == null || !v.monitor.withHud) end(v, "ended", "replaced");
                 else {
                     Entry hidden = new Entry(v);
                     boolean wasExpanded = v.expanded;
@@ -377,8 +855,7 @@ final class CardBoard {
             }
             e.state = state;
             if ("showing".equals(state)) {
-                if (!e.spec.sticky()) e.deadline = clock.getAsLong() + Math.max(e.minimumDurationMs,
-                        1000L * (int)e.spec.style.fields.get("duration"));
+                if (!e.spec.sticky() && e.waitUntil == 0 && e.spaceUntil == 0 && !e.attached) e.deadline = clock.getAsLong() + duration(e);
                 if (update) {
                     e.position = old.position;
                     e.attached = old.attached;
@@ -388,6 +865,8 @@ final class CardBoard {
             view.put(id, admitted);
             changes.add(() -> {
                 active.put(id, admitted);
+                if ("showing".equals(admitted.state) && (admitted.waitUntil > 0 || admitted.spaceUntil > 0) && admitted.spec.image != null
+                        && !admitted.spec.image.containsKey("icon")) display.loadImage(admitted.spec);
                 if (cameraOrder == admitted.order) {
                     camera.put("state", admitted.state);
                     if (update && admitted.attached) camera.put("reused_window", true);
@@ -416,16 +895,19 @@ final class CardBoard {
         return new LinkedHashMap<>(transition.answer);
     }
 
-    synchronized Transition prepare(CardSpec spec, long minimumDurationMs) {
+    synchronized Transition prepare(CardSpec input, long minimumDurationMs) {
         tick();
-        if (!backend.overlayAllowed()) throw new Api.Failure(409, "overlay not allowed");
+        checkOwner(input);
+        if (input.deferred() && !viewing.paid()) throw new Api.Failure(402, "Herald Pro required for deferred delivery");
+        CardSpec spec = guest() && sensitive(input) && input.rank() >= 2 ? anonymous(input) : input;
+        if (!backend.overlayAllowed() && !(guest() && sensitive(spec))) throw new Api.Failure(409, "overlay not allowed");
         Entry old = active.get(spec.id);
         Entry e = new Entry(spec, clock.getAsLong(), serial + 1, setting("sticky_cap"));
         e.minimumDurationMs = minimumDurationMs;
         Decision decision = new Decision();
         decision.changes.add(() -> { serial = e.order; pending.remove(spec.id); });
         decision.changes.add(() -> {
-            if (spec.video != null) {
+            if (spec.video != null && !guest()) {
                 cameraOrder = e.order;
                 camera = Json.fields("state", e.state, "preview", spec.image == null ? "none" : "offered",
                         "timestamped_preview", spec.previewTimestamp > 0);
@@ -435,7 +917,7 @@ final class CardBoard {
             }
         });
         decision.admit(e, old, interactive);
-        if (spec.image != null && !spec.image.containsKey("icon") && decision.view.containsKey(spec.id))
+        if (e.waitUntil == 0 && e.spaceUntil == 0 && spec.image != null && !spec.image.containsKey("icon") && decision.view.containsKey(spec.id))
             decision.changes.add(() -> display.loadImage(spec));
         if (old != null && "showing".equals(old.state)) decision.promoteQueued();
         Entry result = decision.view.get(spec.id);
@@ -491,15 +973,30 @@ final class CardBoard {
 
     synchronized void attached(CardSpec spec, long addedAt) {
         Entry e = active.get(spec.id);
-        if (!owns(spec) || !"showing".equals(e.state) || e.attached) return;
+        if (!owns(spec) || !"showing".equals(e.state)) return;
+        if (e.attached) { e.reason = null; e.retryAt = 0; return; }
+        e.reason = null;
+        e.retryAt = 0;
+        if (e.waitUntil > 0 || e.spaceUntil > 0) {
+            if (expiredHold(e)) return;
+            e.spaceUntil = 0;
+            e.waitUntil = 0;
+            if (!spec.sticky()) e.deadline = clock.getAsLong() + duration(e);
+            else {
+                Object override = spec.style.fields.get("sticky_cap");
+                int cap = override instanceof Integer ? (int)override : setting("sticky_cap");
+                if (cap > 0) e.deadline = clock.getAsLong() + cap * 1000L;
+            }
+        }
         e.attached = true;
+        if (!guest() && ShowcasePolicy.realCard(spec.id)) display.realCardRendered();
         changed();
         long ms = Math.max(0, addedAt - e.accepted);
         if (cameraOrder == e.order) camera.putIfAbsent("display_ms", ms);
         event(e, "shown", Json.fields("category", spec.category, "ms", ms));
-        String sound = (String) spec.style.fields.get("sound");
-        if (!sound.equals("none")) backend.playCardSound(sound, (int) spec.style.fields.get("sound_volume"),
-                (String) spec.style.fields.get("audio_focus"));
+        String sound = (String) e.appearance.fields.get("sound");
+        if (!sound.equals("none")) backend.playCardSound(sound, (int) e.appearance.fields.get("sound_volume"),
+                (String) e.appearance.fields.get("audio_focus"));
     }
 
     synchronized void failed(CardSpec spec) {
@@ -576,7 +1073,20 @@ final class CardBoard {
             }
         }
         cameraEvent(e, "card.media", fields);
+        if (tours != null && e.monitor != null && e.monitor.isTour() && !e.monitor.tourTest) {
+            tours.onFeedOutcome(this, e.spec.id, e.streamIndex, state);
+        }
         return ms;
+    }
+
+    /** Records that the visible feed's first frame was served by a warm standby player. */
+    synchronized void videoWarmHit(CardSpec spec, boolean wasReady) {
+        Entry e = active.get(spec.id);
+        if (e == null || e.spec != spec || !"showing".equals(e.state)) return;
+        if (cameraOrder == e.order && camera != null) {
+            camera.put("warm_hit", true);
+            camera.put("warm_ready", wasReady);
+        }
     }
 
     boolean pauseToUseButtons() {
@@ -586,9 +1096,15 @@ final class CardBoard {
     synchronized CardSpec focusOwner() {
         if (!interactive || pauseToUseButtons()) return null;
         Entry newest = null, selected = null, expanded = null;
+        if (reading() && hudOpen) for (Entry e : active.values())
+            if (reading(e) && usable(e)) return e.spec;
         for (Entry e : active.values()) {
             if (!usable(e) || e.order <= releasedThrough && e.order != selectedOrder) continue;
-            if (newest == null || e.order > newest.order) newest = e;
+            if (e.noAutoFocus && e.order != selectedOrder) continue;
+            if (pill(e) || layoutPreset != null && hudOpen && e.monitor == null) continue;
+            if ("never".equals(e.appearance.fields.get("focus")) && e.order != selectedOrder) continue;
+            // In a safe layout the first active control keeps focus until deliberate navigation or removal.
+            if (newest == null || (layoutPreset != null ? e.position < newest.position : e.order > newest.order)) newest = e;
             if (e.expanded && (expanded == null || e.order > expanded.order)) expanded = e;
             if (e.order == selectedOrder) selected = e;
         }
@@ -598,7 +1114,7 @@ final class CardBoard {
                 return newest.spec;
             return expanded.spec;
         }
-        if (selected != null && newest.order <= newestAtSelection) return selected.spec;
+        if (selected != null && (layoutPreset != null || newest.order <= newestAtSelection)) return selected.spec;
         return newest == null ? null : newest.spec;
     }
 
@@ -614,6 +1130,11 @@ final class CardBoard {
     }
 
     synchronized boolean hudOpen() { return hudOpen; }
+    synchronized boolean interruptsSettings() {
+        if (guest() || hudOpen || hudPaused) return true;
+        for (Entry e : active.values()) if (!"hidden".equals(e.state)) return true;
+        return false;
+    }
 
     /** This spec is a monitor's card on screen now: its failed feed retries instead of staying ended. */
     synchronized boolean showingMonitor(CardSpec spec) {
@@ -631,6 +1152,7 @@ final class CardBoard {
 
     /** The chips to draw now: each chip's own visibility, or the TV's chip policy when it has none. */
     synchronized List<Map<String,Object>> visibleChips(List<Map<String,Object>> rows, String policy, boolean attachedCard) {
+        if (guest()) return java.util.Collections.emptyList();
         boolean dnd = !hudOpen && Boolean.TRUE.equals(settings.display().get("dnd"));
         List<Map<String,Object>> shown = new ArrayList<>();
         for (Map<String,Object> row : rows) {
@@ -645,10 +1167,13 @@ final class CardBoard {
     }
 
     private boolean hudContent(Entry monitor) {
-        return monitor != null || Boolean.TRUE.equals(settings.display().get("clock_enabled")) || backend.hasHudChips();
+        return panels != null && panels.visible() || !activity().isEmpty() || blockedCount() > 0 || monitor != null
+                || Boolean.TRUE.equals(settings.display().get("clock_enabled")) || backend.hasHudChips()
+                || (tours != null && tours.hasHudContent(guest()));
     }
 
     private String hudHardBlocker(Entry monitor) {
+        if (guest()) return "privacy";
         if (!interactive) return "screen off";
         if (!backend.overlayAllowed()) return "overlay not allowed";
         if (backend.pairingVisible() || pauseToUseButtons()) return "HUD focus unavailable";
@@ -661,7 +1186,7 @@ final class CardBoard {
                 return true;
         }
         CardSpec owner = focusOwner();
-        if (owner == null || (monitor != null && monitor.spec == owner)) return false;
+        if (owner == null || (monitor != null && monitor.spec == owner) || reading(active.get(owner.id))) return false;
         if (hudOpen && hudFocusOrder >= 0) {
             Entry focused = active.get(owner.id);
             if (focused != null && focused.order == hudFocusOrder && focused.monitor != null && !focused.expanded) {
@@ -723,8 +1248,11 @@ final class CardBoard {
     }
 
     private void closeHud() {
+        collapseActivity();
         boolean wasOpen = hudOpen;
         boolean was = hudOpen || hudPaused;
+        modeChoices = false;
+        tourChoices = false;
         hudOpen = false;
         hudPaused = false;
         hudPausedExpanded = false;
@@ -741,8 +1269,11 @@ final class CardBoard {
 
     private void pauseHud() {
         if (!hudOpen) return;
+        collapseActivity();
         Entry e = hudMonitor();
         hudPausedExpanded = hudPausedExpanded || (e != null && "showing".equals(e.state) && e.expanded);
+        modeChoices = false;
+        tourChoices = false;
         hudOpen = false;
         hudPaused = true;
         hudFocusOrder = -1;
@@ -808,6 +1339,8 @@ final class CardBoard {
 
     private Map<String,Object> placeMonitor(MonitorSpec monitor) {
         CardSpec first = monitor.streams.get(monitor.initialIndex);
+        checkOwner(first);
+        if (guest()) return post(first);
         if (monitor.motionOwner != null) {
             tick();
             // Even a concurrent manual post after an HA lookup wins over automatic creation.
@@ -860,6 +1393,111 @@ final class CardBoard {
         return reply;
     }
 
+    boolean screenIsOn() { return interactive; }
+    boolean overlayAllowed() { return backend.overlayAllowed(); }
+    boolean hasActiveCard(String id) { return id != null && active.containsKey(id); }
+    boolean hasOrdinaryEntry(String id) {
+        if (id == null) return false;
+        Entry e = active.get(id);
+        return pending.containsKey(id) || (e != null && (e.monitor == null || !e.monitor.isTour()));
+    }
+    boolean ownerActive(String ownerId) {
+        return clients == null || clients.localClients().stream().anyMatch(c -> c.opaqueId().equals(ownerId));
+    }
+    int tourStreamIndex(String id) {
+        Entry e = id == null ? null : active.get(id);
+        return e == null ? 0 : e.streamIndex;
+    }
+
+    void checkTourSlot(String replacingCardId, boolean test) {
+        int visible = 0;
+        int evictable = 0;
+        for (Entry e : active.values()) {
+            if (!"showing".equals(e.state)) continue;
+            if (replacingCardId != null && replacingCardId.equals(e.spec.id)) continue;
+            visible++;
+            if (e.monitor == null && e.spec.rank() < 3 && !reading(e)) evictable++;
+        }
+        if (visible >= setting("max_visible") && evictable == 0) {
+            throw new Api.Failure(409, "monitor conflict");
+        }
+    }
+
+    void installTourMonitor(String replacingCardId, MonitorSpec monitor) {
+        holding++;
+        try {
+            Entry prev = replacingCardId == null ? null : active.get(replacingCardId);
+            if (prev != null && (prev.monitor == null || !prev.monitor.isTour()))
+                throw new Api.Failure(409, "monitor conflict");
+            CardSpec first = monitor.streams.get(monitor.initialIndex);
+            Entry e = new Entry(first, clock.getAsLong(), serial + 1, setting("sticky_cap"));
+            e.monitor = monitor;
+            e.streamIndex = monitor.initialIndex;
+            e.noAutoFocus = true;
+            Decision decision = new Decision();
+            if (prev != null) decision.view.remove(prev.spec.id);
+            decision.changes.add(() -> { serial = e.order; pending.remove(first.id); });
+            decision.changes.add(() -> {
+                if ((first.video != null || first.wall != null) && !guest()) {
+                    cameraOrder = e.order;
+                    camera = Json.fields("state", e.state, "preview", first.image == null ? "none" : "offered",
+                            "timestamped_preview", first.previewTimestamp > 0);
+                }
+            });
+            decision.admit(e, null, interactive);
+            if (!"showing".equals(e.state)) throw new Api.Failure(409, "monitor conflict");
+            e.deadline = Long.MAX_VALUE;
+            // All checks completed. Only now may the current tour lose its players.
+            if (prev != null) {
+                suppressingTourFinish = true;
+                try {
+                    finish(prev, "ended", "replaced");
+                } finally {
+                    suppressingTourFinish = false;
+                }
+            }
+            if (first.image != null && !first.image.containsKey("icon") && decision.view.containsKey(first.id))
+                decision.changes.add(() -> display.loadImage(first));
+            run(decision.changes);
+            Entry live = active.get(first.id);
+            if (live == null || live.spec != first || !"showing".equals(live.state)) {
+                throw new Api.Failure(409, "monitor conflict");
+            }
+            live.monitor = monitor;
+            live.streamIndex = monitor.initialIndex;
+            live.noAutoFocus = true;
+            if (!monitor.tourTest) lastMonitor = live.order;
+            changed();
+            reconcileHud();
+        } finally {
+            if (--holding == 0) settled();
+        }
+    }
+
+    void removeTourMonitor(String cardId, String stopReason) {
+        if (cardId == null) return;
+        Entry e = active.get(cardId);
+        if (e == null || e.monitor == null || !e.monitor.isTour()) return;
+        suppressingTourFinish = true;
+        try {
+            finish(e, "ended", stopReason);
+        } finally {
+            suppressingTourFinish = false;
+        }
+        promote();
+        reconcileHud();
+    }
+
+    void stepTour(String cardId, int direction) {
+        if (cardId == null) return;
+        Entry old = active.get(cardId);
+        if (old == null || old.monitor == null || !"showing".equals(old.state)) return;
+        int count = old.monitor.streams.size();
+        if (count <= 1) return;
+        int nextIdx = Math.floorMod(old.streamIndex + (direction < 0 ? -1 : 1), count);
+        switchFeed(old, nextIdx, direction < 0 ? -1 : 1);
+    }
+
     synchronized Map<String,Object> focusMonitor(String id) {
         return focusMonitor(id, false);
     }
@@ -869,7 +1507,7 @@ final class CardBoard {
         Entry e = active.get(id);
         if (id == null) {
             for (Entry candidate : active.values()) {
-                if (candidate.monitor == null || !usable(candidate)) continue;
+                if (candidate.monitor == null || candidate.monitor.tourTest || !usable(candidate)) continue;
                 if (candidate.expanded) { e = candidate; break; }
                 if (e == null || candidate.order == lastMonitor
                         || e.order != lastMonitor && candidate.order > e.order) e = candidate;
@@ -898,7 +1536,8 @@ final class CardBoard {
     synchronized CardSpec parkedMonitor() {
         if (!interactive || focusOwner() != null || pauseToUseButtons()) return null;
         for (Entry e : active.values()) {
-            if (e.order == lastMonitor && e.order <= releasedThrough && e.monitor != null && usable(e))
+            if (e.order == lastMonitor && (e.order <= releasedThrough || e.noAutoFocus)
+                    && e.monitor != null && !e.monitor.tourTest && usable(e))
                 return e.spec;
         }
         return null;
@@ -917,6 +1556,7 @@ final class CardBoard {
         if (count == 1) return true;
         int direction = key == KeyPolicy.RIGHT ? 1 : -1;
         switchFeed(old, Math.floorMod(old.streamIndex + direction, count), direction);
+        if (tours != null && old.monitor.isTour() && !old.monitor.tourTest) tours.onRemoteStep(old.spec.id);
         return true;
     }
 
@@ -928,6 +1568,7 @@ final class CardBoard {
         next.streamIndex = index;
         // Give each visit its own identity so late player and still callbacks cannot win a round trip.
         next.spec = old.monitor.streams.get(index).withId(old.spec.id);
+        appearance(next);
         active.put(old.spec.id, next);
         if (next.spec.image != null) display.loadImage(next.spec);
         changed();
@@ -981,7 +1622,7 @@ final class CardBoard {
 
     synchronized boolean transferFocus(CardSpec from, CardSpec to) {
         Entry origin = active.get(from.id), target = active.get(to.id);
-        if (focusOwner() != from || origin.expanded || !usable(target) || target.spec != to) return false;
+        if (focusOwner() != from || origin.expanded || !usable(target) || pill(target) || target.spec != to) return false;
         if (target.monitor != null) target.controls = true;
         selectedOrder = target.order;
         newestAtSelection = serial;
@@ -1079,6 +1720,7 @@ final class CardBoard {
         tick();
         if (focusOwner() != spec || uptimeMs - lastBackMs < 300) return;
         lastBackMs = uptimeMs;
+        if (collapseActivity()) return;
         Entry e = active.get(spec.id);
         if (e.monitor != null) {
             lastMonitor = e.order;
@@ -1127,8 +1769,17 @@ final class CardBoard {
             } finally { if (--holding == 0) settled(); }
         } else {
             closeHud();
+            if (tours != null) tours.tick(this);
             for (Entry e : new ArrayList<>(active.values())) {
+                if (e.monitor != null && e.monitor.isTour()) {
+                    finish(e, "ended", "screen_off");
+                    continue;
+                }
                 if (e.monitor != null && e.monitor.withHud) continue;
+                if (e.waitUntil > 0 || e.spaceUntil > 0) {
+                    if ("showing".equals(e.state)) withdraw(e);
+                    continue;
+                }
                 if (!e.spec.sticky()) finish(e, "ended", "expired");
                 else {
                     e.state = "waiting";
@@ -1144,9 +1795,33 @@ final class CardBoard {
         changed();
     }
 
+    // Invalidate every callback for a promotion interrupted before the window attached.
+    private void withdraw(Entry e) {
+        e.state = "queued";
+        e.spec = e.spec.withId(e.spec.id);
+        changed();
+    }
+
+    private boolean expiredHold(Entry e) {
+        if (e.waitUntil == 0 && e.spaceUntil == 0) return false;
+        String reason = e.waitUntil > 0 && viewing.elapsed() >= e.waitUntil ? "wait_expired"
+                : e.spaceUntil > 0 && viewing.elapsed() >= e.spaceUntil ? (e.reason == null ? "wait_expired" : e.reason)
+                : e.waitUntil > 0 && !viewing.paid() ? "pro_required"
+                : clients != null && !e.spec.owner.isEmpty() &&
+                    clients.localClients().stream().noneMatch(c -> c.opaqueId().equals(e.spec.owner)) ? "owner_removed" : null;
+        if (reason == null) {
+            if (e.waitUntil == 0 || !"showing".equals(e.state) || !waitForPlayer(e, e)) return false;
+            withdraw(e);
+            return true;
+        }
+        finish(e, "skipped", reason);
+        return true;
+    }
+
     private void expire() {
         long now = clock.getAsLong();
         for (Entry e : new ArrayList<>(active.values())) {
+            if (expiredHold(e)) continue;
             if (now >= e.deadline || e.shared != null && e.shared.expired(now))
                 finish(e, "ended", e.spec.sticky() ? "capped" : "expired");
             else if (e.shared != null && e.shared.timedOut(now)) changed();
@@ -1158,7 +1833,8 @@ final class CardBoard {
     private void rotate() {
         long now = clock.getAsLong();
         for (Entry e : new ArrayList<>(active.values())) {
-            if (e.monitor == null || e.monitor.interval <= 0 || e.monitor.streams.size() < 2 || !"showing".equals(e.state))
+            if (e.monitor == null || e.monitor.isTour() || e.monitor.interval <= 0
+                    || e.monitor.streams.size() < 2 || !"showing".equals(e.state))
                 continue;
             if (e.shared != null && e.shared.busy()) continue;
             if (e.rotateAt == 0) {
@@ -1170,6 +1846,7 @@ final class CardBoard {
             next.streamDirection = 1;
             next.streamIndex = Math.floorMod(e.streamIndex + 1, e.monitor.streams.size());
             next.spec = e.monitor.streams.get(next.streamIndex).withId(e.spec.id);
+            appearance(next);
             next.rotateAt = now + e.monitor.interval * 1000L;
             active.put(e.spec.id, next);
             if (next.spec.image != null) display.loadImage(next.spec);
@@ -1178,9 +1855,12 @@ final class CardBoard {
     }
 
     synchronized void tick() {
+        refreshViewing();
+        if (panels != null && panels.reconcile()) changed();
         // A request may reach the service before delivery of the screen broadcast.
         screen(backend.screenOn());
         expire();
+        if (tours != null) tours.tick(this);
         rotate();
         promote();
         reconcileHud();
@@ -1287,6 +1967,12 @@ final class CardBoard {
                     "stream_index", e.streamIndex, "stream_count", e.monitor.streams.size()));
         }
         result.put("active_monitors", monitors);
+        result.put("no_safe_slot", blockedCount());
+        result.put("viewing_v1", true);
+        result.put("panels_v1", panels != null);
+        result.put("tours_v1", true);
+        result.put("viewing_mode", activeMode);
+        result.put("viewing_source", viewing.state("").get("mode_source"));
         if (camera != null) result.put("last_camera", new LinkedHashMap<>(camera));
         return result;
     }

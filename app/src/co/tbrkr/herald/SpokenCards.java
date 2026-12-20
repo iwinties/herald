@@ -38,6 +38,8 @@ final class SpokenCards {
         CardSpec owned = spec.card;
         String id = spec.requestId;
         synchronized (board) {
+            if (board.silent(owned)) return board.post(owned);
+            board.checkOwner(owned);
             synchronized (backend.admissionLock()) {
                 Map<String,Object> row = id == null ? null : ids.find(id);
                 if (row != null) {

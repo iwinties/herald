@@ -2,15 +2,21 @@
 
 [Design an action in Studio](https://herald.tbrkr.co/editor.html?mode=yaml) · [Camera replies and dashboard buttons](CAMERAS.md) · [Example automations](../examples/home-assistant.md)
 
-[![A Glass notification, Cinema PiP doorbell, Terminal Metrics card and Quick Controls dimmer on the same TV](images/hero-showcase.webp)](../README.md#highlight-reel)
+[![A Glass notification, Cinema PiP doorbell, Terminal Metrics card and Quick Controls dimmer on the same TV (includes Herald Pro Looks, Metrics and Quick Controls)](images/hero-showcase.webp)](../README.md#highlight-reel)
 
 [Watch the one-minute demo](../README.md#highlight-reel) · [Download the 13-second GIF](images/herald-demo.gif) · [Download the full 720p video](images/highlights.mp4)
+
+## Try Herald 0.11.0
+
+1. **Try the preview-only demos in your browser first:** Open [Cinema starter](https://herald.tbrkr.co/recipes#cinema), [two-control Quick Controls](https://herald.tbrkr.co/recipes#controls) or [Three-camera watch](https://herald.tbrkr.co/recipes#watch). These simulations use local sample data and never contact a TV or Home Assistant.
+2. **Try it with your phone.** Open **Herald TV Companion** and try **Sample Mode**, or [pair a TV](COMPANION.md#pair-a-phone) running Android or Fire TV `0.11.0`, Samsung `0.4.0` or LG `0.2.0`. Ask a question with 2 answers on New Free or 4 on Original Free or Pro. Checking the current reply stays Free. With TV Pro, use a paired **Manager** phone to switch viewing modes or run a saved camera tour. You can also open **Display → Viewing mode** or **Camera tours** in Herald on the TV. Exiting Guest and returning to Normal stay Free.
+3. **Try with Home Assistant (`0.11.0`):** Link playback in [Viewing modes](HOME_ASSISTANT.md#viewing-modes) so a laundry reminder waits for pause while a doorbell stays above the subtitle band, save and link a Movie panel under **Configure → Saved panels** ([guide](QUICK_CONTROLS.md#saved-panels)), and start a saved tour under **Configure → Camera tours** ([guide](CAMERAS.md#saved-camera-tours)). Existing TVs updated in place [keep their original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 ## Try Herald 0.9.0
 
 [Hold OK on a thermostat, player or cover tile](QUICK_CONTROLS.md#a-second-action-on-one-tile) for its second pair of arrows · [Restyle the panel from an automation](QUICK_CONTROLS.md#change-the-panel-from-an-automation) with `herald.set_quick_controls` · [Use Herald without Home Assistant](WITHOUT_HOME_ASSISTANT.md) · [Pair a phone over the local Companion protocol](COMPANION.md)
 
-The earlier examples below still work in 0.9.0.
+The earlier examples below still work in 0.11.0 (check New Free vs Original Free button and control limits where noted).
 
 ## Camera-brand quickstart
 
@@ -36,7 +42,7 @@ For a ready-to-copy monitor with the current TV selected, choose [Configure → 
 
 [Open Floating icons in Studio](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs). Change **Show icons** from **When focused** to **Always**. Turn off **Preview focus** and compare. Adjust the corner, title bar and background opacity. Switch to **Labels** to get the original text back.
 
-[![Design Studio showing a porch with four floating icons and the button layout choices.](images/studio-floating.png)](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs)
+[![Design Studio showing a porch with four floating icons (Original Free or Pro; New Free fits two) and the button layout choices.](images/studio-floating.png)](https://herald.tbrkr.co/editor.html?mode=yaml&buttons=floating&ref=ha_docs)
 
 [Make a bar-free camera](CAMERAS.md#floating-camera-icons) · [Copy both parts and test a quiet response](CAMERAS.md#generate-the-yaml) · [Understand the arrow and check](HA_ACTIONS.md#confirm-a-button-press)
 
@@ -44,7 +50,7 @@ For a ready-to-copy monitor with the current TV selected, choose [Configure → 
 
 Start with the [front door example in Design Studio](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs). Choose **Buttons & replies** and **Close-up** for this view. The preview uses a sample photo. You can edit and copy YAML without an account, a TV or a design import.
 
-[![Design Studio with a sample porch and four buttons. Coming is selected and set to Notify in HA.](images/studio-camera.png)](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs)
+[![Design Studio with a sample porch and four buttons for Original Free or Pro. Coming is selected and set to Notify in HA.](images/studio-camera.png)](https://herald.tbrkr.co/editor.html?mode=yaml&ref=ha_docs)
 
 | I want to… | Start here |
 | --- | --- |
@@ -80,7 +86,7 @@ A motion sensor can show a five-second camera card while the remote stays with t
 
 ## Peek at a doorbell camera
 
-![Front Porch doorbell PiP with Expand, Unlock, and Dismiss buttons alongside Garage open, ticking Washer countdown, and corner clock](images/field-camera.webp)
+![Front Porch doorbell with Expand, Unlock and Dismiss on Original Free or Pro, alongside a garage alert, washer countdown and clock](images/field-camera.webp)
 
 A camera card appears over the program. Select **Expand** for the full frame, then **Minimize** to return to the corner. **Dismiss** closes it. [Watch the camera expand](images/field-camera.mp4) · [Show your doorbell camera](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings)
 
@@ -94,11 +100,11 @@ Press **Left** or **Right** to switch cameras and **Down** for controls. On an i
 
 [![A corner wall with porch, driveway, backyard and nursery cameras expanding to fill the screen](images/field-wall.webp)](images/field-wall.mp4)
 
-A camera wall shows up to nine feeds in one monitor. **Expand** fills the screen and **Minimize** returns the wall to the corner. [Watch the wall](images/field-wall.mp4) · [Copy the camera wall](../examples/home-assistant.md#show-every-camera-on-one-screen)
+A new Free TV shows up to four live feeds per wall page. Original Free and Pro can show up to nine. [Try a saved tour](CAMERAS.md#saved-camera-tours) with Pro. **Expand** fills the screen and **Minimize** returns the wall to the corner. [Watch the wall](images/field-wall.mp4) · [Copy the camera wall](../examples/home-assistant.md#show-every-camera-on-one-screen)
 
-[![A two-feed outdoor camera wall paging automatically every five seconds](images/field-wall-rotate.webp)](images/field-wall-rotate.mp4)
+[![A two-feed outdoor camera wall paging automatically every five seconds (Original Free or Pro; manual paging is Free on every TV)](images/field-wall-rotate.webp)](images/field-wall-rotate.mp4)
 
-Press **Left** or **Right** to turn pages, or set `interval` to turn them automatically. While a feed connects, its tile can show a timestamped snapshot. On return visits, stream URLs can show the last frame. [Watch the wall change pages](images/field-wall-rotate.mp4) · [Show more cameras](../examples/home-assistant.md#page-through-more-cameras-than-fit)
+Press **Left** or **Right** to turn pages, or set `interval` (Original Free or Pro) to turn them automatically. While a feed connects, its tile can show a timestamped snapshot. On return visits, stream URLs can show the last frame. [Watch the wall change pages](images/field-wall-rotate.mp4) · [Show more cameras](../examples/home-assistant.md#page-through-more-cameras-than-fit)
 
 ## Bring up the clock, chips and cameras on demand
 
@@ -126,9 +132,9 @@ Use a chip for something you want to see at a glance. Give it a stable ID so the
 
 ![Quick Controls Pro 2-column drawer with Living Room AC room-temperature badge, spinning Ceiling Fan, Sconces dimmer slider, and active Front Porch live PiP](images/quick-controls-panel.webp)
 
-Choose up to **3 entities with Free** or **10 with [Herald Pro](https://herald.tbrkr.co/#pro)**. Free layouts include `square`, `tile`, `icon`, `chip` and `compact` in a row or column. Select a camera to see live video beside your controls. Select it again to close it. [Set up Quick Controls](QUICK_CONTROLS.md)
+Choose up to **2 controls with New Free**, **3 with Original Free** or **10 with [Herald Pro](https://herald.tbrkr.co/#pro)**. Free layouts include `square`, `tile`, `icon`, `chip` and `compact` in a row or column. Select a camera to see live video beside your controls. Select it again to close it. [Set up Quick Controls](QUICK_CONTROLS.md)
 
-![Free layout with square tiles for lamps, the porch and the front door on a dark backdrop beside the clock](images/quick-controls-free.webp)
+![Original Free layout with square tiles for lamps, the porch and the front door on a dark backdrop beside the clock (new Free TVs support up to two active controls)](images/quick-controls-free.webp)
 
 ![Quick Controls Pro horizontal bottom drawer showing Quick Controls title, live clock, brightness slider, and six rounded cards](images/quick-controls-bottom.webp)
 

@@ -68,6 +68,46 @@ def test_webos_edition():
         assert "**Overlay** · Unavailable" in summary, summary
         assert "Android screen" not in summary, summary
         assert "Allow display over other apps" not in summary, summary
+        assert "**TV state** · Unavailable" in summary
+        assert "**TV control** · Unavailable" in summary
+        assert "media player is unavailable" in summary
+        assert "Notifications" in summary and "Unknown" in summary
+        assert "Notification access" not in summary
+
+        # The probe report is authoritative even if the coordinator has older flags.
+        for state, control in ((True, False), (False, True), (True, True), (None, False)):
+            box.probe_report = diagnostics.receiver_status({
+                "edition": "webos", "tv_state_v1": state, "tv_control_v1": control,
+            })
+            summary = camera_test.setup_summary(box, "test")
+            labels = {True: "Supported", False: "Unavailable", None: "Not reported"}
+            assert f"**TV state** · {labels[state]}" in summary
+            assert f"**TV control** · {labels[control]}" in summary
+            assert "media player is unavailable" not in summary
+        box.probe_report = diagnostics.receiver_status({
+            "edition": "webos", "tv_state_v1": True,
+            "tv": {"usage_stats_supported": True, "app": {"package": "PRIVATE"}},
+        })
+        summary = camera_test.setup_summary(box, "test")
+        assert "**Current app** · Reported" in summary and "PRIVATE" not in summary
+        assert "**TV control** · Not reported" in summary
+        box.probe_report = status_report
+
+        # An unavailable media player does not prevent a notification from reaching the receiver.
+        assert hass.states.get("media_player.east").state == "unavailable"
+        notify = "notify.east_notify"
+        assert hass.states.get(notify).state == "unknown"
+        await hass.services.async_call(
+            "notify", "send_message", {"entity_id": notify, "message": "Hello"}, blocking=True
+        )
+        assert east.seen("POST", "cards")[-1] == {"category": "general", "message": "Hello"}
+        east.next["GET", "status"] = (503, {"ok": False, "error": "unavailable"})
+        await box.async_refresh()
+        assert hass.states.get(notify).state == "unavailable"
+        await box.probe_connection()
+        assert hass.states.get(notify).state not in ("unknown", "unavailable")
+        assert hass.states.get("media_player.east").state == "unavailable"
+        print("PASS webOS capability reporting, notification delivery and status recovery")
 
         # 4. Enable adb_update_enabled in options to prove every Android/ADB repair stays suppressed.
         hass.config_entries.async_update_entry(

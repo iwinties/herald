@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.10.4";
+    static final String VERSION = "0.11.0";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -189,6 +189,40 @@ public class HeraldService extends Service implements Backend {
     private volatile boolean ttsReady;
     private volatile String last = "none";
     private volatile boolean running;
+    private volatile boolean playChecked;
+    volatile Runnable showcaseInterrupted;
+    ShowcasePolicy showcase;
+
+    void interruptShowcase() {
+        Runnable stop = showcaseInterrupted;
+        if (stop == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) stop.run();
+        else main.post(stop);
+    }
+
+    void realSurfaceRendered() {
+        // Never perform filesystem I/O under the board lock.
+        long now = System.currentTimeMillis() / 1000L;
+        main.post(() -> { if (showcase != null) showcase.rendered(now); });
+    }
+
+    boolean previewInterrupted() {
+        return (overlay != null && overlay.cards.interruptsSettings()) || pairingVisible() || audioBusy() || soundPlaying();
+    }
+
+    boolean clearForShowcase() {
+        try {
+            synchronized (listenerLock) {
+                if (!running || server == null || server.isClosed() || portConflict != 0) return false;
+            }
+            return !policyWarning && playChecked && entitlements.knownFree()
+                    && overlay != null && overlayAllowed() && !previewInterrupted()
+                    && screenOn() && audio != null && !audio.isMusicActive()
+                    && (tvState == null || !tvState.playbackInProgress())
+                    && auth.tvCode() == null && auth.pairedName() == null && !auth.localClients().isEmpty()
+                    && api != null && phoneLooks().current() == null;
+        } catch (RuntimeException uncertain) { return false; }
+    }
     private final Object listenerLock = new Object();
     private ServerSocket server, compatServer;
     private Compat compat;
@@ -243,6 +277,21 @@ public class HeraldService extends Service implements Backend {
     boolean canOpenHud() { return overlay != null && overlay.cards.canOpenHud(); }
 
     void openHud() { overlay.cards.setHud(true); }
+
+    String viewingLabel(String key) {
+        int id = getResources().getIdentifier("view_" + key, "string", getPackageName());
+        return id == 0 ? key : getString(id);
+    }
+
+    ViewingEditor viewingEditor() { return new ViewingEditor(overlay.cards, auth, this::viewingLabel); }
+
+    TourEditor tourEditor() { return new TourEditor(overlay.cards); }
+
+    CameraTours cameraTours() { return overlay.cards.tours(); }
+
+    void onClientRemoved() {
+        if (overlay != null) overlay.cards.tick();
+    }
 
     /** Opens or closes the HUD atomically: true when it opened. Throws Api.Failure(409) when blocked. */
     boolean toggleHud() { return overlay != null && overlay.cards.toggleHud(); }
@@ -357,6 +406,25 @@ public class HeraldService extends Service implements Backend {
 
     @Override public String videoDecoder() {
         return settings == null ? "auto" : settings.videoDecoder();
+    }
+
+    private static FreePolicy verifiedPolicy;
+    static volatile boolean policyWarning;
+
+    static synchronized FreePolicy readPolicy(Context c) throws java.io.IOException {
+        SharedPreferences p = c.getSharedPreferences("herald", MODE_PRIVATE);
+        File dir = c.getFilesDir();
+        try {
+            FreePolicy result = FreePolicy.resolve(FreePolicy.disk(dir),
+                    () -> FreePolicy.initialized(p.getString("device_id", null), p.getString("auth", null),
+                            p.getString("settings", null), new File(dir, "chips.json")), verifiedPolicy);
+            policyWarning = result.repair;
+            if (!result.repair) verifiedPolicy = result;
+            return result;
+        } catch (java.io.IOException e) {
+            policyWarning = true;
+            throw e;
+        }
     }
 
     static boolean receiving(Context c) {
@@ -495,6 +563,18 @@ public class HeraldService extends Service implements Backend {
             stopSelf();
             return;
         }
+        FreePolicy policy;
+        try {
+            policy = readPolicy(this);
+            if (policy.repair && !prefs.contains("device_id"))
+                throw new java.io.IOException("Identity creation requires storage");
+        } catch (java.io.IOException unavailable) {
+            Log.w(TAG, "Could not open local allowances. Retry setup when storage is available.");
+            prefs.edit().putBoolean("start_error", true).commit();
+            stopForeground(STOP_FOREGROUND_REMOVE);
+            stopSelf();
+            return;
+        }
         boolean on = receiving(this);
         prefs.edit().remove("start_error").commit();
         if (!on) {
@@ -579,13 +659,19 @@ public class HeraldService extends Service implements Backend {
         listenerPort = settings.port();
         advertisedName = settings.name();
         Entitlements.setPlayBuild(readPlayBuildFlag(this));
-        entitlements = new Entitlements(new File(getFilesDir(), "license.token"));
+        entitlements = new Entitlements(new File(getFilesDir(), "license.token"), null, policy);
+        showcase = ShowcasePolicy.open(getFilesDir());
         entitlements.setOnChange(() -> {
+            interruptShowcase();
             events.add("license.changed", entitlements.status());
-            // Pro decides which learned keys run. Posted: the change may fire under the entitlements lock.
-            main.post(() -> RemoteShortcutHost.keysChanged(this));
+            // Pro decides which learned keys run and downgrades running tours on expiry.
+            main.post(() -> {
+                if (overlay != null) overlay.cards.tick();
+                RemoteShortcutHost.keysChanged(this);
+            });
         });
-        PlayActivation.reconcile(this, entitlements, o -> {});
+        playChecked = !Entitlements.isPlayBuild() || entitlements.isDeactivated();
+        PlayActivation.reconcile(this, entitlements, o -> interruptShowcase(), () -> playChecked = true);
         loadRemoteKeys();
         settings.setEntitlements(entitlements);
         chips = new ChipBoard(new File(getFilesDir(), "chips.json"), System::currentTimeMillis,
@@ -614,6 +700,12 @@ public class HeraldService extends Service implements Backend {
         diagnosticsProbeGate = new MediaDiagnostics.ProbeGate(mediaDiagnostics, SystemClock::elapsedRealtime);
         overlay = new Overlay(this, settings, events, chips, images);
         api = new Api(this, auth, events, settings, this::rebind, id, Build.MODEL, VERSION, overlay.cards, chips, images, requestIds, entitlements);
+        overlay.cards.viewingLabels(this::viewingLabel);
+        overlay.cards.installViewing(new ViewingPolicy(FreePolicy.disk(getFilesDir(), ViewingPolicy.FILE, 65536),
+                entitlements, settings::hasCategory, SystemClock::elapsedRealtime, ViewingPolicy::wallMinute, events), auth);
+        overlay.cards.installTours(new CameraTours(FreePolicy.disk(getFilesDir(), CameraTours.FILE, 65536),
+                entitlements, () -> cameraProfiles, settings, SystemClock::elapsedRealtime, events), auth);
+        cameraProfiles.setOnRemoved(key -> overlay.cards.onCameraRemoved(key));
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(screenReceiver, filter);
@@ -647,6 +739,16 @@ public class HeraldService extends Service implements Backend {
         ancs = new AncsBridge(this, new AncsProtocol(ancsHost, System::currentTimeMillis));
         ancs.configure(Boolean.TRUE.equals(settings.ancs().get("enabled")));
         new Thread(this::listen, "herald-http").start();
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_RUNNING_LOW && overlay != null) overlay.shedPreloads();
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (overlay != null) overlay.shedPreloads();
     }
 
     @Override public int onStartCommand(Intent i, int flags, int id) {
@@ -1188,7 +1290,10 @@ public class HeraldService extends Service implements Backend {
         @Override public void card(Map<String, Object> card) {
             try {
                 CardSpec spec = Ntfy.prepareCard(card, settings);
-                if (spec != null) overlay.cards.post(spec); // Shown, never read aloud.
+                if (spec != null) {
+                    spec.privateOrigin = true;
+                    overlay.cards.post(spec); // Shown, never read aloud.
+                }
             } catch (RuntimeException refused) {
                 Log.w(TAG, "ancs: card refused"); // The reason could quote the alert.
             }
@@ -1201,6 +1306,7 @@ public class HeraldService extends Service implements Backend {
     };
 
     @Override public boolean showPairingCode(String client, String code, int seconds, Auth.Role role) {
+        interruptShowcase();
         String fingerprint = certSha256();
         String uri = role == Auth.Role.ADMIN ? null : PairingUri.offer(lanHost(), listenerPort, fingerprint, role, code);
         return pairingWindow.showCode(client, code, advertisedName, seconds, fingerprint, role, uri);
@@ -1252,6 +1358,18 @@ public class HeraldService extends Service implements Backend {
         }
     }
 
+    @Override public void refreshViewing(ViewingPolicy policy) {
+        if (tvState != null) tvState.refreshViewing(policy);
+    }
+
+    // The caller owns the board. Cancel immediately without waiting for a worker that needs that lock.
+    @Override public void silenceForViewing() {
+        if (api != null) api.phoneLooks.clearPreview();
+        synchronized (enqueue) {
+            for (Job job : cancelJobs()) endJobCard(job, "stopped");
+        }
+    }
+
     @Override public Object admissionLock() { return enqueue; }
 
     private final class Admission {
@@ -1293,10 +1411,14 @@ public class HeraldService extends Service implements Backend {
     }
 
     @Override public Map<String,Object> announce(AnnounceSpec spec) {
-        synchronized (enqueue) {
+        interruptShowcase();
+        synchronized (overlay.cards) {
+            if (overlay.cards.silentAudio(spec.urgent)) throw new Api.Failure(409, overlay.cards.guest() ? "privacy" : "quiet");
+            synchronized (enqueue) {
             final Admission[] checked = new Admission[1];
             return requestIds.admit(spec.requestId, () -> checked[0] = new Admission(spec),
                     () -> !running || queue.full(), id -> queueSpeech(checked[0], id, null, -1));
+            }
         }
     }
 

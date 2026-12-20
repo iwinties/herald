@@ -2,7 +2,7 @@
 
 ## Use the box voice
 
-Use Android’s installed text-to-speech engine without setting up a voice in Home Assistant. On your TV, open **Sound & voice → More options**.
+Use Android’s installed text-to-speech engine without setting up a voice in Home Assistant. On Android TV or Fire TV, open **Sound & voice → More options**. (Samsung Tizen and LG webOS also support on-TV speech where the TV allows it; chimes and audio clips play even on Samsung TVs whose built-in speech stays silent. See [Samsung Tizen](SETUP.md#samsung-tizen) and [LG webOS](SETUP.md#lg-webos).)
 
 - **Voice test (TV)** checks HDMI.
 - **Voice test (box speaker)** checks the built-in speaker.

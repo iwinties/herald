@@ -1,6 +1,8 @@
 # Card styles and display policy
 
-Open **Looks** on the TV. Press **OK** on a thumbnail to preview it or hold **OK** to assign it to a category. Choose **More options → New Look** to make your own. On Samsung and LG TVs, the **Gallery** applies Looks and its **Design Studio** QR code opens the editor for custom ones ([Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy)). [Watch the demo](../README.md#highlight-reel)
+Open **Looks** on the TV. Press **OK** on a thumbnail to preview it or hold **OK** to assign it to a category. Choose **More options → New Look** to make your own. On Samsung (**Look Gallery → Edit**) and LG (**Gallery → Edit (Red)**), copy and edit a Free Look locally or scan the **Design Studio** QR card for the web editor ([Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy)). [Watch the demo](../README.md#highlight-reel)
+
+A new Free TV stores 3 custom Looks and an [Original Free](MIGRATION.md#keep-your-original-free-limits) or Pro TV stores 32. Built-ins use no slots. Local copies with Free settings use no import. Importing a design has a separate allowance and a fixed 24-hour adjustment window.
 
 On Android TV, use the arrow keys in a full-screen Look preview to move focus between sample chips or Quick Controls. The preview uses local sample values and never sends a command. Press **Back** to close it. In a locked Pro preview, **OK** opens the Pro options.
 
@@ -52,7 +54,7 @@ In the [theme gallery](https://herald.tbrkr.co/themes.html), **Featured** is a c
 
 Select a name to edit that Look in Studio or enter its code in the [Gallery](QUICK_CONTROLS.md#choose-a-starting-point). The images below are Studio previews. Choose **Compare with Free** to check the version you can import. **Start → Change colors** offers named palettes and a custom color. **Undo** restores the previous design. [Check bright and dark scenes](#glass-edge).
 
-If Pro lapses, categories on a built-in Pro Look fall back to Classic. Custom Looks keep their Free settings until Pro returns.
+If Pro ends, the TV retains saved Looks and references. Pro-only styles and IDs beyond your Free allowance fall back to Classic. The eligible custom Looks still use their Free settings. You can export or delete the others. Review the originals when you restore access.
 
 #### Everyday · Free
 
@@ -386,14 +388,14 @@ In **More options** of a custom Look or category, set how cards arrive, leave, d
 ### Live camera view
 
 - **Framing.** [`crop`](CAMERAS.md#frame-a-camera) in `video` or a `streams` entry frames it while minimized; Expand shows everything. Studio’s **HA YAML** previews header, buttons, feed and crop.
-- **Buttons.** On 0.7.8+, 1-3 buttons share a row, four use two rows and five or six (Pro) up to three per row. Long labels shrink to 75% and wrap.
+- **Buttons.** A new Free TV fits two. Original Free fits four and Pro fits six. Count Expand and Dismiss. One to three buttons share a row, four use two rows and five or six use up to three per row. Long labels shrink to 75% and wrap.
 - **Single camera.** Follows the source shape. **Expand** shows the whole feed (chips and clock hide), **Minimize** returns to the corner, **Dismiss** closes. A stalled feed shows **Reconnecting…**, then **Live view ended** after 30 seconds. [Watch it on a TV](images/field-camera.mp4)
-- **Wall.** Up to 9 feeds per page at the large card size. **Expand** fills the screen. Connecting tiles show a snapshot or a stream’s last frame with a timestamp. [Watch a wall](images/field-wall.mp4) · [Watch automatic paging](images/field-wall-rotate.mp4)
+- **Wall.** Up to 4 feeds per manual page on a new Free TV. Original Free and Pro allow automatic paging and up to 9 simultaneous feeds. **Expand** fills the screen. Connecting tiles show a snapshot or a stream’s last frame with a timestamp. [Watch a wall](images/field-wall.mp4) · [Watch automatic paging](images/field-wall-rotate.mp4)
 - **Multi-camera monitor.** The frame stays steady across feeds (square and portrait feeds get side bars). `style.transition_stream` is `slide`, `fade` or `none`, and Android’s disabled-animation setting wins. For a frameless feed, set `camera_header` to `overlay` or `none`, `live_badge` to `hide` and `camera_buttons` to `on_focus`; with `none`, a focused monitor still floats a translucent hint while browsing. [Monitor controls](HOME_ASSISTANT.md#camera-monitors) · [Compare the feeds](images/field-monitor.mp4)
 
 ### Admission and timers
 
-Priority is a top-level card field (low, normal, high, critical). Herald checks same-ID updates, eligibility, category stacking, then the visible cap. Skip reasons rank screen_off, dnd, hidden, night, over_playback. Critical bypasses Do Not Disturb (`display.dnd`), hidden, night hide and playback skip. With `display.dnd` true, routine chips (`priority: normal`) also hide outside the open HUD.
+Priority is a top-level card field (low, normal, high, critical). Herald checks same-ID updates, eligibility, category stacking, then the visible cap. Skip reasons rank screen_off, dnd, hidden, night, over_playback. On receivers with [Viewing modes](HOME_ASSISTANT.md#viewing-modes) (`viewing_v1`, TV Pro), Guest mode can also skip private alerts (`privacy`), deferred routine cards can wait for pause or exit with `wait_expired`, `pro_required` or `owner_removed`, and safe placement can report `no_safe_slot` when reserved zones leave no room ([delivery rules](API.md#viewing-modes-and-delivery)). Critical bypasses Do Not Disturb (`display.dnd`), hidden, night hide and playback skip. With `display.dnd` true, routine chips (`priority: normal`) also hide outside the open HUD.
 
 - **Replace** ends visible cards in the category (never open camera monitors). Noncritical arrivals queue behind a critical card there; a critical arrival can replace any card in it.
 - **Queue** waits for the category’s cards to finish. **Stack** shows alongside them: at one placement the newest is nearest the top or bottom edge, center and side positions put it on top, 1.5% of screen height apart.

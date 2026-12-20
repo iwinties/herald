@@ -23,13 +23,35 @@ KEY_LABELS: dict[str, str] = {
     "KEY_BLUE": "Blue",
     "KEY_BACK": "Back",
     "KEY_MENU": "Menu",
+    "KEY_EXIT": "Exit",
+    "KEY_INFO": "Info",
+    "KEY_AUDIO": "Audio",
+    "KEY_SUBTITLE": "Subtitles",
+    "KEY_CHANNELUP": "Channel up",
+    "KEY_CHANNELDOWN": "Channel down",
+    "KEY_LAST": "Previous channel",
+    "KEY_TV": "TV",
+    "KEY_EPG": "Guide (EPG)",
+    "KEY_PROGRAM": "Program guide",
+    "KEY_PVR": "Recordings",
+    "KEY_FAVORITES": "Favorites",
+    "KEY_BOOKMARKS": "Bookmarks",
+    "KEY_OPTION": "Options",
+    "KEY_APPSELECT": "Apps",
+    "KEY_WWW": "Web",
+    "KEY_SEARCH": "Search",
     "KEY_VOLUMEUP": "Volume up",
     "KEY_VOLUMEDOWN": "Volume down",
     "KEY_MUTE": "Mute",
     "KEY_PLAYPAUSE": "Play/pause",
     "KEY_PLAY": "Play",
     "KEY_PAUSE": "Pause",
+    "KEY_PAUSECD": "Pause (media)",
     "KEY_STOP": "Stop",
+    "KEY_STOPCD": "Stop (media)",
+    "KEY_EJECTCD": "Eject",
+    "KEY_SHUFFLE": "Shuffle",
+    "KEY_RECORD": "Record",
     "KEY_NEXTSONG": "Next track",
     "KEY_PREVIOUSSONG": "Previous track",
     "KEY_FASTFORWARD": "Fast-forward",
@@ -531,20 +553,59 @@ def merge_detected_binding(
     if len(det_name) > 100:
         raise ValueError("invalid detected button")
     others: list[Binding] = []
-    same_node: Binding | None = None
+    merged_keys: set[str] = {detected.key}
     for b in bindings:
-        if b.node == detected.node:
-            same_node = b
+        if b.identity == detected.identity:
+            merged_keys.update(b.keys)
+        elif b.node == detected.node:
+            continue
         else:
             remaining = b.keys - {detected.key}
             if remaining:
                 others.append(Binding(b.node, b.identity, remaining, b.name))
-    if same_node is not None and same_node.identity == detected.identity:
-        merged_keys = same_node.keys | {detected.key}
-    else:
-        merged_keys = frozenset({detected.key})
-    upserted = Binding(detected.node, detected.identity, merged_keys, det_name)
+    upserted = Binding(detected.node, detected.identity, frozenset(merged_keys), det_name)
     return _validate_bindings([*others, upserted])
+
+
+def resolve_bindings(
+    bindings: Iterable[Binding], inv: Mapping[str, Source]
+) -> tuple[tuple[Binding, ...] | None, str | None]:
+    """Match saved bindings against live inventory, relocating shifted nodes by unique identity."""
+    validated = _validate_bindings(bindings)
+    resolved: list[Binding] = []
+    claimed_nodes: set[str] = set()
+    pending: list[Binding] = []
+    for b in validated:
+        src = inv.get(b.node)
+        if src is not None and src.identity == b.identity and b.keys <= src.keys:
+            claimed_nodes.add(b.node)
+            resolved.append(b)
+        else:
+            pending.append(b)
+    missing = False
+    changed = False
+    for b in pending:
+        same_id = [node for node, src in inv.items() if src.identity == b.identity]
+        if len(same_id) == 1:
+            target = same_id[0]
+            src = inv[target]
+            if target not in claimed_nodes and b.keys <= src.keys:
+                claimed_nodes.add(target)
+                resolved.append(Binding(target, b.identity, b.keys, src.name))
+            else:
+                changed = True
+        elif len(same_id) > 1:
+            changed = True
+        elif b.node in inv:
+            changed = True
+        else:
+            missing = True
+    if missing:
+        return None, "source_missing"
+    if changed:
+        return None, "source_changed"
+    resolved.sort(key=lambda b: b.node)
+    return tuple(resolved), None
 
 
 def remove_keys_from_bindings(
@@ -783,25 +844,20 @@ class Monitor:
                     if not current():
                         return
                     self._skipped_keyboard_sources = skipped_kb
-                    if any(b.node not in inv for b in selected.bindings):
+                    resolved, err = resolve_bindings(selected.bindings, inv)
+                    if err is not None or resolved is None:
                         self.state = "error"
-                        self.last_error = "source_missing"
-                        self.reconnects += 1
-                    elif any(
-                        inv[b.node].identity != b.identity or not (b.keys <= inv[b.node].keys)
-                        for b in selected.bindings
-                    ):
-                        self.state = "error"
-                        self.last_error = "source_changed"
+                        self.last_error = err or "source_missing"
                         self.reconnects += 1
                     else:
+                        runtime_selected = Config(selected.host, selected.port, resolved)
                         self.state = "listening"
                         self.last_error = None
                         self._connected_at = time.monotonic()
                         self.connects += 1
                         gestures = Gestures(emit)
                         try:
-                            async for key, edge in edges(dev, selected):
+                            async for key, edge in edges(dev, runtime_selected):
                                 if not current():
                                     return
                                 delay = 2

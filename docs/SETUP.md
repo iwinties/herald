@@ -4,17 +4,17 @@ Herald shows Home Assistant alerts, cameras and controls on your TV. Pick your T
 
 | Platform | Status | Version | You need | Guide |
 |---|---|---|---|---|
-| **Android TV / Google TV** | Stable. Standard, Remote shortcut and Google Play editions | `0.10.x` | Android 8 or later | [Android TV and Fire TV](#android-tv-and-fire-tv) |
-| **Amazon Fire TV** | Stable. Standard (recommended) or Remote shortcut APK | `0.10.x` | Fire OS 7 or 8 (not Vega OS) | [Amazon Fire TV](#amazon-fire-tv) |
-| **Samsung Tizen 9.0+** | Preview. Tested on Tizen 9.0 TVs | `0.3.x` | Developer Mode, a free Samsung account | [Samsung Tizen](#samsung-tizen) |
-| **Samsung Tizen 4.0-8.x** (2018 and newer) | Preview. `tizen40` package, tested on Tizen 4.0 TVs | `0.3.x` | Developer Mode, a free Samsung account | [Samsung Tizen](#samsung-tizen) |
-| **LG webOS (Overlay & Store Preview)** | Preview. Not yet tested on LG TVs | `0.1.x` | LG Developer Mode, or a rooted TV with Homebrew Channel | [LG webOS](#lg-webos) |
+| **Android TV / Google TV** | Stable. Standard, Remote shortcut and Google Play editions (Play updates follow Google Play review timing) | `0.11.0` | Android 8 or later | [Android TV and Fire TV](#android-tv-and-fire-tv) |
+| **Amazon Fire TV** | Stable. Standard (recommended) or Remote shortcut APK | `0.11.0` | Fire OS 7 or 8 (not Vega OS) | [Amazon Fire TV](#amazon-fire-tv) |
+| **Samsung Tizen 9.0+** | Preview. Tested on Tizen 9.0 TVs | `0.4.0` (installer `0.1.2`) | Developer Mode, a free Samsung account | [Samsung Tizen](#samsung-tizen) |
+| **Samsung Tizen 4.0-8.x** (2018 and newer) | Preview. `tizen40` package, tested on Tizen 4.0 TVs | `0.4.0` (installer `0.1.2`) | Developer Mode, a free Samsung account | [Samsung Tizen](#samsung-tizen) |
+| **LG webOS (Overlay & Store Preview)** | Preview. Not yet tested on LG TVs | `0.2.0` (installer `0.1.5`) | LG Developer Mode, or a rooted TV with Homebrew Channel | [LG webOS](#lg-webos) |
 
-Each platform has its own version number and release cadence. Every TV uses the same Home Assistant integration, [pairing](#pair-an-application) and household [Herald Pro](../README.md#free-and-herald-pro) license.
+Each platform has its own version number and release cadence. Every TV uses the same Home Assistant integration (`0.11.0`), [pairing](#pair-an-application) and household [Herald Pro](../README.md#free-and-herald-pro) license.
 
-Home Assistant users can add both TV installers with one click: [Add the Herald add-on repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald). It offers **Herald Tizen Installer** and **Herald webOS Installer**.
+Home Assistant users can add both TV installers with one click: [Add the Herald add-on repository](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fiwinties%2Fherald). It offers **Herald Tizen Installer** (`0.1.2`) and **Herald webOS Installer** (`0.1.5`).
 
-To send messages from a phone, get [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [Android on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion), then [pair your phone](COMPANION.md#pair-a-phone). Android TV and Fire TV need Herald 0.9.0 or later.
+To send messages from a phone, get [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [Android on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion), then [pair your phone](COMPANION.md#pair-a-phone). Basic phone pairing works from Android TV / Fire TV `0.9.0+`; update to `0.11.0` (Samsung `0.4.0`, LG `0.2.0`) for reply-limit preflight and Manager shortcuts. Companion updates roll out through the App Store and Google Play on each store’s review schedule.
 
 ## Android TV and Fire TV
 
@@ -22,7 +22,7 @@ To send messages from a phone, get [Herald TV Companion for iPhone and iPad](htt
 
 ### Sideload the TV app
 
-Choose an APK from the [official release page](https://github.com/iwinties/herald/releases/latest). Both editions support Free and Pro. If you use remote keys on **Remote shortcut**, keep choosing it when you update. On **Standard** or Herald from Google Play, add the [Herald Remote Keys add-on](#herald-remote-keys-add-on) instead.
+Choose an APK from the [official release page](https://github.com/iwinties/herald/releases/latest). GitHub releases carry Standard, Remote shortcut and the Herald Remote Keys add-on (`0.11.0`); Google Play distributes its own Standard TV build separately on Google Play’s review schedule. Both editions support Free and Pro. If you use remote keys on **Remote shortcut**, keep choosing it when you update. On **Standard** or Herald from Google Play, add the [Herald Remote Keys add-on](#herald-remote-keys-add-on) instead.
 
 | Edition | What it includes |
 |---|---|
@@ -49,9 +49,19 @@ adb -s SERIAL install -r herald-VERSION.apk
 
 Open Herald and follow [Set up with the remote](#set-up-with-the-remote). For wireless pairing, checksum verification or installation without a remote, see [Advanced ADB installation](ADB.md).
 
+### Keeping your Free limits
+
+**Keep Herald installed while you update.** A TV that ran Herald before the new limits keeps [Original Free](MIGRATION.md#keep-your-original-free-limits) across updates as long as it retains its app data. Clearing storage, removing the app or resetting the TV can erase its original limits, settings and pairings. Restoring a purchase restores paid access. It can’t restore lost local data.
+
+- **Android TV, Google TV and Fire TV** need an update with a compatible app ID and signing identity. Update a Play installation in Google Play. For APKs, use your installed edition’s update path (`adb install -r`, Downloader or Home Assistant ADB updates). The Remote Keys add-on updates separately.
+- **Samsung** needs the same author signing profile. Installer `0.1.2` warns before any removal or reinstall. If the installer reports an author mismatch, choose **Cancel** and locate the original profile. Selecting reinstall can remove the existing app.
+- **LG** needs a working Developer Mode session or your existing Homebrew setup. Renew Developer Mode before expiry. LG can remove sideloaded apps when it expires, even when daily installer updates are enabled. Installer `0.1.5` warns before any uninstall with **Cancel** as the safe choice.
+
+After updating, check one existing automation on each TV. New Free TVs start with two buttons per card or monitor, three status chips, two active Quick Controls and three saved custom Looks. If a previously used TV reports a storage problem, retry with its data intact.
+
 ### Updating Herald
 
-On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating. For [automatic TV updates](#automatic-tv-updates), keep Home Assistant running with ADB updates enabled for Android TV or Fire TV, or keep the Samsung or LG installer running. You can also update manually. Updating to 0.10.4 keeps your existing pairing. [See what changed](../CHANGELOG.md#0104). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
+On Home Assistant 2026.11 or later, update the Herald integration under **Settings → Updates**. On 2026.10, update it in HACS. Restart Home Assistant after updating. For [automatic TV updates](#automatic-tv-updates), keep Home Assistant running with ADB updates enabled for Android TV or Fire TV, or keep the Samsung (`0.1.2`) or LG (`0.1.5`) installer running. You can also update manually. Updating in place to `0.11.0` keeps your existing pairing, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits). [See what changed](../CHANGELOG.md#0110). Reimport any updated [blueprints](HOME_ASSISTANT.md#blueprints) you use and check their saved settings. Try [Viewing modes](HOME_ASSISTANT.md#viewing-modes), [the camera test](HOME_ASSISTANT.md#test-a-camera-on-one-tv) or [build a card in Studio](CAMERAS.md#generate-the-yaml).
 
 Choose an Android or Fire TV update method. Herald itself never needs **Install unknown apps**.
 
@@ -79,20 +89,23 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 
 | To change | Open |
 |---|---|
-| A card’s appearance | **Looks**. Press OK on a thumbnail for a full-size preview. |
+| A card’s appearance or local custom Looks | **Looks**. Press OK on a thumbnail for a full-size preview, or **More options → New Look** to create and edit a local custom Look without spending an import. |
 | How doorbells, reminders or alarms behave | **Categories**. Choose a Look, speech or timing for each. |
+| Viewing modes, safe screen areas and context publisher | **Display → Viewing mode**. Switch Normal, Auto, Cinema, Gaming, Night or Guest, edit auto rules and safe zones, or link a context publisher. |
+| Saved TV camera tours | **Display → Camera tours** (or **Pairing & clients → Camera tours**), using cameras saved under **Pairing & clients → Shared cameras**. |
 | The clock, status chips or visible card count | **Display**. Put the clock and chips in the same position to group them. |
 | Remote shortcuts, learned keys or playback focus | **Remote**. Choose what the shortcut opens, assign buttons or allow button focus during playback. |
 | Announcement volume, voice or chime | **Sound & voice**. Voice tests are under **More options**. |
 | MQTT, ntfy or TvOverlay | **Integrations**, then select the sender. |
 | Current app and Now playing | Start receiving on **Remote shortcut** and open **Setup → Current app** or **Setup → Now playing**. Each explains its optional access before opening TV settings. [Check the readings in Home Assistant](HOME_ASSISTANT.md#check-app-and-playback-access). |
+| Pro previews, activation or monthly reminder opt-out | **Herald Pro**. Try **Preview Pro Looks** or **Try a sample room**, activate or restore Pro, or turn off optional monthly Pro reminders. |
 | Connection or permission problems | **Status**. **Setup** shows overlay permission and receiving status. |
 
 ### Ports and removal
 
 Herald uses HTTPS on port 7979 by default. PiPup uses the same port. If it’s busy, select **Use port** in Setup to take the next available port. When Home Assistant finds the TV again, it offers to update the address. The optional TvOverlay listener uses a separate port, usually 5001.
 
-To stop incoming notifications, choose **Setup → Stop receiving**. Uninstalling Herald removes settings and pairings.
+To stop incoming notifications, choose **Setup → Stop receiving**. Uninstalling Herald can erase original Free limits, settings and pairings. [Update in place](#keeping-your-free-limits) to keep them.
 
 <details>
 <summary><b>Recover:</b> Herald stopped receiving</summary>
@@ -105,7 +118,7 @@ Otherwise, Herald can restart at the next Android background check. These run at
 
 ## Connect a phone
 
-On Herald 0.9.0 or later, open **Pairing & clients → Connect a phone** to pair [Herald Companion](COMPANION.md). Choose this TV in Herald Companion and compare its fingerprint and requested permissions before entering the code. A phone app that can scan may read the QR code beside it instead. Choose **Shared cameras** to add a source for household phones. A **Pair an app or script** code grants full access to an administrator. On Samsung and LG TVs, scan the QR code on Herald’s home screen.
+On Android TV and Fire TV running `0.9.0` or later, open **Pairing & clients → Connect a phone** to pair [Herald Companion](COMPANION.md). Update to `0.11.0` to check reply limits before sending and use Manager shortcuts. On Samsung Tizen (`0.4.0`) and LG webOS (`0.2.0`), open Herald on the TV to see its IP address, port and TLS fingerprint. In Herald Companion on the same network, choose the TV (or tap **Add TV** and enter its IP and port `7979`). The phone starts pairing and displays the 6-digit code and QR code on the TV. Compare the fingerprint and requested permissions before entering the code or scanning the QR code. On Android TV and Fire TV, choose **Shared cameras** to add a source for household phones. A **Pair an app or script** code grants full access to an administrator.
 
 ## Herald Remote Keys add-on
 
@@ -312,10 +325,10 @@ Clear the daily option for manual updates only, even when the TV is offline. One
 
 ### Samsung Tizen and LG webOS installers
 
-**Automatic TV updates are on by default in installer 0.1.1 and later.** Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time.
+**Automatic TV updates are on by default** (since Samsung installer `0.1.1` and LG installer `0.1.2`; current releases are **Samsung `0.1.2`** and **LG `0.1.5`**). Leave the installer running to check for newer compatible TV packages daily, including **published prereleases**. You can close the browser tab. The installer can pick up existing installations automatically. It never installs Herald on a TV for the first time. Routine updates keep the existing installation in place. Both current installers warn before any removal or reinstall; if you see a removal warning, choose **Cancel** to keep the app and check the [update requirements](#keeping-your-free-limits).
 
 - **Samsung Tizen** — Keep Developer Mode enabled and Herald running on the TV. The installer uses local discovery to match running Herald receivers with saved Samsung signing profiles. It needs one valid profile for the TV identifier. If the TV cannot be discovered or several profiles match, select the TV and the right profile in the wizard, then choose **Enable for selected TV**. Renew expired certificates manually.
-- **LG webOS** — The installer checks saved TVs using their verified SSH host keys and looks for the installed Herald app. Keep Developer Mode or your existing Homebrew connection available. Developer Mode renewal is separate. If LG removes Herald after a session expires, restore access and reinstall Herald manually.
+- **LG webOS** — The installer checks saved TVs using their verified SSH host keys and looks for the installed Herald app. Keep Developer Mode or your existing Homebrew connection available. Renew Developer Mode separately before expiry. If LG removes Herald after a session expires, restore access and reinstall Herald manually. The original Free limits, settings and pairings can be lost.
 
 For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Turn off** beside the TV under **Automatic TV updates**. The installer remembers this choice even if the TV is offline or the installer restarts. A local package, a custom repository or a pinned release in the wizard also pauses automatic updates. To resume, select the TV and choose **Enable for selected TV**.
 
@@ -325,7 +338,7 @@ Both Home Assistant installer apps default to **Start on boot**. If you upgraded
 
 ## Samsung Tizen
 
-> **Preview.** Herald for Samsung Tizen (`0.3.x`) passes automated receiver, packaging and Home Assistant tests, and was checked on Tizen 9.0 and Tizen 4.0 TVs.
+> **Preview.** Herald for Samsung Tizen (`0.4.0`, installer `0.1.2`) passes automated receiver, packaging and Home Assistant tests, and was checked on Tizen 9.0 and Tizen 4.0 TVs. No Samsung TV store listing is available; install via Developer Mode and the free installer below.
 
 **You need:**
 
@@ -354,15 +367,15 @@ The installer reads the TV’s Tizen version and picks the right package: the ma
 1. **Discover.** Scan for Samsung TVs or type the TV’s IP address. The wizard tells you if Developer Mode is off, the Host PC IP is wrong or the TV needs a cold reboot.
 2. **Certificate.** Sign in with your Samsung account. In the Home Assistant add-on, the browser lands on a `http://localhost:4794/signin/callback` page that can’t load. That is expected: copy the full address, paste it into the wizard and choose **Provision Certificate**. Download the backup `.zip` and keep it safe.
 3. **Install.** Choose **Install / Update Latest Release**. The installer checks the release SHA-256, signs, installs and opens Herald. To pair Home Assistant without standing at the TV, turn on **Headless bootstrap pairing** first.
-4. **Pair.** Compare the TLS fingerprint the wizard shows, then add the discovered TV in **Home Assistant → Settings → Devices & services → Herald**, or scan the QR code on Herald’s home screen with Herald TV Companion.
+4. **Pair.** Compare the TLS fingerprint the wizard shows, then add the discovered TV in **Home Assistant → Settings → Devices & services → Herald**. To pair a phone, open **Herald TV Companion** on the same network and add the TV; the phone starts pairing and brings up the QR code and six-digit code on the TV.
 
-**Verify:** Herald’s home screen shows the TV address and a pairing QR code, and the wizard shows the receiver answering on port 7979. Send a [test card](HOME_ASSISTANT.md#test-the-tv-connection).
+**Verify:** Herald’s **Home & Status** tab shows the TV address and TLS SHA-256 fingerprint, and the wizard shows the receiver answering on port 7979. Send a [test card](HOME_ASSISTANT.md#test-the-tv-connection).
 
-**Update a Samsung TV.** Open **Herald Tizen Installer** in Home Assistant or reopen the desktop installer. Select the TV and choose **Install / Update Latest Release**. Reuse its signing certificate to keep your settings and pairing. Repeat for each TV.
+**Update a Samsung TV.** Open **Herald Tizen Installer** (`0.1.2`) in Home Assistant or reopen the desktop installer. Select the TV and choose **Install / Update Latest Release**. Reuse its signing certificate to keep your settings, pairing and [original Free limits](#keeping-your-free-limits). Repeat for each TV.
 
 The running installer [updates eligible TVs automatically](#automatic-tv-updates). The Home Assistant update entity shows the installed Tizen version.
 
-**On the TV:** open Herald from **Apps**. Its home screen has the pairing QR code, **Settings**, a **Gallery** of the 74 built-in Looks and your custom Looks, and **Herald Pro**. In the Gallery, press Right to choose the target (General, Doorbell, Camera, Alert or HUD Chips), then OK to apply the Look. To design your own Look, scan the **Design Studio** QR code and send it to the TV. See the [Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
+**On the TV:** open Herald from **Apps**. Its four tabs are **Home & Status** (address, fingerprint, Start Pairing for Home Assistant, Test Card), **Settings** (including **Display · Viewing mode** and **Camera Tours**), **Look Gallery** (all 74 built-in Looks and your custom Looks), and **Herald Pro**. In **Look Gallery**, press **Right** to choose an apply target (**General**, **Doorbell**, **Camera**, **Alert**, **HUD Chips**) or **Edit**, then **OK**. Choosing **Edit** lets you copy an included Free Look or edit and delete eligible local Looks (Free colors, placement and shared typography) within your TV’s custom slots without spending an import. To design a Look on your phone or computer, scan the **Design Studio** QR card under the list and import it. See the [Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 
 <details>
 <summary><b>Recover:</b> Tizen install or receiving problems</summary>
@@ -380,16 +393,18 @@ The running installer [updates eligible TVs automatically](#automatic-tv-updates
 
 **Not available on Samsung Tizen:** Android ADB updates and repairs, Apple Bluetooth (ANCS) alerts, Now Playing artwork, and cross-window backdrop blur (Herald draws frosted glass instead). Tizen 4.0-8.x reports `camera_crop_v1: false`, so camera framing shows the full picture there.
 
+Some sets can decode only one video stream at a time. If an image freezes when you add another camera, try [a rotating tour or a wall of JPEG feeds](CAMERAS.md#saved-camera-tours).
+
 ## LG webOS
 
 <a id="lg-webos-preview"></a>
 
-> **Preview.** Herald for LG webOS (`0.1.x`) passes automated receiver, packaging, Home Assistant and browser tests, but **has not yet been tested on an LG TV**.
+> **Preview.** Herald for LG webOS (`0.2.0`, installer `0.1.5`) passes automated receiver, packaging, Home Assistant and browser tests, but **has not yet been tested on an LG TV**.
 
 | Package | What it does |
 |---|---|
 | **Overlay `.ipk`** (sideloaded, full receiver) | Adds Herald’s local background receiver to the webOS overlay app. Needed for the HTTPS API, cards over other apps, Home Assistant pairing, live cameras, MQTT, ntfy, TvOverlay compatibility and Herald Pro. |
-| **Store Preview** (card-only) | The LG Content Store allows no bundled background receiver or transparent overlay, so this build runs as a foreground Look Gallery and preview. It can’t receive alerts or apply Looks. |
+| **Store Preview** (card-only, not yet listed in the LG Content Store) | The LG Content Store allows no bundled background receiver or transparent overlay, so this build runs as a foreground Look Gallery and preview only. It can’t receive alerts, pair or apply Looks. |
 
 The full receiver requires **webOS TV 22 or later** with Node.js 12.21 or newer. Use an LG TV on the same network as the installer and either LG’s **Developer Mode** app or a rooted TV with Homebrew Channel and SSH.
 
@@ -412,13 +427,13 @@ The full receiver requires **webOS TV 22 or later** with Node.js 12.21 or newer.
 
 **Verify:** the installer shows three status lines. `Installed` should be `yes`. `Automatic DevMode renewal` is `active` while the add-on, container or `serve` keeps running, or `not needed` on rooted TVs. `Boot persistence` applies only to rooted TVs.
 
-**Update an LG TV.** Open **Herald webOS Installer**, select the TV and choose **Install / Update Latest Release**. Repeat for each TV. The installer fetches the current overlay package and checks its SHA-256 checksum.
+**Update an LG TV.** Open **Herald webOS Installer** (`0.1.5`), select the TV and choose **Install / Update Latest Release**. Repeat for each TV. The installer fetches the current overlay package, checks its SHA-256 checksum and updates in place so you keep your settings, pairing and [original Free limits](#keeping-your-free-limits).
 
 Check that the installer verifies the expected receiver over HTTPS. If a running instance delays boot setup, restart the TV and check again. Store preview replaces the receiver and has no pairing step.
 
 The running installer [updates eligible TVs automatically](#automatic-tv-updates). The Home Assistant update entity shows the installed webOS version.
 
-**On the TV:** open Herald from the launcher. Its **Gallery** lists the 74 built-in Looks and your custom Looks. With the overlay receiver, press OK to apply the selected Look to general cards. **Settings** sets **Chip position** and **Card position**. To design your own Look, scan the **Design Studio** QR code and send it to the TV. See the [Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
+**On the TV:** open Herald from the launcher. **Settings** includes **Display · Viewing mode**, **Camera tours**, **Chip position**, **Card position**, **Pair Home Assistant (Admin)** and phone-first Companion pairing instructions. **Gallery** lists the 74 built-in Looks and your custom Looks. With the overlay receiver, press **OK** to apply the selected Look to general cards, **Green** to preview, or **Red** (**Edit**) to copy an included Free Look or edit and delete eligible local Looks (Free colors, placement and shared typography) within your TV’s custom slots without spending an import. To design a Look in your browser, scan the **Design Studio** QR card and import it. See the [Free import policy](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 
 **Opening Herald with the LG remote:**
 

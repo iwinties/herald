@@ -9,7 +9,7 @@ Herald can show cards from Homey, openHAB, ioBroker, Node-RED, Jeedom, Hubitat o
 | Cards with buttons that do something | MQTT, the rest of this page |
 | To keep a TvOverlay add-on you already use | [Keep your TvOverlay add-on](#keep-your-tvoverlay-add-on). It can’t receive button presses. |
 | Simple alerts from phones, scripts or services | [ntfy](NTFY.md). It can’t receive button presses. |
-| Messages, replies and saved cameras from a phone | [Herald Companion](COMPANION.md), with Herald 0.9 or later on Android TV or the Samsung and LG receivers |
+| Messages, replies, saved cameras, viewing modes and TV camera tours from a phone | [Herald Companion](COMPANION.md), with Herald `0.11.0` (basic pairing from `0.9.0+`), Samsung `0.4.0` or LG `0.2.0` |
 | A styled request from Design Studio or a Frigate example | [The standalone guide](STANDALONE.md) |
 
 ## Turn on MQTT
@@ -44,9 +44,26 @@ Dinner is ready
 
 ## Show the doorbell with replies
 
-Send this to `herald/<TV ID>/cmd/card` when someone rings. Use a camera address your TV can open.
+Send this to `herald/<TV ID>/cmd/card` when someone rings. Use a camera address your TV can open. This version uses two buttons and works on a new Free TV.
 
 ```json cmd/card
+{
+  "id": "doorbell",
+  "category": "doorbell",
+  "title": "Front door",
+  "message": "Someone is at the door",
+  "video": {"url": "rtsp://192.0.2.20:554/front"},
+  "style": {"duration": 60},
+  "buttons": [
+    {"id": "coming", "label": "Coming"},
+    {"id": "dismiss", "label": "Dismiss", "action": "dismiss"}
+  ]
+}
+```
+
+**Original Free or Pro.** For two replies plus navigation, send the following alternative to the same topic. An existing installation keeps this four-button layout after an [in-place update](MIGRATION.md#keep-your-original-free-limits).
+
+```json original-free
 {
   "id": "doorbell",
   "category": "doorbell",
@@ -64,7 +81,7 @@ Send this to `herald/<TV ID>/cmd/card` when someone rings. Use a camera address 
 ```
 
 - The card closes after 60 seconds or when someone picks a reply. **Expand** makes the picture bigger and shows it for at least another minute.
-- Free allows four buttons on a card, including Expand and Dismiss. Pro allows six.
+- A new Free TV accepts two buttons, Original Free four and Pro six. Expand and Dismiss count. An over-limit update leaves the previous card intact.
 - Use the same `id` to update a card. A new message with that `id` replaces it.
 - Use RTSP, HLS, DASH or a video file address for the camera. [Camera setup](CAMERAS.md) covers other sources and problems.
 - If the address holds a camera password, anyone who can read your broker’s messages can read it too. Use a camera account that can only view.
@@ -199,8 +216,9 @@ Two ready-made integrations can’t reach Herald, because their ports are fixed.
 
 | Feature | Without Home Assistant |
 |---|---|
-| [Camera monitors](API.md#camera-monitors) that stay open, rotate or follow motion | Not available over MQTT. A script of your own can open one with the paired [HTTPS API](API.md). Follow motion needs Home Assistant. |
-| [Quick Controls](QUICK_CONTROLS.md), the panel for lights and sensors | Needs the Home Assistant integration. Over MQTT you can show [single chips](MQTT.md#commands). |
+| [Camera monitors](API.md#camera-monitors) and [saved camera tours](API.md#saved-camera-tours) | Not available over MQTT. A script can manage them with the paired [HTTPS API](API.md), or use a Manager phone for saved TV tours (TV Pro). Follow motion needs Home Assistant. |
+| [Viewing modes](API.md#viewing-modes-and-delivery) (Cinema, Gaming, Guest, Night) | Not available over MQTT. Switch modes on the TV, over `/v1/viewing` or from a Manager phone (TV Pro; exiting Guest and returning to Normal stay Free). |
+| [Quick Controls](QUICK_CONTROLS.md) and [saved panels](QUICK_CONTROLS.md#saved-panels) | Needs the Home Assistant integration. Over MQTT you can show [single chips](MQTT.md#commands). |
 | One reply across TVs | Needs Home Assistant and Pro. Over MQTT, let your hub send `cmd/clear` to the other TVs after a reply. |
 | The green check after a button press | Needs a paired HTTPS client. |
 | Home Assistant cameras and WebRTC | Use the camera’s own RTSP or HLS address. |

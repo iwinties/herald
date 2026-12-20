@@ -1,0 +1,111 @@
+{
+  "catalog": {
+    "revision": 0,
+    "active": "default",
+    "items": [
+      {
+        "id": "default",
+        "name": "Everyday"
+      },
+      {
+        "id": "movie",
+        "name": "Movie"
+      }
+    ]
+  },
+  "activation": {
+    "chips": [
+      {
+        "button": {
+          "id": "toggle",
+          "keep": true,
+          "label": "Turn off Lamp",
+          "step": true,
+          "step_hint": "Brightness"
+        },
+        "color": "#FFB74D",
+        "icon": "mdi:lightbulb",
+        "id": "qp_1_17b8e883a6016a9d834a156c",
+        "indicator": "level",
+        "kind": "control",
+        "meter": {
+          "max": 100,
+          "min": 0,
+          "step": 10,
+          "style": "bar",
+          "unit": "%",
+          "value": 44
+        },
+        "order": 0,
+        "position": "bottom_left",
+        "source": "quick_controls",
+        "state": "on",
+        "sublabel": "On",
+        "text": "Lamp",
+        "variant": "square",
+        "visibility": "on_demand"
+      },
+      {
+        "button": {
+          "confirm": true,
+          "id": "unlock",
+          "keep": true,
+          "label": "Unlock Entry"
+        },
+        "color": "#81C784",
+        "icon": "mdi:lock",
+        "id": "qp_1_7cc905992af45c0f57c11249",
+        "indicator": "lock",
+        "kind": "control",
+        "order": 1,
+        "position": "bottom_left",
+        "source": "quick_controls",
+        "state": "off",
+        "sublabel": "Locked",
+        "text": "Entry",
+        "variant": "square",
+        "visibility": "on_demand"
+      },
+      {
+        "color": "#94A3B8",
+        "icon": "mdi:toggle-switch-off-outline",
+        "id": "qp_1_7cfebb6418a813e7d1645f3d",
+        "kind": "status",
+        "order": 2,
+        "position": "bottom_left",
+        "source": "quick_controls",
+        "state": "off",
+        "sublabel": "Unavailable",
+        "text": "Missing",
+        "variant": "square",
+        "visibility": "on_demand"
+      }
+    ],
+    "display": {
+      "chip_dock_clocks": {
+        "bottom_left": false
+      },
+      "chip_dock_colors": {
+        "bottom_left": null
+      },
+      "chip_dock_opacities": {
+        "bottom_left": null
+      },
+      "chip_dock_titles": {
+        "bottom_left": "Everyday"
+      },
+      "chip_dock_transitions": {
+        "bottom_left": null
+      },
+      "chip_docks": {
+        "bottom_left": "panel"
+      },
+      "chip_layouts": {
+        "bottom_left": "grid"
+      }
+    },
+    "generation": 1,
+    "id": "movie",
+    "revision": 1
+  }
+}

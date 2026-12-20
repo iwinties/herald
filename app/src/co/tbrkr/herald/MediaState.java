@@ -99,7 +99,7 @@ final class MediaState {
     }
 
     static boolean muted(CardSpec spec) {
-        return (boolean) spec.video.getOrDefault("muted", !"on".equals(spec.style.fields.get("video_sound")));
+        return spec.forceMute || (boolean) spec.video.getOrDefault("muted", !"on".equals(spec.style.fields.get("video_sound")));
     }
 
     boolean owns(long token) { return live && token == generation; }

@@ -57,6 +57,8 @@ final class VideoCard implements MediaState.Output {
     private java.net.HttpURLConnection[] probe;
     private boolean software;
     private boolean framed;
+    private boolean fromWarm;
+    private boolean warmReady;
     private Runnable stall;
     /** The player whose RtspSetup reports count, and whether a probe paused timeout and stall
      *  (PLAN-20261209-rtsp-slow-keyframes); main thread only. */
@@ -217,13 +219,30 @@ final class VideoCard implements MediaState.Output {
         else b.setMaxVideoSize(COMPACT_MAX_WIDTH, COMPACT_MAX_HEIGHT).setMaxVideoBitrate(COMPACT_MAX_BITRATE);
         p.setTrackSelectionParameters(b.build());
     }
+    static void mutePlayer(ExoPlayer player) {
+        if (player != null) audio(player, true);
+    }
+
     private static void audio(ExoPlayer player, boolean muted) {
         player.setVolume(muted ? 0 : 1);
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, muted).build());
     }
 
+    void startWarm(WarmPool.Take<ExoPlayer> taken) {
+        fromWarm = taken != null && taken.player != null;
+        warmReady = fromWarm && taken.wasReady;
+        start(taken == null ? null : taken.player);
+    }
+
     void start(ExoPlayer prepared) {
+        if (prepared == null) {
+            fromWarm = false;
+            warmReady = false;
+        } else if (!fromWarm) {
+            fromWarm = true;
+            warmReady = prepared.getPlaybackState() == Player.STATE_READY;
+        }
         CardSpec spec = view.spec;
         long generation = state.generation;
         framed = false;
@@ -345,6 +364,12 @@ final class VideoCard implements MediaState.Output {
             curPerf.attempt().transport(primaryTransport);
         }
         try {
+            if (prepared != null && prepared.getPlaybackState() == Player.STATE_ENDED) {
+                releaseExoPlayer(prepared, null, false);
+                prepared = null;
+                fromWarm = false;
+                warmReady = false;
+            }
             boolean effectiveMuted = MediaState.muted(spec) || mutedFallback;
             Object attempt = new Object();
             setupAttempt = prepared == null ? attempt : null;
@@ -371,6 +396,10 @@ final class VideoCard implements MediaState.Output {
                     if (curPerf != null) curPerf.stage("first_release");
                     if (stall != null) main.removeCallbacks(stall);
                     if (state.owns(generation)) {
+                        if (fromWarm) {
+                            cards.videoWarmHit(view.spec, warmReady);
+                            fromWarm = false;
+                        }
                         state.firstFrame(generation);
                         watchFrames(generation); // also after a software retry, which shows no new first frame
                     }
@@ -538,7 +567,8 @@ final class VideoCard implements MediaState.Output {
     }
 
     ExoPlayer park() {
-        if (web != null || mjpeg != null || probe != null) {
+        if (closed || !framed || web != null || mjpeg != null || probe != null
+                || player == null || player.getPlaybackState() == Player.STATE_ENDED) {
             close();
             return null;
         }
@@ -733,9 +763,9 @@ final class VideoCard implements MediaState.Output {
                 if (framePoll != this || !state.owns(generation)) return;
                 long count = frames.get();
                 int change = watch.sample(android.os.SystemClock.elapsedRealtime(), count);
-                // Texture feeds: keep a healthy frame every few seconds (page/image players send their own).
-                if (++ticks % StallWatch.STILL_EVERY == 0 && count > kept && watch.state() == StallWatch.LIVE
-                        && !pageOrImage) {
+                // Texture feeds: keep an early healthy frame, then refresh periodically (page/image players send their own).
+                if ((++ticks == 1 || ticks % StallWatch.STILL_EVERY == 0) && count > kept
+                        && watch.state() == StallWatch.LIVE && !pageOrImage) {
                     kept = count;
                     view.rememberFrame(view.captureFrame());
                 }

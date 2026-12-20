@@ -51,7 +51,7 @@ final class PlayActivation {
         });
     }
 
-    static void reconcile(Context ctx, Entitlements ent, Consumer<PlayVerify.Outcome> done) {
+    static void reconcile(Context ctx, Entitlements ent, Consumer<PlayVerify.Outcome> done, Runnable confirmedFree) {
         if (!Entitlements.isPlayBuild() || ent == null || ent.isPro() || ent.isDeactivated()) {
             return;
         }
@@ -88,6 +88,7 @@ final class PlayActivation {
                     if (done != null) done.accept(PlayVerify.Outcome.PENDING);
                     store.stop();
                 } else {
+                    if (owned != null && owned.isEmpty()) confirmedFree.run();
                     store.stop();
                 }
             }

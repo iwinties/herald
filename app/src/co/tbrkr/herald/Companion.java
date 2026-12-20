@@ -67,7 +67,7 @@ final class Companion {
             List<Map<String,Object>> looks = new ArrayList<>();
             for (Map<String,Object> look : settings.looks()) {
                 String name = (String)look.get("id");
-                if (pro || !Entitlements.isProBuiltinLook(name))
+                if (pro || (!Entitlements.isProBuiltinLook(name) && settings.availableLook(name)))
                     looks.add(Json.fields("id", name, "name", look.get("name")));
             }
             List<Map<String,Object>> categories = new ArrayList<>();
@@ -78,9 +78,9 @@ final class Companion {
                         "look", cat.get("look"),
                         "builtin", cat.get("builtin")));
             }
-            return Json.fields("ok", true, "id", id, "name", settings.name(), "role", client.role.key, "pro", pro,
-                    "companion_pro", license.isCompanionPro(),
-                    "cameras", client.role == Auth.Role.SENDER ? Collections.emptyList() : backend.cameraProfiles().summaries(),
+            Map<String,Object> summary = Json.fields("ok", true, "id", id, "name", settings.name(), "role", client.role.key, "pro", pro,
+                    "companion_pro", license.isCompanionPro(), "reply_limit", license.policy.replies(pro),
+                    "cameras", client.role == Auth.Role.SENDER || board.guest() ? Collections.emptyList() : backend.cameraProfiles().summaries(),
                     "studio_v1", client.role == Auth.Role.HOUSEHOLD,
                     "look_resolve_v1", client.role != Auth.Role.SENDER,
                     "manager_v1", client.role.canManage(),
@@ -91,11 +91,21 @@ final class Companion {
                     "ancs_v1", client.role.canManage(),
                     "looks", looks,
                     "categories", categories);
+            if (client.role.canManage()) {
+                summary.put("viewing_v1", true);
+                summary.put("panels_v1", true);
+                summary.put("tours_v1", true);
+            }
+            return summary;
         }
         if (path.equals(ROOT + "/looks")) {
             if (client.role != Auth.Role.HOUSEHOLD) throw denied();
             if (!post) throw method();
-            return phoneLooks.submit(client, Api.body(req, in));
+            Map<String,Object> design = Api.body(req, in);
+            synchronized (board) {
+                if (board.guest()) throw new Api.Failure(409, "privacy");
+                return phoneLooks.submit(client, design);
+            }
         }
         if (LOOK_CODE.equals(path)) {
             if (client.role == Auth.Role.SENDER) throw denied();
@@ -105,7 +115,7 @@ final class Companion {
         if (CAMERAS.equals(path)) {
             if (!client.role.canManage()) throw denied();
             if (!get) throw method();
-            return Json.fields("ok", true, "cameras", backend.cameraProfiles().details());
+            return Json.fields("ok", true, "cameras", board.guest() ? Collections.emptyList() : backend.cameraProfiles().details());
         }
         // Only POST: these words stay usable as camera IDs for PUT and DELETE below.
         if (post && path.equals(CAMERA + "discover") || post && path.equals(CAMERA + "probe")) {
@@ -147,11 +157,17 @@ final class Companion {
             String targetId = path.substring(CLIENT.length());
             if (!targetId.matches("[0-9a-f]{16}")) throw CardSpec.bad("client");
             if (!auth.removeById(targetId)) throw new Api.Failure(404, "unknown client");
+            board.tick();
             return Json.fields("ok", true);
         }
         if (IMAGES.equals(path)) {
             if (!post) throw method();
-            return Json.fields("ok", true, "image_key", photos.put(client, Http.readBody(in, (int)req.contentLength)));
+            if (board.guest()) throw new Api.Failure(409, "privacy");
+            byte[] upload = Http.readBody(in, (int)req.contentLength);
+            synchronized (board) {
+                if (board.guest()) throw new Api.Failure(409, "privacy");
+                return Json.fields("ok", true, "image_key", photos.put(client, upload));
+            }
         }
         if (CARD.equals(path)) {
             if (!post) throw method();
@@ -231,6 +247,7 @@ final class Companion {
         if (doc.containsKey("image_key"))
             card.put("image", Json.fields("photo", photos.name(client, key(doc.get("image_key")))));
         CardSpec spec = new CardSpec(card, settings, true);
+        spec.owner = client.opaqueId();
         settings.enforceCard(spec);
         return result(phoneId, board.post(spec));
     }
@@ -263,6 +280,7 @@ final class Companion {
             int size = java.nio.ByteBuffer.wrap(data).getInt();
             if (size < 16 || size > data.length) throw CardSpec.bad("audio");
         }
+        if (board.silentAudio(spec.urgent)) throw new Api.Failure(409, board.guest() ? "privacy" : "quiet");
         Map<String,Object> result = backend.announce(spec);
         return Json.fields("ok", true, "job", result.get("job"));
     }

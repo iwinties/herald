@@ -1,5 +1,187 @@
 {
   "title": "Herald",
+  "services": {
+    "set_viewing_mode": {
+      "name": "Choose viewing mode",
+      "description": "Explicit TV targets only. Normal works without Pro. Returning from Guest requires Exit Guest.",
+      "fields": {
+        "device_id": {
+          "name": "TVs"
+        },
+        "entity_id": {
+          "name": "TV entities"
+        },
+        "mode": {
+          "name": "Mode"
+        },
+        "exit_guest": {
+          "name": "Exit Guest",
+          "description": "Only enable for a deliberate switch out of private viewing."
+        }
+      }
+    },
+    "set_viewing_context": {
+      "name": "Update viewing context",
+      "description": "Select TVs and send a complete temporary snapshot. Omitted fields expire immediately. Link once before using the viewing blueprint.",
+      "fields": {
+        "device_id": {
+          "name": "TVs"
+        },
+        "entity_id": {
+          "name": "TV entities"
+        },
+        "entities": {
+          "name": "Source entities",
+          "description": "One per type. Use an external player, input select with simple source keys or an occupancy sensor (present or away)."
+        },
+        "ttl_s": {
+          "name": "Expires after"
+        },
+        "link": {
+          "name": "Link this Home Assistant as publisher",
+          "description": "Only when the TV has no publisher. Do this once, outside recurring automations."
+        },
+        "withdraw": {
+          "name": "Withdraw current snapshot"
+        },
+        "source_match": {
+          "name": "Exact player source"
+        },
+        "source_key": {
+          "name": "Source key on match"
+        },
+        "playback": {
+          "name": "Playback"
+        },
+        "source": {
+          "name": "Source key"
+        },
+        "presence": {
+          "name": "Presence key"
+        }
+      },
+      "sections": {
+        "mapping": {
+          "name": "Map a player input"
+        },
+        "literal": {
+          "name": "Explicit values"
+        }
+      }
+    },
+    "show_card": {
+      "name": "Show card",
+      "description": "Show text, buttons, an image or live video over the current TV app.",
+      "fields": {
+        "delivery": {
+          "name": "When to show",
+          "description": "Leave empty to follow the viewing mode. With Pro, text and still images can wait for playback."
+        },
+        "wait_s": {
+          "name": "Maximum wait",
+          "description": "Only for deferred delivery. Defaults to 300 seconds."
+        }
+      }
+    },
+    "run_camera_tour": {
+      "name": "Run a camera tour",
+      "description": "Choose the TVs explicitly. Start a saved tour with fresh camera connections, or step through the active tour. Stop and manual steps remain available after Pro expires.",
+      "fields": {
+        "device_id": {
+          "name": "TVs"
+        },
+        "entity_id": {
+          "name": "TV entities"
+        },
+        "tour_id": {
+          "name": "Tour ID",
+          "description": "Use the exact ID from the selected collection on each TV."
+        },
+        "source": {
+          "name": "Saved in"
+        },
+        "action": {
+          "name": "Action"
+        }
+      }
+    },
+    "select_quick_controls_panel": {
+      "name": "Select Quick Controls panel",
+      "description": "Switch the active Quick Controls panel on the selected TVs. Explicit TV targets and a saved panel ID are required.",
+      "fields": {
+        "device_id": {
+          "name": "TVs"
+        },
+        "entity_id": {
+          "name": "TV entities"
+        },
+        "panel_id": {
+          "name": "Panel ID",
+          "description": "ID of a saved Quick Controls panel on the selected TV."
+        }
+      }
+    },
+    "set_quick_controls": {
+      "name": "Change current Quick Controls panel",
+      "description": "Change how the current Quick Controls panel looks on the selected TVs with Herald Pro. Saves the same settings as Configure → Quick Controls for the active panel only. Leave targets empty for all paired TVs."
+    }
+  },
+  "exceptions": {
+    "viewing_target": {
+      "message": "Select at least one Herald TV."
+    },
+    "viewing_source": {
+      "message": "Choose at most one external player, occupancy sensor and input select. Do not repeat a source or use Herald as its own input."
+    },
+    "viewing_delivery": {
+      "message": "Only text and still images without buttons or speech can wait. Set a maximum wait only for deferred delivery."
+    },
+    "panel_invalid": {
+      "message": "Check the panel ID and name. An ID uses 1 to 64 letters, numbers, underscores, hyphens or periods and cannot start with a period. A name uses 1 to 40 plain characters with no links, markup or secrets."
+    },
+    "panel_conflict": {
+      "message": "This panel change conflicts with the saved panels on this TV. Panels may have changed elsewhere, the ID may already exist, all 8 slots may be full, or the panel is active or last."
+    },
+    "panel_missing": {
+      "message": "That saved panel wasn’t found on this TV. Refresh the panel list and try again."
+    },
+    "panel_locked": {
+      "message": "Saved Quick Controls panels require Herald Pro on this TV."
+    },
+    "panel_unavailable": {
+      "message": "Couldn’t confirm the panel change with this TV. Check that the TV is online and try again."
+    },
+    "panel_unlinked": {
+      "message": "Home Assistant is no longer linked as the panel controller for this TV. Reconnect this TV under Saved panels and try again."
+    },
+    "panel_denied": {
+      "message": "This TV refused the panel change. Check Guest mode, pairing access and permissions, then try again."
+    },
+    "panel_busy": {
+      "message": "Another panel switch is already in progress on this TV. Wait a moment and try again."
+    },
+    "tour_invalid": {
+      "message": "Check the camera tour details. An ID uses 1 to 64 letters, numbers, underscores, hyphens or periods and cannot start with a period. A name uses 1 to 40 plain characters with no links, markup or secrets. Choose 1 to 16 camera entities, an interval from 5 to 600 seconds, and On demand preload with a size of 1 to 9 for wall tours."
+    },
+    "tour_missing": {
+      "message": "That camera tour or one of its cameras wasn’t found. Refresh Camera tours and check your cameras, then try again."
+    },
+    "tour_unavailable": {
+      "message": "Camera tours aren’t available on this TV right now. Check that this TV supports camera tours and is online, then try again."
+    },
+    "tour_conflict": {
+      "message": "This change conflicts with the saved camera tours on this TV. Tours may have changed elsewhere, the ID may already exist, or all 8 slots may be full. Reopen Camera tours to review the latest list before saving again."
+    },
+    "tour_locked": {
+      "message": "Named camera tours require Herald Pro on this TV."
+    },
+    "tour_denied": {
+      "message": "This change wasn’t allowed on this TV. Check Guest mode, pairing access and permissions, then try again."
+    },
+    "tour_busy": {
+      "message": "Another camera tour update is already in progress on this TV. Wait a moment and try again."
+    }
+  },
   "common": {
     "pro_all": "Herald Pro is active on every supported TV ({count}).",
     "pro_some": "Herald Pro is active on {count} of {total} supported TVs.",
@@ -13,7 +195,74 @@
     "pro_import_play": "Activate Herald Pro on your TV, then choose **Check this TV again**.",
     "pro_import_web": "{purchase}, then choose **Herald Pro** below to paste your copied HRLD1 household license.",
     "pro_offline": "Couldn’t reach the TV. Check the connection and try again.",
-    "pro_still_free": "The TV still reports Free."
+    "pro_still_free": "The TV still reports Free.",
+    "panel_mode_normal": "Normal",
+    "panel_mode_cinema": "Cinema",
+    "panel_mode_gaming": "Gaming",
+    "panel_mode_night": "Night",
+    "panel_mode_none": "No linked panel",
+    "panel_active_tag": "Active",
+    "panel_active_line": "Active panel · {panel}",
+    "panel_status_connected": "Status · Connected to this TV.",
+    "panel_status_pending": "Status · Waiting for this TV to confirm a panel switch.",
+    "panel_status_unlinked": "Status · Disconnected from this TV. Choose Reconnect TV to restore panel switching.",
+    "panel_status_offline": "Status · This TV is currently unreachable. Your existing HUD controls stay active until it reconnects.",
+    "panel_guest_notice": "Guest mode is active on this TV. Saved panel names stay hidden until Guest mode ends.",
+    "panel_list_heading": "Saved panels ({count} of {limit})",
+    "panel_automation_hint": "Use a panel ID with the herald.select_quick_controls_panel action in automations.",
+    "panel_limit_reached": "All {limit} saved panel slots are in use. Delete an inactive panel to add another.",
+    "panel_modes_heading": "Viewing mode links",
+    "panel_free_unchanged": "Your existing Free Quick Controls panel stays unchanged. Edit it anytime under Quick Controls.",
+    "panel_free_readonly": "{count} saved panels remain stored in read-only mode while your active panel continues working.",
+    "panel_notice_saved": "Saved and activated the new panel.",
+    "panel_notice_duplicated": "Saved a copy of the chosen panel while keeping the current panel active.",
+    "panel_notice_renamed": "Renamed the panel.",
+    "panel_notice_deleted": "Deleted the panel.",
+    "panel_notice_chosen": "Updated the active panel.",
+    "panel_notice_modes_updated": "Updated viewing mode panel links.",
+    "panel_notice_reconnected": "Reconnected saved panels to this TV.",
+    "tour_mode_rotate": "Rotate",
+    "tour_mode_option_rotate": "Rotate one by one",
+    "tour_mode_option_wall": "Multi-camera wall",
+    "tour_preload_on_demand": "On demand",
+    "tour_preload_next": "Preload next (rotate only)",
+    "tour_preload_all": "Preload all (rotate only)",
+    "tour_preload_label_on_demand": "on demand",
+    "tour_preload_label_next": "preload next",
+    "tour_preload_label_all": "preload all",
+    "tour_start_minimized": "Corner (minimized)",
+    "tour_start_expanded": "Full screen (expanded)",
+    "tour_start_label_minimized": "minimized",
+    "tour_start_label_expanded": "expanded",
+    "tour_action_start": "Start",
+    "tour_action_pause": "Pause",
+    "tour_action_resume": "Resume",
+    "tour_action_previous": "Previous camera",
+    "tour_action_next": "Next camera",
+    "tour_action_stop": "Stop",
+    "tour_starter_name": "Three-camera watch",
+    "tour_status_offline": "Status · This TV is currently unreachable. Saved tours stay in Home Assistant until you run one.",
+    "tour_list_heading": "Saved camera tours ({count} of {limit})",
+    "tour_empty": "No saved camera tours yet. Create a tour or start from the Three-camera watch starter.",
+    "tour_limit_reached": "All {limit} saved tour slots are in use. Delete a tour to add another.",
+    "tour_camera_one": "1 camera",
+    "tour_camera_many": "{count} cameras",
+    "tour_wall_size": "Wall (up to {max})",
+    "tour_interval_short": "{seconds} s",
+    "tour_missing_cameras": "Unavailable in Home Assistant · {cameras}",
+    "tour_unavailable_tag": "Unavailable",
+    "tour_edit_hint": "Edit the display name, selected cameras or playback settings. The automation ID stays the same. Nothing connects to cameras or plays on the TV while you edit.",
+    "tour_automation_hint": "Use a tour ID with the herald.run_camera_tour action in automations.",
+    "tour_free_current": "Named camera tours require Herald Pro on this TV. Your existing Free camera monitors and manual controls stay unchanged.",
+    "tour_free_existing": "You kept your original Free limits on this TV. Named camera tours require Herald Pro on every TV.",
+    "tour_free_preview": "Preview · Three-camera watch (watch_three): rotate selected cameras every 15 seconds, preload next, start minimized, and control it with herald.run_camera_tour (start, pause, resume, previous, next, stop).",
+    "tour_free_expired": "{count} saved camera tours remain stored in read-only mode on this TV. Restore Herald Pro to edit or run them, or delete tours you no longer need.",
+    "tour_yaml_target_missing": "Device target unavailable for this TV right now. In Developer tools → Actions, choose herald.run_camera_tour, select this TV as the target device, and set tour_id to {tour_id}.",
+    "tour_notice_created": "Saved the new camera tour.",
+    "tour_notice_updated": "Updated the camera tour.",
+    "tour_notice_duplicated": "Saved a copy of the camera tour.",
+    "tour_notice_reordered": "Updated the camera order.",
+    "tour_notice_deleted": "Deleted the camera tour."
   },
   "config": {
     "step": {
@@ -60,15 +309,16 @@
     },
     "error": {
       "screen_off": "Turn on the TV screen and try again.",
-      "wrong_code": "Check the code on your TV and try again.",
+      "invalid_code_format": "Enter the six digits shown on the TV, including any leading zeros.",
+      "wrong_code": "The TV didn’t accept this code. Check the digits. If the code disappeared, wait one minute and start pairing again.",
       "pairing_disabled": "Turn on Allow pairing under Pairing & clients on your TV.",
       "too_many_clients": "The client list is full. Remove an unused client under Pairing & clients on your TV.",
-      "expired": "This code expired. Start pairing again.",
+      "expired": "This pairing has ended. Start again with a new code or pairing secret.",
       "cannot_connect": "Can’t connect to Herald. Check the address and port in Setup on your TV.",
       "other_app": "Another app answered without HTTPS. PiPup also uses port 7979. On your TV, open Herald → Setup, select Use port and enter the new port here.",
       "existing_code": "Your TV already shows a code. Use it only if you started pairing on the TV or in Home Assistant. Otherwise, wait two minutes and start again.",
       "overlay_required": "On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, choose Pairing & clients → Pair an app or script in Herald, then try again here with the code on your TV.",
-      "pairing_locked": "Pairing is temporarily locked. Try again in one minute.",
+      "pairing_locked": "Pairing is temporarily locked. Wait one minute, then start pairing again.",
       "wrong_secret": "This pairing secret wasn’t accepted. Check it and try again.",
       "already_paired": "This TV is already paired. Use a remote invite from an existing paired Admin or pair with a 6-digit code on the TV.",
       "remote_pairing_unsupported": "Update Herald on this TV to use remote pairing secrets."
@@ -97,6 +347,8 @@
           "camera_test": "Test a camera",
           "quick_controls": "Quick Controls",
           "quick_controls_labels": "Quick Controls labels",
+          "quick_controls_panels": "Saved panels",
+          "camera_tours": "Camera tours",
           "studio": "Design Studio",
           "tv_settings": "TV settings",
           "pro": "Herald Pro"
@@ -108,6 +360,8 @@
           "camera_test": "Try a muted 12-second preview.",
           "quick_controls": "Pick controls and set the layout.",
           "quick_controls_labels": "Rename controls on this TV only.",
+          "quick_controls_panels": "Save, switch and link Quick Controls panels.",
+          "camera_tours": "Create and manage saved camera tours.",
           "studio": "Copy YAML or import a design.",
           "tv_settings": "Manage controls for this TV.",
           "pro": "Manage your household license."
@@ -483,6 +737,316 @@
         "description": "Give each control a short name on this TV. Leave a field blank to use its Home Assistant name.\n\nCurrent names · {entities}",
         "submit": "Save labels"
       },
+      "quick_controls_panels": {
+        "title": "Saved panels",
+        "description": "{summary}",
+        "menu_options": {
+          "panels_connect": "Reconnect TV",
+          "panels_choose": "Choose active panel",
+          "panels_save_as": "Save current panel as",
+          "panels_duplicate": "Duplicate a panel",
+          "panels_rename": "Rename a panel",
+          "panels_delete": "Delete a panel",
+          "panels_link_modes": "Link viewing modes",
+          "init": "Back to Herald"
+        },
+        "menu_option_descriptions": {
+          "panels_connect": "Link Home Assistant as the panel controller for this TV again.",
+          "panels_choose": "Switch the active Quick Controls panel on this TV.",
+          "panels_save_as": "Copy the current panel to a new name and activate it.",
+          "panels_duplicate": "Copy a saved panel while keeping the current panel active.",
+          "panels_rename": "Change the display name of a saved panel.",
+          "panels_delete": "Remove an inactive saved panel.",
+          "panels_link_modes": "Choose which panel opens for Normal, Cinema, Gaming and Night."
+        }
+      },
+      "panels_free": {
+        "title": "Saved panels (Pro)",
+        "description": "{summary}\n\nHerald Pro lets you save up to 8 Quick Controls panels on **{tv}**, switch them from the TV HUD or automations with `herald.select_quick_controls_panel`, and link panels to Normal, Cinema, Gaming and Night viewing modes.\n\n{pro_hint}",
+        "menu_options": {
+          "quick_controls": "Edit current Quick Controls",
+          "pro": "Herald Pro",
+          "init": "Back to Herald"
+        },
+        "menu_option_descriptions": {
+          "quick_controls": "Keep editing your existing Free panel.",
+          "pro": "Manage your household license."
+        }
+      },
+      "panels_unavailable": {
+        "title": "Saved panels unavailable",
+        "description": "Saved panel details are unavailable for **{tv}** right now. Check the TV connection and try again.",
+        "submit": "Back to Herald"
+      },
+      "panels_save_as": {
+        "title": "Save current panel as",
+        "description": "Save a copy of the current panel ({active}) under a new name and switch to it immediately.",
+        "data": {
+          "name": "New panel name",
+          "panel_id": "Panel ID (optional)"
+        },
+        "data_description": {
+          "name": "Enter 1 to 40 plain characters, such as Movie Night.",
+          "panel_id": "Leave blank to generate an ID from the name. Use this ID in automations."
+        },
+        "submit": "Save and activate"
+      },
+      "panels_duplicate": {
+        "title": "Duplicate a panel",
+        "description": "Copy an existing saved panel into a new slot while keeping your current panel active.",
+        "data": {
+          "source": "Panel to copy",
+          "name": "New panel name",
+          "panel_id": "Panel ID (optional)"
+        },
+        "data_description": {
+          "name": "Enter 1 to 40 plain characters.",
+          "panel_id": "Leave blank to generate an ID from the name. Use this ID in automations."
+        },
+        "submit": "Create copy"
+      },
+      "panels_rename": {
+        "title": "Rename a panel",
+        "description": "Change how a saved panel appears in Home Assistant and on the TV HUD. Its automation ID stays the same.",
+        "data": {
+          "panel_id": "Panel",
+          "name": "New name"
+        },
+        "data_description": {
+          "name": "Enter 1 to 40 plain characters."
+        },
+        "submit": "Save name"
+      },
+      "panels_delete": {
+        "title": "Delete a panel",
+        "description": "Remove an inactive saved panel from **{tv}**. The active panel ({active}) and the last remaining panel stay protected.",
+        "data": {
+          "panel_id": "Panel to delete"
+        },
+        "submit": "Delete panel"
+      },
+      "panels_choose": {
+        "title": "Choose active panel",
+        "description": "Current active panel · {active}\n\nPick which saved panel to show on **{tv}**. A manual choice stays active until the next effective viewing mode change.",
+        "data": {
+          "panel_id": "Active panel"
+        },
+        "submit": "Switch panel"
+      },
+      "panels_link_modes": {
+        "title": "Link viewing modes",
+        "description": "Choose a saved panel for each effective viewing mode on **{tv}**. Leave a mode unlinked to keep whatever panel is already active.",
+        "data": {
+          "normal": "Normal",
+          "cinema": "Cinema",
+          "gaming": "Gaming",
+          "night": "Night"
+        },
+        "submit": "Save links"
+      },
+      "panels_connect": {
+        "title": "Reconnect saved panels",
+        "description": "Link this Home Assistant instance as the panel controller for **{tv}** again so saved panels sync and can be switched from the TV HUD.",
+        "submit": "Reconnect"
+      },
+      "camera_tours": {
+        "title": "Camera tours",
+        "description": "{summary}",
+        "menu_options": {
+          "tours_create": "Create a camera tour",
+          "tours_starter": "Three-camera watch starter",
+          "tours_edit": "Edit or rename a tour",
+          "tours_reorder": "Reorder tour cameras",
+          "tours_duplicate": "Duplicate a tour",
+          "tours_yaml": "Copy automation YAML",
+          "tours_delete": "Delete a tour",
+          "init": "Back to Herald"
+        },
+        "menu_option_descriptions": {
+          "tours_create": "Build a rotating or wall camera tour with a stable automation ID.",
+          "tours_starter": "Pre-fill a rotating 15-second watch template (watch_three) and choose your own cameras.",
+          "tours_edit": "Rename a tour or change its cameras, mode, interval, preload or start size.",
+          "tours_reorder": "Change the playback order of a tour’s selected cameras.",
+          "tours_duplicate": "Copy an existing tour into a new slot.",
+          "tours_yaml": "Copy a herald.run_camera_tour action for this TV.",
+          "tours_delete": "Remove a saved camera tour after confirmation."
+        }
+      },
+      "tours_free": {
+        "title": "Camera tours (Pro)",
+        "description": "{summary}\n\nHerald Pro lets you save up to 8 named camera tours on **{tv}** and run them from the TV HUD or automations with `herald.run_camera_tour`.\n\n{pro_hint}",
+        "menu_options": {
+          "tours_delete": "Delete a saved tour",
+          "tours_yaml": "Copy automation YAML",
+          "pro": "Herald Pro",
+          "init": "Back to Herald"
+        },
+        "menu_option_descriptions": {
+          "tours_delete": "Remove a saved tour while Pro is inactive.",
+          "tours_yaml": "Review a saved tour’s ID and automation YAML.",
+          "pro": "Manage your household license."
+        }
+      },
+      "tours_guest": {
+        "title": "Camera tours hidden in Guest mode",
+        "description": "Guest mode is active on **{tv}**. Saved camera tour names, camera entities and drafts stay hidden and cannot be edited until Guest mode ends.",
+        "submit": "Back to Herald"
+      },
+      "tours_unavailable": {
+        "title": "Camera tours unavailable",
+        "description": "Camera tour settings are unavailable for **{tv}** right now. Check the TV connection and try again.",
+        "submit": "Back to Herald"
+      },
+      "tours_create": {
+        "title": "Create a camera tour",
+        "description": "Create a named camera tour for **{tv}**. Nothing connects to cameras or plays on the TV while you edit.",
+        "data": {
+          "name": "Tour name",
+          "tour_id": "Automation ID (optional)",
+          "feeds": "Cameras",
+          "mode": "Mode",
+          "interval": "Interval",
+          "max": "Max wall cameras per page",
+          "preload": "Preload",
+          "start": "Start size"
+        },
+        "data_description": {
+          "name": "Enter 1 to 40 plain characters, such as Front Yard Watch.",
+          "tour_id": "Leave blank to generate a stable ID from the name. Use this ID with herald.run_camera_tour.",
+          "feeds": "Choose 1 to 16 Home Assistant camera entities in order.",
+          "interval": "Whole seconds from 5 to 600 between cameras or wall pages.",
+          "max": "Used only for Multi-camera wall mode (1 to 9 feeds per page).",
+          "preload": "Wall tours always use On demand."
+        },
+        "submit": "Save tour"
+      },
+      "tours_starter": {
+        "title": "Three-camera watch starter",
+        "description": "Starter settings for **{tv}**: rotate every 15 seconds, preload next, start minimized, with suggested ID `watch_three`. Pick your own cameras below — Herald never binds cameras automatically or starts live video here.",
+        "data": {
+          "name": "Tour name",
+          "tour_id": "Automation ID (optional)",
+          "feeds": "Cameras",
+          "mode": "Mode",
+          "interval": "Interval",
+          "max": "Max wall cameras per page",
+          "preload": "Preload",
+          "start": "Start size"
+        },
+        "data_description": {
+          "name": "Enter 1 to 40 plain characters.",
+          "tour_id": "Suggested ID is watch_three. Use this stable ID with herald.run_camera_tour.",
+          "feeds": "Choose your own Home Assistant camera entities (1 to 16).",
+          "interval": "Whole seconds from 5 to 600 between cameras or wall pages.",
+          "max": "Used only for Multi-camera wall mode (1 to 9 feeds per page).",
+          "preload": "Wall tours always use On demand."
+        },
+        "submit": "Save tour"
+      },
+      "tours_edit": {
+        "title": "Edit or rename a tour",
+        "description": "Choose a saved camera tour on **{tv}** to edit or rename. Its automation ID stays the same.",
+        "data": {
+          "tour_id": "Camera tour"
+        },
+        "submit": "Continue"
+      },
+      "tours_edit_form": {
+        "title": "Edit camera tour",
+        "description": "TV · **{tv}** · Automation ID · `{tour_id}`\n\n{details}",
+        "data": {
+          "name": "Tour name",
+          "feeds": "Cameras",
+          "mode": "Mode",
+          "interval": "Interval",
+          "max": "Max wall cameras per page",
+          "preload": "Preload",
+          "start": "Start size"
+        },
+        "data_description": {
+          "name": "Enter 1 to 40 plain characters.",
+          "feeds": "Choose 1 to 16 Home Assistant camera entities in order.",
+          "interval": "Whole seconds from 5 to 600 between cameras or wall pages.",
+          "max": "Used only for Multi-camera wall mode (1 to 9 feeds per page).",
+          "preload": "Wall tours always use On demand."
+        },
+        "submit": "Save changes"
+      },
+      "tours_reorder": {
+        "title": "Reorder tour cameras",
+        "description": "Choose a saved camera tour on **{tv}** with two or more cameras to change its camera order.",
+        "data": {
+          "tour_id": "Camera tour"
+        },
+        "submit": "Continue"
+      },
+      "tours_reorder_form": {
+        "title": "Set camera order",
+        "description": "Tour · {tour}\n\nChoose a different selected camera for each position.",
+        "data": {
+          "camera_1": "Camera 1",
+          "camera_2": "Camera 2",
+          "camera_3": "Camera 3",
+          "camera_4": "Camera 4",
+          "camera_5": "Camera 5",
+          "camera_6": "Camera 6",
+          "camera_7": "Camera 7",
+          "camera_8": "Camera 8",
+          "camera_9": "Camera 9",
+          "camera_10": "Camera 10",
+          "camera_11": "Camera 11",
+          "camera_12": "Camera 12",
+          "camera_13": "Camera 13",
+          "camera_14": "Camera 14",
+          "camera_15": "Camera 15",
+          "camera_16": "Camera 16"
+        },
+        "submit": "Save order"
+      },
+      "tours_duplicate": {
+        "title": "Duplicate a camera tour",
+        "description": "Copy an existing saved camera tour on **{tv}** into a new slot with its own automation ID.",
+        "data": {
+          "source": "Tour to copy",
+          "name": "New tour name",
+          "tour_id": "Automation ID (optional)"
+        },
+        "data_description": {
+          "name": "Enter 1 to 40 plain characters.",
+          "tour_id": "Leave blank to generate a stable ID from the name."
+        },
+        "submit": "Create copy"
+      },
+      "tours_delete": {
+        "title": "Delete a camera tour",
+        "description": "Choose a saved camera tour on **{tv}** to review before deleting.",
+        "data": {
+          "tour_id": "Camera tour to delete"
+        },
+        "submit": "Continue"
+      },
+      "tours_delete_confirm": {
+        "title": "Confirm tour deletion",
+        "description": "Delete {tour} from **{tv}**? Automations using `tour_id: {tour_id}` will stop finding this tour.",
+        "data": {
+          "confirm": "Permanently delete this camera tour"
+        },
+        "submit": "Delete tour"
+      },
+      "tours_yaml": {
+        "title": "Copy automation YAML",
+        "description": "Generate a copyable `herald.run_camera_tour` action for **{tv}**. Nothing runs on the TV from this screen.",
+        "data": {
+          "tour_id": "Camera tour",
+          "action": "Tour action"
+        },
+        "submit": "Show YAML"
+      },
+      "tours_yaml_show": {
+        "title": "Tour automation YAML",
+        "description": "Tour · {tour}\n\nCopy this into **Developer tools → Actions → YAML mode** or an automation. Valid `action` values: `start`, `pause`, `resume`, `previous`, `next`, `stop`. Nothing runs from this screen.\n\n{yaml}",
+        "submit": "Back to Camera tours"
+      },
       "import_limit": {
         "title": "Free import already used",
         "description": "You keep your saved designs. Herald Pro unlocks unlimited imports on **{tv}**.\n\n{pro_hint}\n\nTo adjust a design within 24 hours, enter the updated code on the original TV. Keep the same name and type.\n\n{status}",
@@ -532,12 +1096,12 @@
       },
       "adb_remote_detect": {
         "title": "Detect a remote button (ADB)",
-        "description": "Keep the TV screen on. Select Start listening, then press a button on your remote within 20 seconds (such as Back, Menu, volume, media, or a color button if your remote has one). Android still performs the button’s normal action.\n\nSelected buttons: {buttons}",
+        "description": "Keep the TV screen on. Select Start listening, then press a button on your remote within 20 seconds (such as Back, Menu, Exit, Info, channel, volume, media, or a color button if your remote has one). Android still performs the button’s normal action.\n\nSelected buttons: {buttons}",
         "submit": "Start listening"
       },
       "adb_remote_detected": {
         "title": "Button detected",
-        "description": "Detected **{button}** on {remote}.\n\nSelected buttons: {buttons}",
+        "description": "Detected **{button}** on {remote}. Some remotes send a different internal name than the label printed on the button—you can rename the entity in Home Assistant.\n\nSelected buttons: {buttons}",
         "menu_options": {
           "adb_remote_save": "Save buttons",
           "adb_remote_detect": "Detect another button",
@@ -595,6 +1159,8 @@
       "invalid_color": "Enter a hex color such as #87D1EB, or #800F1416 with the alpha first.",
       "invalid_title": "Use one line of up to 40 characters.",
       "too_many_entities": "Choose up to 10 Quick Controls.",
+      "too_many_entities_current": "Free supports 2 controls on this TV. Your layout hasn’t changed. Choose up to 2 or use Pro for up to 10.",
+      "refresh_tv": "Refresh this TV to check its limits. Your changes have not been saved.",
       "too_many_entities_free": "Free supports 3 controls. Your layout hasn’t changed. Choose Herald Pro under Configure to unlock up to 10 controls and a two-column grid, or preview Pro Looks and a sample room under Herald Pro on your TV.",
       "invalid_license": "Couldn’t verify the key. Check it or choose Activate by phone under Herald Pro on your TV.",
       "cannot_connect": "Can’t reach herald.tbrkr.co to verify your key. Check your internet connection or paste an offline HRLD1 token.",
@@ -621,8 +1187,27 @@
       "remote_unavailable": "No compatible remote found. Check the connection, Herald Pro and ADB input access.",
       "tv_screen_off": "Turn on the TV screen before detecting remote buttons.",
       "no_adb_button": "No button press arrived from the detected remote inputs in 20 seconds. Some buttons use IR directly, a keyboard-style input, or only work in Live TV. Try another button.",
-      "unsupported_adb_button": "Your remote sent a button press, but that button isn’t supported yet. Try Back, Menu, volume, Mute, media, or a color button if supported.",
-      "select_adb_button": "Choose at least one button."
+      "unsupported_adb_button": "Your remote sent a button press, but that button isn’t supported yet. Try Back, Menu, Exit, Info, channel, volume, Mute, media, or a color button if supported.",
+      "select_adb_button": "Choose at least one button.",
+      "panel_invalid": "Check the panel ID and name. An ID uses 1 to 64 letters, numbers, underscores, hyphens or periods and cannot start with a period. A name uses 1 to 40 plain characters with no links, markup or secrets.",
+      "panel_conflict": "This panel change conflicts with the saved panels on this TV. Panels may have changed elsewhere, the ID may already exist, all 8 slots may be full, or the panel is active or last.",
+      "panel_missing": "That saved panel wasn’t found on this TV. Refresh the panel list and try again.",
+      "panel_locked": "Saved Quick Controls panels require Herald Pro on this TV.",
+      "panel_unavailable": "Couldn’t confirm the panel change with this TV. Check that the TV is online and try again.",
+      "panel_unlinked": "Home Assistant is no longer linked as the panel controller for this TV. Reconnect this TV under Saved panels and try again.",
+      "panel_denied": "This TV refused the panel change. Check Guest mode, pairing access and permissions, then try again.",
+      "panel_busy": "Another panel switch is already in progress on this TV. Wait a moment and try again.",
+      "tour_invalid": "Check the camera tour details. An ID uses 1 to 64 letters, numbers, underscores, hyphens or periods and cannot start with a period. A name uses 1 to 40 plain characters with no links, markup or secrets. Choose 1 to 16 camera entities, an interval from 5 to 600 seconds, and On demand preload with a size of 1 to 9 for wall tours.",
+      "tour_missing": "That camera tour or one of its cameras wasn’t found. Refresh Camera tours and check your cameras, then try again.",
+      "tour_unavailable": "Camera tours aren’t available on this TV right now. Check that this TV supports camera tours and is online, then try again.",
+      "tour_conflict": "This change conflicts with the saved camera tours on this TV. Tours may have changed elsewhere, the ID may already exist, or all 8 slots may be full. Reopen Camera tours to review the latest list before saving again.",
+      "tour_locked": "Named camera tours require Herald Pro on this TV.",
+      "tour_denied": "This change wasn’t allowed on this TV. Check Guest mode, pairing access and permissions, then try again.",
+      "tour_busy": "Another camera tour update is already in progress on this TV. Wait a moment and try again.",
+      "tour_camera_missing": "Choose cameras currently available in Home Assistant.",
+      "tour_wall_preload": "Multi-camera wall tours only support On demand preload.",
+      "tour_duplicate_camera": "Choose each camera only once.",
+      "tour_confirm": "Select the confirmation box to delete this camera tour."
     }
   },
   "issues": {

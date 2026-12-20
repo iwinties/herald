@@ -6,4 +6,21 @@
         <item>Dimmen</item>
         <item>Ausschalten</item>
     </string-array>
+    <string-array name="showcase_scenes">
+        <item>Kino</item>
+        <item>Alltägliche Meldungen warten auf eine Pause.</item>
+        <item>Wiedergabe    ▸    Wäsche fertig  ·  Wartet</item>
+        <item>Pause    Ⅱ    Wäsche fertig</item>
+        <item>Weiter    ▸    Filmsteuerung ist zurück</item>
+        <item>Gespeicherte Bedienfelder</item>
+        <item>Eigene Tasten für Filmabende speichern.</item>
+        <item>Zuhause    ·    Licht    Heizung    Rollos</item>
+        <item>Film    ·    Dimmen    Pause    Untertitel</item>
+        <item>Zuhause    ·    Licht    Heizung    Rollos</item>
+        <item>Gespeicherte Kameratouren</item>
+        <item>Eine Route speichern und mit einer Auswahl aufrufen.</item>
+        <item>Abends    1 / 3    Eingang</item>
+        <item>Abends    2 / 3    Einfahrt</item>
+        <item>Abends    3 / 3    Garten</item>
+    </string-array>
 </resources>

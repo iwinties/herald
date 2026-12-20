@@ -1603,6 +1603,21 @@ final class ChipBar extends LinearLayout {
         return new Slot(getContext(), row, visual, images, started, height, horizontalBar, prevFill, themedLook, dockBgRgb, slotIndex);
     }
 
+    /** Include only measured content. Most bar windows span the full TV width. */
+    boolean reserveFaces(List<int[]> occupied) {
+        boolean ready = isAttachedToWindow() && isLaidOut() && !isLayoutRequested();
+        if (!ready) return false;
+        List<View> targets = new ArrayList<>(keyed.values());
+        if (clock != null) targets.add(clock);
+        for (View face : targets) {
+            if (!face.isShown() || face.getWidth() <= 0 || face.getHeight() <= 0) continue;
+            int[] at = new int[2];
+            face.getLocationOnScreen(at);
+            occupied.add(new int[]{at[0], at[1], face.getWidth(), face.getHeight()});
+        }
+        return true;
+    }
+
     View face(String id) {
         View v = keyed.get(id);
         return v instanceof Slot ? ((Slot) v).content : v;

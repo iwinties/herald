@@ -149,7 +149,6 @@ def setup_summary(box, integration_version):
     edition = {
         "standard": "Standard", "remote_shortcut": "Remote shortcut", "play": "Google Play", "tizen": "Tizen", "webos": "webOS"
     }.get(raw_edition, "Unknown edition")
-    tv = status.get("tv", {})
     overlay_denied = "Unavailable" if non_android else "Allow display over other apps"
     overlay = {True: "Allowed", False: overlay_denied}.get(
         status.get("overlay_allowed"), "Unknown"
@@ -172,6 +171,38 @@ def setup_summary(box, integration_version):
                        if row["outcome"] not in ("recovered", "receiver restarted")), None)
         if latest:
             lines.append(f"**Last connection issue** · {latest['outcome']} · {latest['age_s']} s ago")
+    if raw_edition == "webos":
+        lines.extend(_webos_access_lines(status))
+    else:
+        lines.extend(_app_access_lines(edition, status.get("tv", {})))
+    previous = box.last_camera_test or "None since integration startup"
+    lines.append(f"**Last successful camera test** · {previous}")
+    return "\n\n".join(lines)
+
+
+def _webos_access_lines(status):
+    labels = {True: "Supported", False: "Unavailable"}
+    state = status.get("tv_state_v1")
+    control = status.get("tv_control_v1")
+    lines = [
+        f"**TV state** · {labels.get(state, 'Not reported')}",
+        f"**TV control** · {labels.get(control, 'Not reported')}",
+    ]
+    if state is False and control is False:
+        lines.append("The media player is unavailable because webOS reports neither TV state nor control.")
+    tv = status.get("tv", {})
+    if state is True and tv.get("usage_stats_supported") is True:
+        app = "Reported" if tv.get("app_reported") else "Open an app on the TV, then test again."
+        lines.append(f"**Current app** · {app}")
+    lines.append(
+        "**Notifications** · These work independently of TV state and control. Unknown is normal before the first send. "
+        "If the entity is Unavailable, test again with Herald open on the TV."
+    )
+    return lines
+
+
+def _app_access_lines(edition, tv):
+    lines = []
     for capability, ready, feature, permission in (
         ("usage_stats_supported", "usage_stats_allowed", "Current app", "Usage access"),
         ("notification_listener_supported", "notification_listener_connected", "Now playing", "Notification access"),
@@ -200,9 +231,7 @@ def setup_summary(box, integration_version):
         lines.append(f"**{feature}** · {state}")
     if tv.get("usage_stats_supported") is True or tv.get("notification_listener_supported") is True:
         lines.append("Both are optional and work without MQTT or Pro.")
-    previous = box.last_camera_test or "None since integration startup"
-    lines.append(f"**Last successful camera test** · {previous}")
-    return "\n\n".join(lines)
+    return lines
 
 
 class Observation:

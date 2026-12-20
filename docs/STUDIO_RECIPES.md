@@ -4,11 +4,29 @@ Using a script or MQTT without Home Assistant? From Herald 0.9.0, choose **Desig
 
 [Open TV recipes in Design Studio](https://herald.tbrkr.co/recipes.html) or choose **Configure → Design Studio → TV recipes** on a paired Herald device in Home Assistant. Try the sample TV, change the example entities, then choose **Get setup & YAML**. You can copy a recipe or save a YAML file. Zoom in for a closer look.
 
-Previews and YAML are free. Using YAML doesn’t spend your [Studio import](HOME_ASSISTANT.md#starter-yaml). Your edits stay in this tab until you reload or leave. Nothing runs on the TV while you edit. Always check the target and actions before enabling an automation.
+Previews and YAML are free. Using YAML doesn’t spend your [Studio import](QUICK_CONTROLS.md#free-import-and-custom-look-policy). Your edits stay in this tab until you reload or leave. Nothing runs on the TV while you edit. Always check the target and actions before enabling an automation.
 
 - For **Automation**, **Test first** or **Follow motion**, create an empty automation. Choose **Edit in YAML**, replace the contents and save.
 - For **Show** or **Clear**, use **Developer tools → Actions → YAML mode**. Running an action affects the selected TV.
 - For **Dashboard**, add a Manual card and paste the code.
+
+<a id="cinema"></a>
+
+## Cinema starter
+
+[Preview Cinema](https://herald.tbrkr.co/recipes#cinema) in a local, preview-only demo with sample data. Start playback in the sample, trigger a laundry reminder and ring the bell. The doorbell appears silently above the bottom subtitle band. Pause to see the waiting reminder, or let the deadline expire. For a TV with Pro (`0.11.0`, Samsung `0.4.0` or LG `0.2.0` with integration `0.11.0`), [connect a playback source](HOME_ASSISTANT.md#viewing-modes), then copy the setup and actions for your selected TV. On Free, try the immediate silent version.
+
+<a id="controls"></a>
+
+## Quick Controls
+
+[Try a two-control panel](https://herald.tbrkr.co/recipes#controls) in a local, preview-only demo with sample lights. Replace the example lights with yours and set up the current panel by hand under **Configure → Quick Controls**. It uses no Studio import. Open and close it free with the dashboard card. On Pro (`0.11.0`, Samsung `0.4.0` or LG `0.2.0` with integration `0.11.0`), [save panels](QUICK_CONTROLS.md#saved-panels) before using the appearance and panel selection actions.
+
+<a id="watch"></a>
+
+## Three-camera watch
+
+[Rotate three sample images](https://herald.tbrkr.co/recipes#watch) every 15 seconds in a local, preview-only demo. Try the silent 12-second test, pause, step or switch to Free manual browsing. To run the automation with Pro (`0.11.0`, Samsung `0.4.0` or LG `0.2.0` with integration `0.11.0`), create the matching [camera tour](CAMERAS.md#saved-camera-tours) in Home Assistant first and use its exact ID. Camera placeholders in Studio never connect to a camera.
 
 ## Reply
 

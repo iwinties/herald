@@ -27,6 +27,14 @@ final class CompanionTest {
         new CompanionTest().pairing();
         new CompanionTest().messages();
         new CompanionTest().permissions();
+        new CompanionTest().replyLimits();
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> contract = Json.parse(java.nio.file.Files.readString(new File(dir, "phone_paid_r1.json").toPath()));
+        for (Object value : (List<?>)contract.get("recipient_states")) {
+            Map<?,?> state = (Map<?,?>)value;
+            if (state.containsKey("baseline")) new CompanionTest().phoneContract(state, contract);
+        }
+        phoneControlsContract(dir);
         new CompanionTest().cameras();
         new CompanionTest().announcements();
         new CompanionTest().announceOptions();
@@ -190,6 +198,54 @@ final class CompanionTest {
                 fields("id","a","label","A"),fields("id","b","label","B"),
                 fields("id","c","label","C"),fields("id","d","label","D"))));
         pass("companion advertises available presets and the TV enforces premium appearance");
+    }
+
+    private void phoneContract(Map<?,?> state, Map<String,Object> contract) throws IOException {
+        FreePolicy policy = "existing".equals(state.get("baseline")) ? FreePolicy.EXISTING : FreePolicy.CURRENT;
+        Entitlements access = Entitlements.memory(Boolean.TRUE.equals(state.get("pro")), policy);
+        f.settings.setEntitlements(access);
+        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.10.3",
+                f.cards,f.chips,f.images,f.requestIds,access);
+        String sender = pair("sender"), other = pair("household");
+        int max = ((Number)state.get("limit")).intValue();
+        for (String phone : List.of(sender, other)) {
+            Map<String,Object> report = ok(call(phone,"GET",ROOT));
+            eq(max, ((Number)report.get("reply_limit")).intValue(), "shared phone fixture");
+            check(!report.containsKey("allowances_v1"), "no management limits");
+        }
+        for (Object item : (List<?>)contract.get("requests")) {
+            Map<?,?> row = (Map<?,?>)item;
+            eq(((Number)row.get("limit" + max)).intValue(),
+                    f.request("POST",CARDS,bearer(sender),Json.stringify(row.get("body"))).code,
+                    "reply admission " + state.get("id"));
+        }
+        f.attach();
+        f.cards.press(f.cards.focusOwner(), 1);
+        Map<String,Object> answer = ok(call(sender,"GET",CARDS + "/dinner"));
+        eq("b", answer.get("button"), "refused update retained sender and choices");
+        eq(404, call(other,"GET",CARDS + "/dinner").code, "current reply stays private");
+        pass("shared Companion contract " + state.get("id"));
+    }
+
+    private void replyLimits() throws IOException {
+        Entitlements access = Entitlements.memory(false, FreePolicy.CURRENT);
+        f.settings.setEntitlements(access);
+        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.10.3",
+                f.cards,f.chips,f.images,f.requestIds,access);
+        String sender = pair("sender");
+        Map<String,Object> data = ok(call(sender,"GET",ROOT));
+        eq(2,((Number)data.get("reply_limit")).intValue(),"two replies on new Free");
+        check(!data.containsKey("allowances_v1"),"no access to other limits");
+        Map<?,?> four = (Map<?,?>)((List<?>)paidFixtures().get("scenarios")).get(0);
+        Map<String,Object> msg = CardSpec.object(four.get("body"),"card");
+        List<?> choices = (List<?>)msg.get("buttons");
+        ok(call(sender,"POST",CARDS,"id","visit","message","Dinner?","buttons",choices.subList(0,2)));
+        eq(402,f.request("POST",CARDS,bearer(sender),Json.stringify(msg)).code,"reject without replacing");
+        ok(call(sender,"GET",CARDS+"/visit"));
+        access.setPlayPro(true);
+        eq(4,((Number)ok(call(sender,"GET",ROOT)).get("reply_limit")).intValue(),"Pro phone maximum");
+        ok(f.request("POST",CARDS,bearer(sender),Json.stringify(msg)));
+        pass("phone reply admission follows the receiver, current results survive refused updates");
     }
 
     private void cameras() throws IOException {
@@ -487,6 +543,23 @@ final class CompanionTest {
         Map<String,Object> mgrMeta = ok(call(manager,"GET",ROOT));
         eq("manager",mgrMeta.get("role"),"manager role reported");
         eq(true,mgrMeta.get("manager_v1"),"manager capability advertised");
+        eq(true,mgrMeta.get("viewing_v1"),"manager viewing capability");
+        eq(true,mgrMeta.get("tours_v1"),"manager tours capability");
+        eq(true,mgrMeta.get("panels_v1"),"manager panel capability");
+        for (String flag : List.of("viewing_v1", "panels_v1", "tours_v1"))
+            check(!senderMeta.containsKey(flag) && !houseMeta.containsKey(flag), "private " + flag);
+        for (String other : List.of(sender, house)) {
+            error(call(other, "GET", "/v1/panels"), 403, "access denied");
+            error(call(other, "PUT", "/v1/panels/active"), 403, "access denied");
+            error(call(other, "GET", "/v1/viewing"), 403, "access denied");
+            error(call(other, "PUT", "/v1/viewing", "revision", 0, "selection", "normal"), 403, "access denied");
+            error(call(other, "POST", "/v1/viewing/context"), 403, "access denied");
+            error(call(other, "GET", "/v1/tours"), 403, "access denied");
+            error(call(other, "PUT", "/v1/tours", "revision", 0, "items", List.of()), 403, "access denied");
+            error(call(other, "POST", "/v1/tours/run", "id", "t1", "action", "start"), 403, "access denied");
+        }
+        eq(200,call(manager,"GET","/v1/viewing").code,"paired Manager viewing access");
+        eq(200,call(manager,"GET","/v1/tours").code,"paired Manager tours access");
 
         // Persistence across restart stays in companions, never legacy clients
         Map<String,Object> saved = Json.parse(f.saved);
@@ -943,6 +1016,192 @@ final class CompanionTest {
         Map<String,Object> tv = ok(call(phones.get(0),"GET",ROOT));
         eq("false false",tv.get("pro") + " " + tv.get("companion_pro"),"license removed");
         pass("companion Pro: older licenses and the signed claim reach the phone, a TV-only license does not");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void phoneControlsContract(File dir) throws IOException {
+        Map<String,Object> fixture = Json.parse(java.nio.file.Files.readString(new File(dir, "phone_controls_r1.json").toPath()));
+        eq(java.util.Set.of("v", "cases", "responses", "http"), fixture.keySet(), "closed phone controls fixture");
+        eq(1.0, fixture.get("v"), "fixture version");
+        byte[] pubKey;
+        String tvProToken, completeToken;
+        try {
+            java.security.KeyPairGenerator pairs = java.security.KeyPairGenerator.getInstance("EC");
+            pairs.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+            java.security.KeyPair pair = pairs.generateKeyPair();
+            pubKey = pair.getPublic().getEncoded();
+            long cutoff = LicenseToken.COMPANION_GRANDFATHER_CUTOFF;
+            tvProToken = PureTest.signTestLicense(pair.getPrivate(),
+                    fields("v", 1, "tier", "pro", "id", "ord_tv_pro", "iat", cutoff, "companion", false));
+            completeToken = PureTest.signTestLicense(pair.getPrivate(),
+                    fields("v", 1, "tier", "pro", "id", "ord_complete", "iat", cutoff, "companion", true));
+        } catch (Exception e) { throw new AssertionError(e); }
+
+        List<Map<String,Object>> cases = (List<Map<String,Object>>)fixture.get("cases");
+        int liveCases = 0, legacyCases = 0;
+        for (Map<String,Object> row : cases) {
+            eq(java.util.Set.of("label", "role", "pro", "companion_pro", "reply_limit", "flags", "can_control"),
+                    row.keySet(), "closed case " + row.get("label"));
+            String label = (String)row.get("label");
+            Map<String,Object> flags = (Map<String,Object>)row.get("flags");
+            check(java.util.Set.of("viewing_v1", "panels_v1", "tours_v1").containsAll(flags.keySet()), "known flags " + label);
+            if (label.startsWith("legacy_")) {
+                check(flags.isEmpty() && Boolean.FALSE.equals(row.get("can_control")), "legacy omits flags " + label);
+                legacyCases++;
+            } else {
+                check(label.startsWith("current_") || label.startsWith("existing_"), "baseline label " + label);
+                new CompanionTest().phoneControlCase(row, pubKey, tvProToken, completeToken);
+                liveCases++;
+            }
+        }
+        check(liveCases >= 12 && legacyCases >= 2, "covered live and legacy cases");
+        new CompanionTest().phoneControlHttp(fixture, pubKey, tvProToken);
+        pass("shared R1 phone controls contract: " + liveCases + " live cases, " + legacyCases + " legacy cases, HTTP trace and response snapshots");
+    }
+
+    @SuppressWarnings("unchecked")
+    private void phoneControlCase(Map<String,Object> row, byte[] pubKey, String tvProToken, String completeToken) throws IOException {
+        String label = (String)row.get("label");
+        String role = (String)row.get("role");
+        boolean pro = Boolean.TRUE.equals(row.get("pro"));
+        boolean companionPro = Boolean.TRUE.equals(row.get("companion_pro"));
+        boolean canControl = Boolean.TRUE.equals(row.get("can_control"));
+        int replyLimit = ((Number)row.get("reply_limit")).intValue();
+        Map<String,Object> flags = (Map<String,Object>)row.get("flags");
+
+        FreePolicy policy = label.startsWith("existing_") ? FreePolicy.EXISTING : FreePolicy.CURRENT;
+        Entitlements access = new Entitlements(null, pubKey, policy);
+        f.settings.setEntitlements(access);
+        f.chips.setEntitlements(access);
+        f.api = new Api(f, f.auth, f.events, f.settings, (r, p) -> {}, "device", "Fixture", "0.10.4",
+                f.cards, f.chips, f.images, f.requestIds, access);
+        String admin = f.issue("Home Assistant");
+        if (pro) ok(call(admin, "POST", "/v1/license", "token", companionPro ? completeToken : tvProToken));
+
+        String phone = pair(role);
+        Map<String,Object> meta = ok(call(phone, "GET", ROOT));
+        eq(role, meta.get("role"), label + " role");
+        eq(pro, meta.get("pro"), label + " pro");
+        eq(companionPro, meta.get("companion_pro"), label + " companion_pro");
+        eq(replyLimit, ((Number)meta.get("reply_limit")).intValue(), label + " reply_limit");
+        eq("manager".equals(role), meta.get("manager_v1"), label + " manager_v1");
+        check(!meta.containsKey("allowances_v1"), label + " omits allowances_v1");
+        for (String flag : List.of("viewing_v1", "panels_v1", "tours_v1")) {
+            if (flags.containsKey(flag)) eq(flags.get(flag), meta.get(flag), label + " " + flag);
+            else check(!meta.containsKey(flag), label + " omits " + flag);
+        }
+
+        Reply modeSwitch = call(phone, "PUT", "/v1/viewing", "selection", "cinema", "revision", 0);
+        if (!"manager".equals(role)) {
+            error(modeSwitch, 403, "access denied");
+            error(call(phone, "GET", "/v1/viewing"), 403, "access denied");
+            error(call(phone, "GET", "/v1/panels"), 403, "access denied");
+            error(call(phone, "POST", "/v1/panels/select", "id", "movie", "revision", 0), 403, "access denied");
+            error(call(phone, "GET", "/v1/tours"), 403, "access denied");
+            error(call(phone, "POST", "/v1/tours/run", "id", "patrol", "action", "start"), 403, "access denied");
+        } else if (!canControl) {
+            eq(402, modeSwitch.code, label + " free manager cannot switch mode");
+            ok(call(phone, "GET", "/v1/viewing"));
+            ok(call(phone, "GET", "/v1/panels"));
+            ok(call(phone, "GET", "/v1/tours"));
+        } else {
+            Map<String,Object> switched = ok(modeSwitch);
+            eq("cinema", switched.get("mode"), label + " switched mode");
+            eq(1.0, switched.get("revision"), label + " switched revision");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void phoneControlHttp(Map<String,Object> fixture, byte[] pubKey, String tvProToken) throws IOException {
+        Entitlements access = new Entitlements(null, pubKey, FreePolicy.CURRENT);
+        f.settings.setEntitlements(access);
+        f.chips.setEntitlements(access);
+        f.api = new Api(f, f.auth, f.events, f.settings, (r, p) -> {}, "device", "Fixture", "0.10.4",
+                f.cards, f.chips, f.images, f.requestIds, access);
+        String admin = f.issue("Home Assistant");
+        ok(call(admin, "POST", "/v1/license", "token", tvProToken));
+        String manager = pair("manager"), household = pair("household"), sender = pair("sender");
+        for (int i = 1; i <= 3; i++) {
+            f.cameraProfiles.put("cam" + i, fields("name", "Camera " + i, "url", "rtsp://camera.invalid/cam" + i));
+        }
+
+        Map<String,String> actors = new LinkedHashMap<>();
+        actors.put("admin", admin);
+        actors.put("manager", manager);
+        actors.put("household", household);
+        actors.put("sender", sender);
+        actors.put("anonymous", null);
+
+        Map<String,Map<String,Object>> responses = (Map<String,Map<String,Object>>)fixture.get("responses");
+        java.util.Set<String> seenSnapshots = new java.util.HashSet<>();
+        String requestId = "";
+        int index = 0;
+
+        for (Map<String,Object> step : (List<Map<String,Object>>)fixture.get("http")) {
+            String label = "phone controls step " + (index++) + " " + step;
+            if (step.containsKey("ms")) {
+                f.now += ((Number)step.get("ms")).longValue();
+                f.cards.tick();
+                continue;
+            }
+            if (step.containsKey("pro")) {
+                if (Boolean.TRUE.equals(step.get("pro"))) ok(call(admin, "POST", "/v1/license", "token", tvProToken));
+                else ok(call(admin, "DELETE", "/v1/license"));
+                f.cards.tick();
+                continue;
+            }
+            if (step.containsKey("private_event")) {
+                String event = (String)step.get("private_event");
+                check(requestId.matches("[0-9a-f]{32}"), label + " opaque request_id");
+                String adminFeed = Json.stringify(f.events.await(0, 0, f.auth.authorize("Bearer " + admin)));
+                String managerFeed = Json.stringify(f.events.await(0, 0, f.auth.authorize("Bearer " + manager)));
+                String publicFeed = Json.stringify(f.since(0));
+                check(adminFeed.contains(event) && adminFeed.contains(requestId), label + " delivered to publisher");
+                check(!managerFeed.contains(event) && !managerFeed.contains(requestId), label + " withheld from requester");
+                check(!publicFeed.contains(event) && !publicFeed.contains(requestId), label + " withheld from public");
+                continue;
+            }
+            String method = (String)step.get("method");
+            String path = "/v1/" + step.get("path");
+            String actor = (String)step.get("actor");
+            check(actors.containsKey(actor), label + " known actor");
+            String token = actors.get(actor);
+            String body = step.containsKey("body") ? Json.stringify(step.get("body")).replace("$request", requestId) : "";
+            Reply res = f.request(method, path, token == null ? "" : bearer(token), body);
+            int wantStatus = ((Number)step.get("status")).intValue();
+            eq(wantStatus, res.code, label + " body=" + res.body);
+            check(!res.body.contains("rtsp://") && !res.body.contains("camera.invalid"), label + " no source leak");
+            Map<String,Object> received = Json.parse(res.body);
+            if (received.get("request_id") instanceof String) requestId = (String)received.get("request_id");
+            if (step.containsKey("expect")) {
+                Map<String,Object> expect = (Map<String,Object>)step.get("expect");
+                for (Map.Entry<String,Object> e : expect.entrySet())
+                    eq(e.getValue(), received.get(e.getKey()), label + " " + e.getKey());
+            }
+            if (step.containsKey("absent")) {
+                for (Object absentKey : (List<?>)step.get("absent"))
+                    check(!received.containsKey(absentKey), label + " omits " + absentKey);
+            }
+            if (step.containsKey("snapshot")) {
+                String snapKey = (String)step.get("snapshot");
+                Map<String,Object> snap = responses.get(snapKey);
+                check(snap != null, label + " known snapshot " + snapKey);
+                eq(snap.keySet(), received.keySet(), label + " snapshot keys " + snapKey);
+                for (Map.Entry<String,Object> e : snap.entrySet()) {
+                    String k = e.getKey();
+                    if ("context_epoch".equals(k) || "request_id".equals(k)) {
+                        check(e.getValue() instanceof String && ((String)e.getValue()).matches("[0-9a-f]{32}"),
+                                label + " fixture hex " + k);
+                        check(received.get(k) instanceof String && ((String)received.get(k)).matches("[0-9a-f]{32}"),
+                                label + " live hex " + k);
+                    } else {
+                        eq(e.getValue(), received.get(k), label + " snapshot " + snapKey + "." + k);
+                    }
+                }
+                seenSnapshots.add(snapKey);
+            }
+        }
+        eq(responses.keySet(), seenSnapshots, "every fixture response snapshot matched live output");
     }
 
     // ---- QR pairing ----

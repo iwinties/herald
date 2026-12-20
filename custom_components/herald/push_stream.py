@@ -225,6 +225,11 @@ def bind_monitor(box, data):
     return {**data, "streams": bound}
 
 
+def bound_tokens(body):
+    """Retain only opaque handles for the lifetime of a temporary camera tour."""
+    return _tokens(body)
+
+
 def _tokens(body):
     found = []
     _collect(body, found, 0)

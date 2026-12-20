@@ -65,7 +65,7 @@ actions:
 
 ## Show the porch camera when the doorbell rings
 
-When the doorbell rings, show its muted feed over the program. Select **Expand** for fullscreen or **Dismiss** to close. [Watch the Front Porch doorbell expand](../docs/images/field-camera.mp4)
+When the doorbell rings, show its muted feed over the program. Select **Expand** for fullscreen or **Dismiss** to close. [Watch the Front Porch doorbell expand](../docs/images/field-camera.mp4) This uses both buttons on a new Free TV. For a reply instead of Expand, see [Doorbell and a reply](automations.md#doorbell-and-a-reply).
 
 ```yaml
 alias: Show the live porch camera when the doorbell rings
@@ -447,7 +447,7 @@ data:
 
 ## Show every camera on one screen
 
-Show up to four cameras at once, full screen. Press Back to return to the corner, or Dismiss to close it.
+Show up to four cameras at once, full screen. Press Back to return to the corner, or Dismiss to close it. This manual wall works on a new Free TV. For a timed sequence, [save a camera tour](../docs/CAMERAS.md#saved-camera-tours) with Pro.
 
 ```yaml
 action: herald.show_monitor
@@ -464,11 +464,11 @@ data:
     - camera.yard
 ```
 
-To cycle through the cameras one at a time instead, use `mode: rotate` with `interval: 15`. How many feeds play smoothly depends on the TV, the video format, and what else is playing. If a wall stutters, try fewer cameras or use their lower-resolution substreams.
+On Original Free or Pro, to cycle through the cameras one at a time instead, use `mode: rotate` with `interval: 15`. How many feeds play smoothly depends on the TV, the video format, and what else is playing. If a wall stutters, try fewer cameras or use their lower-resolution substreams.
 
 ### Cycle a monitor between single, rotating and wall
 
-Add a third button with just an icon. Each press sends the current mode to Home Assistant. The automation reopens the same monitor in the next mode. The button keeps focus so you can press it again.
+**Original Free or Pro.** Add a third button with just an icon. Each press sends the current mode to Home Assistant. The automation reopens the same monitor in the next mode. The button keeps focus so you can press it again.
 
 ```yaml
 action: herald.show_monitor
@@ -507,7 +507,7 @@ actions:
 
 ### Page through more cameras than fit
 
-If the wall has more cameras than `max`, press **Left** or **Right** to turn pages or add `interval` to cycle automatically. Set `preview_camera` to a snapshot camera with a Unix-seconds `timestamp` for a still while video connects. When you return to a page, stream URLs show the last frame until video resumes. WebRTC and WHEP show recent snapshots, then **Connecting…** once they expire.
+If the wall has more cameras than `max`, press **Left** or **Right** to turn pages on any TV. Original Free and Pro can add `interval: 20` for automatic paging. Set `preview_camera` to a snapshot camera with a Unix-seconds `timestamp` for a still while video connects. When you return to a page, stream URLs show the last frame until video resumes. WebRTC and WHEP show recent snapshots, then **Connecting…** once they expire.
 
 ```yaml
 action: herald.show_monitor
@@ -517,7 +517,6 @@ data:
   id: wall
   mode: wall
   max: 4
-  interval: 20
   streams:
     - camera: camera.driveway
       preview_camera: camera.driveway_snapshot
@@ -598,7 +597,7 @@ A press is applied locally even while Home Assistant is disconnected. Home Assis
 
 ![Quick Controls Pro 2-column drawer with Living Room AC, spinning Ceiling Fan, Sconces dimmer slider, and active Front Porch live PiP](../docs/images/quick-controls-panel.webp)
 
-In **Settings → Devices & services → Herald**, select a paired TV and open **Configure → Quick Controls**. Choose up to **3 entities with Free** or **10 with [Herald Pro](https://herald.tbrkr.co/#pro)**. Try lights, cameras, thermostats, locks, scripts or sensors.
+In **Settings → Devices & services → Herald**, select a paired TV and open **Configure → Quick Controls**. Choose up to **2 entities with New Free**, **3 with Original Free** or **10 with [Herald Pro](https://herald.tbrkr.co/#pro)**. Try lights, cameras, thermostats, locks, scripts or sensors. [Link saved panels](../docs/QUICK_CONTROLS.md#saved-panels) to viewing modes with TV Pro.
 
 Choose **Square tiles**, **Control tiles**, **Icons only**, **Status chips** or **Compact dock**. Pro also includes **Quick Controls cards**.
 

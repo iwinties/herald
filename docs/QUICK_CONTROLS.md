@@ -4,14 +4,14 @@
 
 Dim the lights, check the garage or open a live camera with your TV remote. Quick Controls puts Home Assistant entities in the TV’s on-demand overlay (HUD).
 
-![Two columns of Quick Controls with room temperature, fan, dimmer and a live porch camera](images/quick-controls-panel.webp)
+![Two columns of Quick Controls (Herald Pro) with room temperature, fan, dimmer and a live porch camera](images/quick-controls-panel.webp)
 
-- **Free** supports up to **3 entities per TV**. Use square tiles, control tiles, icons, status chips or compact badges in a row or column. Add a subtle backdrop or let them float.
-- **[Herald Pro](https://herald.tbrkr.co/#pro)** supports up to **10 entities per TV**. It adds filled cards, a staggered grid, custom panels, live adjustments and [panel changes from automations](#change-the-panel-from-an-automation). Pro costs $5.99 once for the household.
+- **New Free** has **2 active controls** plus 3 independent status chips. [Original Free](MIGRATION.md#keep-your-original-free-limits) keeps 3 controls and 12 chips after an update. Use square tiles, control tiles, icons, status chips or compact badges in a row or column. Add a subtle backdrop or let them float.
+- **[Herald Pro](https://herald.tbrkr.co/#pro)** supports up to **10 entities per TV**. It adds filled cards, a staggered grid, [8 saved panels](#saved-panels), live adjustments and [panel changes from automations](#change-the-panel-from-an-automation). Pro costs $5.99 once for the household.
 
 [Set up controls in Home Assistant](#quick-start) or design a panel in your browser.
 
-![Free layout with three square tiles for lamps, a porch camera and the front door beside the clock](images/quick-controls-free.webp)
+![Original Free layout with three square tiles for lamps, a porch camera and the front door beside the clock (new Free TVs support up to two active controls)](images/quick-controls-free.webp)
 
 ---
 
@@ -69,22 +69,24 @@ Choose [Draw or import a pattern](STYLES.md#draw-or-import-a-pattern) for the ba
 
 **Compare with Free** previews your current design and its Free version. Choose **Keep editing** to return without changing your draft.
 
-Try Pro settings in Studio without a key. Studio shows which features need Pro and never reads your license. **Use Free settings** removes paid effects and keeps the first 3 controls. **Undo** restores the draft.
+Choose **New Free**, **Original Free** or **Pro** to match the TV you’re setting up. The preview starts at New Free. Studio never reads or changes your license. **Use Free settings** removes paid effects and keeps the first 2 controls for New Free or 3 for Original Free. Review the proposed list and use **Undo** to restore the draft.
 
 To practice on a Free TV, open **Herald Pro → Try a sample room**. Press **OK** to try the sample lamp, fan, motion camera or scene. **Back** discards the sample.
 
 ### Free import and custom Look policy
 
-This is the one place that lists what a Free TV allows. Herald Pro on the TV lifts every limit below, up to 32 custom Looks per TV. Previews, YAML copies, failed saves and choosing a built-in Look on the TV never count.
+**Storage** counts distinct custom Looks on this TV. A new Free TV stores 3. Original Free and Pro store 32. Replacing an eligible ID uses its existing slot. Deleting frees one slot. The 10 Free built-in Looks use none. Extra saved designs remain after paid access ends. You can export or delete them.
+
+**Importing** uses a separate allowance. A free slot doesn’t tell you whether you still have an import. Previews, YAML copies, failed saves and choosing a built-in Look on the TV never use an import. Pro allows unlimited imports within the TV’s storage limit.
 
 | Path | Where | Free allowance | After the allowance |
 |---|---|---|---|
-| **On-TV editor** (Android TV, Fire TV) | **Looks → New Look** copies a built-in Look | Up to 32 custom Looks with Free settings. Nothing is counted. | Pro settings in a Look need Herald Pro. |
-| **Samsung Tizen and LG webOS** | The on-TV **Gallery** shows a **Design Studio** QR code for `https://herald.tbrkr.co/editor.html`. Imports save with `PUT /v1/looks/<id>` or the `looks` list in `PUT /v1/settings`. | 1 custom Look per TV. For 24 hours after the first save you can change that same Look ID. Identical retries are free. | 402 for a second custom Look or for changes after 24 hours. Deleting the Look doesn’t reset the allowance. |
+| **On-TV editor** | **Looks → More options → New Look** on Android TV and Fire TV, **Look Gallery → Edit** on Samsung, or **Gallery → Edit (Red)** on LG | Copy an included Free Look and edit basic colors, placement and shared text settings. Saving locally uses a slot and no import. | Replace an eligible Look, delete one or use Pro for more storage and effects. |
+| **Direct API on Samsung and LG** | `PUT /v1/looks/<id>` or the `looks` list in `PUT /v1/settings` | 1 import per TV and 24 hours to adjust the same ID. Identical retries are free. | Another import or a later change requires Pro. Deletion keeps the receipt. |
 | **Home Assistant Studio import** | **Configure → Design Studio → Import a design** | 1 import per Home Assistant installation, shared across TVs, for a Free Look or a Quick Controls panel. 24 hours of edits to the same design on the same TV. Identical retries are free. | **Free import already used**. Studio imports need Pro on the selected TV. |
 | **Companion phone import** | **TVs → Import a Look** on a Household phone, approved with the TV remote | 1 import per TV, separate from Home Assistant. 24 hours to adjust the same named Look. | The TV answers `requires_pro`. Deleting the Look doesn’t reset the allowance. |
 
-On Samsung Tizen, the phone import and the `/v1/looks` import share the TV’s one free Look. On LG webOS they are counted separately. [API details](API.md#looks) · [Phone imports](COMPANION.md#send-a-studio-look-to-a-tv)
+On Samsung Tizen, the phone import and the `/v1/looks` import share one free import receipt. On LG webOS they are counted separately. [API details](API.md#looks) · [Phone imports](COMPANION.md#send-a-studio-look-to-a-tv)
 
 ### Apply to one TV
 
@@ -126,6 +128,7 @@ Short codes need an online lookup. Full design codes work locally. Gallery count
 ## Requirements
 
 - Keep the TV app and Home Assistant integration on the same current release. Quick Controls requires `style_v3`. For older TVs, Home Assistant logs a warning and shows an update note in **Configure → Quick Controls**. It skips unsupported chip fields.
+- [Saved panels](#saved-panels) require `panels_v1` (`0.11.0`, Samsung Tizen `0.4.0` or LG webOS `0.2.0`) and Home Assistant integration `0.11.0`.
 - Colors with alpha (`#AARRGGBB`) need TV app 0.7.4 or later. Older TVs receive the color without alpha.
 
 ---
@@ -133,7 +136,7 @@ Short codes need an online lookup. Full design codes work locally. Gallery count
 ## Quick start
 
 1. In Home Assistant, open **Settings → Devices & services → Herald**. Select your TV and choose **Configure → Quick Controls**. You can also manage **Herald Pro** from **Configure**.
-2. Under **Entities to show**, choose up to 3 entities with Free or 10 with [Herald Pro](https://herald.tbrkr.co/#pro). The TV keeps your order.
+2. Under **Entities to show**, choose up to 2 on New Free, 3 on Original Free or 10 on [Herald Pro](https://herald.tbrkr.co/#pro). The TV keeps your order.
 3. Choose **Control appearance**, **HUD position** (default **Bottom right**), **Bar layout** and **Look**. Open **Panel and dock**, **HUD behavior and labels** or **Advanced YAML overrides** for more options.
 4. Choose **Save controls**. To shorten names, select **Customize entity labels next** before saving, then edit the names and choose **Save labels**.
 5. Open the HUD:
@@ -147,6 +150,26 @@ Short codes need an online lookup. Full design codes work locally. Gallery count
 
 With a Quick Controls drawer or `hud_close_visibility: never`, the HUD focuses the first control. Press **OK** to use it.
 
+## Saved panels
+
+[Try two controls](https://herald.tbrkr.co/recipes#controls) in the local browser preview with sample lights. Setting up the current panel by hand is Free and uses no Studio import. Saved panels are managed in Home Assistant (`0.11.0`, with a TV running `0.11.0`, Samsung `0.4.0` or LG `0.2.0`). To keep different controls for a movie and for everyday use, choose a TV with Pro.
+
+1. Under that TV’s **Configure → Quick Controls**, set up your everyday controls first. On update they stay together as the current panel.
+2. Open **Configure → Saved panels → Save current panel as**. Name the copy **Movie**. Saving the copy makes it active. Edit the lights, labels and display under **Quick Controls**. Use **Choose active panel** to switch back. Keep the panel ID for automations.
+3. Use **Link viewing modes** to choose Movie for Cinema. You can also pick another panel in the TV HUD or on a Manager phone. A manual selection lasts until the viewing mode changes. You can duplicate, rename or delete panels. Switch away from one before deleting it and keep at least one.
+4. To switch from an automation, use the exact ID on an explicitly selected TV. Replace both sample IDs below. The action requires TV Pro.
+
+```yaml
+action: herald.select_quick_controls_panel
+data:
+  entity_id: notify.living_room_tv
+  panel_id: movie
+```
+
+Home Assistant keeps the entity bindings and sends the TV the panel names, IDs and current controls. Only the linked Home Assistant can publish to that TV. A TV or phone request waits up to ten seconds for confirmation. If Home Assistant is offline, the previous panel stays active. Reconnect, check the current panel and try again. A missing entity shows **Unavailable**. Releasing a held button after a switch can’t adjust a different device.
+
+When Pro ends, the saved panels stay in Home Assistant. The TV limits the active panel to its Free allowance. Restore access, review the panels and choose one to use. For a change to the current panel’s appearance, use [set_quick_controls](#change-the-panel-from-an-automation).
+
 ---
 
 ## Appearances & layouts
@@ -158,15 +181,15 @@ Select **Quick Controls cards** (`quick_control`) for filled cards with high-con
 - A side grid (`bottom_right`, `bottom_left`, `top_right` or `top_left`) staggers cards in two columns. Tall climate cards show room temperature. Media players and covers with a slider are tall too, so the title or state fits above it. Dimmers, fans, numbers and other covers and players use medium cards. Toggles, cameras and locks use compact cards.
 - A horizontal row (`bottom` or `top`) uses equal-sized cards below the optional title and clock.
 
-![Quick Controls horizontal bottom drawer with Quick Controls title, live clock, and six uniform rounded cards](images/quick-controls-bottom.webp)
+![Quick Controls horizontal bottom drawer (Herald Pro) with Quick Controls title, live clock, and six uniform rounded cards](images/quick-controls-bottom.webp)
 
 ### Control Center tiles, square grids & icon docks
 
 Change **Control appearance** anytime. Your entities and custom labels stay in place.
 
-![Control Center 2-up square tile grid in a dark panel dock at bottom right](images/quick-controls-square.webp)
+![Control Center 2-up square tile grid in a dark panel dock at bottom right (grid and panel dock require Herald Pro)](images/quick-controls-square.webp)
 
-![Control tile vertical sidebar in a panel dock at bottom left with icon badges, status lines, and toggle or level indicators](images/quick-controls-sidebar.webp)
+![Control tile vertical sidebar in a panel dock at bottom left with icon badges, status lines, and toggle or level indicators (panel dock requires Herald Pro; vertical column with scrim or floating dock is Free)](images/quick-controls-sidebar.webp)
 
 | Appearance | Best for | Visual summary |
 |---|---|---|
@@ -337,7 +360,7 @@ cover.side_gate:
 
 ## Limits & behavior notes
 
-- Each TV supports **3 Quick Controls with Free or 10 with Pro**. With both the app and integration at 0.7.4 or later, automations can use up to **12 additional status chips**. Older versions share 12 slots. Home Assistant logs a warning on HTTP 409 when they fill up.
+- New Free supports **2 Quick Controls and 3 status chips** per TV. Original Free keeps **3 and 12**. Pro allows **10 and 12**. A custom interactive chip outside Quick Controls still counts toward both the control limit and status space. Replacing a chip by ID uses the same slot. Changing the number visible per bar doesn’t add capacity.
 - **Visible chips per bar** (`chip_max_visible`) applies across the TV. It accepts 1–10 and defaults to 5. If you choose more than 5 controls, Herald raises the limit once to match. It keeps later changes you make on the TV.
 - Panel titles fit up to **40 characters** on one line.
 - Removing a TV entry clears its `qc_*` chips. A full sync removes any leftover `qc_*` chips.
@@ -346,13 +369,13 @@ cover.side_gate:
 
 ## Change the panel from an automation
 
-With Pro, `herald.set_quick_controls` changes how a TV’s panel looks. It saves the same settings as **Configure → Quick Controls**, so the options screen shows what your automation chose. Only the fields you send change. Your entities, labels and per-entity overrides stay as they are, and the TV shows the new panel before the action finishes.
+With Pro, `herald.set_quick_controls` changes how a TV’s **current active panel** looks (to switch between saved panels, use [`herald.select_quick_controls_panel`](#saved-panels)). It saves the same settings as **Configure → Quick Controls** for the active panel only, so the options screen shows what your automation chose. Only the fields you send change. Your entities, labels and per-entity overrides stay as they are, and the TV shows the new panel before the action finishes.
 
 | Field | Values |
 |---|---|
 | `appearance` | `quick_control`, `square`, `tile`, `icon`, `chip`, `compact` |
 | `position` | `top_left`, `top`, `top_right`, `bottom_left`, `bottom`, `bottom_right` |
-| `layout` | `auto`, `row`, `column`, `grid` |
+| `layout` | `auto`, `row`, `column`, `grid`, `look`, `radial`, `paged` |
 | `dock` | `none`, `scrim`, `panel` |
 | `look` | A Look ID or exact name. Use `inherit` to match the TV’s status chips. |
 | `title` | Up to 40 characters on one line. An empty value hides the title. |
@@ -446,5 +469,5 @@ sequence:
 | A lock or garage door doesn’t respond | Press **OK** again within 3.5 seconds while the confirmation appears. |
 | No mode or track arrows | Hold **OK** on the tile. They need Pro, a TV app that reports `chip_alt_v1` and an entity with two or more modes or track skipping. |
 | Only a few controls appear | Check **Display → Visible chips per bar** (`chip_max_visible`). On older versions, look for a 12-chip limit warning in the Home Assistant logs. |
-| A design import says Herald Pro is required | Check the [Free import and custom Look policy](#free-import-and-custom-look-policy). Samsung and LG TVs keep one free custom Look each. |
+| A design import says Herald Pro is required | Check the [Free import and custom Look policy](#free-import-and-custom-look-policy). Check the import receipt and edit window separately from the TV’s saved Look count. |
 | A title or color stayed on the TV | Open **Configure → Quick Controls**, clear the field or choose **Auto** for opacity, then select **Save controls**. Herald checks the live settings and clears removed fields even after a restart. |

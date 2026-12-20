@@ -30,7 +30,9 @@ import java.util.Map;
 
 final class CardView extends FrameLayout {
     private static final int[][] BUTTON_STATES = {{android.R.attr.state_selected}, {}};
-    final CardSpec spec;
+    final CardSpec spec, bound;
+    final boolean pill;
+    final int remaining;
     String placement;
     int width;
     TextureView videoTexture;
@@ -55,6 +57,7 @@ final class CardView extends FrameLayout {
     private boolean backupShown;
     private Bitmap lastSeen;
     private long lastSeenAt;
+    private long staleAt;
     private boolean showingLastSeen, feedPlaying;
     private final Runnable expirePreview = this::expirePreview;
     private final View backHint;
@@ -236,11 +239,20 @@ final class CardView extends FrameLayout {
     void attentionGlow(float value) { attentionGlow = value; decoration.invalidate(); }
 
     CardView(Context context, CardBoard.Entry e, int sw, int sh, String categoryName, ImageStore images, Runnable imageShown) {
+        this(context, e, sw, sh, categoryName, images, imageShown, false, 0);
+    }
+
+    CardView(Context context, CardBoard.Entry e, int sw, int sh, String categoryName, ImageStore images,
+            Runnable imageShown, boolean glance, int remaining) {
         super(context);
         this.imageShown = imageShown;
         screenHeight = sh;
         screenWidth = sw;
-        spec = e.spec;
+        bound = e.spec;
+        this.pill = glance;
+        this.remaining = remaining;
+        spec = pill ? bound.pill() : bound;
+        String displayTitle = remaining == 0 ? spec.title : "+" + remaining + "  " + spec.title;
         framing = CameraCrop.of(spec);
         steadyMonitor = e.monitor != null && (e.monitor.streams.size() > 1 || e.spec.wall != null);
         hasDismiss = spec.buttons.stream().anyMatch(button -> "dismiss".equals(button.get("action")));
@@ -253,7 +265,7 @@ final class CardView extends FrameLayout {
         if (startsFullscreen) placement = "top_right";
         String size = (String) s.get("size");
         boolean requiresCard = spec.requiresCardLayout();
-        layout = requiresCard ? "card" : (String) s.get("layout");
+        layout = pill ? "pill" : requiresCard || remaining > 0 ? "card" : (String) s.get("layout");
         edgeGlowOnly = "edge_glow".equals(layout);
         if ("strip".equals(layout)) {
             placement = placement.startsWith("bottom") ? "bottom" : "top";
@@ -393,7 +405,7 @@ final class CardView extends FrameLayout {
         String accentStyle = (String) s.get("accent_style");
         // Keep the band and medallion in the measured header. A percentage of the
         // full card height shifts them as soon as a message wraps or actions change.
-        boolean plainHeader = !single && !ticker && !cameraCard && !sideImage && !spec.title.isEmpty();
+        boolean plainHeader = !single && !ticker && !cameraCard && !sideImage && !displayTitle.isEmpty();
         if (LookMotif.isActive(s) && !single && !ticker && !cameraCard && !sideImage && !"text".equals(layout)) {
             int[] inset = LookMotif.cardInsets(LookMotif.motifOf(s), compactWidth, copyPad, copyY, 1);
             copy.setPadding(inset[0], inset[1], inset[2], copyY);
@@ -415,7 +427,7 @@ final class CardView extends FrameLayout {
             header.setPadding(copyPad, copyY / 2, copyPad, copyY / 2);
         }
         int titlePx = Math.round(title);
-        boolean messageOnly = (ticker || "strip".equals(layout)) && spec.title.trim().isEmpty();
+        boolean messageOnly = (ticker || "strip".equals(layout)) && displayTitle.trim().isEmpty();
         boolean dot = "dot".equals(accentStyle);
         Object glyphColor = s.get("icon_color");
         if (headerPalette != null) {
@@ -467,7 +479,7 @@ final class CardView extends FrameLayout {
         Typography messageType = new Typography(s, "body", false);
         if (ticker) {
             lines.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
-            TextView fixed = label(new TextView(context), spec.title, title, headingType);
+            TextView fixed = label(new TextView(context), displayTitle, title, headingType);
             fixed.setTextColor(color(s,"title_color"));
             fixed.setSingleLine(true);
             fixed.setEllipsize(TextUtils.TruncateAt.END);
@@ -487,7 +499,7 @@ final class CardView extends FrameLayout {
             boolean titleOnly = spec.message.isEmpty();
             Typography scrolling = titleOnly ? headingType : messageType;
             TickerText message = new TickerText(context, (String)s.get("ticker_speed"), scrolling.custom);
-            message.setText(titleOnly ? spec.title : spec.message);
+            message.setText(titleOnly ? displayTitle : spec.message);
             if (scrolling.custom) {
                 applyFace(message, scrolling);
                 message.setTextSize(TypedValue.COMPLEX_UNIT_PX, scrolling.size(titleOnly ? title : body));
@@ -497,7 +509,7 @@ final class CardView extends FrameLayout {
             lines.addView(tickerRow,new LinearLayout.LayoutParams(-1,-2));
         } else if (single) {
             TextView line = label(new TextView(context), "", body, messageType);
-            SpannableStringBuilder value = new SpannableStringBuilder(spec.title);
+            SpannableStringBuilder value = new SpannableStringBuilder(displayTitle);
             int end = value.length();
             if (end > 0) {
                 value.setSpan(new AbsoluteSizeSpan(Math.round(headingType.size(title))), 0, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -519,12 +531,12 @@ final class CardView extends FrameLayout {
             line.setEllipsize(TextUtils.TruncateAt.END);
             if (centered) line.setGravity(Gravity.CENTER_HORIZONTAL);
             lines.addView(line);
-        } else if (!spec.title.isEmpty()) {
+        } else if (!displayTitle.isEmpty()) {
             if ("departures".equals(LookMotif.motifOf(s))) {
                 LinearLayout flapRow = new LinearLayout(context);
                 flapRow.setOrientation(LinearLayout.HORIZONTAL);
                 flapRow.setGravity(Gravity.CENTER_VERTICAL);
-                String up = spec.title.toUpperCase(Locale.ROOT);
+                String up = displayTitle.toUpperCase(Locale.ROOT);
                 int maxCells = Math.min(up.length(), 18);
                 int titleCol = color(s, "title_color");
                 int cellPadH = Math.max(3, Math.round(title * .18f));
@@ -557,7 +569,7 @@ final class CardView extends FrameLayout {
                 lines.addView(flapRow);
             } else {
                 TextView heading = label(glassCaption ? GlassLight.caption(context, baseRgb) : new TextView(context),
-                        spec.title, title, headingType);
+                        displayTitle, title, headingType);
                 if (headingType.custom) {
                     heading.setMaxLines(2);
                     heading.setEllipsize(TextUtils.TruncateAt.END);
@@ -574,11 +586,11 @@ final class CardView extends FrameLayout {
         }
         boolean emptyCameraHeader = cameraCard && (glyph == null || messageOnly)
                 && (messageOnly || !"category".equals(s.get("label")))
-                && spec.title.trim().isEmpty() && spec.message.trim().isEmpty() && spec.from.trim().isEmpty()
+                && displayTitle.trim().isEmpty() && spec.message.trim().isEmpty() && spec.from.trim().isEmpty()
                 && live == null && e.monitor == null;
         boolean emptyWebHeader = CardFrame.shouldHideWebHeader(
                 spec.web != null, messageOnly, s.get("label"),
-                spec.title, spec.message, spec.from, !spec.metrics.isEmpty(), !spec.buttons.isEmpty());
+                displayTitle, spec.message, spec.from, !spec.metrics.isEmpty(), !spec.buttons.isEmpty());
         headerHidden = (cameraCard && ("none".equals(headerMode) || emptyCameraHeader)) || emptyWebHeader;
         briefHeader = cameraCard && "brief".equals(headerMode) && !headerHidden;
         overlayHeader = cameraCard && ("overlay".equals(headerMode) || briefHeader) && !headerHidden;
@@ -681,7 +693,7 @@ final class CardView extends FrameLayout {
         }
         if (headerHidden) {
             copy.setVisibility(GONE);
-            if (!spec.title.isEmpty()) setContentDescription(spec.title);
+            if (!displayTitle.isEmpty()) setContentDescription(displayTitle);
         }
         media = new FrameLayout(context);
         media.setClipChildren(true);
@@ -743,8 +755,8 @@ final class CardView extends FrameLayout {
         if (floatingHint) {
             int count = e.monitor.streams.size();
             String hintText = count > 1
-                    ? "‹  " + (e.streamIndex + 1) + " / " + count + (spec.title.isEmpty() ? "" : " · " + spec.title) + "  ›    ↓ Actions"
-                    : spec.title.isEmpty() ? "↓ Actions" : spec.title + "    ↓ Actions";
+                    ? "‹  " + (e.streamIndex + 1) + " / " + count + (displayTitle.isEmpty() ? "" : " · " + displayTitle) + "  ›    ↓ Actions"
+                    : displayTitle.isEmpty() ? "↓ Actions" : displayTitle + "    ↓ Actions";
             monitorHint = label(hintText, body * .8f, false);
             monitorHint.setSingleLine(true);
             monitorHint.setEllipsize(TextUtils.TruncateAt.END);
@@ -1094,7 +1106,7 @@ final class CardView extends FrameLayout {
         if ("underline".equals(accentStyle)) addView(bar, new LayoutParams(-1, 2, Gravity.BOTTOM));
         else if ("bar".equals(accentStyle)) addView(bar, new LayoutParams(Math.max(1, Math.round(.004f * sh)), 0,
                 placement.endsWith("left") ? Gravity.RIGHT : Gravity.LEFT));
-        setExpanded(e.expanded, sw);
+        setExpanded(!pill && e.expanded, sw);
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -1792,7 +1804,7 @@ final class CardView extends FrameLayout {
         return videoTexture.getBitmap(width, height);
     }
 
-    /** Hides a stalled or failed feed's frozen frame: its last healthy frame and time, else the existing still. */
+    /** Hides a stalled or failed feed's frozen frame: its last healthy frame and time, else a timestamped stale badge. */
     private void coverFeed() {
         if (lastSeen != null && seenTime != null) {
             removeCallbacks(expirePreview);
@@ -1805,6 +1817,13 @@ final class CardView extends FrameLayout {
             seenTime.setText("Last seen · " + java.time.format.DateTimeFormatter.ofLocalizedTime(
                     java.time.format.FormatStyle.MEDIUM).withLocale(Locale.getDefault())
                     .withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochSecond(lastSeenAt)));
+            seenTime.setVisibility(VISIBLE);
+            showingLastSeen = true;
+        } else if (seenTime != null && spec.video != null) {
+            if (staleAt == 0) staleAt = System.currentTimeMillis() / 1000;
+            seenTime.setText("Stale · " + java.time.format.DateTimeFormatter.ofLocalizedTime(
+                    java.time.format.FormatStyle.MEDIUM).withLocale(Locale.getDefault())
+                    .withZone(java.time.ZoneId.systemDefault()).format(java.time.Instant.ofEpochSecond(staleAt)));
             seenTime.setVisibility(VISIBLE);
             showingLastSeen = true;
         }
@@ -1823,9 +1842,10 @@ final class CardView extends FrameLayout {
         feedPlaying = playing;
         still.setVisibility(playing ? GONE : VISIBLE);
         if (playing) {
+            staleAt = 0;
             showingLastSeen = false;
             if (seenTime != null) seenTime.setVisibility(GONE);
-        } else if (lastSeen != null) coverFeed();
+        } else if (lastSeen != null || !message.isEmpty()) coverFeed();
         if (outgoing != null) postOnAnimation(beginSwitch);
         if (live != null) live.setVisibility(playing && liveStream ? VISIBLE : INVISIBLE);
         reportVisibleImage();

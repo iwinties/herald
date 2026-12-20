@@ -16,6 +16,13 @@
     bootstrapClearTimer: null,
   };
 
+  const UNINSTALL_WARNING =
+    "Removing Herald can erase this TV's original Free limits, settings and pairings. Update in place to keep them.";
+
+  let uninstallConfirmPanel = null;
+  let pendingUninstallTarget = null;
+  let uninstallInFlight = false;
+
   const $ = (id) => document.getElementById(id);
 
   function setStatus(el, text, cls) {
@@ -149,6 +156,7 @@
   }
 
   function switchAccessTab(mode) {
+    closeUninstallConfirm(false);
     $("rootKey").value = "";
     state.selectedMode = mode === "homebrew_root" ? "homebrew_root" : "devmode";
     const isRoot = state.selectedMode === "homebrew_root";
@@ -164,6 +172,7 @@
   }
 
   function selectTv(entry) {
+    closeUninstallConfirm(false);
     const host = entry.host || (entry.profile && entry.profile.host) || "";
     const tvId = entry.tvId || entry.id || (entry.profile && entry.profile.id) || "";
     const mode = entry.mode || (entry.profile && entry.profile.mode) ||
@@ -317,6 +326,7 @@
         delBtn.textContent = "Forget";
         delBtn.addEventListener("click", async (ev) => {
           ev.stopPropagation();
+          closeUninstallConfirm(false);
           try {
             await apiRequest(`./api/tvs/${encodeURIComponent(item.tvId)}`, { method: "DELETE" });
             if (state.selectedTvId === item.tvId) {
@@ -871,8 +881,14 @@
     });
 
     for (const id of ["rootHost", "manualIp", "rootSshPort"]) {
-      $(id).addEventListener("input", () => { $("rootKey").value = ""; });
+      $(id).addEventListener("input", () => {
+        $("rootKey").value = "";
+        closeUninstallConfirm(false);
+      });
     }
+    $("devModeHost").addEventListener("input", () => {
+      closeUninstallConfirm(false);
+    });
     $("enrollRootBtn").addEventListener("click", async () => {
       const host = $("rootHost").value.trim() || $("manualIp").value.trim();
       const name = $("rootName").value.trim() || undefined;
@@ -930,6 +946,7 @@
     });
 
     $("installReleaseBtn").addEventListener("click", async () => {
+      closeUninstallConfirm(false);
       if (!readyForInstall()) return;
       const tv = getSelectedTarget();
       if (!tv) {
@@ -964,6 +981,7 @@
     });
 
     $("localIpkInput").addEventListener("change", async (ev) => {
+      closeUninstallConfirm(false);
       const file = ev.target.files && ev.target.files[0];
       ev.target.value = "";
       if (!file) {
@@ -998,6 +1016,7 @@
     });
 
     $("launchBtn").addEventListener("click", async () => {
+      closeUninstallConfirm(false);
       const tv = getSelectedTarget();
       if (!tv) {
         setStatus($("actionStatusMsg"), "Select or enter a TV first.", "err");
@@ -1011,19 +1030,168 @@
       }
     });
 
-    $("uninstallBtn").addEventListener("click", async () => {
+    $("actionStatusMsg").setAttribute("role", "status");
+    $("uninstallBtn").setAttribute("aria-expanded", "false");
+    $("uninstallBtn").addEventListener("click", () => {
+      if (uninstallInFlight) {
+        return;
+      }
       const tv = getSelectedTarget();
       if (!tv) {
+        closeUninstallConfirm(false);
         setStatus($("actionStatusMsg"), "Select or enter a TV first.", "err");
         return;
       }
-      try {
-        const res = await apiJson("./api/tv/uninstall", "POST", { tv });
-        setStatus($("actionStatusMsg"), res.attention || `Uninstalled ${res.appId} from ${res.host}.`, res.attention ? "warn" : "ok");
-      } catch (err) {
-        setStatus($("actionStatusMsg"), err.message, "err");
+      openUninstallConfirm(tv);
+    });
+  }
+
+  function describeUninstallTarget(tv) {
+    const byId = state.savedTvs.find((item) => item && item.id === tv);
+    const hostMatches = byId ? [] : state.savedTvs.filter((item) => item && item.host === tv);
+    const saved = byId || (hostMatches.length === 1 ? hostMatches[0] : null);
+    if (saved && saved.name && saved.host) {
+      return `${saved.name} (${saved.host})`;
+    }
+    if (saved && saved.host && saved.host !== tv) {
+      return `${tv} (${saved.host})`;
+    }
+    return tv;
+  }
+
+  function closeUninstallConfirm(restoreFocus) {
+    pendingUninstallTarget = null;
+    if (!uninstallConfirmPanel) {
+      return;
+    }
+    const wasOpen = !uninstallConfirmPanel.panel.classList.contains("hidden");
+    uninstallConfirmPanel.panel.classList.add("hidden");
+    const trigger = $("uninstallBtn");
+    if (trigger) {
+      trigger.setAttribute("aria-expanded", "false");
+      if (restoreFocus && wasOpen && typeof trigger.focus === "function") {
+        trigger.focus();
+      }
+    }
+  }
+
+  function cancelUninstall() {
+    closeUninstallConfirm(true);
+    setStatus($("actionStatusMsg"), "Uninstall canceled.");
+  }
+
+  async function executeConfirmedUninstall() {
+    if (uninstallInFlight) {
+      return;
+    }
+    const pending = pendingUninstallTarget;
+    if (!pending) return;
+    const tv = getSelectedTarget();
+    // A profile may have been refreshed in place while its confirmation was open.
+    if (tv !== pending.tv || describeUninstallTarget(tv) !== pending.label) {
+      closeUninstallConfirm(true);
+      setStatus($("actionStatusMsg"), "The selected TV changed. Check the TV before removing Herald.", "warn");
+      return;
+    }
+    uninstallInFlight = true;
+    closeUninstallConfirm(false);
+    const trigger = $("uninstallBtn");
+    if (trigger) {
+      trigger.disabled = true;
+    }
+    setStatus($("actionStatusMsg"), "Uninstalling Herald…");
+    try {
+      const res = await apiJson("./api/tv/uninstall", "POST", { tv });
+      setStatus($("actionStatusMsg"), res.attention || `Uninstalled ${res.appId} from ${res.host}.`, res.attention ? "warn" : "ok");
+    } catch (err) {
+      setStatus($("actionStatusMsg"), err.message, "err");
+    } finally {
+      uninstallInFlight = false;
+      if (trigger) {
+        trigger.disabled = false;
+      }
+    }
+  }
+
+  function ensureUninstallConfirmPanel() {
+    if (uninstallConfirmPanel) {
+      return uninstallConfirmPanel;
+    }
+    const panel = document.createElement("div");
+    panel.id = "uninstallConfirmPanel";
+    panel.className = "callout warn hidden";
+    panel.setAttribute("role", "alertdialog");
+    panel.setAttribute("aria-labelledby", "uninstallConfirmTitle");
+    panel.setAttribute("aria-describedby", "uninstallConfirmMessage");
+
+    const title = document.createElement("strong");
+    title.id = "uninstallConfirmTitle";
+    panel.appendChild(title);
+
+    const message = document.createElement("p");
+    message.id = "uninstallConfirmMessage";
+    message.textContent = UNINSTALL_WARNING;
+    panel.appendChild(message);
+
+    const actions = document.createElement("div");
+    actions.className = "row row-wrap";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.id = "cancelUninstallBtn";
+    cancelBtn.type = "button";
+    cancelBtn.className = "btn btn-primary";
+    cancelBtn.textContent = "Cancel";
+    cancelBtn.addEventListener("click", cancelUninstall);
+    actions.appendChild(cancelBtn);
+
+    const confirmBtn = document.createElement("button");
+    confirmBtn.id = "confirmUninstallBtn";
+    confirmBtn.type = "button";
+    confirmBtn.className = "btn btn-danger";
+    confirmBtn.textContent = "Remove Herald";
+    confirmBtn.addEventListener("click", executeConfirmedUninstall);
+    actions.appendChild(confirmBtn);
+
+    panel.appendChild(actions);
+    panel.addEventListener("keydown", (ev) => {
+      if (ev && ev.key === "Escape") {
+        if (typeof ev.preventDefault === "function") {
+          ev.preventDefault();
+        }
+        cancelUninstall();
       }
     });
+
+    const statusEl = $("actionStatusMsg");
+    if (statusEl && statusEl.parentNode && typeof statusEl.parentNode.insertBefore === "function") {
+      statusEl.parentNode.insertBefore(panel, statusEl);
+    } else {
+      const step4 = $("step4");
+      if (step4 && typeof step4.appendChild === "function") {
+        step4.appendChild(panel);
+      }
+    }
+
+    uninstallConfirmPanel = { panel, title, message, cancelBtn, confirmBtn };
+    return uninstallConfirmPanel;
+  }
+
+  function openUninstallConfirm(tv) {
+    const ui = ensureUninstallConfirmPanel();
+    const label = describeUninstallTarget(tv);
+    pendingUninstallTarget = { tv, label };
+    ui.title.textContent = `Uninstall Herald from ${label}?`;
+    ui.message.textContent = UNINSTALL_WARNING;
+    ui.panel.classList.remove("hidden");
+    setStatus($("actionStatusMsg"), "");
+    const trigger = $("uninstallBtn");
+    if (trigger) {
+      trigger.setAttribute("aria-controls", "uninstallConfirmPanel");
+      trigger.setAttribute("aria-expanded", "true");
+    }
+    if (typeof ui.cancelBtn.focus === "function") {
+      ui.cancelBtn.focus();
+    }
   }
 
   let savedOptOuts = [];

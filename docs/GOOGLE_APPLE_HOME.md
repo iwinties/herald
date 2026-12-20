@@ -63,7 +63,7 @@ Herald TV's built-in camera card player already supports **WebRTC over WHEP** (`
 | MJPEG endpoint | `mjpeg` | `http://192.0.2.10:8080/video/front_door.mjpeg` |
 | Snapshot image | `snapshot` | `http://192.0.2.10:8080/snap/front_door.jpg` |
 
-To avoid typing camera URLs with a TV remote, pair the owner's phone as **Manager** and open **TVs -> Manage TV settings -> Shared cameras**. Use a read-only camera credential whenever possible. Family phones paired as **Household** see only the camera name and never receive the source URL or password.
+To avoid typing camera URLs with a TV remote, pair the owner's phone as **Manager** and open **TVs -> Manage TV settings -> Shared cameras**. Use a read-only camera credential whenever possible. Family phones paired as **Household** see only the camera name and never receive the source URL or password. With TV Pro on `0.11.0` (Samsung `0.4.0`, LG `0.2.0`), you can also combine saved cameras into [saved TV camera tours](CAMERAS.md#saved-camera-tours) and switch [Viewing modes](COMPANION.md#switch-modes-panels-and-camera-tours) directly from the Manager phone without Home Assistant.
 
 ## Platform restrictions to know upfront
 

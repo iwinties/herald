@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 final class CameraProfiles {
     static final int LIMIT = 16;
     private final Consumer<String> save;
+    private volatile Consumer<String> onRemoved;
     private Map<String, Profile> profiles = new LinkedHashMap<>();
 
     static final class Profile {
@@ -43,6 +44,8 @@ final class CameraProfiles {
         Map<String,Object> summary() { return Json.fields("id", id, "name", name); }
         Map<String,Object> detail() { return Json.fields("id", id, "name", name, "kind", kind, "source", source); }
         Map<String,Object> video() { return Json.fields(kind, source, "muted", true); }
+        /** Ephemeral monitor stream entry for named tours; never logged or persisted. */
+        Map<String,Object> tourStream() { return Json.fields("name", name, kind, source, "muted", true); }
     }
 
     CameraProfiles(String saved, Consumer<String> save) {
@@ -80,6 +83,18 @@ final class CameraProfiles {
         return hosts;
     }
 
+    void setOnRemoved(Consumer<String> listener) {
+        onRemoved = listener;
+    }
+
+    synchronized boolean has(String key) {
+        return profiles.containsKey(key);
+    }
+
+    synchronized Profile find(String key) {
+        return profiles.get(key);
+    }
+
     synchronized Profile get(String key) {
         Profile profile = profiles.get(key);
         if (profile == null) throw new Api.Failure(404, "unknown camera");
@@ -95,11 +110,15 @@ final class CameraProfiles {
         return profile;
     }
 
-    synchronized void remove(String key) {
-        get(key);
-        Map<String,Profile> next = new LinkedHashMap<>(profiles);
-        next.remove(key);
-        commit(next);
+    void remove(String key) {
+        synchronized (this) {
+            get(key);
+            Map<String,Profile> next = new LinkedHashMap<>(profiles);
+            next.remove(key);
+            commit(next);
+        }
+        Consumer<String> listener = onRemoved;
+        if (listener != null) listener.accept(key);
     }
 
     private void commit(Map<String, Profile> next) {

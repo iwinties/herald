@@ -1,6 +1,6 @@
 # Herald HTTPS API 2
 
-Pair a client with the commands below. Then [send a card or open a camera monitor with curl](../examples/curl.md). [Try a four-button camera card](../examples/curl.md#try-a-camera-button) · [See what the requests show on TV](EXAMPLES.md#try-herald-078)
+Pair a client with the commands below. Then [send a card or open a camera monitor with curl](../examples/curl.md). [Try a four-button camera card on Original Free or Pro](../examples/curl.md#try-a-camera-button) · [See what the requests show on TV](EXAMPLES.md#try-herald-078)
 
 Use the TV’s local address and configured port (default 7979). The native API requires HTTPS (TLS 1.2 or 1.3) and keeps the `/v1` prefix. Only the optional TvOverlay-compatible listener uses plain HTTP.
 
@@ -8,9 +8,9 @@ Home Assistant and script clients pair with full access. [Herald Companion](COMP
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|
-| Android TV, Google TV, Fire TV | `0.10.x` | `standard`, `remote_shortcut` or `play` | Reference receiver. Unlimited Free custom Looks with Free settings. |
-| Samsung Tizen 9.0+ and 4.0-8.x | `0.3.x` | `tizen` | `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [One Free custom Look](#looks). |
-| LG webOS overlay receiver | `0.1.x` | `webos` | No ANCS. Remote keys only on rooted TVs. [One Free custom Look](#looks). |
+| Android TV, Google TV, Fire TV | `0.11.0` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
+| Samsung Tizen 9.0+ and 4.0-8.x | `0.4.0` | `tizen` | `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
+| LG webOS overlay receiver | `0.2.0` | `webos` | Preview, not yet tested on LG TVs. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
 
 Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
 
@@ -60,9 +60,77 @@ auth() { printf 'Authorization: Bearer %s\n' "$HERALD_TOKEN"; }
 
 Card, button, chip and request IDs and image keys match `^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$`. Clip keys use the same alphabet with up to 160 characters total. Category IDs match `^[a-z0-9_]{1,32}$`.
 
+## Installation limits
+
+After authentication, `GET /v1/status` reports the effective `allowances_v1`. Each TV decides its own limits. For a new Free TV the object is
+
+```json
+{"baseline":"current","status_chips":3,"quick_controls":2,"custom_looks":3,"card_buttons":2,"phone_replies":2,"wall_cells":4,"rotation":false,"timed_pages":false,"preload_all":false,"panels":1}
+```
+
+The installation baseline is `current` or `existing`. Paid access lifts the effective counts while `free_card_buttons` remains 2 or 4 respectively and `max_card_buttons` stays 6. `GET /v1/companion` exposes the effective `reply_limit` of 2 or 4. Preserve older TV behavior when these fields are absent. A malformed advertised object requires a fresh status check before editing. A 402 leaves the current configuration and any import receipt intact. Never trim a requested action automatically.
+
+[Compare the limits](MIGRATION.md#keep-your-original-free-limits). `existing` means Original Free. Keeping this TV’s app data through an update preserves that baseline, including features used only by occasional automation requests. Clearing app data or uninstalling can erase it. Restoring Pro reactivates paid features. It cannot transfer a Free baseline or restore deleted settings. Import receipts are independent of available storage.
+
+## Viewing modes and delivery
+
+Use these endpoints when `viewing_v1` is true. TV Pro or Complete enables the profiles and deferred alerts. Normal, withdrawing a signal and unlinking its publisher remain available when paid access ends. [Try the Home Assistant example](HOME_ASSISTANT.md#viewing-modes).
+
+1. Read `GET /v1/viewing`. Compare the saved `selection` to the effective `mode` and `mode_source`. Check `playback` (`playing`, `paused`, `stopped` or `unknown`), `playback_source` (`supplied`, `native` or `unavailable`), `context_active` and `repair_required`. A silent TV or a lost input is never proof of a pause.
+2. Send `PUT /v1/viewing` with the current `revision` and `selection`. Choose `normal`, `auto`, `cinema`, `gaming`, `guest` or `night`. For example, if the revision is 3, `{"revision":3,"selection":"cinema"}` keeps all previously saved rules and presets. Re-read after a 409. Confirm before leaving Guest.
+3. Optionally replace `rules` with up to 12 ordered `{mode,kind,value}` records. Auto uses the first matching rule after two stable seconds. Target Normal, Cinema, Gaming or Night. A `time` range uses local 24-hour time such as `22:00-06:00`. Other kinds match `app` (when available), `playback`, `source` or `presence`. Guest has to be selected explicitly.
+4. To replace `presets`, send all four objects from GET, one each for Cinema, Gaming, Night and Guest. Each has `id`, `safe_bottom` (0–40 percent), `zones` (up to three whole-percent `{x,y,w,h}` rectangles within the screen), `private_categories` (up to 32 distinct known IDs), `stack` (boolean) and optional `panel_id`. The TV can group routine alerts in Activity or wait for a safe spot. An unavailable spot is reported as `no_safe_slot`.
+
+### Supplying playback state
+
+One paired publisher can send temporary state over any supported TV platform. Read `publisher` (`none`, `self` or `other`) in the viewing response. To link this client, send `PUT /v1/viewing/publisher` with `{"revision":3,"id":"self"}` using the current revision. A Manager can also use an eligible paired client’s opaque ID, or `none` to unlink. Never take over a different publisher without a deliberate choice.
+
+The linked client sends `POST /v1/viewing/context` with the returned `context_epoch` as `epoch`, an increasing positive integer `seq` above `last_seq`, `ttl_s` (1–300) and at least one of `playback`, `source` or `presence`. Send short keys, never titles, channel names or addresses. Each snapshot replaces all previous fields. An identical retry succeeds without extending freshness. A conflicting sequence or stale epoch returns 409 `stale context`. Read the state again before sending a fresh sample. Send `DELETE /v1/viewing/context` with just `epoch` to withdraw it. The next update needs the new epoch. A fresh supplied playback state takes precedence over native detection.
+
+### Holding a routine card
+
+For `POST /v1/cards`, omit `delivery` to use the active mode. In Cinema an ordinary message may wait for a film to pause or stop. Without a playback signal Cinema uses a quiet, compact fallback. Explicit `delivery: now` bypasses the wait but respects privacy, Do Not Disturb and other display rules.
+
+```json
+{"id":"laundry","message":"Wash complete","delivery":"on_pause","wait_s":120}
+```
+
+- `on_pause` accepts a real pause. `next_available` also accepts stopped playback. Starting an explicit wait without usable state returns 409 `playback unavailable`. Losing the signal doesn’t release a held card.
+- Use text or a still image without speech, buttons, live media, metrics or a web view. High priority, critical, urgent and doorbell alerts take the immediate path. A `wait_s` of 5–900 seconds (default 300) is valid only with explicit deferral. Invalid combinations return 400.
+- Only the original sender may update a held item. Updating it cannot extend its original deadline. The visible lifetime begins on display. A wait can end with `wait_expired`, `pro_required`, `privacy` or `owner_removed`. Deleting the card cancels it. Restoring Pro won’t replay old cards.
+
+## Saved Quick Controls panels
+
+Check `panels_v1`. A Free TV can use its current panel. TV Pro or Complete lets a paired controller such as Home Assistant publish and switch up to eight panels. [Home Assistant guide](QUICK_CONTROLS.md#saved-panels)
+
+| Request | How to use it |
+|---|---|
+| `GET /v1/panels` | Read `revision`, `generation`, `active`, `items`, `publisher` (`none`, `self` or `other`), `pending` and `outcome` (`idle`, `pending`, `confirmed` or `unavailable`). Guest hides the catalog and active ID. |
+| `PUT /v1/panels` | Publish `revision`, `active` and `items`, a nonempty list of unique `{id,name}` pairs. The first write links this publisher. Keep the current active ID when editing the catalog. The publisher retains entity bindings and actions. |
+| `POST /v1/panels/select` | Send `id` and `revision`. The TV returns the current state. A change adds `requested` and sends the publisher a private `panel.requested` event. Only the requester and publisher can read the pending `request_id`. |
+| `PUT /v1/panels/active` | The publisher sends `revision`, `id`, a higher `generation`, `display` and `chips`. Include the matching `request_id` only when fulfilling a pending selection. An identical retry of the current generation is safe. |
+| `DELETE /v1/panels/select` or `DELETE /v1/panels` | The publisher sends `revision` to cancel the request or unlink the catalog respectively. |
+
+For example, `{"revision":0,"active":"default","items":[{"id":"default","name":"Everyday"},{"id":"movie","name":"Movie"}]}` publishes names only. To request Movie, use `{"id":"movie","revision":1}` if the current revision is 1. A pending response means the old panel is still active. Poll GET for up to ten seconds. Confirm the requested ID, a newer generation and `outcome: confirmed` before reporting a change. A timeout leaves the previous panel in place.
+
+The activation replaces the publisher’s controls together with their display settings. Each chip needs a unique `qp_<generation>_<key>` ID, `source: quick_controls`, `visibility: on_demand`, `position` and `kind` (`control` or `status`). Control buttons require `keep: true`. Scope per-position display maps to one position. Avoid real entity IDs, URLs and service details. Ignore presses for a retired generation. Unrelated status chips remain. For a stale revision or a conflicting request, read the current state before proceeding.
+
+## Saved camera tours
+
+When `tours_v1` is true, `GET /v1/tours` returns `revision`, `items`, `active` (empty if none), `state` (`idle`, `running`, `paused` or `manual`) and an optional `reason`. Guest hides the list and active ID and reports `privacy`. To replace the TV catalog, send `PUT /v1/tours` with the current revision and the complete list. This example assumes two existing [shared cameras](COMPANION.md#share-a-camera-on-the-tv).
+
+```json
+{"revision":0,"items":[{"id":"outside","name":"Outside","feeds":["porch","garden"],"mode":"rotate","interval":15,"preload":"next","start":"minimized"}]}
+```
+
+- Use up to eight distinct tour IDs. Each `name` is 1–40 UTF-16 units of plain text. Each `feeds` list holds 1–16 distinct saved camera keys matching `[a-z0-9_-]{1,32}`. Never put a URL, password or stream token here. A missing camera returns 409 `camera missing`.
+- Supply `interval` (5–600 seconds), `start` (`expanded` or `minimized`) and `preload`. Use `rotate` with `next`, `all` or `on_demand`, or `wall` with `on_demand` and optional `max` (1–9, default 4). Creation and editing require TV Pro or Complete. You may still delete saved entries after expiry.
+- To run a saved tour, send `POST /v1/tours/run` with `{"id":"outside","action":"start"}`. Other actions are `pause`, `resume`, `previous`, `next`, `stop` and `test`. Test opens a silent 12-second preview without advancing the live tour. Refresh the state on 409 `tour inactive`. A purchase or restart never starts a tour.
+- [Home Assistant tours](CAMERAS.md#saved-camera-tours) use a separate catalog. On `start` only, the owning controller supplies an ephemeral `monitor` with fresh streams, a matching run ID and a rotating or wall layout. That run stays under its controller. A TV or phone selecting a saved tour uses only `id` and `action`. After expiry a running tour becomes a muted manual view within the installation’s Free limits. Stepping and stopping remain available.
+
 ## Camera monitors
 
-Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults to one persistent, silent card with small rounded corners and Expand and Dismiss buttons. A repeated ID replaces the monitor and starts at its first source. Separate IDs can be visible together. Live monitors are free. The receiver checks the [button limits](#camera-framing-and-button-events) and paid visual settings before replacing an existing monitor. An invalid button list returns 400 `bad monitor`. A per-feed button list on a wall returns 400 `bad streams`. Valid layouts that require Pro return 402 on a Free TV.
+Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults to one persistent, silent card with small rounded corners and Expand and Dismiss buttons. A repeated ID replaces the monitor and starts at its first source. Separate IDs can be visible together. Manual switching, compatible preload-next and manual pages of up to four feeds stay Free. Original Free, TV Pro and Complete can also rotate, turn pages on a timer, preload all compatible feeds or show up to nine at once. The largest populated page is `min(max, stream count)`. Even an explicit wall `interval` on one page requests automatic paging. The receiver checks the [button limits](#camera-framing-and-button-events) and paid visual settings before replacing an existing monitor. An invalid button list returns 400 `bad monitor`. A per-feed button list on a wall returns 400 `bad streams`. Valid layouts that require Pro return 402 on a Free TV.
 
 ```json
 {"streams":"rtsp://camera.example/live"}
@@ -89,7 +157,7 @@ A monitor shows its feeds in one of three modes.
 | `mode` | `single` shows one feed, `rotate` advances to the next feed on its own, `wall` shows several feeds at once in a grid | `single` |
 | `interval` | 5–600 seconds between automatic advances. Not with `single`. | 15 for `rotate`; manual for `wall` |
 | `max` | 1–9 feeds per wall page. Wall only. | 4 |
-| `buttons` | 1–4 buttons on Free or 1–6 on Pro replacing Expand and Dismiss, with exactly one `dismiss` and at most one `expand`. Event buttons keep the monitor open (unless `keep: false`) and their `card.button` adds `mode` and `stream_index`. | Expand, Dismiss |
+| `buttons` | 1–2 buttons on New Free, 1–4 on Original Free or 1–6 on Pro replacing Expand and Dismiss, with exactly one `dismiss` and at most one `expand`. Event buttons keep the monitor open (unless `keep: false`) and their `card.button` adds `mode` and `stream_index`. | Expand, Dismiss |
 | `start` | `minimized` (corner) or `expanded` (full screen). HUD monitors open minimized. | `minimized` |
 
 In 0.7.8, a stream in `single` or `rotate` can supply its own `buttons` array (Pro). Each override needs one Dismiss, just like the shared array. A stream without an override inherits the shared buttons. A `wall` only accepts a shared layout. Use `stream_index` with the event’s card and button IDs to identify the active feed. The TV rejects an unsupported paid layout before replacing the view.
@@ -111,9 +179,11 @@ Walls require `preload: on_demand`. In `rotate` mode, `preload` defaults to `nex
 
 | Value | Connections per monitor |
 |---|---|
-| `on_demand` (default) | Opens the selected feed. Leaving a feed closes its player. |
+| `on_demand` (default for single and wall) | Opens the selected feed. Leaving a feed closes its player. |
 | `next` | Also prepares the next feed in the last browsing direction, wrapping at either end. Initially looks ahead to the right. |
-| `all` | Tries to keep every feed running. Starts the selected feed first, then prepares the others one at a time. |
+| `all` | Starts the selected feed first, then prepares the other compatible feeds one at a time, up to the TV’s resource limit. |
+
+Samsung sets reserve the video decoder for the selected feed. They can buffer an RTSP stream, a short MP4 clip (up to 8 MiB) or a simple on-demand HLS playlist in memory. Live HLS and sources that exceed the buffer open on selection. The Tizen 4–8 receiver keeps at most one standby. The Tizen 9 receiver keeps up to two.
 
 Standbys are silent. Preloading costs bandwidth and may keep battery cameras awake. Multiple TVs can open separate sessions. Camera session limits, expiring URLs and available TV decoders can still delay a switch. An unavailable standby can be opened on selection. Dismissal, replacement and receiver screen-off release the players. Parking the remote leaves the monitor visible and its preload policy active.
 
@@ -171,7 +241,7 @@ Send `"visibility":"hud"` in a monitor request to arm one camera monitor per TV.
 
 ### Camera framing and button events
 
-Read `GET /v1/status` before using new camera features. Check `camera_crop_v1` for framing and `monitor_buttons_v1` for per-feed layouts. `max_card_buttons` describes receiver support, including Pro. Use `free_card_buttons` for Free and assume at most three buttons on older receivers without these fields. Count Expand and Dismiss. [Working curl example](../examples/curl.md#try-a-camera-button)
+Read `GET /v1/status` before using new camera features. Check `camera_crop_v1` for framing and `monitor_buttons_v1` for per-feed layouts. `max_card_buttons` describes receiver support, including Pro. Prefer `allowances_v1.card_buttons`. On a pre-policy receiver use `free_card_buttons` for Free and assume at most three buttons on older receivers without these fields. Count Expand and Dismiss. [Working curl example](../examples/curl.md#try-a-camera-button)
 
 **Framing.** Use `"crop":{"x":40,"y":55,"zoom":140}` inside `video` or a monitor source. At least one field is required. Whole numbers only. Horizontal and vertical anchors default to 50 and range from 0 to 100. The zoom defaults to 100 and ranges from 100 to 300. The minimized picture fills the frame before zooming. Expanding fits the whole picture. Omit `crop` to preserve the ordinary media fit. [Examples](CAMERAS.md#frame-a-camera)
 
@@ -183,7 +253,7 @@ The TV handles Expand and Dismiss locally. Only an event button emits `card.butt
 
 For blueprint replies, Home Assistant checks the offering TV, view, button and applicable feed. A press must be newer than the offer’s sequence and no more than 30 seconds old. Repeated sequences are ignored. A fast TV clock is tolerated when the offer includes `event_seq`. Without it, the timestamp must also be within two seconds of the offer or later and no more than two seconds ahead of Home Assistant.
 
-When a Free TV reports a four-button limit, `camera_controls` fits three shared replies by omitting Expand. Dismiss stays available. Explicit `buttons` lists are sent as configured. The TV enforces the tier.
+On New Free, `camera_controls` fits Expand and Dismiss with no replies, or Dismiss and one requested reply. On Original Free it fits up to three shared replies by omitting Expand. The integration rejects a layout that cannot keep all requested replies. Explicit `buttons` lists stay as configured. The TV enforces its own limits.
 
 ### `POST /v1/buttons/confirm`
 
@@ -393,7 +463,10 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `focus_hold_v1` | True when the receiver accepts the `focus_while_shown` style key. |
 | `monitor_select_v1` | True when the receiver accepts `POST /v1/monitors/{id}/select`. |
 | `max_card_buttons` | Largest supported card or monitor layout, currently 6. Use 3 if absent. |
-| `free_card_buttons` | Maximum buttons without Pro, currently 4. Counts Expand and Dismiss. |
+| `free_card_buttons` | Installation limit before Pro, 2 on New Free or 4 on Original Free. Counts Expand and Dismiss. |
+| `allowances_v1` | [Effective counts and camera permissions](#installation-limits) for this TV. |
+| `viewing_v1`, `panels_v1`, `tours_v1` | Independent support for [viewing modes](#viewing-modes-and-delivery), [saved panels](#saved-quick-controls-panels) and [saved tours](#saved-camera-tours). Check access separately. |
+| `viewing_mode`, `viewing_source`, `no_safe_slot` | Effective mode, how it was chosen and the count waiting for safe placement. |
 | `monitor_buttons_v1` | Accepts per-stream monitor layouts (Pro). |
 | `camera_crop_v1` | Accepts `video.crop` and `streams[].crop`. `true` on Android TV, Fire TV, Tizen 9.0+ and webOS. `false` on Tizen 4.0-8.x, which shows the full picture. |
 | `media_target_v1` | A playback command with `package` only controls a session for that package. |
@@ -407,7 +480,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `focus_ring_v1` | True when the receiver accepts the `focus_ring` style key. |
 | `chip_alt_v1` | True when the receiver accepts `alt` and `alt_hint` on a chip `button`. Omit both when absent, or the chip returns 400. |
 | `shortcut_status_v1` | True when the receiver reports `remote_shortcut` whenever this TV has a shortcut provider. |
-| `remote_keys_v1` | True when the receiver exposes the [remote keys](#remote-keys) routes: Android Remote shortcut edition, Standard/Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), or rooted LG webOS with readable `/dev/input`. False or absent otherwise. |
+| `remote_keys_v1` | True when the receiver exposes the [remote keys](#remote-keys) routes: Android Remote shortcut edition, Standard/Play with the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on), Samsung Tizen when supported by the TV, or rooted LG webOS with readable `/dev/input`. False or absent otherwise. |
 | `tv_state_v1` | True on Remote shortcut (`remote_shortcut`) for current app and media tracking. False on Standard and Google Play. |
 | `tv_control_v1` | True when the receiver supports TV app listing, app launch, deep links, and media/volume/navigation routes. |
 | `pro`, `pro_source`, `pro_deactivated` | Whether Herald Pro is active on this TV, its source (`free`, `license`, or `play`), and whether Pro was explicitly deactivated locally on the TV (tells Home Assistant not to auto-repush a household license). |
@@ -415,7 +488,7 @@ herald -sS -H @<(auth) "$box/v1/status"
 | `edition` | Installed Herald build edition: `standard`, `remote_shortcut`, `play`, `tizen`, or `webos`. Used by Home Assistant to match Android ADB updater packages and skip Android-only controls on non-Android TVs. |
 | `hud_open` | True while the TV's status overlay (HUD) is currently open. |
 | `video_schemes` | URL schemes a card `video` or monitor source may use: `http`, `https`, `rtsp` and, from 0.6.2, `rtsps`. |
-| `video_transports` | Video source transports supported by this TV: `direct`, `webrtc`, `whep`, `mjpeg`, `snapshot`, and `fallback` when it accepts `video.fallback`. |
+| `video_transports` | Video source transports supported by this TV: `direct`, `webrtc`, `whep`, `mjpeg`, `snapshot`, `push` (when `stream_push_v1` is true), and `fallback` when it accepts `video.fallback`. |
 | `api`, `tls_failures` | API version 2 and number of failed or timed-out native TLS handshakes since service start. |
 | `stream`, `event_seq` | Random 16-hex service-start ID and latest event sequence. Use together as a cursor. |
 | `screen_changed_s` | Whole seconds since the last Android screen transition observed by Herald. Absent until the TV reports a change. An external display may have separate power. |
@@ -452,7 +525,10 @@ Each stream starts at sequence 1 and retains 256 events. Each event contains `se
 | `card.shown` | `id`, `category`, `ms` from acceptance to window addition |
 | `card.updated` | `id` |
 | `card.ended` | `id`, `reason` = expired, cleared, replaced, dismissed, button, capped, stopped or failed |
-| `card.skipped` | `id`, `reason` = screen_off, dnd, hidden, night or over_playback (disabled is reserved) |
+| `card.skipped` | `id`, `reason` = screen_off, dnd, hidden, night, over_playback, privacy, wait_expired, pro_required, owner_removed or no_safe_slot (disabled is reserved) |
+| `viewing.changed` | `mode` and `revision`. Read the current viewing state for details. |
+| `panel.requested` | `id`, `revision` and `request_id`. Only the linked publisher receives the event. |
+| `tour.started`, `tour.changed`, `tour.stopped` | `id`, `state` and optional `reason`. |
 | `hud` | `open` (boolean), emitted when the TV HUD opens or closes |
 | `chip.button` | `id` (chip), `button` (action ID, `step_up` / `step_down` for remote step presses on chips with `button.step: true`, or `alt_up` / `alt_down` on chips with `button.alt: true`), optional `occurrence` from the publisher |
 | `card.button` | `id`, `button` (selected button ID), plus `mode` and `stream_index` for a monitor. Shared camera presses include `reply_session`. Kept presses can include a [single-use `receipt`](#post-v1buttonsconfirm). |
@@ -508,7 +584,7 @@ The probe runs strictly offline with zero external network or camera traffic and
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Card object described below. At least one nonblank `title` or `message`, or an `image`, `video`, `metrics` or `web` body. | `ok`, `id`, effective `category`, `state` (showing, queued, waiting, skipped, ended or pending_voice), `reason` (null or lifecycle reason), optional [`event_seq`](#camera-framing-and-button-events) for buttons. | 400 `bad json`, `bad id`, `bad category`, `empty card`, `bad image`, `bad video`, `bad metrics`, `bad web`, `bad buttons`, `bad priority`, `bad look`, `bad style`, then the spoken-card checks below when applicable. 402 Herald Pro required (for five or six buttons, `metrics`, `web`, Pro Looks, individual typography or paid visual effects). Board refusals are 409 `overlay not allowed`, 429 `too many cards`. |
+| Card object described below. At least one nonblank `title` or `message`, or an `image`, `video`, `metrics` or `web` body. | `ok`, `id`, effective `category`, `state` (showing, queued, waiting, skipped, ended or pending_voice), `reason` (null or lifecycle reason), optional [`event_seq`](#camera-framing-and-button-events) for buttons. | 400 `bad json`, `bad id`, `bad category`, `empty card`, `bad image`, `bad video`, `bad metrics`, `bad web`, `bad buttons`, `bad priority`, `bad look`, `bad style`, then the spoken-card checks below when applicable. 402 Herald Pro required (for an over-limit button layout, deferred delivery, `metrics`, `web`, Pro Looks, individual typography or paid visual effects). Board refusals are 409 `overlay not allowed` or [`playback unavailable`](#holding-a-routine-card), 429 `too many cards`. |
 
 ```bash
 herald -sS -H @<(auth) -X POST "$box/v1/cards" --json '{"id":"notice","message":"Update ready"}'
@@ -583,7 +659,7 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 | `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url` (with optional `headers` alongside `url`, needs `media_headers_v1`). Omit the top-level `image` when using a preview. The TV labels the still with its local snapshot time and hides it on the first live frame. A missing or expired still leaves video running. Stills expire after 120 seconds. |
 | `metrics` | Optional array of 1–6 structured native metric rows rendered without a WebView. Each object requires `label` (1–32 chars) and accepts optional `value` (up to 32 chars), optional `progress` (integer 0–100, draws a bar), and optional `color` (`#RRGGBB`, or `#AARRGGBB` on TV app 0.7.4 or newer, defaults to card accent). |
 | `web` | Optional sandboxed WebView widget object (mutually exclusive with `video` and `wall`): required `url` (`http://` or `https://`), optional `height` (`0` default to auto-fit rendered content height, or explicit 120–900 px at 1080p), `zoom` (50–200 %, default 100), and `interactive` (boolean, default false, enables touch/pointer input on the WebView while remote D-pad keys stay with Herald overlay buttons). At most one live WebView card is held in memory at a time; an older web card freezes to a snapshot when another arrives or as it animates out. Navigation is restricted to the initial `http`/`https` origin. The TV WebView is unauthenticated, so Home Assistant dashboards need trusted-network login bypass or an unauthenticated URL. |
-| `buttons` | Up to four objects per card on Free, six on Pro or three on older TVs. Each has a unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `icon` (`mdi:<name>` or `emoji:<1–8 code points>`) draws before the label; with an icon the label may be omitted, which makes a compact icon-only button. `keep: true` on an event button reports `card.button` without ending the card. Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`, or `#AARRGGBB` on TV app 0.7.4 or newer. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
+| `buttons` | Up to two buttons on New Free, four on Original Free or six on Pro. Check [installation limits](#installation-limits) on older TVs. Each has a unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `icon` (`mdi:<name>` or `emoji:<1–8 code points>`) draws before the label; with an icon the label may be omitted, which makes a compact icon-only button. `keep: true` on an event button reports `card.button` without ending the card. Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`, or `#AARRGGBB` on TV app 0.7.4 or newer. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
 | `priority` | low, normal (default), high, critical |
 | `look` | Optional existing look ID. Omit to keep the category appearance. An unknown ID, null or a non-string returns 400 `bad look`. |
 | `announce` | Boolean or speech options. See [Spoken cards](#spoken-cards). |
@@ -748,7 +824,7 @@ Card validation runs first, followed by the speech wrapper, announcement member 
 
 | Request | Success | Route errors in check order |
 |---|---|---|
-| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, `button.alt`, >3 `kind: control` chips, >3 `source: quick_controls` chips, Pro Look, individual typography or v3 style override), 409 `too many chips` (more than 12 chips without `source`, or more than 10 with `source: quick_controls`), 500 `store failed`. |
+| Path ID and chip fields below. Upsert the whole chip. | `{"ok":true}` | 400 `bad id`, `bad json`, `bad chip` or `bad look`, 402 Herald Pro required (`variant: quick_control`, `button.step`, `button.alt`, too many status chips or controls for the installation, Pro Look, individual typography or v3 style override), 409 `too many chips` (more than 12 chips without `source`, or more than 10 with `source: quick_controls`), 500 `store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/chips/status" --json '{"text":"Ready","color":"#FFFFFF"}'
@@ -847,7 +923,7 @@ Chips persist across restarts. Delete them explicitly or set an expiry.
 | `countdown_until` | Unix timestamp in seconds. The TV counts down locally once a second using tabular numerals. |
 | `countdown_format` | `auto` (default) shows `MM:SS` or `H:MM:SS`. `short` shows `12m` or `1h 05m`. `mmss` shows `MM:SS`. |
 | `kind`, `state` | Choose `status` (default) or `control`. States are `on` and `off`. |
-| `source` | `quick_controls` marks Home Assistant Quick Controls. TV app 0.7.4 and later allow 3 with Free or 10 with Pro alongside 12 other chips. Older apps ignore this field. |
+| `source` | `quick_controls` marks a Home Assistant Quick Control. New Free allows 2 controls alongside 3 separate status chips. Original Free allows 3 and 12. Pro allows 10 and 12. The control budget also counts `kind: control`. Check older receivers before using separate budgets. |
 | `variant` | `chip` (default), `tile` (horizontal), `square` (two per row), `quick_control` (filled cards with a 3dp white focus ring and staggered two-column grid), `icon` (square or circular button) or `compact` |
 | `indicator` | `none`, `toggle`, `action`, `level` or `lock` |
 | `icon_animation` | `none` (default), `spin` (active fans rotate at a speed scaled by the `meter` fraction) or `pulse` (heating, cooling or recording) |
@@ -957,7 +1033,9 @@ Up to 256 unexpired request IDs can be held in the journal. Structural validatio
 
 A look contains visual overrides. The built-in maps and the list of writable visual keys are in [Card styles](STYLES.md). All three routes require pairing. Other methods return 405 `method not allowed`. On upgrade, any stored custom look whose ID collides with a newly added built-in look is automatically renamed to `<id>_custom` (updating categories, `display.chip_look`, ntfy topics, and saved chips).
 
-**Free custom Look on Samsung and LG TVs.** Without Pro, a Tizen or webOS TV accepts one custom Look through `PUT /v1/looks/<id>` or the `looks` list in `PUT /v1/settings`. For 24 hours after the first save you can change that same ID, and resending an identical style is always free. A second custom Look, or a change after 24 hours, returns 402 Herald Pro required. The TV keeps the receipt (`_look_import` in its settings) after `DELETE /v1/looks/<id>`, so deleting doesn’t reset the allowance. On Tizen the Companion phone import shares this receipt; on webOS it is separate. Android TV and Fire TV have no such limit and keep Free settings in custom Looks. [Policy table](QUICK_CONTROLS.md#free-import-and-custom-look-policy)
+**Storage.** Built-ins take no slots. New Free has three custom slots, Original Free and Pro have 32. The same storage ceiling applies to edits, copies and lists in `PUT /v1/settings`. Rejected additions leave the active Look and import receipts intact. After paid access ends, extra Looks stay saved for export or deletion. Unavailable Looks render as Classic until access returns.
+
+**Imports.** Home Assistant allows one Free Studio import per HA installation for a Look or panel. Companion has a separate phone import per TV. Each gives a fixed 24-hour adjustment window. Samsung and LG also limit Free HTTP imports through `PUT /v1/looks/<id>` or a settings list to one custom Look. Samsung shares the phone and HTTP receipt. LG tracks them separately. Android and Fire TV allow direct Free edits within storage and style limits. Deleting a Look frees storage without refunding an import. See [the policy and identical retry rules](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
 
 Use the `id` from `GET /v1/looks` for `look` and `display.chip_look` in HTTP requests. The [Home Assistant actions](HA_ACTIONS.md#common-options) can also take a saved name. The integration resolves it to an ID on each TV before sending the request.
 
@@ -965,7 +1043,7 @@ Use the `id` from `GET /v1/looks` for `look` and `display.chip_look` in HTTP req
 
 | Request | Success |
 |---|---|
-| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, quick-controls, pit-lane, pink-press, lunar-tide, mint-grid, northern-lights, marquee, prism, after-rain, golden-hour, ridgeline, soundcheck, atlas, orbit, weave, aurora-glass, tidal-glass, fluted-glass, glass-orchid, liquid-pearl, levitate, fanfare, porcelain, index, canopy, whisper, stereo, odeon, koi, departures, aperture, bonbon, extra-life, cutout, louver, form-club, then custom looks sorted by ID. |
+| No body. | `{"ok":true,"looks":[…]}`. Each row has `id,name,builtin,style`. Order is classic, glass, minimal, banner, alert, pill, paper-note, night-shift, on-air, viewport, terminal, daylight, spotlight, turntable, ember, editorial, chyron, ambient-glow, blueprint, swiss, terracotta, subtitle, vfd, quick-controls, pit-lane, pink-press, lunar-tide, mint-grid, northern-lights, marquee, prism, after-rain, golden-hour, ridgeline, soundcheck, atlas, orbit, weave, aurora-glass, tidal-glass, fluted-glass, glass-orchid, liquid-pearl, levitate, fanfare, porcelain, index, canopy, whisper, stereo, odeon, koi, departures, aperture, bonbon, extra-life, cutout, louver, form-club, thread, sidecar, proof, lowlight, bookmark, selvedge, mist, terrazzo, reserve, cove, sprint, cobalt, halftone, fringe, satsuma, then custom looks sorted by ID. |
 
 ```bash
 herald -sS -H @<(auth) "$box/v1/looks"
@@ -975,7 +1053,7 @@ herald -sS -H @<(auth) "$box/v1/looks"
 
 | Request | Success | Route errors in order |
 |---|---|---|
-| Create or replace. ID matches `^[a-z0-9_]{1,32}$`. Optional `name` (1–40 Unicode code points, defaults to ID). Required `style` object, possibly empty. | `{"ok":true,"look":{…}}`, with `builtin:false` and the supplied overrides. Replacing an existing look is allowed at capacity. | 400 `bad settings` field `id`, 409 `built-in look`, 400 `bad json` (body), 400 `bad settings` field `look.<unknown key>`, `look.name`, `look.style` or `look.style.<key>`, 402 Herald Pro required (for new individual typography or v3 visual effect overrides), 409 `too many looks` for a 33rd custom look, 500 `settings store failed`. |
+| Create or replace. ID matches `^[a-z0-9_]{1,32}$`. Optional `name` (1–40 Unicode code points, defaults to ID). Required `style` object, possibly empty. | `{"ok":true,"look":{…}}`, with `builtin:false` and the supplied overrides. Replacing an existing look is allowed at capacity. | 400 `bad settings` field `id`, 409 `built-in look`, 400 `bad json` (body), 400 `bad settings` field `look.<unknown key>`, `look.name`, `look.style` or `look.style.<key>`, 402 Herald Pro required (for exceeding a Free storage or import allowance, new individual typography or v3 visual effect overrides), 409 `too many looks` for a 33rd custom look, 500 `settings store failed`. |
 
 ```bash
 herald -sS -H @<(auth) -X PUT "$box/v1/looks/notice" --json '{"name":"Notice","style":{"border":"thin"}}'
@@ -1187,7 +1265,7 @@ herald -sS -H @<(auth) -X DELETE "$box/v1/categories/updates"
 
 A stored document with a missing or unsupported schema (including schema 1) is discarded on load. Herald uses defaults at revision 0, with no write or event until a change is saved. A valid stored schema 2 document loads at its saved revision. Invalid fields in a stored schema 2 document fail validation.
 
-On PUT, omit `schema` or supply a number equal to 2. Values such as 1, 3, 2.5, `"2"` or null give 400 `bad settings` with field `schema`. Omitted groups and lists retain their values. For a replacement list, supply the desired sparse category rows and custom looks (each `{id,name,style}`, name optional). Use omission to leave a style field inherited in a replacement row. Null removes a style key only in a single-category PUT. Duplicate IDs report `looks.N.id` or `categories.N.id`. Built-in look IDs in the replacement list also fail. Limits are 32 custom looks and 32 total categories after missing built-ins are reinserted.
+On PUT, omit `schema` or supply a number equal to 2. Values such as 1, 3, 2.5, `"2"` or null give 400 `bad settings` with field `schema`. Omitted groups and lists retain their values. For a replacement list, supply the desired sparse category rows and custom looks (each `{id,name,style}`, name optional). Use omission to leave a style field inherited in a replacement row. Null removes a style key only in a single-category PUT. Duplicate IDs report `looks.N.id` or `categories.N.id`. Built-in look IDs in the replacement list also fail. Limits are 3 custom looks on New Free (32 on Original Free and Pro) and 32 total categories after missing built-ins are reinserted.
 
 Herald validates the candidate look table first. A single PUT can create a look and assign it. Dangling references in submitted or retained rows fail at `categories.N.look` (zero-based candidate row), `display.chip_look` or `ntfy.topics.N.look`. Only the single-look DELETE automatically repairs those references. Validation and storage are atomic. Category `effective` is ignored on input and never stored. The TV's **Reset to default** restores the category's default look and announce setting and removes all its stored style overrides in one edit.
 

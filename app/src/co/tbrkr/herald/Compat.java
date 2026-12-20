@@ -203,6 +203,7 @@ final class Compat {
                 && (((Number)seconds).doubleValue() == 1 || ((Number)seconds).doubleValue() == 2);
         if (brief) doc.put("duration", SHORTEST);
         CardSpec spec = card(doc, category);
+        settings.enforceCard(spec);
         // Senders take a card away by sending it again for a second. Drawing it again would repeat its
         // sound and speech, so a card that is still here just ends.
         if (brief && doc.containsKey("id") && cards.delete(spec.id)) return;

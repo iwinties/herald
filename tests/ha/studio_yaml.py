@@ -10,6 +10,8 @@ import yaml
 from fake_herald import action, pair, run
 
 examples = json.load(sys.stdin)
+limits = examples.pop("_limits")
+assert len(limits) == 9
 assert set(examples) == {"card", "camera", "single", "rotate", "wall", "chip"}
 
 
@@ -149,6 +151,33 @@ async def exercise(hass, a, b, root):
         await invoke(sample["clear"])
         assert ident not in (a.chips if chip else a.cards)
         print("PASS Studio", kind, "actual YAML, named TV, scoped button handlers and clear")
+    for sample in limits:
+        tier, kind = sample["tier"], sample["kind"]
+        step = yaml.safe_load(sample["action"].replace("notify.living_room_herald", tv))
+        data = step["data"]
+        for feed in data.get("streams", [data.get("video")]):
+            hass.states.async_set(feed["camera"], "idle")
+        policy = a.policy("existing" if tier == "existing" else "current", "pro" if tier == "pro" else "free")
+        route = "cards" if kind == "camera" else "monitors"
+        before = len(a.seen("POST", route))
+        with patch.object(x, "data", {**x.data, **policy}), \
+                patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/live"):
+            await invoke(step)
+            await invoke(yaml.safe_load(sample["clear"].replace("notify.living_room_herald", tv)))
+        posts = a.seen("POST", route)[before:]
+        assert len(posts) == 1
+        sent = posts[0]
+        assert len(sent["buttons"]) == {"current": 2, "existing": 4, "pro": 6}[tier]
+        assert any(button["action"] == "dismiss" for button in sent["buttons"])
+        if kind != "camera":
+            assert len(sent["streams"]) == 16
+            assert ("interval" in sent) == (tier != "current")
+            if kind == "wall":
+                assert sent["max"] == (4 if tier == "current" else 9)
+            else:
+                assert sent["mode"] == ("single" if tier == "current" else "rotate")
+                assert sent["preload"] == ("next" if tier == "current" else "all")
+        print("PASS Studio", tier, kind, "exact limits and retained feeds")
     assert not b.seen("POST", "cards") and not b.seen("POST", "monitors") and not b.chips
 
 

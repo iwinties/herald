@@ -1,0 +1,51 @@
+{
+  "v": 1,
+  "recipient_states": [
+    {"id":"fresh","baseline":"current","pro":false,"status":{"reply_limit":2},"limit":2},
+    {"id":"upgraded","baseline":"existing","pro":false,"status":{"reply_limit":4},"limit":4},
+    {"id":"pro","baseline":"current","pro":true,"status":{"reply_limit":4},"limit":4},
+    {"id":"original_pro","baseline":"existing","pro":true,"status":{"reply_limit":4},"limit":4},
+    {"id":"old","status":{},"limit":4}
+  ],
+  "invalid": [
+    {"reply_limit":null},
+    {"reply_limit":false},
+    {"reply_limit":true},
+    {"reply_limit":0},
+    {"reply_limit":1},
+    {"reply_limit":3},
+    {"reply_limit":5},
+    {"reply_limit":6},
+    {"reply_limit":-2},
+    {"reply_limit":2.5},
+    {"reply_limit":"2"},
+    {"reply_limit":"4"},
+    {"reply_limit":{}},
+    {"reply_limit":[]}
+  ],
+  "requests": [
+    {"body":{"id":"dinner","message":"Dinner?","buttons":[{"id":"a","label":"Now"},{"id":"b","label":"Later"}]},"limit2":200,"limit4":200},
+    {"body":{"id":"dinner","message":"Dinner?","buttons":[{"id":"a","label":"Now"},{"id":"b","label":"Later"},{"id":"c","label":"Tomorrow"}]},"limit2":402,"limit4":200},
+    {"body":{"id":"dinner","message":"Dinner?","buttons":[{"id":"a","label":"Now"},{"id":"b","label":"Later"},{"id":"c","label":"Tomorrow"},{"id":"d","label":"Skip"}]},"limit2":402,"limit4":200},
+    {"body":{"id":"dinner","message":"Dinner?","buttons":[{"id":"a","label":"Now"},{"id":"b","label":"Later"},{"id":"c","label":"Tomorrow"},{"id":"d","label":"Skip"},{"id":"e","label":"Other"}]},"limit2":400,"limit4":400}
+  ],
+  "selections": [
+    {"ids":["fresh","upgraded"],"count":3,"limit":2,"allowed":false},
+    {"ids":["pro","fresh"],"count":4,"limit":2,"allowed":false},
+    {"ids":["old","upgraded","pro"],"count":4,"limit":4,"allowed":true},
+    {"ids":["fresh","old"],"count":2,"limit":2,"allowed":true},
+    {"ids":["upgraded"],"count":4,"limit":4,"allowed":true},
+    {"ids":["pro"],"count":4,"limit":4,"allowed":true},
+    {"ids":["old"],"count":4,"limit":4,"allowed":true},
+    {"ids":["fresh"],"count":0,"limit":2,"allowed":true}
+  ],
+  "scenarios": [
+    {"id":"legacy_preset","recipients":["pro","fresh"],"replies":4,"complete_on_phone":true,"photo":true,"pause":true,"first_answer":true,"expected_posts":0,"uploads":0,"pauses":0,"rounds":0},
+    {"id":"restore","first":"fresh","after":"pro","replies":4,"expected_posts_on_change":0,"expected_posts_on_send":1},
+    {"id":"expired","first":"pro","after":"fresh","replies":4,"expected_posts":0,"retained":4},
+    {"id":"retry","first":"pro","after":"fresh","replies":4,"expected_posts":0},
+    {"id":"late_402","recipients":["upgraded","pro"],"codes":[200,402],"expected_per_target":[1,1],"automatic_retries":0},
+    {"id":"malformed","max_reads":2,"expected_posts":0},
+    {"id":"current_reply","pro":false,"result":{"id":"dinner","state":"ended","reason":"button","button":"b"},"label":"Later","other_sender":404}
+  ]
+}

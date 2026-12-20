@@ -13,12 +13,13 @@ from homeassistant.helpers.event import async_track_state_change_event, async_tr
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import allowances, panels
 from .camera_actions import validate_crop
 from .client import ApiError
 from .colors import without_alpha
 from .const import DOMAIN
 from .editor_fields import CHIP_TYPOGRAPHY, DETAILS, MOTIFS, NAV_LAYOUTS, valid_detail, valid_stops, valid_typography
-from .pro import DETAIL_LOOKS, FREE_QUICK_CONTROLS, MOTIF_LOOKS, PRO_BUILTIN_LOOKS, is_pro_style_override
+from .pro import DETAIL_LOOKS, MOTIF_LOOKS, PRO_BUILTIN_LOOKS, is_pro_style_override
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1646,8 +1647,12 @@ class QuickControls:
         self._owned_pos: dict[str, tuple[str, object]] = {}
         self._owned_idle: object = None
         self._reload_gen: int = 0
+        self._limits_pending = False
+        self._retained_chips: set[str] = set()
         self._reload_lock = asyncio.Lock()
         self._apply_lock = asyncio.Lock()
+        self._panel_generation = 0
+        self.panels = panels.Panels(self)
         self._dirty_entities: set[str] = set()
         self._last_tv_chip_look: str | None = None
         self._chip_queues: dict[str, asyncio.Queue[tuple[float, dict]]] = {}
@@ -1722,6 +1727,8 @@ class QuickControls:
             },
             "idle": (True if self._owned_idle is _UNKNOWN_OWNED else self._owned_idle),
         }
+        if self._panel_generation:
+            payload["panels"] = True
         if self._open_camera:
             payload["open_camera"] = self._open_camera
         try:
@@ -1769,9 +1776,16 @@ class QuickControls:
             if self._chip_queues.get(cid) is queue and queue.empty():
                 self._chip_queues.pop(cid, None)
 
+    def _accepts(self, cid):
+        if (not isinstance(cid, str) or self.panels.switching or self._limits_pending
+                or not allowances.usable(self.box) or cid not in self._by_chip):
+            return False
+        cap = allowances.resolve(self.box.data).quick_controls
+        return self._by_chip[cid] in self._entities[:cap]
+
     def enqueue_chip_button(self, event: dict):
         cid = event.get("id")
-        if not self._by_chip or cid not in self._by_chip:
+        if not self._accepts(cid) or not self.panels.current(event):
             return
         entity_id = self._by_chip[cid]
         queue_key = "__camera__" if entity_id.startswith("camera.") else cid
@@ -1832,7 +1846,8 @@ class QuickControls:
             self._store_load_failed
             or self._dirty_entities
             or self._settings_dirty
-            or (self._owned_chips - set(self._by_chip))
+            or self._limits_pending
+            or (self._owned_chips - set(self._by_chip) - self._retained_chips)
         )
 
     def async_on_display_changed(self):
@@ -1846,12 +1861,13 @@ class QuickControls:
                 self._spawn(self.async_sync_all())
 
     async def async_retry_dirty(self):
-        if self._store_load_failed:
+        if not allowances.usable(self.box):
+            return
+        if self._store_load_failed or self._limits_pending:
             await self.async_reload()
             return
         async with self._reload_lock:
             if self._store_load_failed:
-                await self._reload_locked()
                 return
             await self._prune_orphan_chips()
             if self._settings_dirty:
@@ -1888,11 +1904,12 @@ class QuickControls:
             return value
         return without_alpha(value)
 
-    def _configured(self):
-        opts = self.box.entry.options or {}
+    def _configured(self, opts=None):
+        if opts is None:
+            opts = self.box.entry.options or {}
         is_pro = self._is_pro()
         raw = opts.get("quick_controls") or []
-        cap = MAX_QUICK_CONTROLS if is_pro else FREE_QUICK_CONTROLS
+        cap = allowances.resolve(self.box.data).quick_controls
         entities = [e for e in dict.fromkeys(raw) if isinstance(e, str) and "." in e][:cap]
         position = opts.get("quick_controls_position") or DEFAULT_POSITION
         layout = opts.get("quick_controls_layout") or DEFAULT_LAYOUT
@@ -1997,30 +2014,14 @@ class QuickControls:
         unit = getattr(getattr(getattr(self.hass, "config", None), "units", None), "temperature_unit", None)
         return str(unit) if unit in ("°F", "°C") else None
 
-    async def async_start(self):
-        await self._ensure_store_loaded()
-        self._last_tv_chip_look = (getattr(self.box, "display", None) or {}).get("chip_look")
-        await self.async_reload()
+    def _chip_id(self, entity_id: str) -> str:
+        if not self._panel_generation:
+            return chip_id_for(entity_id)
+        digest = hashlib.sha256(entity_id.encode()).hexdigest()[:24]
+        return f"qp_{self._panel_generation}_{digest}"
 
-    async def async_wait_idle(self):
-        """Return once no panel reload is running."""
-        async with self._reload_lock:
-            return
-
-    async def async_reload(self):
-        self._reload_gen += 1
-        async with self._reload_lock:
-            await self._reload_locked()
-
-    async def _reload_locked(self):
-        await self._ensure_store_loaded()
-        if self._store_load_failed:
-            # Defer all ownership-changing TV writes until the ownership store loads cleanly.
-            self._settings_dirty = True
-            return
-        self.async_stop_listeners()
-        old_by_chip = dict(self._by_chip)
-        old_ids = set(old_by_chip)
+    def _configure(self, options=None, generation=0):
+        self._panel_generation = generation
         (
             self._entities,
             self._position,
@@ -2038,20 +2039,10 @@ class QuickControls:
             self._transition,
             self._auto_close,
             self._auto_close_domains,
-        ) = self._configured()
-        self._by_chip = {chip_id_for(e): e for e in self._entities}
-        if self._open_camera and self._open_camera not in self._entities:
-            self._open_camera = None
-            self._open_camera_state = None
-            await self._save_owned()
-        removed = old_ids - set(self._by_chip)
-        has_cameras = any(e.startswith("camera.") for e in self._entities)
-        for stale_cid in list(self._chip_workers):
-            if stale_cid not in self._by_chip and not (stale_cid == "__camera__" and has_cameras):
-                w = self._chip_workers.pop(stale_cid, None)
-                if w is not None and not w.done():
-                    w.cancel()
-                self._chip_queues.pop(stale_cid, None)
+        ) = self._configured(options)
+        self._by_chip = {self._chip_id(e): e for e in self._entities}
+
+    def _listen(self):
         if self._entities:
             @callback
             def _on_state_change(event):
@@ -2102,6 +2093,76 @@ class QuickControls:
                             self._spawn(self._push_one(eid))
 
                 self._unsub_ts = async_track_time_interval(self.hass, _on_ts_tick, timedelta(seconds=60))
+
+    async def async_start(self):
+        await self._ensure_store_loaded()
+        self._last_tv_chip_look = (getattr(self.box, "display", None) or {}).get("chip_look")
+        await self.panels.start()
+        await self.async_reload()
+
+    async def async_wait_idle(self):
+        """Return once no panel reload is running."""
+        async with self._reload_lock:
+            return
+
+    async def async_reload(self):
+        self._reload_gen += 1
+        if self.panels.managed:
+            async with self._apply_lock, self._reload_lock:
+                await self.panels.reload()
+            return
+        async with self._reload_lock:
+            if self.panels.managed:
+                return
+            self.panels.update_default()
+            await self._reload_locked()
+
+    def suspend_limits(self):
+        """Suspend actions until a valid snapshot returns. Keep the saved panel."""
+        self._limits_pending = True
+        self._cancel_pending_steps()
+        self._cancel_pending_mode()
+
+    async def _reload_locked(self):
+        if getattr(self.box, "last_update_success", True) is False:
+            self.suspend_limits()
+            return
+        try:
+            limits = await allowances.checked(self.box)
+        except allowances.RefreshRequired:
+            self.suspend_limits()
+            return
+        await self._ensure_store_loaded()
+        if not allowances.usable(self.box) or limits != allowances.resolve(self.box.data):
+            self._limits_pending = True
+            return
+        self._limits_pending = False
+        if self._store_load_failed:
+            # Defer all ownership-changing TV writes until the ownership store loads cleanly.
+            self._settings_dirty = True
+            return
+        self.async_stop_listeners()
+        old_by_chip = dict(self._by_chip)
+        old_ids = set(old_by_chip)
+        self._configure()
+        if self._open_camera and self._open_camera not in self._entities:
+            self._open_camera = None
+            self._open_camera_state = None
+            await self._save_owned()
+        # An updated receiver hides excess rows itself. Keep their ownership for
+        # recovery and prune only rows the user actually removed from the panel.
+        saved = (self.box.entry.options or {}).get("quick_controls") or []
+        self._retained_chips = ({chip_id_for(e) for e in saved if isinstance(e, str) and "." in e}
+                                - set(self._by_chip) if limits.advertised else set())
+        removed = old_ids - set(self._by_chip) - self._retained_chips
+        has_cameras = any(e.startswith("camera.") for e in self._entities)
+        for stale_cid in list(self._chip_workers):
+            if stale_cid not in self._by_chip and not (stale_cid == "__camera__" and has_cameras):
+                w = self._chip_workers.pop(stale_cid, None)
+                if w is not None and not w.done():
+                    w.cancel()
+                self._chip_queues.pop(stale_cid, None)
+        self._listen()
         owned_changed = False
         attempted_deletes: set[str] = set()
         for cid in removed:
@@ -2135,9 +2196,11 @@ class QuickControls:
         await self.async_sync_all()
 
     async def _prune_orphan_chips(self, *, skip: set[str] | None = None):
+        if self._panel_generation:
+            return
         if self._store_load_failed or (self.box.data or {}).get("style_v3") is not True:
             return
-        orphans = self._owned_chips - set(self._by_chip) - (skip or set())
+        orphans = self._owned_chips - set(self._by_chip) - self._retained_chips - (skip or set())
         if not orphans:
             return
         changed = False
@@ -2149,7 +2212,11 @@ class QuickControls:
             await self._save_owned()
 
     async def _sync_bar_settings(self, *, force: bool = False):
-        if self._store_load_failed:
+        if self._panel_generation:
+            # This generation's dock lives in the receiver's atomic panel snapshot.
+            self._settings_dirty = False
+            return
+        if self._store_load_failed or self._limits_pending or not allowances.usable(self.box):
             self._settings_dirty = True
             return
         if (self.box.data or {}).get("style_v3") is not True:
@@ -2280,6 +2347,9 @@ class QuickControls:
                 await self._save_owned()
             return
         try:
+            if not allowances.usable(self.box):
+                self._settings_dirty = True
+                return
             reply = await self.box.request("PUT", "settings", {"display": display_patch})
             self._settings_dirty = False
             if isinstance(reply, dict) and isinstance(reply.get("display"), dict):
@@ -2348,8 +2418,68 @@ class QuickControls:
         for entity_id in self._entities:
             await self._push_one(entity_id, force=force)
 
+    def _payload(self, entity_id: str, idx: int, level: int = 0):
+        st_obj = self.hass.states.get(entity_id)
+        if (
+            entity_id.startswith("climate.")
+            and st_obj is not None
+            and st_obj.state not in (None, "", "off", "unknown", "unavailable")
+        ):
+            self._last_climate_mode[entity_id] = str(st_obj.state)
+        tv_chip_look = (getattr(self.box, "display", None) or {}).get("chip_look")
+        payload = build_chip_payload(
+            entity_id,
+            st_obj,
+            self._position,
+            self._overrides.get(entity_id),
+            appearance=self._appearance,
+            bar_look=self._look,
+            bar_style=self._style,
+            bar_on_color=self._on_color,
+            tv_chip_look=tv_chip_look if isinstance(tv_chip_look, str) else None,
+            order=idx,
+            fallback_level=level,
+            camera_open=(self._open_camera == entity_id),
+            camera_state=self._open_camera_state if self._open_camera == entity_id else None,
+            allow_step=self._is_pro(),
+            allow_alt=self._is_pro() and (self.box.data or {}).get("chip_alt_v1") is True,
+            temperature_unit=self._temperature_unit(),
+            pending_mode=(self._mode_pending.get(entity_id) or {}).get("mode"),
+            cover_last_closing=self._cover_last_closing.get(entity_id, False),
+        )
+        if not self._is_pro():
+            if payload.get("variant") == "quick_control":
+                payload["variant"] = "square"
+            if payload.get("look") and payload["look"] in PRO_BUILTIN_LOOKS:
+                payload.pop("look", None)
+            if isinstance(payload.get("style"), dict):
+                cleaned_style = {
+                    k: v
+                    for k, v in payload["style"].items()
+                    if not is_pro_style_override(k, v)
+                }
+                if cleaned_style:
+                    payload["style"] = cleaned_style
+                else:
+                    payload.pop("style", None)
+            if isinstance(payload.get("button"), dict):
+                btn = dict(payload["button"])
+                btn.pop("step", None)
+                btn.pop("step_hint", None)
+                btn.pop("alt", None)
+                btn.pop("alt_hint", None)
+                if btn.get("id") == "adjust":
+                    btn["id"] = "toggle"
+                payload["button"] = btn
+        payload = self._tv_colors(payload)
+        if self._panel_generation and (st_obj is None or st_obj.state == "unavailable"):
+            payload.pop("button", None)
+            payload["kind"] = "status"
+            payload["sublabel"] = "Unavailable"
+        return payload
+
     async def _push_one(self, entity_id: str, *, force: bool = False):
-        if self._store_load_failed:
+        if self._store_load_failed or self._limits_pending or not allowances.usable(self.box):
             self._dirty_entities.add(entity_id)
             return
         if (self.box.data or {}).get("style_v3") is not True:
@@ -2360,66 +2490,14 @@ class QuickControls:
                 return
             gen = self._reload_gen
             idx = self._entities.index(entity_id)
-            cid = chip_id_for(entity_id)
+            cid = self._chip_id(entity_id)
             level = self._fallback_level.get(entity_id, 0)
             prev_attempted: dict | None = None
             while True:
                 if entity_id not in self._entities or self._reload_gen != gen:
                     return
-                st_obj = self.hass.states.get(entity_id)
-                if (
-                    entity_id.startswith("climate.")
-                    and st_obj is not None
-                    and st_obj.state not in (None, "", "off", "unknown", "unavailable")
-                ):
-                    self._last_climate_mode[entity_id] = str(st_obj.state)
                 try:
-                    tv_chip_look = (getattr(self.box, "display", None) or {}).get("chip_look")
-                    payload = build_chip_payload(
-                        entity_id,
-                        st_obj,
-                        self._position,
-                        self._overrides.get(entity_id),
-                        appearance=self._appearance,
-                        bar_look=self._look,
-                        bar_style=self._style,
-                        bar_on_color=self._on_color,
-                        tv_chip_look=tv_chip_look if isinstance(tv_chip_look, str) else None,
-                        order=idx,
-                        fallback_level=level,
-                        camera_open=(self._open_camera == entity_id),
-                        camera_state=self._open_camera_state if self._open_camera == entity_id else None,
-                        allow_step=self._is_pro(),
-                        allow_alt=self._is_pro() and (self.box.data or {}).get("chip_alt_v1") is True,
-                        temperature_unit=self._temperature_unit(),
-                        pending_mode=(self._mode_pending.get(entity_id) or {}).get("mode"),
-                        cover_last_closing=self._cover_last_closing.get(entity_id, False),
-                    )
-                    if not self._is_pro():
-                        if payload.get("variant") == "quick_control":
-                            payload["variant"] = "square"
-                        if payload.get("look") and payload["look"] in PRO_BUILTIN_LOOKS:
-                            payload.pop("look", None)
-                        if isinstance(payload.get("style"), dict):
-                            cleaned_style = {
-                                k: v
-                                for k, v in payload["style"].items()
-                                if not is_pro_style_override(k, v)
-                            }
-                            if cleaned_style:
-                                payload["style"] = cleaned_style
-                            else:
-                                payload.pop("style", None)
-                        if isinstance(payload.get("button"), dict):
-                            btn = dict(payload["button"])
-                            btn.pop("step", None)
-                            btn.pop("step_hint", None)
-                            btn.pop("alt", None)
-                            btn.pop("alt_hint", None)
-                            if btn.get("id") == "adjust":
-                                btn["id"] = "toggle"
-                            payload["button"] = btn
-                    payload = self._tv_colors(payload)
+                    payload = self._payload(entity_id, idx, level)
                 except Exception:
                     self._dirty_entities.add(entity_id)
                     _LOGGER.warning("Quick control failed to build payload for %s", entity_id, exc_info=True)
@@ -2434,7 +2512,26 @@ class QuickControls:
                     return
                 prev_attempted = payload
                 try:
+                    if not self._accepts(cid):
+                        self._dirty_entities.add(entity_id)
+                        return
+                    if allowances.shared_chip_budget(self.box.data):
+                        rows = (await self.box.request("GET", "chips"))["chips"]
+                        try:
+                            allowances.check_chip(rows, {**payload, "id": cid},
+                                                  allowances.resolve(self.box.data), shared=True)
+                        except ValueError:
+                            self._dirty_entities.add(entity_id)
+                            return
+                        if not self._accepts(cid) or gen != self._reload_gen:
+                            return
                     await self.box.request("PUT", f"chips/{cid}", payload)
+                    if gen != self._reload_gen and (cid.startswith("qp_") or self._panel_generation):
+                        return
+                    if cid in self._retained_chips:
+                        self._owned_chips.add(cid)
+                        await self._save_owned()
+                        return
                     if entity_id not in self._entities:
                         # Entity was removed while this PUT was in flight; clean up immediately instead of resurrecting it.
                         if not await self._delete_one(cid):
@@ -2459,6 +2556,11 @@ class QuickControls:
                         self._fallback_level[entity_id] = level
                     return
                 except ApiError as exc:
+                    if exc.status == 402 and "allowances_v1" in (self.box.data or {}):
+                        # The TV is authoritative. Never simplify and resend a rejected edit.
+                        self._dirty_entities.discard(entity_id)
+                        self._spawn(self.box.async_refresh_allowances())
+                        return
                     if exc.status in (409, 429) or "too many" in exc.error.lower():
                         self._dirty_entities.add(entity_id)
                         _LOGGER.warning(
@@ -2494,6 +2596,8 @@ class QuickControls:
                     return
 
     async def _delete_one(self, cid: str) -> bool:
+        if self._limits_pending or not allowances.usable(self.box):
+            return False
         try:
             await self.box.request("DELETE", f"chips/{cid}")
             return True
@@ -2514,7 +2618,7 @@ class QuickControls:
 
                 def _flush():
                     entry = self._step_pending.get(entity_id)
-                    if not entry:
+                    if not entry or self.panels.switching:
                         return
                     entry["timer"] = None
                     entry["last_sent"] = time.monotonic()
@@ -2560,7 +2664,7 @@ class QuickControls:
 
             def _flush():
                 cur = self._step_pending.get(entity_id)
-                if not cur or cur.get("gen") != flush_gen:
+                if not cur or cur.get("gen") != flush_gen or self.panels.switching:
                     return
                 cur["timer"] = None
                 cur["last_sent"] = time.monotonic()
@@ -2703,10 +2807,21 @@ class QuickControls:
         return info.get("state") in ("showing", "waiting", "queued")
 
     async def async_handle_chip_button(self, event: dict) -> bool:
+        if not self.panels.current(event):
+            return False
+        if not self._panel_generation and not self.panels.capable:
+            return await self._handle_button(event)
+        async with self._apply_lock:
+            if (not self.panels.current(event)
+                    or self._panel_generation and not await self.panels.permitted(event)):
+                return False
+            return await self._handle_button(event)
+
+    async def _handle_button(self, event: dict) -> bool:
         cid = event.get("id")
         button = event.get("button")
         if button not in ("toggle", "lock", "unlock", "show", "arm_home", "arm_away", "tap",
-                          "open", "close", "stop", "step_up", "step_down", "alt_up", "alt_down") or cid not in self._by_chip:
+                          "open", "close", "stop", "step_up", "step_down", "alt_up", "alt_down") or not self._accepts(cid):
             return False
         entity_id = self._by_chip[cid]
         domain = entity_id.split(".", 1)[0]
@@ -3124,7 +3239,7 @@ class QuickControls:
         picked = self._mode_pending.get(entity_id)
         if picked is None:
             return
-        if not self._mode_still_wanted(entity_id, picked):
+        if self.panels.switching or not self._mode_still_wanted(entity_id, picked):
             self._cancel_pending_mode(entity_id)
             self._spawn(self._push_one(entity_id))
             return
@@ -3134,6 +3249,8 @@ class QuickControls:
         picked["timer"] = asyncio.get_running_loop().call_later(_MODE_REPORT_SEC, self._forget_climate_mode, entity_id, picked)
 
         async def _send():
+            if self.panels.switching or self._mode_pending.get(entity_id) is not picked:
+                return
             data = {"entity_id": entity_id, "hvac_mode": picked["mode"]}
             if not await self._call_service("climate", "set_hvac_mode", data):
                 self._forget_climate_mode(entity_id, picked)

@@ -6,4 +6,21 @@
         <item>Tamiser</item>
         <item>Éteindre</item>
     </string-array>
+    <string-array name="showcase_scenes">
+        <item>Cinéma</item>
+        <item>Reportez les messages courants à la prochaine pause.</item>
+        <item>Lecture    ▸    Linge prêt  ·  En attente</item>
+        <item>Pause    Ⅱ    Linge prêt</item>
+        <item>Reprise    ▸    Retour aux commandes du film</item>
+        <item>Panneaux enregistrés</item>
+        <item>Gardez des commandes pour vos soirées cinéma.</item>
+        <item>Maison    ·    Lampes    Chauffage    Stores</item>
+        <item>Film    ·    Tamiser    Pause    Sous-titres</item>
+        <item>Maison    ·    Lampes    Chauffage    Stores</item>
+        <item>Rondes de caméras</item>
+        <item>Enregistrez un parcours pour changer de vue en un geste.</item>
+        <item>Soir    1 / 3    Entrée</item>
+        <item>Soir    2 / 3    Allée</item>
+        <item>Soir    3 / 3    Jardin</item>
+    </string-array>
 </resources>

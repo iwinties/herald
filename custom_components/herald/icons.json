@@ -11,6 +11,16 @@
     }
   },
   "services": {
+    "set_viewing_mode": {
+      "service": "mdi:movie-open-outline"
+    },
+    "set_viewing_context": {
+      "service": "mdi:television-guide",
+      "sections": {
+        "mapping": "mdi:playlist-check",
+        "literal": "mdi:form-textbox"
+      }
+    },
     "claim_reply": {
       "service": "mdi:account-check-outline"
     },
@@ -71,6 +81,12 @@
     },
     "delete_look": {
       "service": "mdi:delete-outline"
+    },
+    "run_camera_tour": {
+      "service": "mdi:cctv"
+    },
+    "select_quick_controls_panel": {
+      "service": "mdi:view-dashboard-outline"
     },
     "set_quick_controls": {
       "service": "mdi:view-dashboard-edit-outline",

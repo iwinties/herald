@@ -103,6 +103,16 @@ async def apply(hass, box, data):
         except ValueError as exc:
             raise Failure("prepare", str(exc)) from None
         changed = sorted(key for key in old.keys() | new.keys() if old.get(key) != new.get(key))
+        manager = getattr(panel, "panels", None)
+        if manager and manager.managed:
+            from .panels import PanelError
+
+            try:
+                async with panel._reload_lock:
+                    await manager.update_active(new)
+            except PanelError as exc:
+                raise Failure("request", str(exc), exc.status) from None
+            return {"ok": True, "stage": "request", "status": 200, "changed": changed}
         if changed:
             started = getattr(panel, "_reload_gen", None)
             # The entry's update listener reloads the panel. It starts at once, so waiting for the

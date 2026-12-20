@@ -68,6 +68,8 @@ The `preview` card uses the compatibility category. It shows “From Monitor” 
 | shape | Applied | rectangular, rounded or circle. A labeled circle uses a pill. |
 | expiration | Applied | Integer ≥1000000000 is epoch seconds. Smaller integers are relative seconds. Ordered duration strings may contain y, w, d, h, m, s (365-day years, 7-day weeks). Cap 604800 s. Absent/zero means never, negative seconds or a due epoch deletes, malformed values give bad chip. |
 
+Fixed notifications count toward this TV’s [status chip allowance](MIGRATION.md#keep-your-original-free-limits) (3 on New Free, 12 on Original Free and Pro). Updating an existing ID reuses its slot.
+
 ### Status
 
 `GET /get` tells an allowed sender about this TV. Each TV reports its own ID, the same one MQTT topics use.

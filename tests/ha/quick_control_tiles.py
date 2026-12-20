@@ -635,7 +635,29 @@ async def exercise(hass, a, b, root):
         assert not {"alt", "alt_hint"} & set(chip(entity_id).get("button") or {}), chip(entity_id)
     assert chip("media_player.den")["button"]["step"] is True, chip("media_player.den")
     a.flags["chip_alt_v1"] = True
-    a.flags["pro"] = False
+    saved_chips = set(a.chips)
+    saved_options = dict(entry.options)
+    initial_flags = dict(a.flags)
+    for kind, count in (("current", 2), ("existing", 3)):
+        a.flags.update(a.policy(kind))
+        await box.async_refresh()
+        await controls.async_reload()
+        assert controls._entities == entities[:count]
+        assert entry.options == saved_options and set(a.chips) == saved_chips
+        assert await press(entities[count], "open") is False
+        assert controls._retained_chips == {qc.chip_id_for(e) for e in entities[count:]}
+    a.flags["allowances_v1"] = {}
+    await box.async_refresh()
+    await controls.async_reload()
+    assert not await press(entities[0], "toggle")
+    assert set(a.chips) == saved_chips and dict(entry.options) == saved_options
+    a.flags.update(a.policy(license="pro"))
+    await box.async_refresh()
+    await controls.async_reload()
+    assert controls._entities == entities and not controls._retained_chips
+    print("PASS mixed Free baselines, disabled hidden actions and reversible panel downgrade survive failed refresh")
+    a.flags.clear()
+    a.flags.update(initial_flags, pro=False)
     await box.async_refresh()
     await controls.async_reload()
     for entity_id in entities[:3]:
