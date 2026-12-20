@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.1
+
+<!-- release:v0.11.1 -->
+### LG webOS Preview · Receiver 0.2.1 and installer 0.1.7
+
+Herald now releases passive overlays so you can keep using the Magic Remote. If the overlay cannot open, Herald limits retries and can use LG notifications for active cards and pairing requests. Diagnostics report whether a chip reached the screen and whether camera video stopped producing frames.
+
+**Update in place.** Update the [LG installer](https://github.com/iwinties/herald/blob/v0.11.1/docs/SETUP.md#lg-webos), select your TV and choose **Install / Update Latest Release**. Keep your app data and renew Developer Mode before it expires. Updating the Home Assistant integration alone leaves the TV package unchanged.
+
+**After a restart**, leave the installer running with automatic TV updates enabled. For example, if Herald stops answering after the TV wakes, check **Automatic TV updates → Refresh status**. The installer checks eligible Developer Mode TVs about once a minute and tries to start Herald in the background. If LG denies startup, open Herald manually. [Recovery and retry limits](https://github.com/iwinties/herald/blob/v0.11.1/webos/installer/README.md#automatic-tv-updates)
+
+Automatic TV updates are on by default for eligible TVs, including existing installations. Turning them off for a TV also stops background recovery. Custom and pinned installs stay paused.
+
+**Testing scope.** Automated package, browser and Home Assistant tests passed. We have not tested this release on a physical LG TV. Standby recovery, Magic Remote behavior over apps and HDMI, and camera playback can vary by model and firmware.
+<!-- /release -->
+
 ## 0.11.0
 
 <!-- release:v0.11.0 -->

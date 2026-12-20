@@ -1178,7 +1178,11 @@ export class TvProfileStore {
       const stat = assertRegularFileIfExists(file, UPDATES_FILE);
       if (onlyIfMissing && stat) return false;
       // A completed check must not undo a concurrent opt-out or a new enrollment.
-      if (expected && this.readUpdateSettings(tvId)?.consent !== expected.consent) return;
+      if (expected) {
+        const current = this.readUpdateSettings(tvId);
+        if (!current || current.consent !== expected.consent || current.version !== expected.version ||
+            current.status !== expected.status) return false;
+      }
       writeFileAtomic(file, JSON.stringify(value ?? { enabled: false }) + "\n", 0o600);
       return true;
     }, { createDir: false });

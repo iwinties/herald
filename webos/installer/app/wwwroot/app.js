@@ -1250,7 +1250,7 @@
     $("autoUpdateHint").textContent = off
       ? "Off for this TV. Choose Enable for selected TV below to resume."
       : pinned ? "A custom package pauses automatic updates for this TV."
-      : "On by default for the latest official release. Local or pinned packages pause automatic updates.";
+      : "On by default for official releases. Checks Developer Mode TVs every minute and can start the background receiver. Local or pinned packages pause both.";
   }
 
   function updateMessage(status) {
@@ -1266,6 +1266,12 @@
     const enable = $("enableUpdates");
     const refresh = $("refreshUpdates");
     const format = ms => new Date(ms).toLocaleString(undefined, { dateStyle: "short", timeStyle: "short" });
+    const recovery = {
+      online: "Receiver online", recovered: "Receiver started and verified",
+      waiting: "Waiting for TV and Developer Mode", retry: "Retrying background startup",
+      cooldown: "Startup unconfirmed. Retrying in 30 minutes.",
+      check: "Check Developer Mode, the installed app and receiver port."
+    };
     const states = {
       scheduled: "First check queued", current: "Up to date", updated: "Update installed",
       boot_attention: "Open Homebrew Channel on the TV and check startup or failsafe mode. Cold restart and check Herald.",
@@ -1305,7 +1311,10 @@
           off.textContent = "Turn off";
           off.setAttribute("aria-label", "Turn off automatic updates for " + item.host);
           off.addEventListener("click", () => sync({ tv: item.tv, enabled: false }));
-          details.append(name, document.createElement("br"), states[item.status] || "Check status", when);
+          const verified = item.recovery === "recovered" || item.recovery === "online";
+          const status = item.status === "pending" && verified ? "Package installed." : states[item.status];
+          details.append(name, document.createElement("br"), status || "Check status", when);
+          if (recovery[item.recovery]) details.append(document.createElement("br"), recovery[item.recovery]);
           row.append(details, off);
           list.append(row);
         }
@@ -1321,7 +1330,7 @@
         notice.textContent = "Select a TV in step 1 first.";
         return;
       }
-      if (confirm("Enable daily Herald updates, including prereleases, for " + tv + "?")) {
+      if (confirm("Enable daily Herald updates, including prereleases, for " + tv + "? On Developer Mode TVs the installer also checks every minute and can start the background receiver.")) {
         sync({ tv, enabled: true });
       }
     });
@@ -1363,6 +1372,6 @@
 
   // Node tests load this file in a sandbox; browsers have no `module`.
   if (typeof module === "object" && module !== null && module.exports) {
-    module.exports = { bindEvents, statusSummaryLines, renderStatusSummary, renderReadiness, renderPairPanel, pollJob };
+    module.exports = { bindAutomaticUpdates, bindEvents, statusSummaryLines, renderStatusSummary, renderReadiness, renderPairPanel, pollJob };
   }
 })();

@@ -1693,3 +1693,17 @@ await store.upsertTv("tv", { [field]: "val-" + field });
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("a stalled TLS listener is distinct from an unreachable receiver", async () => {
+  const sockets = new Set();
+  const server = net.createServer(socket => sockets.add(socket));
+  const port = await listenServer(server);
+  try {
+    const result = await probeHeraldReceiver("127.0.0.1", {port, timeoutMs:250});
+    assert.equal(sockets.size, 1);
+    assert.equal(result.error, "LISTENER_TIMEOUT");
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await closeServer(server);
+  }
+});

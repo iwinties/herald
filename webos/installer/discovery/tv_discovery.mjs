@@ -850,6 +850,7 @@ export function probeHeraldReceiver(host, { port = 7979, timeoutMs = 2500 } = {}
       resolve(result);
     };
 
+    let connected = false;
     let leafSha256 = null;
 
     const capturePeerCert = (socket) => {
@@ -883,12 +884,13 @@ export function probeHeraldReceiver(host, { port = 7979, timeoutMs = 2500 } = {}
     });
 
     req.on("socket", (socket) => {
+      socket.once("connect", () => { connected = true; });
       socket.once("secureConnect", () => capturePeerCert(socket));
     });
 
     const timer = setTimeout(() => {
       req.destroy();
-      finish(emptyResult("TIMEOUT"));
+      finish(emptyResult(connected ? "LISTENER_TIMEOUT" : "TIMEOUT"));
     }, timeout);
 
     req.on("response", (res) => {
@@ -1024,13 +1026,13 @@ export function probeHeraldReceiver(host, { port = 7979, timeoutMs = 2500 } = {}
     req.on("timeout", () => {
       clearTimeout(timer);
       req.destroy();
-      finish(emptyResult("TIMEOUT"));
+      finish(emptyResult(connected ? "LISTENER_TIMEOUT" : "TIMEOUT"));
     });
 
     req.on("error", (err) => {
       clearTimeout(timer);
       req.destroy();
-      finish(emptyResult(err?.code || "CONNECTION_ERROR"));
+      finish(emptyResult(connected ? "LISTENER_ERROR" : err?.code || "CONNECTION_ERROR"));
     });
 
     req.end();

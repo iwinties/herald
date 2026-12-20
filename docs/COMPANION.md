@@ -6,9 +6,9 @@ Download [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id
 
 | TV | Companion support |
 | --- | --- |
-| Android TV, Google TV, Fire TV (`0.11.0`; basic pairing from `0.9.0+`) | Phone roles, sending and photo cards from `0.9.0+`. Update the TV to `0.11.0` for `reply_limit` and Manager shortcuts (viewing modes, saved panels and saved TV camera tours). Bluetooth alerts require Android 12+ and BLE advertising (untested on real hardware). |
+| Android TV, Google TV, Fire TV (`0.11.1`; basic pairing from `0.9.0+`) | Phone roles, sending and photo cards from `0.9.0+`. Update the TV to `0.11.1` for `reply_limit` and Manager shortcuts (viewing modes, saved panels and saved TV camera tours). Bluetooth alerts require Android 12+ and BLE advertising (untested on real hardware). |
 | [Samsung Tizen](SETUP.md#samsung-tizen) (`0.4.0`, Preview; installer `0.1.2`) | Roles, QR pairing, photo cards, shared cameras, camera search, Look review, theme codes, viewing modes, saved panels (with Home Assistant) and saved TV tours. No iPhone alerts over Bluetooth (`ancs_v1: false`). |
-| [LG webOS](SETUP.md#lg-webos) overlay receiver (`0.2.0`, Preview, not yet tested on LG TVs; installer `0.1.6`) | Roles, QR pairing, photo cards, shared cameras, camera search, Look resolution, viewing modes, saved panels (with Home Assistant) and saved TV tours. No iPhone alerts over Bluetooth. |
+| [LG webOS](SETUP.md#lg-webos) overlay receiver (`0.2.1`, Preview, not yet tested on LG TVs; installer `0.1.7`) | Roles, QR pairing, photo cards, shared cameras, camera search, Look resolution, viewing modes, saved panels (with Home Assistant) and saved TV tours. No iPhone alerts over Bluetooth. |
 
 ### TV and mobile access
 
@@ -47,12 +47,12 @@ Prefer to send through the Home Assistant app? [Set up Message my TV](HOME_ASSIS
 
 ## Switch modes, panels and camera tours
 
-**Try it with a phone alone (no Home Assistant).** Open **Sample Mode** first to test sending, replies, viewing modes, panels and camera tours on sample TVs with no changes to a real screen. Then pair a TV running `0.11.0` (Samsung `0.4.0`, LG `0.2.0`): use **Sender** to send a 2-answer question on New Free (4 on Original Free or Pro; checking the current reply stays Free), or pair the owner’s phone as **Manager** to save cameras, build and run TV-saved camera tours and switch **Viewing mode** with TV Pro.
+**Try it with a phone alone (no Home Assistant).** Open **Sample Mode** first to test sending, replies, viewing modes, panels and camera tours on sample TVs with no changes to a real screen. Then pair a TV running `0.11.1` (Samsung `0.4.0`, LG `0.2.1`): use **Sender** to send a 2-answer question on New Free (4 on Original Free or Pro; checking the current reply stays Free), or pair the owner’s phone as **Manager** to save cameras, build and run TV-saved camera tours and switch **Viewing mode** with TV Pro.
 
 On a **Manager** phone with TV shortcuts, open **TVs** and choose the TV you want to manage. Each TV reports which controls it supports (`viewing_v1`, `panels_v1`, `tours_v1`). If one is missing, check for updates on that TV and in your phone’s app store.
 
 - **Viewing mode** lets you start Cinema, Gaming, Guest or Night, follow the TV’s automatic rules or go back to Normal. Works with a phone alone or alongside Home Assistant. In Guest, the TV hides camera names, tours and panels. Choose **Exit Guest** deliberately to show them again.
-- **Quick Controls** switches between panels you saved in Home Assistant (`0.11.0`). Without a linked Home Assistant installation, this shortcut stays unavailable while Viewing mode and TV camera tours still work. The current panel stays active while Home Assistant prepares the change. If the TV doesn’t confirm it within ten seconds, check that Home Assistant is online and refresh before trying again.
+- **Quick Controls** switches between panels you saved in Home Assistant (`0.11.1`). Without a linked Home Assistant installation, this shortcut stays unavailable while Viewing mode and TV camera tours still work. The current panel stays active while Home Assistant prepares the change. If the TV doesn’t confirm it within ten seconds, check that Home Assistant is online and refresh before trying again.
 - **Camera tours** can run a saved TV tour, pause it, step through the views or stop it. The silent test lasts 12 seconds. Works with a phone alone using cameras saved on that TV; use Home Assistant to control a tour that Home Assistant started.
 
 These shortcuts use **TV Pro** or **Herald Complete** on the selected TV. Advanced editing from the phone requires **Complete**. If TV Pro ends, you can still exit Guest, return to Normal and step through or stop a tour that switched to manual. Restoring access never starts a tour.

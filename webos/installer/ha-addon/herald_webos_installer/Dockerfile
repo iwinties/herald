@@ -1,5 +1,5 @@
 ARG BUILD_FROM=node:22-alpine
-ARG APP_IMAGE=ghcr.io/iwinties/herald-webos-installer:0.1.6
+ARG APP_IMAGE=ghcr.io/iwinties/herald-webos-installer:0.1.7
 
 # Supervisor-context Dockerfile (build context: ha-addon/herald_webos_installer/).
 # Prebuilt per-arch HA add-on images configured via config.yaml `image:` are built from

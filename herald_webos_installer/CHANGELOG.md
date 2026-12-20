@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.7
+
+- Check enrolled Developer Mode receivers every minute while the installer runs. Verify the TV and installed version before trying to start the background service.
+- Keep automatic updates and recovery paused for opted-out TVs and custom packages even if the TV fails to launch.
+- Retry after a slow boot and reconcile verified manual upgrades. Only the expected receiver resets the recovery limit.
+
 ## 0.1.6
 
 - Handle LG TVs that reset Homebrew Channel permissions at startup. Leave Homebrew files unchanged.

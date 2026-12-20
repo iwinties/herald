@@ -818,6 +818,14 @@ def receiver_diagnostics(raw):
             attempts.sort(key=lambda a: a["seq"])
         attempts = attempts[-5:]
     out["media_attempts"] = attempts
+    chips = raw.get("chip_delivery")
+    if isinstance(chips, Mapping):
+        result = chips.get("last_write")
+        eligible = _int_in_range(chips.get("eligible"), 0, 22)
+        visible = _int_in_range(chips.get("visible"), 0, 22)
+        if (result in ("none", "accepted", "invalid", "denied", "conflict", "failed")
+                and eligible is not None and visible is not None and visible <= eligible):
+            out["chip_delivery"] = {"last_write": result, "eligible": eligible, "visible": visible}
     raw_last_probe = raw.get("last_probe")
     out["last_probe"] = (
         _sanitize_probe_body(raw_last_probe) if isinstance(raw_last_probe, Mapping) else None

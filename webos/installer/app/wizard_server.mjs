@@ -1195,7 +1195,10 @@ export class WebWizardServer {
       uploadTempDir = null; // Ownership transferred to background job finally block.
 
       // Invoke workflow.install synchronously so activeTvLocks.add(lockKey) runs BEFORE returning 202.
+      const prior = target.saved ? this.workflow.store.readUpdateSettings(target.tvId) : null;
       const installPromise = this.workflow.install({
+        pauseUpdates: this.updates.pauseForInstall(installOpts),
+        onPackageWritten: (installed, version) => this.updates.recordUpgrade(installed, prior, version, false),
         tv: installOpts.tv,
         mode: installOpts.mode,
         preserveSetup: target.saved && target.mode === "homebrew_root" ? "managed" : false,
@@ -1216,7 +1219,7 @@ export class WebWizardServer {
       installPromise
         .then(async (result) => {
           // Complete enrollment on the server even if the browser closes during installation.
-          const updateStatus = await this.updates.afterInstall(target, installOpts, result)
+          const updateStatus = await this.updates.afterInstall(target, installOpts, result, prior)
             .catch(() => "unavailable");
           this._purgeExpiredBootstrapSecrets();
           const { bootstrapSecret, ...safeResult } = result || {};
@@ -1275,7 +1278,7 @@ export class WebWizardServer {
         }
         this._sendJson(res, 200, {
           ok: true,
-          version: "0.1.6",
+          version: "0.1.7",
           mode: this.ingress ? "ingress" : "standalone",
           ingress: this.ingress,
           defaultRepo: this.workflow.defaultRepo,

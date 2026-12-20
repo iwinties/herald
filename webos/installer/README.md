@@ -79,6 +79,12 @@ For manual updates, clear **Keep Herald updated daily** in step 3 or choose **Tu
 
 Checks begin about a minute after startup. The installer retries unavailable TVs after an hour. Choose **Refresh status** for the last result and next check. The installer verifies TV identity, version, compatibility and the package checksum. Updates may interrupt Herald without bringing it to the foreground. You may need to reopen it. An installation already sent to the TV may finish.
 
+**Developer Mode startup recovery.** With automatic updates enabled, the running installer also checks the saved receiver port about once a minute. If Herald is offline it waits for Developer Mode SSH, verifies the saved TV and installed version, and asks Luna to start only the background service. It confirms the receiver over HTTPS. This works only where LG permits service startup. Recovery never installs a missing app or launches Settings.
+
+A local or pinned wizard install pauses automatic updates and recovery even if launch fails. A slow boot may delay the first check. The installer waits for a matching installed version and leaves other listeners alone. If the TV refuses background startup, open Herald manually. If Herald appears in the LG TV source list, you can optionally [switch sources with a Home Assistant automation](https://www.home-assistant.io/integrations/webostv/#switching-source-with-automation) after power-on. Select the TV and its exact Herald source name. This can switch away from HDMI or another app.
+
+Choose **Refresh status** under **Automatic TV updates** to see the receiver result. After three unsuccessful startup checks with SSH available, the installer waits 30 minutes before trying again. Turning off automatic updates also stops recovery. Developer Mode timer renewal runs separately.
+
 Both Home Assistant installer apps default to **Start on boot**. If you upgraded an existing app, check that it is running and that **Start on boot** is enabled.
 
 ### In-place updates and keeping TV data
@@ -121,7 +127,7 @@ node webos/installer/app/cli.mjs pair-key --host 192.0.2.50 --passphrase AB12CD
 # 3. Install latest SHA-256 verified release (or a local .ipk with optional --sha256)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 \
-  --ipk ./co.tbrkr.herald_0.2.0_all.ipk \
+  --ipk ./co.tbrkr.herald_0.2.1_all.ipk \
   --sha256 <64-hex-sha256>
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 node webos/installer/app/cli.mjs install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
@@ -182,7 +188,7 @@ On rooted LG TVs with Homebrew Channel SSH enabled on port `22`, install Herald 
 node webos/installer/app/cli.mjs install \
   --tv 192.0.2.50 \
   --mode homebrew_root \
-  --ipk ./co.tbrkr.herald_0.2.0_all.ipk \
+  --ipk ./co.tbrkr.herald_0.2.1_all.ipk \
   --elevate \
   --install-initd
 

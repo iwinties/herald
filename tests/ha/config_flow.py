@@ -2790,6 +2790,14 @@ async def diagnostics_v1_checks(hass, tv, entry, extra_tv):
                 "extra_secret": "tok_123",
             },
         }
+        safe_chips = {"last_write": "accepted", "eligible": 2, "visible": 1}
+        for extra in ({"last_write": "private"}, {"eligible": True}, {"eligible": 23}, {"visible": 3}):
+            assert "chip_delivery" not in diag.receiver_diagnostics({
+                **golden_hostile, "chip_delivery": {**safe_chips, **extra}
+            })
+        assert diag.receiver_diagnostics({
+            **golden_hostile, "chip_delivery": {**safe_chips, "text": "private"}
+        })["chip_delivery"] == safe_chips
         clean = diag.receiver_diagnostics(golden_hostile)
         assert clean is not None
         assert clean["platform"]["os_version"] == "unknown", clean["platform"]

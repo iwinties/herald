@@ -2,7 +2,8 @@
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import { validateTvId } from "../devmode/key_store.mjs";
-import { HERALD_APP_ID } from "../transport/homebrew_scripts.mjs";
+import { probeTcpPort } from "../discovery/tv_discovery.mjs";
+import { HERALD_APP_ID, HERALD_SERVICE_ID } from "../transport/homebrew_scripts.mjs";
 import { isPreviousHeraldHook } from "../transport/ssh_transport.mjs";
 import { DEFAULT_RELEASE_REPO } from "../transport/release_client.mjs";
 
@@ -24,24 +25,33 @@ function newer(a, b) {
 function blocked(message) {
   throw Object.assign(new Error(message), { code: "UPDATE_BLOCKED", statusCode: 409 });
 }
-function identity(workflow, target) {
+function hostIdentity(workflow, target) {
   if (!target.saved) blocked("Select a saved TV with Herald installed.");
   const file = workflow.store.getKnownHostsPath(target.tvId);
   if (!fs.existsSync(file) || !fs.statSync(file).size) {
     blocked("Connect to this TV with the manual installer first to verify its SSH host key.");
   }
-  if (target.mode === "devmode") {
-    const s = workflow.store.getPublicDevModeStatus(target.tvId);
-    if (s?.lastStatus === "expired" || s?.remainSeconds === 0) blocked("Renew Developer Mode first.");
-  }
   return createHash("sha256").update(JSON.stringify([target.host, target.mode, target.sshPort, target.sshUser]))
     .update(fs.readFileSync(file)).digest("hex");
 }
 
-async function installed(workflow, target, pin) {
+function identity(workflow, target) {
+  if (target.mode === "devmode") {
+    const s = workflow.store.getPublicDevModeStatus(target.tvId);
+    if (s?.lastStatus === "expired" || s?.remainSeconds === 0) blocked("Renew Developer Mode first.");
+  }
+  return hostIdentity(workflow, target);
+}
+
+async function installed(workflow, target, pin, duringCheck = false) {
   if (identity(workflow, target) !== pin) blocked("TV or host key changed. Turn off automatic updates and verify the TV.");
   const result = await workflow._createTransport(target).listApps();
   const apps = result.ok && result.apps?.filter(a => a.id === HERALD_APP_ID);
+  // Boot inventories may be empty or incomplete. Fresh recovery checks
+  // still require a unique installed app and share the normal retry budget.
+  if (duringCheck && target.mode === "devmode" &&
+      (apps?.length === 0 || (apps?.length === 1 && !apps[0].version)))
+    throw new Error("Waiting for the TV app inventory.");
   if (apps?.length !== 1 || !versionOK(apps[0].version)) blocked("Cannot verify an installed Herald version on this TV.");
   return apps[0].version;
 }
@@ -54,13 +64,16 @@ export class AutomaticUpdates {
     this.timer = null;
     this.pending = null;
     this.nextDiscovery = 0;
+    this.recovery = new Map();
+    this.probePort = probeTcpPort;
   }
   list() {
     const items = [];
     for (const { id } of this.workflow.store.listTvsWithErrors().profiles) {
       const r = this.workflow.store.readUpdateSettings(id);
       if (r) items.push({ tv: id, host: r.host, version: r.version, status: r.status,
-        lastCheck: r.lastCheck, nextCheck: r.nextCheck });
+        lastCheck: r.lastCheck, nextCheck: r.nextCheck,
+        recovery: this.recovery.get(r.consent)?.status });
     }
     return items;
   }
@@ -97,24 +110,47 @@ export class AutomaticUpdates {
     }
   }
 
-  async afterInstall(target, opts, result) {
+  pauseForInstall(opts) {
+    return !opts.autoUpdates || opts.source !== "release" || Boolean(opts.tag || opts.expectedSha256) ||
+      !isOfficialRepo(opts.repo || this.workflow.defaultRepo);
+  }
+
+  async recordUpgrade(target, prior, version, verified) {
+    if (!prior || target.mode !== "devmode" || !versionOK(version)) return;
+    const { store } = this.workflow;
+    const saved = store.readUpdateSettings(target.tvId);
+    if (!saved || saved.consent !== prior.consent || saved.pin !== prior.pin ||
+        saved.status === "repair" || !versionOK(saved.version) || newer(saved.version, version)) return;
+    const upgrade = newer(version, saved.version);
+    if (!upgrade && !(verified && (saved.status === "pending" || saved.verifyPending))) return;
+    // A manual SSH write can succeed before the cached renewal status refreshes.
+    // This only records the package. All automatic operations still require identity().
+    if (hostIdentity(this.workflow, target) !== saved.pin) return;
+    // A successful write establishes the installed version. The receiver
+    // still needs fresh inventory and HTTPS checks before it can be verified.
+    const changed = await store.writeUpdateSettings(target.tvId, { ...saved, version,
+      status: verified ? "scheduled" : "pending", verifyPending: !verified, nextCheck: this.now() }, saved);
+    if (changed) this.recovery.delete(saved.consent);
+  }
+
+  async afterInstall(target, opts, result, prior) {
     if (!target.saved || !result?.install?.ok || result.package?.id !== HERALD_APP_ID) return "unavailable";
-    const { store, defaultRepo } = this.workflow;
+    const { store } = this.workflow;
     const tv = target.tvId;
-    // A manual upload or deliberately pinned package must not be replaced on the next sweep.
-    if (!opts.autoUpdates || opts.source !== "release" || opts.tag || opts.expectedSha256 ||
-        !isOfficialRepo(opts.repo || defaultRepo) || result.package.profileKind !== "overlay") {
-      await this.configure(tv, false);
-      return "off";
-    }
+    // Pauses have already been persisted under the installation lock.
+    if (this.pauseForInstall(opts) || result.package.profileKind !== "overlay") return "off";
     if (!store.hasUpdateChoice(tv)) {
       await this.configure(tv, true, { useDefault: true, expectedVersion: result.package.version });
     }
     const saved = store.readUpdateSettings(tv);
     if (!saved) return "off";
     if (saved.pin !== identity(this.workflow, target)) return "attention";
+    if (prior === undefined) prior = saved;
     // Even a verified HTTPS response cannot confirm repair of boot or elevation.
-    return saved.status === "repair" ? "repair" : "enabled";
+    if (saved.status === "repair") return "repair";
+    await this.recordUpgrade(target, prior, result.package.version, result.receiverStatus === "verified");
+    if (!store.readUpdateSettings(tv)) return "off";
+    return "enabled";
   }
 
   async discover() {
@@ -168,7 +204,7 @@ export class AutomaticUpdates {
     if (!isOfficialRepo(w.defaultRepo) || !versionOK(r.version)) blocked("Verify update settings.");
     const target = w.resolveTvTarget({ tv });
     if (w.isTvLocked(target.host, target.sshPort)) throw new Error("TV busy");
-    const current = await installed(w, target, r.pin);
+    const current = await installed(w, target, r.pin, true);
     const release = await w.releaseClient.fetchLatestRelease({ repo: DEFAULT_RELEASE_REPO, profile: "overlay" });
     const candidate = /^co\.tbrkr\.herald_(\d+\.\d+\.\d+)_all\.ipk$/.exec(release.assetName)?.[1];
     if (!versionOK(candidate) || !release.sha256Url ||
@@ -210,6 +246,93 @@ export class AutomaticUpdates {
     return { status: "updated", version: candidate };
   }
 
+  // Service-only wake. This never launches the overlay or installs a package.
+  async recoverReceiver(tv, r) {
+    const w = this.workflow;
+    const target = w.resolveTvTarget({ tv });
+    if (target.mode !== "devmode" || w.isTvLocked(target.host, target.sshPort)) return;
+    const state = this.recovery.get(r.consent) || { attempts: 0, next: 0 };
+    this.recovery.set(r.consent, state);
+    const port = target.heraldPort ?? w.probeOptions.heraldPort ?? 7979;
+    const checkEnrollment = () => {
+      const saved = w.store.readUpdateSettings(tv);
+      const current = w.resolveTvTarget({ tv });
+      if (this.stopping || saved?.consent !== r.consent || saved.version !== r.version || saved.status === "repair" ||
+          saved.status === "attention" || saved.pin !== r.pin || current.heraldPort !== target.heraldPort ||
+          identity(w, current) !== r.pin) blocked("Receiver recovery paused.");
+    };
+    checkEnrollment();
+    const probe = await w.probeHeraldReceiverFn(target.host, { port, timeoutMs: 1500 });
+    if (probe.ok) {
+      const matches = probe.edition === "webos" && probe.version === r.version;
+      state.status = matches ? "online" : "check";
+      if (matches) state.attempts = state.next = 0;
+      return;
+    }
+    // Never wake behind a conflicting listener, bad certificate or HTTP error.
+    if (!["ECONNREFUSED", "TIMEOUT", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH"].includes(probe.error)) {
+      state.status = "check";
+      return;
+    }
+    if (this.stopping || this.now() < state.next) return;
+    const ssh = await this.probePort(target.host, target.sshPort, { timeoutMs: 1200 });
+    if (!ssh.open) {
+      state.status = "waiting";
+      return;
+    }
+    if (this.stopping || w.isTvLocked(target.host, target.sshPort)) return;
+    w._acquireLockOrThrow(target.lockKey, target.host);
+    try {
+      checkEnrollment();
+      // A listening port is not proof that Developer Mode is ready. Count
+      // failed app queries too, and never retry in a tight loop during boot.
+      state.attempts++;
+      state.status = "retry";
+      state.next = this.now() + 60_000;
+      if (state.attempts >= 3) {
+        state.attempts = 0;
+        state.status = "cooldown";
+        state.next = this.now() + HOUR / 2;
+      }
+      const version = await installed(w, target, r.pin);
+      checkEnrollment();
+      if (version !== r.version) {
+        state.status = "check";
+        return;
+      }
+      const transport = w._createTransport(target);
+      await transport.pingService(HERALD_SERVICE_ID);
+      // Luna may deny the caller even when the receiver did start.
+      if (this.stopping) return;
+      const verified = await w._probeHeraldWithRetry(target.host, () => {}, version, port);
+      if (verified.ok) {
+        state.status = "recovered";
+        state.attempts = state.next = 0;
+      }
+    } finally {
+      w.activeTvLocks.delete(target.lockKey);
+    }
+  }
+
+  async recoverEnrolled() {
+    const w = this.workflow;
+    if (!isOfficialRepo(w.defaultRepo)) return;
+    const active = new Set();
+    for (const { tv } of this.list()) {
+      if (this.stopping) return;
+      const r = w.store.readUpdateSettings(tv);
+      if (!r || !versionOK(r.version) || r.status === "repair" || r.status === "attention") continue;
+      active.add(r.consent);
+      try {
+        await this.recoverReceiver(tv, r);
+      } catch {
+        const state = this.recovery.get(r.consent);
+        if (state && state.status !== "cooldown") state.status = "check";
+      }
+    }
+    for (const key of this.recovery.keys()) if (!active.has(key)) this.recovery.delete(key);
+  }
+
   async sweep() {
     await this.discover();
     for (const { tv } of this.list()) {
@@ -242,7 +365,7 @@ export class AutomaticUpdates {
   }
 
   runDue() {
-    if (!this.pending) this.pending = this.sweep().finally(() => { this.pending = null; });
+    if (!this.pending) this.pending = this.sweep().then(() => this.recoverEnrolled()).finally(() => { this.pending = null; });
     return this.pending;
   }
   start() {

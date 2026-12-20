@@ -501,6 +501,15 @@ function createFakeElement(tagName, id = null, ownerDocument = null) {
     get firstChild() {
       return element.children[0] || null;
     },
+    replaceChildren(...children) {
+      element.children = [];
+      element.append(...children);
+    },
+    append(...children) {
+      for (const child of children) {
+        element.appendChild(typeof child === "string" ? {textContent:child} : child);
+      }
+    },
     appendChild(child) {
       child.parentNode = element;
       element.children.push(child);
@@ -540,7 +549,7 @@ function createFakeElement(tagName, id = null, ownerDocument = null) {
   return element;
 }
 
-function loadWizardScript({ responses = {}, fetchImpl = null, setIntervalImpl = null, clearIntervalImpl = null, secure = true } = {}) {
+function loadWizardScript({ confirm, responses = {}, fetchImpl = null, setIntervalImpl = null, clearIntervalImpl = null, secure = true } = {}) {
   const elements = new Map();
   const document = {
     activeElement: null,
@@ -559,6 +568,7 @@ function loadWizardScript({ responses = {}, fetchImpl = null, setIntervalImpl = 
     addEventListener() {},
   };
   const sandbox = {
+    confirm,
     window: { isSecureContext: secure },
     module: { exports: {} },
     setInterval: setIntervalImpl || (() => 1),
@@ -584,6 +594,27 @@ const renderedLines = (container) => container.children.map((row) => row.textCon
 // ---------------------------------------------------------------------------
 
 describe("T03 unit helpers & security parsers", () => {
+  test("wizard describes background recovery and distinguishes verified startup from pending", async () => {
+    let prompt;
+    const wizard = loadWizardScript({
+      confirm: message => { prompt = message; return false; },
+      responses: {"./api/auto-updates": {ok:true, updates:["recovered", "retry"].map(recovery => ({
+        tv:"test", host:"192.0.2.1", status:"pending", version:"0.2.1", nextCheck:0, recovery
+      }))}}
+    });
+    wizard.element("manualIp").value = "192.0.2.1";
+    wizard.bindAutomaticUpdates();
+    await new Promise(resolve => setImmediate(resolve));
+    const rows = wizard.element("updateList").children;
+    assert.equal(rows.length, 2, wizard.element("updateNotice").textContent);
+    const lines = rows.map(row => renderedLines(row.children[0]).join(" "));
+    assert.match(lines[0], /started and verified/);
+    assert.doesNotMatch(lines[0], /Verify receiver startup/);
+    assert.match(lines[1], /Verify receiver startup/);
+    wizard.element("enableUpdates").listeners.click();
+    assert.match(prompt, /every minute.*start the background receiver/);
+  });
+
   test("wizard submits only key contents over a secure context, clears selection and bounds reads", async () => {
     for (const [secure, size, uploads] of [[true, 20, 1], [false, 20, 0], [true, 32769, 0]]) {
       let reads = 0;
@@ -1740,6 +1771,203 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     await updates.configure(tv, false);
     await updates.configure(tv, true);
     assert.equal(await updates.afterInstall(target, opts, result), "enabled");
+  });
+
+  test("Developer Mode recovers only a verified installed receiver after late boot", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "dev-recovery"));
+    const tv = "dev-recovery";
+    const version = "0.2.0";
+    const app = { id: "co.tbrkr.herald", version };
+    await w.pairKey({ tvId: tv, host: "127.0.0.1", keyServerPort, sshPort: devModeSshPort,
+      passphrase: TEST_PASSPHRASE, heraldPort: 8989 });
+    const hostFile = w.store.getKnownHostsPath(tv);
+    fs.writeFileSync(hostFile, "paired TV", { mode: 0o600 });
+    await w.store.saveDevModeSession(tv, { lastStatus: "ok", remainSeconds: 600 });
+    const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    let now = Date.now(), ready = false, online = false, revoke = false, wake = false;
+    let pings = 0, checks = 0, apps = [app], offlineError = "ECONNREFUSED";
+    const ports = [], services = [];
+    updates.now = () => now;
+    updates.probePort = async () => ({open: ready});
+    w.probeHeraldReceiverFn = async (_, {port}) => {
+      ports.push(port);
+      return online ? {ok:true, edition:"webos", version} : {ok:false, error:offlineError};
+    };
+    w.transportFactory = () => ({
+      listApps: async () => {
+        checks++;
+        if (revoke) await updates.configure(tv, false);
+        return {ok:true, apps};
+      },
+      pingService: async id => {
+        services.push(id);
+        pings++;
+        online = wake;
+        return {ok:false, permissionDenied:true};
+      },
+    });
+    await updates.configure(tv, true);
+    const record = w.store.readUpdateSettings(tv);
+    await w.store.writeUpdateSettings(tv, {...record, nextCheck: now + 86400000}, record);
+    await updates.runDue();
+    assert.equal(updates.list()[0].recovery, "waiting");
+    assert.equal(checks, 1);
+    ready = true;
+    offlineError = "CERT_SHA256_MISMATCH";
+    await updates.runDue();
+    assert.equal(pings, 0);
+    offlineError = "ECONNREFUSED";
+    wake = true;
+    await Promise.all([updates.runDue(), updates.runDue()]);
+    assert.equal(updates.list()[0].recovery, "recovered");
+    assert.deepEqual(services, ["co.tbrkr.herald.service"]);
+    assert.ok(ports.length && ports.every(port => port === 8989));
+    await updates.runDue();
+    assert.equal(updates.list()[0].recovery, "online");
+    assert.equal(pings, 1);
+    online = wake = false;
+    for (let i = 0; i < 3; i++) {
+      now += 60000;
+      await updates.runDue();
+    }
+    assert.equal(pings, 4);
+    assert.equal(updates.list()[0].recovery, "cooldown");
+    now += 60000;
+    await updates.runDue();
+    assert.equal(pings, 4);
+    now += 1800000;
+    apps = [];
+    await updates.runDue();
+    assert.equal(pings, 4, "never reinstall or wake an absent app");
+    apps = [app];
+    now += 60000;
+    fs.writeFileSync(hostFile, "different TV");
+    await updates.runDue();
+    assert.equal(pings, 4);
+    fs.writeFileSync(hostFile, "paired TV");
+    revoke = true;
+    await updates.runDue();
+    assert.deepEqual(updates.list(), []);
+    assert.equal(pings, 4, "check consent again after SSH");
+    assert.equal(w.activeTvLocks.size, 0);
+    await updates.stop();
+  });
+
+  test("wizard persists pauses or a pending official upgrade before a failed launch", async () => {
+    for (const tv of ["paused-upload", "paused-official", "pending-official", "expired-official"]) {
+      const upload = tv === "paused-upload";
+      const expired = tv === "expired-official";
+      const managed = tv === "pending-official" || expired;
+      const w = buildTestWorkflow(path.join(tmpRoot, tv));
+      await w.pairKey({ tvId:tv, host:"127.0.0.1", keyServerPort, sshPort:devModeSshPort,
+        passphrase:TEST_PASSPHRASE });
+      fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", {mode:0o600});
+      await w.store.saveDevModeSession(tv, {lastStatus:"ok", remainSeconds:600});
+      let pings = 0, installed = false, recordedAtLaunch = false;
+      w.transportFactory = () => ({
+        checkReceiverRuntime: async () => "v12.21.0",
+        listApps: async () => ({ok:true, apps:installed || !upload ? [{id:HERALD_APP_ID, version:installed ? "0.1.0" : "0.0.9"}] : []}),
+        installIpk: async (_, appId) => { installed = true; return {ok:true, appId}; },
+        launchApp: async () => {
+          const choice = w.store.readUpdateSettings(tv);
+          recordedAtLaunch = w.activeTvLocks.size === 1 && w.store.hasUpdateChoice(tv) &&
+            (managed ? choice?.status === "pending" && choice.version === "0.1.0" : !choice);
+          throw Object.assign(new Error("launch failed"), {code:"LAUNCH_FAILED"});
+        },
+        pingService: async () => { pings++; },
+      });
+      const server = new WebWizardServer({workflow:w, port:0});
+      if (!upload) await server.updates.configure(tv, true);
+      if (expired) await w.store.saveDevModeSession(tv, {lastStatus:"expired", remainSeconds:0});
+      const {port} = await server.start();
+      try {
+        const res = await httpRequestRaw(port, {
+          method:"POST", path:upload ? `/api/install?tv=${tv}&sha256=${ipkSha256}` : "/api/install",
+          headers:{"X-Herald-Wizard":"1", "Content-Type":upload ? "application/octet-stream" : "application/json"},
+          body:upload ? ipkBuf : JSON.stringify({tv, autoUpdates:managed})
+        });
+        assert.equal(res.status, 202, res.text);
+        let job;
+        for (let n=0; n<100; n++) {
+          job = (await httpRequestRaw(port, {path:"/api/jobs/" + res.json.jobId, method:"GET"})).json.job;
+          if (job.status === "failed" || job.status === "done") break;
+          await new Promise(resolve => setTimeout(resolve, 30));
+        }
+        assert.equal(job.errorCode, "LAUNCH_FAILED", job.error);
+        assert.ok(recordedAtLaunch);
+        const restart = new WebWizardServer({workflow:w, port:0}).updates;
+        restart.probePort = async () => ({open:true});
+        w.probeHeraldReceiverFn = async () => ({ok:false,error:"ECONNREFUSED"});
+        w._probeHeraldWithRetry = async () => ({ok:false});
+        await restart.runDue();
+        if (managed) assert.equal(restart.list()[0].version, "0.1.0");
+        else assert.equal(restart.disabled()[0].tv, tv);
+        assert.equal(pings, managed && !expired ? 1 : 0);
+      } finally { await server.close(); }
+    }
+  });
+
+  test("verified DevMode upgrades survive stale sweeps and recovery respects boot delay and conflicting listeners", async () => {
+    const tv = "pending-upgrade";
+    const w = buildTestWorkflow(path.join(tmpRoot, tv));
+    await w.pairKey({tvId:tv, host:"127.0.0.1", keyServerPort, sshPort:devModeSshPort, passphrase:TEST_PASSPHRASE});
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", {mode:0o600});
+    await w.store.saveDevModeSession(tv, {lastStatus:"ok", remainSeconds:600});
+    const updates = new WebWizardServer({workflow:w, port:0}).updates;
+    let minute = 0, version = "0.1.3", booting = false;
+    const calls = [];
+    updates.now = () => minute * 60000;
+    updates.probePort = async () => ({open:true});
+    w.probeHeraldReceiverFn = async () => minute === 2 ? {ok:false,error:"LISTENER_TIMEOUT"} :
+      minute % 2 === 0 ? {ok:true,edition:minute === 4 ? "webos" : "android", version:"0.1.3"} :
+        {ok:false,error:"ECONNREFUSED"};
+    w._probeHeraldWithRetry = async () => ({ok:false});
+    w.transportFactory = () => ({
+      listApps:async () => ({ok:true,apps:booting || [{id:HERALD_APP_ID, version}]}),
+      pingService:async () => { calls.push(minute); },
+    });
+    const target = w.resolveTvTarget({tv});
+    const opts = {autoUpdates:true, source:"release"};
+    const result = value => ({install:{ok:true}, receiverStatus:"verified",
+      package:{id:HERALD_APP_ID, profileKind:"overlay", version:value}});
+    await updates.configure(tv,true);
+    const pending = {...w.store.readUpdateSettings(tv), status:"pending", verifyPending:true};
+    await w.store.writeUpdateSettings(tv, pending);
+    version = "0.2.1";
+    assert.equal(await updates.afterInstall(target,opts,result(version),pending), "enabled");
+    assert.equal(await w.store.writeUpdateSettings(tv, pending, pending), false);
+    await updates.afterInstall(target,opts,result("0.1.2"),pending);
+    assert.equal(updates.list()[0].version, version);
+    assert.equal(w.store.readUpdateSettings(tv).verifyPending, false);
+    for (const inventory of [[], [{id:"other", version}], [{id:HERALD_APP_ID,version:""}]]) {
+      booting = inventory;
+      const record = w.store.readUpdateSettings(tv);
+      await w.store.writeUpdateSettings(tv, {...record, nextCheck:0}, record);
+      await updates.runDue();
+      assert.equal(updates.list()[0].status, "retry");
+      assert.deepEqual(calls, []);
+    }
+    booting = false;
+    for (minute=1; minute<=11; minute++) await updates.runDue();
+    assert.deepEqual(calls, [1,3,5]);
+    assert.equal(w.activeTvLocks.size, 0);
+    await updates.configure(tv,false);
+    await updates.configure(tv,true);
+    await updates.afterInstall(target,opts,result("0.3.0"),pending);
+    assert.equal(updates.list()[0].version, version, "old completion cannot alter fresh consent");
+    for (const receiverStatus of ["not_checked", "pending"]) {
+      const prior = w.store.readUpdateSettings(tv);
+      version = receiverStatus === "pending" ? "0.2.3" : "0.2.2";
+      await updates.afterInstall(target,opts,{...result(version),receiverStatus},prior);
+      const saved = w.store.readUpdateSettings(tv);
+      assert.equal(saved.version, version);
+      assert.equal(saved.status, "pending");
+      assert.equal(saved.consent, prior.consent);
+      minute += 2;
+      w.probeHeraldReceiverFn = async () => ({ok:false, error:"ECONNREFUSED"});
+      await updates.recoverEnrolled();
+      assert.equal(calls.at(-1), minute);
+    }
   });
 
   test("Developer Mode auto-update skips expired access and forgets consent with the host key", async () => {

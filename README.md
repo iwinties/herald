@@ -10,11 +10,11 @@ See the doorbell camera while your show keeps playing. Send a question from your
 
 | Platform | Status | Version | Install |
 |---|---|---|---|
-| **Android TV / Google TV** (Android 8+) | Stable | `0.11.0` | [Downloader, APK or ADB](docs/SETUP.md#android-tv-and-fire-tv) |
-| **Amazon Fire TV** (Fire OS 7 and 8) | Stable | `0.11.0` | [Fire TV steps](docs/SETUP.md#amazon-fire-tv) |
+| **Android TV / Google TV** (Android 8+) | Stable | `0.11.1` | [Downloader, APK or ADB](docs/SETUP.md#android-tv-and-fire-tv) |
+| **Amazon Fire TV** (Fire OS 7 and 8) | Stable | `0.11.1` | [Fire TV steps](docs/SETUP.md#amazon-fire-tv) |
 | **Samsung Tizen 9.0+** | Preview | `0.4.0` | [Home Assistant add-on, desktop app or Docker (installer `0.1.2`)](docs/SETUP.md#samsung-tizen) |
 | **Samsung Tizen 4.0-8.x** (2018 and newer) | Preview | `0.4.0` | [Same `0.1.2` installer, `tizen40` package](docs/SETUP.md#samsung-tizen) |
-| **LG webOS** (Overlay & Store Preview) | Preview, not yet tested on LG TVs | `0.2.0` | [Home Assistant add-on, Docker or rooted TV (installer `0.1.6`)](docs/SETUP.md#lg-webos) |
+| **LG webOS** (Overlay & Store Preview) | Preview, not yet tested on LG TVs | `0.2.1` | [Home Assistant add-on, Docker or rooted TV (installer `0.1.7`)](docs/SETUP.md#lg-webos) |
 
 **Android TV or Google TV** (Android 8 or later) · Install **Downloader by AFTVnews** from Google Play on the TV. Enter **`7352769`** for Standard and choose **Install**. If asked, allow Downloader to install apps. You can turn that permission off after installation.
 
@@ -30,9 +30,9 @@ You can also [download the APK](https://herald.tbrkr.co/dl/standard) or [install
 
 **Android TV and Fire TV updates** · With **TV app updates (ADB)** enabled in Home Assistant, sideloaded Standard and Remote shortcut editions [update daily by default](docs/SETUP.md#automatic-tv-updates). This includes existing connections and published prereleases. You can switch individual TVs to manual updates. Always update in place so existing TVs [keep their original Free limits](docs/MIGRATION.md#keep-your-original-free-limits).
 
-**Samsung and LG updates** · Current installers (**Samsung `0.1.2`**, **LG `0.1.6`**) warn before any removal or reinstall that could erase original Free limits, settings and pairings. Daily updates (default on since installer `0.1.1` / `0.1.2`) [update eligible TVs automatically](docs/SETUP.md#automatic-tv-updates), including existing installations and published prereleases. Leave the installer running, or turn updates off for individual TVs.
+**Samsung and LG updates** · Current installers (**Samsung `0.1.2`**, **LG `0.1.7`**) warn before any removal or reinstall that could erase original Free limits, settings and pairings. Daily updates (default on since installer `0.1.1` / `0.1.2`) [update eligible TVs automatically](docs/SETUP.md#automatic-tv-updates), including existing installations and published prereleases. Leave the installer running, or turn updates off for individual TVs.
 
-**Store timing** · GitHub APKs (`0.11.0`), the Home Assistant integration (`0.11.0`) and sideloaded Smart TV packages (`0.4.0` Samsung, `0.2.0` LG) publish together here. Google Play TV updates and Herald TV Companion updates on the App Store and Google Play roll out on each store’s own review schedule. The Herald Remote Keys add-on ships on GitHub releases. Samsung Tizen and LG webOS are sideloaded previews; LG Store Preview is card-only and is not yet listed in the LG Content Store.
+**Store timing** · GitHub APKs (`0.11.1`), the Home Assistant integration (`0.11.1`) and sideloaded Smart TV packages (`0.4.0` Samsung, `0.2.1` LG) publish together here. Google Play TV updates and Herald TV Companion updates on the App Store and Google Play roll out on each store’s own review schedule. The Herald Remote Keys add-on ships on GitHub releases. Samsung Tizen and LG webOS are sideloaded previews; LG Store Preview is card-only and is not yet listed in the LG Content Store.
 
 [Deutsch](https://herald.tbrkr.co/de?ref=github) · [Français](https://herald.tbrkr.co/fr?ref=github) · [Русский](https://herald.tbrkr.co/ru?ref=github) · [Italiano](https://herald.tbrkr.co/it?ref=github) · [Español](https://herald.tbrkr.co/es?ref=github)
 
@@ -48,11 +48,13 @@ You can also [download the APK](https://herald.tbrkr.co/dl/standard) or [install
 
 Install Herald TV Companion on [iPhone or iPad](https://apps.apple.com/app/id6847168187) or [Android on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion). You can explore **Sample Mode** before pairing a TV. When ready, open **Pairing & clients → Connect a phone** on Android TV or Fire TV (or open Herald on Samsung or LG to check the TV’s IP and port), [pair as Sender](docs/COMPANION.md#pair-a-phone) and try “Dinner’s ready” with **On my way** (up to 2 choices on a new Free TV, 4 on Original Free or Pro). Checking the current reply is Free, and the phone app is free for one TV. On Fire TV, [allow overlays first](docs/SETUP.md#first-run-setup-and-overlay-permission) with Home Assistant or a computer.
 
-### Try what’s new in 0.11.0
+### Try what’s new in 0.11
 
-- **Preview in your browser first (no TV needed):** Try [Cinema starter](https://herald.tbrkr.co/recipes#cinema), [two-control Quick Controls](https://herald.tbrkr.co/recipes#controls) and [Three-camera watch](https://herald.tbrkr.co/recipes#watch). These are local, preview-only demos with sample data; check for **Viewing mode**, **Saved panels** and **Camera tours** on your updated TV (`0.11.0` / Samsung `0.4.0` / LG `0.2.0`) and integration before setting up automations.
+[LG webOS startup, remote and camera improvements in 0.11.1](CHANGELOG.md#0111)
+
+- **Preview in your browser first (no TV needed):** Try [Cinema starter](https://herald.tbrkr.co/recipes#cinema), [two-control Quick Controls](https://herald.tbrkr.co/recipes#controls) and [Three-camera watch](https://herald.tbrkr.co/recipes#watch). These are local, preview-only demos with sample data; check for **Viewing mode**, **Saved panels** and **Camera tours** on your updated TV (`0.11.1` / Samsung `0.4.0` / LG `0.2.1`) and integration before setting up automations.
 - **With a phone alone (no Home Assistant):** Pair a phone as **Sender** to send a card and check its current reply for free, or pair the TV owner’s phone as **Manager** to save cameras, switch **Viewing mode** (Cinema, Gaming, Night, Guest, Auto or Normal) and start a saved TV camera tour with TV Pro. Exiting Guest and returning to Normal stay Free. [Phone shortcuts guide](docs/COMPANION.md#switch-modes-panels-and-camera-tours)
-- **With Home Assistant (`0.11.0`):** Update the integration to `0.11.0` and restart. Explicitly target one TV to link playback and send a pause-waiting reminder in [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes), save and link a Movie panel under **Configure → Saved panels** ([guide](docs/QUICK_CONTROLS.md#saved-panels)), or create and run a tour under **Configure → Camera tours** ([guide](docs/CAMERAS.md#saved-camera-tours)).
+- **With Home Assistant (`0.11.1`):** Update the integration to `0.11.1` and restart. Explicitly target one TV to link playback and send a pause-waiting reminder in [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes), save and link a Movie panel under **Configure → Saved panels** ([guide](docs/QUICK_CONTROLS.md#saved-panels)), or create and run a tour under **Configure → Camera tours** ([guide](docs/CAMERAS.md#saved-camera-tours)).
 
 <details>
 <summary>Which APK do I need for remote shortcuts?</summary>
@@ -96,7 +98,7 @@ Keep your current edition when updating. In Downloader, use **`9414112`** for Re
 
 **Free** includes unlimited local notifications, live cameras, animated GIFs and announcements on TVs and Cast speakers. Check the [limits on your TV](docs/MIGRATION.md#keep-your-original-free-limits). If you used Herald before these limits changed, updating in place keeps the original Free limits on that TV.
 
-**Try movie night.** In [Cinema starter](https://herald.tbrkr.co/recipes#cinema), let a laundry reminder wait for a pause while the doorbell appears silently above the subtitles. Then [switch to movie controls](https://herald.tbrkr.co/recipes#controls) or [try a three-camera tour](https://herald.tbrkr.co/recipes#watch). These local, preview-only demos use sample data and never change a real TV. Check for **Viewing mode**, **Saved panels** and **Camera tours** on your TV (`0.11.0`, Samsung `0.4.0` or LG `0.2.0`) and in the integration before setting up the automations.
+**Try movie night.** In [Cinema starter](https://herald.tbrkr.co/recipes#cinema), let a laundry reminder wait for a pause while the doorbell appears silently above the subtitles. Then [switch to movie controls](https://herald.tbrkr.co/recipes#controls) or [try a three-camera tour](https://herald.tbrkr.co/recipes#watch). These local, preview-only demos use sample data and never change a real TV. Check for **Viewing mode**, **Saved panels** and **Camera tours** on your TV (`0.11.1`, Samsung `0.4.0` or LG `0.2.1`) and in the integration before setting up the automations.
 
 **[Herald Pro](https://herald.tbrkr.co/?ref=github#pro)** costs **$5.99 once for your whole household**. Try **Herald Pro → Preview Pro Looks** or **Try a sample room** on the TV. If you installed the APK, choose **Activate by phone** and scan the QR code. On the Google Play edition (when installed from Google Play), choose **Buy Herald Pro**. Home Assistant can share the license with your other paired TVs. Herald checks it offline.
 

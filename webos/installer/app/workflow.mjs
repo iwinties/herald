@@ -1042,6 +1042,8 @@ printf '%s\\n' "$d"`;
   async install({
     tv,
     automatic = null,
+    pauseUpdates = false,
+    onPackageWritten = null,
     preserveSetup = false,
     mode = null,
     sshPort = null,
@@ -1206,7 +1208,19 @@ printf '%s\\n' "$d"`;
       installedVersion = inspected.version;
       // Store and overlay share an app ID. A later wizard sweep must not
       // replace a CLI-installed Store preview with the public receiver.
-      if (!overlay && target.saved) await this.store.writeUpdateSettings(target.tvId, null);
+      // Apply a wizard opt-out or local package pause before any fallible
+      // launch, elevation or verification and before releasing the TV lock.
+      if (installResult.ok && target.saved && (!overlay || pauseUpdates)) {
+        await this.store.writeUpdateSettings(target.tvId, null);
+      } else if (installResult.ok && target.saved && overlay && onPackageWritten) {
+        try {
+          await onPackageWritten(target, inspected.version);
+        } catch {
+          // Enrollment bookkeeping must not strand a completed manual write.
+          // Explicit pauses above remain mandatory.
+          emit("ssh_install", "Check automatic update settings after this installation.");
+        }
+      }
       let elevateResult = null;
       if (rooted && shouldElevate) {
         const serviceId = inspected.serviceIds[0] || HERALD_SERVICE_ID;
