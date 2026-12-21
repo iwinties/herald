@@ -277,4 +277,8 @@
     <string name="view_h">Hauteur</string>
     <string name="view_on">Activé</string>
     <string name="view_off">Désactivé</string>
+    <string name="view_audio">Son</string>
+    <string name="view_audio_none">Silencieux</string>
+    <string name="view_audio_urgent">Urgent uniquement</string>
+    <string name="view_audio_all">Tout</string>
 </resources>

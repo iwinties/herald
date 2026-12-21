@@ -615,7 +615,7 @@ class FakeHerald:
             self.invites.pop(inv_id)
             return ok()
         if method == "GET" and path == "status":
-            return ok(
+            status_body = dict(
                 id=self.identity,
                 api=1 if self.plain else 2,
                 name=self.name,
@@ -637,8 +637,24 @@ class FakeHerald:
                 settings_revision=self.settings["revision"],
                 mqtt="off",
                 compat="off",
-                **self.flags,
             )
+            if self.flags.get("viewing_v1") is True:
+                mode = self.viewing["mode"]
+                selection = self.viewing["selection"]
+                source = self.viewing.get("mode_source") or (
+                    "guest"
+                    if mode == "guest"
+                    else "default"
+                    if mode == "normal"
+                    else "manual"
+                )
+                status_body.update(
+                    viewing_mode=mode,
+                    viewing_source=source,
+                    viewing_selection=selection,
+                )
+            status_body.update(self.flags)
+            return ok(**status_body)
         if path == "events":
             after = int(req.query["after"])
             if after == len(self.events) and int(req.query["wait"]):
@@ -802,9 +818,16 @@ class FakeHerald:
                     return fail(402, "Herald Pro required for viewing profiles")
                 if path == "viewing/publisher":
                     state.update(publisher=body["id"], context_epoch=uuid4().hex, last_seq=0, context_active=False)
+                    state["revision"] += 1
                 else:
-                    state.update(mode=body["selection"], selection=body["selection"])
-                state["revision"] += 1
+                    sel = body["selection"]
+                    prev_mode = state["mode"]
+                    next_mode = "normal" if sel == "auto" else sel
+                    state.pop("mode_source", None)
+                    state.update(mode=next_mode, selection=sel)
+                    state["revision"] += 1
+                    if next_mode != prev_mode:
+                        self.emit("viewing.changed", mode=next_mode, revision=state["revision"])
             elif path == "viewing/context":
                 if state["publisher"] != "self":
                     return fail(403, "access denied")
@@ -928,6 +951,21 @@ class FakeHerald:
                                     self.settings[k][map_key] = merged
                                 elif replace_full:
                                     self.settings.setdefault(k, {})[map_key] = {}
+                        if k == "audio":
+                            for vol_key in ("volume_tv", "volume_speaker"):
+                                if vol_key in v and (
+                                    type(v[vol_key]) is not int
+                                    or not 0 <= v[vol_key] <= 100
+                                ):
+                                    return fail(400, "bad settings")
+                            if "chime" in v and type(v["chime"]) is not bool:
+                                return fail(400, "bad settings")
+                            if "speaker_at_night" in v and v["speaker_at_night"] not in (
+                                "always",
+                                "urgent",
+                                "never",
+                            ):
+                                return fail(400, "bad settings")
                         self.settings.setdefault(k, {}).update(v)
                     else:
                         self.settings[k] = v
@@ -956,7 +994,7 @@ class FakeHerald:
         if path == "categories":
             return ok(
                 categories=[
-                    dict(r, effective={**GENERAL_STYLE, **r["style"]})
+                    dict(r, effective={**GENERAL_STYLE, **r.get("style", {})})
                     for r in self.settings["categories"]
                 ]
             )
@@ -1017,9 +1055,41 @@ class FakeHerald:
         if path == "cards":
             if method == "GET":
                 return ok(cards=list(self.cards.values()))
+            announce_present = "announce" in body
             speech = body.get("announce")
-            spoken = isinstance(speech, dict) and self.announce_supported
-            rid = speech.get("request_id") if spoken else None
+            if not announce_present:
+                cats = {
+                    r["id"]: r
+                    for r in self.settings.get("categories", [])
+                    if isinstance(r, dict) and isinstance(r.get("id"), str)
+                }
+                raw_cat = body.get("category")
+                cat_id = raw_cat if isinstance(raw_cat, str) and raw_cat in cats else "general"
+                cat_row = cats.get(cat_id) or cats.get("general") or {}
+                if cat_row.get("announce") is True:
+                    speech = True
+            wants_speech = speech is True or isinstance(speech, dict)
+            if wants_speech:
+                if body.get("delivery", "now") != "now":
+                    return fail(400, "bad delivery")
+                speech_opts = {} if speech is True else speech
+                if not any(k in speech_opts for k in ("text", "clip", "audio")):
+                    title_txt = (
+                        body.get("title", "").strip()
+                        if isinstance(body.get("title"), str)
+                        else ""
+                    )
+                    msg_txt = (
+                        body.get("message", "").strip()
+                        if isinstance(body.get("message"), str)
+                        else ""
+                    )
+                    if not title_txt and not msg_txt:
+                        return fail(400, "text is empty")
+            else:
+                speech_opts = None
+            spoken = speech_opts is not None and self.announce_supported
+            rid = speech_opts.get("request_id") if spoken else None
             key = body.get("id") or rid or uuid4().hex[:16]
             row = {
                 "id": key,
@@ -1034,12 +1104,16 @@ class FakeHerald:
             if body.get("buttons") and "max_card_buttons" in self.flags:
                 reply["event_seq"] = len(self.events)
             if spoken:
-                duplicate = rid in self.jobs
-                job = self.jobs.setdefault(rid, str(uuid4()))
+                duplicate = rid is not None and rid in self.jobs
+                job = (
+                    self.jobs.setdefault(rid, str(uuid4()))
+                    if rid is not None
+                    else str(uuid4())
+                )
                 reply["announce"] = dict(ok=True, job=job)
                 if duplicate:
                     reply["announce"].update(duplicate=True, outcome="played")
-                if speech.get("timing") != "now":
+                if speech_opts.get("timing") != "now":
                     reply["state"] = "pending_voice"
             if (method, path) in self.drops:
                 self.drops.remove((method, path))

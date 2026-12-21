@@ -242,6 +242,17 @@ final class TvControl {
                 || !Objects.equals(prev.get("label"), next.get("label"));
     }
 
+    static Map<String, Object> musicVolumeStatus(int volume, int max, boolean muted) {
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        if (max > 0) {
+            int clamped = Math.max(0, Math.min(max, volume));
+            out.put("stream_music_volume", clamped);
+            out.put("stream_music_max", max);
+        }
+        out.put("stream_music_muted", muted);
+        return out;
+    }
+
     static String sha256Hex16(byte[] data) {
         if (data == null) throw new IllegalArgumentException("data must not be null");
         try {

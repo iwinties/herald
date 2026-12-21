@@ -163,6 +163,7 @@ AUDIO_REASONS = SAFE_ERRORS | {
     "media unavailable",
     "media too large",
     "path not allowed",
+    "unavailable",
     "unsupported",
 }
 PLAYBACK = ("played", "stopped", "error")
@@ -190,7 +191,11 @@ class Announcement:
         duplicate = reply.get("duplicate") is True
         if reply.get("ok") is not True:
             reason = reply.get("error")
-            status = "skipped" if reason == "quiet hours" else "failed"
+            status = (
+                "skipped"
+                if reason in ("quiet hours", "quiet", "privacy", "dnd")
+                else "failed"
+            )
         elif duplicate or reply.get("skipped"):
             status, reason = "skipped", "duplicate" if duplicate else reply["skipped"]
         else:

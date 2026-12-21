@@ -1,10 +1,9 @@
 # Herald webOS Installer
 
-Home Assistant App/Add-on for discovering LG webOS TVs on your LAN, syncing and decrypting Developer Mode SSH keys, automatically renewing LG's 999-hour Developer Mode session timer every 24 hours, supporting rooted `webosbrew` Homebrew Channel elevation and `init.d` boot persistence, and sideloading or updating Herald `.ipk` packages right from the Home Assistant sidebar via Ingress.
+Install or update Herald on an LG TV running **webOS TV 22 or later**. The TV app is in Preview.
 
-- **Zero external npm dependencies:** Clean-room pure Node.js (`>= 20`) + standard OpenSSH (`ssh`/`sftp`) and zero-CDN Ingress Web Wizard.
-- **Developer Mode renewal** runs in the background while the installer is running. The add-on starts automatically after Home Assistant restarts.
-- **Automatic TV updates** are on by default for eligible new and existing TVs. Keep the installer running for daily updates, including published prereleases. Choose **Turn off** for any TV you want to update manually.
-- **Rooted Homebrew Channel ready:** One-click `elevate-service` and `/var/lib/webosbrew/init.d/herald-receiver` setup over SSH port `22`.
+Use the **Developer Mode** app on your TV, or connect through Homebrew Channel if your TV is rooted. Keep the installer running to renew Developer Mode every 24 hours by default.
 
-See [DOCS.md](DOCS.md) for full setup and troubleshooting instructions.
+[Set up your TV](DOCS.md#prerequisites) · [Install Herald](DOCS.md#usage) · [Manage updates](DOCS.md#automatic-tv-updates)
+
+Keep the add-on running to check for updates daily, including published prereleases. To update a TV manually, choose **Turn off** beside it under **Automatic TV updates**.

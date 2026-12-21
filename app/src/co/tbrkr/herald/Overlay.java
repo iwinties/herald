@@ -2171,7 +2171,7 @@ final class Overlay implements CardBoard.Display {
             Window w = windows.get(e.spec.id);
             int[] edges = w.view.insets;
             int[] requested = outerSize(w.view, edges);
-            int[] fixed = (w.owner || cards.reading(e)) && w.presented != null
+            int[] fixed = (w.owner || cards.reading(e)) && w.presented != null && w.presented.full == 0
                     ? new int[]{Math.round(w.presented.x) - edges[0], Math.round(w.presented.y) - edges[1]} : null;
             SafePlacement area = new SafePlacement(size.x, size.y, insets, cards.safeArea(), occupied);
             int[] r = area.place(w.view.placement, requested, null, fixed, false);

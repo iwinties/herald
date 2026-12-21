@@ -10,8 +10,9 @@ Choose the TV first. A device or its notification entity is enough. For a ready-
 |---|---|
 | Show card | **Camera and media** for a feed, **Buttons and replies** for controls, **When to show** / **Maximum wait** for deferred delivery (TV Pro), **Speak this card** for speech |
 | Show camera monitor | **Playback and rotation** for timing, **Buttons and replies** for controls |
-| Choose viewing mode / Update viewing context | Explicit TV target required (`0.11.0`, Samsung `0.4.0`, LG `0.2.0`; TV Pro). Pick `mode` (`normal`, `auto`, `cinema`, `gaming`, `guest`, `night`) and optional `exit_guest`, or publish source entities / explicit `playback`, `source` or `presence` with `ttl_s`. |
-| Select Quick Controls panel | Explicit TV target and saved `panel_id` (`0.11.0`, Samsung `0.4.0`, LG `0.2.0`; TV Pro) |
+| Choose viewing mode / Update viewing context | Explicit TV target (`viewing_v1`, TV Pro). Pick `mode` (`normal`, `auto`, `cinema`, `gaming`, `guest`, `night`) and optional `exit_guest`, or publish source entities / explicit `playback`, `source`, `presence` with `ttl_s`. |
+| Change TV audio | Explicit TV target (`herald.set_audio`; admin or `POLICY_CONTROL`). Set `volume_tv` (0–100), `chime` or `dnd`, or expand **Attached speaker** for `volume_speaker` and `speaker_at_night` (`always`, `urgent`, `never`) on TVs with a `speaker` output. |
+| Select Quick Controls panel | Explicit TV target and saved `panel_id` (`panels_v1`, TV Pro) |
 | Run a camera tour | Explicit TV target, `tour_id`, `source` (`home_assistant` or `tv`) and `action` (`start`, `pause`, `resume`, `previous`, `next`, `stop`; TV Pro) |
 | Set status chip | **Button and reminders** for interaction, **Timer and countdown** for time, **Tile and state** for live values |
 | Announce | **Voice and language** for speech, **Recorded audio** for a file, **On-screen card** for text |
@@ -30,13 +31,15 @@ For a custom gradient, set `style.surface` to `gradient`, `sweep` or `radial`. A
 
 | When you need to… | Set |
 |---|---|
-| Target one TV | Put its Herald notify entity in `entity_id` or select its device. Viewing, panel selection and tour actions require explicit targets. An untargeted ordinary card or monitor goes to every paired TV. |
+| Target one TV | Pass its Herald notify entity in `entity_id` or select its device. `herald.set_audio`, viewing, panel and tour actions require explicit targets; untargeted cards/monitors go to all paired TVs. |
+| Change TV audio or DND | Call `herald.set_audio` with explicit target(s) and `volume_tv`, `chime`, `dnd`, or (with `speaker` output) `volume_speaker` / `speaker_at_night`. Or use per-TV entities (`announcement_volume`, `speaker_volume`, `announcement_chime`, `speaker_at_night`, `viewing_mode`). |
 | Hold a routine card | For a silent text or still-image card without actions, use `delivery: on_pause` or `next_available` with `wait_s: 120` (TV Pro). [Link playback first](HOME_ASSISTANT.md#viewing-modes). |
 | Choose a mode or supply playback | `herald.set_viewing_mode` uses `mode`. `herald.set_viewing_context` publishes one expiring snapshot. [Setup and examples](HOME_ASSISTANT.md#viewing-modes) |
 | Switch a saved panel | `herald.select_quick_controls_panel` with `panel_id`. [Choose the ID](QUICK_CONTROLS.md#saved-panels) |
 | Run a tour | `herald.run_camera_tour` with `tour_id` and `action`. Choose `source: tv` only for tours saved on that TV. [Camera tours](CAMERAS.md#saved-camera-tours) |
-| Target a speaker | Put the Cast media player in `speakers`. Untargeted announcements, sounds and explicitly spoken cards reach every paired TV and configured speaker. |
-| Show and speak a card | Set `announce: true` on `herald.show_card`. The title and message supply the speech. Override it with `announce_text`, or use `announce: false` to silence a speaking category. |
+| Target a speaker or override Cast volume | Put Cast media players in `speakers`. Pass `volume` (`0`–`100`) to temporarily set Cast volume (`volume / 100`) for that call only, restoring the previous level afterward. |
+| Show and speak a card | Set `announce: true` on `herald.show_card`, or omit `announce` in a speaking category (`category.announce: true`; unknown categories fall back to `general`). Override text with `announce_text`, or silence with `announce: false`. Deferred, camera-control and media-only cards automatically send `announce: false`, and inferred category Cast playback fails closed if any targeted TV is in Guest mode or unreadable. |
+| Bypass quiet viewing or DND | Set `urgent: true` (or use `doorbell` / `high` / `critical` on spoken cards) to bypass default Cinema/Gaming/Night (`quiet`) and DND (`dnd`). Guest (`privacy`) silences all audio. |
 | Change speech timing | On a spoken card, `announce_timing: now` shows the card immediately. Use `with_voice` to show it when speech starts. |
 | Play a recording | Supply one of `message`, `media` or base64 `audio` to `herald.announce`. For a sound without the announcement chime, use `herald.play_sound`. |
 | Change the voice or chime | Set `tts` for a single call, or [configure a shared voice](VOICE.md). Set `chime: false` for a silent introduction. |
@@ -116,4 +119,4 @@ response_variable: herald_diag
 Share only the nested `diagnostics` object for the affected TV after reviewing it.
 
 - For slow video, compare Home Assistant preparation time with the TV’s first-frame time and `receiver_diagnostics.media_attempts[].stages_ms`. A missing still may mean the snapshot was stale or live video arrived first.
-- For a missed announcement, check which targets accepted it, any skip reasons and whether a target reported playback.
+- For a missed announcement, check target acceptance, skip reasons (`quiet`, `dnd`, `privacy`, `quiet hours`, `duplicate`, `unavailable` — all recorded under `skipped`, not `failed`) and playback receipts. Inspect `status.viewing_mode`, `viewing_selection`, `last_audio` and Android `status.tv.stream_music_*` to see whether a mode, DND or TV mute silenced output.

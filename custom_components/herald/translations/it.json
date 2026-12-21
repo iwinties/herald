@@ -1,5 +1,54 @@
 {
   "title": "Herald",
+  "entity": {
+    "number": {
+      "announcement_volume": {
+        "name": "Volume annunci"
+      },
+      "speaker_volume": {
+        "name": "Volume altoparlante"
+      }
+    },
+    "switch": {
+      "announcement_chime": {
+        "name": "Segnale acustico annunci"
+      }
+    },
+    "select": {
+      "speaker_at_night": {
+        "name": "Altoparlante di notte",
+        "state": {
+          "always": "Sempre",
+          "urgent": "Solo urgenti",
+          "never": "Mai"
+        }
+      },
+      "viewing_mode": {
+        "name": "Modalità di visione",
+        "state": {
+          "normal": "Normale",
+          "auto": "Automatico",
+          "cinema": "Cinema",
+          "gaming": "Gioco",
+          "guest": "Ospite",
+          "night": "Notte"
+        }
+      }
+    },
+    "sensor": {
+      "viewing_mode": {
+        "name": "Modalità di visione",
+        "state": {
+          "normal": "Normale",
+          "auto": "Automatico",
+          "cinema": "Cinema",
+          "gaming": "Gioco",
+          "guest": "Ospite",
+          "night": "Notte"
+        }
+      }
+    }
+  },
   "services": {
     "set_viewing_mode": {
       "name": "Scegli modalità di visione",
@@ -17,6 +66,43 @@
         "exit_guest": {
           "name": "Esci da Ospite",
           "description": "Attiva solo per uscire intenzionalmente dalla visione privata."
+        }
+      }
+    },
+    "set_audio": {
+      "name": "Modifica audio della TV",
+      "description": "Solo per TV selezionate esplicitamente. Aggiorna il volume degli annunci, il segnale acustico, Non disturbare o le impostazioni dell’altoparlante collegato.",
+      "fields": {
+        "device_id": {
+          "name": "TV"
+        },
+        "entity_id": {
+          "name": "Entità TV"
+        },
+        "volume_tv": {
+          "name": "Volume annunci sulla TV",
+          "description": "Livello del volume degli annunci sulla TV (da 0 a 100)."
+        },
+        "chime": {
+          "name": "Segnale acustico annunci",
+          "description": "Riproduce un segnale acustico prima degli annunci vocali sulla TV."
+        },
+        "dnd": {
+          "name": "Non disturbare",
+          "description": "Silenzia schede e annunci non urgenti sulla TV."
+        },
+        "volume_speaker": {
+          "name": "Volume annunci sull’altoparlante",
+          "description": "Livello del volume degli annunci sull’altoparlante collegato alla TV (da 0 a 100)."
+        },
+        "speaker_at_night": {
+          "name": "Altoparlante di notte",
+          "description": "Quando l’altoparlante collegato alla TV può riprodurre durante gli orari notturni."
+        }
+      },
+      "sections": {
+        "speaker": {
+          "name": "Altoparlante collegato"
         }
       }
     },

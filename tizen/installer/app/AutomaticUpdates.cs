@@ -20,6 +20,7 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
 {
     private readonly object _gate = new();
     private readonly string _file = Path.Combine(profiles.DataDir, "automatic-updates.json");
+    private readonly Func<SdbAuthKey> _sdbAuthKeyProvider = SdbAuthKeyStore.CreateLazyProvider(profiles.DataDir);
     private const int MaxTvs = 50;
     private DateTimeOffset _nextDiscovery;
     private const string Disabled = "disabled";
@@ -159,7 +160,8 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
         if (remaining.Count == 0) return;
         var found = discover != null ? await discover(ct).ConfigureAwait(false) :
             await TvDiscovery.ScanAsync(TimeSpan.FromSeconds(3), options.DefaultRestPort, options.DefaultHeraldPort,
-                options.DefaultSdbPort, probeSdb: false, requiredApiVersion: null, ct: ct).ConfigureAwait(false);
+                options.DefaultSdbPort, probeSdb: false, requiredApiVersion: null, ct: ct,
+                sdbAuthKeyProvider: _sdbAuthKeyProvider).ConfigureAwait(false);
         foreach (var candidate in found)
         {
             ct.ThrowIfCancellationRequested();
@@ -169,7 +171,9 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
             try
             {
                 var device = await TvDiscovery.ProbeHostAsync(candidate.Ip, options.DefaultRestPort,
-                    options.DefaultHeraldPort, options.DefaultSdbPort, probeSdb: true, ct: ct).ConfigureAwait(false);
+                    options.DefaultHeraldPort, options.DefaultSdbPort, probeSdb: true,
+                    localLanAddresses: null, requiredApiVersion: null, ct: ct,
+                    sdbAuthKeyProvider: _sdbAuthKeyProvider).ConfigureAwait(false);
                 if (device.Duid is not { Length: > 0 } duid || !remaining.Contains(duid) ||
                     !Eligible(device.HeraldInfo, device.PlatformVersion) ||
                     device.HeraldInfo!.CertSha256 != running.CertSha256) continue;
@@ -187,7 +191,8 @@ internal sealed class AutomaticUpdates(WebWizardOptions options, CertificateProf
         if (!Official)
             throw new InvalidDataException("Automatic updates require the official Herald repository.");
         var target = await TvDiscovery.ProbeHostAsync(tv, options.DefaultRestPort, options.DefaultHeraldPort,
-            options.DefaultSdbPort, probeSdb: true, ct: ct).ConfigureAwait(false);
+            options.DefaultSdbPort, probeSdb: true, localLanAddresses: null, requiredApiVersion: null, ct: ct,
+            sdbAuthKeyProvider: _sdbAuthKeyProvider).ConfigureAwait(false);
         if (target.HeraldInfo is not { } info ||
             string.IsNullOrWhiteSpace(target.Duid)) throw new IOException("Open Herald on the TV and check Developer Mode.");
         if (!Eligible(info, target.PlatformVersion))

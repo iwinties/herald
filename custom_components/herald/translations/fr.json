@@ -1,5 +1,54 @@
 {
   "title": "Herald",
+  "entity": {
+    "number": {
+      "announcement_volume": {
+        "name": "Volume des annonces"
+      },
+      "speaker_volume": {
+        "name": "Volume du haut-parleur"
+      }
+    },
+    "switch": {
+      "announcement_chime": {
+        "name": "Carillon d’annonce"
+      }
+    },
+    "select": {
+      "speaker_at_night": {
+        "name": "Haut-parleur la nuit",
+        "state": {
+          "always": "Toujours",
+          "urgent": "Urgent uniquement",
+          "never": "Jamais"
+        }
+      },
+      "viewing_mode": {
+        "name": "Mode de visionnage",
+        "state": {
+          "normal": "Normal",
+          "auto": "Automatique",
+          "cinema": "Cinéma",
+          "gaming": "Jeu",
+          "guest": "Invité",
+          "night": "Nuit"
+        }
+      }
+    },
+    "sensor": {
+      "viewing_mode": {
+        "name": "Mode de visionnage",
+        "state": {
+          "normal": "Normal",
+          "auto": "Automatique",
+          "cinema": "Cinéma",
+          "gaming": "Jeu",
+          "guest": "Invité",
+          "night": "Nuit"
+        }
+      }
+    }
+  },
   "services": {
     "set_viewing_mode": {
       "name": "Choisir le mode de visionnage",
@@ -17,6 +66,43 @@
         "exit_guest": {
           "name": "Quitter le mode Invité",
           "description": "Activez cette option uniquement pour quitter volontairement le visionnage privé."
+        }
+      }
+    },
+    "set_audio": {
+      "name": "Modifier l’audio du téléviseur",
+      "description": "Cibles TV explicites uniquement. Met à jour le volume des annonces, le carillon, Ne pas déranger ou les réglages du haut-parleur connecté.",
+      "fields": {
+        "device_id": {
+          "name": "Téléviseurs"
+        },
+        "entity_id": {
+          "name": "Entités TV"
+        },
+        "volume_tv": {
+          "name": "Volume des annonces sur le téléviseur",
+          "description": "Niveau sonore des annonces sur le téléviseur (de 0 à 100)."
+        },
+        "chime": {
+          "name": "Carillon d’annonce",
+          "description": "Joue un carillon avant les annonces vocales sur le téléviseur."
+        },
+        "dnd": {
+          "name": "Ne pas déranger",
+          "description": "Rend silencieux les cartes et annonces non urgentes sur le téléviseur."
+        },
+        "volume_speaker": {
+          "name": "Volume des annonces sur le haut-parleur",
+          "description": "Niveau sonore des annonces sur le haut-parleur connecté au téléviseur (de 0 à 100)."
+        },
+        "speaker_at_night": {
+          "name": "Haut-parleur la nuit",
+          "description": "Indique quand le haut-parleur connecté au téléviseur peut jouer pendant les horaires de nuit."
+        }
+      },
+      "sections": {
+        "speaker": {
+          "name": "Haut-parleur connecté"
         }
       }
     },

@@ -25,7 +25,7 @@ public sealed record CliRuntimeOptions
 /// </summary>
 public static class CliCommandRouter
 {
-    public const string AppVersion = "0.1.2";
+    public const string AppVersion = "0.1.3";
     public const string DefaultAppId = "co.tbrkr.herald.tv";
     public const string DefaultPackageId = "co.tbrkr.herald";
 
@@ -123,6 +123,8 @@ public static class CliCommandRouter
         int heraldPort = ParsePort(opts.GetOption("herald-port"), TvDiscovery.DefaultHeraldPort);
         int sdbPort = ParsePort(opts.GetOption("sdb-port"), TvDiscovery.DefaultSdbPort);
         string? requiredApi = opts.GetOption("required-api");
+        string dataDir = opts.GetOption("data-dir") ?? ResolveDefaultDataDir();
+        Func<SdbAuthKey> sdbAuth = SdbAuthKeyStore.CreateLazyProvider(dataDir);
 
         IReadOnlyList<string> hostIps = rt.LocalLanIpsOverride ?? TvDiscovery.GetLocalLanAddresses();
         IReadOnlyList<DiscoveredTv> tvs = await TvDiscovery.ScanAsync(
@@ -132,7 +134,8 @@ public static class CliCommandRouter
             sdbPort,
             probeSdb: false,
             requiredApiVersion: requiredApi,
-            ct: ct).ConfigureAwait(false);
+            ct: ct,
+            sdbAuthKeyProvider: sdbAuth).ConfigureAwait(false);
 
         if (json)
         {
@@ -172,6 +175,8 @@ public static class CliCommandRouter
         int heraldPort = ParsePort(opts.GetOption("herald-port"), TvDiscovery.DefaultHeraldPort);
         int sdbPort = ParsePort(opts.GetOption("sdb-port"), TvDiscovery.DefaultSdbPort);
         string? requiredApi = opts.GetOption("required-api");
+        string dataDir = opts.GetOption("data-dir") ?? ResolveDefaultDataDir();
+        Func<SdbAuthKey> sdbAuth = SdbAuthKeyStore.CreateLazyProvider(dataDir);
 
         IReadOnlyList<string> hostIps = rt.LocalLanIpsOverride ?? TvDiscovery.GetLocalLanAddresses();
         DiscoveredTv tv = await TvDiscovery.ProbeHostAsync(
@@ -182,7 +187,8 @@ public static class CliCommandRouter
             probeSdb: true,
             localLanAddresses: hostIps,
             requiredApiVersion: requiredApi,
-            ct: ct).ConfigureAwait(false);
+            ct: ct,
+            sdbAuthKeyProvider: sdbAuth).ConfigureAwait(false);
 
         if (json)
         {
@@ -302,7 +308,8 @@ public static class CliCommandRouter
         }
         else if (!string.IsNullOrWhiteSpace(tvIp))
         {
-            await using var sdb = new SdbClient(tvIp.Trim(), sdbPort);
+            Func<SdbAuthKey> sdbAuth = SdbAuthKeyStore.CreateLazyProvider(dataDir);
+            await using var sdb = new SdbClient(tvIp.Trim(), sdbPort, authKeyProvider: sdbAuth);
             await sdb.ConnectAsync(ct).ConfigureAwait(false);
             duid = await sdb.GetDuidAsync(ct).ConfigureAwait(false);
         }
@@ -598,9 +605,11 @@ public static class CliCommandRouter
         string tvIp = RequireOption(opts, "tv");
         string appId = opts.GetOption("app-id") ?? DefaultAppId;
         int sdbPort = ParsePort(opts.GetOption("sdb-port"), SdbClient.DefaultPort);
+        string dataDir = opts.GetOption("data-dir") ?? ResolveDefaultDataDir();
+        Func<SdbAuthKey> sdbAuth = SdbAuthKeyStore.CreateLazyProvider(dataDir);
         bool json = opts.HasFlag("json");
 
-        await using var sdb = new SdbClient(tvIp, sdbPort);
+        await using var sdb = new SdbClient(tvIp, sdbPort, authKeyProvider: sdbAuth);
         await sdb.ConnectAsync(ct).ConfigureAwait(false);
         int? pid = await sdb.LaunchAppAsync(appId, ct).ConfigureAwait(false);
 
@@ -624,9 +633,11 @@ public static class CliCommandRouter
         string tvIp = RequireOption(opts, "tv");
         string pkgId = opts.GetOption("pkg-id") ?? DefaultPackageId;
         int sdbPort = ParsePort(opts.GetOption("sdb-port"), SdbClient.DefaultPort);
+        string dataDir = opts.GetOption("data-dir") ?? ResolveDefaultDataDir();
+        Func<SdbAuthKey> sdbAuth = SdbAuthKeyStore.CreateLazyProvider(dataDir);
         bool json = opts.HasFlag("json");
 
-        await using var sdb = new SdbClient(tvIp, sdbPort);
+        await using var sdb = new SdbClient(tvIp, sdbPort, authKeyProvider: sdbAuth);
         await sdb.ConnectAsync(ct).ConfigureAwait(false);
         SdbInstallResult result = await sdb.UninstallPackageAsync(pkgId, cancellationToken: ct).ConfigureAwait(false);
 

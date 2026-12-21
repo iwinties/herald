@@ -152,7 +152,7 @@ public static class SdbErrorCatalog
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex Text11812Regex = new(
-        @"check certificate error|non[\s-]*trusted certificate",
+        @"check certificate error|non[\s-]*trusted certificate|invalid format of certificate in signature",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private static readonly Regex ExplicitErrorWordRegex = new(
@@ -251,7 +251,9 @@ public static class SdbErrorCatalog
         ErrorCategory: CategoryCertificateOrAccountMismatch,
         UserGuidance: "Samsung TV rejected the distributor certificate ([118, -12] / 118012). " +
                       "Ensure your Samsung certificate profile includes this TV's exact DUID, " +
-                      "was minted with a valid Samsung Account, has not expired, and (on Tizen 4.0 and older TVs) " +
+                      "was minted with a valid Samsung Account, has not expired, " +
+                      "the TV's date and time are set accurately (a TV clock reset to 1970 causes certificate rejection), " +
+                      "and (on Tizen 4.0 and older TVs) " +
                       "includes a matching device-profile.xml pushed to the TV's sdk_tools directory, then retry.",
         RawOutput: text);
 
@@ -687,6 +689,9 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
     public const long MaxPushFileBytes = 134_217_728; // 128 MiB
     public const int SyncDataMaxChunkBytes = 65536;
     public const int DefaultUnixFileMode = 0x81A4; // S_IFREG | 0644 (33188, POSIX regular file)
+    public const int DefaultConnectAttempts = 3;
+    public const int MaxConnectAttempts = 5;
+    public static readonly TimeSpan DefaultConnectRetryDelay = TimeSpan.FromMilliseconds(400);
 
     private static readonly Regex SafeIdentifierRegex = new(
         @"^[A-Za-z0-9._-]{1,128}$",
@@ -733,6 +738,9 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     private readonly SemaphoreSlim _streamGate = new(1, 1);
+    private readonly Func<SdbAuthKey>? _authKeyProvider;
+    private readonly int _connectAttempts;
+    private readonly TimeSpan _connectRetryDelay;
     private TcpClient? _tcp;
     private NetworkStream? _networkStream;
     private uint _nextLocalId;
@@ -742,7 +750,10 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         string host,
         int port = DefaultPort,
         TimeSpan? controlTimeout = null,
-        TimeSpan? installTimeout = null)
+        TimeSpan? installTimeout = null,
+        Func<SdbAuthKey>? authKeyProvider = null,
+        int connectAttempts = DefaultConnectAttempts,
+        TimeSpan? connectRetryDelay = null)
     {
         if (string.IsNullOrWhiteSpace(host))
         {
@@ -754,11 +765,29 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
             throw new ArgumentOutOfRangeException(nameof(port), "Port must be between 1 and 65535.");
         }
 
+        if (connectAttempts is < 1 or > MaxConnectAttempts)
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(connectAttempts),
+                $"Connect attempts must be between 1 and {MaxConnectAttempts}.");
+        }
+
+        TimeSpan effectiveRetryDelay = connectRetryDelay ?? DefaultConnectRetryDelay;
+        if (effectiveRetryDelay < TimeSpan.Zero || effectiveRetryDelay > TimeSpan.FromSeconds(2))
+        {
+            throw new ArgumentOutOfRangeException(
+                nameof(connectRetryDelay),
+                "Connect retry delay must be between 0 and 2 seconds.");
+        }
+
         Host = host.Trim();
         Port = port;
         ControlTimeout = controlTimeout ?? TimeSpan.FromSeconds(10);
         InstallTimeout = installTimeout ?? TimeSpan.FromSeconds(120);
         NegotiatedMaxData = SdbProtocol.MaxData;
+        _authKeyProvider = authKeyProvider;
+        _connectAttempts = connectAttempts;
+        _connectRetryDelay = effectiveRetryDelay;
     }
 
     public string Host { get; }
@@ -819,8 +848,20 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         }
     }
 
+    private sealed class TransientConnectDropException : Exception
+    {
+        public TransientConnectDropException(SdbException sdbException)
+            : base(sdbException.Message, sdbException)
+        {
+            SdbException = sdbException;
+        }
+
+        public SdbException SdbException { get; }
+    }
+
     /// <summary>
-    /// Connects over TCP to the TV's SDB daemon and completes the <c>CNXN</c> handshake.
+    /// Connects over TCP to the TV's SDB daemon and completes the <c>CNXN</c> (and optional RSA <c>AUTH</c>) handshake.
+    /// Retries transient mid-handshake drops within the single <see cref="ControlTimeout"/> budget.
     /// </summary>
     public async Task ConnectAsync(CancellationToken cancellationToken = default)
     {
@@ -831,13 +872,44 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
         }
 
         using CancellationTokenSource timeoutCts = CreateLinkedTimeout(ControlTimeout, cancellationToken);
+        for (int attempt = 1; attempt <= _connectAttempts; attempt++)
+        {
+            try
+            {
+                await ConnectOnceAsync(timeoutCts.Token, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+            catch (TransientConnectDropException ex)
+            {
+                if (attempt >= _connectAttempts || timeoutCts.IsCancellationRequested)
+                {
+                    throw ex.SdbException;
+                }
+
+                if (_connectRetryDelay > TimeSpan.Zero)
+                {
+                    try
+                    {
+                        await Task.Delay(_connectRetryDelay, timeoutCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        throw ex.SdbException;
+                    }
+                }
+            }
+        }
+    }
+
+    private async Task ConnectOnceAsync(CancellationToken timeoutToken, CancellationToken callerToken)
+    {
         var tcp = new TcpClient { NoDelay = true };
 
         try
         {
             try
             {
-                await tcp.ConnectAsync(Host, Port, timeoutCts.Token).ConfigureAwait(false);
+                await tcp.ConnectAsync(Host, Port, timeoutToken).ConfigureAwait(false);
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionRefused)
             {
@@ -846,7 +918,14 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
                     "Host PC IP is set to this host's LAN IP, and the TV was fully rebooted (hold Power 5 s).",
                     innerException: ex);
             }
-            catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+            catch (SocketException ex) when (IsTransientConnectSocketError(ex.SocketErrorCode))
+            {
+                throw new TransientConnectDropException(new SdbException(
+                    $"TV at {Host}:{Port} reset the SDB connection during TCP connect. " +
+                    "Verify Developer Mode is ON, Host PC IP matches this machine's LAN IP, and no other SDB client is connected.",
+                    innerException: ex));
+            }
+            catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
             {
                 throw new SdbException(
                     $"Timed out connecting to SDB at {Host}:{Port} after {ControlTimeout.TotalSeconds:0.#}s. " +
@@ -862,34 +941,56 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
                 (uint)SdbProtocol.MaxData,
                 cnxnPayload);
 
-            await SdbProtocol.WriteMessageAsync(stream, cnxn, timeoutCts.Token).ConfigureAwait(false);
+            try
+            {
+                await SdbProtocol.WriteMessageAsync(stream, cnxn, timeoutToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (IsTransientHandshakeIoException(ex))
+            {
+                throw new TransientConnectDropException(new SdbException(
+                    $"TV at {Host}:{Port} closed the SDB connection immediately during CNXN handshake. " +
+                    "This usually means Developer Mode is OFF, Host PC IP on the TV does not match this machine's LAN IP, " +
+                    "another SDB client is already connected, or the TV needs a full reboot.",
+                    innerException: ex));
+            }
+            catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
+            {
+                throw new SdbException(
+                    $"Timed out during SDB CNXN handshake with {Host}:{Port} after {ControlTimeout.TotalSeconds:0.#}s.",
+                    innerException: ex);
+            }
 
             SdbMessage? reply;
             try
             {
-                reply = await SdbProtocol.ReadMessageAsync(stream, timeoutCts.Token).ConfigureAwait(false);
+                reply = await SdbProtocol.ReadMessageAsync(stream, timeoutToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (ex is EndOfStreamException or IOException or SocketException)
+            catch (Exception ex) when (IsTransientHandshakeIoException(ex))
             {
-                throw new SdbException(
+                throw new TransientConnectDropException(new SdbException(
                     $"TV at {Host}:{Port} closed the SDB connection immediately during CNXN handshake. " +
                     "This usually means Developer Mode is OFF, Host PC IP on the TV does not match this machine's LAN IP, " +
                     "another SDB client is already connected, or the TV needs a full reboot.",
+                    innerException: ex));
+            }
+            catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
+            {
+                throw new SdbException(
+                    $"Timed out waiting for SDB CNXN response from {Host}:{Port} after {ControlTimeout.TotalSeconds:0.#}s.",
                     innerException: ex);
             }
 
             if (reply is null)
             {
-                throw new SdbException(
+                throw new TransientConnectDropException(new SdbException(
                     $"TV at {Host}:{Port} dropped the SDB connection immediately without sending CNXN. " +
                     "Verify Developer Mode is ON, Host PC IP on the TV matches this machine's LAN IP, " +
-                    "and the TV was fully rebooted after saving Developer Mode settings.");
+                    "and the TV was fully rebooted after saving Developer Mode settings."));
             }
 
             if (reply.Command == SdbCommand.AUTH)
             {
-                throw new SdbException(
-                    $"TV at {Host}:{Port} requested SDB AUTH which is unsupported on standard consumer TV Developer Mode.");
+                reply = await HandleAuthHandshakeAsync(stream, reply, timeoutToken, callerToken).ConfigureAwait(false);
             }
 
             if (reply.Command != SdbCommand.CNXN)
@@ -910,6 +1011,136 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
             tcp.Dispose();
             throw;
         }
+    }
+
+    private async Task<SdbMessage> HandleAuthHandshakeAsync(
+        NetworkStream stream,
+        SdbMessage initialAuth,
+        CancellationToken timeoutToken,
+        CancellationToken callerToken)
+    {
+        if (_authKeyProvider is null)
+        {
+            throw new SdbException(
+                $"TV at {Host}:{Port} requested SDB RSA AUTH, but no SDB authentication key provider was configured.");
+        }
+
+        using SdbAuthKey authKey = _authKeyProvider()
+            ?? throw new SdbException(
+                $"TV at {Host}:{Port} requested SDB RSA AUTH, but the configured SDB authentication key provider returned null.");
+
+        bool signatureSent = false;
+        bool publicKeySent = false;
+        int authRounds = 0;
+        SdbMessage reply = initialAuth;
+
+        while (reply.Command == SdbCommand.AUTH)
+        {
+            if (++authRounds > SdbProtocol.MaxAuthRounds)
+            {
+                throw new SdbException(
+                    $"TV at {Host}:{Port} exceeded the maximum SDB RSA AUTH rounds ({SdbProtocol.MaxAuthRounds}). " +
+                    "Check the TV screen for a debugging authorization prompt, approve it, and retry.");
+            }
+
+            if (reply.Arg0 != SdbProtocol.AuthToken)
+            {
+                throw new SdbException(
+                    $"TV at {Host}:{Port} sent unexpected SDB AUTH subtype {reply.Arg0} (expected AUTH_TOKEN={SdbProtocol.AuthToken}). " +
+                    "Check the TV screen for a debugging authorization prompt or verify Developer Mode settings.");
+            }
+
+            if (reply.Payload.Length != SdbProtocol.AuthTokenLength)
+            {
+                throw new InvalidDataException(
+                    $"TV at {Host}:{Port} sent malformed SDB AUTH_TOKEN of {reply.Payload.Length} bytes (expected {SdbProtocol.AuthTokenLength}).");
+            }
+
+            SdbMessage outgoing;
+            if (!signatureSent)
+            {
+                byte[] signature = authKey.SignToken(reply.Payload);
+                outgoing = new SdbMessage(SdbCommand.AUTH, SdbProtocol.AuthSignature, 0, signature);
+                signatureSent = true;
+            }
+            else if (!publicKeySent)
+            {
+                byte[] pubKeyPayload = authKey.EncodePublicKeyPayload();
+                outgoing = new SdbMessage(SdbCommand.AUTH, SdbProtocol.AuthRsaPublicKey, 0, pubKeyPayload);
+                publicKeySent = true;
+            }
+            else
+            {
+                throw new SdbException(
+                    $"TV at {Host}:{Port} rejected SDB RSA AUTH signature and public key. " +
+                    "Approve the debugging authorization prompt on the TV screen and retry.");
+            }
+
+            try
+            {
+                await SdbProtocol.WriteMessageAsync(stream, outgoing, timeoutToken).ConfigureAwait(false);
+                SdbMessage? next = await SdbProtocol.ReadMessageAsync(stream, timeoutToken).ConfigureAwait(false);
+                if (next is null)
+                {
+                    throw new SdbException(publicKeySent
+                        ? $"TV at {Host}:{Port} closed the SDB connection after receiving the host RSA public key. " +
+                          "Check the TV screen for a debugging authorization prompt, approve it, and retry."
+                        : $"TV at {Host}:{Port} closed the SDB connection during RSA AUTH handshake. " +
+                          "Verify Developer Mode is ON and approve any authorization prompt on the TV screen.");
+                }
+
+                reply = next;
+            }
+            catch (SdbException)
+            {
+                throw;
+            }
+            catch (InvalidDataException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException ex) when (!callerToken.IsCancellationRequested)
+            {
+                throw new SdbException(publicKeySent
+                    ? $"Timed out waiting for TV at {Host}:{Port} to accept the SDB RSA public key. " +
+                      "Approve the debugging authorization prompt on the TV screen and retry."
+                    : $"Timed out during SDB RSA AUTH handshake with {Host}:{Port}.",
+                    innerException: ex);
+            }
+            catch (Exception ex) when (ex is EndOfStreamException or IOException or SocketException)
+            {
+                throw new SdbException(publicKeySent
+                    ? $"TV at {Host}:{Port} disconnected while waiting for SDB RSA public key approval. " +
+                      "Approve the debugging authorization prompt on the TV screen and retry."
+                    : $"TV at {Host}:{Port} disconnected during SDB RSA AUTH handshake.",
+                    innerException: ex);
+            }
+        }
+
+        return reply;
+    }
+
+    private static bool IsTransientConnectSocketError(SocketError code) =>
+        code is SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown;
+
+    private static bool IsTransientHandshakeIoException(Exception ex)
+    {
+        if (ex is InvalidDataException)
+        {
+            return false;
+        }
+
+        if (ex is SocketException sockEx)
+        {
+            return IsTransientConnectSocketError(sockEx.SocketErrorCode);
+        }
+
+        if (ex is IOException && ex.InnerException is SocketException innerSock)
+        {
+            return IsTransientConnectSocketError(innerSock.SocketErrorCode);
+        }
+
+        return ex is EndOfStreamException or IOException;
     }
 
     /// <summary>
@@ -1006,15 +1237,14 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Attempts to read the TV's DUID via <c>shell:0 getduid</c> without throwing when unavailable.
+    /// Attempts to read the TV's DUID via <c>shell:0 getduid</c> (up to 2 attempts) without throwing when unavailable.
     /// </summary>
     internal async Task<string?> TryGetDuidViaShellAsync(CancellationToken cancellationToken = default)
     {
         try
         {
-            string output = await RunShellAsync("0 getduid", onOutput: null, ControlTimeout, cancellationToken)
-                .ConfigureAwait(false);
-            return ParseDuidOutput(output);
+            (string? parsed, _) = await QueryDuidViaShellWithRetryAsync(cancellationToken).ConfigureAwait(false);
+            return parsed;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -1027,7 +1257,7 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
     }
 
     /// <summary>
-    /// Returns the TV's DUID from <c>capability</c>, falling back to <c>shell:0 getduid</c> when omitted.
+    /// Returns the TV's DUID from <c>capability</c>, falling back to <c>shell:0 getduid</c> (up to 2 attempts) when omitted.
     /// </summary>
     public async Task<string> GetDuidAsync(CancellationToken cancellationToken = default)
     {
@@ -1037,17 +1267,43 @@ public sealed class SdbClient : IAsyncDisposable, IDisposable
             return caps.Duid.Trim();
         }
 
-        string output = await RunShellAsync("0 getduid", onOutput: null, ControlTimeout, cancellationToken)
+        (string? parsed, string lastOutput) = await QueryDuidViaShellWithRetryAsync(cancellationToken)
             .ConfigureAwait(false);
-
-        string? parsed = ParseDuidOutput(output);
-        if (string.IsNullOrWhiteSpace(parsed))
+        if (!string.IsNullOrWhiteSpace(parsed))
         {
-            throw new SdbException(
-                $"Unable to determine TV DUID from SDB capability or '0 getduid' (output: '{output.Trim()}').");
+            return parsed;
         }
 
-        return parsed;
+        throw new SdbException(
+            $"Unable to determine TV DUID from SDB capability or '0 getduid' (output: '{lastOutput.Trim()}').");
+    }
+
+    private async Task<(string? Duid, string LastOutput)> QueryDuidViaShellWithRetryAsync(
+        CancellationToken cancellationToken)
+    {
+        string lastOutput = string.Empty;
+        const int maxDuidAttempts = 2;
+        for (int attempt = 1; attempt <= maxDuidAttempts; attempt++)
+        {
+            lastOutput = await RunShellAsync("0 getduid", onOutput: null, ControlTimeout, cancellationToken)
+                .ConfigureAwait(false);
+
+            string? parsed = ParseDuidOutput(lastOutput);
+            if (!string.IsNullOrWhiteSpace(parsed))
+            {
+                return (parsed, lastOutput);
+            }
+
+            if (attempt < maxDuidAttempts)
+            {
+                TimeSpan retryDelay = ControlTimeout < TimeSpan.FromMilliseconds(300)
+                    ? TimeSpan.FromMilliseconds(25)
+                    : TimeSpan.FromMilliseconds(150);
+                await Task.Delay(retryDelay, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        return (null, lastOutput);
     }
 
     /// <summary>

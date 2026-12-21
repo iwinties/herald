@@ -49,7 +49,7 @@ final class AnnounceSpec {
                 : doc.containsKey("duck") ? (Boolean.TRUE.equals(ducks) ? "duck" : "none")
                 : (inheritedFocus == null ? "none" : inheritedFocus);
         duck = !"none".equals(audioFocus);
-        urgent = (boolean) priority;
+        urgent = (boolean) priority || (spokenCard && owner.immediate());
         int sources = 0;
         for (String source : new String[]{"clip","text","audio","url"}) if (doc.containsKey(source)) sources++;
         boolean derived = spokenCard && sources == 0;
@@ -79,7 +79,7 @@ final class AnnounceSpec {
         if (card != null) card.voice = true;
     }
 
-    private AnnounceSpec(String sound, int volume, String audioFocus) {
+    private AnnounceSpec(String sound, int volume, String audioFocus, boolean urgent) {
         spokenCard = false;
         this.volume = volume;
         clip = sound.equals("chime") ? null : sound.substring(5);
@@ -90,13 +90,17 @@ final class AnnounceSpec {
         card = null;
         this.audioFocus = ("duck".equals(audioFocus) || "pause".equals(audioFocus)) ? audioFocus : "none";
         duck = !"none".equals(this.audioFocus);
-        urgent = false;
+        this.urgent = urgent;
     }
 
-    static AnnounceSpec cardSound(String sound, int volume) { return new AnnounceSpec(sound, volume, "none"); }
+    static AnnounceSpec cardSound(String sound, int volume) { return new AnnounceSpec(sound, volume, "none", false); }
 
     static AnnounceSpec cardSound(String sound, int volume, String audioFocus) {
-        return new AnnounceSpec(sound, volume, audioFocus);
+        return new AnnounceSpec(sound, volume, audioFocus, false);
+    }
+
+    static AnnounceSpec cardSound(String sound, int volume, String audioFocus, boolean urgent) {
+        return new AnnounceSpec(sound, volume, audioFocus, urgent);
     }
 
     private static byte[] decode(Object value) {

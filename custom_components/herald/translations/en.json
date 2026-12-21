@@ -1,5 +1,54 @@
 {
   "title": "Herald",
+  "entity": {
+    "number": {
+      "announcement_volume": {
+        "name": "Announcement volume"
+      },
+      "speaker_volume": {
+        "name": "Speaker volume"
+      }
+    },
+    "switch": {
+      "announcement_chime": {
+        "name": "Announcement chime"
+      }
+    },
+    "select": {
+      "speaker_at_night": {
+        "name": "Speaker at night",
+        "state": {
+          "always": "Always",
+          "urgent": "Urgent only",
+          "never": "Never"
+        }
+      },
+      "viewing_mode": {
+        "name": "Viewing mode",
+        "state": {
+          "normal": "Normal",
+          "auto": "Auto",
+          "cinema": "Cinema",
+          "gaming": "Gaming",
+          "guest": "Guest",
+          "night": "Night"
+        }
+      }
+    },
+    "sensor": {
+      "viewing_mode": {
+        "name": "Viewing mode",
+        "state": {
+          "normal": "Normal",
+          "auto": "Auto",
+          "cinema": "Cinema",
+          "gaming": "Gaming",
+          "guest": "Guest",
+          "night": "Night"
+        }
+      }
+    }
+  },
   "services": {
     "set_viewing_mode": {
       "name": "Choose viewing mode",
@@ -17,6 +66,43 @@
         "exit_guest": {
           "name": "Exit Guest",
           "description": "Only enable for a deliberate switch out of private viewing."
+        }
+      }
+    },
+    "set_audio": {
+      "name": "Change TV audio",
+      "description": "Explicit TV targets only. Update TV announcement volume, chime, Do Not Disturb or attached speaker settings.",
+      "fields": {
+        "device_id": {
+          "name": "TVs"
+        },
+        "entity_id": {
+          "name": "TV entities"
+        },
+        "volume_tv": {
+          "name": "TV announcement volume",
+          "description": "Announcement loudness on the TV (0 to 100)."
+        },
+        "chime": {
+          "name": "Announcement chime",
+          "description": "Play a chime before spoken announcements on the TV."
+        },
+        "dnd": {
+          "name": "Do Not Disturb",
+          "description": "Silence non-urgent cards and announcements on the TV."
+        },
+        "volume_speaker": {
+          "name": "Speaker announcement volume",
+          "description": "Announcement loudness on the TV's attached speaker (0 to 100)."
+        },
+        "speaker_at_night": {
+          "name": "Speaker at night",
+          "description": "When the TV's attached speaker may play during night hours."
+        }
+      },
+      "sections": {
+        "speaker": {
+          "name": "Attached speaker"
         }
       }
     },

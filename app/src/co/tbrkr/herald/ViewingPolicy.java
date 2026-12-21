@@ -6,6 +6,7 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -18,6 +19,7 @@ import java.util.function.Predicate;
 final class ViewingPolicy {
     static final String FILE = "viewing-v1.json";
     static final List<String> MODES = Arrays.asList("normal", "auto", "cinema", "gaming", "guest", "night");
+    static final List<String> ALLOW_AUDIO = Arrays.asList("none", "urgent", "all");
     private static final String CLOCK = "(?:[01][0-9]|2[0-3]):[0-5][0-9]";
     private final FreePolicy.Store store;
     private final Entitlements access;
@@ -75,6 +77,10 @@ final class ViewingPolicy {
     private static Api.Failure stale() { return new Api.Failure(409, "stale context"); }
     private static Api.Failure denied() { return new Api.Failure(403, "access denied"); }
 
+    static String defaultAllowAudio(String id) {
+        return "guest".equals(id) ? "none" : "urgent";
+    }
+
     private static List<Map<String,Object>> defaults() {
         List<Map<String,Object>> list = new ArrayList<>();
         for (String id : MODES.subList(2, 6)) {
@@ -82,9 +88,21 @@ final class ViewingPolicy {
             List<Object> zones = new ArrayList<>();
             if (gaming) zones.add(Json.fields("x", 0, "y", 0, "w", 30, "h", 20));
             list.add(Json.fields("id", id, "safe_bottom", cinema ? 18 : 0, "zones", zones,
-                    "private_categories", new ArrayList<>(), "stack", cinema || gaming));
+                    "private_categories", new ArrayList<>(), "stack", cinema || gaming,
+                    "allow_audio", defaultAllowAudio(id)));
         }
         return list;
+    }
+
+    private static List<Map<String,Object>> persistPresets(List<Map<String,Object>> list) {
+        List<Map<String,Object>> out = new ArrayList<>(list.size());
+        for (Map<String,Object> p : list) {
+            Map<String,Object> copy = new LinkedHashMap<>(p);
+            String id = (String) copy.get("id");
+            if (defaultAllowAudio(id).equals(copy.get("allow_audio"))) copy.remove("allow_audio");
+            out.add(copy);
+        }
+        return out;
     }
 
     static void closed(Map<String,Object> doc, String names) {
@@ -118,9 +136,18 @@ final class ViewingPolicy {
         Set<String> ids = new HashSet<>();
         for (Object item : list(value, 4)) {
             Map<String,Object> p = CardSpec.object(item, "viewing");
-            closed(p, "id safe_bottom zones private_categories stack panel_id");
+            closed(p, "id safe_bottom zones private_categories stack panel_id allow_audio");
             String id = mode(p.get("id"));
             if (MODES.indexOf(id) < 2 || !ids.add(id) || !(p.get("stack") instanceof Boolean)) throw bad();
+            String allowAudio;
+            if (p.containsKey("allow_audio")) {
+                Object raw = p.get("allow_audio");
+                if (!(raw instanceof String) || !ALLOW_AUDIO.contains(raw)) throw bad();
+                allowAudio = (String) raw;
+                if ("guest".equals(id) && !"none".equals(allowAudio)) throw bad();
+            } else {
+                allowAudio = defaultAllowAudio(id);
+            }
             List<Map<String,Object>> zones = new ArrayList<>();
             for (Object o : list(p.get("zones"), 3)) {
                 Map<String,Object> zone = CardSpec.object(o, "viewing");
@@ -136,7 +163,8 @@ final class ViewingPolicy {
                 cats.add(name);
             }
             Map<String,Object> out = Json.fields("id", id, "safe_bottom", number(p, "safe_bottom", 0, 40),
-                    "zones", zones, "private_categories", cats, "stack", p.get("stack"));
+                    "zones", zones, "private_categories", cats, "stack", p.get("stack"),
+                    "allow_audio", allowAudio);
             if (p.containsKey("panel_id")) out.put("panel_id", key(p.get("panel_id")));
             result.add(out);
         }
@@ -175,7 +203,7 @@ final class ViewingPolicy {
         if (store != null) {
             try {
                 store.commit(Json.stringify(Json.fields("revision", version + 1, "selection", selected,
-                        "presets", presets, "rules", ordered, "publisher", owner)));
+                        "presets", persistPresets(presets), "rules", ordered, "publisher", owner)));
             } catch (IOException | RuntimeException failed) { throw new Api.Failure(500, "store failed"); }
         }
         if (!owner.equals(publisher)) rotate();
@@ -317,11 +345,19 @@ final class ViewingPolicy {
     synchronized boolean linked(String id) { return !publisher.isEmpty() && publisher.equals(id); }
     synchronized boolean guest() { return "guest".equals(selection); }
     synchronized boolean paid() { return access.isPro(); }
+    synchronized String selection() { return selection; }
     synchronized String mode() { refresh(); return effective; }
     synchronized String playback() { refresh(); return player(); }
     synchronized Map<String,Object> preset(String id) {
         for (Map<String,Object> p : profiles) if (id.equals(p.get("id"))) return p;
         return null;
+    }
+    synchronized String allowAudio(String id) {
+        if ("guest".equals(id)) return "none";
+        Map<String,Object> p = preset(id);
+        if (p == null) return "all";
+        Object value = p.get("allow_audio");
+        return value instanceof String ? (String) value : defaultAllowAudio(id);
     }
     synchronized boolean privateCategory(String id) {
         return ((List<?>)preset("guest").get("private_categories")).contains(id);

@@ -34,7 +34,11 @@ public static class SdbAndDiscoveryTests
             ("SdbClient_RejectsShellMetacharactersAndInvalidExt", TestRejectShellMetacharactersAsync),
             ("TvDiscovery_LocalLanSsdpAndMdnsHelpers", TestDiscoveryHelpersAsync),
             ("TvDiscovery_ProbeHostAllReadinessStatesAndTlsPin", TestProbeHostAllReadinessStatesAsync),
-            ("SdbClient_ReferenceCapabilityColonFallbackAndErrorPrecedence", TestReferenceCapabilityAndErrorPrecedenceAsync)
+            ("SdbClient_ReferenceCapabilityColonFallbackAndErrorPrecedence", TestReferenceCapabilityAndErrorPrecedenceAsync),
+            ("SdbAuthKey_EncodingPrehashedSha1SignAndLazyStore", TestSdbAuthKeyAndStoreAsync),
+            ("SdbClient_RsaAuthHandshakeEnrollmentAndFailClosed", TestSdbClientRsaAuthAsync),
+            ("SdbClient_TransientConnectRetryAndGetDuidRetry", TestTransientConnectAndGetDuidRetriesAsync),
+            ("TvReadiness_RtlReversedIpAndCertificateClockHint", TestRtlReversedIpAndClockHintAsync)
         };
 
         int passed = 0;
@@ -1099,6 +1103,297 @@ public static class SdbAndDiscoveryTests
 
             Check(threw, $"LaunchAppAsync must throw on '{badLaunchOut.Trim()}'");
         }
+    }
+
+    private static Task TestSdbAuthKeyAndStoreAsync()
+    {
+        using SdbAuthKey generated = SdbAuthKey.Generate();
+        string pem = generated.ExportPkcs8Pem();
+        Check(pem.Contains("BEGIN PRIVATE KEY", StringComparison.Ordinal), "Expected PKCS#8 PEM");
+
+        using SdbAuthKey reloaded = SdbAuthKey.FromPkcs8Pem(pem);
+        byte[] structA = generated.EncodeAndroidPublicKeyStruct();
+        byte[] structB = reloaded.EncodeAndroidPublicKeyStruct();
+        Check(structA.Length == SdbAuthKey.PublicKeyStructBytes, $"Expected 524-byte struct, got {structA.Length}");
+        Check(structA.SequenceEqual(structB), "Reloaded PEM must produce identical public key struct");
+
+        string b64 = Convert.ToBase64String(structA);
+        Check(
+            MockSdbdServer.TryValidateAndroidPublicKeyStruct(b64, out RSAParameters parsedParams),
+            "Android RSAPublicKey struct math validation (len=64, n0inv, rr, e) failed");
+
+        byte[] pubPayload = generated.EncodePublicKeyPayload();
+        Check(pubPayload[^1] == 0, "AUTH_RSAPUBLICKEY payload must be NUL-terminated");
+        string pubText = Encoding.UTF8.GetString(pubPayload, 0, pubPayload.Length - 1);
+        Check(pubText == $"{b64} {SdbAuthKey.DefaultKeyComment}", "Unexpected AUTH_RSAPUBLICKEY wire format");
+
+        // Verify prehashed SHA-1 PKCS#1 v1.5 signing matches official sdb 4.2.36 RSA_sign(NID_sha1, token, 20, ...)
+        byte[] token = RandomNumberGenerator.GetBytes(SdbProtocol.AuthTokenLength);
+        byte[] sig = generated.SignToken(token);
+        using RSA verifier = RSA.Create();
+        verifier.ImportParameters(parsedParams);
+        Check(
+            verifier.VerifyHash(token, sig, HashAlgorithmName.SHA1, RSASignaturePadding.Pkcs1),
+            "Prehashed SHA-1 signature must verify with RSA.VerifyHash");
+        Check(
+            !verifier.VerifyData(token, sig, HashAlgorithmName.SHA1, RSASignaturePadding.Pkcs1),
+            "Prehashed SHA-1 signature must NOT verify with double-hashed RSA.VerifyData");
+
+        bool threwBadTokenLen = false;
+        try
+        {
+            _ = generated.SignToken(new byte[19]);
+        }
+        catch (ArgumentException)
+        {
+            threwBadTokenLen = true;
+        }
+        Check(threwBadTokenLen, "SignToken must reject non-20-byte token");
+
+        // Lazy SdbAuthKeyStore persistence, 0600 permissions, reuse, and corrupt fail-closed
+        string tempDir = Path.Combine(Path.GetTempPath(), $"herald-sdb-key-test-{Guid.NewGuid():N}");
+        try
+        {
+            Func<SdbAuthKey> lazy = SdbAuthKeyStore.CreateLazyProvider(tempDir);
+            string keyPath = SdbAuthKeyStore.GetKeyPath(tempDir);
+            Check(!File.Exists(keyPath), "CreateLazyProvider must not create sdb.key before invocation");
+
+            byte[] firstStruct;
+            using (SdbAuthKey k1 = lazy())
+            {
+                Check(File.Exists(keyPath), "First invocation must create sdb.key");
+                if (!OperatingSystem.IsWindows())
+                {
+                    UnixFileMode mode = File.GetUnixFileMode(keyPath);
+                    Check(mode == (UnixFileMode.UserRead | UnixFileMode.UserWrite), $"Expected 0600 on sdb.key, got {mode}");
+                }
+                firstStruct = k1.EncodeAndroidPublicKeyStruct();
+            }
+
+            using (SdbAuthKey k2 = lazy())
+            {
+                Check(k2.EncodeAndroidPublicKeyStruct().SequenceEqual(firstStruct), "Subsequent loads must reuse persisted sdb.key");
+            }
+
+            // Corrupt file must fail closed without overwriting
+            File.WriteAllText(keyPath, "not-a-valid-pem", Encoding.UTF8);
+            bool threwCorrupt = false;
+            try
+            {
+                using SdbAuthKey _ = SdbAuthKeyStore.LoadOrCreate(tempDir);
+            }
+            catch (InvalidDataException)
+            {
+                threwCorrupt = true;
+            }
+            Check(threwCorrupt, "Corrupt sdb.key must throw InvalidDataException");
+            Check(File.ReadAllText(keyPath, Encoding.UTF8) == "not-a-valid-pem", "Corrupt sdb.key must not be overwritten");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    private static async Task TestSdbClientRsaAuthAsync()
+    {
+        // 1. No auth key provider configured -> fail closed with clear SdbException
+        await using (var server = new MockSdbdServer { AuthMode = MockSdbAuthMode.RequirePublicKeyEnrollment })
+        await using (var client = new SdbClient("127.0.0.1", server.Port, controlTimeout: TimeSpan.FromSeconds(3)))
+        {
+            SdbException ex = await ExpectThrowsAsync<SdbException>(
+                () => client.ConnectAsync(),
+                "AUTH challenge without provider must throw SdbException").ConfigureAwait(false);
+            Check(ex.Message.Contains("AUTH", StringComparison.OrdinalIgnoreCase), $"Expected AUTH error, got: {ex.Message}");
+        }
+
+        // 2. First connect enrolls public key (AUTH_SIGNATURE -> AUTH_RSAPUBLICKEY -> CNXN);
+        //    second connect succeeds directly via AUTH_SIGNATURE -> CNXN with the same persisted key
+        string tempDir = Path.Combine(Path.GetTempPath(), $"herald-sdb-auth-flow-{Guid.NewGuid():N}");
+        try
+        {
+            Func<SdbAuthKey> lazyProvider = SdbAuthKeyStore.CreateLazyProvider(tempDir);
+            await using var server = new MockSdbdServer { AuthMode = MockSdbAuthMode.RequirePublicKeyEnrollment };
+
+            await using (var firstClient = new SdbClient(
+                "127.0.0.1",
+                server.Port,
+                controlTimeout: TimeSpan.FromSeconds(5),
+                authKeyProvider: lazyProvider))
+            {
+                await firstClient.ConnectAsync().ConfigureAwait(false);
+                string duid = await firstClient.GetDuidAsync().ConfigureAwait(false);
+                Check(duid == "TESTDUID0001", $"Expected DUID after AUTH enrollment, got '{duid}'");
+            }
+
+            uint[] firstCommands = server.ObservedAuthCommands.ToArray();
+            Check(
+                firstCommands.Length == 2 &&
+                firstCommands[0] == SdbProtocol.AuthSignature &&
+                firstCommands[1] == SdbProtocol.AuthRsaPublicKey,
+                $"Expected [AUTH_SIGNATURE, AUTH_RSAPUBLICKEY] on first connect, got [{string.Join(", ", firstCommands)}]");
+            Check(server.AuthorizedPublicKeyBlobs.Count == 1, "Expected exactly 1 enrolled public key");
+
+            // Switch server to RequireSignedKnownKey so enrollment is disallowed; second connect must authenticate via signature alone
+            server.AuthMode = MockSdbAuthMode.RequireSignedKnownKey;
+            await using (var secondClient = new SdbClient(
+                "127.0.0.1",
+                server.Port,
+                controlTimeout: TimeSpan.FromSeconds(5),
+                authKeyProvider: lazyProvider))
+            {
+                await secondClient.ConnectAsync().ConfigureAwait(false);
+                SdbCapabilities caps = await secondClient.GetCapabilitiesAsync().ConfigureAwait(false);
+                Check(caps.Duid == "TESTDUID0001", "Expected capabilities over known-key AUTH session");
+            }
+
+            uint[] allCommands = server.ObservedAuthCommands.ToArray();
+            Check(
+                allCommands.Length == 3 && allCommands[2] == SdbProtocol.AuthSignature,
+                $"Expected third AUTH command to be AUTH_SIGNATURE only, got [{string.Join(", ", allCommands)}]");
+        }
+        finally
+        {
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+
+        // 3. Malformed token length fails closed with InvalidDataException (no retry)
+        await using (var badTokenServer = new MockSdbdServer { AuthMode = MockSdbAuthMode.MalformedTokenLength })
+        await using (var client = new SdbClient(
+            "127.0.0.1",
+            badTokenServer.Port,
+            controlTimeout: TimeSpan.FromSeconds(3),
+            authKeyProvider: () => SdbAuthKey.Generate()))
+        {
+            await ExpectThrowsAsync<InvalidDataException>(
+                () => client.ConnectAsync(),
+                "Malformed 4-byte AUTH_TOKEN must throw InvalidDataException").ConfigureAwait(false);
+            Check(badTokenServer.TotalConnectCount == 1, "Malformed AUTH_TOKEN must not trigger connect retry");
+        }
+
+        // 4. Repeated AUTH rejection fails closed with actionable approval guidance (no retry)
+        await using (var rejectServer = new MockSdbdServer { AuthMode = MockSdbAuthMode.RejectAll })
+        await using (var client = new SdbClient(
+            "127.0.0.1",
+            rejectServer.Port,
+            controlTimeout: TimeSpan.FromSeconds(3),
+            authKeyProvider: () => SdbAuthKey.Generate()))
+        {
+            SdbException ex = await ExpectThrowsAsync<SdbException>(
+                () => client.ConnectAsync(),
+                "Repeated AUTH rejection must throw SdbException").ConfigureAwait(false);
+            Check(
+                ex.Message.Contains("approve", StringComparison.OrdinalIgnoreCase),
+                $"Expected approval guidance on AUTH rejection, got: {ex.Message}");
+            Check(rejectServer.TotalConnectCount == 1, "AUTH rejection must not trigger connect retry");
+        }
+    }
+
+    private static async Task TestTransientConnectAndGetDuidRetriesAsync()
+    {
+        // 1. DropFirstConnectAttempts = 2 -> succeeds on 3rd attempt
+        await using (var flakyServer = new MockSdbdServer { DropFirstConnectAttempts = 2 })
+        await using (var client = new SdbClient(
+            "127.0.0.1",
+            flakyServer.Port,
+            controlTimeout: TimeSpan.FromSeconds(5),
+            connectAttempts: 3,
+            connectRetryDelay: TimeSpan.FromMilliseconds(25)))
+        {
+            await client.ConnectAsync().ConfigureAwait(false);
+            Check(flakyServer.TotalConnectCount == 3, $"Expected 3 connect attempts, got {flakyServer.TotalConnectCount}");
+            string duid = await client.GetDuidAsync().ConfigureAwait(false);
+            Check(duid == "TESTDUID0001", "Expected DUID after transient connect recovery");
+        }
+
+        // 2. ConnectionRefused must fail immediately without waiting through retries
+        int closedPort = GetUnusedLoopbackPort();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        await using (var refusedClient = new SdbClient(
+            "127.0.0.1",
+            closedPort,
+            controlTimeout: TimeSpan.FromSeconds(5),
+            connectAttempts: 3,
+            connectRetryDelay: TimeSpan.FromMilliseconds(500)))
+        {
+            SdbException ex = await ExpectThrowsAsync<SdbException>(
+                () => refusedClient.ConnectAsync(),
+                "ConnectionRefused must throw SdbException").ConfigureAwait(false);
+            sw.Stop();
+            Check(ex.Message.Contains("refused", StringComparison.OrdinalIgnoreCase), $"Expected refused error, got: {ex.Message}");
+            Check(sw.Elapsed < TimeSpan.FromMilliseconds(800), $"ConnectionRefused should not sleep for retries (took {sw.ElapsedMilliseconds}ms)");
+        }
+
+        // 3. Empty first `0 getduid` reply retries once and succeeds on 2nd shell call
+        await using (var emptyDuidServer = new MockSdbdServer { FallbackDuid = "RETRYDUID888", EmptyFirstGetDuid = true })
+        {
+            emptyDuidServer.Capabilities.Remove("duid");
+            await using var client = new SdbClient("127.0.0.1", emptyDuidServer.Port, controlTimeout: TimeSpan.FromSeconds(5));
+            await client.ConnectAsync().ConfigureAwait(false);
+            string duid = await client.GetDuidAsync().ConfigureAwait(false);
+            Check(duid == "RETRYDUID888", $"Expected RETRYDUID888 on second getduid attempt, got '{duid}'");
+            int getDuidCalls = emptyDuidServer.ExecutedDestinations.Count(d => d == "shell:0 getduid");
+            Check(getDuidCalls == 2, $"Expected exactly 2 getduid attempts, got {getDuidCalls}");
+        }
+    }
+
+    private static Task TestRtlReversedIpAndClockHintAsync()
+    {
+        // Pure helper checks (RFC 5737 / 10.* only)
+        Check(TvReadinessEvaluator.TryReverseIpv4("192.0.2.50", out string rev) && rev == "50.2.0.192", "TryReverseIpv4 mismatch");
+        Check(!TvReadinessEvaluator.TryReverseIpv4("not-an-ip", out _), "TryReverseIpv4 must reject non-IPv4");
+        Check(TvReadinessEvaluator.IsReversedIpv4("50.2.0.192", "192.0.2.50"), "Expected reversed IPv4 match");
+        Check(!TvReadinessEvaluator.IsReversedIpv4("10.1.1.10", "10.1.1.10"), "Palindromic IPv4 must NOT be flagged as reversed");
+        Check(!TvReadinessEvaluator.IsReversedIpv4("192.0.2.50", "192.0.2.50"), "Exact IPv4 match must NOT be flagged as reversed");
+
+        string fwdBoxes = TvReadinessEvaluator.FormatIpBoxes("192.0.2.50", reversed: false);
+        string revBoxes = TvReadinessEvaluator.FormatIpBoxes("192.0.2.50", reversed: true);
+        Check(fwdBoxes == "\u2066192 | 0 | 2 | 50\u2069", $"Unexpected forward boxes: {fwdBoxes}");
+        Check(revBoxes == "\u206650 | 2 | 0 | 192\u2069", $"Unexpected reversed boxes: {revBoxes}");
+
+        // Reversed Host PC IP -> WrongHostIp with RTL-specific summary and LRI/PDI box guidance
+        var rtlRest = new TvRestInfo("Living Room TV", "QN65TEST", "Tizen", "1", "50.2.0.192", null, "on", "uuid:rtl");
+        TvReadinessReport rtlReport = TvReadinessEvaluator.Evaluate(
+            rtlRest,
+            sdbCapabilities: null,
+            heraldInfo: null,
+            localIps: new[] { "192.0.2.50" },
+            requiredApiVersion: "9.0",
+            preferredHostIp: "192.0.2.50");
+        Check(rtlReport.State == TvReadinessState.WrongHostIp, $"Expected WrongHostIp, got {rtlReport.State}");
+        Check(rtlReport.DetectedHostIp == "192.0.2.50", "DetectedHostIp should be the forward host IP");
+        Check(rtlReport.Summary.Contains("reverse order", StringComparison.OrdinalIgnoreCase), $"Expected reverse-order summary, got: {rtlReport.Summary}");
+        Check(rtlReport.Summary.Contains("right-to-left", StringComparison.OrdinalIgnoreCase), "Summary must explain RTL menu quirk");
+        Check(rtlReport.Instructions.Any(s => s.Contains(revBoxes, StringComparison.Ordinal) && s.Contains(fwdBoxes, StringComparison.Ordinal)),
+            "RTL instructions must include both U+2066-isolated reversed and forward IP boxes");
+
+        // Palindromic IP matching local host is NeedsRebootOrBlocked (not reversed WrongHostIp)
+        var palRest = new TvRestInfo("PalTV", "QN65TEST", "Tizen", "1", "10.1.1.10", null, "on", "uuid:pal");
+        TvReadinessReport palReport = TvReadinessEvaluator.Evaluate(
+            palRest,
+            sdbCapabilities: null,
+            heraldInfo: null,
+            localIps: new[] { "10.1.1.10" },
+            requiredApiVersion: "9.0",
+            preferredHostIp: "10.1.1.10");
+        Check(palReport.State == TvReadinessState.NeedsRebootOrBlocked, $"Palindromic matching IP should be NeedsRebootOrBlocked, got {palReport.State}");
+
+        // [118, -12] TV date/time clock-skew hint + standalone "Invalid format of certificate in signature"
+        SdbInstallResult certCode = SdbErrorCatalog.ParseInstallOutput("install failed[118, -12]");
+        Check(!certCode.Success && certCode.ErrorCategory == SdbErrorCatalog.CategoryCertificateOrAccountMismatch, "Expected [118, -12] category");
+        Check(certCode.UserGuidance.Contains("date and time", StringComparison.OrdinalIgnoreCase) &&
+              certCode.UserGuidance.Contains("1970", StringComparison.Ordinal),
+            $"Expected TV clock-skew guidance on [118, -12], got: {certCode.UserGuidance}");
+
+        SdbInstallResult certTextOnly = SdbErrorCatalog.ParseInstallOutput("install failed: Invalid format of certificate in signature");
+        Check(!certTextOnly.Success &&
+              certTextOnly.ErrorCode == "[118, -12]" &&
+              certTextOnly.ErrorCategory == SdbErrorCatalog.CategoryCertificateOrAccountMismatch,
+            $"Standalone 'Invalid format of certificate in signature' must classify as [118, -12], got {certTextOnly.ErrorCode}/{certTextOnly.ErrorCategory}");
+
+        return Task.CompletedTask;
     }
 
     private sealed class MockHeraldHttpsServer : IAsyncDisposable

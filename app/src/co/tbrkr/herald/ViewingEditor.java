@@ -23,7 +23,7 @@ final class ViewingEditor {
         final String key, label, value;
         private final IntConsumer run;
         boolean adjustable() {
-            return key.equals("bottom") || key.equals("stack") || key.matches("zone\\.[0-2]\\.[xywh]")
+            return key.equals("bottom") || key.equals("stack") || key.equals("audio") || key.matches("zone\\.[0-2]\\.[xywh]")
                     || key.startsWith("rule.") && !key.endsWith(".up") && !key.endsWith(".delete");
         }
         Row(String key, String label, String value, IntConsumer run) {
@@ -194,6 +194,13 @@ final class ViewingEditor {
         add("bottom", text("bottom"), bottom + "%", v -> p.put("safe_bottom", clamp(bottom + v, 0, 40)));
         add("stack", text("stack"), text(Boolean.TRUE.equals(p.get("stack")) ? "on" : "off"),
                 v -> p.put("stack", !Boolean.TRUE.equals(p.get("stack"))));
+        if (!"guest".equals(page)) {
+            String audio = p.get("allow_audio") instanceof String
+                    ? (String) p.get("allow_audio")
+                    : ViewingPolicy.defaultAllowAudio(page);
+            add("audio", text("audio"), text("audio_" + audio),
+                    v -> p.put("allow_audio", next(ViewingPolicy.ALLOW_AUDIO, audio, v)));
+        }
         if (zones.size() < 3) add("zone.add", "+ " + text("zone"), "30 × 20%", v -> zones.add(zone()));
         for (int i = 0; i < zones.size(); i++) {
             final int index = i;
@@ -213,6 +220,7 @@ final class ViewingEditor {
             zones.clear();
             if (page.equals("gaming")) zones.add(zone());
             p.put("stack", page.equals("gaming") || page.equals("cinema"));
+            p.put("allow_audio", ViewingPolicy.defaultAllowAudio(page));
         });
     }
     private static Map<String,Object> zone() { return Json.fields("x", 0, "y", 0, "w", 30, "h", 20); }

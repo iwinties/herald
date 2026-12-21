@@ -11,6 +11,9 @@ import java.util.Map;
 import java.util.function.LongSupplier;
 
 final class CardBoard {
+    static final long MAX_AUDIO_HOLD_MS = 65000L;
+    static final long AUDIO_HOLD_GRACE_MS = 3000L;
+
     interface Display {
         void changed();
         void loadImage(CardSpec spec);
@@ -26,9 +29,9 @@ final class CardBoard {
         String state, reason;
         long spaceUntil, retryAt;
         Style appearance;
-        long deadline, position, minimumDurationMs, waitUntil;
+        long deadline, position, minimumDurationMs, waitUntil, audioHoldUntil;
         boolean quietFallback;
-        boolean attached, expanded, controls, noAutoFocus;
+        boolean attached, expanded, userExpanded, controls, noAutoFocus;
         MonitorSpec monitor;
         int streamIndex, streamDirection = 1;
         /** Epoch ms of the next automatic advance for a rotating monitor; 0 until first shown. */
@@ -70,11 +73,13 @@ final class CardBoard {
             position = e.position;
             minimumDurationMs = e.minimumDurationMs;
             waitUntil = e.waitUntil;
+            audioHoldUntil = e.audioHoldUntil;
             spaceUntil = e.spaceUntil;
             retryAt = e.retryAt;
             quietFallback = e.quietFallback;
             attached = e.attached;
             expanded = e.expanded;
+            userExpanded = e.userExpanded;
             noAutoFocus = e.noAutoFocus;
             button = e.button;
             shared = e.shared;
@@ -128,6 +133,7 @@ final class CardBoard {
         this.interactive = backend.screenOn();
         this.display = display;
         this.clock = clock;
+        this.activeDnd = Boolean.TRUE.equals(settings.display().get("dnd"));
         viewing = new ViewingPolicy(null, Entitlements.memory(true), settings::hasCategory, clock, ViewingPolicy::wallMinute, events);
         tours = new CameraTours(null, Entitlements.memory(true), () -> safeProfiles(backend), settings, () -> viewing.elapsed(), events);
     }
@@ -142,6 +148,7 @@ final class CardBoard {
     private CameraTours tours;
     private Auth clients;
     private String activeMode = "normal";
+    private boolean activeDnd;
     private boolean modeChoices, tourChoices, suppressingTourFinish;
     PanelState panels;
     private java.util.function.Function<String,String> modeWord = key -> key;
@@ -174,11 +181,27 @@ final class CardBoard {
     synchronized void tourStateChanged() { changed(); }
     synchronized ViewingPolicy viewing() { return viewing; }
     synchronized boolean guest() { return viewing.guest(); }
+    synchronized boolean dndEnabled() {
+        return Boolean.TRUE.equals(settings.display().get("dnd"));
+    }
+    synchronized String audioSilenceReason(boolean urgent) {
+        if (guest()) return "privacy";
+        if ("cinema".equals(activeMode) || "gaming".equals(activeMode) || "night".equals(activeMode)) {
+            String allow = viewing.allowAudio(activeMode);
+            if ("none".equals(allow)) return "quiet";
+            if ("urgent".equals(allow) && !urgent) return "quiet";
+        }
+        if (dndEnabled() && !urgent) return "dnd";
+        return null;
+    }
     synchronized boolean silentAudio(boolean urgent) {
-        return guest() || "gaming".equals(activeMode) || "night".equals(activeMode) && !urgent;
+        return audioSilenceReason(urgent) != null;
     }
     synchronized boolean silent(CardSpec spec) {
-        return silentAudio(spec.immediate()) || "cinema".equals(activeMode) && "doorbell".equals(spec.category);
+        return silent(spec, false);
+    }
+    synchronized boolean silent(CardSpec spec, boolean urgent) {
+        return audioSilenceReason(urgent || (spec != null && spec.immediate())) != null;
     }
     private boolean sensitive(CardSpec s) {
         return !s.redacted && (s.privateOrigin || s.image != null || s.video != null || s.wall != null
@@ -208,6 +231,7 @@ final class CardBoard {
     private Map<String,Object> layoutPreset;
     synchronized Map<String,Object> safeArea() { return layoutPreset; }
     synchronized boolean needsSafePlacement(Entry e) {
+        if (e.expanded && e.userExpanded) return false;
         return e.monitor == null && (layoutPreset != null || e.spec.deferred() || e.waitUntil > 0);
     }
 
@@ -473,7 +497,11 @@ final class CardBoard {
         backend.refreshViewing(viewing);
         String next = viewing.mode();
         Map<String,Object> preset = viewing.preset(next);
-        boolean switched = !next.equals(activeMode) || !java.util.Objects.equals(preset, layoutPreset);
+        boolean dnd = dndEnabled();
+        boolean dndEnabledNow = dnd && !activeDnd;
+        activeDnd = dnd;
+        boolean modeChanged = !next.equals(activeMode);
+        boolean switched = modeChanged || !java.util.Objects.equals(preset, layoutPreset);
         if (switched) reading = -1;
         layoutPreset = preset;
         activeMode = next;
@@ -490,12 +518,20 @@ final class CardBoard {
                 if (entry.monitor != null || sensitive(entry.spec))
                     finish(entry, "skipped", "privacy");
         }
+        if (switched || dndEnabledNow) {
+            if (audioSilenceReason(true) != null) backend.silenceForViewing(true);
+            else if (audioSilenceReason(false) != null) backend.silenceForViewing(false);
+        }
         if (!switched) return;
-        if (silentAudio(false)) backend.silenceForViewing();
         for (Entry entry : active.values()) {
+            if (modeChanged) {
+                entry.userExpanded = false;
+                if (needsSafePlacement(entry)) entry.expanded = false;
+            }
             if (!"showing".equals(entry.state)) continue;
             appearance(entry);
-            if ("night".equals(next) && !entry.spec.sticky())
+            if ("night".equals(next) && !entry.spec.sticky()
+                    && entry.audioHoldUntil == 0 && entry.minimumDurationMs == 0)
                 entry.deadline = Math.min(entry.deadline, clock.getAsLong() + 6000L);
         }
         changed();
@@ -513,9 +549,10 @@ final class CardBoard {
         if (compact) {
             patch.putAll(Json.fields("size", "small", "placement", "top_right", "focus", "never"));
             e.expanded = false;
+            e.userExpanded = false;
         }
         if (gaming) patch.put("corner", "pill");
-        e.spec.forceMute = compact || silent(e.spec) || (e.monitor != null && e.monitor.isTour());
+        e.spec.forceMute = guest() || pill(e) || silent(e.spec, false) || (e.monitor != null && e.monitor.isTour());
         if (e.spec.forceMute) patch.putAll(Json.fields("audio_focus", "none", "sound", "none",
                 "focus_while_shown", false, "video_sound", "off"));
         e.appearance = patch.isEmpty() ? e.spec.style : e.spec.style.merge(patch, "style");
@@ -545,8 +582,9 @@ final class CardBoard {
     }
 
     private long duration(Entry e) {
-        long ms = Math.max(e.minimumDurationMs, 1000L * (int)e.spec.style.fields.get("duration"));
-        return "night".equals(activeMode) ? Math.min(ms, 6000L) : ms;
+        long base = 1000L * (int) e.spec.style.fields.get("duration");
+        if ("night".equals(activeMode)) base = Math.min(base, 6000L);
+        return Math.max(e.minimumDurationMs, base);
     }
 
     private int setting(String key) { return (int) settings.display().get(key); }
@@ -971,6 +1009,31 @@ final class CardBoard {
         reconcileHud();
     }
 
+    synchronized long holdAudio(CardSpec spec, long maxHoldMs) {
+        if (spec == null || spec.sticky()) return -1;
+        Entry e = active.get(spec.id);
+        if (e == null || e.spec != spec || !"showing".equals(e.state)) return -1;
+        long bounded = Math.max(0L, Math.min(maxHoldMs, MAX_AUDIO_HOLD_MS));
+        e.audioHoldUntil = Math.max(e.audioHoldUntil, clock.getAsLong() + bounded);
+        return e.order;
+    }
+
+    synchronized void releaseAudioHold(String id, long order, long graceMs) {
+        if (id == null || order <= 0) return;
+        Entry e = active.get(id);
+        if (e == null || e.order != order || !"showing".equals(e.state)) return;
+        if (e.audioHoldUntil == 0) return;
+        e.audioHoldUntil = 0;
+        if (e.spec.sticky()) return;
+        long now = clock.getAsLong();
+        long next = Math.max(e.deadline, now + Math.max(0L, graceMs));
+        if ("night".equals(activeMode)) {
+            long remaining = next - now;
+            if (remaining > 6000L) next = now + 6000L;
+        }
+        e.deadline = next;
+    }
+
     synchronized void attached(CardSpec spec, long addedAt) {
         Entry e = active.get(spec.id);
         if (!owns(spec) || !"showing".equals(e.state)) return;
@@ -996,7 +1059,7 @@ final class CardBoard {
         event(e, "shown", Json.fields("category", spec.category, "ms", ms));
         String sound = (String) e.appearance.fields.get("sound");
         if (!sound.equals("none")) backend.playCardSound(sound, (int) e.appearance.fields.get("sound_volume"),
-                (String) e.appearance.fields.get("audio_focus"));
+                (String) e.appearance.fields.get("audio_focus"), spec.immediate());
     }
 
     synchronized void failed(CardSpec spec) {
@@ -1105,7 +1168,7 @@ final class CardBoard {
             if ("never".equals(e.appearance.fields.get("focus")) && e.order != selectedOrder) continue;
             // In a safe layout the first active control keeps focus until deliberate navigation or removal.
             if (newest == null || (layoutPreset != null ? e.position < newest.position : e.order > newest.order)) newest = e;
-            if (e.expanded && (expanded == null || e.order > expanded.order)) expanded = e;
+            if (e.expanded && !needsSafePlacement(e) && (expanded == null || e.order > expanded.order)) expanded = e;
             if (e.order == selectedOrder) selected = e;
         }
         if (expanded != null) {
@@ -1288,7 +1351,7 @@ final class CardBoard {
     private static void hideMonitor(Entry e) {
         e.state = "hidden";
         e.receipt = null;
-        e.controls = e.attached = e.expanded = false;
+        e.controls = e.attached = e.expanded = e.userExpanded = false;
         e.spec = e.spec.withId(e.spec.id);
     }
 
@@ -1522,7 +1585,7 @@ final class CardBoard {
         if (!interactive || pauseToUseButtons() || !usable(e))
             throw new Api.Failure(409, "monitor unavailable");
         for (Entry other : active.values())
-            if (other != e && other.expanded && usable(other))
+            if (other != e && other.expanded && !needsSafePlacement(other) && usable(other))
                 throw new Api.Failure(409, "another card expanded");
         lastMonitor = e.order;
         selectedOrder = e.order;
@@ -1622,7 +1685,7 @@ final class CardBoard {
 
     synchronized boolean transferFocus(CardSpec from, CardSpec to) {
         Entry origin = active.get(from.id), target = active.get(to.id);
-        if (focusOwner() != from || origin.expanded || !usable(target) || pill(target) || target.spec != to) return false;
+        if (focusOwner() != from || (origin.expanded && !needsSafePlacement(origin)) || !usable(target) || pill(target) || target.spec != to) return false;
         if (target.monitor != null) target.controls = true;
         selectedOrder = target.order;
         newestAtSelection = serial;
@@ -1678,7 +1741,14 @@ final class CardBoard {
         Map<String, Object> button = spec.buttons.get(index);
         switch ((String) button.get("action")) {
             case "expand":
-                e.expanded = !e.expanded;
+                boolean effectivelyExpanded = e.expanded && !needsSafePlacement(e);
+                if (!effectivelyExpanded) {
+                    e.expanded = true;
+                    e.userExpanded = true;
+                } else {
+                    e.expanded = false;
+                    e.userExpanded = false;
+                }
                 if (e.expanded && !spec.sticky()) e.deadline = Math.max(e.deadline, clock.getAsLong() + 60000);
                 changed();
                 return false;
@@ -1724,8 +1794,10 @@ final class CardBoard {
         Entry e = active.get(spec.id);
         if (e.monitor != null) {
             lastMonitor = e.order;
-            if (e.expanded) e.expanded = false;
-            else if (e.monitor.withHud) closeHud();
+            if (e.expanded) {
+                e.expanded = false;
+                e.userExpanded = false;
+            } else if (e.monitor.withHud) closeHud();
             else {
                 releasedThrough = serial;
                 selectedOrder = -1;
@@ -1733,6 +1805,14 @@ final class CardBoard {
             }
             e.controls = false;
             reconcileHud();
+            changed();
+            return;
+        }
+        if (e.expanded && e.userExpanded && e.spec.phoneReply && e.spec.image != null
+                && e.spec.video == null && e.spec.wall == null
+                && !"fullscreen".equals(e.spec.style.fields.get("placement"))) {
+            e.expanded = false;
+            e.userExpanded = false;
             changed();
             return;
         }
@@ -1822,7 +1902,8 @@ final class CardBoard {
         long now = clock.getAsLong();
         for (Entry e : new ArrayList<>(active.values())) {
             if (expiredHold(e)) continue;
-            if (now >= e.deadline || e.shared != null && e.shared.expired(now))
+            long effectiveDeadline = e.audioHoldUntil > e.deadline ? e.audioHoldUntil : e.deadline;
+            if (now >= effectiveDeadline || e.shared != null && e.shared.expired(now))
                 finish(e, "ended", e.spec.sticky() ? "capped" : "expired");
             else if (e.shared != null && e.shared.timedOut(now)) changed();
         }
@@ -1940,9 +2021,12 @@ final class CardBoard {
     synchronized List<Map<String, Object>> rows() {
         tick();
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (Entry e : active.values()) rows.add(Json.fields("id", e.spec.id, "category", e.spec.category,
-                "state", e.state, "priority", e.spec.priority, "remaining_s", e.deadline != Long.MAX_VALUE && "showing".equals(e.state)
-                        ? Math.max(0, e.deadline - clock.getAsLong() + 999) / 1000 : null));
+        for (Entry e : active.values()) {
+            long effectiveDeadline = e.audioHoldUntil > e.deadline ? e.audioHoldUntil : e.deadline;
+            rows.add(Json.fields("id", e.spec.id, "category", e.spec.category,
+                    "state", e.state, "priority", e.spec.priority, "remaining_s", e.deadline != Long.MAX_VALUE && "showing".equals(e.state)
+                            ? Math.max(0, effectiveDeadline - clock.getAsLong() + 999) / 1000 : null));
+        }
         return rows;
     }
 
@@ -1973,6 +2057,7 @@ final class CardBoard {
         result.put("tours_v1", true);
         result.put("viewing_mode", activeMode);
         result.put("viewing_source", viewing.state("").get("mode_source"));
+        result.put("viewing_selection", viewing.selection());
         if (camera != null) result.put("last_camera", new LinkedHashMap<>(camera));
         return result;
     }

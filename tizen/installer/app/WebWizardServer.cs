@@ -61,6 +61,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
 
     private readonly WebWizardOptions _options;
     private readonly CertificateProfileStore _profileStore;
+    private readonly Func<SdbAuthKey> _sdbAuthKeyProvider;
     private readonly SamsungCertEndpoints _certEndpoints;
     private readonly SamsungOAuthFlow _oauthFlow;
     private readonly InstallerWorkflow _workflow;
@@ -114,6 +115,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
 
         _options = options;
         _profileStore = new CertificateProfileStore(options.DataDir);
+        _sdbAuthKeyProvider = SdbAuthKeyStore.CreateLazyProvider(options.DataDir);
         _certEndpoints = options.CertEndpoints ?? SamsungCertEndpoints.FromEnvironment();
         _oauthFlow = new SamsungOAuthFlow(_certEndpoints);
         _workflow = new InstallerWorkflow(
@@ -470,7 +472,8 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
             sdbPort,
             probeSdb: false,
             requiredApiVersion: requiredApi,
-            ct: ct).ConfigureAwait(false);
+            ct: ct,
+            sdbAuthKeyProvider: _sdbAuthKeyProvider).ConfigureAwait(false);
 
         await WriteJsonAsync(response, 200, new { hostIps, tvs }, ct).ConfigureAwait(false);
     }
@@ -495,7 +498,8 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
             probeSdb,
             hostIps,
             requiredApi,
-            ct).ConfigureAwait(false);
+            ct,
+            _sdbAuthKeyProvider).ConfigureAwait(false);
 
         await WriteJsonAsync(response, 200, new { hostIps, tv }, ct).ConfigureAwait(false);
     }
@@ -657,7 +661,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         {
             // When tvIp is supplied, always query live SDB DUID so a stale client-side DUID
             // from an earlier TV selection cannot be silently paired with a new TV IP (L1).
-            await using var sdb = new SdbClient(tvIp.Trim(), sdbPort);
+            await using var sdb = new SdbClient(tvIp.Trim(), sdbPort, authKeyProvider: _sdbAuthKeyProvider);
             await sdb.ConnectAsync(ct).ConfigureAwait(false);
             string liveDuid = await sdb.GetDuidAsync(ct).ConfigureAwait(false);
 
@@ -1088,7 +1092,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         string appId = TryGetString(root, "appId") ?? CliCommandRouter.DefaultAppId;
         int sdbPort = TryGetInt(root, "sdbPort") ?? _options.DefaultSdbPort;
 
-        await using var sdb = new SdbClient(tvIp.Trim(), sdbPort);
+        await using var sdb = new SdbClient(tvIp.Trim(), sdbPort, authKeyProvider: _sdbAuthKeyProvider);
         await sdb.ConnectAsync(ct).ConfigureAwait(false);
         int? pid = await sdb.LaunchAppAsync(appId, ct).ConfigureAwait(false);
 
@@ -1110,7 +1114,7 @@ public sealed class WebWizardServer : IAsyncDisposable, IDisposable
         SdbInstallResult result;
         try
         {
-            await using var sdb = new SdbClient(tvIp.Trim(), sdbPort);
+            await using var sdb = new SdbClient(tvIp.Trim(), sdbPort, authKeyProvider: _sdbAuthKeyProvider);
             await sdb.ConnectAsync(ct).ConfigureAwait(false);
             result = await sdb.UninstallPackageAsync(packageId, cancellationToken: ct).ConfigureAwait(false);
             if (result.Success && packageId == CliCommandRouter.DefaultPackageId)

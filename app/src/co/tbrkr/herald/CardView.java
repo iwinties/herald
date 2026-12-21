@@ -61,7 +61,8 @@ final class CardView extends FrameLayout {
     private boolean showingLastSeen, feedPlaying;
     private final Runnable expirePreview = this::expirePreview;
     private final View backHint;
-    private final LinearLayout buttons, copy, column;
+    private final LinearLayout buttons, copy, column, headerView;
+    private final boolean emptyPhotoHeaderView;
     private final java.util.List<TextView> buttonCells = new java.util.ArrayList<>();
     private final java.util.List<Runnable> fontUpdates = new java.util.ArrayList<>();
     private final Runnable clearPressed = this::clearPressMark;
@@ -256,8 +257,8 @@ final class CardView extends FrameLayout {
         framing = CameraCrop.of(spec);
         steadyMonitor = e.monitor != null && (e.monitor.streams.size() > 1 || e.spec.wall != null);
         hasDismiss = spec.buttons.stream().anyMatch(button -> "dismiss".equals(button.get("action")));
-        cameraCard = spec.video != null || spec.wall != null || spec.image != null
-                && spec.buttons.stream().anyMatch(button -> "expand".equals(button.get("action")));
+        cameraCard = spec.video != null || spec.wall != null || (!spec.phoneReply && spec.image != null
+                && spec.buttons.stream().anyMatch(button -> "expand".equals(button.get("action"))));
         Map<String, Object> s = LookMotif.applyStyleSync(e.appearance.fields);
         cardStyle = s;
         placement = (String) s.get("placement");
@@ -381,7 +382,10 @@ final class CardView extends FrameLayout {
         boolean centered = "center".equals(s.get("text_align"));
         int maxLines = (int) s.get("max_lines");
         String imagePos = (String) s.get("image_position");
-        sideImage = !cameraCard && spec.image != null && spec.video == null && spec.wall == null
+        boolean photoCard = !cameraCard && spec.image != null && spec.video == null && spec.wall == null;
+        boolean emptyPhotoTitle = photoCard && displayTitle.trim().isEmpty();
+        boolean photoOnly = emptyPhotoTitle && spec.message.trim().isEmpty() && spec.metrics.isEmpty();
+        sideImage = photoCard && !(photoOnly && spec.buttons.isEmpty())
                 && !"strip".equals(layout) && !"pill".equals(layout)
                 && ("left".equals(imagePos) || "right".equals(imagePos));
         sideImageRight = sideImage && "right".equals(imagePos);
@@ -399,6 +403,7 @@ final class CardView extends FrameLayout {
         boolean overlayCopy = cameraCard && ("overlay".equals(headerMode) || "brief".equals(headerMode));
         boolean stackedCenteredHeader = centered && !single && !ticker && live == null && !overlayCopy;
         LinearLayout header = new LinearLayout(context);
+        headerView = header;
         header.setOrientation(stackedCenteredHeader ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         header.setGravity(centered ? Gravity.CENTER : Gravity.CENTER_VERTICAL);
         String icon = (String) s.get("icon");
@@ -437,7 +442,7 @@ final class CardView extends FrameLayout {
         }
         View glyph = dot ? new View(context)
                 : IconViews.styled(context, icon, titlePx, badge ? Color.WHITE : accent, glyphColor, images);
-        if (glyph != null && !messageOnly) {
+        if (glyph != null && !messageOnly && !emptyPhotoTitle) {
             int side = dot ? Math.round(.3f * title) : titlePx;
             if (dot) glyph.setBackground(circle(accent));
             if (badge && !dot) {
@@ -466,7 +471,7 @@ final class CardView extends FrameLayout {
             live.setPaddingRelative(pad/2, 0, 0, 0);
             header.addView(live);
         }
-        if (!messageOnly && "category".equals(s.get("label"))) {
+        if (!messageOnly && !photoOnly && "category".equals(s.get("label"))) {
             TextView category = label(categoryName.toUpperCase(Locale.ROOT), body * .7f, false);
             if (satsuma) category.setTextColor(titleInk);
             category.setLetterSpacing(.12f);
@@ -531,7 +536,7 @@ final class CardView extends FrameLayout {
             line.setEllipsize(TextUtils.TruncateAt.END);
             if (centered) line.setGravity(Gravity.CENTER_HORIZONTAL);
             lines.addView(line);
-        } else if (!displayTitle.isEmpty()) {
+        } else if (!displayTitle.isEmpty() && !emptyPhotoTitle) {
             if ("departures".equals(LookMotif.motifOf(s))) {
                 LinearLayout flapRow = new LinearLayout(context);
                 flapRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -591,7 +596,14 @@ final class CardView extends FrameLayout {
         boolean emptyWebHeader = CardFrame.shouldHideWebHeader(
                 spec.web != null, messageOnly, s.get("label"),
                 displayTitle, spec.message, spec.from, !spec.metrics.isEmpty(), !spec.buttons.isEmpty());
-        headerHidden = (cameraCard && ("none".equals(headerMode) || emptyCameraHeader)) || emptyWebHeader;
+        emptyPhotoHeaderView = photoCard && (glyph == null || messageOnly || emptyPhotoTitle)
+                && lines.getChildCount() == 0 && live == null && e.monitor == null;
+        if (emptyPhotoHeaderView) header.setVisibility(GONE);
+        boolean suppressCompanionFrom = emptyPhotoTitle && spec.phoneReply && "Herald Companion".equals(spec.from);
+        boolean hasFrom = !single && !spec.from.isEmpty() && !suppressCompanionFrom;
+        boolean emptyPhotoCopy = photoOnly && emptyPhotoHeaderView && !hasFrom && spec.buttons.isEmpty();
+        headerHidden = (cameraCard && ("none".equals(headerMode) || emptyCameraHeader))
+                || emptyWebHeader || emptyPhotoCopy;
         briefHeader = cameraCard && "brief".equals(headerMode) && !headerHidden;
         overlayHeader = cameraCard && ("overlay".equals(headerMode) || briefHeader) && !headerHidden;
         floatingHint = (headerHidden || briefHeader) && e.monitor != null;
@@ -620,7 +632,7 @@ final class CardView extends FrameLayout {
             if (centered) msg.setGravity(Gravity.CENTER_HORIZONTAL);
             copy.addView(msg);
         }
-        if (!single && !spec.from.isEmpty()) {
+        if (hasFrom) {
             TextView from = label("From " + spec.from, body * .8f, false);
             from.setAlpha(.7f);
             if (centered) from.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -779,7 +791,7 @@ final class CardView extends FrameLayout {
         caption.setBackgroundColor(0xc0000000);
         caption.setVisibility(GONE);
         // Keep status in the text area so fullscreen copy cannot cover it.
-        if (!cameraCard && !emptyWebHeader) copy.addView(caption);
+        if (!cameraCard && !emptyWebHeader && !emptyPhotoCopy) copy.addView(caption);
         else media.addView(caption, new LayoutParams(-2, -2, Gravity.CENTER));
         if (videoTexture != null) {
             // Above the picture in the corner the still's labels use; it never covers the middle of the feed.
@@ -921,8 +933,10 @@ final class CardView extends FrameLayout {
                     cameraControls.addView(pauseHint, new LinearLayout.LayoutParams(-2, -2));
                 }
             } else {
+                boolean hasCopyText = !emptyPhotoHeaderView || (!single && !ticker && !spec.message.isEmpty())
+                        || hasFrom || (!single && !spec.metrics.isEmpty());
                 LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, -2);
-                row.topMargin = 2 * gap;
+                row.topMargin = hasCopyText ? 2 * gap : 0;
                 copy.addView(buttons, row);
                 LinearLayout.LayoutParams hintParams = new LinearLayout.LayoutParams(-1, -2);
                 hintParams.topMargin = gap;
@@ -1620,14 +1634,14 @@ final class CardView extends FrameLayout {
         invalidateOutline();
     }
 
-    boolean coversStatus() { return cameraCard && (full || presentedFull > 0); }
+    boolean coversStatus() { return (cameraCard || spec.image != null) && (full || presentedFull > 0); }
 
     void setExpanded(boolean expanded, int screenWidth) {
         if (full == expanded || "strip".equals(layout)) return;
         full = expanded;
         syncLight();
         if (wallGrid != null) wallGrid.expanded(full);
-        if (cameraCard) media.setBackgroundColor(full || steadyMonitor ? Color.BLACK : Color.TRANSPARENT);
+        if (cameraCard || spec.image != null) media.setBackgroundColor(full || steadyMonitor ? Color.BLACK : Color.TRANSPARENT);
         placement = full ? "fullscreen" : compactPlacement;
         width = full ? screenWidth : compactWidth;
         // Only move the caption and controls. The media view stays attached to its decoder.
@@ -1637,15 +1651,18 @@ final class CardView extends FrameLayout {
                 sideRow.removeView(media);
                 column.removeView(sideRow);
                 column.addView(media, new LinearLayout.LayoutParams(-1, -1));
+                media.invalidateOutline();
             }
             if (CardFrame.shouldAttachCopyOnToggle(headerHidden, true, sideImage)) {
                 copy.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0, 0xe6000000}));
                 addView(copy, indexOfChild(bar), new LayoutParams(-1, -2, Gravity.BOTTOM));
             }
+            if (spec.image != null) bar.setAlpha(0f);
             setFrameRadius(0);
         } else if (!cameraCard) {
             removeView(copy);
             copy.setBackground(null);
+            if (spec.image != null) bar.setAlpha(1f);
             if (sideImage) {
                 if (media.getParent() == column) column.removeView(media);
                 sideRow.removeAllViews();
@@ -1668,7 +1685,9 @@ final class CardView extends FrameLayout {
                 column.addView(copy, 0, new LinearLayout.LayoutParams(-1, -2));
             }
         }
-        picture.setScaleType(cropMedia || sideImage && !full || full && !cameraCard
+        if (!cameraCard && emptyPhotoHeaderView) headerView.setVisibility(GONE);
+        if (!cameraCard && caption.getText().length() == 0) caption.setVisibility(GONE);
+        picture.setScaleType(!full && (cropMedia || sideImage)
                 ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
         if (!cameraCard) {
             column.setLayoutParams(new LayoutParams(-1, full ? -1 : -2));

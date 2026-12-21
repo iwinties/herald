@@ -1,5 +1,54 @@
 {
   "title": "Herald",
+  "entity": {
+    "number": {
+      "announcement_volume": {
+        "name": "Volumen de anuncios"
+      },
+      "speaker_volume": {
+        "name": "Volumen del altavoz"
+      }
+    },
+    "switch": {
+      "announcement_chime": {
+        "name": "Tono de anuncio"
+      }
+    },
+    "select": {
+      "speaker_at_night": {
+        "name": "Altavoz por la noche",
+        "state": {
+          "always": "Siempre",
+          "urgent": "Solo urgentes",
+          "never": "Nunca"
+        }
+      },
+      "viewing_mode": {
+        "name": "Modo de visualización",
+        "state": {
+          "normal": "Normal",
+          "auto": "Automático",
+          "cinema": "Cine",
+          "gaming": "Juegos",
+          "guest": "Invitado",
+          "night": "Noche"
+        }
+      }
+    },
+    "sensor": {
+      "viewing_mode": {
+        "name": "Modo de visualización",
+        "state": {
+          "normal": "Normal",
+          "auto": "Automático",
+          "cinema": "Cine",
+          "gaming": "Juegos",
+          "guest": "Invitado",
+          "night": "Noche"
+        }
+      }
+    }
+  },
   "services": {
     "set_viewing_mode": {
       "name": "Elegir modo de visualización",
@@ -17,6 +66,43 @@
         "exit_guest": {
           "name": "Salir del modo Invitado",
           "description": "Actívalo solo para salir de forma deliberada de la visualización privada."
+        }
+      }
+    },
+    "set_audio": {
+      "name": "Cambiar audio del televisor",
+      "description": "Solo para televisores seleccionados explícitamente. Actualiza el volumen de los anuncios, el tono, No molestar o los ajustes del altavoz conectado.",
+      "fields": {
+        "device_id": {
+          "name": "Televisores"
+        },
+        "entity_id": {
+          "name": "Entidades de TV"
+        },
+        "volume_tv": {
+          "name": "Volumen de anuncios en el televisor",
+          "description": "Volumen de los anuncios en el televisor (de 0 a 100)."
+        },
+        "chime": {
+          "name": "Tono de anuncio",
+          "description": "Reproduce un tono antes de los anuncios hablados en el televisor."
+        },
+        "dnd": {
+          "name": "No molestar",
+          "description": "Silencia las tarjetas y los anuncios no urgentes en el televisor."
+        },
+        "volume_speaker": {
+          "name": "Volumen de anuncios en el altavoz",
+          "description": "Volumen de los anuncios en el altavoz conectado al televisor (de 0 a 100)."
+        },
+        "speaker_at_night": {
+          "name": "Altavoz por la noche",
+          "description": "Cuándo puede reproducir durante el horario nocturno el altavoz conectado al televisor."
+        }
+      },
+      "sections": {
+        "speaker": {
+          "name": "Altavoz conectado"
         }
       }
     },

@@ -277,4 +277,8 @@
     <string name="view_h">Высота</string>
     <string name="view_on">Вкл.</string>
     <string name="view_off">Выкл.</string>
+    <string name="view_audio">Звук</string>
+    <string name="view_audio_none">Без звука</string>
+    <string name="view_audio_urgent">Только срочные</string>
+    <string name="view_audio_all">Все</string>
 </resources>

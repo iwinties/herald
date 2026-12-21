@@ -115,6 +115,38 @@ class RemotePauseSwitch(BoxEntity, SwitchEntity):
         await self._set(False)
 
 
+class HeraldAnnouncementChimeSwitch(BoxEntity, SwitchEntity):
+    _attr_entity_category = EntityCategory.CONFIG
+    _attr_icon = "mdi:bell-ring-outline"
+
+    def __init__(self, box):
+        super().__init__(box, "announcement_chime", translated=True)
+
+    @property
+    def available(self):
+        return super().available and "chime" in self.coordinator.audio
+
+    @property
+    def is_on(self):
+        return bool(self.coordinator.audio.get("chime", False))
+
+    async def _set(self, value):
+        try:
+            await self.coordinator.request(
+                "PUT", "settings", {"audio": {"chime": value}}
+            )
+            await self.coordinator.snapshot()
+            self.coordinator.async_update_listeners()
+        except ApiError as exc:
+            raise HomeAssistantError(exc.error) from None
+
+    async def async_turn_on(self, **kwargs):
+        await self._set(True)
+
+    async def async_turn_off(self, **kwargs):
+        await self._set(False)
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     box = entry.runtime_data
     async_add_entities(
@@ -122,6 +154,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
             HeraldDisplaySwitch(box, "clock", "clock_enabled", "Clock", "mdi:clock-outline"),
             HeraldDisplaySwitch(box, "dnd", "dnd", "Do not disturb", "mdi:movie-open-outline"),
             HeraldHudSwitch(box),
+            HeraldAnnouncementChimeSwitch(box),
         ]
     )
     # An add-on or a receiver update can add pause support after initial pairing.

@@ -74,6 +74,11 @@ public static class SdbProtocol
     public const int MaxData = 65536;
     public const int MinMaxData = 4096;
     public const int MaxIncomingDataLength = 1_048_576;
+    public const uint AuthToken = 1u;
+    public const uint AuthSignature = 2u;
+    public const uint AuthRsaPublicKey = 3u;
+    public const int AuthTokenLength = 20;
+    public const int MaxAuthRounds = 4;
 
     /// <summary>
     /// Computes the SDB payload checksum: additive unsigned byte sum modulo 2^32 (NOT CRC-32).

@@ -7,16 +7,22 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 /** One service owns this journal. A failed write never publishes a partial candidate. */
 final class RequestIds {
+    private static final Set<String> SKIPPED_REASONS = new HashSet<>(Arrays.asList("privacy", "quiet", "dnd"));
     private boolean pendingFinalWrite;
     private final File file;
     private final LongSupplier clock;
@@ -44,7 +50,11 @@ final class RequestIds {
                 Map<String,Object> row = Settings.object(item, "record");
                 String id = (String) row.get("id"), state = (String) row.get("state");
                 if (!CardSpec.key(id) || !(row.get("job") instanceof String)
-                        || !state.matches("queued|playing|played|stopped|error|interrupted")) throw failed();
+                        || state == null || !state.matches("queued|playing|played|stopped|error|interrupted")) throw failed();
+                if (row.containsKey("skipped")) {
+                    Object skipped = row.get("skipped");
+                    if (!(skipped instanceof String) || !SKIPPED_REASONS.contains(skipped)) throw failed();
+                }
                 if (expired(row) || state.equals("queued")) { changed = true; continue; }
                 if (state.equals("playing")) { row.put("state", "interrupted"); changed = true; }
                 if (next.put(id, row) != null) throw failed();
@@ -102,6 +112,17 @@ final class RequestIds {
         save(next);
     }
 
+    synchronized void putSkipped(String id, String skippedReason, Map<String,Object> cardAnswer) {
+        load();
+        if (skippedReason == null || !SKIPPED_REASONS.contains(skippedReason)) throw failed();
+        Map<String,Object> row = Json.fields("id", id, "job", "", "state", "stopped",
+                "skipped", skippedReason, "at", clock.getAsLong());
+        if (cardAnswer != null) row.put("card", cardFields(cardAnswer));
+        Map<String,Map<String,Object>> next = new LinkedHashMap<>(records);
+        next.put(id, row);
+        save(next);
+    }
+
     synchronized void remove(String id) {
         load();
         if (!records.containsKey(id)) return;
@@ -112,7 +133,10 @@ final class RequestIds {
 
     synchronized Map<String,Object> admit(String id, Runnable checks, BooleanSupplier busy, Consumer<String> enqueue) {
         Map<String,Object> row = id == null ? null : find(id);
-        if (row != null) return Json.fields("ok", true, "job", row.get("job"), "outcome", row.get("state"), "duplicate", true);
+        if (row != null) {
+            if (row.containsKey("card")) throw new Api.Failure(409, "request id conflict");
+            return Json.fields("ok", true, "job", row.get("job"), "outcome", row.get("state"), "duplicate", true);
+        }
         checks.run();
         if (id != null && full()) throw new Api.Failure(429, "too many request ids");
         if (busy.getAsBoolean()) throw new Api.Failure(429, "busy");
@@ -154,9 +178,20 @@ final class AudioQueue<T> {
     void finished() { current = null; }
 
     List<T> stop(Consumer<T> cancelCurrent) {
-        if (current != null) cancelCurrent.accept(current);
-        List<T> drained = new ArrayList<>(waiting);
-        waiting.clear();
+        return stopWhere(item -> true, cancelCurrent);
+    }
+
+    List<T> stopWhere(Predicate<T> shouldStop, Consumer<T> cancelCurrent) {
+        if (current != null && shouldStop.test(current)) cancelCurrent.accept(current);
+        List<T> drained = new ArrayList<>();
+        Iterator<T> it = waiting.iterator();
+        while (it.hasNext()) {
+            T item = it.next();
+            if (shouldStop.test(item)) {
+                it.remove();
+                drained.add(item);
+            }
+        }
         return drained;
     }
 }

@@ -418,7 +418,8 @@ public static class TvDiscovery
             DefaultSdbPort,
             probeSdb: false,
             requiredApiVersion: null,
-            ct);
+            ct,
+            sdbAuthKeyProvider: null);
     }
 
     /// <summary>
@@ -431,7 +432,8 @@ public static class TvDiscovery
         int sdbPort,
         bool probeSdb,
         string? requiredApiVersion,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<SdbAuthKey>? sdbAuthKeyProvider = null)
     {
         TimeSpan effectiveTimeout = timeout <= TimeSpan.Zero
             ? TimeSpan.FromSeconds(3)
@@ -503,7 +505,8 @@ public static class TvDiscovery
                     probeSdb,
                     localIps,
                     requiredApiVersion,
-                    ct).ConfigureAwait(false);
+                    ct,
+                    sdbAuthKeyProvider).ConfigureAwait(false);
 
                 bool isNonTizenHeraldOnly =
                     result.RestInfo is null &&
@@ -566,7 +569,8 @@ public static class TvDiscovery
             probeSdb,
             localLanAddresses: null,
             requiredApiVersion: null,
-            ct);
+            ct,
+            sdbAuthKeyProvider: null);
     }
 
     /// <summary>
@@ -580,7 +584,8 @@ public static class TvDiscovery
         bool probeSdb,
         IReadOnlyList<string>? localLanAddresses,
         string? requiredApiVersion,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        Func<SdbAuthKey>? sdbAuthKeyProvider = null)
     {
         if (string.IsNullOrWhiteSpace(ip))
         {
@@ -632,7 +637,11 @@ public static class TvDiscovery
         {
             try
             {
-                await using var client = new SdbClient(targetIp, sdbPort, controlTimeout: SdbProbeTimeout);
+                await using var client = new SdbClient(
+                    targetIp,
+                    sdbPort,
+                    controlTimeout: SdbProbeTimeout,
+                    authKeyProvider: sdbAuthKeyProvider);
                 await client.ConnectAsync(ct).ConfigureAwait(false);
                 sdbCapabilities = await client.GetCapabilitiesAsync(ct).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(sdbCapabilities.Duid))

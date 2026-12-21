@@ -74,6 +74,12 @@ def integer(value):
     return value
 
 
+def strict_bool(value):
+    if type(value) is not bool:
+        raise vol.Invalid("expected a boolean")
+    return value
+
+
 COLOR = vol.Match(r"^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})\Z")  # #AARRGGBB needs style_v5
 CHIP_FOCUS_STYLE = {
     "chip_focus_background": COLOR, "chip_focus_text_color": COLOR, "chip_focus_border_color": COLOR,
@@ -218,6 +224,13 @@ FIELDS = {
     "run_camera_tour": {"tour_id": KEY, "action": vol.In(tours.ACTIONS),
                         "source": vol.In(("home_assistant", "tv"))},
     "set_viewing_mode": {"mode": vol.In(viewing.MODES), "exit_guest": bool},
+    "set_audio": {
+        "volume_tv": vol.All(integer, vol.Range(min=0, max=100)),
+        "chime": strict_bool,
+        "dnd": strict_bool,
+        "volume_speaker": vol.All(integer, vol.Range(min=0, max=100)),
+        "speaker_at_night": vol.In(["always", "urgent", "never"]),
+    },
     "set_viewing_context": {
         "entities": vol.All(cv.ensure_list, [cv.entity_id], vol.Length(min=1, max=3)),
         "source_match": vol.All(str, vol.Length(max=128)),
@@ -969,7 +982,7 @@ async def card_action(hass, box, data, preview):
         else None
     )
     card = await _prepare_card_payload(hass, box, data, preview)
-    reply = await send_bound(box, "cards", card, retry="announce" in card)
+    reply = await send_bound(box, "cards", card, retry=isinstance(card.get("announce"), dict))
     box.camera_controls.sent(data, reply)
     if "reply_session" in data:
         await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
@@ -1045,7 +1058,40 @@ async def simple(hass, box, name, data, preview):
         if "video_decoder" not in current.get("display", {}):
             raise Failure("prepare", "update the TV app to change the Video decoder setting")
     if name in viewing.SERVICES:
-        return await box.viewing.apply(name, data)
+        result = await box.viewing.apply(name, data)
+        if name == "set_viewing_mode":
+            await box.async_request_refresh()
+        return result
+    if name == "set_audio":
+        if not data:
+            raise Failure("prepare", "select an audio option")
+        speaker_fields = {
+            k: data[k] for k in ("volume_speaker", "speaker_at_night") if k in data
+        }
+        if speaker_fields:
+            outputs = (box.data or {}).get("outputs")
+            if not isinstance(outputs, (list, tuple)):
+                status = await request(box, "prepare", "GET", "status")
+                outputs = status.get("outputs")
+            if not isinstance(outputs, (list, tuple)) or "speaker" not in outputs:
+                raise Failure("prepare", "output not available")
+        audio_patch = {
+            k: data[k]
+            for k in ("volume_tv", "chime", "volume_speaker", "speaker_at_night")
+            if k in data
+        }
+        patch = {}
+        if audio_patch:
+            patch["audio"] = audio_patch
+        if "dnd" in data:
+            patch["display"] = {"dnd": data["dnd"]}
+        reply = await request(box, "request", "PUT", "settings", patch)
+        try:
+            await box.snapshot()
+        except ApiError:
+            pass
+        box.async_update_listeners()
+        return {"ok": reply["ok"], "revision": reply.get("revision")}
     if name == "set_quick_controls":
         return await panel_action.apply(hass, box, data)
     if name == "select_quick_controls_panel":
@@ -1438,7 +1484,101 @@ async def prepare_speech(hass, source, data, boxes, *, chime):
     return dict(zip(boxes, payloads, strict=True)), once(cast_clip)
 
 
-async def audio(hass, name, data, boxes, speaker_ids, preview):
+def _has_spoken_text(data):
+    try:
+        spoken_text(data)
+        return True
+    except ServiceValidationError:
+        return False
+
+
+def _effective_category_announces(box, raw_category):
+    """Mirror receiver category fallback (API.md:655): unknown category falls back to 'general'."""
+    raw = getattr(box, "categories", None)
+    if isinstance(raw, list):
+        categories = {
+            row["id"]: row
+            for row in raw
+            if isinstance(row, dict) and isinstance(row.get("id"), str)
+        }
+    elif isinstance(raw, dict):
+        categories = raw
+    else:
+        categories = {}
+    if not categories:
+        return None
+    cat_id = raw_category if isinstance(raw_category, str) and raw_category else "general"
+    entry = categories.get(cat_id)
+    if not isinstance(entry, dict):
+        entry = categories.get("general")
+    if not isinstance(entry, dict):
+        return None
+    announce = entry.get("announce")
+    return announce if type(announce) is bool else None
+
+
+async def _inferred_cast_suppression(tv_replies, quiet_boxes, quiet_replies):
+    """Return a skip reason to suppress inferred Cast playback fail-closed, or None to allow."""
+    for reply in tv_replies.values():
+        if reply.get("skipped") == "privacy" or (
+            reply.get("ok") is not True and reply.get("error") == "privacy"
+        ):
+            return "privacy"
+    for reply in quiet_replies.values():
+        if reply.get("reason") == "privacy" or (
+            reply.get("ok") is not True and reply.get("error") == "privacy"
+        ):
+            return "privacy"
+    accepted_speaking = any(
+        reply.get("ok") is True
+        and not reply.get("skipped")
+        and reply.get("duplicate") is not True
+        for reply in tv_replies.values()
+    )
+    if not accepted_speaking:
+        for reply in tv_replies.values():
+            skipped = reply.get("skipped")
+            if isinstance(skipped, str) and skipped:
+                return skipped
+            if reply.get("ok") is not True:
+                error = reply.get("error")
+                if error in ("privacy", "dnd", "quiet", "quiet hours"):
+                    return error
+        if any(reply.get("duplicate") is True for reply in tv_replies.values()):
+            return "duplicate"
+        return "unavailable"
+    if quiet_boxes:
+        statuses = await asyncio.gather(
+            *(qbox.request("GET", "status") for qbox in quiet_boxes.values()),
+            return_exceptions=True,
+        )
+        status_unavailable = False
+        for status in statuses:
+            if (
+                isinstance(status, Exception)
+                or not isinstance(status, dict)
+                or status.get("ok") is not True
+            ):
+                status_unavailable = True
+            elif (
+                status.get("viewing_mode") == "guest"
+                or status.get("viewing_selection") == "guest"
+            ):
+                return "privacy"
+            elif status.get("viewing_v1") is True and not isinstance(
+                status.get("viewing_mode"), str
+            ):
+                status_unavailable = True
+        if status_unavailable:
+            return "unavailable"
+    return None
+
+
+async def audio(
+    hass, name, data, boxes, speaker_ids, preview, *, inferred=False, quiet_boxes=None
+):
+    raw_data = data
+    quiet_boxes = quiet_boxes or {}
     spoken = name == "show_card"
     if spoken:
         card = {k: v for k, v in data.items() if k not in SPOKEN_FIELDS}
@@ -1485,7 +1625,23 @@ async def audio(hass, name, data, boxes, speaker_ids, preview):
             action.record("tv", exc.reply)
         for _ in speaker_ids:
             action.record("speaker", exc.reply)
-        return {k: exc.reply for k in [*boxes, *speaker_ids]}
+        quiet_replies = (
+            dict(
+                zip(
+                    quiet_boxes,
+                    await asyncio.gather(
+                        *(
+                            guarded(simple(hass, b, name, raw_data, preview))
+                            for b in quiet_boxes.values()
+                        )
+                    ),
+                    strict=True,
+                )
+            )
+            if quiet_boxes
+            else {}
+        )
+        return {**quiet_replies, **{k: exc.reply for k in [*boxes, *speaker_ids]}}
 
     async def send(target, box):
         payload = payloads[target]
@@ -1519,16 +1675,49 @@ async def audio(hass, name, data, boxes, speaker_ids, preview):
         box.audio_receipts.replied(action, reply)
         return reply
 
+    speakers = hass.data[DOMAIN]["speakers"]
+
     async def send_speaker(target):
-        reply = await speakers.play(target, rid, data.get("urgent", False), clip,
-                                    observed=action.speaker_played)
+        reply = await speakers.play(
+            target,
+            rid,
+            data.get("urgent", False),
+            clip,
+            observed=action.speaker_played,
+            volume=data.get("volume"),
+        )
         action.record("speaker", reply)
         return reply
 
-    jobs = [send_tv(k, b) for k, b in boxes.items()]
-    speakers = hass.data[DOMAIN]["speakers"]
-    jobs += [send_speaker(k) for k in speaker_ids]
-    return dict(zip([*boxes, *speaker_ids], await asyncio.gather(*jobs), strict=True))
+    if not inferred:
+        jobs = [send_tv(k, b) for k, b in boxes.items()]
+        jobs += [send_speaker(k) for k in speaker_ids]
+        return dict(zip([*boxes, *speaker_ids], await asyncio.gather(*jobs), strict=True))
+
+    tv_jobs = [send_tv(k, b) for k, b in boxes.items()]
+    quiet_jobs = [
+        guarded(simple(hass, b, name, raw_data, preview))
+        for b in quiet_boxes.values()
+    ]
+    combined = await asyncio.gather(*tv_jobs, *quiet_jobs)
+    tv_replies = dict(zip(boxes, combined[: len(boxes)], strict=True))
+    quiet_replies = dict(zip(quiet_boxes, combined[len(boxes) :], strict=True))
+    speaker_replies = {}
+    if speaker_ids:
+        suppress = await _inferred_cast_suppression(
+            tv_replies, quiet_boxes, quiet_replies
+        )
+        if suppress is not None:
+            for target in speaker_ids:
+                reply = {"ok": True, "stage": "request", "skipped": suppress}
+                if suppress == "duplicate":
+                    reply["duplicate"] = True
+                action.record("speaker", reply)
+                speaker_replies[target] = reply
+        else:
+            sp_results = await asyncio.gather(*(send_speaker(k) for k in speaker_ids))
+            speaker_replies = dict(zip(speaker_ids, sp_results, strict=True))
+    return {**quiet_replies, **tv_replies, **speaker_replies}
 
 
 def update_snapshots(hass):
@@ -1637,6 +1826,12 @@ def register(hass):
         if call.service == "select_quick_controls_panel":
             await viewing.authorize(hass, call, ids, notify_ids)
             data["_actor"] = call.context.user_id
+        if call.service == "set_audio":
+            await viewing.authorize(hass, call, ids, notify_ids)
+            if not data:
+                raise ServiceValidationError(
+                    "Select at least one audio or Do Not Disturb setting"
+                )
         if call.service in viewing.SERVICES:
             await viewing.authorize(hass, call, ids, notify_ids, data.get("entities", ()))
             if call.service == "set_viewing_context":
@@ -1770,6 +1965,58 @@ def register(hass):
             result = await audio(
                 hass, call.service, data, boxes, list(dict.fromkeys(selected)), preview
             )
+        elif call.service == "show_card" and "announce" not in data:
+            excluded_visual = (
+                data.get("delivery") in ("on_pause", "next_available")
+                or bool(data.get("camera_toggle"))
+                or "camera_controls" in data
+                or not _has_spoken_text(data)
+            )
+            if excluded_visual:
+                jobs = [
+                    guarded(
+                        simple(
+                            hass,
+                            b,
+                            call.service,
+                            data
+                            if _effective_category_announces(b, data.get("category")) is False
+                            else {**data, "announce": False},
+                            preview,
+                        )
+                    )
+                    for b in boxes.values()
+                ]
+                result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
+            else:
+                speaking_boxes = {
+                    k: b
+                    for k, b in boxes.items()
+                    if _effective_category_announces(b, data.get("category")) is True
+                }
+                quiet_boxes = {k: b for k, b in boxes.items() if k not in speaking_boxes}
+                if speaking_boxes:
+                    selected = (
+                        options.get("speakers", [])
+                        if ids is None and entities is None
+                        else entities or []
+                    )
+                    result = await audio(
+                        hass,
+                        call.service,
+                        data,
+                        speaking_boxes,
+                        list(dict.fromkeys(selected)),
+                        preview,
+                        inferred=True,
+                        quiet_boxes=quiet_boxes,
+                    )
+                else:
+                    jobs = [
+                        guarded(simple(hass, b, call.service, data, preview))
+                        for b in boxes.values()
+                    ]
+                    result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
         elif call.service == "run_camera_tour":
             result = await tours.run(hass, call, boxes, notify_ids, data)
         else:
@@ -1779,7 +2026,12 @@ def register(hass):
             result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
         if denied:
             result = {**denied, **result}
-            result = {key: result[key] for key in dict.fromkeys([*all_boxes, *result]) if key in result}
+        if all_boxes:
+            result = {
+                key: result[key]
+                for key in dict.fromkeys([*all_boxes, *result])
+                if key in result
+            }
         if call.return_response:
             return result
         if not result:

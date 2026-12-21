@@ -1155,6 +1155,8 @@ public final class PureTest {
         firstSetMotifs();
         lookMotionAndFocusFidelity();
         fourReceiverVisualParity();
+        audioViewingParityTests();
+        photoExpandParityTests();
         mediaHeaders();
         animatedGifInspection();
         focusRingStyle();
@@ -1569,7 +1571,7 @@ public final class PureTest {
         spokenDuplicates();
         pass("spoken cards: a repeated request_id returns the original card answer and job without effects, also concurrently and with a changed payload");
         spokenConflict();
-        pass("spoken cards: a request id used by an audio-only announcement is a conflict, and announce with a spoken card id is a duplicate");
+        pass("spoken cards: bidirectional request_id conflicts return 409 across audio-only, spoken cards, and skipped receipts");
         spokenRefusal();
         pass("spoken cards: a refused announcement posts the card once, is not journaled, and a retry updates the same card");
         spokenDecision();
@@ -2300,10 +2302,17 @@ public final class PureTest {
         f.announce(new AnnounceSpec(Json.fields("text", "audio only", "request_id", "audio"), f.settings));
         failure(() -> f.card("announce", speech("audio", "now")), 409, "request id conflict");
         eq(0, f.cards.rows().size(), "conflict has no card");
-        Map<String,Object> answer = f.card("announce", speech("card", "with_voice"));
-        Map<String,Object> repeat = f.announce(new AnnounceSpec(Json.fields("text", "direct", "request_id", "card"), f.settings));
-        eq(Json.fields("ok", true, "job", announcement(answer).get("job"), "duplicate", true, "outcome", "queued"),
-                repeat, "ordinary duplicate shape");
+        f.card("announce", speech("card", "with_voice"));
+        failure(() -> f.announce(new AnnounceSpec(Json.fields("text", "direct", "request_id", "card"), f.settings)),
+                409, "request id conflict");
+        f.settings.put(at("display.dnd", true));
+        f.cards.tick();
+        Map<String,Object> skipped = f.card("announce", speech("skipped_card", "with_voice"));
+        eq("dnd", announcement(skipped).get("skipped"), "dnd skipped receipt");
+        f.settings.put(at("display.dnd", false));
+        f.cards.tick();
+        failure(() -> f.announce(new AnnounceSpec(Json.fields("text", "direct", "request_id", "skipped_card"), f.settings)),
+                409, "request id conflict");
         eq(2, f.admissions, "only originals queued");
     }
 
@@ -5438,6 +5447,9 @@ public final class PureTest {
         void restart() {
             WebRtcSessions.reset();
             spokenJobs.clear();
+            silenceCalls.clear();
+            cancelledActive.clear();
+            drainedWaiting.clear();
             jobs.stop(job -> {});
             jobs.finished();
             events = new EventLog(() -> now, random);
@@ -5494,9 +5506,32 @@ public final class PureTest {
         @Override public void holdCardFocus(String id, String mode) { cardFocus.add("hold:" + id + ":" + mode); }
         @Override public void releaseCardFocus(String id) { cardFocus.add("release:" + id); }
         public void testChime(int volume) { announce(AnnounceSpec.cardSound("chime", volume)); }
+        boolean lastCardSoundUrgent;
         public void playCardSound(String sound, int volume) {
             attaching.run();
             synchronized (admission) { sounds++; }
+        }
+        @Override public void playCardSound(String sound, int volume, String audioFocus, boolean urgent) {
+            lastCardSoundUrgent = urgent;
+            playCardSound(sound, volume);
+        }
+        final List<Boolean> silenceCalls = new ArrayList<>();
+        final List<AnnounceSpec> cancelledActive = new ArrayList<>();
+        final List<AnnounceSpec> drainedWaiting = new ArrayList<>();
+        @Override public void silenceForViewing(boolean cancelAll) {
+            silenceCalls.add(cancelAll);
+            synchronized (admission) {
+                List<AnnounceSpec> drained = jobs.stopWhere(
+                        spec -> cancelAll || !spec.urgent,
+                        current -> {
+                            current.endCard(cards, "stopped");
+                            cancelledActive.add(current);
+                        });
+                for (AnnounceSpec spec : drained) {
+                    spec.endCard(cards, "stopped");
+                    drainedWaiting.add(spec);
+                }
+            }
         }
         public boolean screenOn() { return screen; }
         public boolean overlayAllowed() { return overlay; }
@@ -6030,8 +6065,9 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 chip_alt_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source viewing_selection no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 chip_alt_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
+        eq("normal", status.get("viewing_selection"), "default viewing selection");
         eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
         eq(true, status.get("monitor_buttons_v1"), "per-feed button support");
         eq(true, status.get("camera_crop_v1"), "framing support");
@@ -12427,6 +12463,647 @@ public final class PureTest {
         eq("Lamps", ChipSpec.stripRedundantValueSuffix("Lamps", "70%"), "unchanged without separator");
 
         pass("fourReceiverVisualParity: Aperture/Louver bounds, 15 Second-Set palettes, gradients, StyleSync, First-Set art, meter dedup");
+    }
+
+    @SuppressWarnings("unchecked")
+    static void audioViewingParityTests() throws Exception {
+        // ---- Contract A: ViewingPolicy allow_audio, persistence default-omission, reload, panel_id, ViewingEditor ----
+        class MemStore implements FreePolicy.Store {
+            long ms;
+            int minute = 720;
+            String raw;
+            final Entitlements access = Entitlements.memory(true);
+            final EventLog log = new EventLog(() -> ms, new SecureRandom());
+            ViewingPolicy open() { return new ViewingPolicy(this, access, "people"::equals, () -> ms, () -> minute, log); }
+            public String read() { return raw; }
+            public void commit(String value) { raw = value; }
+        }
+        MemStore ms = new MemStore();
+        ViewingPolicy vp = ms.open();
+        eq("urgent", vp.allowAudio("cinema"), "default cinema allow_audio");
+        eq("urgent", vp.allowAudio("gaming"), "default gaming allow_audio");
+        eq("urgent", vp.allowAudio("night"), "default night allow_audio");
+        eq("none", vp.allowAudio("guest"), "default guest allow_audio");
+        eq("all", vp.allowAudio("normal"), "default normal allow_audio");
+        eq("normal", vp.selection(), "default selection");
+        eq(List.of("id", "safe_bottom", "zones", "private_categories", "stack", "allow_audio"),
+                new ArrayList<>(vp.preset("cinema").keySet()), "canonical preset key order");
+
+        // Selection-only PUT with defaults omits allow_audio on disk (downgrade-safe).
+        vp.put(Json.fields("revision", 0, "selection", "cinema"));
+        Map<String,Object> diskDefault = Json.parse(ms.raw);
+        for (Map<String,Object> preset : (List<Map<String,Object>>) diskDefault.get("presets")) {
+            check(!preset.containsKey("allow_audio"), "default allow_audio omitted on disk for " + preset.get("id"));
+        }
+        eq("cinema", vp.selection(), "selection updated");
+
+        // Validation: invalid values & guest lock.
+        java.util.function.Function<Map<String,Object>, List<Map<String,Object>>> withOverride = patch -> {
+            List<Map<String,Object>> copy = (List<Map<String,Object>>) Json.parseValue(Json.stringify(vp.state("").get("presets")));
+            for (Map<String,Object> p : copy) {
+                if (patch.get("id").equals(p.get("id"))) p.putAll(patch);
+            }
+            return copy;
+        };
+        for (Object bad : new Object[]{"always", "", "loud", true, 1, null, List.of()}) {
+            failure(() -> vp.put(Json.fields("revision", 1, "selection", "cinema",
+                    "presets", withOverride.apply(Json.fields("id", "cinema", "allow_audio", bad)))), 400, "bad viewing");
+        }
+        for (String forbidden : List.of("urgent", "all")) {
+            failure(() -> vp.put(Json.fields("revision", 1, "selection", "cinema",
+                    "presets", withOverride.apply(Json.fields("id", "guest", "allow_audio", forbidden)))), 400, "bad viewing");
+        }
+
+        // Custom allow_audio + panel_id: persisted ONLY on customized presets, preserved across selection-only PUT and reload.
+        List<Map<String,Object>> customPresets = withOverride.apply(Json.fields("id", "cinema", "allow_audio", "all", "panel_id", "movie"));
+        for (Map<String,Object> p : customPresets) {
+            if ("night".equals(p.get("id"))) p.put("allow_audio", "none");
+            if ("guest".equals(p.get("id"))) p.put("allow_audio", "none");
+        }
+        vp.put(Json.fields("revision", 1, "selection", "cinema", "presets", customPresets));
+        eq(2, vp.state("").get("revision"), "custom allow_audio bumped revision");
+        eq(List.of("id", "safe_bottom", "zones", "private_categories", "stack", "allow_audio", "panel_id"),
+                new ArrayList<>(vp.preset("cinema").keySet()), "canonical preset order with panel_id");
+        // Idempotent repeat PUT does not bump revision.
+        vp.put(Json.fields("revision", 2, "selection", "cinema", "presets", customPresets));
+        eq(2, vp.state("").get("revision"), "idempotent custom PUT");
+        // Selection-only PUT preserves custom allow_audio.
+        vp.put(Json.fields("revision", 2, "selection", "night"));
+        eq(3, vp.state("").get("revision"), "selection-only PUT bumped revision");
+        eq("all", vp.allowAudio("cinema"), "cinema custom allow_audio preserved");
+        eq("none", vp.allowAudio("night"), "night custom allow_audio preserved");
+        // Verify disk writes allow_audio ONLY for non-default presets (cinema=all, night=none) and omits gaming/guest.
+        Map<String,Object> diskCustom = Json.parse(ms.raw);
+        for (Map<String,Object> preset : (List<Map<String,Object>>) diskCustom.get("presets")) {
+            String pid = (String) preset.get("id");
+            if ("cinema".equals(pid)) { eq("all", preset.get("allow_audio"), "disk cinema all"); eq("movie", preset.get("panel_id"), "disk panel_id"); }
+            else if ("night".equals(pid)) eq("none", preset.get("allow_audio"), "disk night none");
+            else check(!preset.containsKey("allow_audio"), "disk omits default allow_audio for " + pid);
+        }
+        // Reload restores custom allow_audio and defaults.
+        ViewingPolicy reloaded = ms.open();
+        eq("all", reloaded.allowAudio("cinema"), "reloaded cinema all");
+        eq("urgent", reloaded.allowAudio("gaming"), "reloaded gaming default urgent");
+        eq("none", reloaded.allowAudio("night"), "reloaded night none");
+        eq("none", reloaded.allowAudio("guest"), "reloaded guest none");
+        eq("movie", reloaded.preset("cinema").get("panel_id"), "reloaded panel_id");
+        // Corrupt allow_audio on disk fails closed to guest repair_required.
+        ms.raw = ms.raw.replace("\"allow_audio\":\"all\"", "\"allow_audio\":\"bogus\"");
+        ViewingPolicy corrupt = ms.open();
+        eq("guest", corrupt.mode(), "corrupt allow_audio fails closed to guest");
+        eq(true, corrupt.state("").get("repair_required"), "repair_required on corrupt allow_audio");
+
+        // ViewingEditor audio row on non-guest pages, absent on guest, cycling + reset.
+        Fake edFake = new Fake();
+        edFake.cards.configureViewing(Entitlements.memory(true), edFake.auth);
+        ViewingEditor editor = new ViewingEditor(edFake.cards, edFake.auth, s -> s);
+        editor.press("edit.guest", 1);
+        check(editor.rows().stream().noneMatch(r -> "audio".equals(r.key)), "no audio row on guest preset");
+        editor.press("back", 1);
+        editor.press("edit.cinema", 1);
+        ViewingEditor.Row audioRow = editor.rows().stream().filter(r -> "audio".equals(r.key)).findFirst().orElseThrow();
+        check(audioRow.adjustable(), "audio row is adjustable");
+        eq("audio", audioRow.label, "audio label key");
+        eq("audio_urgent", audioRow.value, "audio initial value key");
+        editor.press("audio", 1);
+        eq("audio_all", editor.rows().stream().filter(r -> "audio".equals(r.key)).findFirst().orElseThrow().value, "cycle urgent -> all");
+        editor.press("audio", 1);
+        eq("audio_none", editor.rows().stream().filter(r -> "audio".equals(r.key)).findFirst().orElseThrow().value, "cycle all -> none");
+        editor.press("audio", -1);
+        eq("audio_all", editor.rows().stream().filter(r -> "audio".equals(r.key)).findFirst().orElseThrow().value, "reverse all");
+        editor.press("save", 1);
+        eq("all", edFake.cards.viewing().allowAudio("cinema"), "editor saved allow_audio");
+        editor.press("edit.cinema", 1);
+        editor.press("reset", 1);
+        eq("audio_urgent", editor.rows().stream().filter(r -> "audio".equals(r.key)).findFirst().orElseThrow().value, "reset restores urgent");
+        editor.press("save", 1);
+        eq("urgent", edFake.cards.viewing().allowAudio("cinema"), "editor reset persisted urgent");
+
+        // /v1/status viewing_selection vs viewing_mode (Auto selecting Cinema via rule), viewing.changed strictly mode+revision.
+        Fake statusFake = new Fake();
+        String tok = statusFake.issue("admin");
+        eq("normal", ok(statusFake.settingsRequest("GET", "/v1/status", tok, Json.fields())).get("viewing_selection"), "initial viewing_selection");
+        ok(statusFake.settingsRequest("PUT", "/v1/viewing", tok, Json.fields("revision", 0, "selection", "auto",
+                "rules", List.of(Json.fields("mode", "cinema", "kind", "playback", "value", "playing")))));
+        statusFake.cards.viewing().nativeState(null, "playing");
+        statusFake.now += 2000;
+        statusFake.cards.tick();
+        Map<String,Object> stAuto = ok(statusFake.settingsRequest("GET", "/v1/status", tok, Json.fields()));
+        eq("auto", stAuto.get("viewing_selection"), "status reports viewing_selection=auto");
+        eq("cinema", stAuto.get("viewing_mode"), "status reports effective viewing_mode=cinema");
+        eq("rule", stAuto.get("viewing_source"), "status reports viewing_source=rule");
+        for (Object evObj : statusFake.since(0)) {
+            Map<String,Object> ev = (Map<String,Object>) evObj;
+            if ("viewing.changed".equals(ev.get("type"))) {
+                eq(Set.of("time", "type", "seq", "mode", "revision"), ev.keySet(), "viewing.changed strictly mode+revision");
+            }
+        }
+
+        // ---- Contract B: Full urgency matrix, effectiveUrgent, card sounds, selective cancellation ----
+        Fake mat = new Fake();
+        String matTok = mat.issue("admin");
+        // Verify effectiveUrgent on AnnounceSpec.forCard + speaker_at_night consistency.
+        Map<String,Object> nightAudioCfg = Json.fields("speaker_at_night", "urgent");
+        AnnounceSpec ordSpoken = AnnounceSpec.forCard(Json.fields("output", "speaker"), mat.settings,
+                new CardSpec(Json.fields("title", "Plain"), mat.settings));
+        check(!ordSpoken.urgent, "ordinary spoken card not urgent");
+        failure(() -> ordSpoken.checkNight("speaker", true, nightAudioCfg), 409, "quiet hours");
+        for (CardSpec urgentCard : List.of(
+                new CardSpec(Json.fields("title", "High", "priority", "high"), mat.settings),
+                new CardSpec(Json.fields("title", "Door", "category", "doorbell"), mat.settings),
+                new CardSpec(Json.fields("title", "Flag", "urgent", true), mat.settings))) {
+            AnnounceSpec uSpec = AnnounceSpec.forCard(Json.fields("output", "speaker"), mat.settings, urgentCard);
+            check(uSpec.urgent, "effectiveUrgent set for " + urgentCard.title);
+            uSpec.checkNight("speaker", true, nightAudioCfg); // allowed at night under speaker_at_night=urgent
+        }
+        AnnounceSpec nestedUrgent = AnnounceSpec.forCard(Json.fields("output", "speaker", "urgent", true), mat.settings,
+                new CardSpec(Json.fields("title", "Nested"), mat.settings));
+        check(nestedUrgent.urgent, "nested announce.urgent=true sets spec.urgent");
+        nestedUrgent.checkNight("speaker", true, nightAudioCfg);
+
+        // Helper to set mode + optional preset allow_audio + DND.
+        int[] rev = {0};
+        java.util.function.BiConsumer<String, String> setModeAudio = (mode, allow) -> {
+            try {
+                if (allow != null && !"normal".equals(mode) && !"guest".equals(mode)) {
+                    List<Map<String,Object>> ps = (List<Map<String,Object>>) Json.parseValue(
+                            Json.stringify(mat.cards.viewing().state("").get("presets")));
+                    for (Map<String,Object> p : ps) if (mode.equals(p.get("id"))) p.put("allow_audio", allow);
+                    ok(mat.settingsRequest("PUT", "/v1/viewing", matTok, Json.fields("revision", rev[0], "selection", mode, "presets", ps)));
+                    rev[0] = ((Number) mat.cards.viewing().state("").get("revision")).intValue();
+                } else {
+                    ok(mat.settingsRequest("PUT", "/v1/viewing", matTok, Json.fields("revision", rev[0], "selection", mode)));
+                    rev[0] = ((Number) mat.cards.viewing().state("").get("revision")).intValue();
+                }
+            } catch (IOException e) { throw new AssertionError(e); }
+        };
+        java.util.function.Consumer<Boolean> setDnd = dnd -> {
+            try { ok(mat.settingsRequest("PUT", "/v1/settings", matTok, Json.fields("display", Json.fields("dnd", dnd)))); }
+            catch (IOException e) { throw new AssertionError(e); }
+        };
+
+        // Matrix rows: {mode, allowAudio, dnd, expectNonUrgentReason, expectUrgentReason}
+        Object[][] matrix = {
+                {"normal", null, false, null, null},
+                {"normal", null, true, "dnd", null},
+                {"cinema", "urgent", false, "quiet", null},
+                {"cinema", "all", false, null, null},
+                {"cinema", "all", true, "dnd", null},
+                {"cinema", "none", false, "quiet", "quiet"},
+                {"gaming", "urgent", false, "quiet", null},
+                {"gaming", "all", false, null, null},
+                {"gaming", "none", false, "quiet", "quiet"},
+                {"night", "urgent", false, "quiet", null},
+                {"night", "all", false, null, null},
+                {"night", "none", false, "quiet", "quiet"},
+                {"guest", null, false, "privacy", "privacy"},
+        };
+        int seqId = 0;
+        for (Object[] row : matrix) {
+            String mode = (String) row[0], allow = (String) row[1];
+            boolean dnd = (Boolean) row[2];
+            String wantNon = (String) row[3], wantUrg = (String) row[4];
+            setDnd.accept(false);
+            setModeAudio.accept("normal", null);
+            setModeAudio.accept(mode, allow);
+            setDnd.accept(dnd);
+            mat.stop();
+            mat.cards.clear(Json.fields("all", true));
+
+            String ctx = mode + "/" + allow + "/dnd=" + dnd;
+            eq(wantNon, mat.cards.audioSilenceReason(false), ctx + " non-urgent reason");
+            eq(wantUrg, mat.cards.audioSilenceReason(true), ctx + " urgent reason");
+
+            // Plain /v1/announce non-urgent & urgent.
+            Reply aNon = mat.settingsRequest("POST", "/v1/announce", matTok, Json.fields("text", "Hi"));
+            if (wantNon == null) eq(200, aNon.code, ctx + " announce non-urgent allowed");
+            else error(aNon, 409, wantNon);
+            mat.stop();
+            Reply aUrg = mat.settingsRequest("POST", "/v1/announce", matTok, Json.fields("text", "Urg", "urgent", true));
+            if (wantUrg == null) eq(200, aUrg.code, ctx + " announce urgent allowed");
+            else error(aUrg, 409, wantUrg);
+            mat.stop();
+
+            // Spoken cards: ordinary, high, doorbell, card.urgent=true, nested announce.urgent=true.
+            Object[][] cardCases = {
+                    {"ordinary", Json.fields("id", "m_" + (seqId++), "title", "Ord", "announce", true), wantNon},
+                    {"high", Json.fields("id", "m_" + (seqId++), "title", "Hi", "priority", "high", "announce", true), wantUrg},
+                    {"doorbell", Json.fields("id", "m_" + (seqId++), "title", "Bell", "category", "doorbell", "announce", true), wantUrg},
+                    {"urgent_card", Json.fields("id", "m_" + (seqId++), "title", "Urg", "urgent", true, "announce", true), wantUrg},
+                    {"nested_urgent", Json.fields("id", "m_" + (seqId++), "title", "Nest", "announce", Json.fields("urgent", true)), wantUrg},
+            };
+            for (Object[] cc : cardCases) {
+                mat.stop();
+                mat.cards.clear(Json.fields("all", true));
+                Map<String,Object> res = ok(mat.settingsRequest("POST", "/v1/cards", matTok, (Map<String,Object>) cc[1]));
+                Map<String,Object> ann = announcement(res);
+                String expectSkip = (String) cc[2];
+                eq(true, ann.get("ok"), ctx + " " + cc[0] + " announce.ok");
+                if (expectSkip == null) {
+                    check(ann.get("job") instanceof String && !ann.containsKey("skipped"), ctx + " " + cc[0] + " admitted");
+                } else {
+                    eq(expectSkip, ann.get("skipped"), ctx + " " + cc[0] + " skipped");
+                    check(!ann.containsKey("job"), ctx + " " + cc[0] + " no job");
+                }
+            }
+        }
+
+        // Card-sound urgency & non-pill allow_audio="all" card sounds.
+        check(!AnnounceSpec.cardSound("chime", 50).urgent, "2-arg cardSound not urgent");
+        check(!AnnounceSpec.cardSound("chime", 50, "duck").urgent, "3-arg cardSound not urgent");
+        check(AnnounceSpec.cardSound("chime", 50, "duck", true).urgent, "4-arg cardSound urgent");
+        Fake snd = new Fake();
+        String sndTok = snd.issue("admin");
+        ok(snd.settingsRequest("PUT", "/v1/viewing", sndTok, Json.fields("revision", 0, "selection", "cinema")));
+        snd.post("ord_cin", "style", Json.fields("sound", "chime"));
+        snd.attach();
+        eq(0, snd.sounds, "Cinema default allow_audio=urgent mutes ordinary card sound");
+        snd.cards.clear(Json.fields("all", true));
+        snd.post("bell_cin", "category", "doorbell", "style", Json.fields("sound", "chime"));
+        snd.attach();
+        eq(1, snd.sounds, "Cinema default allow_audio=urgent plays doorbell card sound");
+        check(snd.lastCardSoundUrgent, "doorbell card sound carries urgent=true");
+        snd.cards.clear(Json.fields("all", true));
+        List<Map<String,Object>> allPresets = (List<Map<String,Object>>) Json.parseValue(
+                Json.stringify(snd.cards.viewing().state("").get("presets")));
+        for (Map<String,Object> p : allPresets) {
+            if ("cinema".equals(p.get("id")) || "gaming".equals(p.get("id"))) p.put("allow_audio", "all");
+        }
+        ok(snd.settingsRequest("PUT", "/v1/viewing", sndTok, Json.fields("revision", 1, "selection", "cinema", "presets", allPresets)));
+        snd.post("ord_all", "style", Json.fields("sound", "chime"));
+        snd.attach();
+        eq(2, snd.sounds, "Cinema allow_audio=all permits non-pill ordinary card sound");
+        check(!snd.lastCardSoundUrgent, "ordinary card sound carries urgent=false");
+        snd.cards.clear(Json.fields("all", true));
+        ok(snd.settingsRequest("PUT", "/v1/viewing", sndTok, Json.fields("revision", 2, "selection", "gaming")));
+        snd.post("pill_game", "style", Json.fields("sound", "chime"));
+        snd.attach();
+        eq(2, snd.sounds, "Gaming glance pill remains force-muted even under allow_audio=all");
+
+        // Selective cancellation in BOTH urgency orders + cancelAll.
+        // Order 1: active=non-urgent, queued=[urgent, non-urgent2]; enable DND via PUT /v1/settings.
+        Fake sel1 = new Fake();
+        String sel1Tok = sel1.issue("admin");
+        AnnounceSpec n1 = new AnnounceSpec(Json.fields("text", "n1"), sel1.settings);
+        AnnounceSpec u1 = new AnnounceSpec(Json.fields("text", "u1", "urgent", true), sel1.settings);
+        AnnounceSpec n2 = new AnnounceSpec(Json.fields("text", "n2"), sel1.settings);
+        sel1.jobs.add(n1); sel1.jobs.add(u1); sel1.jobs.add(n2);
+        eq(n1, sel1.jobs.start(), "active is non-urgent");
+        ok(sel1.settingsRequest("PUT", "/v1/settings", sel1Tok, Json.fields("display", Json.fields("dnd", true))));
+        eq(List.of(false), sel1.silenceCalls, "DND enable triggered selective silenceForViewing(false)");
+        eq(List.of(n1), sel1.cancelledActive, "active non-urgent cancelled");
+        eq(List.of(n2), sel1.drainedWaiting, "queued non-urgent drained");
+        sel1.jobs.finished();
+        eq(u1, sel1.jobs.start(), "queued urgent survived DND transition");
+        sel1.jobs.finished();
+        check(!sel1.jobs.busy(), "queue now empty");
+
+        // Order 2: active=urgent, queued=[non-urgent, urgent2]; enter Cinema (allow_audio=urgent).
+        Fake sel2 = new Fake();
+        String sel2Tok = sel2.issue("admin");
+        AnnounceSpec uActive = new AnnounceSpec(Json.fields("text", "ua", "urgent", true), sel2.settings);
+        AnnounceSpec nQueued = new AnnounceSpec(Json.fields("text", "nq"), sel2.settings);
+        AnnounceSpec uQueued = new AnnounceSpec(Json.fields("text", "uq", "urgent", true), sel2.settings);
+        sel2.jobs.add(uActive); sel2.jobs.add(nQueued); sel2.jobs.add(uQueued);
+        eq(uActive, sel2.jobs.start(), "active is urgent");
+        ok(sel2.settingsRequest("PUT", "/v1/viewing", sel2Tok, Json.fields("revision", 0, "selection", "cinema")));
+        eq(List.of(false), sel2.silenceCalls, "Cinema(urgent) triggered silenceForViewing(false)");
+        eq(List.of(), sel2.cancelledActive, "active urgent NOT cancelled");
+        eq(List.of(nQueued), sel2.drainedWaiting, "queued non-urgent drained");
+        // Now edit Cinema preset to allow_audio="none" -> cancelAll=true cancels BOTH active and queued urgent!
+        List<Map<String,Object>> nonePresets = (List<Map<String,Object>>) Json.parseValue(
+                Json.stringify(sel2.cards.viewing().state("").get("presets")));
+        for (Map<String,Object> p : nonePresets) if ("cinema".equals(p.get("id"))) p.put("allow_audio", "none");
+        ok(sel2.settingsRequest("PUT", "/v1/viewing", sel2Tok, Json.fields("revision", 1, "selection", "cinema", "presets", nonePresets)));
+        eq(List.of(false, true), sel2.silenceCalls, "allow_audio=none triggered silenceForViewing(true)");
+        eq(List.of(uActive), sel2.cancelledActive, "active urgent cancelled under allow_audio=none");
+        eq(List.of(nQueued, uQueued), sel2.drainedWaiting, "queued urgent drained under allow_audio=none");
+
+        // ---- Contract C: Durable skipped spoken receipts, capacity 429, failed write 500, TTL & downgrade safety ----
+        // 1. Full 256-entry store -> 429 BEFORE mutating board; without request_id still posts with skipped receipt.
+        Fake cap = new Fake();
+        String capTok = cap.issue("admin");
+        List<Map<String,Object>> fullRows = new ArrayList<>();
+        for (int i = 0; i < 256; i++) fullRows.add(Json.fields("id", "k" + i, "job", "j" + i, "at", cap.now, "state", "played"));
+        Files.writeString(new File(cap.directory, "request-ids.json").toPath(), Json.stringify(fullRows));
+        cap.restart();
+        capTok = cap.issue("admin");
+        ok(cap.settingsRequest("PUT", "/v1/viewing", capTok, Json.fields("revision", 0, "selection", "night")));
+        error(cap.settingsRequest("POST", "/v1/cards", capTok,
+                Json.fields("id", "c_full", "title", "Blocked", "announce", Json.fields("request_id", "r_full"))),
+                429, "too many request ids");
+        eq(0, cap.cards.rows().size(), "full store 429 did not post card");
+        Map<String,Object> noIdSkipped = ok(cap.settingsRequest("POST", "/v1/cards", capTok,
+                Json.fields("id", "c_noid", "title", "NoId", "announce", true)));
+        eq("quiet", announcement(noIdSkipped).get("skipped"), "no request_id succeeds when store full");
+        eq(1, cap.cards.rows().size(), "no-id silenced card posted");
+
+        // 2. Failed write -> 500 store failed and card NEVER posted.
+        Fake failStore = new Fake();
+        failStore.settings.put(at("display.dnd", true));
+        failStore.cards.tick();
+        check(new File(failStore.directory, "request-ids.json.tmp").mkdir(), "obstruct skipped receipt write");
+        failure(() -> failStore.card("id", "c_fail", "priority", "critical", "title", "Secret",
+                "announce", Json.fields("request_id", "r_fail")), 500, "store failed");
+        eq(0, failStore.cards.rows().size(), "failed skipped receipt write never posted card");
+        eq(null, failStore.requestIds.find("r_fail"), "failed skipped receipt not cached in memory");
+
+        // 3. Restart persistence within TTL, lost-reply replay after DND clears, Guest privacy, downgrade readability.
+        Fake dur = new Fake();
+        String durTok = dur.issue("admin");
+        ok(dur.settingsRequest("PUT", "/v1/settings", durTok, Json.fields("display", Json.fields("dnd", true))));
+        Map<String,Object> dndFirst = ok(dur.settingsRequest("POST", "/v1/cards", durTok,
+                Json.fields("id", "dnd_c", "title", "Laundry", "message", "Done",
+                        "announce", Json.fields("request_id", "req_dnd_1"))));
+        eq("skipped", dndFirst.get("state"), "dnd card skipped");
+        eq("dnd", dndFirst.get("reason"), "dnd card reason");
+        eq(Json.fields("ok", true, "skipped", "dnd"), announcement(dndFirst), "dnd skipped announce");
+
+        // Guest privacy: skipped receipt never persists title/message text on disk.
+        ok(dur.settingsRequest("PUT", "/v1/viewing", durTok, Json.fields("revision", 0, "selection", "guest")));
+        Map<String,Object> guestFirst = ok(dur.settingsRequest("POST", "/v1/cards", durTok,
+                Json.fields("id", "guest_c", "title", "PrivateSecretTitle", "message", "PrivateSecretMsg",
+                        "category", "camera", "announce", Json.fields("request_id", "req_guest_1"))));
+        eq("privacy", announcement(guestFirst).get("skipped"), "guest skipped privacy");
+        File journalFile = new File(dur.directory, "request-ids.json");
+        String rawJournal = Files.readString(journalFile.toPath());
+        check(!rawJournal.contains("PrivateSecretTitle") && !rawJournal.contains("PrivateSecretMsg"),
+                "skipped receipt never persists raw title or message");
+
+        // Verify exact legacy-compatible on-disk format (fresh AND expired 600,001 ms).
+        List<Map<String,Object>> diskRows = (List<Map<String,Object>>) Json.parseValue(rawJournal);
+        eq(2, diskRows.size(), "two durable skipped receipts");
+        for (Map<String,Object> row : diskRows) {
+            check(CardSpec.key(row.get("id")), "legacy key valid");
+            eq("", row.get("job"), "legacy string job=''");
+            eq("stopped", row.get("state"), "legacy terminal state='stopped'");
+            check(((String) row.get("state")).matches("queued|playing|played|stopped|error|interrupted"),
+                    "matches unchanged legacy STATE_REGEX");
+            check(List.of("privacy", "quiet", "dnd").contains(row.get("skipped")), "valid skipped reason");
+            eq(Set.of("id", "category", "state", "reason"), ((Map<?,?>) row.get("card")).keySet(), "cardFields only");
+        }
+
+        // Restart + clear DND & Guest -> lost-reply replay at +599,999 ms returns duplicate skipped WITHOUT reposting/speaking.
+        dur.restart();
+        durTok = dur.issue("admin");
+        ok(dur.settingsRequest("PUT", "/v1/settings", durTok, Json.fields("display", Json.fields("dnd", false))));
+        dur.now += 599999;
+        Map<String,Object> dndReplay = ok(dur.settingsRequest("POST", "/v1/cards", durTok,
+                Json.fields("id", "other_id", "title", "Retry", "announce", Json.fields("request_id", "req_dnd_1"))));
+        eq("dnd_c", dndReplay.get("id"), "replayed original card id");
+        eq("skipped", dndReplay.get("state"), "replayed original card state");
+        eq(Json.fields("ok", true, "duplicate", true, "skipped", "dnd"), announcement(dndReplay), "duplicate skipped receipt");
+        eq(0, dur.admissions, "no speech after DND cleared on replay");
+        eq(0, dur.cards.rows().size(), "no card reposted after DND cleared on replay");
+
+        // Expired (600,001 ms) skipped receipt prunes cleanly on reload (both legacy check & new loader).
+        dur.now += 2; // total +600,001 ms
+        dur.restart();
+        eq(null, dur.requestIds.find("req_dnd_1"), "expired skipped receipt pruned on reload");
+        eq(null, dur.requestIds.find("req_guest_1"), "expired guest receipt pruned on reload");
+        // Corrupt skipped value on disk fails load with 500 store failed.
+        Files.writeString(journalFile.toPath(), Json.stringify(List.of(
+                Json.fields("id", "bad1", "job", "", "state", "stopped", "skipped", "bogus", "at", dur.now))));
+        RequestIds corruptIds = new RequestIds(journalFile, () -> dur.now);
+        failure(() -> corruptIds.find("bad1"), 500, "store failed");
+
+        // ---- Contract D: Night urgent spoken card vs 6s Night cap & generation-owned active-audio hold ----
+        Fake hold = new Fake();
+        String holdTok = hold.issue("admin");
+        ok(hold.settingsRequest("PUT", "/v1/viewing", holdTok, Json.fields("revision", 0, "selection", "night")));
+        // Ordinary silent Night card still caps at 6s.
+        hold.post("night_ord", "style", Json.fields("duration", 25));
+        hold.now += 5999;
+        state(hold, "night_ord", "showing", null);
+        hold.now += 1;
+        state(hold, "night_ord", "ended", "expired");
+        // Allowed urgent spoken card in Night mode with 12s voice keeps full 15s (12s + 3s).
+        hold.card("id", "night_urg", "category", "doorbell", "style", Json.fields("duration", 10), "announce", true);
+        hold.spokenJobs.get(0).show(hold.cards, 12000);
+        hold.now += 6000;
+        state(hold, "night_urg", "showing", null);
+        hold.now += 8999;
+        state(hold, "night_urg", "showing", null);
+        hold.now += 1;
+        state(hold, "night_urg", "ended", "expired");
+
+        // Active audio hold: 3s card with unknown (-1) duration held for 20s, then 3s grace on release.
+        ok(hold.settingsRequest("PUT", "/v1/viewing", holdTok, Json.fields("revision", 1, "selection", "normal")));
+        hold.post("short_voice", "style", Json.fields("duration", 3));
+        CardSpec shortSpec = hold.cards.showing().get(0).spec;
+        long order1 = hold.cards.holdAudio(shortSpec, CardBoard.MAX_AUDIO_HOLD_MS);
+        check(order1 > 0, "audio hold acquired");
+        hold.now += 20000;
+        state(hold, "short_voice", "showing", null);
+        hold.cards.releaseAudioHold("short_voice", order1, CardBoard.AUDIO_HOLD_GRACE_MS);
+        hold.now += 2999;
+        state(hold, "short_voice", "showing", null);
+        hold.now += 1;
+        state(hold, "short_voice", "ended", "expired");
+
+        // Dismissal / replacement supersedes hold; stale release never resurrects or extends newer card.
+        hold.post("replace_me", "style", Json.fields("duration", 3));
+        long staleOrder = hold.cards.holdAudio(hold.cards.showing().get(0).spec, CardBoard.MAX_AUDIO_HOLD_MS);
+        hold.cards.delete("replace_me");
+        state(hold, "replace_me", "ended", "cleared");
+        hold.cards.releaseAudioHold("replace_me", staleOrder, CardBoard.AUDIO_HOLD_GRACE_MS);
+        eq(0, hold.cards.rows().size(), "stale release never resurrects dismissed card");
+        hold.post("replace_me", "style", Json.fields("duration", 3));
+        long newDeadline = hold.cards.showing().get(0).deadline;
+        hold.cards.releaseAudioHold("replace_me", staleOrder, 30000);
+        eq(newDeadline, hold.cards.showing().get(0).deadline, "stale release never mutates replacement card");
+        hold.cards.clear(Json.fields("all", true));
+
+        // Night post-speech grace caps remaining lifetime to <= 6s; unbounded hold still caps at 65s.
+        ok(hold.settingsRequest("PUT", "/v1/viewing", holdTok, Json.fields("revision", 2, "selection", "night")));
+        hold.post("night_hold", "category", "doorbell", "style", Json.fields("duration", 30));
+        long nightOrder = hold.cards.holdAudio(hold.cards.showing().get(0).spec, 999999L);
+        hold.now += 64999;
+        state(hold, "night_hold", "showing", null);
+        hold.now += 1;
+        state(hold, "night_hold", "ended", "expired");
+        hold.post("night_grace", "category", "doorbell", "style", Json.fields("duration", 30));
+        long ngOrder = hold.cards.holdAudio(hold.cards.showing().get(0).spec, CardBoard.MAX_AUDIO_HOLD_MS);
+        hold.now += 2000;
+        hold.cards.releaseAudioHold("night_grace", ngOrder, 10000);
+        eq(hold.now + 6000L, hold.cards.showing().get(0).deadline, "Night post-speech grace capped to 6s");
+
+        // ---- TvControl.musicVolumeStatus ----
+        eq(Json.fields("stream_music_volume", 12, "stream_music_max", 25, "stream_music_muted", false),
+                TvControl.musicVolumeStatus(12, 25, false), "valid music volume");
+        eq(Json.fields("stream_music_volume", 0, "stream_music_max", 15, "stream_music_muted", true),
+                TvControl.musicVolumeStatus(0, 15, true), "zero muted music volume");
+        eq(Json.fields("stream_music_volume", 0, "stream_music_max", 25, "stream_music_muted", false),
+                TvControl.musicVolumeStatus(-3, 25, false), "clamp negative volume");
+        eq(Json.fields("stream_music_volume", 25, "stream_music_max", 25, "stream_music_muted", false),
+                TvControl.musicVolumeStatus(99, 25, false), "clamp above-max volume");
+        eq(Json.fields("stream_music_muted", true),
+                TvControl.musicVolumeStatus(5, 0, true), "omit volume/max when max <= 0");
+        eq(Json.fields("stream_music_muted", false),
+                TvControl.musicVolumeStatus(5, -1, false), "omit volume/max when max < 0");
+
+        pass("audioViewingParityTests: Contract A-D allow_audio, urgency matrix, selective cancel, durable skipped receipts, Night hold, TvControl.musicVolumeStatus");
+    }
+
+    static void photoExpandParityTests() throws Exception {
+        // ---- CardSpec.localPhotoControlsOnly() and holdable() ----
+        Fake f = new Fake();
+        CardSpec passivePhoto = new CardSpec(Json.fields(
+                "id", "p_passive", "title", "Photo", "image", Json.fields("photo", "phone_img1"),
+                "buttons", List.of(
+                        Json.fields("id", "expand", "label", "Expand", "action", "expand", "icon", "mdi:fullscreen"),
+                        Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), f.settings, true);
+        check(passivePhoto.localPhotoControlsOnly(), "passive phone photo has local controls only");
+        check(passivePhoto.holdable(), "passive phone photo is holdable");
+
+        CardSpec replyPhoto = new CardSpec(Json.fields(
+                "id", "p_reply", "title", "Photo", "image", Json.fields("photo", "phone_img2"),
+                "buttons", List.of(
+                        Json.fields("id", "yes", "label", "Yes", "action", "event"),
+                        Json.fields("id", "expand", "label", "Expand", "action", "expand", "icon", "mdi:fullscreen"))), f.settings, true);
+        check(!replyPhoto.localPhotoControlsOnly(), "reply phone photo has event button");
+        check(!replyPhoto.holdable(), "reply phone photo is not holdable");
+
+        CardSpec nonPhonePhoto = new CardSpec(Json.fields(
+                "id", "ha_photo", "title", "Door", "image", Json.fields("key", "snap1"),
+                "buttons", List.of(
+                        Json.fields("id", "expand", "label", "Expand", "action", "expand"),
+                        Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), f.settings, false);
+        check(!nonPhonePhoto.localPhotoControlsOnly(), "non-phone photo is not localPhotoControlsOnly");
+        check(!nonPhonePhoto.holdable(), "non-phone photo with buttons is not holdable");
+
+        CardSpec phoneCam = new CardSpec(Json.fields(
+                "id", "p_cam", "title", "Porch", "video", Json.fields("url", "rtsp://nvr.invalid/cam"),
+                "buttons", List.of(
+                        Json.fields("id", "expand", "label", "Expand", "action", "expand"),
+                        Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), f.settings, true);
+        check(!phoneCam.localPhotoControlsOnly() && !phoneCam.holdable(), "phone camera is not holdable");
+
+        // ---- Entitlements.enforceCard(): event-only count on phoneReply, full count on non-phone ----
+        Entitlements freeCurrent = Entitlements.memory(false, FreePolicy.CURRENT);
+        CardSpec phoneTwoRepliesPlusExpand = new CardSpec(Json.fields(
+                "id", "p_free2", "image", Json.fields("photo", "phone_img3"),
+                "buttons", List.of(
+                        Json.fields("id", "a", "label", "A", "action", "event"),
+                        Json.fields("id", "b", "label", "B", "action", "event"),
+                        Json.fields("id", "expand", "label", "Expand", "action", "expand", "icon", "mdi:fullscreen"))), f.settings, true);
+        freeCurrent.enforceCard(phoneTwoRepliesPlusExpand);
+        CardSpec phoneThreeRepliesPlusExpand = new CardSpec(Json.fields(
+                "id", "p_free3", "image", Json.fields("photo", "phone_img4"),
+                "buttons", List.of(
+                        Json.fields("id", "a", "label", "A", "action", "event"),
+                        Json.fields("id", "b", "label", "B", "action", "event"),
+                        Json.fields("id", "c", "label", "C", "action", "event"),
+                        Json.fields("id", "expand", "label", "Expand", "action", "expand", "icon", "mdi:fullscreen"))), f.settings, true);
+        String needTwo = "Herald Pro required for more than two buttons (" + Entitlements.PRO_BASE_URL + ")";
+        failure(() -> freeCurrent.enforceCard(phoneThreeRepliesPlusExpand), 402, needTwo);
+        CardSpec nonPhoneThreeBtns = new CardSpec(Json.fields(
+                "id", "ha_3", "title", "HA",
+                "buttons", List.of(
+                        Json.fields("id", "a", "label", "A", "action", "event"),
+                        Json.fields("id", "expand", "label", "Expand", "action", "expand"),
+                        Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), f.settings, false);
+        failure(() -> freeCurrent.enforceCard(nonPhoneThreeBtns), 402, needTwo);
+
+        // ---- Initially fullscreen card under Cinema safe placement: stays safe, expands on 1st press, minimizes back to safe ----
+        String admin = f.issue("admin");
+        ok(f.settingsRequest("PUT", "/v1/viewing", admin, Json.fields("revision", 0, "selection", "cinema")));
+        CardSpec fullCard = buttonCard(f, "cin_full", "expand", "placement", "fullscreen", "duration", 10);
+        CardBoard.Entry fullEntry = f.cards.showing().get(0);
+        check(fullEntry.expanded && !fullEntry.userExpanded, "fullscreen placement starts expanded=true, userExpanded=false");
+        check(f.cards.needsSafePlacement(fullEntry), "initially fullscreen card stays safely placed in Cinema");
+        long initialDeadline = fullEntry.deadline;
+        f.now += 1000;
+        // VERY FIRST Expand press toggles against effective displayed state (compact) -> expands fullscreen!
+        f.cards.press(fullCard, 0);
+        check(fullEntry.expanded && fullEntry.userExpanded, "first Expand press sets userExpanded=true");
+        check(!f.cards.needsSafePlacement(fullEntry), "deliberate Expand clears safe placement");
+        eq(Math.max(initialDeadline, f.now + 60000), fullEntry.deadline, "first Expand press extends timer to >= 60s");
+        long expandedDeadline = fullEntry.deadline;
+        // Second press (Minimize) restores safe placement cleanly.
+        f.now += 1000;
+        f.cards.press(fullCard, 0);
+        check(!fullEntry.expanded && !fullEntry.userExpanded, "Minimize clears expanded and userExpanded");
+        check(f.cards.needsSafePlacement(fullEntry), "Minimize restores safe placement in Cinema");
+        eq(expandedDeadline, fullEntry.deadline, "Minimize preserves timer");
+        // Third press re-expands cleanly.
+        f.cards.press(fullCard, 0);
+        check(fullEntry.expanded && fullEntry.userExpanded && !f.cards.needsSafePlacement(fullEntry), "re-expand clears safe placement");
+        f.cards.delete("cin_full");
+
+        // ---- Same-mode preset edit does NOT clear userExpanded; active viewing-mode transitions DO; DND-only tick does NOT ----
+        // Test in Cinema: deliberate Expand survives same-mode allow_audio edit.
+        f.cards.post(replyPhoto);
+        CardBoard.Entry cinPhoto = f.cards.showing().get(0);
+        check(f.cards.needsSafePlacement(cinPhoto), "compact reply photo safely placed in Cinema");
+        f.cards.press(replyPhoto, 1); // Expand
+        check(cinPhoto.expanded && cinPhoto.userExpanded && !f.cards.needsSafePlacement(cinPhoto), "photo deliberately expanded in Cinema");
+        @SuppressWarnings("unchecked")
+        List<Map<String,Object>> presets = (List<Map<String,Object>>) ok(f.settingsRequest("GET", "/v1/viewing", admin, null)).get("presets");
+        for (Map<String,Object> p : presets) if ("cinema".equals(p.get("id"))) p.put("allow_audio", "all");
+        ok(f.settingsRequest("PUT", "/v1/viewing", admin, Json.fields("revision", 1, "selection", "cinema", "presets", presets)));
+        f.cards.tick();
+        check(cinPhoto.expanded && cinPhoto.userExpanded && !f.cards.needsSafePlacement(cinPhoto),
+                "same-mode preset edit preserves userExpanded");
+        // Scoped Back-to-minimize in Cinema restores safe placement.
+        f.cards.back(replyPhoto, 5000);
+        check(!cinPhoto.expanded && !cinPhoto.userExpanded && f.cards.needsSafePlacement(cinPhoto),
+                "Back-to-minimize restores safe placement in Cinema");
+        f.cards.back(replyPhoto, 5200);
+        eq("showing", f.cards.detail("p_reply", true).get("state"), "Back within 300ms debounced in Cinema");
+        f.cards.back(replyPhoto, 5300);
+        Map<String,Object> replyEnded = f.cards.detail("p_reply", true);
+        eq("ended", replyEnded.get("state"), "second Back dismisses in Cinema");
+        eq("dismissed", replyEnded.get("reason"), "second Back reason in Cinema");
+
+        // Normal mode: DND-only tick must NOT clear userExpanded; Normal -> Cinema and Normal -> Night MUST clear it.
+        ok(f.settingsRequest("PUT", "/v1/viewing", admin, Json.fields("revision", 2, "selection", "normal")));
+        f.cards.post(passivePhoto);
+        CardBoard.Entry normPhoto = f.cards.showing().get(0);
+        f.cards.press(passivePhoto, 0); // Expand in Normal
+        check(normPhoto.expanded && normPhoto.userExpanded && !f.cards.needsSafePlacement(normPhoto), "expanded in Normal");
+        // Wave 1 landmine guard: DND-only toggle in Normal must NOT clear userExpanded.
+        ok(f.settingsRequest("PUT", "/v1/settings", admin, Json.fields("display", Json.fields("dnd", true))));
+        f.cards.tick();
+        check(normPhoto.expanded && normPhoto.userExpanded, "DND-only tick never clears userExpanded");
+        ok(f.settingsRequest("PUT", "/v1/settings", admin, Json.fields("display", Json.fields("dnd", false))));
+        f.cards.tick();
+        check(normPhoto.expanded && normPhoto.userExpanded, "DND clear tick never clears userExpanded");
+        // Normal -> Cinema clears userExpanded and expanded so Cinema safe zones apply immediately.
+        ok(f.settingsRequest("PUT", "/v1/viewing", admin, Json.fields("revision", 3, "selection", "cinema")));
+        f.cards.tick();
+        check(!normPhoto.userExpanded && !normPhoto.expanded && f.cards.needsSafePlacement(normPhoto),
+                "Normal -> Cinema clears userExpanded and activates safe placement");
+        // Normal -> Night clears userExpanded and expanded so Night safe zones apply immediately.
+        ok(f.settingsRequest("PUT", "/v1/viewing", admin, Json.fields("revision", 4, "selection", "normal")));
+        f.cards.tick();
+        f.cards.press(passivePhoto, 0); // Expand in Normal again
+        check(normPhoto.expanded && normPhoto.userExpanded, "re-expanded in Normal");
+        ok(f.settingsRequest("PUT", "/v1/viewing", admin, Json.fields("revision", 5, "selection", "night")));
+        f.cards.tick();
+        check(!normPhoto.userExpanded && !normPhoto.expanded && f.cards.needsSafePlacement(normPhoto),
+                "Normal -> Night clears userExpanded and activates safe placement");
+        f.cards.delete("p_passive");
+
+        // Non-phone photo card with Expand still dismisses on first Back (scoped Back-to-minimize is phoneReply-only).
+        ok(f.settingsRequest("PUT", "/v1/viewing", admin, Json.fields("revision", 6, "selection", "normal")));
+        f.cards.post(nonPhonePhoto);
+        CardBoard.Entry haEntry = f.cards.showing().get(0);
+        f.cards.press(nonPhonePhoto, 0);
+        check(haEntry.expanded && haEntry.userExpanded, "non-phone photo expanded");
+        f.cards.back(nonPhonePhoto, 8000);
+        state(f, "ha_photo", "ended", "dismissed");
+
+        // Entry(Entry) copy preserves both userExpanded and audioHoldUntil.
+        CardBoard.Entry src = new CardBoard.Entry(passivePhoto, 1000L, 1L, 0);
+        src.expanded = true;
+        src.userExpanded = true;
+        src.audioHoldUntil = 25000L;
+        CardBoard.Entry copy = new CardBoard.Entry(src);
+        check(copy.expanded && copy.userExpanded && copy.audioHoldUntil == 25000L,
+                "Entry copy constructor preserves expanded, userExpanded, and audioHoldUntil");
+
+        pass("photoExpandParityTests: Contract E localPhotoControlsOnly, Free enforceCard, userExpanded safe-area override, mode transitions, scoped Back-to-minimize");
     }
 
     static void deleteTree(File f) {

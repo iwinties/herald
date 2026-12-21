@@ -629,6 +629,14 @@ final class TvState {
         Map<String, Object> mediaSnap = Boolean.TRUE.equals(out.get("notification_listener_connected")) ? copyMap(currentMedia) : null;
         out.put("app_launch_supported", appLaunchSupported);
         out.put("volume_fixed", audio != null && audio.isVolumeFixed());
+        if (audio != null) {
+            try {
+                int vol = audio.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+                boolean muted = Build.VERSION.SDK_INT >= 23 && audio.isStreamMute(AudioManager.STREAM_MUSIC);
+                out.putAll(TvControl.musicVolumeStatus(vol, max, muted));
+            } catch (RuntimeException unavailable) { /* Report only what we know. */ }
+        }
         out.put("navigation_supported", RemoteShortcutHost.supportedByBuildOrAddon(ctx));
         out.put("app", appSnap);
         out.put("media", mediaSnap);

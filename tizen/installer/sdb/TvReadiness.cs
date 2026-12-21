@@ -140,6 +140,27 @@ public static class TvReadinessEvaluator
             if (matchedLocalIp is null)
             {
                 string currentSetting = tvDevIp ?? "(not set)";
+                string? reversedTarget = FindReversedLocalIp(
+                    tvDevIp,
+                    normalizedPreferredIp is not null ? new[] { normalizedPreferredIp } : safeLocalIps);
+                if (reversedTarget is not null)
+                {
+                    return new TvReadinessReport(
+                        State: TvReadinessState.WrongHostIp,
+                        Summary: $"Developer Mode is ON, but Host PC IP on the TV is '{currentSetting}', which is '{reversedTarget}' in reverse order (common when the TV menu uses a right-to-left language).",
+                        DetectedHostIp: reversedTarget,
+                        TvDeveloperIp: tvDevIp,
+                        TvPlatformVersion: null,
+                        RequiredApiVersion: requiredApiVersion,
+                        Instructions: new[]
+                        {
+                            "Press Home on your Samsung remote and open the Apps screen.",
+                            "Enter 1, 2, 3, 4, 5 on the remote to open the Developer Mode dialog.",
+                            $"On right-to-left TV menus, the four IP boxes can mirror left-to-right order. Re-enter the Host PC IP so the TV saves {reversedTarget} (enter {FormatIpBoxes(reversedTarget, reversed: true)} if the boxes fill right-to-left, or {FormatIpBoxes(reversedTarget, reversed: false)} left-to-right), then select OK.",
+                            "Fully reboot the TV: hold the remote Power button for 5 seconds until the Samsung logo reappears (or unplug power for 10 seconds)."
+                        });
+                }
+
                 return new TvReadinessReport(
                     State: TvReadinessState.WrongHostIp,
                     Summary: $"Developer Mode is ON, but Host PC IP on the TV is '{currentSetting}' instead of '{displayHostIp}'.",
@@ -190,6 +211,114 @@ public static class TvReadinessEvaluator
     public static bool MatchesAnyLocalIp(string? developerIp, IReadOnlyList<string>? localIps)
     {
         return FindMatchingLocalIp(developerIp, localIps) is not null;
+    }
+
+    /// <summary>
+    /// Reverses the four octets of a dotted IPv4 address (e.g., <c>192.0.2.50</c> -&gt; <c>50.2.0.192</c>).
+    /// </summary>
+    public static bool TryReverseIpv4(string? ip, out string reversed)
+    {
+        reversed = string.Empty;
+        if (!TryParseStrictIpv4(ip, out byte[] bytes))
+        {
+            return false;
+        }
+
+        reversed = new IPAddress(new[] { bytes[3], bytes[2], bytes[1], bytes[0] }).ToString();
+        return true;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when <paramref name="tvDeveloperIp"/> is the exact reversed-octet IPv4 form
+    /// of <paramref name="expectedHostIp"/> and the address is not palindromic (e.g., <c>10.1.1.10</c>).
+    /// </summary>
+    public static bool IsReversedIpv4(string? tvDeveloperIp, string? expectedHostIp)
+    {
+        if (!TryParseStrictIpv4(tvDeveloperIp, out byte[] tvBytes) ||
+            !TryParseStrictIpv4(expectedHostIp, out byte[] expBytes))
+        {
+            return false;
+        }
+
+        bool isExactMatch =
+            tvBytes[0] == expBytes[0] &&
+            tvBytes[1] == expBytes[1] &&
+            tvBytes[2] == expBytes[2] &&
+            tvBytes[3] == expBytes[3];
+        if (isExactMatch)
+        {
+            return false;
+        }
+
+        return tvBytes[0] == expBytes[3] &&
+               tvBytes[1] == expBytes[2] &&
+               tvBytes[2] == expBytes[1] &&
+               tvBytes[3] == expBytes[0];
+    }
+
+    /// <summary>
+    /// Formats an IPv4 address as four TV dialog boxes isolated left-to-right with Unicode LRI/PDI
+    /// (<c>U+2066</c> / <c>U+2069</c>) so RTL UIs do not reorder the octets.
+    /// </summary>
+    public static string FormatIpBoxes(string ip, bool reversed = false)
+    {
+        if (!TryParseStrictIpv4(ip, out byte[] bytes))
+        {
+            return ip;
+        }
+
+        string formatted = reversed
+            ? $"{bytes[3]} | {bytes[2]} | {bytes[1]} | {bytes[0]}"
+            : $"{bytes[0]} | {bytes[1]} | {bytes[2]} | {bytes[3]}";
+        return $"\u2066{formatted}\u2069";
+    }
+
+    private static string? FindReversedLocalIp(string? developerIp, IReadOnlyList<string>? localIps)
+    {
+        if (string.IsNullOrWhiteSpace(developerIp) || localIps is null || localIps.Count == 0)
+        {
+            return null;
+        }
+
+        foreach (string candidate in localIps)
+        {
+            if (IsReversedIpv4(developerIp, candidate) && TryParseStrictIpv4(candidate, out byte[] bytes))
+            {
+                return new IPAddress(bytes).ToString();
+            }
+        }
+
+        return null;
+    }
+
+    private static bool TryParseStrictIpv4(string? raw, out byte[] bytes)
+    {
+        bytes = Array.Empty<byte>();
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string trimmed = raw.Trim();
+        string[] parts = trimmed.Split('.');
+        if (parts.Length != 4)
+        {
+            return false;
+        }
+
+        byte[] parsed = new byte[4];
+        for (int i = 0; i < 4; i++)
+        {
+            if (!byte.TryParse(parts[i], NumberStyles.None, CultureInfo.InvariantCulture, out byte octet))
+            {
+                return false;
+            }
+
+            parsed[i] = octet;
+        }
+
+        bytes = parsed;
+        return true;
     }
 
     public static string? FindMatchingLocalIp(string? developerIp, IReadOnlyList<string>? localIps)

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.2
+
+<!-- release:v0.11.2 -->
+### Photos, announcements and viewing modes
+
+- Press **Expand** on a photo from Companion to see it full screen. Press **Back** to shrink it. Herald keeps the original proportions.
+- Choose which announcements play in each viewing mode. Cinema, Gaming and Night allow urgent audio by default. Guest stays silent.
+- Adjust volume and chimes for each TV. Samsung and LG can play voice notes from Companion.
+- In Home Assistant, use `herald.set_audio` for TV settings or choose a volume for a single Cast announcement.
+- The Samsung installer now handles TVs that ask for a host key. It also helps you spot a wrong PC address or a TV clock that needs adjusting.
+
+**Android TV and Google TV** · [Get Herald on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald). Play handles updates for this edition. If you already use an APK, keep your current edition.
+
+**Updating** · Update the Home Assistant integration to `0.11.2` and restart Home Assistant. Update TVs in place (`0.11.2` Android/Fire TV, `0.4.1` Samsung via installer `0.1.3`, `0.2.2` LG via installer `0.1.7`) to keep pairings and [original Free limits](https://github.com/iwinties/herald/blob/v0.11.2/docs/MIGRATION.md#keep-your-original-free-limits). Daily automatic TV updates remain on by default for eligible TVs ([how to opt out](https://github.com/iwinties/herald/blob/v0.11.2/docs/SETUP.md#automatic-tv-updates)).
+
+<!-- /release -->
+
 ## 0.11.1
 
 <!-- release:v0.11.1 -->
@@ -235,7 +252,7 @@ Herald now runs on Samsung and LG smart TVs as a preview, alongside Android TV, 
 
 [Download Herald TV Companion for iPhone and iPad on the App Store](https://apps.apple.com/app/id6847168187). Send “Dinner’s ready” from your phone and get a reply from the TV remote. You can use one TV for free, with or without Home Assistant.
 
-[Pair your phone](https://github.com/iwinties/herald/blob/v0.9.4/docs/COMPANION.md#pair-a-phone) · [Join the Android beta](https://herald.tbrkr.co/companion?ref=release#android)
+[Pair your phone](https://github.com/iwinties/herald/blob/v0.9.4/docs/COMPANION.md#pair-a-phone) · [Get Companion for Android](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion)
 
 ### Set up Herald in your language
 
@@ -266,7 +283,7 @@ TV pairing, permissions, shared replies and Pro previews now follow your TV lang
 **Watch Herald in action:** [90-Second Demo](https://youtu.be/QezYU7b5qIc) · [2-Minute Setup](https://youtu.be/w-hY7ra9Dtk) · [Fire TV Setup](https://youtu.be/048NN7V6bC0) · [Doorbell & Replies](https://youtu.be/IGq-2QJbiE0) · [Design Studio](https://youtu.be/YdgYGfmMKY8)
 
 **TV Downloader codes:** **`7352769`** (Standard) · **`9414112`** (Remote shortcut) · **`9247254`** (Remote Keys add-on)
-**Companion apps (iOS & Android):** Open beta at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)
+[Get Herald Companion for iPhone, iPad or Android](https://herald.tbrkr.co/companion?ref=release)
 
 ### Live Pro Look previews on TV & 1-click Home Assistant household unlock
 
@@ -293,7 +310,7 @@ TV pairing, permissions, shared replies and Pro previews now follow your TV lang
 **Watch Herald in action:** [90-Second Demo](https://youtu.be/QezYU7b5qIc) · [2-Minute Setup](https://youtu.be/w-hY7ra9Dtk) · [Doorbell & Replies](https://youtu.be/IGq-2QJbiE0) · [Design Studio](https://youtu.be/YdgYGfmMKY8) · [Dinner Reply Short](https://youtube.com/shorts/9idm2xRJeBA) · [44 Looks Short](https://youtube.com/shorts/L_bJvtKQJm8)
 
 **TV Downloader codes:** **`7352769`** (Standard) · **`9414112`** (Remote shortcut) · **`9247254`** (Remote Keys add-on)
-**Companion apps (iOS & Android):** Open beta at [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)
+[Get Herald Companion for iPhone, iPad or Android](https://herald.tbrkr.co/companion?ref=release)
 
 ### Amazon Fire TV support (Fire OS 7 and 8)
 
@@ -352,7 +369,7 @@ TV pairing, permissions, shared replies and Pro previews now follow your TV lang
   - Dynamic `binary_sensor.<tv>_remote_shortcut` creation, `provider` state attribute when reported, sequence-ordered status reconciliation across polling and `probe_connection()`, and clean cache/entity invalidation when capability or provider changes.
   - Added the **Message my TV** automation blueprint (`blueprints/automation/herald/message_my_tv.yaml`) and TV display receipts (`shown`) for Companion phone reply cards.
 - **Setup & docs.**
-  - Added TV Downloader codes **`7352769`** (**Standard**) and **`9414112`** (**Remote shortcut**) across setup, homepage and in-app updater; refreshed Companion beta links, setup videos and Pro inbox documentation.
+  - Added TV Downloader codes **`7352769`** (**Standard**) and **`9414112`** (**Remote shortcut**) across setup, homepage and in-app updater. Refreshed Companion links, setup videos and Pro inbox documentation.
 
 ## 0.9.0
 
@@ -367,12 +384,11 @@ TV pairing, permissions, shared replies and Pro previews now follow your TV lang
 - **Fixed: faded cards on Android 12 and later.** With an edge glow or dimmed background on screen, cards and chips could drop to ~30% opacity. The edge glow now renders as four thin edge strips so cards stay close to the highest opacity Android allows over other apps, and apps under the center keep receiving taps.
 - **Use Herald without Home Assistant.** Design Studio’s **TV API** workspace produces JSON, Bash and MQTT examples, and new guides cover [standalone smart-home hubs over MQTT](https://github.com/iwinties/herald/blob/v0.9.0/docs/WITHOUT_HOME_ASSISTANT.md) (Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat, written from each hub’s docs and not yet tested on live hubs), [Google Home, Apple Home and local cameras](https://github.com/iwinties/herald/blob/v0.9.0/docs/GOOGLE_APPLE_HOME.md), and expanded [TvOverlay and PiPup compatibility](https://github.com/iwinties/herald/blob/v0.9.0/docs/COMPAT.md).
 
-### Herald Companion apps for iOS & Android: coming soon
+### Herald Companion for iOS and Android
 
-Dedicated iOS and Android Companion apps are on the way for **local-only TV control outside the Home Assistant ecosystem**: QR pairing, cards with remote replies, Photo Throw, voice notes with audio options, network camera discovery, remote/app control, timers and 1-tap Design Studio Look imports. Herald TV 0.9.0 ships the local TV-side Companion protocol, QR pairing, photo inbox, announcement audio controls, network camera search, theme short-code resolver and optional experimental iPhone Bluetooth alerts (ANCS, off by default; untested on a real TV + iPhone).
+Herald TV 0.9.0 introduced local phone pairing, photo sharing, announcement audio controls, camera search, Look codes and optional iPhone Bluetooth alerts (experimental, off by default). [Get Companion](https://herald.tbrkr.co/companion?ref=release) to send messages and receive replies without Home Assistant.
 
-- **Join the beta & launch waitlist:** **[Sign up at herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)** to get notified when the iOS and Android apps launch fully.
-- **Herald Pro & early-buyer grandfathering:** Herald Pro continues to work exactly as-is today at **$5.99 once for your whole household** (and $19.99 Supporter Edition). When the mobile apps launch, some mobile features may introduce a slight pricing model change. **All existing Herald Pro and Supporter Edition purchasers are grandfathered in with full access across TV and mobile**, so jump in at the current **$5.99** price while you can!
+Early Herald Pro and Supporter purchases include mobile access. [Check your purchase](https://herald.tbrkr.co/support#purchases).
 <!-- /release -->
 
 ### Full 0.9.0 changes
@@ -382,7 +398,7 @@ Dedicated iOS and Android Companion apps are on the way for **local-only TV cont
 - **Use Herald without Home Assistant.** [Standalone setup](docs/STANDALONE.md) and Design Studio’s **TV API** workspace produce JSON, Bash and MQTT examples for your own controller. New guides cover [Homey, openHAB, ioBroker, Node-RED, Jeedom and Hubitat over MQTT](docs/WITHOUT_HOME_ASSISTANT.md) (following each project’s docs; not yet tested on a real hub) and [Google Home, Apple Home and local cameras](docs/GOOGLE_APPLE_HOME.md).
 - **TvOverlay and PiPup add-ons.** Herald now answers the status requests that the Homey app, openHAB binding and Jeedom plugin use to find the TV. It also reads the field names, short durations, colors and empty values they send, and PiPup’s `position` and `media`. The listener stays off until you turn it on and allow a sender. [Every field](docs/COMPAT.md)
 - **Fixed: faded cards on Android 12 and later.** With an edge glow or a dimmed background on screen, every other card and chip could drop to about 30% opacity. Cards now stay close to the most Android allows over other apps. The glow stays at the edges of the screen, so apps under the middle keep receiving taps.
-- **TV-side [Herald Companion protocol](docs/COMPANION.md) (iOS & Android apps coming soon: [herald.tbrkr.co/beta](https://herald.tbrkr.co/beta)).**
+- **TV-side [Herald Companion protocol](docs/COMPANION.md) for [iOS and Android](https://herald.tbrkr.co/companion?ref=release).**
   - Restricted phone pairing (`sender`, `household` and opt-in `manager` roles) with a [pairing QR code](docs/COMPANION.md#pairing-qr-code) alongside the six-digit code.
   - [Photo cards](docs/COMPANION.md#photos) uploaded directly to the TV and deleted automatically after ten minutes.
   - [Announcement audio options](docs/COMPANION.md#announcement-audio-options) for output, volume, chime, audio focus/ducking and urgency.

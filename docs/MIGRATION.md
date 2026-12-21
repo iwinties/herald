@@ -2,7 +2,7 @@
 
 Move existing automations to Herald one at a time. Jump to [TvOverlay](#moving-from-tvoverlay), [PiPup](#moving-from-pipup) or [Notifications for Android TV and Fire TV](#moving-from-nfandroidtv) (`nfandroidtv`). The PiPup examples also cover forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup` and the `ha-pipup` integration.
 
-Herald runs on Android TV and Google TV (Android 8 or later) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.4.0`) and LG webOS (`0.2.0`). It pairs with Home Assistant 2026.10 or later over local HTTPS.
+Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.4.1`) and LG webOS (`0.2.2`). It pairs with Home Assistant 2026.10+ over local HTTPS.
 
 ## Keep your original Free limits
 
@@ -25,7 +25,7 @@ The 10 Free built-in Looks use no slots. Copy and edit a Free Look on the TV (**
 
 ### Upgrade checklist
 
-1. Note the TV’s edition and your update method. Keep the app installed. On Android and Fire TV, use a compatible package and signing identity (`install -r`, Downloader, Home Assistant ADB updates or Google Play). On Samsung, keep the original author profile and choose **Cancel** if installer `0.1.2` warns of a mismatch or removal. On LG, renew Developer Mode before it expires and choose **Cancel** on any removal prompt in installer `0.1.6`. [See update methods](SETUP.md#keeping-your-free-limits).
+1. Note the TV’s edition and your update method. Keep the app installed. On Android and Fire TV, use a compatible package and signing identity (`install -r`, Downloader, Home Assistant ADB updates or Google Play). On Samsung, keep the original author profile and choose **Cancel** if installer `0.1.3` warns of a mismatch or removal. On LG, renew Developer Mode before it expires and choose **Cancel** on any removal prompt in installer `0.1.7`. [See update methods](SETUP.md#keeping-your-free-limits).
 2. Update the receiver in place. Update the integration and phone apps separately. The TV saves a local record of which Free limits apply. Uninstalling, clearing app data, losing a Developer Mode installation or resetting the device can erase it, along with settings and pairings. Exporting settings or restoring a purchase can’t copy that record to a fresh installation.
 3. Check each TV in Herald or read the authenticated [status response](API.md#installation-limits). `existing` means Original Free, `current` means New Free. On an older receiver without that field, keep using its original capabilities. If the app reports a storage error, fix the storage problem and restart Herald with the data intact.
 4. Test an existing automation on one TV. In a mixed group, check the smallest limit before sending. For example, a two-button camera monitor can use **Expand + Dismiss** or **Dismiss + one reply**. A phone question can offer two answers. To use a larger layout, select just the TVs that support it or review a Free copy in Studio.

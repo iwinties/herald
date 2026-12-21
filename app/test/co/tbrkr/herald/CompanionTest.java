@@ -38,11 +38,13 @@ final class CompanionTest {
         new CompanionTest().cameras();
         new CompanionTest().announcements();
         new CompanionTest().announceOptions();
+        new CompanionTest().announceViewingPolicy();
         new CompanionTest().managerDevices();
         new CompanionTest().studio();
         new CompanionTest().studioAdmission();
         new CompanionTest().categoriesAndManager();
         new CompanionTest().photos();
+        new CompanionTest().photoExpand();
         new CompanionTest().photoIsolation();
         new CompanionTest().photoLifetime();
         new CompanionTest().pairingUri();
@@ -488,6 +490,42 @@ final class CompanionTest {
         pass("companion announcements take output, chime, focus, volume and urgency from every role and refuse bad values");
     }
 
+    @SuppressWarnings("unchecked")
+    private void announceViewingPolicy() throws IOException {
+        String admin = f.issue("Home Assistant");
+        String sender = pair("sender");
+        int seq = 0;
+
+        // DND silences non-urgent companion announce with 409 dnd, permits urgent=true.
+        ok(call(admin, "PUT", "/v1/settings", "display", fields("dnd", true)));
+        error(call(sender, "POST", SAY, "request_id", "dnd_n", "text", "Hello"), 409, "dnd");
+        ok(call(sender, "POST", SAY, "request_id", "dnd_u", "text", "Urgent", "urgent", true));
+        drain();
+        ok(call(admin, "PUT", "/v1/settings", "display", fields("dnd", false)));
+
+        // Cinema default (allow_audio="urgent"): blocks non-urgent with 409 quiet, permits urgent=true.
+        ok(call(admin, "PUT", "/v1/viewing", "revision", 0, "selection", "cinema"));
+        error(call(sender, "POST", SAY, "request_id", "cin_n", "text", "Hello"), 409, "quiet");
+        ok(call(sender, "POST", SAY, "request_id", "cin_u", "text", "Urgent", "urgent", true));
+        drain();
+
+        // Cinema customized to allow_audio="all": permits non-urgent; allow_audio="none": blocks urgent too.
+        List<Map<String,Object>> presets = (List<Map<String,Object>>) ok(call(admin, "GET", "/v1/viewing")).get("presets");
+        for (Map<String,Object> p : presets) if ("cinema".equals(p.get("id"))) p.put("allow_audio", "all");
+        ok(call(admin, "PUT", "/v1/viewing", "revision", 1, "selection", "cinema", "presets", presets));
+        ok(call(sender, "POST", SAY, "request_id", "cin_all_" + (seq++), "text", "Hello"));
+        drain();
+        for (Map<String,Object> p : presets) if ("cinema".equals(p.get("id"))) p.put("allow_audio", "none");
+        ok(call(admin, "PUT", "/v1/viewing", "revision", 2, "selection", "cinema", "presets", presets));
+        error(call(sender, "POST", SAY, "request_id", "cin_none", "text", "Urgent", "urgent", true), 409, "quiet");
+
+        // Guest blocks all companion announcements with 409 privacy.
+        ok(call(admin, "PUT", "/v1/viewing", "revision", 3, "selection", "guest"));
+        error(call(sender, "POST", SAY, "request_id", "guest_u", "text", "Urgent", "urgent", true), 409, "privacy");
+        ok(call(admin, "PUT", "/v1/viewing", "revision", 4, "selection", "normal"));
+        pass("companion announcements enforce unified viewing allow_audio, DND and Guest privacy policies");
+    }
+
     private void drain() {
         f.jobs.stop(job -> {});
         f.jobs.finished();
@@ -748,6 +786,174 @@ final class CompanionTest {
         ok(call(admin,"PUT",CAMERA+"porch","name","Porch","url","rtsp://nvr.invalid/porch"));
         error(call(house,"POST",CARDS,"id","both","camera","porch","image_key",photo(house,bitmap())),400,"bad image_key");
         pass("companion photos: JPEG, PNG, WebP and GIF for every role, 1 MiB cap, header and decode checks, replies and updates");
+    }
+
+    private void photoExpand() throws IOException {
+        String admin = f.issue("Home Assistant");
+        String sender = pair("sender"), house = pair("household");
+
+        // Reject expandable without image_key, with camera, or with non-boolean values.
+        error(call(sender,"POST",CARDS,"id","noimg1","title","Hello","expandable",true),400,"bad expandable");
+        error(call(sender,"POST",CARDS,"id","noimg2","title","Hello","expandable",false),400,"bad expandable");
+        ok(call(admin,"PUT",CAMERA+"porch","name","Porch","url","rtsp://nvr.invalid/porch"));
+        error(call(house,"POST",CARDS,"id","camexp","camera","porch","expandable",true),400,"bad expandable");
+        String key = photo(sender,bitmap());
+        for (Object bad : new Object[]{null,"true","false",1,0,List.of(true),fields("v",true)})
+            error(call(sender,"POST",CARDS,"id","badexp","image_key",key,"expandable",bad),400,"bad expandable");
+
+        // Default expandable=true with 0 user buttons attaches [Expand (mdi:fullscreen), Dismiss].
+        ok(call(sender,"POST",CARDS,"id","p0","image_key",key));
+        CardSpec p0 = f.cards.showing().get(0).spec;
+        eq(2,p0.buttons.size(),"default photo adds Expand and Dismiss");
+        eq(fields("id","expand","action","expand","label","Expand","icon","mdi:fullscreen"),p0.buttons.get(0),"expand button");
+        eq(fields("id","dismiss","action","dismiss","label","Dismiss"),p0.buttons.get(1),"dismiss button");
+        check(p0.localPhotoControlsOnly() && p0.holdable(),"passive photo is holdable");
+        ok(call(sender,"DELETE",CARDS+"/p0"));
+
+        // Explicit expandable=false attaches no buttons (or keeps only user buttons).
+        ok(call(sender,"POST",CARDS,"id","pno","image_key",key,"expandable",false));
+        CardSpec pno = f.cards.showing().get(0).spec;
+        eq(0,pno.buttons.size(),"expandable=false adds no buttons");
+        check(!pno.localPhotoControlsOnly() && pno.holdable(),"buttonless photo still holdable");
+        ok(call(sender,"DELETE",CARDS+"/pno"));
+        ok(call(sender,"POST",CARDS,"id","pno_btn","image_key",key,"expandable",false,
+                "buttons",List.of(fields("id","ok","label","OK"))));
+        CardSpec pnoBtn = f.cards.showing().get(0).spec;
+        eq(1,pnoBtn.buttons.size(),"expandable=false preserves only user replies");
+        eq("ok",pnoBtn.buttons.get(0).get("id"),"user reply preserved");
+        ok(call(sender,"DELETE",CARDS+"/pno_btn"));
+
+        // 1..4 user buttons: append Expand at END with 6-candidate collision-free IDs.
+        ok(call(sender,"POST",CARDS,"id","col1","image_key",key,"buttons",List.of(
+                fields("id","expand","label","Zoom"))));
+        CardSpec col1 = f.cards.showing().get(0).spec;
+        eq(2,col1.buttons.size(),"user reply + appended expand");
+        eq("expand",col1.buttons.get(0).get("id"),"user button keeps index 0 and id");
+        eq("event",col1.buttons.get(0).get("action"),"user button keeps event action");
+        eq("_herald_expand",col1.buttons.get(1).get("id"),"first collision fallback id");
+        eq("expand",col1.buttons.get(1).get("action"),"fallback action is expand");
+        eq("mdi:fullscreen",col1.buttons.get(1).get("icon"),"fallback icon is mdi:fullscreen");
+        ok(call(sender,"DELETE",CARDS+"/col1"));
+
+        // Collision with BOTH 'expand' and '_herald_expand' + 4 replies total -> '_herald_expand_1' at index 4.
+        ok(call(sender,"POST",CARDS,"id","col4","image_key",key,"buttons",List.of(
+                fields("id","expand","label","One"),
+                fields("id","_herald_expand","label","Two"),
+                fields("id","reply_3","label","Three"),
+                fields("id","reply_4","label","Four"))));
+        CardSpec col4 = f.cards.showing().get(0).spec;
+        eq(5,col4.buttons.size(),"4 user replies + 1 Expand");
+        eq("expand",col4.buttons.get(0).get("id"),"reply 0 unchanged");
+        eq("_herald_expand",col4.buttons.get(1).get("id"),"reply 1 unchanged");
+        eq("reply_3",col4.buttons.get(2).get("id"),"reply 2 unchanged");
+        eq("reply_4",col4.buttons.get(3).get("id"),"reply 3 unchanged");
+        eq("_herald_expand_1",col4.buttons.get(4).get("id"),"second collision fallback id");
+        eq("expand",col4.buttons.get(4).get("action"),"appended button action");
+        eq("mdi:fullscreen",col4.buttons.get(4).get("icon"),"appended button icon");
+        // Pressing index 0 sends user's 'expand' event reply instead of expanding.
+        f.attach();
+        f.cards.press(f.cards.focusOwner(),0);
+        eq("expand",ok(call(sender,"GET",CARDS+"/col4")).get("button"),"user button named 'expand' fires reply");
+
+        // All first 4 candidates taken -> picks '_herald_expand_3'.
+        ok(call(sender,"POST",CARDS,"id","col4b","image_key",key,"buttons",List.of(
+                fields("id","expand","label","A"),
+                fields("id","_herald_expand","label","B"),
+                fields("id","_herald_expand_1","label","C"),
+                fields("id","_herald_expand_2","label","D"))));
+        eq("_herald_expand_3",f.cards.showing().get(0).spec.buttons.get(4).get("id"),"fourth collision fallback id");
+        ok(call(sender,"DELETE",CARDS+"/col4b"));
+
+        // Scoped Back-to-minimize for expanded Companion still photo (first Back minimizes, <300ms debounced, second Back dismisses).
+        ok(call(sender,"POST",CARDS,"id","pback","title","Sunset","image_key",key,"duration",10));
+        f.attach();
+        CardBoard.Entry pe = f.cards.showing().get(0);
+        CardSpec ps = pe.spec;
+        f.now += 1000;
+        f.cards.press(ps,0); // Expand
+        check(pe.expanded && pe.userExpanded,"photo expanded by user");
+        long expandedDeadline = pe.deadline;
+        check(expandedDeadline >= f.now + 60000,"expanded photo gets 60s timer");
+        f.cards.back(ps,1000);
+        check(!pe.expanded && !pe.userExpanded,"first Back minimizes expanded photo");
+        eq("showing",ok(call(sender,"GET",CARDS+"/pback")).get("state"),"minimized photo stays showing");
+        eq(expandedDeadline,pe.deadline,"Back-to-minimize preserves expanded deadline");
+        eq(ps,f.cards.focusOwner(),"minimized photo keeps focus");
+        // Rapid Back within 300ms is debounced.
+        f.cards.back(ps,1299);
+        eq("showing",ok(call(sender,"GET",CARDS+"/pback")).get("state"),"Back within 300ms debounced");
+        // Second deliberate Back dismisses.
+        f.cards.back(ps,1300);
+        eq("ended",ok(call(sender,"GET",CARDS+"/pback")).get("state"),"second Back dismisses");
+        eq("dismissed",ok(call(sender,"GET",CARDS+"/pback")).get("reason"),"second Back reason");
+
+        // Companion camera card: first Back still dismisses directly (not scoped photo Back-to-minimize).
+        ok(call(house,"POST",CARDS,"id","camback","camera","porch"));
+        f.attach();
+        CardBoard.Entry ce = f.cards.showing().get(0);
+        f.cards.press(ce.spec,0); // Expand camera
+        check(ce.expanded && ce.userExpanded,"camera expanded");
+        f.cards.back(ce.spec,2000);
+        eq("ended",ok(call(house,"GET",CARDS+"/camback")).get("state"),"Back dismisses expanded camera");
+        eq("dismissed",ok(call(house,"GET",CARDS+"/camback")).get("reason"),"camera Back reason");
+
+        // Companion photo with originally fullscreen Look: first Back dismisses directly.
+        ok(call(admin,"PUT","/v1/looks/photo_full","name","Photo Full","style",fields("placement","fullscreen")));
+        ok(call(sender,"POST",CARDS,"id","pfull","image_key",key,"look","photo_full"));
+        f.attach();
+        CardBoard.Entry fe = f.cards.showing().get(0);
+        check(fe.expanded && !fe.userExpanded,"fullscreen Look starts expanded without userExpanded");
+        f.cards.press(fe.spec,0); // Minimize
+        check(!fe.expanded && !fe.userExpanded,"minimized fullscreen Look photo");
+        f.cards.press(fe.spec,0); // Re-expand (now userExpanded=true, but original placement is fullscreen)
+        check(fe.expanded && fe.userExpanded,"re-expanded fullscreen Look photo");
+        f.cards.back(fe.spec,3000);
+        eq("ended",ok(call(sender,"GET",CARDS+"/pfull")).get("state"),"Back dismisses originally fullscreen photo");
+        ok(call(admin,"DELETE","/v1/looks/photo_full"));
+
+        // Passive Companion photo holds cleanly during Cinema playback; interactive photo shows immediately.
+        ok(call(admin,"PUT","/v1/viewing","revision",0,"selection","cinema"));
+        f.cards.viewing().nativeState(null,"playing");
+        ok(call(sender,"POST",CARDS,"id","cin_passive","title","Beach","image_key",key));
+        eq("queued",ok(call(sender,"GET",CARDS+"/cin_passive")).get("state"),"passive photo holds during Cinema playback");
+        ok(call(sender,"POST",CARDS,"id","cin_reply","title","Dinner?","image_key",key,
+                "buttons",List.of(fields("id","yes","label","Yes"))));
+        eq("showing",ok(call(sender,"GET",CARDS+"/cin_reply")).get("state"),"reply photo shows during Cinema playback");
+        ok(call(sender,"DELETE",CARDS+"/cin_reply"));
+        f.cards.viewing().nativeState(null,"paused");
+        f.cards.tick();
+        eq("showing",ok(call(sender,"GET",CARDS+"/cin_passive")).get("state"),"passive photo promotes when Cinema pauses");
+        ok(call(sender,"DELETE",CARDS+"/cin_passive"));
+        f.cards.viewing().nativeState(null,null);
+        ok(call(admin,"PUT","/v1/viewing","revision",1,"selection","normal"));
+
+        // Free TV (reply_limit=2) allows 2 replies + image_key + auto-expand, rejects 3 replies with 402.
+        Entitlements freeCurrent = Entitlements.memory(false, FreePolicy.CURRENT);
+        f.settings.setEntitlements(freeCurrent);
+        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.10.4",
+                f.cards,f.chips,f.images,f.requestIds,freeCurrent);
+        String freeKey = photo(sender,bitmap());
+        ok(call(sender,"POST",CARDS,"id","free0","image_key",freeKey));
+        ok(call(sender,"DELETE",CARDS+"/free0"));
+        ok(call(sender,"POST",CARDS,"id","free2","image_key",freeKey,"buttons",List.of(
+                fields("id","a","label","Yes"),fields("id","b","label","No"))));
+        eq(3,f.cards.showing().get(0).spec.buttons.size(),"2 replies + auto-expand admitted on new Free");
+        ok(call(sender,"DELETE",CARDS+"/free2"));
+        eq(402,call(sender,"POST",CARDS,"id","free3","image_key",freeKey,"buttons",List.of(
+                fields("id","a","label","A"),fields("id","b","label","B"),fields("id","c","label","C"))).code,
+                "3 replies + photo rejected with 402 on new Free");
+        // Original Free (reply_limit=4) allows 4 replies + image_key + auto-expand (5 total buttons).
+        Entitlements freeExisting = Entitlements.memory(false, FreePolicy.EXISTING);
+        f.settings.setEntitlements(freeExisting);
+        f.api = new Api(f,f.auth,f.events,f.settings,(r,p) -> {},"device","Fixture","0.10.4",
+                f.cards,f.chips,f.images,f.requestIds,freeExisting);
+        String existKey = photo(sender,bitmap());
+        ok(call(sender,"POST",CARDS,"id","exist4","image_key",existKey,"buttons",List.of(
+                fields("id","a","label","A"),fields("id","b","label","B"),
+                fields("id","c","label","C"),fields("id","d","label","D"))));
+        eq(5,f.cards.showing().get(0).spec.buttons.size(),"4 replies + auto-expand admitted on existing Free");
+        ok(call(sender,"DELETE",CARDS+"/exist4"));
+        pass("companion photo expand: defaults, expandable flag, 6-candidate IDs, Free limits, Cinema holdability, scoped Back-to-minimize");
     }
 
     private void photoIsolation() throws IOException {
@@ -1194,6 +1400,16 @@ final class CompanionTest {
                                 label + " fixture hex " + k);
                         check(received.get(k) instanceof String && ((String)received.get(k)).matches("[0-9a-f]{32}"),
                                 label + " live hex " + k);
+                    } else if ("presets".equals(k) && snapKey.startsWith("viewing")) {
+                        List<Map<String,Object>> expectedPresets = new ArrayList<>();
+                        for (Object item : (List<?>) e.getValue()) {
+                            Map<String,Object> copy = new LinkedHashMap<>((Map<String,Object>) item);
+                            if (!copy.containsKey("allow_audio")) {
+                                copy.put("allow_audio", ViewingPolicy.defaultAllowAudio((String) copy.get("id")));
+                            }
+                            expectedPresets.add(copy);
+                        }
+                        eq(expectedPresets, received.get(k), label + " snapshot " + snapKey + "." + k);
                     } else {
                         eq(e.getValue(), received.get(k), label + " snapshot " + snapKey + "." + k);
                     }

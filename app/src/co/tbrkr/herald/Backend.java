@@ -20,6 +20,9 @@ interface Backend {
     default void ownVideoAudio(long generation, boolean playing, String audioFocus) { ownVideoAudio(generation, playing); }
     void playCardSound(String sound, int volume);
     default void playCardSound(String sound, int volume, String audioFocus) { playCardSound(sound, volume); }
+    default void playCardSound(String sound, int volume, String audioFocus, boolean urgent) {
+        playCardSound(sound, volume, audioFocus);
+    }
     /** Holds audio focus (duck or pause) while a focus_while_shown card is on screen; a second hold is a no-op. */
     default void holdCardFocus(String id, String mode) {}
     /** Ends a card's focus hold, if any. */
@@ -77,5 +80,6 @@ interface Backend {
     void queueSpeech(Object checked, String job, CardSpec owned, long generation);
     default void refreshViewing(ViewingPolicy policy) {}
     default void silenceForViewing() {}
+    default void silenceForViewing(boolean cancelAll) { silenceForViewing(); }
     void stop();
 }

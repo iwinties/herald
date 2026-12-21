@@ -14,6 +14,12 @@
     "set_viewing_mode": {
       "service": "mdi:movie-open-outline"
     },
+    "set_audio": {
+      "service": "mdi:volume-high",
+      "sections": {
+        "speaker": "mdi:speaker"
+      }
+    },
     "set_viewing_context": {
       "service": "mdi:television-guide",
       "sections": {

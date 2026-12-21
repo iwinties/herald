@@ -4,32 +4,33 @@ Send a card to your TV, browse cameras with the remote or play an announcement o
 
 ### Install
 
-1. Install Herald on the TV: [Android TV and Fire TV](SETUP.md#android-tv-and-fire-tv), [Samsung Tizen](SETUP.md#samsung-tizen) or [LG webOS](SETUP.md#lg-webos).
-2. Install the integration (Home Assistant 2026.10 or later) with one of the methods below. If this is an update, follow [Updating Herald](SETUP.md#updating-herald).
-3. [Pair your TV and send a card](#add-a-box).
+[Install Herald on your TV](SETUP.md) first. The Samsung and LG add-ons install the **TV app**. You’ll also need the **Herald integration** to send alerts from Home Assistant.
 
-| Home Assistant | How |
-|---|---|
-| **2026.11 and later** | Open [Herald in Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) or go to **Settings → Marketplace**, search for **Herald** and select **Install**. Restart first if asked. [About Marketplace](https://www.home-assistant.io/integrations/marketplace/) |
-| **2026.10** | Open **HACS**, search for **Herald**, select **Download** and restart Home Assistant. |
-| **Search is empty** | Add `https://github.com/iwinties/herald` under **Add from link** in Marketplace or **⋮ → Custom repositories** in HACS. Choose **Integration** if prompted. Marketplace may ask you to connect GitHub. |
-| **Manual** | Copy `custom_components/herald` from the matching release tag into `<config>/custom_components/`. Check for `<config>/custom_components/herald/manifest.json` before restarting. |
+- On **Home Assistant 2026.11 or later**, [open Herald in Marketplace](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) or search for **Herald** in **Settings → Marketplace**. Select **Install**.
+- On **Home Assistant 2026.10**, search for **Herald** in HACS and select **Download**.
 
-**Versions per platform.** Android TV and Fire TV (`0.11.1`) can [update over ADB](#updates-and-recovery) ahead of the integration. Keep the integration (`0.11.1`) up to date for new features such as Viewing modes, Saved panels and Camera tours. Samsung Tizen (`0.4.0`, installer `0.1.2`) and LG webOS (`0.2.1`, installer `0.1.7`) have their own versions: Home Assistant detects the edition (`tizen` or `webos`), pairs over the same pinned HTTPS API, hides Android-only ADB controls, and leaves updates to their [installers or add-ons](SETUP.md#samsung-tizen). They support live cameras, Quick Controls, saved panels, camera tours, viewing modes, household Pro sync, on-TV speech, Doorbell Answer Mode (`focus_hold_v1`), targeted playback (`media_target_v1`) and remote keys where the TV allows. [Release 0.11.0 changes and upgrade notes](../CHANGELOG.md#0110)
+Restart Home Assistant, then [add your TV](#add-a-box). Already paired? [Update Herald](SETUP.md#updating-herald).
+
+<details>
+<summary>Can’t find Herald or prefer a manual install?</summary>
+
+In Marketplace, choose **Add from link**. In HACS, choose **⋮ → Custom repositories**. Paste `https://github.com/iwinties/herald` and choose **Integration** if asked. [Marketplace](https://www.home-assistant.io/integrations/marketplace/) may ask you to connect GitHub.
+
+For a manual install, copy `custom_components/herald` from the matching release into `<config>/custom_components/`. Check for `<config>/custom_components/herald/manifest.json` before restarting.
+
+</details>
 
 <a id="add-a-box"></a>
 
 ### Add a TV
 
-1. Open Herald on the TV and look for its receiving address.
-2. In **Settings → Devices & services**, find the TV by name and address. To add it manually, choose **Add integration → Herald → Add a TV** and enter the host and port separately.
-3. Wake the TV. Check that both screens show the same fingerprint, then enter the six-digit code. Home Assistant saves the pairing.
+1. Open Herald on the TV and leave it awake. Note the address on screen.
+2. In Home Assistant, go to **Settings → Devices & services** and choose the discovered TV. If it’s missing, select **Add integration → Herald → Add a TV**. Enter the TV address and port (usually `7979`) separately.
+3. Compare the fingerprints on both screens. If they match, enter all six digits from the TV, including any leading zeros.
 
-Include any leading zeros. Home Assistant ignores spaces around the code and checks that it contains six digits before sending it to the TV. On LG webOS, a code expires after two minutes. After five incorrect attempts the TV clears the code. Wait one minute, then start pairing again for a fresh code.
+### Send your first message
 
-**Pairing secret (optional).** On TVs with `remote_pairing_v1`, paste a **Pairing secret** instead of a code in manual setup, discovery or reauthentication: a one-time `hb_…` secret from the Tizen, Android ADB or LG webOS installer on a fresh TV, or a `hi_…` invite from a paired admin client. Home Assistant pins the TV’s certificate and redeems it over HTTPS, even with the screen off, and never saves it.
-
-If another app answers, it may share the port: choose **Herald → Setup → Use port** on the TV and enter the new port. [Move PiPup automations](MIGRATION.md#moving-from-pipup). To try it, send a message to the new notification entity in **Developer tools → Actions**:
+Open **Developer tools → Actions**, switch to YAML mode and paste this example. Replace `notify.example_tv` with your TV’s notification entity and select **Perform action**.
 
 ```yaml
 action: notify.send_message
@@ -38,6 +39,19 @@ target:
 data:
   message: Dinner is ready
 ```
+
+You should see “Dinner is ready” on the TV. [Try an automation](../examples/home-assistant.md).
+
+<details>
+<summary>Pairing codes, one-time invitations and port conflicts</summary>
+
+On LG webOS the code expires after two minutes. After five incorrect attempts, wait one minute and start again.
+
+If your installer gave you a one-time pairing secret (`hb_…`) or an admin sent you an invite (`hi_…`), use **Pairing secret** on TVs with `remote_pairing_v1`. This works during discovery, manual setup or reauthentication, even with the screen off. Home Assistant pins the TV certificate, redeems the secret over HTTPS and never saves it.
+
+If another app uses the same port, choose **Herald → Setup → Use port** on the TV. [Move PiPup automations](MIGRATION.md#moving-from-pipup).
+
+</details>
 
 ### Find a setting
 
@@ -107,11 +121,19 @@ Each paired TV gets a notification entity, a remote button event entity and sens
 | Control | Entity |
 |---|---|
 | Clock, Do Not Disturb and HUD | `switch.<tv>_clock`, `switch.<tv>_do_not_disturb`, `switch.<tv>_hud` |
+| Announcement volume and chime | `number.<tv>_announcement_volume`, `switch.<tv>_announcement_chime` |
+| Attached speaker volume and night policy (discovered when `speaker` is in `outputs`) | `number.<tv>_speaker_volume`, `select.<tv>_speaker_at_night` |
+| Viewing mode control and effective mode (discovered when `viewing_v1` is true) | `select.<tv>_viewing_mode`, `sensor.<tv>_viewing_mode` |
 | Chip visibility and screen dimming | `select.<tv>_chip_visibility`, `number.<tv>_screen_dim` |
 | Video decoder (TV app 0.7.1 or later) | `select.<tv>_video_decoder` |
 | TV app version and updates | `update.<tv>_herald_app` |
 | Remote shortcut state | `binary_sensor.<tv>_remote_shortcut` |
 | Pause remote shortcuts | `switch.<tv>_pause_remote_shortcuts` |
+
+The six audio and viewing-mode entities are localized in all six supported locales:
+- `number.<tv>_speaker_volume` and `select.<tv>_speaker_at_night` appear dynamically when the TV advertises a `speaker` output.
+- `select.<tv>_viewing_mode` and `sensor.<tv>_viewing_mode` appear dynamically when `viewing_v1` is true and stay in sync via `/v1/status` and `viewing.changed` events (never polling `GET /v1/viewing`).
+- Choosing `auto` sets `select.<tv>_viewing_mode` to `auto` while `sensor.<tv>_viewing_mode` reports the active mode (such as `normal`) with `source` and `selection` attributes. While in `guest`, switching directly to another profile is blocked; choose `normal` to exit Guest explicitly.
 
 - **Restarts.** A reboot or update clears the TV’s cards and monitors, including the HUD monitor: restore them on `herald_event` type `receiver.started`, which also fires when Home Assistant first reaches the TV. `webrtc` monitor feeds reconnect after a Home Assistant restart.
 - **Chips.** If `chip_actions_v1` is true on the screen-state binary sensor, the TV supports chip actions, reminder windows, focus and tooltip styling. Send plain chips to older TVs.
@@ -121,7 +143,7 @@ Each paired TV gets a notification entity, a remote button event entity and sens
 
 #### Updates and recovery
 
-**Samsung Tizen and LG webOS.** The update entity shows the installed TV version. Current installers (**Samsung `0.1.2`**, **LG `0.1.7`**) warn before any removal or reinstall that could lose original Free limits, and [update eligible new and existing TVs daily by default](SETUP.md#automatic-tv-updates) (since `0.1.1` / `0.1.2`), including published prereleases. Leave the installer app running and check **Start on boot** after upgrading. Use **Automatic TV updates → Turn off** to keep a TV on manual updates. HACS updates the integration separately.
+**Samsung Tizen and LG webOS.** The update entity reports the installed TV version. The [Samsung (`0.1.3`) and LG (`0.1.7`) installers](SETUP.md#automatic-tv-updates) warn before any reinstall that could lose original Free limits and update eligible TVs daily by default (opt out per TV under **Automatic TV updates → Turn off**). HACS updates the integration separately.
 
 **Android TV and Fire TV.** For a sideloaded app, enable network debugging on a trusted network and open **Configure → TV settings → TV app updates (ADB)** on that TV’s entry. Select **Allow Home Assistant to update this TV over ADB**. Debugging alone, remote buttons and shortcut recovery do not grant update permission. Google Play updates its own edition.
 
@@ -194,6 +216,7 @@ Hidden settings? With ADB updates, use the `usage_stats_missing` and `media_list
 | Show a notification, image, video, Metrics card or dashboard | `herald.show_card` with `audio_focus` and `look`. [Herald Pro](https://herald.tbrkr.co/#pro) adds `metrics` and `web` with `lovelace_path`. The TV WebView opens without signing in, so dashboards need a trusted-network login bypass. [Doorbell automation](../examples/home-assistant.md#show-the-porch-camera-when-the-doorbell-rings) |
 | Keep one or more cameras on screen | `herald.show_monitor` and `herald.focus_monitor` · [Camera monitors](#camera-monitors) |
 | Choose Cinema or send a temporary playback signal | `herald.set_viewing_mode` and `herald.set_viewing_context` · [Viewing modes](#viewing-modes) |
+| Change TV announcement volume, chime, DND or speaker settings | `herald.set_audio` (explicit TV target required; admin or `POLICY_CONTROL` on every target TV entity; 5 visible fields plus collapsed **Attached speaker** section) |
 | Use a saved Quick Controls panel | `herald.select_quick_controls_panel` · [Panel automation](QUICK_CONTROLS.md#saved-panels) |
 | Start, pause, resume or stop a saved tour | `herald.run_camera_tour` · [Saved tours](CAMERAS.md#saved-camera-tours) |
 | Switch a monitor to another camera (Pro) | `herald.select_monitor_feed` with the monitor’s ID and the feed position, starting at 0 · [Follow motion](#follow-motion) |
@@ -213,7 +236,7 @@ Hidden settings? With ADB updates, use the `usage_stats_missing` and `media_list
 | Revoke pending remote pairing invites | `herald.revoke_pairing_invites` for one or more TVs, with an optional 8-hex `invite_id`, or none to cancel all pending invites |
 | Collect diagnostics on demand | `herald.collect_diagnostics` · [Sharing diagnostics](#sharing-diagnostics) |
 
-**Choose a target.** Use the TV’s notify entity or device, and Cast speakers in `speakers`. With no targets, visual actions go to every paired TV. Announcements, sounds and spoken cards go to every TV and configured speaker. **Doorbell replies:** to let one room answer for everyone, use [One reply across TVs](CAMERAS.md#one-reply-across-tvs) in either doorbell blueprint, or [claim and confirm the press](HA_ACTIONS.md#one-reply-across-tvs) in a custom listener. [Speech timing, retries, delivery results and other options](HA_ACTIONS.md)
+**Choose a target.** Use the TV’s notify entity or device, and Cast speakers in `speakers`. With no targets, visual actions go to every paired TV. Announcements, sounds and spoken cards go to every TV and configured speaker (with fail-closed Guest privacy checks when speech is inferred from a speaking category). Audio, viewing, panel selection and tour actions (`herald.set_audio`, `herald.set_viewing_mode`, `herald.set_viewing_context`, `herald.select_quick_controls_panel`, `herald.run_camera_tour`) always require explicit TV targets. **Doorbell replies:** to let one room answer for everyone, use [One reply across TVs](CAMERAS.md#one-reply-across-tvs) in either doorbell blueprint, or [claim and confirm the press](HA_ACTIONS.md#one-reply-across-tvs) in a custom listener. [Speech timing, speaking categories, Cast volume, retries and delivery results](HA_ACTIONS.md)
 
 <details>
 <summary>Direct URL headers, animated GIFs and the focus ring</summary>
@@ -313,7 +336,7 @@ In Home Assistant, set `logger.set_level` `custom_components.herald.camera_perfo
 
 ### Viewing modes
 
-A TV with Pro (`0.11.1`, Samsung Tizen `0.4.0` or LG webOS `0.2.1` with integration `0.11.1`) can let a routine alert wait while the film plays while a doorbell still appears right away. [Try Cinema in Studio](https://herald.tbrkr.co/recipes#cinema) as a local preview with sample data, or follow these steps on one TV. Select a specific Herald TV for every mode, context, panel and tour action. These actions never default to all TVs.
+A Pro TV (`0.11.2`, Samsung `0.4.1`, LG `0.2.2` with integration `0.11.2`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
 
 1. On the TV, open **Display → Viewing mode** (Android TV and Fire TV) or **Settings → Display · Viewing mode** (Samsung Tizen and LG webOS). Choose Cinema, Gaming, Night or Guest for a manual switch. Normal restores ordinary behavior. Auto uses the first matching rule after a two-second delay. You can match a local time range, a supported app ID, playback, a source key or a presence key. Guest is always deliberate.
 2. For playback-aware delivery, check the current signal. Android’s Remote shortcut edition can use native playback when Notification Access and the player allow it. Standard, Google Play, Fire TV Standard, Samsung Tizen and LG webOS use the explicit Home Assistant signal below (or manual mode selection) without needing TV sensing permissions. Never assume an active HDMI input or silence means pause.
@@ -349,10 +372,12 @@ data:
 
 The first action sends one snapshot. Keep the blueprint enabled to send changes. Alternatively, send explicit `playback` (`playing`, `paused` or `stopped`), `source` or `presence` keys. Each snapshot replaces the previous fields for 1–300 seconds. Unavailable inputs drop out of the next snapshot. Use `withdraw: true` on its own to withdraw the current signal, or unlink the publisher on the TV. No title or channel is needed.
 
-- **Cinema** reserves a configurable bottom band for subtitles (18% by default; Herald does not detect subtitles) and groups routine alerts in **Activity** without merging replies or different senders. With no usable playback signal it shows a quiet compact alert. Explicit deferral returns `409 playback unavailable` in that situation.
-- **Gaming** keeps alerts compact and reserves a game HUD zone (top-left 30% × 20% by default). Open **Activity** in the HUD to read grouped alerts individually. Back collapses the view without selecting a reply.
-- **Night** makes routine alerts smaller, dimmer and silent. Existing Do Not Disturb and stricter quiet rules still apply.
-- **Guest** suppresses personal content, camera views and sensitive controls. To exit deliberately, send `mode: normal` with `exit_guest: true`. Returning to Normal stays Free after Pro ends.
+- **Cinema** reserves a bottom band for subtitles (18% default), groups routine alerts in **Activity**, and defaults `allow_audio` to `urgent` (doorbells and urgent alerts speak; routine audio is silenced as `quiet`). Without a playback signal it shows a quiet compact alert, and explicit deferral returns `409 playback unavailable`.
+- **Gaming** keeps alerts compact, reserves a game HUD zone (top-left 30% × 20% default), and defaults `allow_audio` to `urgent`.
+- **Night** dims and shrinks routine alerts with `allow_audio: urgent` by default (urgent spoken cards stay on screen while speaking). Do Not Disturb (`switch.<tv>_do_not_disturb` / `herald.set_audio`) also silences non-urgent audio as `dnd`.
+- **Guest** hides personal content, cameras and sensitive controls, and locks `allow_audio` to `none` (silencing all audio as `privacy`). Exit deliberately with `mode: normal, exit_guest: true` or by selecting `normal` on `select.<tv>_viewing_mode`.
+
+Change a non-Guest preset’s **Audio** rule (`Silent`, `Urgent only`, `All`) on the TV or via `allow_audio` in `PUT /v1/viewing`. Use `select.<tv>_viewing_mode` and `sensor.<tv>_viewing_mode` from dashboards and automations with zero `GET /v1/viewing` polling.
 
 For text or still pictures without actions or speech, `delivery: on_pause` needs a real pause. `next_available` also accepts stopped playback. Use `wait_s` from 5 to 900 seconds (default 300). A stale signal never releases an alert by itself. Use `delivery: now` without `wait_s` for immediate delivery subject to privacy and quiet rules. Leave live cameras, replies, voice jobs and urgent actions immediate. [Delivery details](API.md#viewing-modes-and-delivery)
 
@@ -426,7 +451,12 @@ Check `monitor_results` per TV in the trace; one TV’s failure leaves others ru
 
 ### Configure Cast speakers
 
-Add **Herald settings (speakers, voice and Pro)** once under **Add integration → Herald**, then set players, volume and night hours in **Configure → Cast speakers** and an internal URL the speakers can reach in **Settings → System → Network**. Busy speakers skip ordinary announcements; the night policy allows all, urgent only or none. Herald restores speaker volume after playback. [Default voice](VOICE.md)
+Add **Herald settings (speakers, voice and Pro)** once under **Add integration → Herald**, then configure players, volume and night hours under **Configure → Cast speakers** (plus an internal URL reachable by the speakers in **Settings → System → Network**). Passing `volume` (`0`–`100`) on `herald.announce`, `herald.play_sound` or a spoken `herald.show_card` overrides Cast speaker volume for that call (`volume / 100`) and restores the previous level afterward. [Default voice](VOICE.md)
+
+**Speaking categories with HA TTS and Cast.** Home Assistant caches each TV’s category `announce` settings (falling back to `general` for unknown categories). When `herald.show_card` omits `announce` on a speaking category, it routes through HA TTS and Cast automatically:
+- Pass `announce: false` to keep a card silent (card `style.sound` still plays).
+- Deferred (`on_pause`/`next_available`), `camera_toggle`, `camera_controls` and media-only cards automatically send `announce: false` to avoid speech errors.
+- **Fail-closed Guest privacy:** TV-only targets never add Cast speakers and speaker-only targets never infer TV categories. On untargeted or mixed calls, inferred Cast speech runs only after a speaking TV accepts speech, zero TVs report Guest `privacy`, and a fresh `GET /v1/status` check on any quiet TV confirms it is not in Guest mode (never calling `GET /v1/viewing`). Explicit `announce: true`, `herald.announce` and `herald.play_sound` stay concurrent.
 
 ### Message my TV
 
@@ -525,8 +555,8 @@ Download diagnostics **before restarting or reloading** the integration, from th
 | Section | What to check |
 |---|---|
 | `connection` | Last contact, status and event replies, recent response time and the last 20 failures, recoveries or receiver restarts, relative to the download. Event requests can wait 25 seconds by design. |
-| `status` | Last screen state, battery exemption, capability flags (`allowances_v1`, `viewing_v1`, `panels_v1`, `tours_v1`, `diagnostics_v1`, `stream_push_v1`, `remote_pairing_v1`) and last exit reason. Can be stale while offline. Learned keys appear only as revision, flags and `key_count`. |
+| `status` | Last screen state, battery exemption, capability flags (`allowances_v1`, `viewing_v1`, `panels_v1`, `tours_v1`, `diagnostics_v1`, `stream_push_v1`, `remote_pairing_v1`), viewing state (`viewing_mode`, `viewing_source`, `viewing_selection`), Android `tv.stream_music_volume` / `tv.stream_music_max` / `tv.stream_music_muted` when reported, and last exit reason. Can be stale while offline. Learned keys appear only as revision, flags and `key_count`. |
 | `receiver_diagnostics` | On TVs with `diagnostics_v1`, Home Assistant fetches `GET /v1/diagnostics` live (cached if the TV drops) and re-filters it through an allowlist: `platform` (OS version, codecs, WebView/OpenSSL), `media_attempts` (up to 5 recent attempts with timings, codec, decoder, resolution/FPS, loss, drops, stalls and fallback reasons) and `last_probe`. |
-| Camera, push stream, audio | Preparation, preview and first-frame times, `webrtc` stats, `push_stream` counters (`ffmpeg_runs`, `snapshot_fallbacks`, `frames_sent`, `frame_errors`, `last_first_frame_ms`) and which audio targets accepted, skipped or failed. |
+| Camera, push stream, audio | Preparation, preview and first-frame times, `webrtc` stats, `push_stream` counters (`ffmpeg_runs`, `snapshot_fallbacks`, `frames_sent`, `frame_errors`, `last_first_frame_ms`) and which audio targets accepted, skipped (including `quiet`, `dnd`, `privacy` and `quiet hours` policy skips) or failed. |
 
 **On demand:** administrators can call the response-only `herald.collect_diagnostics` in **Developer tools → Actions**, optionally with `run_probe: true` and an explicit TV to run the offline media self-test when no camera is showing. For a GitHub issue, copy only the TV’s nested `diagnostics` object (not the outer device ID) and review it. If the TV moved, use the address repair; if you re-pair, compare the fingerprint first. Crop local addresses and identifiers from screenshots. [Privacy](PRIVACY.md)

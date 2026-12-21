@@ -205,16 +205,28 @@ async def exercise(hass, a, b, root):
 
     bus = []
     detach = hass.bus.async_listen("herald_event", lambda e: bus.append(e.data))
+    # Observe the whole flow, including the private select request relayed by the TV.
+    entity_services = []
+    stop_observing = hass.bus.async_listen(
+        "call_service", lambda event: entity_services.append(event.data["domain"])
+        if event.data["domain"] in ("light", "switch", "lock") else None)
+    other_state = deepcopy(b.panels)
+
+    def activations():
+        return len(a.seen("PUT", "panels/active"))
+
+    before_request = activations()
     pkey = uuid4().hex
     a.panels.update(pending=True, requested="default", request_id=pkey)
     request = dict(id="default", request_id=pkey, revision=a.panels["revision"])
     a.emit("panel.requested", **request)
     await until(lambda: not p.pending and p.describe()["active"] == "default")
+    assert activations() == before_request + 1
     generation = a.panels["generation"]
     await p.requested(request)
     assert a.panels["generation"] == generation and not any(pkey in repr(e) for e in bus)
     await p.requested({**request, "request_id": uuid4().hex})
-    assert a.panels["generation"] == generation
+    assert a.panels["generation"] == generation and activations() == before_request + 1
     await edit("link_mode", mode="cinema", panel_id="movie")
     await edit("link_mode", mode="normal", panel_id="default")
 
@@ -222,21 +234,36 @@ async def exercise(hass, a, b, root):
         a.flags["viewing_mode"] = mode
         await box.process_event({"type": "viewing.changed", "mode": mode, "seq": len(a.events), "revision": 1})
 
+    before_link = activations()
     await change("cinema")
     assert a.panels["active"] == "movie"
     await change("cinema")
-    assert a.panels["generation"] == generation + 1
+    assert a.panels["generation"] == generation + 1 and activations() == before_link + 1
     assert (await choose("default"))[x]["ok"]
     # A delayed previous-mode event cannot break the manual hold.
     await p.changed_mode("normal")
     await change("cinema")
-    assert p.describe()["active"] == "default"
+    assert p.describe()["active"] == "default" and activations() == before_link + 2
+    assert a.panels["generation"] == generation + 2
     await change("normal")
     await change("cinema")
     assert p.describe()["active"] == "movie"
     await change("normal")
     assert p.describe()["active"] == "default"
-    print("PASS owner-private request, duplicate and late receipt, Cinema switch once and manual hold")
+    # A failed publisher read must leave the old panel active, even on a duplicate event.
+    before_failure = activations()
+    a.next["GET", "panels"] = (503, {"ok": False, "error": "unavailable"})
+    await change("cinema")
+    assert ("GET", "panels") not in a.next
+    await change("cinema")
+    assert not p.pending and p.describe()["active"] == a.panels["active"] == "default"
+    assert activations() == before_failure
+    await change("normal")
+    await hass.async_block_till_done()
+    stop_observing()
+    assert not entity_services
+    assert b.panels == other_state and not b.seen("PUT", "panels/active")
+    print("PASS private select once, manual hold in Cinema, publisher outage and no entity or other TV changes")
 
     calls = []
 

@@ -3,9 +3,20 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Numerics;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Herald.TizenInstaller.Sdb.Tests;
+
+public enum MockSdbAuthMode
+{
+    None,
+    RejectAll,
+    MalformedTokenLength,
+    RequireSignedKnownKey,
+    RequirePublicKeyEnrollment
+}
 
 /// <summary>
 /// Loopback TCP mock Samsung Tizen <c>sdbd</c> server implementing the 24-byte SDB wire protocol
@@ -18,6 +29,9 @@ public sealed class MockSdbdServer : IAsyncDisposable, IDisposable
     private readonly Task _acceptLoop;
     private readonly ConcurrentBag<Task> _clientTasks = new();
     private int _maxObservedWrteBytes;
+    private int _remainingConnectDrops;
+    private int _totalConnectCount;
+    private int _emptyGetDuidRemaining;
     private bool _disposed;
 
     public MockSdbdServer()
@@ -45,8 +59,22 @@ public sealed class MockSdbdServer : IAsyncDisposable, IDisposable
     public uint ServerMaxData { get; set; } = SdbProtocol.MaxData;
     public string Banner { get; set; } = "device::ro.product.name=SamsungTV;ro.product.model=QN65TEST\0";
     public bool DropOnConnect { get; set; }
+    public int DropFirstConnectAttempts
+    {
+        get => Volatile.Read(ref _remainingConnectDrops);
+        set => Interlocked.Exchange(ref _remainingConnectDrops, value);
+    }
+    public int TotalConnectCount => Volatile.Read(ref _totalConnectCount);
     public bool SendAuthInsteadOfCnxn { get; set; }
+    public MockSdbAuthMode AuthMode { get; set; } = MockSdbAuthMode.None;
+    public bool EmptyFirstGetDuid
+    {
+        get => Volatile.Read(ref _emptyGetDuidRemaining) > 0;
+        set => Interlocked.Exchange(ref _emptyGetDuidRemaining, value ? 1 : 0);
+    }
     public bool FragmentServerWrites { get; set; }
+    public ConcurrentDictionary<string, byte> AuthorizedPublicKeyBlobs { get; } = new(StringComparer.Ordinal);
+    public ConcurrentQueue<uint> ObservedAuthCommands { get; } = new();
 
     public Dictionary<string, string> Capabilities { get; }
     public string FallbackDuid { get; set; } = "FALLBACKDUID99";
@@ -109,6 +137,7 @@ public sealed class MockSdbdServer : IAsyncDisposable, IDisposable
         {
             try
             {
+                Interlocked.Increment(ref _totalConnectCount);
                 SdbMessage? first = await SdbProtocol.ReadMessageAsync(stream, ct).ConfigureAwait(false);
                 if (first is null || first.Command != SdbCommand.CNXN)
                 {
@@ -120,13 +149,27 @@ public sealed class MockSdbdServer : IAsyncDisposable, IDisposable
                     return;
                 }
 
+                if (ConsumeTransientConnectDrop())
+                {
+                    return;
+                }
+
                 if (SendAuthInsteadOfCnxn)
                 {
                     await SdbProtocol.WriteMessageAsync(
                         stream,
-                        new SdbMessage(SdbCommand.AUTH, 1, 0, new byte[] { 1, 2, 3, 4 }),
+                        new SdbMessage(SdbCommand.AUTH, SdbProtocol.AuthToken, 0, new byte[] { 1, 2, 3, 4 }),
                         ct).ConfigureAwait(false);
                     return;
+                }
+
+                if (AuthMode != MockSdbAuthMode.None)
+                {
+                    bool authorized = await HandleMockAuthAsync(stream, ct).ConfigureAwait(false);
+                    if (!authorized)
+                    {
+                        return;
+                    }
                 }
 
                 int negotiatedMax = Math.Clamp(
@@ -485,6 +528,11 @@ public sealed class MockSdbdServer : IAsyncDisposable, IDisposable
 
         if (string.Equals(cmd, "0 getduid", StringComparison.Ordinal))
         {
+            if (Interlocked.Decrement(ref _emptyGetDuidRemaining) >= 0)
+            {
+                return "\n";
+            }
+
             return FallbackDuid + "\n";
         }
 
@@ -543,6 +591,187 @@ public sealed class MockSdbdServer : IAsyncDisposable, IDisposable
         }
 
         return "unknown command\n";
+    }
+
+    private bool ConsumeTransientConnectDrop()
+    {
+        while (true)
+        {
+            int cur = Volatile.Read(ref _remainingConnectDrops);
+            if (cur <= 0)
+            {
+                return false;
+            }
+
+            if (Interlocked.CompareExchange(ref _remainingConnectDrops, cur - 1, cur) == cur)
+            {
+                return true;
+            }
+        }
+    }
+
+    private async Task<bool> HandleMockAuthAsync(NetworkStream stream, CancellationToken ct)
+    {
+        if (AuthMode == MockSdbAuthMode.MalformedTokenLength)
+        {
+            await SdbProtocol.WriteMessageAsync(
+                stream,
+                new SdbMessage(SdbCommand.AUTH, SdbProtocol.AuthToken, 0, new byte[] { 1, 2, 3, 4 }),
+                ct).ConfigureAwait(false);
+            return false;
+        }
+
+        byte[] token = RandomNumberGenerator.GetBytes(SdbProtocol.AuthTokenLength);
+        await SdbProtocol.WriteMessageAsync(
+            stream,
+            new SdbMessage(SdbCommand.AUTH, SdbProtocol.AuthToken, 0, token),
+            ct).ConfigureAwait(false);
+
+        for (int round = 0; round < 5; round++)
+        {
+            SdbMessage? reply = await SdbProtocol.ReadMessageAsync(stream, ct).ConfigureAwait(false);
+            if (reply is null || reply.Command != SdbCommand.AUTH)
+            {
+                return false;
+            }
+
+            ObservedAuthCommands.Enqueue(reply.Arg0);
+
+            if (AuthMode == MockSdbAuthMode.RejectAll)
+            {
+                byte[] nextToken = RandomNumberGenerator.GetBytes(SdbProtocol.AuthTokenLength);
+                await SdbProtocol.WriteMessageAsync(
+                    stream,
+                    new SdbMessage(SdbCommand.AUTH, SdbProtocol.AuthToken, 0, nextToken),
+                    ct).ConfigureAwait(false);
+                continue;
+            }
+
+            if (reply.Arg0 == SdbProtocol.AuthSignature)
+            {
+                if (VerifySignatureAgainstAuthorizedKeys(token, reply.Payload))
+                {
+                    return true;
+                }
+
+                // Unknown key: issue another AUTH_TOKEN so the client can offer AUTH_RSAPUBLICKEY.
+                token = RandomNumberGenerator.GetBytes(SdbProtocol.AuthTokenLength);
+                await SdbProtocol.WriteMessageAsync(
+                    stream,
+                    new SdbMessage(SdbCommand.AUTH, SdbProtocol.AuthToken, 0, token),
+                    ct).ConfigureAwait(false);
+                continue;
+            }
+
+            if (reply.Arg0 == SdbProtocol.AuthRsaPublicKey)
+            {
+                if (AuthMode != MockSdbAuthMode.RequirePublicKeyEnrollment)
+                {
+                    return false;
+                }
+
+                string text = reply.GetPayloadUtf8(trimNullTerminator: true);
+                int space = text.IndexOf(' ');
+                string b64 = space > 0 ? text.Substring(0, space) : text;
+                if (!TryValidateAndroidPublicKeyStruct(b64, out _))
+                {
+                    return false;
+                }
+
+                AuthorizedPublicKeyBlobs[b64] = 1;
+                return true;
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    private bool VerifySignatureAgainstAuthorizedKeys(byte[] token, byte[] signature)
+    {
+        foreach (string b64 in AuthorizedPublicKeyBlobs.Keys)
+        {
+            if (!TryValidateAndroidPublicKeyStruct(b64, out RSAParameters rsaParams))
+            {
+                continue;
+            }
+
+            using RSA rsa = RSA.Create();
+            rsa.ImportParameters(rsaParams);
+            if (rsa.VerifyHash(token, signature, HashAlgorithmName.SHA1, RSASignaturePadding.Pkcs1))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool TryValidateAndroidPublicKeyStruct(string base64Blob, out RSAParameters rsaParameters)
+    {
+        rsaParameters = default;
+        byte[] raw;
+        try
+        {
+            raw = Convert.FromBase64String(base64Blob);
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+
+        if (raw.Length != SdbAuthKey.PublicKeyStructBytes)
+        {
+            return false;
+        }
+
+        uint words = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(0, 4));
+        if (words != SdbAuthKey.ModulusWords)
+        {
+            return false;
+        }
+
+        uint n0inv = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(4, 4));
+        ReadOnlySpan<byte> nLe = raw.AsSpan(8, SdbAuthKey.ModulusBytes);
+        ReadOnlySpan<byte> rrLe = raw.AsSpan(8 + SdbAuthKey.ModulusBytes, SdbAuthKey.ModulusBytes);
+        uint exponent = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(8 + (2 * SdbAuthKey.ModulusBytes), 4));
+
+        uint n0 = BinaryPrimitives.ReadUInt32LittleEndian(nLe.Slice(0, 4));
+        if (unchecked(n0inv * n0) != uint.MaxValue)
+        {
+            return false;
+        }
+
+        var modulus = new BigInteger(nLe, isUnsigned: true, isBigEndian: false);
+        var actualRr = new BigInteger(rrLe, isUnsigned: true, isBigEndian: false);
+        var expectedRr = BigInteger.ModPow(BigInteger.One << SdbAuthKey.KeySizeBits, 2, modulus);
+        if (actualRr != expectedRr)
+        {
+            return false;
+        }
+
+        byte[] modulusBe = new byte[SdbAuthKey.ModulusBytes];
+        if (!modulus.TryWriteBytes(modulusBe, out _, isUnsigned: true, isBigEndian: true))
+        {
+            return false;
+        }
+
+        byte[] expBeFull = new byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(expBeFull, exponent);
+        int firstNonZero = 0;
+        while (firstNonZero < expBeFull.Length - 1 && expBeFull[firstNonZero] == 0)
+        {
+            firstNonZero++;
+        }
+
+        byte[] expBe = expBeFull.AsSpan(firstNonZero).ToArray();
+        rsaParameters = new RSAParameters
+        {
+            Modulus = modulusBe,
+            Exponent = expBe
+        };
+        return true;
     }
 
     private void RecordMaxWrte(int length)

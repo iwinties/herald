@@ -443,8 +443,17 @@ final class CardSpec {
     }
 
     boolean deferred() { return delivery != null && !"now".equals(delivery); }
+    boolean localPhotoControlsOnly() {
+        if (!phoneReply || image == null || video != null || wall != null || buttons.isEmpty()) return false;
+        for (Map<String, Object> button : buttons) {
+            Object action = button.get("action");
+            if (!"expand".equals(action) && !"dismiss".equals(action)) return false;
+        }
+        return true;
+    }
     boolean holdable() {
-        return video == null && wall == null && web == null && metrics.isEmpty() && buttons.isEmpty()
+        return video == null && wall == null && web == null && metrics.isEmpty()
+                && (buttons.isEmpty() || localPhotoControlsOnly())
                 && replySession == null && !voice && !redacted;
     }
     boolean immediate() { return urgent || rank() >= 2 || "doorbell".equals(category); }

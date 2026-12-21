@@ -4832,6 +4832,547 @@ async def exercise(hass, a, b, root):
     x = x.entry.runtime_data
     print("PASS herald.collect_diagnostics admin gating, target/probe validation, probe_status enum, and reauth invalidation")
 
+    # Tizen-style announce.ended with "outcome" (no "result") updates last_audio & audio_receipts without SSE crash.
+    tizen_res = await east("announce", message="Tizen outcome check")
+    assert tizen_res["ok"] is True and isinstance(tizen_res.get("job"), str), tizen_res
+    a.emit("announce.ended", job=tizen_res["job"], outcome="played", output="tv")
+    await until(
+        lambda: hass.data["herald"]["last_announcement"].groups["tv"]["playback"].get("played") == 1
+        and x.data.get("last_audio") == "played"
+    )
+    assert hass.states.get("sensor.east_last_audio").state == "played"
+    assert (await diagnostic())["last_announcement"]["tv"]["playback"] == {"played": 1}
+    # Malformed announce.ended (neither result nor outcome) must not kill the SSE stream.
+    a.emit("announce.ended", job="missing-outcome", output="tv")
+    tizen_res2 = await east("announce", message="Post malformed SSE check")
+    a.emit("announce.ended", job=tizen_res2["job"], outcome="stopped", output="tv")
+    await until(
+        lambda: hass.data["herald"]["last_announcement"].groups["tv"]["playback"].get("stopped") == 1
+        and x.data.get("last_audio") == "stopped"
+    )
+    assert (await diagnostic())["last_announcement"]["tv"]["playback"] == {"stopped": 1}
+    print("PASS Tizen-style announce.ended with outcome updates last_audio and audio_receipts without SSE crash")
+
+    # Silenced spoken cards return announce: {ok: true, skipped: reason} (never "unsupported") and record skipped.
+    for skip_reason in ("quiet", "dnd", "privacy"):
+        a.next["POST", "cards"] = (
+            200,
+            {
+                "ok": True,
+                "id": f"silenced-{skip_reason}",
+                "category": "general",
+                "state": "showing",
+                "reason": None,
+                "announce": {"ok": True, "skipped": skip_reason},
+            },
+        )
+        sc_res = await east("show_card", title="Silenced spoken", announce=True)
+        assert sc_res["ok"] is True and sc_res["skipped"] == skip_reason and sc_res["error"] is None, sc_res
+        sc_diag = (await diagnostic())["last_announcement"]["tv"]
+        assert (
+            sc_diag["skipped"] == 1
+            and sc_diag["accepted"] == 0
+            and sc_diag["failed"] == 0
+            and sc_diag["reasons"] == {"request": {skip_reason: 1}}
+        ), sc_diag
+    a.next["POST", "cards"] = (
+        200,
+        {
+            "ok": True,
+            "id": "silenced-dup",
+            "category": "general",
+            "state": "showing",
+            "reason": None,
+            "announce": {"ok": True, "duplicate": True, "skipped": "quiet"},
+        },
+    )
+    dup_sc = await east("show_card", title="Silenced duplicate", announce=True, request_id="dup-skip-1")
+    assert dup_sc["ok"] is True and dup_sc["duplicate"] is True and dup_sc["skipped"] == "quiet", dup_sc
+    dup_diag = (await diagnostic())["last_announcement"]["tv"]
+    assert dup_diag["skipped"] == 1 and dup_diag["reasons"] == {"request": {"duplicate": 1}}, dup_diag
+    # Legacy receiver omitting "announce" still fails closed as "unsupported".
+    a.next["POST", "cards"] = (
+        200,
+        {"ok": True, "id": "legacy-no-ann", "category": "general", "state": "showing", "reason": None},
+    )
+    legacy_sc = await east("show_card", title="Legacy spoken", announce=True)
+    assert legacy_sc["ok"] is False and legacy_sc["error"] == "unsupported", legacy_sc
+    print("PASS silenced spoken cards succeed as skipped in diagnostics while missing announce stays unsupported")
+
+    # 409 "quiet", "dnd", and "privacy" on POST /v1/announce count as skipped in diagnostics.
+    for policy_reason in ("quiet", "dnd", "privacy"):
+        a.next["POST", "announce"] = (409, {"ok": False, "error": policy_reason})
+        pol_res = await east("announce", message=f"Policy {policy_reason}")
+        assert pol_res["ok"] is False and pol_res["status"] == 409 and pol_res["error"] == policy_reason, pol_res
+        pol_diag = (await diagnostic())["last_announcement"]["tv"]
+        assert (
+            pol_diag["skipped"] == 1
+            and pol_diag["failed"] == 0
+            and pol_diag["accepted"] == 0
+            and pol_diag["reasons"] == {"request": {policy_reason: 1}}
+        ), pol_diag
+    print("PASS 409 quiet, dnd, and privacy on POST /v1/announce count as skipped in diagnostics")
+
+    # Full speaking-category matrix (known category, general fallback, excluded visual paths, no-retry, partitioning).
+    from unittest.mock import PropertyMock
+
+    orig_cats_a = json.loads(json.dumps(a.settings["categories"]))
+    orig_cats_b = json.loads(json.dumps(b.settings["categories"]))
+    prev_v1_a = a.flags.get("viewing_v1")
+    prev_v1_b = b.flags.get("viewing_v1")
+    prev_ann_b = b.announce_supported
+    b.announce_supported = True
+    a.flags["viewing_v1"] = True
+    b.flags["viewing_v1"] = True
+    await x.async_refresh()
+    await y.async_refresh()
+    hass.states.async_set("media_player.mock_cast_speaker", "idle", {"volume_level": 0.3})
+    mock_speaker_opts = {
+        "speakers": ["media_player.mock_cast_speaker"],
+        "default_tts": speech.entity_id,
+    }
+    gen_quiet = {
+        "id": "general",
+        "name": "General",
+        "builtin": True,
+        "style": {},
+        "look": "glass",
+        "announce": False,
+    }
+    gen_loud = {**gen_quiet, "announce": True}
+    door_loud = {
+        "id": "doorbell",
+        "name": "Doorbell",
+        "builtin": False,
+        "style": {},
+        "look": "glass",
+        "announce": True,
+    }
+    door_quiet = {**door_loud, "announce": False}
+
+    with (
+        patch.object(
+            type(hass.data["herald"]["speakers"]),
+            "options",
+            new_callable=PropertyMock,
+            return_value=mock_speaker_opts,
+        ),
+        patch.object(
+            hass.data["herald"]["speakers"],
+            "play",
+            new_callable=AsyncMock,
+            return_value={"ok": True, "stage": "request"},
+        ) as mock_cast_play,
+    ):
+        # 1. Known speaking category + omitted announce + text -> HA TTS & Cast.
+        await x.request("PUT", "settings", {"categories": [gen_quiet, door_loud]})
+        await y.request("PUT", "settings", {"categories": [gen_quiet, door_loud]})
+        await until(
+            lambda: x.categories.get("doorbell", {}).get("announce") is True
+            and y.categories.get("doorbell", {}).get("announce") is True
+        )
+        a.clips.clear()
+        b.clips.clear()
+        await hass.services.async_call("tts", "clear_cache", {}, blocking=True)
+        tts_before = speech.calls
+        res_known = await action(
+            hass, "show_card", category="doorbell", title="Front door", message="Visitor"
+        )
+        assert set(res_known) == {x.device_id, y.device_id, "media_player.mock_cast_speaker"}, res_known
+        assert all(v["ok"] is True for v in res_known.values()), res_known
+        assert speech.calls == tts_before + 1
+        assert last(a, "cards")["announce"]["clip"].startswith("tts-")
+        assert last(b, "cards")["announce"]["clip"] == last(a, "cards")["announce"]["clip"]
+        assert mock_cast_play.await_count == 1
+        assert mock_cast_play.await_args.args[0] == "media_player.mock_cast_speaker"
+
+        # 2. Unknown valid category falling back to general.announce=True -> HA TTS & Cast.
+        await x.request("PUT", "settings", {"categories": [gen_loud, door_loud]})
+        await y.request("PUT", "settings", {"categories": [gen_loud, door_loud]})
+        await until(
+            lambda: x.categories.get("general", {}).get("announce") is True
+            and y.categories.get("general", {}).get("announce") is True
+        )
+        mock_cast_play.reset_mock()
+        tts_before = speech.calls
+        res_fallback = await action(
+            hass, "show_card", category="unlisted_cat", title="Fallback", message="General speaks"
+        )
+        assert set(res_fallback) == {x.device_id, y.device_id, "media_player.mock_cast_speaker"}, res_fallback
+        assert all(v["ok"] is True for v in res_fallback.values()), res_fallback
+        assert speech.calls == tts_before + 1
+        assert last(a, "cards")["announce"]["clip"].startswith("tts-")
+        assert last(b, "cards")["announce"]["clip"].startswith("tts-")
+        assert mock_cast_play.await_count == 1
+
+        # 3. Excluded visual paths (on_pause, next_available, camera_toggle, camera_controls, media-only)
+        #    with known speaking category, unknown fallback category, AND uncached/empty box.categories ->
+        #    explicit announce: False on outbound card, succeeds against FakeHerald's 400 checks, keeps style.sound.
+        excluded_cases = [
+            ("on_pause", {"delivery": "on_pause", "wait_s": 30, "title": "Wait pause", "style": {"sound": "chime"}}),
+            ("next_available", {"delivery": "next_available", "wait_s": 30, "title": "Wait next", "style": {"sound": "chime"}}),
+            ("camera_toggle", {"camera_toggle": True, "id": "cat-tog", "video": {"url": "rtsp://fixture.invalid/cam"}, "title": "Cam", "style": {"sound": "chime"}}),
+            ("camera_controls", {"id": "cat-ctl", "video": {"url": "rtsp://fixture.invalid/cam"}, "camera_controls": [{"id": "unlock", "label": "Unlock"}], "title": "Porch", "style": {"sound": "chime"}}),
+            ("media_only", {"image": {"icon": "mdi:door"}, "style": {"sound": "chime"}}),
+        ]
+        for label, payload in excluded_cases:
+            for mode_name, cat_name, clear_cache in (
+                ("known", "doorbell", False),
+                ("fallback", "mystery_cat", False),
+                ("uncached", "mystery_cat", True),
+            ):
+                if clear_cache:
+                    x._live_categories = {}
+                else:
+                    await x.snapshot()
+                a.cards.pop("cat-tog", None)
+                mock_cast_play.reset_mock()
+                res_ex = await east("show_card", category=cat_name, **payload)
+                assert res_ex["ok"] is True, (label, mode_name, res_ex)
+                sent = last(a, "cards")
+                assert sent.get("announce") is False, (label, mode_name, sent)
+                assert sent.get("style", {}).get("sound") == "chime", (label, mode_name, sent)
+                mock_cast_play.assert_not_awaited()
+            await x.snapshot()
+        await east("clear_card", id="cat-tog")
+        await east("clear_card", id="cat-ctl")
+
+        # 4. Lost visual reply with announce: False makes strictly ONE POST (no retry).
+        for drop_label, drop_kwargs in (
+            ("injected-false", {"category": "doorbell", "image": {"icon": "mdi:bell"}}),
+            ("explicit-false", {"category": "doorbell", "title": "Silent drop", "announce": False}),
+        ):
+            before_drop = len(a.seen("POST", "cards"))
+            a.drops.add(("POST", "cards"))
+            drop_res = await east("show_card", **drop_kwargs)
+            a.drops.discard(("POST", "cards"))
+            assert drop_res["ok"] is False, (drop_label, drop_res)
+            assert len(a.seen("POST", "cards")) == before_drop + 1, (drop_label, len(a.seen("POST", "cards")) - before_drop)
+            assert last(a, "cards").get("announce") is False, (drop_label, last(a, "cards"))
+
+        # 5. Explicit announce: False on speaking category -> silent on TV & Cast.
+        mock_cast_play.reset_mock()
+        res_silent = await action(
+            hass, "show_card", category="doorbell", title="Explicit silent", message="No audio", announce=False
+        )
+        assert set(res_silent) == {x.device_id, y.device_id} and all(v["ok"] is True for v in res_silent.values())
+        assert last(a, "cards").get("announce") is False and last(b, "cards").get("announce") is False
+        mock_cast_play.assert_not_awaited()
+
+        # 6. TV-only target -> no Cast.
+        mock_cast_play.reset_mock()
+        b_cards_before = len(b.seen("POST", "cards"))
+        res_tv_only = await action(
+            hass, "show_card", device_id=x.device_id, category="doorbell", title="East only", message="No cast"
+        )
+        assert set(res_tv_only) == {x.device_id} and res_tv_only[x.device_id]["ok"] is True
+        assert isinstance(last(a, "cards").get("announce"), dict) and "clip" in last(a, "cards")["announce"]
+        assert len(b.seen("POST", "cards")) == b_cards_before
+        mock_cast_play.assert_not_awaited()
+
+        # 7. Speaker-only target -> no category inference.
+        mock_cast_play.reset_mock()
+        a_cards_before, b_cards_before = len(a.seen("POST", "cards")), len(b.seen("POST", "cards"))
+        res_sp_only = await action(
+            hass,
+            "show_card",
+            speakers=["media_player.mock_cast_speaker"],
+            category="doorbell",
+            title="Speaker only",
+            message="No infer",
+        )
+        assert res_sp_only == {}, res_sp_only
+        assert len(a.seen("POST", "cards")) == a_cards_before and len(b.seen("POST", "cards")) == b_cards_before
+        mock_cast_play.assert_not_awaited()
+
+        # 8. Mixed speaking/quiet TVs -> partitioned cleanly (East speaks via HA TTS, West gets visual card).
+        await x.request("PUT", "settings", {"categories": [gen_quiet, door_loud]})
+        await y.request("PUT", "settings", {"categories": [gen_quiet, door_quiet]})
+        await until(
+            lambda: x.categories.get("doorbell", {}).get("announce") is True
+            and y.categories.get("doorbell", {}).get("announce") is False
+            and x.categories.get("general", {}).get("announce") is False
+        )
+        mock_cast_play.reset_mock()
+        b_viewing_before = len(b.seen("GET", "viewing"))
+        res_mixed = await action(
+            hass, "show_card", category="doorbell", title="Mixed TVs", message="Partitioned"
+        )
+        assert list(res_mixed) == [*hass.data["herald"]["boxes"], "media_player.mock_cast_speaker"], res_mixed
+        assert all(v["ok"] is True for v in res_mixed.values()), res_mixed
+        assert isinstance(last(a, "cards").get("announce"), dict) and "clip" in last(a, "cards")["announce"]
+        assert "announce" not in last(b, "cards")
+        assert mock_cast_play.await_count == 1
+        assert len(b.seen("GET", "viewing")) == b_viewing_before == 0
+
+    # Restore categories & viewing_v1 flags cleanly.
+    await x.request("PUT", "settings", {"categories": orig_cats_a})
+    await y.request("PUT", "settings", {"categories": orig_cats_b})
+    await x.snapshot()
+    await y.snapshot()
+    if prev_v1_a is None:
+        a.flags.pop("viewing_v1", None)
+    else:
+        a.flags["viewing_v1"] = prev_v1_a
+    if prev_v1_b is None:
+        b.flags.pop("viewing_v1", None)
+    else:
+        b.flags["viewing_v1"] = prev_v1_b
+    b.announce_supported = prev_ann_b
+    await x.async_refresh()
+    await y.async_refresh()
+    print("PASS speaking-category matrix, fallback, excluded announce:False, no-retry, and mixed partitioning")
+
+    # herald.set_audio: auth (admin, POLICY_CONTROL non-admin, unauthorized, mixed), validation, 0/False, outputs, entities.
+    from homeassistant.auth.models import Group
+    from homeassistant.auth.permissions.const import POLICY_CONTROL
+
+    reg = er.async_get(hass)
+    east_notify = next(
+        e.entity_id for e in er.async_entries_for_config_entry(reg, x.entry.entry_id) if e.domain == "notify"
+    )
+    west_notify = next(
+        e.entity_id for e in er.async_entries_for_config_entry(reg, y.entry.entry_id) if e.domain == "notify"
+    )
+    east_grp = Group(
+        id="herald_set_audio_east",
+        name="East Audio Control",
+        policy={"entities": {"entity_ids": {east_notify: {POLICY_CONTROL: True}}}},
+    )
+    hass.auth._store._groups[east_grp.id] = east_grp
+    east_user = await hass.auth.async_create_user("East audio user", group_ids=[east_grp.id])
+    assert not east_user.is_admin
+
+    a_puts_before, b_puts_before = len(a.seen("PUT", "settings")), len(b.seen("PUT", "settings"))
+    # Reject implicit broadcast & empty targets.
+    for bad_audio in (
+        {"volume_tv": 50},
+        {"device_id": [], "volume_tv": 50},
+        {"entity_id": [], "volume_tv": 50},
+        {"device_id": [x.device_id]},  # empty patch
+    ):
+        try:
+            await hass.services.async_call(
+                "herald",
+                "set_audio",
+                bad_audio,
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=owner.id),
+            )
+        except ServiceValidationError:
+            pass
+        else:
+            raise AssertionError(f"set_audio must reject {bad_audio}")
+
+    # Reject bool for int, non-bool for bool, out-of-range ints.
+    for bad_typed in (
+        {"device_id": [x.device_id], "volume_tv": True},
+        {"device_id": [x.device_id], "volume_tv": False},
+        {"device_id": [x.device_id], "volume_speaker": True},
+        {"device_id": [x.device_id], "volume_tv": -1},
+        {"device_id": [x.device_id], "volume_tv": 101},
+        {"device_id": [x.device_id], "chime": 1},
+        {"device_id": [x.device_id], "dnd": "no"},
+    ):
+        try:
+            await hass.services.async_call(
+                "herald",
+                "set_audio",
+                bad_typed,
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=owner.id),
+            )
+        except (vol.Invalid, ServiceValidationError):
+            pass
+        else:
+            raise AssertionError(f"set_audio must reject bad typed {bad_typed}")
+
+    # Reject unauthorized non-admin AND mixed authorized/unauthorized targets before any network write.
+    for actor_id, targets in (
+        (restricted.id, {"device_id": [x.device_id]}),
+        (restricted.id, {"entity_id": [east_notify]}),
+        (east_user.id, {"device_id": [x.device_id, y.device_id]}),
+        (east_user.id, {"entity_id": [east_notify, west_notify]}),
+        (east_user.id, {"device_id": [y.device_id]}),
+    ):
+        try:
+            await hass.services.async_call(
+                "herald",
+                "set_audio",
+                {**targets, "volume_tv": 45},
+                blocking=True,
+                return_response=True,
+                context=Context(user_id=actor_id),
+            )
+        except Unauthorized:
+            pass
+        else:
+            raise AssertionError(f"set_audio must reject unauthorized actor {actor_id} for {targets}")
+    assert len(a.seen("PUT", "settings")) == a_puts_before
+    assert len(b.seen("PUT", "settings")) == b_puts_before
+
+    # Admin succeeds and refreshes all audio + DND entities.
+    admin_audio = await hass.services.async_call(
+        "herald",
+        "set_audio",
+        {
+            "device_id": [x.device_id],
+            "volume_tv": 55,
+            "chime": True,
+            "dnd": True,
+            "volume_speaker": 40,
+            "speaker_at_night": "always",
+        },
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert admin_audio[x.device_id]["ok"] is True, admin_audio
+    assert a.seen("PUT", "settings")[-1] == {
+        "audio": {"volume_tv": 55, "chime": True, "volume_speaker": 40, "speaker_at_night": "always"},
+        "display": {"dnd": True},
+    }
+    assert float(hass.states.get("number.east_announcement_volume").state) == 55.0
+    assert hass.states.get("switch.east_announcement_chime").state == "on"
+    assert float(hass.states.get("number.east_speaker_volume").state) == 40.0
+    assert hass.states.get("select.east_speaker_at_night").state == "always"
+    assert hass.states.get("switch.east_do_not_disturb").state == "on"
+
+    # Authorized non-admin user with POLICY_CONTROL succeeds (by entity_id and device_id) preserving 0 and False.
+    user_audio = await hass.services.async_call(
+        "herald",
+        "set_audio",
+        {
+            "entity_id": [east_notify],
+            "volume_tv": 0,
+            "chime": False,
+            "dnd": False,
+            "volume_speaker": 0,
+            "speaker_at_night": "never",
+        },
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=east_user.id),
+    )
+    assert user_audio[x.device_id]["ok"] is True, user_audio
+    assert a.seen("PUT", "settings")[-1] == {
+        "audio": {"volume_tv": 0, "chime": False, "volume_speaker": 0, "speaker_at_night": "never"},
+        "display": {"dnd": False},
+    }
+    assert float(hass.states.get("number.east_announcement_volume").state) == 0.0
+    assert hass.states.get("switch.east_announcement_chime").state == "off"
+    assert float(hass.states.get("number.east_speaker_volume").state) == 0.0
+    assert hass.states.get("select.east_speaker_at_night").state == "never"
+    assert hass.states.get("switch.east_do_not_disturb").state == "off"
+
+    # Authorized non-admin also succeeds when targeting by device_id.
+    user_audio_dev = await hass.services.async_call(
+        "herald",
+        "set_audio",
+        {"device_id": [x.device_id], "volume_tv": 30},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=east_user.id),
+    )
+    assert user_audio_dev[x.device_id]["ok"] is True
+    assert float(hass.states.get("number.east_announcement_volume").state) == 30.0
+
+    # Speaker-only fields refused on TV-only target without failing speaker-capable target.
+    b.flags["outputs"] = ["tv"]
+    await y.async_refresh()
+    b_puts_tvonly = len(b.seen("PUT", "settings"))
+    split_audio = await hass.services.async_call(
+        "herald",
+        "set_audio",
+        {
+            "device_id": [x.device_id, y.device_id],
+            "volume_tv": 65,
+            "chime": True,
+            "volume_speaker": 35,
+            "speaker_at_night": "urgent",
+        },
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert split_audio[x.device_id]["ok"] is True, split_audio
+    assert (
+        split_audio[y.device_id]["ok"] is False
+        and split_audio[y.device_id]["stage"] == "prepare"
+        and split_audio[y.device_id]["error"] == "output not available"
+    ), split_audio
+    assert len(b.seen("PUT", "settings")) == b_puts_tvonly
+    assert float(hass.states.get("number.east_announcement_volume").state) == 65.0
+    assert hass.states.get("switch.east_announcement_chime").state == "on"
+    assert float(hass.states.get("number.east_speaker_volume").state) == 35.0
+    assert hass.states.get("select.east_speaker_at_night").state == "urgent"
+    # TV-only target still accepts TV/DND-only fields cleanly.
+    tv_only_ok = await hass.services.async_call(
+        "herald",
+        "set_audio",
+        {"device_id": [y.device_id], "volume_tv": 80, "chime": False, "dnd": False},
+        blocking=True,
+        return_response=True,
+        context=Context(user_id=owner.id),
+    )
+    assert tv_only_ok[y.device_id]["ok"] is True, tv_only_ok
+    assert float(hass.states.get("number.west_announcement_volume").state) == 80.0
+    assert hass.states.get("switch.west_announcement_chime").state == "off"
+    b.flags.pop("outputs", None)
+    await y.async_refresh()
+    print("PASS herald.set_audio auth, validation, 0/False preservation, speaker gating, and entity refresh")
+
+    # Diagnostics exports tv.stream_music_volume/max/muted and viewing_v1/mode/source/selection.
+    prev_tv_flag = dict(a.flags["tv"])
+    prev_viewing_state = dict(a.viewing)
+    prev_v1_flag = a.flags.get("viewing_v1")
+    a.flags["viewing_v1"] = True
+    a.viewing.update(mode="cinema", selection="cinema", mode_source="manual")
+    a.flags["tv"] = {
+        **prev_tv_flag,
+        "stream_music_volume": 11,
+        "stream_music_max": 15,
+        "stream_music_muted": False,
+    }
+    await x.async_refresh()
+    diag_status = (await diagnostic())["status"]
+    assert diag_status["viewing_v1"] is True, diag_status
+    assert diag_status["viewing_mode"] == "cinema", diag_status
+    assert diag_status["viewing_source"] == "manual", diag_status
+    assert diag_status["viewing_selection"] == "cinema", diag_status
+    assert diag_status["tv"]["stream_music_volume"] == 11, diag_status["tv"]
+    assert diag_status["tv"]["stream_music_max"] == 15, diag_status["tv"]
+    assert diag_status["tv"]["stream_music_muted"] is False, diag_status["tv"]
+
+    a.viewing.pop("mode_source", None)
+    a.viewing.update(mode="normal", selection="auto")
+    a.flags["tv"] = {
+        **prev_tv_flag,
+        "stream_music_volume": 0,
+        "stream_music_max": 15,
+        "stream_music_muted": True,
+    }
+    await x.async_refresh()
+    diag_status2 = (await diagnostic())["status"]
+    assert diag_status2["viewing_mode"] == "normal", diag_status2
+    assert diag_status2["viewing_source"] == "default", diag_status2
+    assert diag_status2["viewing_selection"] == "auto", diag_status2
+    assert diag_status2["tv"]["stream_music_volume"] == 0, diag_status2["tv"]
+    assert diag_status2["tv"]["stream_music_max"] == 15, diag_status2["tv"]
+    assert diag_status2["tv"]["stream_music_muted"] is True, diag_status2["tv"]
+
+    a.flags["tv"] = prev_tv_flag
+    a.viewing.clear()
+    a.viewing.update(prev_viewing_state)
+    if prev_v1_flag is None:
+        a.flags.pop("viewing_v1", None)
+    else:
+        a.flags["viewing_v1"] = prev_v1_flag
+    await x.async_refresh()
+    print("PASS diagnostics exports stream_music volume/max/muted and viewing_v1/mode/source/selection")
+
     bootstrap = HeraldClient(hass, "127.0.0.1", b.port, token=b.token)
     await bootstrap.request("GET", "info")
     assert not b.public_auth_seen

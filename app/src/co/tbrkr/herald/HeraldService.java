@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.11.1";
+    static final String VERSION = "0.11.2";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -154,6 +154,7 @@ public class HeraldService extends Service implements Backend {
         volatile String error;
         volatile boolean cancelled;
         FutureTask<byte[]> fetch;
+        long audioHoldOrder = -1;
         boolean reported;
 
         Job(AnnounceSpec spec, String id, String output, AudioDeviceInfo device, int level,
@@ -496,11 +497,15 @@ public class HeraldService extends Service implements Backend {
     }
 
     void changeSettings(Map<String,Object> patch) {
+        boolean dndChanged;
         synchronized (settings) {
             int before = settings.port();
+            boolean dndBefore = Boolean.TRUE.equals(settings.display().get("dnd"));
             settings.put(patch);
+            dndChanged = dndBefore != Boolean.TRUE.equals(settings.display().get("dnd"));
             if (before != settings.port()) rebind(settings.revision(), settings.port());
         }
+        if (dndChanged && overlay != null) overlay.cards.tick();
     }
 
     Map<String,Object> command(String name, byte[] payload) {
@@ -1241,11 +1246,15 @@ public class HeraldService extends Service implements Backend {
     }
 
     @Override public void playCardSound(String sound, int volume) {
-        playCardSound(sound, volume, "none");
+        playCardSound(sound, volume, "none", false);
     }
 
     @Override public void playCardSound(String sound, int volume, String audioFocus) {
-        try { announce(AnnounceSpec.cardSound(sound, volume, audioFocus)); }
+        playCardSound(sound, volume, audioFocus, false);
+    }
+
+    @Override public void playCardSound(String sound, int volume, String audioFocus, boolean urgent) {
+        try { announce(AnnounceSpec.cardSound(sound, volume, audioFocus, urgent)); }
         catch (Api.Failure refused) { /* A card remains visible when its optional sound is refused. */ }
     }
 
@@ -1362,11 +1371,15 @@ public class HeraldService extends Service implements Backend {
         if (tvState != null) tvState.refreshViewing(policy);
     }
 
-    // The caller owns the board. Cancel immediately without waiting for a worker that needs that lock.
     @Override public void silenceForViewing() {
-        if (api != null) api.phoneLooks.clearPreview();
+        silenceForViewing(true);
+    }
+
+    // The caller owns the board. Cancel immediately without waiting for a worker that needs that lock.
+    @Override public void silenceForViewing(boolean cancelAll) {
+        if (overlay != null && overlay.cards.guest() && api != null) api.phoneLooks.clearPreview();
         synchronized (enqueue) {
-            for (Job job : cancelJobs()) endJobCard(job, "stopped");
+            for (Job job : cancelJobs(cancelAll ? j -> true : j -> !j.spec.urgent)) endJobCard(job, "stopped");
         }
     }
 
@@ -1413,7 +1426,8 @@ public class HeraldService extends Service implements Backend {
     @Override public Map<String,Object> announce(AnnounceSpec spec) {
         interruptShowcase();
         synchronized (overlay.cards) {
-            if (overlay.cards.silentAudio(spec.urgent)) throw new Api.Failure(409, overlay.cards.guest() ? "privacy" : "quiet");
+            String silence = overlay.cards.audioSilenceReason(spec.urgent);
+            if (silence != null) throw new Api.Failure(409, silence);
             synchronized (enqueue) {
             final Admission[] checked = new Admission[1];
             return requestIds.admit(spec.requestId, () -> checked[0] = new Admission(spec),
@@ -1435,8 +1449,12 @@ public class HeraldService extends Service implements Backend {
 
     // Caller holds board then enqueue, serializing cancellation with a display attempt.
     private List<Job> cancelJobs() {
+        return cancelJobs(j -> true);
+    }
+
+    private List<Job> cancelJobs(java.util.function.Predicate<Job> shouldCancel) {
         List<Job> stopped = new ArrayList<>();
-        List<Job> pending = queue.stop(j -> {
+        List<Job> pending = queue.stopWhere(shouldCancel, j -> {
             j.cancelled = true;
             j.synthesized.countDown();
             j.end.countDown();
@@ -1455,6 +1473,11 @@ public class HeraldService extends Service implements Backend {
     }
 
     private void endJobCard(Job j, String outcome) {
+        if (j.audioHoldOrder > 0 && ("played".equals(outcome) || "error".equals(outcome))) {
+            CardSpec card = j.spoken != null ? j.spoken.owned : j.spec.card;
+            if (card != null) overlay.cards.releaseAudioHold(card.id, j.audioHoldOrder, CardBoard.AUDIO_HOLD_GRACE_MS);
+            j.audioHoldOrder = -1;
+        }
         if (j.spoken != null) j.spoken.end(overlay.cards, outcome);
         else j.spec.endCard(overlay.cards, outcome);
         if (j.cameras != null) overlay.cards.settle(j.cameras);
@@ -1971,6 +1994,7 @@ public class HeraldService extends Service implements Backend {
         }
         try {
             if (showCard && j.spec.chime) showVoiceCard(j, file);
+            else if (voice && j.spec.card != null && !showCard) holdVoiceCard(j);
             boolean complete = await(file.ended, Math.max(0L, j.playbackDeadline - SystemClock.elapsedRealtime()));
             if (stopped(j)) last = j.spec.failure("stopped");
             else if (!complete) last = j.spec.failure("timeout " + name);
@@ -1992,8 +2016,18 @@ public class HeraldService extends Service implements Backend {
                 int length = file.player.getDuration();
                 if (j.spoken != null) j.spoken.show(overlay.cards, length);
                 else j.spec.show(overlay.cards, length);
+                CardSpec card = j.spoken != null ? j.spoken.owned : j.spec.card;
+                j.audioHoldOrder = overlay.cards.holdAudio(card, CardBoard.MAX_AUDIO_HOLD_MS);
             }
             catch (Api.Failure refused) { /* Display eligibility does not suppress speech. */ }
+        }
+    }
+
+    private void holdVoiceCard(Job j) {
+        synchronized (overlay.cards) {
+            if (stopped(j)) return;
+            CardSpec card = j.spoken != null ? j.spoken.owned : j.spec.card;
+            j.audioHoldOrder = overlay.cards.holdAudio(card, CardBoard.MAX_AUDIO_HOLD_MS);
         }
     }
 

@@ -125,13 +125,17 @@ final class Api {
     private void putSettings(Map<String, Object> patch, OutputStream out) throws IOException {
         Map<String, Object> doc;
         int before, after, revision;
+        boolean dndChanged;
         patch.remove("ok"); // GET response metadata, outside the settings document.
         synchronized (settings) {
             before = settings.port();
+            boolean dndBefore = Boolean.TRUE.equals(settings.display().get("dnd"));
             doc = settings.put(patch);
+            dndChanged = dndBefore != Boolean.TRUE.equals(settings.display().get("dnd"));
             after = settings.port();
             revision = settings.revision();
         }
+        if (dndChanged) cards.tick();
         try {
             Http.write(out, 200, Json.stringify(settingsResponse(doc)));
         } finally {
@@ -394,7 +398,8 @@ final class Api {
                         settings.enforceCard(announcement.card);
                     }
                     if (announcement.card != null && !cameras.keys.isEmpty()) announcement.cameras = cameras;
-                    if (cards.silentAudio(announcement.urgent)) throw new Failure(409, cards.guest() ? "privacy" : "quiet");
+                    String silence = cards.audioSilenceReason(announcement.urgent);
+                    if (silence != null) throw new Failure(409, silence);
                     return backend.announce(announcement);
                 } finally { cards.settle(cameras); }
             case "/v1/stop":

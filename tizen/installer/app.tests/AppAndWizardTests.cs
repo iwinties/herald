@@ -36,6 +36,7 @@ public static class AppAndWizardTests
             ("Workflow_DualReleaseAutoSelectionTizen40And90", TestDualReleaseAutoSelectionAsync),
             ("BootstrapProvisioning_CliWorkflowAndWizardOneTimeRead", TestBootstrapProvisioningCliWorkflowAndWizardAsync),
             ("RemovalWarnings_MismatchOptInCliHelpAndInPlaceUpdates", TestRemovalWarningsAndNonDestructiveUpdatesAsync),
+            ("SdbHardening_AuthEnrollmentReuseLazyKeyAndRtlProbeAsync", SdbHardening_AuthEnrollmentReuseLazyKeyAndRtlProbeAsync),
         };
 
         int passed = 0;
@@ -1930,6 +1931,180 @@ public static class AppAndWizardTests
         AssertEqual(uninstallBeforeConfirm + 1, Volatile.Read(ref uninstallCalls),
             "Wizard confirmed uninstall must execute one SDB uninstall");
         AssertDisposableTvDataErased("Wizard confirmed uninstall");
+    }
+
+    private static async Task SdbHardening_AuthEnrollmentReuseLazyKeyAndRtlProbeAsync()
+    {
+        using var env = new TempTestDir();
+        await using var certServer = new MockSamsungCertServer();
+        await using var heraldServer = new MockHeraldHttpsServer("0.5.0");
+        string unsignedTpk = CreateSyntheticHeraldTpk(Path.Combine(env.Dir, "HeraldReceiver-0.5.0-unsigned.tpk"));
+
+        // 1. Non-AUTH TV: CLI status and InstallerWorkflow must NOT create <dataDir>/sdb.key.
+        string nonAuthDataDir = Path.Combine(env.Dir, "non-auth-data");
+        await using (var plainSdbd = new MockSdbdServer())
+        await using (var plainRest = new MockTvRestServer("QN65PLAIN", developerMode: "1", developerIp: "192.0.2.50"))
+        {
+            var (plainStatusCode, plainStatusOut, plainStatusErr) = await RunCliAsync(
+                new[]
+                {
+                    "status", "--tv", "127.0.0.1",
+                    "--data-dir", nonAuthDataDir,
+                    "--rest-port", plainRest.Port.ToString(),
+                    "--herald-port", heraldServer.Port.ToString(),
+                    "--sdb-port", plainSdbd.Port.ToString(),
+                    "--json"
+                },
+                new CliRuntimeOptions
+                {
+                    LocalLanIpsOverride = new[] { "192.0.2.50" }
+                }).ConfigureAwait(false);
+            AssertEqual(0, plainStatusCode, $"Non-AUTH CLI status failed: {plainStatusErr}");
+            using (var doc = JsonDocument.Parse(plainStatusOut))
+            {
+                AssertEqual("Ready", doc.RootElement.GetProperty("tv").GetProperty("readiness").GetProperty("state").GetString(), "Non-AUTH readiness");
+                AssertEqual("TESTDUID0001", doc.RootElement.GetProperty("tv").GetProperty("duid").GetString(), "Non-AUTH DUID");
+            }
+
+            await ProvisionProfileAsync(nonAuthDataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+            var plainWorkflow = new InstallerWorkflow(new CertificateProfileStore(nonAuthDataDir));
+            InstallResult plainInstall = await plainWorkflow.RunInstallAsync(new InstallOptions
+            {
+                TvIp = "127.0.0.1",
+                LocalTpkPath = unsignedTpk,
+                SdbPort = plainSdbd.Port,
+                RestPort = plainRest.Port,
+                HeraldPort = heraldServer.Port,
+                NoLaunch = true,
+                HeraldProbeTimeout = TimeSpan.Zero
+            }).ConfigureAwait(false);
+            AssertTrue(plainInstall.Success, $"Non-AUTH workflow install failed: {plainInstall.Error}");
+            AssertTrue(!File.Exists(SdbAuthKeyStore.GetKeyPath(nonAuthDataDir)),
+                "Non-AUTH workflow/status flow must NOT create <dataDir>/sdb.key");
+        }
+
+        // 2. AUTH-requiring TV: first connect enrolls key once (0600 on Unix), subsequent CLI/Workflow/WebWizard calls reuse it via signature.
+        string authDataDir = Path.Combine(env.Dir, "auth-data");
+        string expectedKeyPath = SdbAuthKeyStore.GetKeyPath(authDataDir);
+        await using var authSdbd = new MockSdbdServer { AuthMode = MockSdbAuthMode.RequirePublicKeyEnrollment };
+        await using var authRest = new MockTvRestServer("QN65AUTH", developerMode: "1", developerIp: "192.0.2.50");
+
+        var (authStatusCode, authStatusOut, authStatusErr) = await RunCliAsync(
+            new[]
+            {
+                "status", "--tv", "127.0.0.1",
+                "--data-dir", authDataDir,
+                "--rest-port", authRest.Port.ToString(),
+                "--herald-port", heraldServer.Port.ToString(),
+                "--sdb-port", authSdbd.Port.ToString(),
+                "--json"
+            },
+            new CliRuntimeOptions
+            {
+                LocalLanIpsOverride = new[] { "192.0.2.50" }
+            }).ConfigureAwait(false);
+        AssertEqual(0, authStatusCode, $"AUTH CLI status failed: {authStatusErr}");
+        using (var doc = JsonDocument.Parse(authStatusOut))
+        {
+            AssertEqual("Ready", doc.RootElement.GetProperty("tv").GetProperty("readiness").GetProperty("state").GetString(), "AUTH status readiness");
+            AssertEqual("TESTDUID0001", doc.RootElement.GetProperty("tv").GetProperty("duid").GetString(), "AUTH status DUID");
+        }
+
+        AssertTrue(File.Exists(expectedKeyPath), "AUTH handshake must lazily create <dataDir>/sdb.key");
+        if (!OperatingSystem.IsWindows())
+        {
+            UnixFileMode mode = File.GetUnixFileMode(expectedKeyPath);
+            AssertEqual(UnixFileMode.UserRead | UnixFileMode.UserWrite, mode, "sdb.key must have 0600 permissions on Unix");
+        }
+        AssertEqual(1, authSdbd.AuthorizedPublicKeyBlobs.Count, "First AUTH connection must enroll exactly one host public key");
+        string enrolledPem = File.ReadAllText(expectedKeyPath);
+
+        // Require pre-enrolled signed key only for all subsequent connections (no re-enrollment permitted).
+        authSdbd.AuthMode = MockSdbAuthMode.RequireSignedKnownKey;
+        while (authSdbd.ObservedAuthCommands.TryDequeue(out _)) { }
+
+        await ProvisionProfileAsync(authDataDir, "default", "TESTDUID0001", certServer).ConfigureAwait(false);
+        var authWorkflow = new InstallerWorkflow(new CertificateProfileStore(authDataDir));
+        InstallResult authInstall = await authWorkflow.RunInstallAsync(new InstallOptions
+        {
+            TvIp = "127.0.0.1",
+            LocalTpkPath = unsignedTpk,
+            SdbPort = authSdbd.Port,
+            RestPort = authRest.Port,
+            HeraldPort = heraldServer.Port,
+            NoLaunch = true,
+            HeraldProbeTimeout = TimeSpan.Zero
+        }).ConfigureAwait(false);
+        AssertTrue(authInstall.Success, $"AUTH InstallerWorkflow.RunInstallAsync failed: {authInstall.Error}");
+        AssertEqual("TESTDUID0001", authInstall.Duid, "AUTH workflow DUID");
+        AssertEqual(1, authSdbd.AuthorizedPublicKeyBlobs.Count, "Workflow must reuse enrolled key without adding a second key");
+        AssertEqual(enrolledPem, File.ReadAllText(expectedKeyPath), "sdb.key file contents must remain unchanged");
+
+        await using var wizard = new WebWizardServer(new WebWizardOptions
+        {
+            BindAddress = "127.0.0.1",
+            Port = 0,
+            DataDir = authDataDir,
+            DefaultRestPort = authRest.Port,
+            DefaultHeraldPort = heraldServer.Port,
+            DefaultSdbPort = authSdbd.Port,
+            HeraldProbeTimeout = TimeSpan.FromSeconds(2),
+            LocalLanIpsOverride = new[] { "192.0.2.50" }
+        });
+        wizard.Start();
+
+        using var http = new HttpClient();
+        using (var probeDoc = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/probe", new
+        {
+            ip = "127.0.0.1",
+            probeSdb = true
+        }).ConfigureAwait(false))
+        {
+            JsonElement tvEl = probeDoc.RootElement.GetProperty("tv");
+            AssertEqual("Ready", tvEl.GetProperty("readiness").GetProperty("state").GetString(), "WebWizard AUTH probe readiness");
+            AssertEqual("TESTDUID0001", tvEl.GetProperty("duid").GetString(), "WebWizard AUTH probe DUID");
+        }
+
+        using (var launchDoc = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/tv/launch", new
+        {
+            tvIp = "127.0.0.1"
+        }).ConfigureAwait(false))
+        {
+            AssertTrue(launchDoc.RootElement.GetProperty("success").GetBoolean(), "WebWizard AUTH launch must succeed");
+        }
+
+        AssertEqual(1, authSdbd.AuthorizedPublicKeyBlobs.Count, "WebWizard probe + launch must reuse single enrolled key");
+        AssertTrue(!authSdbd.ObservedAuthCommands.Contains(SdbProtocol.AuthRsaPublicKey),
+            "Signed-known-key reuse across workflow/probe/launch must never re-send AUTH_RSAPUBLICKEY");
+        AssertTrue(authSdbd.ObservedAuthCommands.Contains(SdbProtocol.AuthSignature),
+            "Signed-known-key reuse must authenticate via AUTH_SIGNATURE");
+
+        // 3. WebWizard POST /api/probe with RTL-reversed Developer Mode Host PC IP ("50.2.0.192" vs local "192.0.2.50").
+        await using var rtlRest = new MockTvRestServer("QN65RTL", developerMode: "1", developerIp: "50.2.0.192");
+        using (var rtlDoc = await PostWizardJsonAsync(http, $"{wizard.BaseUrl}/api/probe", new
+        {
+            ip = "127.0.0.1",
+            probeSdb = false,
+            restPort = rtlRest.Port
+        }).ConfigureAwait(false))
+        {
+            JsonElement readiness = rtlDoc.RootElement.GetProperty("tv").GetProperty("readiness");
+            AssertEqual("WrongHostIp", readiness.GetProperty("state").GetString(), "RTL-reversed IP must keep WrongHostIp state");
+            string summary = readiness.GetProperty("summary").GetString() ?? string.Empty;
+            AssertTrue(summary.Contains("reverse order", StringComparison.OrdinalIgnoreCase),
+                $"RTL summary must mention reverse order (got '{summary}')");
+            AssertTrue(summary.Contains("50.2.0.192", StringComparison.Ordinal) &&
+                       summary.Contains("192.0.2.50", StringComparison.Ordinal),
+                $"RTL summary must include both reversed and expected IPs (got '{summary}')");
+
+            string instructionsJoined = string.Join(
+                "\n",
+                readiness.GetProperty("instructions").EnumerateArray().Select(e => e.GetString() ?? string.Empty));
+            AssertTrue(instructionsJoined.Contains("\u206650 | 2 | 0 | 192\u2069", StringComparison.Ordinal),
+                $"RTL instructions must include LRI/PDI-isolated reversed boxes (got '{instructionsJoined}')");
+            AssertTrue(instructionsJoined.Contains("\u2066192 | 0 | 2 | 50\u2069", StringComparison.Ordinal),
+                $"RTL instructions must include LRI/PDI-isolated LTR boxes (got '{instructionsJoined}')");
+        }
     }
 
     private static string CreateSyntheticHeraldTpk(string destPath, string apiVersion = "9.0")

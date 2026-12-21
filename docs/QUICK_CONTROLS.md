@@ -166,6 +166,8 @@ data:
   panel_id: movie
 ```
 
+On a [Manager phone](COMPANION.md#switch-modes-panels-and-camera-tours), choose **Movie** to change just the panel. Choose **Cinema** to change the mode and let Home Assistant apply its link. Both choices work in the app with TV Pro. Saving either one for an action widget requires Herald Complete.
+
 Home Assistant keeps the entity bindings and sends the TV the panel names, IDs and current controls. Only the linked Home Assistant can publish to that TV. A TV or phone request waits up to ten seconds for confirmation. If Home Assistant is offline, the previous panel stays active. Reconnect, check the current panel and try again. A missing entity shows **Unavailable**. Releasing a held button after a switch can’t adjust a different device.
 
 When Pro ends, the saved panels stay in Home Assistant. The TV limits the active panel to its Free allowance. Restore access, review the panels and choose one to use. For a change to the current panel’s appearance, use [set_quick_controls](#change-the-panel-from-an-automation).

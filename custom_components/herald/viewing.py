@@ -137,6 +137,14 @@ class Publisher:
                 if current["selection"] == "guest" and data["mode"] != "guest" and not data.get("exit_guest"):
                     raise Failure("prepare", "Guest is locked. Choose Exit Guest to change mode.", 409)
                 current = await send("PUT", body={"selection": data["mode"], "revision": current["revision"]})
+                if isinstance(self.box.data, dict):
+                    updated = dict(self.box.data)
+                    updated["viewing_mode"] = current["mode"]
+                    updated["viewing_selection"] = current["selection"]
+                    if isinstance(current.get("mode_source"), str):
+                        updated["viewing_source"] = current["mode_source"]
+                    self.box.data = updated
+                    self.box.async_update_listeners()
                 return {"ok": True, "mode": current["mode"], "selection": current["selection"]}
             if current["publisher"] == "none" and data.get("link"):
                 current = await send("PUT", "viewing/publisher", {"revision": current["revision"], "id": "self"})

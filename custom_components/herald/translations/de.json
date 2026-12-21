@@ -1,5 +1,54 @@
 {
   "title": "Herald",
+  "entity": {
+    "number": {
+      "announcement_volume": {
+        "name": "Ansagelautstärke"
+      },
+      "speaker_volume": {
+        "name": "Lautsprecherlautstärke"
+      }
+    },
+    "switch": {
+      "announcement_chime": {
+        "name": "Ansagesignalton"
+      }
+    },
+    "select": {
+      "speaker_at_night": {
+        "name": "Lautsprecher nachts",
+        "state": {
+          "always": "Immer",
+          "urgent": "Nur dringend",
+          "never": "Nie"
+        }
+      },
+      "viewing_mode": {
+        "name": "Anzeigemodus",
+        "state": {
+          "normal": "Normal",
+          "auto": "Automatisch",
+          "cinema": "Kino",
+          "gaming": "Spiele",
+          "guest": "Gast",
+          "night": "Nacht"
+        }
+      }
+    },
+    "sensor": {
+      "viewing_mode": {
+        "name": "Anzeigemodus",
+        "state": {
+          "normal": "Normal",
+          "auto": "Automatisch",
+          "cinema": "Kino",
+          "gaming": "Spiele",
+          "guest": "Gast",
+          "night": "Nacht"
+        }
+      }
+    }
+  },
   "services": {
     "set_viewing_mode": {
       "name": "Anzeigemodus wählen",
@@ -17,6 +66,43 @@
         "exit_guest": {
           "name": "Gastmodus beenden",
           "description": "Nur aktivieren, wenn du die private Ansicht bewusst verlassen willst."
+        }
+      }
+    },
+    "set_audio": {
+      "name": "TV-Audio ändern",
+      "description": "Nur für ausdrücklich gewählte Fernseher. Ändert Ansagelautstärke, Signalton, Nicht stören oder die Einstellungen für angeschlossene Lautsprecher.",
+      "fields": {
+        "device_id": {
+          "name": "Fernseher"
+        },
+        "entity_id": {
+          "name": "TV-Entitäten"
+        },
+        "volume_tv": {
+          "name": "Ansagelautstärke am TV",
+          "description": "Lautstärke für Ansagen auf dem Fernseher (0 bis 100)."
+        },
+        "chime": {
+          "name": "Ansagesignalton",
+          "description": "Spielt vor gesprochenen Ansagen auf dem Fernseher einen Signalton ab."
+        },
+        "dnd": {
+          "name": "Nicht stören",
+          "description": "Schaltet nicht dringende Karten und Ansagen auf dem Fernseher stumm."
+        },
+        "volume_speaker": {
+          "name": "Lautsprecherlautstärke",
+          "description": "Lautstärke für Ansagen über den angeschlossenen Lautsprecher des Fernsehers (0 bis 100)."
+        },
+        "speaker_at_night": {
+          "name": "Lautsprecher nachts",
+          "description": "Legt fest, wann der angeschlossene Lautsprecher des Fernsehers nachts abspielen darf."
+        }
+      },
+      "sections": {
+        "speaker": {
+          "name": "Angeschlossener Lautsprecher"
         }
       }
     },

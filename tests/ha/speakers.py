@@ -226,6 +226,238 @@ async def exercise(hass, a, b, root, restart):
         "PASS speaker-only, box-only, mixed and untargeted spoken show_cards reach exactly their targets"
     )
 
+    live_boxes = hass.data["herald"]["boxes"]
+    box_a, box_b = live_boxes[box_ids[0]], live_boxes[box_ids[1]]
+
+    # Per-call Cast volume override (78 and 0) restores prior volume without mutating saved speaker options.
+    p.state_as("idle")
+    await hass.services.async_call(
+        "media_player",
+        "volume_set",
+        {"entity_id": p.entity_id, "volume_level": 0.3},
+        blocking=True,
+    )
+    saved_options = dict(entry.options)
+    saved_volumes = dict(entry.options["volumes"])
+    p.calls.clear()
+    vol_res = await announce(speakers=[p.entity_id], volume=78)
+    assert vol_res[p.entity_id]["ok"] is True, vol_res
+    assert p.calls[0] == ("volume_set", 0.78) and p.calls[-1] == ("volume_set", 0.3), p.calls
+    assert entry.options == saved_options and entry.options["volumes"] == saved_volumes
+
+    p.calls.clear()
+    vol0_res = await announce(speakers=[p.entity_id], volume=0)
+    assert vol0_res[p.entity_id]["ok"] is True, vol0_res
+    assert p.calls[0] == ("volume_set", 0.0) and p.calls[-1] == ("volume_set", 0.3), p.calls
+    assert entry.options == saved_options and entry.options["volumes"] == saved_volumes
+
+    p.calls.clear()
+    default_res = await announce(speakers=[p.entity_id])
+    assert default_res[p.entity_id]["ok"] is True, default_res
+    assert p.calls[0] == ("volume_set", 0.34) and p.calls[-1] == ("volume_set", 0.3), p.calls
+    print(
+        "PASS announce per-call speaker volume override sets 0.78 and 0.0 and restores prior volume without mutating saved options"
+    )
+
+    # Fail-closed inferred Cast privacy across speaking & mixed quiet/speaking TVs.
+    a.flags["viewing_v1"] = True
+    b.flags["viewing_v1"] = True
+    a.viewing.update(mode="normal", selection="normal")
+    b.viewing.update(mode="normal", selection="normal")
+    gen_quiet = {
+        "id": "general",
+        "name": "General",
+        "builtin": True,
+        "style": {},
+        "look": "glass",
+        "announce": False,
+    }
+    gen_loud = {**gen_quiet, "announce": True}
+    door_loud = {
+        "id": "doorbell",
+        "name": "Doorbell",
+        "builtin": False,
+        "style": {},
+        "look": "glass",
+        "announce": True,
+    }
+    await box_a.request("PUT", "settings", {"categories": [gen_quiet, door_loud]})
+    await box_b.request("PUT", "settings", {"categories": [gen_quiet, door_loud]})
+    await box_a.snapshot()
+    await box_b.snapshot()
+    await box_a.async_refresh()
+    await box_b.async_refresh()
+    assert box_a.data["viewing_mode"] == "normal" and box_b.data["viewing_mode"] == "normal"
+    assert box_a.categories["doorbell"]["announce"] is True and box_b.categories["doorbell"]["announce"] is True
+
+    # 1. Stale cached Normal speaking TV returning skipped: privacy/dnd/quiet suppresses inferred Cast.
+    for reason in ("privacy", "dnd", "quiet"):
+        p.state_as("idle")
+        p.calls.clear()
+        a.next["POST", "cards"] = (
+            200,
+            {
+                "ok": True,
+                "id": f"skip-{reason}",
+                "category": "doorbell",
+                "state": "showing",
+                "reason": None,
+                "announce": {"ok": True, "skipped": reason},
+            },
+        )
+        res = await action(
+            hass,
+            "show_card",
+            device_id=box_a.device_id,
+            speakers=[p.entity_id],
+            category="doorbell",
+            title="Door",
+            message=f"Skip {reason}",
+        )
+        assert res[box_a.device_id]["ok"] is True and res[box_a.device_id]["skipped"] == reason, res
+        assert res[p.entity_id]["ok"] is True and res[p.entity_id]["skipped"] == reason, res
+        assert not p.calls, (reason, p.calls)
+
+    # 2. Stale cached Normal speaking TV failing/unreachable at delivery suppresses inferred Cast.
+    p.state_as("idle")
+    p.calls.clear()
+    a.next["POST", "cards"] = (503, {"ok": False, "error": "try later"})
+    res_down = await action(
+        hass,
+        "show_card",
+        device_id=box_a.device_id,
+        speakers=[p.entity_id],
+        category="doorbell",
+        title="Door",
+        message="Unreachable TV",
+    )
+    assert res_down[box_a.device_id]["ok"] is False, res_down
+    assert res_down[p.entity_id]["ok"] is True and res_down[p.entity_id]["skipped"] == "unavailable", res_down
+    assert not p.calls, p.calls
+
+    # 3. Multi-TV speaking where one TV accepts speech and the other returns skipped: privacy -> Cast suppressed.
+    p.state_as("idle")
+    q.state_as("idle")
+    p.calls.clear()
+    q.calls.clear()
+    b.next["POST", "cards"] = (
+        200,
+        {
+            "ok": True,
+            "id": "west-priv",
+            "category": "doorbell",
+            "state": "showing",
+            "reason": None,
+            "announce": {"ok": True, "skipped": "privacy"},
+        },
+    )
+    res_priv = await action(
+        hass, "show_card", category="doorbell", title="Door", message="Privacy suppresses Cast"
+    )
+    assert res_priv[box_a.device_id]["ok"] is True and res_priv[box_b.device_id]["skipped"] == "privacy", res_priv
+    assert res_priv[p.entity_id]["skipped"] == "privacy" and res_priv[q.entity_id]["skipped"] == "privacy", res_priv
+    assert not p.calls and not q.calls
+
+    # 4. Mixed multi-TV: quiet TV (West) had stale cached Normal, switched to Guest, returned ordinary
+    #    visual {ok:true, category:"general", state:"showing", reason:null} -> fresh GET /v1/status detects
+    #    viewing_mode=="guest" and suppresses inferred Cast (skipped:"privacy") with ZERO GET /v1/viewing calls.
+    await box_a.request("PUT", "settings", {"categories": [gen_loud]})
+    await box_b.request("PUT", "settings", {"categories": [gen_quiet]})
+    await box_a.snapshot()
+    await box_b.snapshot()
+    await box_a.async_refresh()
+    await box_b.async_refresh()
+    assert box_a.categories["general"]["announce"] is True
+    assert box_b.categories["general"]["announce"] is False
+    assert box_b.data["viewing_mode"] == "normal"
+
+    # Switch West to Guest directly on the receiver without emitting SSE so HA's cached mode stays stale Normal.
+    b.viewing.update(mode="guest", selection="guest")
+    assert box_b.data["viewing_mode"] == "normal"
+    p.state_as("idle")
+    q.state_as("idle")
+    p.calls.clear()
+    q.calls.clear()
+    b_status_before = len(b.seen("GET", "status"))
+    res_mixed_guest = await action(
+        hass, "show_card", title="General alert", message="Quiet TV is in Guest"
+    )
+    assert res_mixed_guest[box_a.device_id]["ok"] is True and "job" in res_mixed_guest[box_a.device_id], res_mixed_guest
+    assert (
+        res_mixed_guest[box_b.device_id]["ok"] is True
+        and res_mixed_guest[box_b.device_id]["category"] == "general"
+        and res_mixed_guest[box_b.device_id]["state"] == "showing"
+        and res_mixed_guest[box_b.device_id]["reason"] is None
+    ), res_mixed_guest
+    assert len(b.seen("GET", "status")) > b_status_before
+    assert not a.seen("GET", "viewing") and not b.seen("GET", "viewing")
+    assert res_mixed_guest[p.entity_id]["ok"] is True and res_mixed_guest[p.entity_id]["skipped"] == "privacy", res_mixed_guest
+    assert res_mixed_guest[q.entity_id]["ok"] is True and res_mixed_guest[q.entity_id]["skipped"] == "privacy", res_mixed_guest
+    assert not p.calls and not q.calls
+
+    # 5. Mixed multi-TV: fresh GET /v1/status on quiet TV fails/unavailable -> inferred Cast suppressed fail-closed.
+    b.viewing.update(mode="normal", selection="normal")
+    b.next["GET", "status"] = (503, {"ok": False, "error": "try later"})
+    p.calls.clear()
+    q.calls.clear()
+    res_status_fail = await action(
+        hass, "show_card", title="General alert", message="Quiet TV status fails"
+    )
+    assert res_status_fail[box_a.device_id]["ok"] is True and res_status_fail[box_b.device_id]["ok"] is True, res_status_fail
+    assert res_status_fail[p.entity_id]["ok"] is True and res_status_fail[p.entity_id]["skipped"] == "unavailable", res_status_fail
+    assert res_status_fail[q.entity_id]["ok"] is True and res_status_fail[q.entity_id]["skipped"] == "unavailable", res_status_fail
+    assert not p.calls and not q.calls
+    assert not a.seen("GET", "viewing") and not b.seen("GET", "viewing")
+
+    # Positive control: when quiet TV fresh GET /v1/status confirms Normal, mixed inferred Cast plays.
+    p.state_as("idle")
+    q.state_as("idle")
+    p.calls.clear()
+    q.calls.clear()
+    res_mixed_ok = await action(
+        hass, "show_card", title="General alert", message="Quiet TV confirmed normal"
+    )
+    assert all(v["ok"] is True and "skipped" not in v for v in res_mixed_ok.values()), res_mixed_ok
+    assert any(c[0] == "play_media" for c in p.calls) and any(c[0] == "play_media" for c in q.calls)
+
+    # 6. Explicit announce=True preserves concurrent Cast behavior even when TVs skip for privacy.
+    b.viewing.update(mode="guest", selection="guest")
+    a.next["POST", "cards"] = (
+        200,
+        {
+            "ok": True,
+            "id": "exp-a",
+            "category": "general",
+            "state": "showing",
+            "reason": None,
+            "announce": {"ok": True, "skipped": "privacy"},
+        },
+    )
+    b.next["POST", "cards"] = (
+        200,
+        {
+            "ok": True,
+            "id": "exp-b",
+            "category": "general",
+            "state": "showing",
+            "reason": None,
+            "announce": {"ok": True, "skipped": "privacy"},
+        },
+    )
+    p.state_as("idle")
+    q.state_as("idle")
+    p.calls.clear()
+    q.calls.clear()
+    res_explicit = await action(
+        hass, "show_card", title="Explicit spoken", message="Concurrent Cast preserved", announce=True
+    )
+    assert res_explicit[p.entity_id]["ok"] is True and "skipped" not in res_explicit[p.entity_id], res_explicit
+    assert res_explicit[q.entity_id]["ok"] is True and "skipped" not in res_explicit[q.entity_id], res_explicit
+    assert any(c[0] == "play_media" for c in p.calls) and any(c[0] == "play_media" for c in q.calls)
+    print(
+        "PASS fail-closed inferred Cast privacy (skipped/down/mixed quiet-TV Guest and status failure) with zero GET /v1/viewing and explicit announce concurrent"
+    )
+
 
 if __name__ == "__main__":
     run(exercise, cast=True)

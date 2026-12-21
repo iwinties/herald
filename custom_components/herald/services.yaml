@@ -86,6 +86,36 @@ set_viewing_mode:
       name: Exit Guest
       description: Only enable for a deliberate switch out of private viewing.
       selector: {boolean: {}}
+set_audio:
+  name: Change TV audio
+  description: Explicit TV targets only. Update TV announcement volume, chime, Do Not Disturb or attached speaker settings.
+  fields:
+    device_id: {name: TVs, selector: {device: {integration: herald, multiple: true}}}
+    entity_id: {name: TV entities, selector: {entity: {domain: [notify, media_player], integration: herald, multiple: true}}}
+    volume_tv:
+      name: TV announcement volume
+      description: Announcement loudness on the TV (0 to 100).
+      selector: {number: {min: 0, max: 100, step: 1, unit_of_measurement: "%", mode: slider}}
+    chime:
+      name: Announcement chime
+      description: Play a chime before spoken announcements on the TV.
+      selector: {boolean: {}}
+    dnd:
+      name: Do Not Disturb
+      description: Silence non-urgent cards and announcements on the TV.
+      selector: {boolean: {}}
+    speaker:
+      name: Attached speaker
+      collapsed: true
+      fields:
+        volume_speaker:
+          name: Speaker announcement volume
+          description: Announcement loudness on the TV's attached speaker (0 to 100).
+          selector: {number: {min: 0, max: 100, step: 1, unit_of_measurement: "%", mode: slider}}
+        speaker_at_night:
+          name: Speaker at night
+          description: When the TV's attached speaker may play during night hours.
+          selector: {select: {options: [always, urgent, never]}}
 set_viewing_context:
   name: Update viewing context
   description: Select TVs and send a complete temporary snapshot. Omitted fields expire immediately. Link once before using the viewing blueprint.

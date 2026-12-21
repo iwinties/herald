@@ -38,7 +38,6 @@ final class SpokenCards {
         CardSpec owned = spec.card;
         String id = spec.requestId;
         synchronized (board) {
-            if (board.silent(owned)) return board.post(owned);
             board.checkOwner(owned);
             synchronized (backend.admissionLock()) {
                 Map<String,Object> row = id == null ? null : ids.find(id);
@@ -46,8 +45,23 @@ final class SpokenCards {
                     if (!row.containsKey("card")) throw new Api.Failure(409, "request id conflict");
                     Map<String,Object> answer = Json.fields("ok", true);
                     answer.putAll(RequestIds.cardFields(Settings.object(row.get("card"), "card")));
-                    answer.put("announce", Json.fields("ok", true, "job", row.get("job"),
-                            "duplicate", true, "outcome", row.get("state")));
+                    Object skipped = row.get("skipped");
+                    if (skipped instanceof String && !((String) skipped).isEmpty()) {
+                        answer.put("announce", Json.fields("ok", true, "duplicate", true, "skipped", skipped));
+                    } else {
+                        answer.put("announce", Json.fields("ok", true, "job", row.get("job"),
+                                "duplicate", true, "outcome", row.get("state")));
+                    }
+                    return answer;
+                }
+                String silence = board.audioSilenceReason(spec.urgent);
+                if (silence != null) {
+                    if (id != null && ids.full()) throw new Api.Failure(429, "too many request ids");
+                    CardBoard.Transition decision = board.prepare(owned, 0);
+                    if (id != null) ids.putSkipped(id, silence, decision.answer);
+                    board.apply(decision);
+                    Map<String,Object> answer = new LinkedHashMap<>(decision.answer);
+                    answer.put("announce", Json.fields("ok", true, "skipped", silence));
                     return answer;
                 }
                 CardBoard.Transition decision = now ? board.prepare(owned, 0) : null;

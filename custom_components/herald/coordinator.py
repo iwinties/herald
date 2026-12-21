@@ -119,6 +119,8 @@ class Box(DataUpdateCoordinator):
         self.store = Store(hass, 1, f"herald.settings.{entry.unique_id}")
         self.snapshots = []
         self._live_display = None
+        self._live_audio = None
+        self._live_categories = None
         self.auth_failed = False
         self.event_task = None
         self.health = ConnectionHealth()
@@ -195,11 +197,41 @@ class Box(DataUpdateCoordinator):
         self.clear_receiver_diagnostics()
         await super().async_shutdown()
 
+    @staticmethod
+    def _categories_map(raw):
+        if isinstance(raw, dict):
+            return {
+                k: dict(v)
+                for k, v in raw.items()
+                if isinstance(k, str) and isinstance(v, dict)
+            }
+        if isinstance(raw, list):
+            return {
+                row["id"]: dict(row)
+                for row in raw
+                if isinstance(row, dict) and isinstance(row.get("id"), str)
+            }
+        return {}
+
     @property
     def display(self):
         if self._live_display is not None:
             return self._live_display
         return (self.snapshots[-1]["settings"].get("display") if self.snapshots else None) or {}
+
+    @property
+    def audio(self):
+        if self._live_audio is not None:
+            return self._live_audio
+        val = self.snapshots[-1]["settings"].get("audio") if self.snapshots else None
+        return val if isinstance(val, dict) else {}
+
+    @property
+    def categories(self):
+        if self._live_categories is not None:
+            return self._live_categories
+        raw = self.snapshots[-1]["settings"].get("categories") if self.snapshots else None
+        return self._categories_map(raw)
 
     def set_live_display(self, display):
         if isinstance(display, dict):
@@ -818,6 +850,10 @@ class Box(DataUpdateCoordinator):
             settings = writable(await self.request("GET", "settings"))
             if isinstance(settings.get("display"), dict):
                 self._live_display = dict(settings["display"])
+            if isinstance(settings.get("audio"), dict):
+                self._live_audio = dict(settings["audio"])
+            if isinstance(settings.get("categories"), (list, dict)):
+                self._live_categories = self._categories_map(settings["categories"])
             if self.snapshots and self.snapshots[-1]["settings"] == settings:
                 return
             match = next(
@@ -1014,9 +1050,17 @@ class Box(DataUpdateCoordinator):
             self.health.screen(event["on"])
         elif kind == "hud":
             data["hud_open"] = bool(event.get("open"))
+        elif kind == "viewing.changed":
+            mode = event.get("mode")
+            if isinstance(mode, str):
+                data["viewing_mode"] = mode
         elif kind == "announce.ended":
-            data["last_audio"] = event["result"]
-            self.audio_receipts.ended(event.get("job"), event["result"])
+            outcome = event.get("result")
+            if not isinstance(outcome, str) or not outcome:
+                outcome = event.get("outcome")
+            if isinstance(outcome, str) and outcome:
+                data["last_audio"] = outcome
+                self.audio_receipts.ended(event.get("job"), outcome)
         elif kind == "tv.app":
             tv = dict(data.get("tv")) if isinstance(data.get("tv"), dict) else {}
             tv["app"] = {
@@ -1038,6 +1082,8 @@ class Box(DataUpdateCoordinator):
         # Pushes update entities without postponing the independent 30-second poll.
         self.data = data
         self.async_update_listeners()
+        if kind == "viewing.changed":
+            self.hass.async_create_task(self.async_request_refresh())
         button = kind in ("card.button", "chip.button", "remote.key") or (
             kind == "card.ended" and event.get("reason") == "dismissed"
         )
@@ -1098,10 +1144,13 @@ class BoxEntity(CoordinatorEntity):
         # Permission changes can race a queued app or playback event. Never resurface old metadata.
         return visible_tv(tv)
 
-    def __init__(self, box, key):
+    def __init__(self, box, key, *, translated=False):
         super().__init__(box)
         self.key = key
-        self._attr_name = key.replace("_", " ").capitalize()
+        if translated:
+            self._attr_translation_key = key
+        else:
+            self._attr_name = key.replace("_", " ").capitalize()
         self._attr_unique_id = f"{box.entry.unique_id}_{key}"
         self._attr_device_info = dr.DeviceInfo(
             identifiers={(DOMAIN, box.entry.unique_id)}

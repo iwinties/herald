@@ -1,30 +1,46 @@
 # Herald TV Companion
 
-Use your phone to put a message or photo on the TV, ask for a quick reply, announce dinner or show a saved camera. The phone talks directly to the TV at home or through a private route you set up. You can leave Home Assistant out of the setup.
+Send a message, share a photo or show a camera on your TV. Your phone connects directly to Herald. Home Assistant is optional.
 
-Download [Herald TV Companion for iPhone and iPad](https://apps.apple.com/app/id6847168187) or [Android on Google Play](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion). You can explore **Sample Mode** (preview-only sample TVs) before pairing a real TV. For iOS preview builds, [join TestFlight](https://testflight.apple.com/join/DkeWfEmM). Companion app updates roll out through the App Store and Google Play on each store’s review schedule; each TV advertises its supported shortcuts independently, so older phone or TV builds keep their existing routes working.
+[Get the iPhone or iPad app](https://apps.apple.com/app/id6847168187) · [Get the Android phone app](https://play.google.com/store/apps/details?id=co.tbrkr.herald.companion)
 
-| TV | Companion support |
-| --- | --- |
-| Android TV, Google TV, Fire TV (`0.11.1`; basic pairing from `0.9.0+`) | Phone roles, sending and photo cards from `0.9.0+`. Update the TV to `0.11.1` for `reply_limit` and Manager shortcuts (viewing modes, saved panels and saved TV camera tours). Bluetooth alerts require Android 12+ and BLE advertising (untested on real hardware). |
-| [Samsung Tizen](SETUP.md#samsung-tizen) (`0.4.0`, Preview; installer `0.1.2`) | Roles, QR pairing, photo cards, shared cameras, camera search, Look review, theme codes, viewing modes, saved panels (with Home Assistant) and saved TV tours. No iPhone alerts over Bluetooth (`ancs_v1: false`). |
-| [LG webOS](SETUP.md#lg-webos) overlay receiver (`0.2.1`, Preview, not yet tested on LG TVs; installer `0.1.7`) | Roles, QR pairing, photo cards, shared cameras, camera search, Look resolution, viewing modes, saved panels (with Home Assistant) and saved TV tours. No iPhone alerts over Bluetooth. |
-
-### TV and mobile access
-
-Pairing, sending to one TV, delivery status and the current reply are Free. TV Pro unlocks TV features like Cinema, saved Quick Controls panels and named camera tours. A paired Manager can use these shortcuts on an eligible TV. **Herald Complete** adds the mobile reply inbox, multi-TV sending and advanced mobile editing. Permissions still apply on each TV. [Compare features on your TVs](MIGRATION.md#keep-your-original-free-limits).
-
-TV Pro purchased before January 1, 2027 (00:00 UTC) includes mobile Complete access. Supporter includes it regardless of date. Pair an eligible TV to use that benefit. Before buying again, check another paired TV or restore through the original purchase channel. Use Google Play for a Play TV purchase and the corresponding phone store for a mobile purchase. After restoring, return to your draft, check the recipients and send it yourself.
+On Android TV or Google TV, install [Herald for TV](https://play.google.com/store/apps/details?id=co.tbrkr.herald). [Set up another TV](SETUP.md) or try **Sample Mode** without a TV. When pairing, connect your phone and TV to the same network.
 
 ## Pair a phone
 
-1. Turn on the receiver and allow Herald to display over other apps. On Android TV and Fire TV, open **Pairing & clients → Connect a phone**. On Samsung Tizen and LG webOS, open Herald from the TV’s apps to check its IP address, port (`7979`) and TLS fingerprint. Leave the TV awake.
-2. Connect your phone to the same network. Under **TVs** in Herald Companion, choose the TV by name, or choose **Add TV** and enter its IP address and port. Starting pairing from your phone brings up the 6-digit code and pairing QR code on the TV.
-3. Start with **Sender** for messages, replies and speech. Choose **Household** for someone you trust to show shared cameras and send Looks for review. Choose **Manager** only for the TV owner’s phone to manage every TV setting, category, Look, shared camera, integration and paired client from the phone.
-4. Compare the four fingerprint groups and permission on both screens. Stop if either differs or the TV says **Full access**. Enter the six digits on your phone within two minutes. If your version of Herald Companion can scan, point this phone at the QR code next to the digits instead. The TV shows only the digits when it has no IPv4 address on Wi-Fi or Ethernet.
-5. Send a test message with **On my way** as a reply. Select it with the remote and check the answer on the sending phone.
+1. Open Herald on the TV. On Android TV, Google TV or [Fire TV](SETUP.md#first-run-setup-and-overlay-permission), allow overlays and open **Pairing & clients → Connect a phone**. On [Samsung Tizen](SETUP.md#samsung-tizen) or [LG webOS](SETUP.md#lg-webos) (both in Preview), leave Herald open.
+2. On your phone, open **TVs** and select the TV. If it’s missing, choose **Add TV** and enter the TV’s IP address and port (usually `7979`).
+3. Choose **Sender** for messages, replies and announcements. **Household** also lets you show shared cameras and send Looks for review. Reserve **Manager** for the owner’s phone. It can change TV settings and manage paired devices.
+4. Check that the four fingerprint groups and the role match on both screens. Stop if they differ or the TV says **Full access**. Scan the QR code if offered or enter the six digits within two minutes.
+5. Send “Dinner’s ready” with **On my way** as a reply. Select it with your remote and check the answer on your phone.
 
-Use **Pair an app or script** for Home Assistant or an administrator. It creates a full-access code without a QR code and cannot complete a phone pairing. If a code is already visible, wait for it to expire. Five incorrect codes start a 60-second lockout on every TV. If the certificate changes, check the receiver and pair again. On a lost phone, remove its entry under **Pairing & clients** on each TV.
+<details>
+<summary>Code missing, expired or rejected?</summary>
+
+Start pairing on your phone. **Pair an app or script** creates a full-access code for Home Assistant or scripts. Wait for any existing code to expire. The TV may show only digits if it has no IPv4 address. After five incorrect attempts, wait one minute before trying again.
+
+If the certificate changes, check the TV and pair again. If you lose your phone, remove it from **Pairing & clients** on each TV.
+
+</details>
+
+<details>
+<summary>Which TV versions work with Companion?</summary>
+
+Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.11.2` on those devices, `0.4.1` on Samsung Tizen (Preview) or the `0.2.2` Overlay package on LG webOS (Preview).
+
+All three versions support photos, voice notes and shared cameras. Bluetooth alerts from an iPhone require Android 12 or later with Bluetooth LE advertising.
+
+</details>
+
+### TV and mobile access
+
+- **Free** covers one TV, delivery status and the current reply.
+- **TV Pro** lets a Manager switch viewing modes, saved Quick Controls panels and camera tours on the TV.
+- **Herald Complete** adds the reply inbox, multi-TV sending and advanced mobile editing. Your role still controls what you can do on each TV.
+
+TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter always includes it. Pair the eligible TV or restore the purchase through the store where you bought it. Check your recipients before sending a saved draft.
+
+[Send from away](#send-from-away-and-check-replies) · [TV shortcuts](#switch-modes-panels-and-camera-tours) · [Share a camera](#share-a-camera-on-the-tv) · [Phone permissions](#what-a-phone-can-do) · [Troubleshooting](#troubleshooting) · [API](#local-api)
 
 ## Send from away and check replies
 
@@ -47,15 +63,39 @@ Prefer to send through the Home Assistant app? [Set up Message my TV](HOME_ASSIS
 
 ## Switch modes, panels and camera tours
 
-**Try it with a phone alone (no Home Assistant).** Open **Sample Mode** first to test sending, replies, viewing modes, panels and camera tours on sample TVs with no changes to a real screen. Then pair a TV running `0.11.1` (Samsung `0.4.0`, LG `0.2.1`): use **Sender** to send a 2-answer question on New Free (4 on Original Free or Pro; checking the current reply stays Free), or pair the owner’s phone as **Manager** to save cameras, build and run TV-saved camera tours and switch **Viewing mode** with TV Pro.
+Pair as **Manager** with **TV Pro** on the TV you want to control. In **TVs**, open **Manage TV** on Android or **Manage TV settings** on iPhone and iPad. If you see **TV shortcuts** next to the TV, it opens the same controls in one tap. The in-app picker works with TV Pro alone.
 
-On a **Manager** phone with TV shortcuts, open **TVs** and choose the TV you want to manage. Each TV reports which controls it supports (`viewing_v1`, `panels_v1`, `tours_v1`). If one is missing, check for updates on that TV and in your phone’s app store.
+Use Herald 0.11.0 or later on Android TV or Fire TV, 0.4.0 on Samsung or 0.2.0 on LG. Each TV reports support for modes (`viewing_v1`), panels (`panels_v1`) and tours (`tours_v1`) separately. If an option is missing, update both apps and refresh the TV.
 
-- **Viewing mode** lets you start Cinema, Gaming, Guest or Night, follow the TV’s automatic rules or go back to Normal. Works with a phone alone or alongside Home Assistant. In Guest, the TV hides camera names, tours and panels. Choose **Exit Guest** deliberately to show them again.
-- **Quick Controls** switches between panels you saved in Home Assistant (`0.11.1`). Without a linked Home Assistant installation, this shortcut stays unavailable while Viewing mode and TV camera tours still work. The current panel stays active while Home Assistant prepares the change. If the TV doesn’t confirm it within ten seconds, check that Home Assistant is online and refresh before trying again.
-- **Camera tours** can run a saved TV tour, pause it, step through the views or stop it. The silent test lasts 12 seconds. Works with a phone alone using cameras saved on that TV; use Home Assistant to control a tour that Home Assistant started.
+- **Viewing mode** works without Home Assistant. Choose Cinema, Gaming, Night, Guest, Normal or the TV’s automatic rules. To leave Guest, confirm **Exit Guest and return to Normal** in the app. An automation can’t take the TV out of Guest.
+- **Quick Controls** changes which panel appears on the TV. Pick a [saved panel](QUICK_CONTROLS.md#saved-panels) directly to leave the mode alone. Panels need the Herald integration for Home Assistant 0.11.0 or later. Use Home Assistant for individual lights and switches.
+- **Camera tours** also work without Home Assistant. Start, pause, resume, step back or forward, stop or try a silent 12-second test. Choose a tour saved on the TV. Manage tours started by Home Assistant there.
 
-These shortcuts use **TV Pro** or **Herald Complete** on the selected TV. Advanced editing from the phone requires **Complete**. If TV Pro ends, you can still exit Guest, return to Normal and step through or stop a tour that switched to manual. Restoring access never starts a tour.
+The previous panel stays active until Home Assistant responds. If a choice changed, or you don’t get confirmation within ten seconds, refresh before trying again. If TV Pro ends, you can still exit Guest, return to Normal and step through or stop a manual tour. Restoring access never starts a tour.
+
+### Movie Night
+
+Save a **Movie** panel in Home Assistant under **Configure → Saved panels** for this TV. Under **Link viewing modes**, assign it to **Cinema**. Now choose Cinema in Herald. Home Assistant brings up Movie automatically. Without Home Assistant, you can still use Cinema on its own.
+
+### Save a TV action
+
+The TV shortcuts button, saved actions and iOS share sheet need Companion 1.1.0 or later. If the update hasn’t reached your store yet, you can still switch modes, panels and tours from TV settings in Companion.
+
+With **Herald Complete** on your phone, tap **Save shortcut** beside Cinema. Choose a public label like “Movie Night” or keep the generic title. Saving makes no change on the TV. Save up to 24 shortcuts per phone. Each points to one TV and one action.
+
+- **Widgets** on iOS 17+ and Android 8+ can use a saved shortcut. Add the TV action widget and choose Movie Night.
+- **iPhone and iPad** have three new Shortcuts actions. Try **Set Viewing Mode**, **Select TV Panel** or **Control Camera Tour**. Choose the matching TV and saved action. Name the shortcut to use it with Siri or assign it to the Action button. On iOS 18+, add **Run TV action** to Control Center. **Open TV shortcuts** opens setup.
+- **Android** has an experimental plug-in for Tasker and compatible apps. Pick **Herald TV action** and approve a saved shortcut, fixed message, announcement or saved camera. Messages and announcements need Sender or higher. Cameras need Household or Manager. Real Tasker compatibility is still unverified.
+
+Every new action widget, Siri action, Control Center action and Android automation needs **Complete**. The TV still checks its own access and your role. Existing Siri actions and launcher widgets keep their current access.
+
+After the first unlock, an approved action can run unattended, including a camera tour. The system may open Herald, ask you to unlock or decline the request. On iOS versions before 27, action widgets and controls open Herald to run. Blocked actions never run later. If a response is lost, check the TV before trying again. If you re-pair or replace the target, set up the shortcut again.
+
+### Share from iPhone or iPad
+
+In **TVs**, open your TV and choose **Share sheet → Allow sharing to this TV**. Herald creates a separate Sender called **Herald Share**. If the TV shows a code, enter it in Herald.
+
+In Photos, Safari or another app, choose **Share → Herald**. Review your text, web link or single photo, pick one TV and tap **Send**. Text and links are Free. Links appear as plain text. Photos need Complete and a TV that supports them. [Manage sharing and automation access](PRIVACY.md#phone-shortcuts-and-sharing).
 
 ## Share a camera on the TV
 
@@ -140,9 +180,9 @@ Discover `_herald._tcp.` over Bonjour or mDNS, or accept a host and port (defaul
 All routes below require the paired bearer. Do not include optional fields when absent. Use JSON encoded in UTF-8. Fields and types are strict. Each TV is independent.
 
 - `GET /v1/companion` returns `{"ok":true,"id":"<TV UUID>","name":"Living room","role":"household","pro":false,"companion_pro":false,"reply_limit":2,"manager_v1":false,"images_v1":true,"announce_options_v1":true,"outputs":["speaker","tv"],"camera_discovery_v1":false,"ancs_v1":false,"look_resolve_v1":true,"cameras":[{"id":"porch","name":"Porch"}],"looks":[{"id":"glass","name":"Glass"}],"categories":[{"id":"doorbell","name":"Doorbell","look":"classic","builtin":true}]}`. A sender always sees an empty camera list. In Guest, both this list and the Manager camera profile list are empty. `manager_v1` is true only for Manager/Admin pairings, which also receive the independent `viewing_v1`, `panels_v1` and `tours_v1` booleans when supported ([TV shortcuts](#tv-shortcuts-for-a-paired-manager)). `images_v1` is true for every role on receivers that accept [photos](#photos). `announce_options_v1` is true for every role on receivers that accept [announcement audio options](#announcement-audio-options), and `outputs` lists the sound outputs that work right now, from `tv` and `speaker`. It can be empty. `camera_discovery_v1` and `ancs_v1` are true only for Manager/Admin pairings. `look_resolve_v1` is true for Household, Manager and Admin pairings on receivers that look up [theme codes](#theme-codes). `pro` covers the TV. `companion_pro` is true when the TV’s active license also covers Pro features in the phone app. Every license issued before January 1, 2027 (UTC) includes it. `GET /v1/license` and `GET /v1/status` report the same `companion_pro` to Manager phones. Older receivers omit all of these except `pro`.
-- `POST /v1/companion/cards` accepts `{"id":"<key>","title":"Dinner","message":"Ready in five","category":"doorbell","look":"glass","duration":20,"buttons":[{"id":"coming","label":"On my way"}]}`. Only id is mandatory if camera is present. Otherwise send a nonblank title (max 80 UTF-16 units), a nonblank message (max 500) or an `image_key`. Optional `image_key` is a key from [`POST /v1/companion/images`](#photos). Optional `category` is an existing TV category id (applying its Look, icon, accent, stacking and default duration when `duration` is omitted). Optional `duration` is 3 through 120 integer seconds. Optional buttons are 1 to 4 distinct event choices with key id and nonblank label up to 24 UTF-16 units. A camera card uses camera set to a saved camera id, no buttons or `image_key`, and requires household or manager access. Optional `look` is the exact available Look id. The TV enforces Pro. No raw URL, HTML or action fields. Card, button, announcement and camera keys match `[a-z0-9_-]{1,32}`. Use a fresh lowercase UUID without hyphens per card or utterance. Repeat the same card key to update it. Success includes id and state. A skipped card did not display.
+- `POST /v1/companion/cards` accepts `{"id":"<key>","title":"Dinner","message":"Ready in five","category":"doorbell","look":"glass","duration":20,"buttons":[{"id":"coming","label":"On my way"}]}`. Only id is mandatory if camera is present. Otherwise send a nonblank title (max 80 UTF-16 units), a nonblank message (max 500) or an `image_key`. Optional `image_key` is a key from [`POST /v1/companion/images`](#photos); when `image_key` is present, optional boolean `expandable` defaults to `true` (see [Photos](#photos)). Optional `category` is an existing TV category id (applying its Look, icon, accent, stacking and default duration when `duration` is omitted). Optional `duration` is 3 through 120 integer seconds. Optional buttons are 1 to 4 distinct event choices with key id and nonblank label up to 24 UTF-16 units. A camera card uses camera set to a saved camera id, no buttons or `image_key`, and requires household or manager access. Optional `look` is the exact available Look id. The TV enforces Pro. No raw URL, HTML or action fields. Card, button, announcement and camera keys match `[a-z0-9_-]{1,32}`. Use a fresh lowercase UUID without hyphens per card or utterance. Repeat the same card key to update it. Success includes id and state. A skipped card did not display.
 - `GET /v1/companion/cards/<key>` returns `{"ok":true,"id":"<key>","state":"ended","reason":"button","button":"coming"}`. Nullable reason and button. Optional boolean `shown` records whether the TV attached the card to its display. An absent field means unknown. This is never a read receipt. Match the returned card key to the request. Count an answer only for an ended card with reason `button` and a button ID submitted on that card. A DELETE with `found: false` means the card was already absent. Active states include showing, queued and waiting. Ended and skipped are terminal. Read only the current phone's own cards. Missing or expired results return 404. Keep polling bounded and foreground only. DELETE the same path to clear that card.
-- `POST /v1/companion/announce` accepts `{"request_id":"<key>","text":"Dinner is ready"}` or replace text with audio (unwrapped standard base64 of temporary AAC in M4A, up to 2097152 decoded bytes). Text is nonblank up to 500 UTF-16 units. Never attach a URL. Response contains job (string). A job ID confirms queue admission. It does not confirm the TV played the audio. Reuse the request_id only for the same logical retry. Use a new key for the next announcement. No always-on microphone.
+- `POST /v1/companion/announce` accepts `{"request_id":"<key>","text":"Dinner is ready"}` or `audio` (unwrapped base64 AAC/M4A with an `ftyp` header, up to 2,097,152 decoded bytes; supported uniformly across Android/Fire TV, Tizen 9.0/4.0 and webOS). Text is nonblank up to 500 UTF-16 units; never attach a URL. Response includes `job` (queue admission, not playback confirmation). Reuse `request_id` only when retrying the same utterance.
 
 ### Announcement audio options
 
@@ -160,7 +200,7 @@ Check `announce_options_v1` in `GET /v1/companion`. Every phone role can add the
 {"request_id":"<key>","text":"Dinner is ready","output":"speaker","chime":true,"audio_focus":"duck","volume":60,"urgent":false}
 ```
 
-A wrong type, an unknown value or a volume outside 0 to 100 returns 400 with the field’s name, such as `bad volume`. The TV’s setting for speakers at night still applies. `urgent` gets past it when that setting is **Urgent only**. Offer only the outputs listed in `outputs`. Choosing one that isn’t connected returns 409 `output not available`.
+Invalid values return 400 (`bad <field>`). Viewing-mode `allow_audio`, Do Not Disturb (`dnd`) and `speaker_at_night` all apply: silenced non-urgent calls return 409 (`quiet`, `dnd`, or `quiet hours`), `urgent: true` bypasses default Cinema/Gaming/Night `quiet`, `dnd` and `speaker_at_night: urgent`, and Guest mode blocks all audio with 409 `privacy`. Choosing an unavailable output returns 409 `output not available`.
 
 ### Pairing QR code
 
@@ -203,10 +243,17 @@ Success returns `{"ok":true,"image_key":"<key>"}`. Put that key on a card from t
 
 A picture alone is enough, without a title or message. It can’t share a card with `camera`.
 
+**Expand to fullscreen (`expandable`).** When `image_key` is present, optional boolean `expandable` defaults to `true` (pass `false` to disable; invalid type or missing `image_key` returns 400 `bad expandable`).
+- **Buttons:** With 0 user buttons, the TV attaches **Expand** (`mdi:fullscreen`) and **Dismiss**. With 1–4 reply buttons, it appends **Expand** at the end using the first free ID from `expand`, `_herald_expand`, `_herald_expand_1`..`_4`.
+- **Free reply count & Cinema:** Free-tier limits count only `"event"` reply buttons (so 2 replies + auto-Expand pass on New Free). Passive photo cards (only local Expand/Dismiss) stay holdable during Cinema playback.
+- **Fullscreen & Back-to-minimize:** **Expand** opens fullscreen (`1920×1080`, black backdrop, uncropped aspect-preserving fit, bottom caption scrim) even over active viewing-mode safe zones; switching to another viewing mode clears that override. On an expanded compact Companion photo, the first **Back** minimizes and the second dismisses (other cards keep existing Back dismissal).
+- **Natural aspect rendering across all TVs:** Android/Fire TV, Tizen 9.0, Tizen 4.0 and webOS size compact photos proportionally up to half screen height (`540 px` at 1080p), support `image_position: "top"`, omit placeholder headers on photo-only cards, and (on webOS) normalize strip Looks (**Banner**, **On Air**) so photos expand cleanly.
+
 | Response | Cause |
 | --- | --- |
 | 400 `empty body` | No bytes. |
 | 400 `bad image` | Another file type, or a picture the TV can’t decode. |
+| 400 `bad expandable` | `expandable` is not a boolean, or was sent without `image_key` (including on a camera card). |
 | 413 `body too large` | Over 1 MiB. Scale the photo down first. |
 | 404 `unknown image`, on the card | The key is too old, was replaced by newer photos, or belongs to another phone. Upload the photo again. |
 

@@ -53,6 +53,8 @@ PLAYBACK_FAILURES = (
     "no_picture", "webrtc", "relay", "certificate", "tls",
 )
 NIGHT_POLICY = ("urgent", "always", "never")
+VIEWING_MODES = ("normal", "auto", "cinema", "gaming", "guest", "night")
+VIEWING_SOURCES = ("default", "manual", "rule", "guest")
 CATEGORIES = [
     "general",
     "doorbell",
@@ -115,13 +117,16 @@ def visible_tv(tv):
 def receiver_status(source):
     result = fields(
         source,
-        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1 diagnostics_v1 stream_push_v1 remote_pairing_v1",
+        flags="ok screen_on overlay_allowed battery_exempt tts_ready audio_busy sound_playing pro animated_gif_v1 tv_state_v1 tv_control_v1 media_target_v1 monitor_buttons_v1 camera_crop_v1 floating_icons_v1 button_receipts_v1 diagnostics_v1 stream_push_v1 remote_pairing_v1 viewing_v1",
         numbers="api tls_failures event_seq quiet_seconds temp_files clips images chips cards_visible cards_queued settings_revision max_card_buttons",
         pro_source=("free", "license", "play"),
         edition=("standard", "remote_shortcut", "play", "tizen", "webos"),
         mqtt=CONNECTION,
         ntfy=(*CONNECTION, "unauthorized"),
         compat=("off", "listening", "port in use"),
+        viewing_mode=VIEWING_MODES,
+        viewing_source=VIEWING_SOURCES,
+        viewing_selection=VIEWING_MODES,
     )
     if "allowances_v1" in source:
         try:
@@ -217,8 +222,9 @@ def receiver_status(source):
             flags=(
                 "usage_stats_supported usage_stats_allowed "
                 "notification_listener_supported notification_listener_allowed notification_listener_connected "
-                "app_launch_supported volume_fixed navigation_supported"
+                "app_launch_supported volume_fixed navigation_supported stream_music_muted"
             ),
+            numbers="stream_music_volume stream_music_max",
         )
         visible = visible_tv(tv)
         for key, fields_to_check in (("app", ("package", "label")), ("media", ("state", "package"))):

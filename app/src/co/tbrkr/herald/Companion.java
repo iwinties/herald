@@ -192,8 +192,21 @@ final class Companion {
                 "reason", answer.get("reason"), "button", answer.get("button"), "shown", answer.get("shown"));
     }
 
+    private static final String[] EXPAND_IDS = {
+        "expand", "_herald_expand", "_herald_expand_1", "_herald_expand_2", "_herald_expand_3", "_herald_expand_4"
+    };
+
+    private static String expandButtonId(List<Map<String,Object>> buttons) {
+        java.util.Set<Object> used = new java.util.HashSet<>();
+        for (Map<String,Object> b : buttons) used.add(b.get("id"));
+        for (String candidate : EXPAND_IDS) {
+            if (!used.contains(candidate)) return candidate;
+        }
+        return EXPAND_IDS[EXPAND_IDS.length - 1];
+    }
+
     private Map<String,Object> send(Map<String,Object> doc, Auth.Client client) {
-        allow(doc, "id", "title", "message", "buttons", "duration", "look", "category", "camera", "image_key");
+        allow(doc, "id", "title", "message", "buttons", "duration", "look", "category", "camera", "image_key", "expandable");
         String phoneId = key(doc.get("id"));
         boolean hasDuration = doc.containsKey("duration");
         boolean hasCategory = doc.containsKey("category");
@@ -219,10 +232,12 @@ final class Companion {
             if (!settings.hasLook(look)) throw CardSpec.bad("look");
             card.put("look", look);
         }
+        List<Map<String,Object>> buttons = null;
         if (doc.containsKey("camera")) {
             if (client.role == Auth.Role.SENDER) throw denied();
             if (doc.containsKey("buttons")) throw CardSpec.bad("buttons");
             if (doc.containsKey("image_key")) throw CardSpec.bad("image_key");
+            if (doc.containsKey("expandable")) throw CardSpec.bad("expandable");
             CameraProfiles.Profile profile = backend.cameraProfiles().get(key(doc.get("camera")));
             card.put("title", profile.name);
             card.put("video", profile.video());
@@ -233,7 +248,7 @@ final class Companion {
             Object value = doc.get("buttons");
             if (!(value instanceof List) || ((List<?>)value).isEmpty() || ((List<?>)value).size() > 4)
                 throw CardSpec.bad("buttons");
-            List<Map<String,Object>> buttons = new ArrayList<>();
+            buttons = new ArrayList<>();
             for (Object choice : (List<?>)value) {
                 if (!(choice instanceof Map)) throw CardSpec.bad("buttons");
                 Map<?,?> row = (Map<?,?>)choice;
@@ -244,8 +259,22 @@ final class Companion {
             }
             card.put("buttons", buttons);
         }
-        if (doc.containsKey("image_key"))
+        if (doc.containsKey("expandable")) {
+            if (!doc.containsKey("image_key") || !(doc.get("expandable") instanceof Boolean))
+                throw CardSpec.bad("expandable");
+        }
+        if (doc.containsKey("image_key")) {
             card.put("image", Json.fields("photo", photos.name(client, key(doc.get("image_key")))));
+            if (!Boolean.FALSE.equals(doc.get("expandable"))) {
+                if (buttons == null) {
+                    card.put("buttons", Arrays.asList(
+                            Json.fields("id", "expand", "label", "Expand", "action", "expand", "icon", "mdi:fullscreen"),
+                            Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss")));
+                } else {
+                    buttons.add(Json.fields("id", expandButtonId(buttons), "label", "Expand", "action", "expand", "icon", "mdi:fullscreen"));
+                }
+            }
+        }
         CardSpec spec = new CardSpec(card, settings, true);
         spec.owner = client.opaqueId();
         settings.enforceCard(spec);
@@ -280,7 +309,8 @@ final class Companion {
             int size = java.nio.ByteBuffer.wrap(data).getInt();
             if (size < 16 || size > data.length) throw CardSpec.bad("audio");
         }
-        if (board.silentAudio(spec.urgent)) throw new Api.Failure(409, board.guest() ? "privacy" : "quiet");
+        String silence = board.audioSilenceReason(spec.urgent);
+        if (silence != null) throw new Api.Failure(409, silence);
         Map<String,Object> result = backend.announce(spec);
         return Json.fields("ok", true, "job", result.get("job"));
     }

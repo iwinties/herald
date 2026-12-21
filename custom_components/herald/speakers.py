@@ -190,7 +190,7 @@ class Speakers:
                 self.records = entries
             return False
 
-    async def play(self, entity, rid, urgent, prepare, *, observed=None):
+    async def play(self, entity, rid, urgent, prepare, *, observed=None, volume=None):
         def skipped(reason):
             return {"ok": True, "stage": "request", "skipped": reason}
 
@@ -216,7 +216,7 @@ class Speakers:
                     self.hass, path, timedelta(seconds=300), use_content_user=True
                 )
                 stage = "request"
-                await self.play_one(entity, rid, url, deadline, observed)
+                await self.play_one(entity, rid, url, deadline, observed, volume=volume)
                 return {"ok": True, "stage": stage}
         except Exception as exc:
             error = (
@@ -229,12 +229,20 @@ class Speakers:
         finally:
             self.count[entity] -= 1
 
-    async def play_one(self, entity, rid, url, deadline, observed=None):
+    async def play_one(self, entity, rid, url, deadline, observed=None, volume=None):
         state = self.hass.states.get(entity)
         old_volume = state.attributes.get("volume_level", self.last_volume.get(entity))
         if old_volume is not None:
             self.last_volume[entity] = old_volume
-        volume = self.options.get("volumes", {}).get(entity, 50)
+        if (
+            volume is not None
+            and not isinstance(volume, bool)
+            and isinstance(volume, (int, float))
+            and 0 <= volume <= 100
+        ):
+            level = volume
+        else:
+            level = self.options.get("volumes", {}).get(entity, 50)
 
         async def call(name, **data):
             await self.hass.services.async_call(
@@ -266,7 +274,7 @@ class Speakers:
                 finished.set()
 
         try:
-            await call("volume_set", volume_level=volume / 100)
+            await call("volume_set", volume_level=level / 100)
             await self.recorded(entity, rid, reserve=True)
             remove = async_track_state_change_event(self.hass, [entity], changed)
             try:

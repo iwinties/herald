@@ -1,5 +1,5 @@
 ARG BUILD_FROM=mcr.microsoft.com/dotnet/runtime:8.0-alpine
-ARG APP_IMAGE=ghcr.io/iwinties/herald-tizen-installer:0.1.2
+ARG APP_IMAGE=ghcr.io/iwinties/herald-tizen-installer:0.1.3
 
 # Supervisor-context Dockerfile (build context: ha-addon/herald_tizen_installer/).
 # Prebuilt per-arch HA add-on images configured via config.yaml `image:` are built from

@@ -227,6 +227,7 @@ public sealed partial class InstallerWorkflow
     private const string DefaultRemoteToolDir = "/home/owner/share/tmp/sdk_tools";
 
     private readonly CertificateProfileStore _profileStore;
+    private readonly Func<SdbAuthKey> _sdbAuthKeyProvider;
     private readonly Func<HeraldReleaseClient> _releaseClientFactory;
     private readonly Func<DateTimeOffset> _clock;
 
@@ -237,6 +238,7 @@ public sealed partial class InstallerWorkflow
     {
         ArgumentNullException.ThrowIfNull(profileStore);
         _profileStore = profileStore;
+        _sdbAuthKeyProvider = SdbAuthKeyStore.CreateLazyProvider(profileStore.DataDir);
         _releaseClientFactory = releaseClientFactory ?? (() => new HeraldReleaseClient());
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
@@ -278,7 +280,8 @@ public sealed partial class InstallerWorkflow
                 tvIp,
                 options.SdbPort,
                 controlTimeout: options.SdbControlTimeout,
-                installTimeout: options.SdbInstallTimeout);
+                installTimeout: options.SdbInstallTimeout,
+                authKeyProvider: _sdbAuthKeyProvider);
 
             SdbCapabilities caps;
             try
@@ -564,8 +567,16 @@ public sealed partial class InstallerWorkflow
             if (options.Automatic is { } update)
             {
                 // The live receiver on the enrolled TV must still be the one we checked.
-                var probe = await TvDiscovery.ProbeHostAsync(tvIp, options.RestPort, options.HeraldPort,
-                    options.SdbPort, probeSdb: false, ct: ct).ConfigureAwait(false);
+                var probe = await TvDiscovery.ProbeHostAsync(
+                    tvIp,
+                    options.RestPort,
+                    options.HeraldPort,
+                    options.SdbPort,
+                    probeSdb: false,
+                    localLanAddresses: null,
+                    requiredApiVersion: null,
+                    ct: ct,
+                    sdbAuthKeyProvider: _sdbAuthKeyProvider).ConfigureAwait(false);
                 if (probe.HeraldInfo is not { Edition: "tizen" } current ||
                     current.CertSha256 != update.Target.Pin || current.Version != update.InstalledVersion ||
                     !update.StillEnabled())

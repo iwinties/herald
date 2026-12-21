@@ -1,0 +1,348 @@
+{
+  "v": 1,
+  "cases": [
+    {
+      "id": "alias-collision",
+      "tv": "west",
+      "operation": "cinema",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "ambiguous",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "unconfirmed",
+      "writes": 1
+    },
+    {
+      "id": "bad-flag",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "complete-only",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "expired-recovery",
+      "tv": "east",
+      "operation": "normal",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "forgotten",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "free",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "guest",
+      "tv": "east",
+      "operation": "panel",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "guest-exit",
+      "tv": "east",
+      "operation": "normal",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "guest-mode",
+      "tv": "east",
+      "operation": "night",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "guest-normal",
+      "tv": "east",
+      "operation": "normal",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "guest-tour",
+      "tv": "east",
+      "operation": "start",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "household",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "lock-mode",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "lock-os",
+      "tv": "east",
+      "operation": "start",
+      "result": "locked",
+      "writes": 0
+    },
+    {
+      "id": "lock-panel",
+      "tv": "east",
+      "operation": "panel",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "lock-private",
+      "tv": "east",
+      "operation": "start",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "mobile-expired",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "mobile-grant",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "mobile-lost",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "mobile-unknown",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "mode-linked",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "mode-paid",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "mode-same",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "unchanged",
+      "writes": 0
+    },
+    {
+      "id": "offline",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "offline",
+      "writes": 0
+    },
+    {
+      "id": "panel-active",
+      "tv": "east",
+      "operation": "panel",
+      "result": "unchanged",
+      "writes": 0
+    },
+    {
+      "id": "panel-confirm",
+      "tv": "east",
+      "operation": "panel",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "panel-stolen",
+      "tv": "east",
+      "operation": "panel",
+      "result": "unconfirmed",
+      "writes": 1
+    },
+    {
+      "id": "panel-timeout",
+      "tv": "east",
+      "operation": "panel",
+      "result": "unconfirmed",
+      "writes": 1
+    },
+    {
+      "id": "panel-unlinked",
+      "tv": "east",
+      "operation": "panel",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "partial",
+      "tv": "east",
+      "operation": "gaming",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "re-pair",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "revoked",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "sample",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "sample",
+      "writes": 0
+    },
+    {
+      "id": "sender",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "stale",
+      "tv": "east",
+      "operation": "panel",
+      "result": "stale",
+      "writes": 0
+    },
+    {
+      "id": "tour-foreign",
+      "tv": "east",
+      "operation": "pause",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "tour-next",
+      "tv": "east",
+      "operation": "next",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "tour-pause",
+      "tv": "east",
+      "operation": "pause",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "tour-previous",
+      "tv": "east",
+      "operation": "previous",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "tour-replaced",
+      "tv": "east",
+      "operation": "start",
+      "result": "unconfirmed",
+      "writes": 1
+    },
+    {
+      "id": "tour-resume",
+      "tv": "east",
+      "operation": "resume",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "tour-start",
+      "tv": "east",
+      "operation": "start",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "tour-stop",
+      "tv": "east",
+      "operation": "stop",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "tour-test",
+      "tv": "east",
+      "operation": "test",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "tv-only",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    },
+    {
+      "id": "tv-only-in-app",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "applied",
+      "writes": 1
+    },
+    {
+      "id": "twice",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "busy",
+      "writes": 1
+    },
+    {
+      "id": "unsupported",
+      "tv": "east",
+      "operation": "cinema",
+      "result": "blocked",
+      "writes": 0
+    }
+  ]
+}

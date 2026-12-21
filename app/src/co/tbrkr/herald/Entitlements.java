@@ -275,7 +275,14 @@ final class Entitlements {
         if (isPro() || spec == null) return;
         if (spec.deferred()) requirePro("deferred delivery");
         if (spec.replySession != null) requirePro("shared camera replies");
-        if (spec.buttons.size() > policy.buttons())
+        int buttonCount = spec.buttons.size();
+        if (spec.phoneReply) {
+            buttonCount = 0;
+            for (Map<String, Object> button : spec.buttons) {
+                if ("event".equals(button.get("action"))) buttonCount++;
+            }
+        }
+        if (buttonCount > policy.buttons())
             requirePro(policy.existing ? "more than four buttons" : "more than two buttons");
         if (!spec.metrics.isEmpty()) requirePro("metrics cards");
         if (spec.web != null) requirePro("web cards");
