@@ -1853,6 +1853,26 @@ describe("ssh_transport", () => {
     });
     harness.updateState({ launchBehavior: "success" });
 
+    // Launch parameters reach Luna unchanged, survive shell quoting and stay small.
+    assert.equal((await transport.launchApp(HERALD_APP_ID, { params: { wake: true } })).ok, true);
+    const lunaRequests = [];
+    const runLuna = transport._runLunaSingleShot;
+    transport._runLunaSingleShot = async (uri, payload) => {
+      lunaRequests.push([uri, payload]);
+      return { events: [{ returnValue: true }], stdout: "", stderr: "", exitCode: 0 };
+    };
+    await transport.launchApp(HERALD_APP_ID, { params: { wake: true } });
+    await transport.launchApp(HERALD_APP_ID);
+    assert.deepEqual(lunaRequests, [
+      ["luna://com.webos.applicationManager/launch", { id: HERALD_APP_ID, params: { wake: true } }],
+      ["luna://com.webos.applicationManager/launch", { id: HERALD_APP_ID }],
+    ]);
+    for (const params of [null, [], "wake", { pad: "x".repeat(1024) }]) {
+      await assert.rejects(() => transport.launchApp(HERALD_APP_ID, { params }), TypeError);
+    }
+    assert.equal(lunaRequests.length, 2);
+    transport._runLunaSingleShot = runLuna;
+
     // 6. listApps works via dev/listApps and falls back to listLaunchPoints.
     const list1 = await transport.listApps();
     assert.equal(list1.source, "luna://com.webos.applicationManager/dev/listApps");

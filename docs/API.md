@@ -8,9 +8,9 @@ Home Assistant and script clients pair with full access. [Herald Companion](COMP
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|
-| Android TV, Google TV, Fire TV | `0.11.4` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
+| Android TV, Google TV, Fire TV | `0.11.5` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
 | Samsung Tizen 9.0+ and 4.0-8.x | `0.4.2` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
-| LG webOS overlay receiver | `0.2.4` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
+| LG webOS overlay receiver | `0.2.5` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
 
 Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
 

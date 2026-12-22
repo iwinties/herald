@@ -1377,7 +1377,7 @@
         "step": {
           "init": {
             "title": "Revérifier Herald sur {name} ?",
-            "description": "Herald ne répond plus sur {name} depuis 15 minutes alors que la télé est allumée. Validez pour revérifier. Toujours aucune réponse ? Ouvrez Herald sur la télé ou choisissez Automatic TV updates → Refresh status dans Herald webOS Installer. Vérifiez que Developer Mode n’a pas expiré.",
+            "description": "Herald ne répond plus sur {name} depuis 15 minutes alors que la télé est allumée. Validez pour revérifier. Toujours aucune réponse ? Ouvrez Herald sur la télé ou choisissez Automatic TV updates → Refresh status dans Herald webOS Installer. Pour lancer Herald à chaque allumage de la télé, ajoutez le blueprint « Start Herald when an LG TV turns on ». Vérifiez que Developer Mode n’a pas expiré.",
             "data": {
               "disable_offline_warnings": "Désactiver les avertissements hors ligne pour cette télé"
             },

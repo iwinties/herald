@@ -212,7 +212,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.2.4` · Installer `0.1.7`
+**Preview** · webOS TV 22 or later · Herald `0.2.5` · Installer `0.1.8`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -240,7 +240,7 @@ Already using Homebrew Channel? [Follow the rooted setup](#rooted-lg-tvs).
 
 Select your TV in **Herald webOS Installer** and choose **Install / Update Latest Release**. Update in place to keep your settings, pairings and [Free limits](#keeping-your-free-limits). The running installer also handles [daily updates](#automatic-tv-updates).
 
-If alerts stop after a restart, choose **Automatic TV updates → Refresh status**. With updates enabled, the installer checks for the receiver every minute. If LG blocks background startup, open Herald on the TV. [Recovery and retry limits](../webos/installer/README.md#automatic-tv-updates)
+If alerts stop after a restart, choose **Automatic TV updates → Refresh status**. With updates enabled, the installer checks for the receiver every minute and starts it, opening Herald quietly if the TV needs that (Herald `0.2.5` or later). If you use Home Assistant’s LG webOS TV integration, [Start Herald when an LG TV turns on](HOME_ASSISTANT.md#blueprints) does the same at power-on. Otherwise open Herald on the TV. Turning on **Quick Start+** on the TV (usually under **General → Devices → TV Management**) may also help: the TV then goes to standby when you turn it off, so Herald can keep running. [Recovery and retry limits](../webos/installer/README.md#automatic-tv-updates)
 
 ### Rooted LG TVs
 
@@ -257,7 +257,8 @@ If alerts stop after a restart, choose **Automatic TV updates → Refresh status
 ### Use the LG remote
 
 - In **Gallery**, press **OK** to apply a Look, **Green** to preview or **Red** to edit. Copying a Free Look uses a saved slot without spending an import. Scan the **Design Studio** QR code to [import a design](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
-- Open Herald and assign it to a **Quick Access** number (1–8). Hold that number to toggle Quick Controls or open Settings if you haven’t added any controls.
+- Open Herald from Home to show Quick Controls, and open it again for **Settings**. If you haven’t added any controls, Settings opens straight away.
+- Assign Herald to a **Quick Access** number (1–8) and hold that number to do the same from any app. Press **Back** to close Quick Controls.
 - On **rooted TVs**, global button remapping (`/v1/remote_keys`, `remote_keys_v1`) unlocks automatically when `/dev/input` is readable. You can also bind streaming buttons with `org.webosbrew.inputhook` to `luna://co.tbrkr.herald.service/triggerShortcut`.
 
 <details>
@@ -301,9 +302,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.11.4` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.11.5` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.11.4](../CHANGELOG.md#0114)
+[What changed in 0.11.5](../CHANGELOG.md#0115)
 
 ### Android and Fire TV updates
 
@@ -322,7 +323,7 @@ Keep your installed edition. Herald itself never needs **Install unknown apps**.
 
 - **Android TV, Google TV and Fire TV** need an update with a compatible app ID and signing identity. Update a Play installation in Google Play. For APKs, use your installed edition’s update path (`adb install -r`, Downloader or Home Assistant ADB updates). The Remote Keys add-on updates separately.
 - **Samsung** needs the same author signing profile. Installer `0.1.3` warns before any removal or reinstall. If the installer reports an author mismatch, choose **Cancel** and locate the original profile. Selecting reinstall can remove the existing app.
-- **LG** needs a working Developer Mode session or your existing Homebrew setup. Renew Developer Mode before expiry. LG can remove sideloaded apps when it expires, even when daily installer updates are enabled. Installer `0.1.7` warns before any uninstall with **Cancel** as the safe choice.
+- **LG** needs a working Developer Mode session or your existing Homebrew setup. Renew Developer Mode before expiry. LG can remove sideloaded apps when it expires, even when daily installer updates are enabled. Installer `0.1.8` warns before any uninstall with **Cancel** as the safe choice.
 
 After updating, check one existing automation on each TV. New Free TVs start with two buttons per card or monitor, three status chips, two active Quick Controls and three saved custom Looks. If a previously used TV reports a storage problem, retry with its data intact.
 

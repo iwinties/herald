@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.8
+
+- If the background start fails on a Developer Mode TV, open Herald quietly to start the receiver. Needs Herald 0.2.5 or later on the TV.
+- Give every TV start a fresh set of startup checks: five over about eight minutes, then a 30-minute pause.
+- Check that the TV is reachable before counting a try, so a TV that is off doesn’t use them up.
+
 ## 0.1.7
 
 - Check enrolled Developer Mode receivers every minute while the installer runs. Verify the TV and installed version before trying to start the background service.

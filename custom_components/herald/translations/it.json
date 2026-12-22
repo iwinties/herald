@@ -1377,7 +1377,7 @@
         "step": {
           "init": {
             "title": "Verificare di nuovo Herald su {name}?",
-            "description": "Herald su {name} non risponde da 15 minuti a TV accesa. Invia per ricontrollare. Ancora nessuna risposta? Apri Herald sulla TV o scegli Automatic TV updates → Refresh status in Herald webOS Installer. Controlla che Developer Mode non sia scaduto.",
+            "description": "Herald su {name} non risponde da 15 minuti a TV accesa. Invia per ricontrollare. Ancora nessuna risposta? Apri Herald sulla TV o scegli Automatic TV updates → Refresh status in Herald webOS Installer. Per avviare Herald a ogni accensione della TV, aggiungi il blueprint «Start Herald when an LG TV turns on». Controlla che Developer Mode non sia scaduto.",
             "data": {
               "disable_offline_warnings": "Disattiva gli avvisi offline per questa TV"
             },

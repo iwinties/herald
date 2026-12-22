@@ -1518,15 +1518,25 @@ test -x "$d"`, "Cannot prepare the shared webOS package staging directory.");
    * Launch an installed webOS app via `applicationManager/launch`.
    * Succeeds ONLY when JSON `returnValue === true`.
    *
+   * Optional `params` reach the app as its launch parameters.
+   *
    * @param {string} appId
-   * @param {{ timeoutMs?: number }} [options]
+   * @param {{ timeoutMs?: number, params?: object }} [options]
    */
-  async launchApp(appId, { timeoutMs = 15_000 } = {}) {
+  async launchApp(appId, { timeoutMs = 15_000, params } = {}) {
     validatePackageId(appId, "appId");
+    const request = { id: appId };
+    if (params !== undefined) {
+      if (params === null || typeof params !== "object" || Array.isArray(params) ||
+          JSON.stringify(params).length > 1024) {
+        throw new TypeError("launch params must be a small plain object");
+      }
+      request.params = params;
+    }
 
     const result = await this._runLunaSingleShot(
       "luna://com.webos.applicationManager/launch",
-      { id: appId },
+      request,
       { timeoutMs },
     );
 

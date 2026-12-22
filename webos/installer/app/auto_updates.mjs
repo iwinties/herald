@@ -8,6 +8,10 @@ import { isPreviousHeraldHook } from "../transport/ssh_transport.mjs";
 import { DEFAULT_RELEASE_REPO } from "../transport/release_client.mjs";
 
 const HOUR = 3_600_000;
+// Waits after startup attempts one to four. The fifth starts the cooldown.
+const RECOVERY_DELAYS = [60_000, 60_000, 120_000, 240_000];
+// Older receivers treat every launch as a press of the Home icon and open Settings.
+const QUIET_WAKE_VERSION = "0.2.5";
 const ATTENTION_ERRORS = new Set([
   "UPDATE_BLOCKED", "UNSUPPORTED_RUNTIME", "INVALID_PROFILE",
   "HOST_KEY_MISMATCH", "NO_STORED_KEY", "AUTH_FAILED", "DEVMODE_PERMISSION_DENIED", "LEGACY_SSH_NEGOTIATION_FAILED",
@@ -246,7 +250,8 @@ export class AutomaticUpdates {
     return { status: "updated", version: candidate };
   }
 
-  // Service-only wake. This never launches the overlay or installs a package.
+  // Wake the service first. If that fails, a quiet app launch starts it the way
+  // opening Herald does, without Settings. This never installs a package.
   async recoverReceiver(tv, r) {
     const w = this.workflow;
     const target = w.resolveTvTarget({ tv });
@@ -274,13 +279,15 @@ export class AutomaticUpdates {
       state.status = "check";
       return;
     }
-    if (this.stopping || this.now() < state.next) return;
+    if (this.stopping) return;
     const ssh = await this.probePort(target.host, target.sshPort, { timeoutMs: 1200 });
     if (!ssh.open) {
+      // The TV is off or still starting. Its next start gets a full budget.
       state.status = "waiting";
+      state.attempts = state.next = 0;
       return;
     }
-    if (this.stopping || w.isTvLocked(target.host, target.sshPort)) return;
+    if (this.stopping || this.now() < state.next || w.isTvLocked(target.host, target.sshPort)) return;
     w._acquireLockOrThrow(target.lockKey, target.host);
     try {
       checkEnrollment();
@@ -288,8 +295,8 @@ export class AutomaticUpdates {
       // failed app queries too, and never retry in a tight loop during boot.
       state.attempts++;
       state.status = "retry";
-      state.next = this.now() + 60_000;
-      if (state.attempts >= 3) {
+      state.next = this.now() + RECOVERY_DELAYS[state.attempts - 1];
+      if (state.attempts > RECOVERY_DELAYS.length) {
         state.attempts = 0;
         state.status = "cooldown";
         state.next = this.now() + HOUR / 2;
@@ -304,7 +311,17 @@ export class AutomaticUpdates {
       await transport.pingService(HERALD_SERVICE_ID);
       // Luna may deny the caller even when the receiver did start.
       if (this.stopping) return;
-      const verified = await w._probeHeraldWithRetry(target.host, () => {}, version, port);
+      let verified = await w._probeHeraldWithRetry(target.host, () => {}, version, port);
+      if (!verified.ok && !this.stopping && (version === QUIET_WAKE_VERSION || newer(version, QUIET_WAKE_VERSION))) {
+        checkEnrollment();
+        try {
+          await transport.launchApp(HERALD_APP_ID, { params: { wake: true } });
+        } catch {
+          // A denied launch leaves the result to the HTTPS check below.
+        }
+        if (this.stopping) return;
+        verified = await w._probeHeraldWithRetry(target.host, () => {}, version, port);
+      }
       if (verified.ok) {
         state.status = "recovered";
         state.attempts = state.next = 0;

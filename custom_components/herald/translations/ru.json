@@ -1377,7 +1377,7 @@
         "step": {
           "init": {
             "title": "Снова проверить Herald на {name}?",
-            "description": "Herald на {name} не отвечает уже 15 минут при включённом ТВ. Отправьте форму для проверки. Ответа всё ещё нет? Откройте Herald на ТВ или выберите Automatic TV updates → Refresh status в Herald webOS Installer. Проверьте, не истёк ли срок Developer Mode.",
+            "description": "Herald на {name} не отвечает уже 15 минут при включённом ТВ. Отправьте форму для проверки. Ответа всё ещё нет? Откройте Herald на ТВ или выберите Automatic TV updates → Refresh status в Herald webOS Installer. Чтобы Herald запускался при каждом включении ТВ, добавьте blueprint «Start Herald when an LG TV turns on». Проверьте, не истёк ли срок Developer Mode.",
             "data": {
               "disable_offline_warnings": "Отключить предупреждения об отключении для этого ТВ"
             },

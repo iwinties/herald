@@ -1377,7 +1377,7 @@
         "step": {
           "init": {
             "title": "Check Herald on {name} again?",
-            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. Still no reply? Open Herald on the TV, or select Automatic TV updates → Refresh status in Herald webOS Installer. Check that Developer Mode has not expired.",
+            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. Still no reply? Open Herald on the TV, or select Automatic TV updates → Refresh status in Herald webOS Installer. To start Herald whenever the TV turns on, add the “Start Herald when an LG TV turns on” blueprint. Check that Developer Mode has not expired.",
             "data": {
               "disable_offline_warnings": "Disable offline warnings for this TV"
             },

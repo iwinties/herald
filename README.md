@@ -49,9 +49,9 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.11.4
+### What’s new in 0.11.5
 
-TV receivers (`0.11.4` Android/Fire TV, `0.4.2` Samsung, `0.2.4` LG) and Home Assistant (`0.11.4`) add an optional **Share anonymous usage statistics** setting that starts **off by default** and shares only anonymous aggregate counts without device IDs or notification content. Companion stays at zero analytics. [Release notes](CHANGELOG.md#0114)
+On LG webOS (`0.2.5`, installer `0.1.8`), Settings open from the Home icon again when the clock is on, and Herald has two more ways to start after the TV restarts in Developer Mode: a quiet start from the installer and a Home Assistant blueprint for power-on. Android TV and Fire TV (`0.11.5`) and Samsung (`0.4.2`) have no functional changes. [Release notes](CHANGELOG.md#0115)
 
 <details>
 <summary>Which Android APK do I need for remote shortcuts?</summary>

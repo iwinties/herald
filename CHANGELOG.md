@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.5
+
+<!-- release:v0.11.5 -->
+### LG webOS Preview · Receiver 0.2.5 and installer 0.1.8
+
+- **Settings open from the Home icon again.** With the clock turned on and no Quick Controls, opening Herald from Home showed only the clock, and Settings stayed out of reach. Herald now opens Settings when it has nothing else to show. If you use Quick Controls, open Herald once for the controls and again for Settings. ([#15](https://github.com/iwinties/herald/issues/15))
+- **More ways to start Herald after the TV restarts in Developer Mode.** LG doesn’t start sideloaded apps at power-on. If the background start fails, installer `0.1.8` opens Herald quietly on a TV with receiver `0.2.5`: nothing appears on screen and the window closes after a few seconds. Every TV start gets a fresh set of tries. [Recovery and retry limits](https://github.com/iwinties/herald/blob/v0.11.5/webos/installer/README.md#automatic-tv-updates)
+- **New blueprint: Start Herald when an LG TV turns on.** If you use Home Assistant’s LG webOS TV integration, this blueprint opens Herald quietly each time the TV turns on. The LG “stopped answering” repair now points to it. [Import the blueprint](https://github.com/iwinties/herald/blob/v0.11.5/docs/HOME_ASSISTANT.md#blueprints)
+
+**Android TV, Fire TV and Samsung** · No functional changes. Android TV and Fire TV move to `0.11.5` with the release. Samsung stays on receiver `0.4.2` and installer `0.1.3`.
+
+**Updating** · Update the Home Assistant integration to `0.11.5` and restart Home Assistant. Update the [LG installer](https://github.com/iwinties/herald/blob/v0.11.5/docs/SETUP.md#lg-webos) to `0.1.8`, then update the TV in place to `0.2.5` to keep pairings and [original Free limits](https://github.com/iwinties/herald/blob/v0.11.5/docs/MIGRATION.md#keep-your-original-free-limits). Daily automatic TV updates remain on by default for eligible TVs, so a running installer updates an eligible LG TV by itself and Home Assistant updates eligible Android TVs over ADB, which can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.11.5/docs/SETUP.md#automatic-tv-updates)).
+
+**Testing scope.** Automated package, browser and Home Assistant tests passed. We have not tested this release on a physical LG TV, so the quiet start and the blueprint may behave differently by model and firmware.
+<!-- /release -->
+
 ## 0.11.4
 
 <!-- release:v0.11.4 -->

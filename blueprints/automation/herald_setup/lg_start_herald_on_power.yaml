@@ -1,0 +1,48 @@
+blueprint:
+  name: "Herald · Start Herald when an LG TV turns on"
+  description: >-
+    For an LG webOS TV in Developer Mode, where Herald cannot start by itself after
+    the TV restarts. When the TV turns on, the LG webOS TV integration opens Herald
+    quietly so its receiver starts. Nothing appears on screen and the window closes
+    after a few seconds. Requires Herald 0.2.5 or later on the TV. An older version
+    opens Herald's Settings instead. Rooted TVs with startup at boot don't need this.
+  domain: automation
+  source_url: https://github.com/iwinties/herald/blob/main/blueprints/automation/herald_setup/lg_start_herald_on_power.yaml
+  input:
+    lg_tv:
+      name: LG TV
+      description: >-
+        The TV's media player from the LG webOS TV integration. Do not choose
+        Herald's own player: it is unavailable until Herald starts.
+      selector:
+        entity:
+          filter:
+            - integration: webostv
+              domain: media_player
+    delay_s:
+      name: Wait after the TV turns on
+      description: Raise this if Herald is still offline a minute after power-on.
+      default: 20
+      selector:
+        number: {min: 5, max: 120, step: 5, mode: slider, unit_of_measurement: s}
+mode: restart
+triggers:
+  - trigger: state
+    entity_id: !input lg_tv
+    to: "on"
+actions:
+  - delay:
+      seconds: !input delay_s
+  # The TV may have been switched off again while waiting.
+  - condition: state
+    entity_id: !input lg_tv
+    state: "on"
+  - action: webostv.command
+    target:
+      entity_id: !input lg_tv
+    data:
+      command: system.launcher/launch
+      payload:
+        id: co.tbrkr.herald
+        params:
+          wake: true

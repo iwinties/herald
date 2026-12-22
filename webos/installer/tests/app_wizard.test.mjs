@@ -1785,7 +1785,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     await w.store.saveDevModeSession(tv, { lastStatus: "ok", remainSeconds: 600 });
     const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
     let now = Date.now(), ready = false, online = false, revoke = false, wake = false;
-    let pings = 0, checks = 0, apps = [app], offlineError = "ECONNREFUSED";
+    let pings = 0, checks = 0, launches = 0, apps = [app], offlineError = "ECONNREFUSED";
     const ports = [], services = [];
     updates.now = () => now;
     updates.probePort = async () => ({open: ready});
@@ -1805,6 +1805,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
         online = wake;
         return {ok:false, permissionDenied:true};
       },
+      launchApp: async () => { launches++; },
     });
     await updates.configure(tv, true);
     const record = w.store.readUpdateSettings(tv);
@@ -1826,29 +1827,96 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     assert.equal(updates.list()[0].recovery, "online");
     assert.equal(pings, 1);
     online = wake = false;
-    for (let i = 0; i < 3; i++) {
-      now += 60000;
+    for (const wait of [60, 60, 60, 120]) {
+      now += wait * 1000;
       await updates.runDue();
+      assert.equal(updates.list()[0].recovery, "retry");
     }
-    assert.equal(pings, 4);
+    assert.equal(pings, 5);
+    now += 180000;
+    await updates.runDue();
+    assert.equal(pings, 5, "the fourth wait lasts four minutes");
+    now += 60000;
+    await updates.runDue();
+    assert.equal(pings, 6);
     assert.equal(updates.list()[0].recovery, "cooldown");
     now += 60000;
     await updates.runDue();
-    assert.equal(pings, 4);
+    assert.equal(pings, 6);
     now += 1800000;
     apps = [];
     await updates.runDue();
-    assert.equal(pings, 4, "never reinstall or wake an absent app");
+    assert.equal(pings, 6, "never reinstall or wake an absent app");
     apps = [app];
     now += 60000;
     fs.writeFileSync(hostFile, "different TV");
     await updates.runDue();
-    assert.equal(pings, 4);
+    assert.equal(pings, 6);
     fs.writeFileSync(hostFile, "paired TV");
     revoke = true;
     await updates.runDue();
     assert.deepEqual(updates.list(), []);
-    assert.equal(pings, 4, "check consent again after SSH");
+    assert.equal(pings, 6, "check consent again after SSH");
+    assert.equal(launches, 0, "a receiver older than 0.2.5 would open Settings");
+    assert.equal(w.activeTvLocks.size, 0);
+    await updates.stop();
+  });
+
+  test("Developer Mode falls back to a quiet app launch and gives each TV start a fresh budget", async () => {
+    const w = buildTestWorkflow(path.join(tmpRoot, "dev-quiet-wake"));
+    const tv = "dev-quiet-wake";
+    const version = "0.2.5";
+    await w.pairKey({ tvId: tv, host: "127.0.0.1", keyServerPort, sshPort: devModeSshPort,
+      passphrase: TEST_PASSPHRASE });
+    fs.writeFileSync(w.store.getKnownHostsPath(tv), "paired TV", { mode: 0o600 });
+    await w.store.saveDevModeSession(tv, { lastStatus: "ok", remainSeconds: 600 });
+    const updates = new WebWizardServer({ workflow: w, port: 0 }).updates;
+    let now = Date.now(), ready = true, online = false, startsOnLaunch = true, denyLaunch = false;
+    const order = [], launches = [];
+    updates.now = () => now;
+    updates.probePort = async () => ({open: ready});
+    w.probeHeraldReceiverFn = async () => online ? {ok:true, edition:"webos", version} : {ok:false, error:"ECONNREFUSED"};
+    w._probeHeraldWithRetry = async () => online ? {ok:true} : {ok:false};
+    w.transportFactory = () => ({
+      listApps: async () => ({ok:true, apps:[{ id: "co.tbrkr.herald", version }]}),
+      pingService: async () => { order.push("ping"); return {ok:false, permissionDenied:true}; },
+      launchApp: async (id, options) => {
+        order.push("launch");
+        launches.push([id, options]);
+        if (denyLaunch) throw Object.assign(new Error("launch failed"), {code:"LAUNCH_FAILED"});
+        online = startsOnLaunch;
+      },
+    });
+    await updates.configure(tv, true);
+    const record = w.store.readUpdateSettings(tv);
+    await w.store.writeUpdateSettings(tv, {...record, nextCheck: now + 86400000}, record);
+    await updates.runDue();
+    assert.equal(updates.list()[0].recovery, "recovered");
+    assert.deepEqual(order, ["ping", "launch"], "the service ping always comes first");
+    assert.deepEqual(launches, [["co.tbrkr.herald", {params:{wake:true}}]]);
+
+    online = startsOnLaunch = false;
+    denyLaunch = true;
+    for (const wait of [60, 60, 60, 120, 240]) {
+      now += wait * 1000;
+      await updates.runDue();
+    }
+    assert.equal(updates.list()[0].recovery, "cooldown");
+    assert.equal(launches.length, 6);
+    now += 60000;
+    await updates.runDue();
+    assert.equal(launches.length, 6, "the cooldown holds while the TV stays up");
+    ready = false;
+    now += 60000;
+    await updates.runDue();
+    assert.equal(updates.list()[0].recovery, "waiting");
+    ready = true;
+    denyLaunch = false;
+    startsOnLaunch = true;
+    now += 60000;
+    await updates.runDue();
+    assert.equal(updates.list()[0].recovery, "recovered", "a restarted TV does not wait out the cooldown");
+    assert.equal(launches.length, 7);
     assert.equal(w.activeTvLocks.size, 0);
     await updates.stop();
   });
@@ -1949,7 +2017,7 @@ describe("T03 CLI & WebWizardServer offline E2E + security invariants", () => {
     }
     booting = false;
     for (minute=1; minute<=11; minute++) await updates.runDue();
-    assert.deepEqual(calls, [1,3,5]);
+    assert.deepEqual(calls, [1,3,5,7,11]);
     assert.equal(w.activeTvLocks.size, 0);
     await updates.configure(tv,false);
     await updates.configure(tv,true);

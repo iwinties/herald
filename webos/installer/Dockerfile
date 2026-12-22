@@ -14,7 +14,7 @@ COPY app/ ./app/
 RUN chmod a+x /app/app/cli.mjs
 
 # Home Assistant Add-on target (build from webos/installer/ context):
-#   docker build --target ha-addon -t ghcr.io/iwinties/herald-webos-installer-amd64:0.1.7 .
+#   docker build --target ha-addon -t ghcr.io/iwinties/herald-webos-installer-amd64:0.1.8 .
 FROM base AS ha-addon
 COPY ha-addon/herald_webos_installer/run.sh /run.sh
 RUN chmod a+x /run.sh
