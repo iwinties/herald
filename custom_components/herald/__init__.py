@@ -5,7 +5,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import adb_remote, panels, pro, push_stream, usage, webrtc
+from . import adb_remote, lg_wake, panels, pro, push_stream, usage, webrtc
 from .coordinator import Box, offline_warnings_enabled
 from .preview import PreviewView
 from .quick_controls import QuickControls, owned_store_for
@@ -17,7 +17,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass, config):
-    hass.data[DOMAIN] = {"boxes": {}, "speakers": Speakers(hass)}
+    hass.data[DOMAIN] = {"boxes": {}, "speakers": Speakers(hass), "lg_wake": lg_wake.LgWake(hass)}
     hass.http.register_view(PreviewView())
     register(hass)
     return True

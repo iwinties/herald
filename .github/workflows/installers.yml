@@ -7,6 +7,8 @@ name: Installer images
 #   ghcr.io/iwinties/herald-<platform>-installer-aarch64  (--target ha-addon, linux/arm64)
 #   ghcr.io/iwinties/herald-<platform>-installer          (--target standalone, linux/amd64 + linux/arm64)
 # Every image is tagged :latest and :<add-on version> from the add-on's config.yaml.
+# A published version is never built again: a run only publishes the images whose version tag is
+# missing. A new image needs a new installer version, also to pick up base image updates.
 'on':
   release:
     types: [published]
@@ -57,6 +59,31 @@ jobs:
             || { echo "unexpected add-on image: $image" >&2; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/iwinties/herald-$PLATFORM-installer" >> "$GITHUB_OUTPUT"
+      - name: Find the images that are already published
+        id: published
+        env:
+          IMAGE: ${{ steps.addon.outputs.image }}
+          VERSION: ${{ steps.addon.outputs.version }}
+        run: |
+          accept='application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json'
+          accept+=', application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json'
+          for target in amd64 aarch64 standalone; do
+            repository=${IMAGE#ghcr.io/}
+            [ "$target" = standalone ] || repository+="-$target"
+            token=$(curl --fail --silent --show-error --retry 3 \
+              "https://ghcr.io/token?service=ghcr.io&scope=repository:$repository:pull" | jq -er .token)
+            status=$(curl --silent --show-error --retry 3 --head --output /dev/null --write-out '%{http_code}' \
+              --header "Authorization: Bearer $token" --header "Accept: $accept" \
+              "https://ghcr.io/v2/$repository/manifests/$VERSION")
+            case $status in
+              200) echo "$target=true" >> "$GITHUB_OUTPUT"
+                   echo "::notice::$repository:$VERSION is already published. Skipped." ;;
+              404) echo "$target=false" >> "$GITHUB_OUTPUT"
+                   echo "$repository:$VERSION is not published yet." ;;
+              *) echo "::error::Cannot tell whether $repository:$VERSION is published (HTTP $status)."
+                 exit 1 ;;
+            esac
+          done
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
         with:
           platforms: arm64
@@ -67,6 +94,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Home Assistant add-on image (amd64)
+        if: steps.published.outputs.amd64 == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.platform }}/installer
@@ -85,6 +113,7 @@ jobs:
             ${{ steps.addon.outputs.image }}-amd64:latest
             ${{ steps.addon.outputs.image }}-amd64:${{ steps.addon.outputs.version }}
       - name: Home Assistant add-on image (aarch64)
+        if: steps.published.outputs.aarch64 == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.platform }}/installer
@@ -103,6 +132,7 @@ jobs:
             ${{ steps.addon.outputs.image }}-aarch64:latest
             ${{ steps.addon.outputs.image }}-aarch64:${{ steps.addon.outputs.version }}
       - name: Standalone Docker image (multi-arch)
+        if: steps.published.outputs.standalone == 'false'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.platform }}/installer

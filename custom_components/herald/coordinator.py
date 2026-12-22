@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import RETRYABLE, ApiError, HeraldClient
-from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, pro, push_stream, tours, viewing, webos_playback, webrtc
+from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, lg_wake, pro, push_stream, tours, viewing, webos_playback, webrtc
 from .const import DOMAIN
 from .diagnostics import receiver_status, visible_tv
 from .monitor_setup import MonitorReport
@@ -746,6 +746,7 @@ class Box(DataUpdateCoordinator):
             self.health.status_at = time.monotonic()
             self.unreachable_since = None
             ir.async_delete_issue(self.hass, DOMAIN, self.issue_id())
+            await lg_wake.get(self.hass).async_note(self.entry, data)
             if not self._apply_status(seq, data):
                 # A newer concurrent status read (such as probe_connection) already applied: keep it.
                 if isinstance(self.data, dict):
@@ -774,6 +775,8 @@ class Box(DataUpdateCoordinator):
             if self.unreachable_since is None:
                 self.unreachable_since = now
             self._maybe_restart_over_adb(now)
+            # An LG TV that is on but not answering: ask the LG webOS TV integration to open Herald quietly.
+            await lg_wake.get(self.hass).async_maybe(self.entry)
             if (
                 offline_warnings_enabled(self.entry)
                 and now - self.unreachable_since >= const.NOT_RECEIVING_AFTER

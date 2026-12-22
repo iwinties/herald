@@ -471,6 +471,7 @@
           "init": "Назад к Herald",
           "adb_remote": "Кнопки пульта (ADB)",
           "webos_playback": "Воспроизведение камер (webOS)",
+          "lg_wake": "Запуск Herald на LG",
           "offline_warnings": "Предупреждения об отключении"
         },
         "menu_option_descriptions": {
@@ -684,6 +685,19 @@
         },
         "data_description": {
           "offline_warnings_enabled": "Выключите, чтобы отключить предупреждение об отсутствии ответа для этого ТВ. Активное предупреждение исчезнет сразу."
+        },
+        "submit": "Сохранить настройки"
+      },
+      "lg_wake": {
+        "title": "Запуск Herald на этом ТВ LG",
+        "description": "LG не запускает Herald при включении ТВ. Если **{name}** также настроен в интеграции LG webOS TV в Home Assistant, Home Assistant может незаметно открыть Herald, когда ТВ включён, а Herald не отвечает. На экране ничего не появляется. На ТВ нужен Herald 0.2.5 или новее.",
+        "data": {
+          "lg_wake_enabled": "Незаметно открывать Herald, когда он не отвечает",
+          "lg_wake_entity": "LG webOS TV"
+        },
+        "data_description": {
+          "lg_wake_enabled": "Home Assistant делает до трёх попыток при каждом включении ТВ.",
+          "lg_wake_entity": "Оставьте пустым, чтобы использовать ТВ LG с тем же адресом. Выберите ТВ, если Home Assistant не может его определить."
         },
         "submit": "Сохранить настройки"
       },

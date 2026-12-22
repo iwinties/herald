@@ -471,6 +471,7 @@
           "init": "Back to Herald",
           "adb_remote": "Remote buttons (ADB)",
           "webos_playback": "Camera playback (webOS)",
+          "lg_wake": "Start Herald on LG",
           "offline_warnings": "Offline warnings"
         },
         "menu_option_descriptions": {
@@ -684,6 +685,19 @@
         },
         "data_description": {
           "offline_warnings_enabled": "Turn off to disable the stopped answering warning for this TV. Any active warning clears right away."
+        },
+        "submit": "Save settings"
+      },
+      "lg_wake": {
+        "title": "Start Herald on this LG TV",
+        "description": "LG doesn’t start Herald when the TV turns on. If **{name}** is also set up in Home Assistant’s LG webOS TV integration, Home Assistant can open Herald quietly when the TV is on and Herald isn’t answering. Nothing appears on screen. The TV needs Herald 0.2.5 or later.",
+        "data": {
+          "lg_wake_enabled": "Open Herald quietly when it isn’t answering",
+          "lg_wake_entity": "LG webOS TV"
+        },
+        "data_description": {
+          "lg_wake_enabled": "Home Assistant tries up to three times each time the TV turns on.",
+          "lg_wake_entity": "Leave empty to use the LG TV at the same address. Choose one if Home Assistant can’t match it."
         },
         "submit": "Save settings"
       },

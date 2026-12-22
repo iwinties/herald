@@ -5,7 +5,7 @@ import voluptuous as vol
 from homeassistant.components.repairs import RepairsFlow
 from homeassistant.helpers import selector
 
-from . import adb_updater
+from . import adb_updater, lg_wake
 from .client import ApiError, HeraldClient
 from .const import PORT
 from .coordinator import SHORTCUT_PROVIDERS, is_non_android_edition, shortcut_provider
@@ -353,6 +353,12 @@ class NotReceivingRepair(RepairsFlow):
             if box.last_update_success:
                 return self.async_create_entry(data={})
             options = entry.options or {}
+            # An LG TV that is on: one quiet launch through the LG webOS TV integration, then check again.
+            if await lg_wake.get(self.hass).async_wake_now(entry):
+                await asyncio.sleep(lg_wake.SETTLE)
+                await box.async_refresh()
+                if box.last_update_success:
+                    return self.async_create_entry(data={})
             reach = await adb_updater.probe_tcp(
                 entry.data["host"], int(entry.data.get("port") or PORT)
             )

@@ -49,9 +49,9 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.11.5
+### What’s new in 0.11.6
 
-On LG webOS (`0.2.5`, installer `0.1.8`), Settings open from the Home icon again when the clock is on, and Herald has two more ways to start after the TV restarts in Developer Mode: a quiet start from the installer and a Home Assistant blueprint for power-on. Android TV and Fire TV (`0.11.5`) and Samsung (`0.4.2`) have no functional changes. [Release notes](CHANGELOG.md#0115)
+On LG webOS, Home Assistant now starts Herald by itself after the TV restarts in Developer Mode, if the TV is also set up in the LG webOS TV integration. The LG full-access pairing screen (`0.2.6`) names the app that asked for the code. Android TV and Fire TV (`0.11.6`) and Samsung (`0.4.2`) have no functional changes. [Release notes](CHANGELOG.md#0116)
 
 <details>
 <summary>Which Android APK do I need for remote shortcuts?</summary>

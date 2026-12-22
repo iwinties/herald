@@ -10,7 +10,7 @@ import re
 import time
 from collections.abc import Mapping
 
-from . import adb_remote, allowances, pro
+from . import adb_remote, allowances, lg_wake, pro
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, PORT, SPEAKERS
 
@@ -968,6 +968,8 @@ async def async_get_config_entry_diagnostics(hass, entry):
         if manager and manager.capable:
             result["panel_status"] = {"linked": manager.linked, "pending": manager.pending}
         result["adb_restart"] = getattr(box, "adb_restart", None)
+        if isinstance(box.data, dict) and box.data.get("edition") == "webos":
+            result["lg_wake"] = lg_wake.get(hass).status(entry)
         adb_mon = getattr(box, "adb_remote", None)
         if adb_mon is not None and (
             adb_remote.configured(box) is not None

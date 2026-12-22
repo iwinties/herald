@@ -298,6 +298,15 @@ data:
 
 Alerts, monitors and tours share **two push feeds per TV**, each limited to two minutes per attempt. A backup can wait up to 15 seconds for a free slot. Set `max: 2` to page through a wall, or `max: 1` if another alert needs a feed. For longer views or more feeds at once, use `mjpeg:` or `snapshot:` URLs the TV can reach. [Compare routes on your TV](#test-a-camera-on-one-tv).
 
+### Start Herald on LG after a restart
+
+LG doesn’t start Herald when a Developer Mode TV turns on. If the TV is also set up in Home Assistant’s **LG webOS TV** integration, the Herald integration asks it to open Herald quietly whenever the TV is on and Herald isn’t answering. Nothing appears on screen, and the receiver starts in the background. You don’t need the installer or a blueprint for this.
+
+- The TV needs Herald `0.2.5` or later. Home Assistant remembers the version from the last time the TV answered, so the TV has to connect once after you update.
+- Home Assistant matches the two integrations by the TV’s address. If they use different addresses, choose the TV under **Configure → TV settings → Start Herald on LG**. You can turn the feature off for a TV there too.
+- Home Assistant tries up to three times each time the TV turns on, then waits for the next power-on. The **stopped answering** repair also tries once when you select **Submit**.
+- This hasn’t been tested on a physical LG TV yet, so it may behave differently by model and firmware.
+
 ### rtsps cameras
 
 Herald 0.6.2+ plays `rtsps` (such as UniFi Protect) directly over TLS; older TVs use WebRTC, and a monitor plays it directly only if every target TV can. A camera entity with `verify_ssl` needs a trusted certificate naming the host; otherwise Home Assistant reads the certificate and the TV pins it, which supports self-signed cameras. For an `rtsps` URL you enter, the TV checks the certificate unless `verify_ssl: false`:
@@ -366,7 +375,7 @@ In Home Assistant, set `logger.set_level` `custom_components.herald.camera_perfo
 
 ### Viewing modes
 
-A Pro TV (`0.11.5`, Samsung `0.4.2`, LG `0.2.5` with integration `0.11.5`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
+A Pro TV (`0.11.6`, Samsung `0.4.2`, LG `0.2.6` with integration `0.11.6`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
 
 1. On the TV, open **Display → Viewing mode** (Android TV and Fire TV) or **Settings → Display · Viewing mode** (Samsung Tizen and LG webOS). Choose Cinema, Gaming, Night or Guest for a manual switch. Normal restores ordinary behavior. Auto uses the first matching rule after a two-second delay. You can match a local time range, a supported app ID, playback, a source key or a presence key. Guest is always deliberate.
 2. For playback-aware delivery, check the current signal. Android’s Remote shortcut edition can use native playback when Notification Access and the player allow it. Standard, Google Play, Fire TV Standard, Samsung Tizen and LG webOS use the explicit Home Assistant signal below (or manual mode selection) without needing TV sensing permissions. Never assume an active HDMI input or silence means pause.

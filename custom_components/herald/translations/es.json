@@ -471,6 +471,7 @@
           "init": "Volver a Herald",
           "adb_remote": "Botones del mando (ADB)",
           "webos_playback": "Reproducción de cámara (webOS)",
+          "lg_wake": "Iniciar Herald en LG",
           "offline_warnings": "Avisos de desconexión"
         },
         "menu_option_descriptions": {
@@ -684,6 +685,19 @@
         },
         "data_description": {
           "offline_warnings_enabled": "Desactívalo para silenciar el aviso cuando este televisor deje de responder. Cualquier aviso activo desaparecerá de inmediato."
+        },
+        "submit": "Guardar ajustes"
+      },
+      "lg_wake": {
+        "title": "Iniciar Herald en este televisor LG",
+        "description": "LG no inicia Herald al encender el televisor. Si **{name}** también está configurado en la integración LG webOS TV de Home Assistant, Home Assistant puede abrir Herald discretamente cuando el televisor esté encendido y Herald no responda. No aparece nada en pantalla. El televisor necesita Herald 0.2.5 o posterior.",
+        "data": {
+          "lg_wake_enabled": "Abrir Herald discretamente cuando no responda",
+          "lg_wake_entity": "LG webOS TV"
+        },
+        "data_description": {
+          "lg_wake_enabled": "Home Assistant lo intenta hasta tres veces cada vez que se enciende el televisor.",
+          "lg_wake_entity": "Déjalo vacío para usar el televisor LG con la misma dirección. Elige uno si Home Assistant no logra identificarlo."
         },
         "submit": "Guardar ajustes"
       },

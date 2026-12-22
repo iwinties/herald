@@ -212,7 +212,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.2.5` · Installer `0.1.8`
+**Preview** · webOS TV 22 or later · Herald `0.2.6` · Installer `0.1.8`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -240,7 +240,7 @@ Already using Homebrew Channel? [Follow the rooted setup](#rooted-lg-tvs).
 
 Select your TV in **Herald webOS Installer** and choose **Install / Update Latest Release**. Update in place to keep your settings, pairings and [Free limits](#keeping-your-free-limits). The running installer also handles [daily updates](#automatic-tv-updates).
 
-If alerts stop after a restart, choose **Automatic TV updates → Refresh status**. With updates enabled, the installer checks for the receiver every minute and starts it, opening Herald quietly if the TV needs that (Herald `0.2.5` or later). If you use Home Assistant’s LG webOS TV integration, [Start Herald when an LG TV turns on](HOME_ASSISTANT.md#blueprints) does the same at power-on. Otherwise open Herald on the TV. Turning on **Quick Start+** on the TV (usually under **General → Devices → TV Management**) may also help: the TV then goes to standby when you turn it off, so Herald can keep running. [Recovery and retry limits](../webos/installer/README.md#automatic-tv-updates)
+If alerts stop after a restart, choose **Automatic TV updates → Refresh status**. With updates enabled, the installer checks for the receiver every minute and starts it, opening Herald quietly if the TV needs that (Herald `0.2.5` or later). If the TV is also set up in Home Assistant’s LG webOS TV integration, the Herald integration [opens Herald quietly by itself](HOME_ASSISTANT.md#start-herald-on-lg-after-a-restart) when the TV is on and Herald isn’t answering. The [Start Herald when an LG TV turns on](HOME_ASSISTANT.md#blueprints) blueprint does the same at power-on. Otherwise open Herald on the TV. Turning on **Quick Start+** on the TV (usually under **General → Devices → TV Management**) may also help: the TV then goes to standby when you turn it off, so Herald can keep running. [Recovery and retry limits](../webos/installer/README.md#automatic-tv-updates)
 
 ### Rooted LG TVs
 
@@ -302,9 +302,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.11.5` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.11.6` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.11.5](../CHANGELOG.md#0115)
+[What changed in 0.11.6](../CHANGELOG.md#0116)
 
 ### Android and Fire TV updates
 

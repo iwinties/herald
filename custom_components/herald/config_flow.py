@@ -13,7 +13,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector, translation
 from homeassistant.loader import async_get_integration
 
-from . import adb_remote, adb_updater, allowances, camera_test, const, layout_import, monitor_setup, pro, studio, usage, webos_playback
+from . import adb_remote, adb_updater, allowances, camera_test, const, layout_import, lg_wake, monitor_setup, pro, studio, usage, webos_playback
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .coordinator import offline_warnings_enabled
@@ -409,6 +409,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             menu.append("adb_recovery")
         if data.get("edition") == "webos":
             menu.append("webos_playback")
+            menu.append("lg_wake")
         menu.append("offline_warnings")
         return menu
 
@@ -1208,6 +1209,36 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         )
         return self.async_show_form(
             step_id="offline_warnings",
+            data_schema=schema,
+            description_placeholders={"name": self._menu_name()},
+        )
+
+    async def async_step_lg_wake(self, user_input=None):
+        matched = lg_wake.matched_entity(self.hass, self.config_entry)
+        if user_input is not None:
+            chosen = user_input.get(lg_wake.ENTITY_OPTION)
+            updates = {lg_wake.OPTION: bool(user_input.get(lg_wake.OPTION, True))}
+            # Keep only a choice that differs from the TV found at the same address.
+            if chosen and chosen != matched:
+                updates[lg_wake.ENTITY_OPTION] = chosen
+            return self.async_create_entry(
+                title="", data=self._merge_options(updates, remove=(lg_wake.ENTITY_OPTION,))
+            )
+        schema = vol.Schema(
+            {
+                vol.Optional(
+                    lg_wake.OPTION, default=lg_wake.enabled(self.config_entry)
+                ): selector.BooleanSelector(),
+                vol.Optional(
+                    lg_wake.ENTITY_OPTION,
+                    description={"suggested_value": lg_wake.lg_entity(self.hass, self.config_entry)},
+                ): selector.EntitySelector(
+                    selector.EntitySelectorConfig(domain="media_player", integration=lg_wake.LG_DOMAIN)
+                ),
+            }
+        )
+        return self.async_show_form(
+            step_id="lg_wake",
             data_schema=schema,
             description_placeholders={"name": self._menu_name()},
         )

@@ -2,7 +2,7 @@
 
 Move existing automations to Herald one at a time. Jump to [TvOverlay](#moving-from-tvoverlay), [PiPup](#moving-from-pipup) or [Notifications for Android TV and Fire TV](#moving-from-nfandroidtv) (`nfandroidtv`). The PiPup examples also cover forks such as `mhoogenbosch/PiPup` and `alex-savin/PiPup` and the `ha-pipup` integration.
 
-Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.4.2`) and LG webOS (`0.2.5`). It pairs with Home Assistant 2026.10+ over local HTTPS.
+Herald runs on Android TV and Google TV (Android 8+) and Amazon Fire TV (Fire OS 7 and 8), with previews for Samsung Tizen (`0.4.2`) and LG webOS (`0.2.6`). It pairs with Home Assistant 2026.10+ over local HTTPS.
 
 ## Keep your original Free limits
 

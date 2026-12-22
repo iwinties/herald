@@ -2508,7 +2508,8 @@ async def starter_checks(hass, tv, entry, other):
         assert "Monitor report" in result and "`yard` (managed)" in result and "`front_watch`" in result
         manager.async_abort(flow)
         box = entry.runtime_data
-        with patch("custom_components.herald.monitor_setup.monotonic", return_value=box.monitor_report._at + 37):
+        # Half a second of slack: (t + 37) - t can round below 37 when the clock value is small.
+        with patch("custom_components.herald.monitor_setup.monotonic", return_value=box.monitor_report._at + 37.5):
             assert "37 s ago" in box.monitor_report.summary()
 
         for sensor in ("left", "right"):

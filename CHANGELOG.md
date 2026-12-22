@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.6
+
+<!-- release:v0.11.6 -->
+### LG webOS Preview · Receiver 0.2.6
+
+- **Home Assistant starts Herald on LG by itself.** If the TV is also set up in Home Assistant’s LG webOS TV integration, the Herald integration opens Herald quietly when the TV is on and Herald isn’t answering. Nothing appears on screen. It tries up to three times each time the TV turns on and needs receiver `0.2.5` or later. Turn it off or choose the TV under **Configure → TV settings → Start Herald on LG**. [How it works](https://github.com/iwinties/herald/blob/v0.11.6/docs/HOME_ASSISTANT.md#start-herald-on-lg-after-a-restart)
+- **The full-access pairing screen names the app that asked for the code**, such as Home Assistant or Gladys.
+
+**Android TV, Fire TV and Samsung** · No functional changes. Android TV and Fire TV move to `0.11.6` with the release. Samsung stays on receiver `0.4.2` and installer `0.1.3`, and the LG installer stays on `0.1.8`.
+
+**Updating** · Update the Home Assistant integration to `0.11.6` and restart Home Assistant. Daily automatic TV updates remain on by default for eligible TVs: a running [LG installer](https://github.com/iwinties/herald/blob/v0.11.6/docs/SETUP.md#lg-webos) updates the TV in place to `0.2.6`, and Home Assistant updates eligible Android TVs over ADB, which can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.11.6/docs/SETUP.md#automatic-tv-updates)).
+
+**Testing scope.** Automated package, browser and Home Assistant tests passed. We have not tested this release on a physical LG TV, so the automatic start may behave differently by model and firmware.
+<!-- /release -->
+
 ## 0.11.5
 
 <!-- release:v0.11.5 -->

@@ -5,9 +5,11 @@
 # TPKs (API 9.0 and API 4.0), and the three self-contained Samsung Tizen desktop installers
 # (linux-x64, osx-arm64, win-x64.exe). A fixture APK holds lines signer, versionCode, versionName, edition,
 # package; an AAB holds versionCode, versionName, label, package. First runs
-# tests/release/accessibility-gate.sh, which needs Docker and the build image (built when missing).
+# tests/release/installer-images.sh, then tests/release/accessibility-gate.sh, which needs Docker
+# and the build image (built when missing).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
+bash "$root/tests/release/installer-images.sh"
 # The accessibility service gate on its fixture APKs, with real Docker before the doubles below replace it.
 bash "$root/tests/release/accessibility-gate.sh"
 tmp=$(mktemp -d)
@@ -202,7 +204,20 @@ if [[ -x $root/tools/export-public.sh ]]; then
     cp "$root/tools/export-public.sh" tools/
     mkdir -p custom_components/herald tests addon/remote-keys webos/installer herald_tizen_installer herald_webos_installer
     echo '{"version":"0.5.9"}' > custom_components/herald/manifest.json
-    touch tests/fixture addon/remote-keys/fixture herald_tizen_installer/fixture herald_webos_installer/fixture
+    touch tests/fixture addon/remote-keys/fixture
+    # Each installer: what its image copies, its version, and the add-on with its byte-identical copy.
+    mkdir -p webos/installer/app
+    echo '{"version":"0.1.0"}' > webos/installer/package.json
+    echo 'const string AppVersion = "0.1.0";' > tizen/installer/app/CliCommandRouter.cs
+    printf 'FROM base\nCOPY package.json ./\nCOPY app/ ./app/\n' > webos/installer/Dockerfile
+    printf 'FROM base AS build\nCOPY app/ app/\nFROM base\nCOPY --from=build /out/ /app/\n' > tizen/installer/Dockerfile
+    for platform in tizen webos; do
+        echo fixture > $platform/installer/app/fixture
+        echo fixture > $platform/installer/README.md
+        echo 'version: "0.1.0"' > herald_${platform}_installer/config.yaml
+        mkdir -p $platform/installer/ha-addon
+        cp -r herald_${platform}_installer $platform/installer/ha-addon/
+    done
     printf 'name: "Herald Add-ons"\n' > repository.yaml
     # The webOS installer names Luna bus services; that is not receiver code and must export.
     # Symbol literals here are split with '' so this public script does not trip the guard itself.
@@ -390,7 +405,7 @@ if [[ -x tools/export-public.sh ]]; then
     [[ -z $(git -C "$tmp/public" ls-files tizen/receiver webos/receiver) ]]
     [[ ! -e $tmp/public/tizen/receiver && ! -e $tmp/public/webos/receiver ]]
     [[ $(git -C "$tmp/public" ls-files tizen webos herald_tizen_installer herald_webos_installer repository.yaml) == \
-        $'herald_tizen_installer/fixture\nherald_webos_installer/fixture\nrepository.yaml\ntizen/installer/app/Herald.TizenInstaller.csproj\ntizen/installer/build.sh\nwebos/installer/luna.mjs' ]]
+        $(git ls-files tizen/installer webos/installer herald_tizen_installer herald_webos_installer repository.yaml) ]]
     (cd "$tmp/public" && tools/release.sh check-candidate)
     [[ $(git -C "$tmp/public" ls-files addon) == addon/remote-keys/fixture ]]
     public_commit=$(git -C "$tmp/public" rev-parse HEAD)
@@ -454,6 +469,78 @@ if [[ -x tools/export-public.sh ]]; then
         git reset -q --hard HEAD~1
     done
     [[ $(git -C "$tmp/public" status --porcelain --untracked-files=no) == '' ]]
+
+    # Installer-only exports: one installer with a new version, its add-on and the guides.
+    base=$(git rev-parse HEAD)
+    change() { echo "$1" >> "$2"; }
+    bump() {
+        sed -i 's/0\.1\.0/0.1.1/' herald_$1_installer/config.yaml $1/installer/ha-addon/herald_$1_installer/config.yaml
+        case $1 in
+            webos) sed -i 's/0\.1\.0/0.1.1/' webos/installer/package.json ;;
+            tizen) sed -i 's/0\.1\.0/0.1.1/' tizen/installer/app/Herald.TizenInstaller.csproj tizen/installer/app/CliCommandRouter.cs ;;
+        esac
+    }
+    commit() { git add -A && git commit -qm "Fixture installer change"; }
+    restart() { git reset -q --hard "$base"; git -C "$tmp/public" reset -q --hard origin/main; }
+    refused() { # <message> <export mode, if any>
+        commit
+        reject tools/export-public.sh "$tmp/public" ${2:+"$2"}
+        grep -qF "$1" "$tmp/refusal" || { cat "$tmp/refusal" >&2; exit 1; }
+        restart
+    }
+    reject tools/export-public.sh "$tmp/public" --other-installer
+    for platform in webos tizen; do
+        mode=--$platform-installer
+        other=--$([[ $platform == webos ]] && echo tizen || echo webos)-installer
+        reject tools/export-public.sh "$tmp/public" "$mode"
+        grep -q 'installer version must increase' "$tmp/refusal"
+        # A changed image that keeps its published version is refused in every mode. A README is not in the image.
+        change new $platform/installer/app/fixture
+        refused "the $platform installer image changed since 0.1.0; raise the installer version"
+        change new $platform/installer/app/fixture
+        refused 'installer version must increase' "$mode"
+        change new $platform/installer/README.md
+        commit
+        tools/export-public.sh "$tmp/public" > /dev/null
+        [[ $(git -C "$tmp/public" log -1 --format=%s) == 'Herald 0.5.9' ]]
+        restart
+        # The new version must be higher and the same everywhere.
+        bump $platform
+        sed -i 's/0\.1\.1/0.0.9/' $(git diff --name-only)
+        refused 'installer version must increase' "$mode"
+        bump $platform
+        git checkout -q herald_${platform}_installer $platform/installer/ha-addon
+        refused 'installer version mismatch' "$mode"
+        bump $platform
+        change new herald_${platform}_installer/config.yaml
+        refused 'add-on copies differ' "$mode"
+        # Nothing else may travel with it, and the other installer keeps its own mode.
+        for path in tests/fixture custom_components/herald/manifest.json CHANGELOG.md repository.yaml; do
+            bump $platform
+            change ' ' "$path"
+            refused 'unrelated public changes' "$mode"
+        done
+        bump $platform
+        refused 'installer version must increase' "$other"
+        bump webos
+        bump tizen
+        refused 'unrelated public changes' "$mode"
+        bump $platform
+        change new $platform/installer/app/fixture
+        mkdir -p docs
+        change new docs/SETUP.md
+        commit
+        tools/export-public.sh "$tmp/public" "$mode" > /dev/null
+        [[ $(git -C "$tmp/public" log -1 --format=%s) == "Herald "*" installer 0.1.1" ]]
+        [[ $(git -C "$tmp/public" rev-list --count origin/main..HEAD) == 1 ]]
+        [[ -z $(git -C "$tmp/public" diff --name-only origin/main HEAD -- . ":!$platform/installer" \
+            ":!herald_${platform}_installer" ':!docs/SETUP.md') ]]
+        cmp $platform/installer/app/fixture "$tmp/public/$platform/installer/app/fixture"
+        restart
+    done
+    bump tizen
+    sed -i 's/0\.1\.1/0.1.0/' tizen/installer/app/CliCommandRouter.cs
+    refused 'installer version mismatch' --tizen-installer
 fi
 
 reject env INTERRUPT_UPLOAD="$shortcut" "$run" publish
@@ -661,4 +748,4 @@ for rel, must_match, must_not in cases:
     assert pat.search(must_match), f"{rel}: regex did not match {must_match}"
     assert not pat.search(must_not), f"{rel}: regex falsely matched {must_not}"
 PY
-echo "PASS three-APK + webOS IPK + dual Tizen TPK + three Tizen desktop installer release with both AABs and private store IPK, public installer export, draft recovery, published conflicts, numeric version tuples and legacy verification"
+echo "PASS three-APK + webOS IPK + dual Tizen TPK + three Tizen desktop installer release with both AABs and private store IPK, public installer export, installer-only exports, draft recovery, published conflicts, numeric version tuples and legacy verification"
