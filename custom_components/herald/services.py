@@ -26,7 +26,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import allowances, camera_actions, camera_health, panel_action, panels, pro, push_stream, tours, viewing, webrtc
+from . import allowances, camera_actions, camera_health, const, panel_action, panels, pro, push_stream, tours, viewing, webos_playback, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
@@ -261,6 +261,7 @@ FIELDS = {
         "web": dict,
         "image": dict,
         "video": dict,
+        "webos_playback": vol.In(const.WEBOS_PLAYBACK_MODES),
         "style": vol.Schema(CARD_STYLE, extra=vol.ALLOW_EXTRA),
         "priority": str,
         "icon": str,
@@ -278,6 +279,7 @@ FIELDS = {
         "camera_controls": camera_actions.CONTROLS,
         "camera_navigation_first": bool,
         "first_reply": bool,
+        "webos_playback": vol.In(const.WEBOS_PLAYBACK_MODES),
         "id": KEY, "title": str, "category": str, "look": str, "icon": str,
         "style": vol.Schema(CARD_STYLE, extra=vol.ALLOW_EXTRA),
     },
@@ -531,7 +533,16 @@ async def media_bytes(hass, data, limit):
 
 
 async def prepare_card(hass, box, data):
+    return await _prepare_card(hass, box, data)
+
+
+async def _prepare_card(hass, box, data, *, playback_meta=None):
     card = dict(data)
+    card_override = card.pop("webos_playback", None)
+    try:
+        card_override = webos_playback.normalize_override(card_override)
+    except ServiceValidationError as exc:
+        raise Failure("prepare", str(exc)) from None
     if "image" in card:
         image = card["image"]
         source = one(image, ("camera", "media", "path", "url", "key", "data", "icon"))
@@ -563,6 +574,21 @@ async def prepare_card(hass, box, data):
             card["image"] = {**image, "url": base + image["url"]}
     if "video" in card:
         video = dict(card["video"])
+        video_override = video.pop("webos_playback", None)
+        try:
+            video_override = webos_playback.normalize_override(video_override)
+            if (
+                card_override is not None
+                and video_override is not None
+                and card_override != video_override
+            ):
+                raise ServiceValidationError(
+                    "webos_playback on the action and inside video must match"
+                )
+            override = video_override if video_override is not None else card_override
+            mode = webos_playback.effective_mode(box, override)
+        except ServiceValidationError as exc:
+            raise Failure("prepare", str(exc)) from None
         if isinstance(video.get("preview"), dict) and "headers" in video["preview"]:
             preview_obj = dict(video["preview"])
             if "url" not in preview_obj:
@@ -579,38 +605,88 @@ async def prepare_card(hass, box, data):
         transport = video.pop("transport", "auto")
         schemes = webrtc.schemes_of([box])
         transports = webrtc.transports_of([box])
-        if one(video, ("url", "camera", "whep", "mjpeg", "snapshot")) == "camera":
+        source_kind = one(video, ("url", "camera", "whep", "mjpeg", "snapshot"))
+        if source_kind == "camera":
             entity = video.pop("camera")
             if CONF_VERIFY_SSL in video:
                 raise Failure("prepare", CAMERA_VERIFY)
+            adaptive_decision = "primary"
+            used_adaptive_image = False
             try:
+                if transport not in webrtc.TRANSPORTS:
+                    raise ServiceValidationError(
+                        "Select transport auto, stream, webrtc, hls, push, mjpeg or snapshot"
+                    )
                 webrtc.validate_options(video, transports)
                 ephemeral_ttl = webrtc.card_ephemeral_ttl(box, card)
-                resolved = await webrtc.resolve(
-                    hass,
-                    entity,
-                    transport,
-                    schemes,
-                    transports,
-                    allow_ephemeral=ephemeral_ttl is not None,
-                    signed_ttl=ephemeral_ttl or webrtc.SIGNED_CAMERA_TTL,
-                )
-                resolved = webrtc.add_fallback(hass, entity, resolved, transport, transports, ephemeral_ttl)
+                allow_ephemeral = ephemeral_ttl is not None
+                signed_ttl = ephemeral_ttl or webrtc.SIGNED_CAMERA_TTL
+                protect = mode == const.WEBOS_PLAYBACK_PROTECT
+                if protect and transport in webos_playback.VIDEO_TRANSPORTS:
+                    raise ServiceValidationError(webos_playback.PROTECT_VIDEO_REJECTED)
+                if (
+                    mode == const.WEBOS_PLAYBACK_AUTO
+                    and transport == "auto"
+                    and webos_playback.adaptive_enabled(getattr(box, "entry", None))
+                ):
+                    adaptive_decision = webos_playback.ensure(box).plan(entity)
+                resolved = None
+                if transport == "auto" and (protect or adaptive_decision == "adaptive_image"):
+                    try:
+                        resolved = await webos_playback.resolve_image_only(
+                            hass, entity, schemes, transports,
+                            allow_ephemeral=allow_ephemeral, signed_ttl=signed_ttl,
+                        )
+                        used_adaptive_image = not protect
+                    except webos_playback.NoImageTransportError:
+                        if protect:
+                            raise
+                if resolved is None:
+                    resolved = await webrtc.resolve(
+                        hass, entity, transport, schemes, transports,
+                        allow_ephemeral=allow_ephemeral, signed_ttl=signed_ttl,
+                    )
+                    resolved = webrtc.add_fallback(
+                        hass, entity, resolved, transport, transports, ephemeral_ttl,
+                        edition=(box.data or {}).get("edition"),
+                    )
+                card_owner = card.get("id")
+                if "push" in resolved and transport != "push" and webos_playback.is_webos_box(box):
+                    _require_push_slots(push_stream.used_slots(box, exclude_owner=card_owner), 1)
             except ServiceValidationError as exc:
+                if adaptive_decision == "probe_primary":
+                    webos_playback.ensure(box).cancel_pending_probe(entity)
                 raise Failure("prepare", str(exc)) from None
+            except Exception:
+                if adaptive_decision == "probe_primary":
+                    webos_playback.ensure(box).cancel_pending_probe(entity)
+                raise
             try:
                 bound = webrtc.bind(box, resolved)
                 try:
-                    bound = push_stream.bind(box, bound)
+                    bound = push_stream.bind(box, bound, owner=card_owner)
                 except Exception:
                     webrtc.sent(box, bound, "refused")
                     raise
                 video.update(bound)
             except (webrtc.Full, push_stream.Full):
+                if adaptive_decision == "probe_primary":
+                    webos_playback.ensure(box).cancel_pending_probe(entity)
                 raise Failure("prepare", "too many cameras") from None
             except (webrtc.Closed, push_stream.Closed):
+                if adaptive_decision == "probe_primary":
+                    webos_playback.ensure(box).cancel_pending_probe(entity)
                 raise Failure("prepare", "TV unloaded") from None
+            if playback_meta is not None:
+                playback_meta.update(
+                    effective_mode=mode,
+                    requested_transport=transport,
+                    is_probe=adaptive_decision == "probe_primary",
+                    adaptive_image=used_adaptive_image,
+                )
         else:
+            if mode == const.WEBOS_PLAYBACK_PROTECT and source_kind in ("url", "whep"):
+                raise Failure("prepare", webos_playback.PROTECT_VIDEO_REJECTED)
             try:
                 video = await webrtc.typed(video, schemes, transports)
             except ServiceValidationError as exc:
@@ -629,29 +705,124 @@ async def check_camera(hass, entity, user_id):
             raise ServiceValidationError("Camera access denied")
 
 
-async def prepare_monitor(
-    hass, sources, user_id, schemes=webrtc.PLAYABLE, transports=webrtc.BASE_TRANSPORTS
+_DEFAULT_WALL_MAX = 4
+
+
+def _require_push_slots(used, needed, page=None):
+    capacity = push_stream.MAX_ACTIVE_PUMPS
+    if not needed or used + needed <= capacity:
+        return
+    if needed > capacity:
+        raise ServiceValidationError(
+            f"Wall page {page} needs {needed} push feeds. Home Assistant can send {capacity} at once. "
+            f"Set max: {capacity} or use direct MJPEG/snapshot URLs."
+        )
+    available = max(0, capacity - used)
+    advice = f"Set max: {available}, close another camera" if available else "Close another camera"
+    noun = "feed" if used == 1 else "feeds"
+    raise ServiceValidationError(
+        f"This TV has {used} active push {noun} (limit {capacity}). "
+        f"{advice} or use a direct MJPEG/snapshot URL."
+    )
+
+
+def check_monitor_capacity(
+    box, streams, *, mode, monitor_id, wall_max=None, visibility="independent", auto_push=None,
 ):
-    """Resolve camera references once for the entire fan-out, without opening a player.
+    """Check simultaneous demand per page. Saved tours have only automatic sources."""
+    if not webos_playback.is_webos_box(box):
+        return
+    used = 0 if visibility == "hud" else push_stream.used_slots(box, exclude_owner=monitor_id)
+    if auto_push is None:
+        auto_push = ["push" in stream for stream in streams]
+    if mode != "wall":
+        if visibility != "hud" and any(auto_push):
+            _require_push_slots(used, 1)
+        return
+    size = wall_max or _DEFAULT_WALL_MAX
+    for page, start in enumerate(range(0, len(streams), size), 1):
+        # Keep explicit transport requests compatible. Late opens still share the runtime limit.
+        if not any(auto_push[start:start + size]):
+            continue
+        count = sum("push" in stream for stream in streams[start:start + size])
+        _require_push_slots(used, count, page)
+
+
+async def prepare_monitor(
+    hass,
+    sources,
+    user_id,
+    schemes=webrtc.PLAYABLE,
+    transports=webrtc.BASE_TRANSPORTS,
+    *,
+    box=None,
+    webos_playback_override=None,
+    mode="single",
+    wall_max=None,
+    monitor_id=None,
+    visibility="independent",
+):
+    """Resolve monitor sources for a TV or a group with shared capabilities before opening a player.
 
     schemes: the video schemes every target TV plays (webrtc.schemes_of).
     transports: the video transports every target TV plays (webrtc.transports_of).
     """
+    action_override = webos_playback.normalize_override(webos_playback_override)
+    monitor_mode = mode or "single"
+    if monitor_mode == "wall":
+        if wall_max is None:
+            page_size = _DEFAULT_WALL_MAX
+        elif type(wall_max) is int and 1 <= wall_max <= 9:
+            page_size = wall_max
+        else:
+            raise ServiceValidationError("Wall page size must be an integer from 1 to 9")
+    else:
+        page_size = 1
+    base_playback_mode = (
+        webos_playback.effective_mode(box, action_override)
+        if box is not None
+        else None
+    )
     prepared = []
+    auto_push = []
     for index, source in enumerate(sources):
         started = webrtc.perf_start()
+        is_auto_push = False
         try:
             if isinstance(source, str):
                 video = {"camera": source} if source.startswith("camera.") else {"url": source}
             else:
                 video = dict(source)
+            item_override = webos_playback.normalize_override(video.pop("webos_playback", None))
+            if (
+                action_override is not None
+                and item_override is not None
+                and action_override != item_override
+            ):
+                raise ServiceValidationError(
+                    "webos_playback on the action and inside stream must match"
+                )
+            playback_mode = (
+                webos_playback.effective_mode(
+                    box, item_override if item_override is not None else action_override
+                )
+                if box is not None
+                else base_playback_mode
+            )
             transport = video.pop("transport", "auto")
-            if one(video, ("camera", "url", "whep", "mjpeg", "snapshot")) != "camera":
+            source_kind = one(video, ("camera", "url", "whep", "mjpeg", "snapshot"))
+            if source_kind != "camera":
+                if playback_mode == const.WEBOS_PLAYBACK_PROTECT and source_kind in ("url", "whep"):
+                    raise ServiceValidationError(webos_playback.PROTECT_VIDEO_REJECTED)
                 video = await webrtc.typed(video, schemes, transports)
             else:
                 entity = video.pop("camera")
                 if CONF_VERIFY_SSL in video:
                     raise ServiceValidationError(CAMERA_VERIFY)
+                if transport not in webrtc.TRANSPORTS:
+                    raise ServiceValidationError(
+                        "Select transport auto, stream, webrtc, hls, push, mjpeg or snapshot"
+                    )
                 webrtc.validate_options(video, transports)
                 await check_camera(hass, entity, user_id)
                 state = hass.states.get(entity)
@@ -659,11 +830,53 @@ async def prepare_monitor(
                     video.setdefault("name", state.name)
                 resolving = webrtc.perf_start()
                 try:
-                    video.update(
-                        await webrtc.resolve(
-                            hass, entity, transport, schemes, transports, allow_ephemeral=False
+                    if playback_mode == const.WEBOS_PLAYBACK_PROTECT:
+                        if transport in webos_playback.VIDEO_TRANSPORTS:
+                            raise ServiceValidationError(webos_playback.PROTECT_VIDEO_REJECTED)
+                        if transport == "auto":
+                            resolved = await webos_playback.resolve_image_only(
+                                hass,
+                                entity,
+                                schemes,
+                                transports,
+                                allow_ephemeral=False,
+                            )
+                        else:
+                            resolved = await webrtc.resolve(
+                                hass,
+                                entity,
+                                transport,
+                                schemes,
+                                transports,
+                                allow_ephemeral=False,
+                            )
+                    elif (
+                        playback_mode == const.WEBOS_PLAYBACK_AUTO
+                        and transport == "auto"
+                        and box is not None
+                        and webos_playback.adaptive_enabled(getattr(box, "entry", None))
+                        and webos_playback.ensure(box).prefers_adaptive_image(entity)
+                        and "push" in transports
+                    ):
+                        resolved = await webrtc.resolve(
+                            hass,
+                            entity,
+                            "push",
+                            schemes,
+                            transports,
+                            allow_ephemeral=False,
                         )
-                    )
+                    else:
+                        resolved = await webrtc.resolve(
+                            hass,
+                            entity,
+                            transport,
+                            schemes,
+                            transports,
+                            allow_ephemeral=False,
+                        )
+                    is_auto_push = "push" in resolved and transport != "push"
+                    video.update(resolved)
                 except ServiceValidationError:
                     webrtc.prepare_span("resolve_failed", resolving, index)
                     raise
@@ -684,10 +897,15 @@ async def prepare_monitor(
                     preview_obj.pop("headers", None)
                 vid = {**vid, "preview": preview_obj}
             prepared.append(vid)
+            auto_push.append(is_auto_push)
         except Exception:
             webrtc.prepare_span("prepare_failed", started, index)
             raise
         webrtc.prepare_span("prepare", started, index)
+    check_monitor_capacity(
+        box, prepared, mode=monitor_mode, monitor_id=monitor_id, wall_max=page_size,
+        visibility=visibility, auto_push=auto_push,
+    )
     return prepared
 
 
@@ -708,9 +926,9 @@ def _video_transport_kind(v):
     return "direct"
 
 
-async def prepare_for_tv(hass, box, card, preview):
+async def prepare_for_tv(hass, box, card, preview, *, playback_meta=None):
     if "video" not in card:
-        return await prepare_card(hass, box, card)
+        return await _prepare_card(hass, box, card, playback_meta=playback_meta)
     report = {
         "preview": preview,
         "source": "camera" if "camera" in card["video"] else "url",
@@ -718,7 +936,7 @@ async def prepare_for_tv(hass, box, card, preview):
     box.camera_prepare = report
     start = monotonic()
     try:
-        result = await prepare_card(hass, box, card)
+        result = await _prepare_card(hass, box, card, playback_meta=playback_meta)
         report["transport"] = _video_transport_kind(result.get("video", {}))
     except Exception:
         report["state"] = "failed"
@@ -920,7 +1138,7 @@ async def _require_style(box, style, *, persistent=False):
         await require_flag(box, "chip_actions_v1", "Update the TV app to use chip actions and reminder windows")
 
 
-async def _prepare_card_payload(hass, box, data, preview):
+async def _prepare_card_payload(hass, box, data, preview, *, playback_meta=None):
     data = await _resolve_look(box, data)
     await _require_details(box, data)
     await _require_motifs(box, data)
@@ -961,7 +1179,7 @@ async def _prepare_card_payload(hass, box, data, preview):
                 raise Failure("prepare", "Home Assistant internal URL is not configured") from None
             web["url"] = base + lp
         data = {**data, "web": web}
-    return await prepare_for_tv(hass, box, data, preview)
+    return await prepare_for_tv(hass, box, data, preview, playback_meta=playback_meta)
 
 
 async def card_action(hass, box, data, preview):
@@ -981,13 +1199,31 @@ async def card_action(hass, box, data, preview):
         if isinstance(video, dict) and isinstance(video.get("camera"), str)
         else None
     )
-    card = await _prepare_card_payload(hass, box, data, preview)
-    reply = await send_bound(box, "cards", card, retry=isinstance(card.get("announce"), dict))
+    playback_meta = {}
+    card = await _prepare_card_payload(hass, box, data, preview, playback_meta=playback_meta)
+    try:
+        reply = await send_bound(box, "cards", card, retry=isinstance(card.get("announce"), dict))
+    except Exception:
+        if playback_meta.get("is_probe") and camera_entity:
+            webos_playback.ensure(box).cancel_pending_probe(camera_entity)
+        raise
     box.camera_controls.sent(data, reply)
     if "reply_session" in data:
         await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
     if camera_entity and isinstance(reply, dict) and isinstance(reply.get("id"), str):
         camera_health.remember_card(box, reply["id"], camera_entity)
+        if reply.get("state") == "skipped":
+            if playback_meta.get("is_probe"):
+                webos_playback.ensure(box).cancel_pending_probe(camera_entity)
+        else:
+            webos_playback.remember_card_attempt(
+                box,
+                reply["id"],
+                camera_entity,
+                card.get("video"),
+                reply,
+                playback_meta,
+            )
     return reply
 
 
@@ -1027,7 +1263,7 @@ async def _preflight(box, name, data):
         raise Failure("prepare", str(exc)) from None
 
 
-async def simple(hass, box, name, data, preview):
+async def simple(hass, box, name, data, preview, *, monitor_auto_push=None):
     if name in ("show_monitor", "set_chip", "set_display"):
         data = await _resolve_look(box, data, "chip_look" if name == "set_display" else "look")
     if name in ("show_monitor", "save_look", "set_chip", "set_display"):
@@ -1116,9 +1352,16 @@ async def simple(hass, box, name, data, preview):
     if name == "show_monitor":
         try:
             prepared = camera_actions.prepare(data, box.data or {}, monitor=True)
+            monitor_id = prepared.get("id") or "monitor"
+            if monitor_auto_push is not None:
+                check_monitor_capacity(
+                    box, prepared["streams"], mode=prepared.get("mode"), monitor_id=monitor_id,
+                    wall_max=prepared.get("max"), visibility=prepared.get("visibility"),
+                    auto_push=monitor_auto_push,
+                )
             bound_mon = webrtc.bind_monitor(box, prepared)
             try:
-                bound_mon = push_stream.bind_monitor(box, bound_mon)
+                bound_mon = push_stream.bind_monitor(box, bound_mon, owner=monitor_id)
             except Exception:
                 webrtc.sent(box, bound_mon, "refused")
                 raise
@@ -1127,6 +1370,8 @@ async def simple(hass, box, name, data, preview):
             if "reply_session" in data:
                 await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
             return result
+        except ServiceValidationError as exc:
+            raise Failure("prepare", str(exc)) from None
         except allowances.Locked as exc:
             raise Failure("prepare", pro.pro_required_message(box, str(exc)), 402) from None
         except ValueError as exc:
@@ -1862,7 +2107,9 @@ def register(hass):
                 raise ServiceValidationError("Choose one TV, a dedicated ID and a video to toggle a camera")
         if data.get("announce") and "camera_controls" in data:
             raise ServiceValidationError("Use a camera card without a spoken announcement for camera controls")
+        monitor_webos_override = None
         if call.service == "show_monitor":
+            monitor_webos_override = data.pop("webos_playback", None)
             raw_streams = list(data.get("streams") or [])
             raw_urls = list(data.pop("urls", None) or [])
             cleaned_urls = []
@@ -1906,6 +2153,8 @@ def register(hass):
             data, preview = await prepare_preview(hass, data, call.context.user_id)
         elif boxes and call.service == "announce" and isinstance(card, dict):
             data["card"], preview = await prepare_preview(hass, card, call.context.user_id)
+        per_box_monitor_streams = None
+        per_box_monitor_auto = None
         if boxes and call.service == "show_monitor":
             src_kinds = {
                 (
@@ -1916,35 +2165,90 @@ def register(hass):
                 )
                 for s in sources
             }
-            mon_report = {
+            base_report = {
                 "action": "show_monitor",
                 "source": next(iter(src_kinds)) if len(src_kinds) == 1 else "mixed",
                 "streams": len(sources),
             }
-            mon_start = monotonic()
-            try:
-                prepared_streams = await prepare_monitor(
-                    hass,
-                    sources,
-                    call.context.user_id,
-                    webrtc.schemes_of(boxes.values()),
-                    webrtc.transports_of(boxes.values()),
+            if any(webos_playback.is_webos_box(b) for b in boxes.values()):
+                per_box_monitor_streams = {}
+                per_box_monitor_auto = {}
+                monitor_id = data.get("id") or "monitor"
+                monitor_mode = data.get("mode", "single")
+                monitor_visibility = data.get("visibility", "independent")
+                for key, box in list(boxes.items()):
+                    mon_report = dict(base_report)
+                    mon_start = monotonic()
+                    try:
+                        prepared_streams = await prepare_monitor(
+                            hass,
+                            sources,
+                            call.context.user_id,
+                            webrtc.schemes_of([box]),
+                            webrtc.transports_of([box]),
+                            box=box,
+                            webos_playback_override=monitor_webos_override,
+                            mode=monitor_mode,
+                            wall_max=data.get("max"),
+                            monitor_id=monitor_id,
+                            visibility=monitor_visibility,
+                        )
+                    except ServiceValidationError as exc:
+                        mon_report["state"] = "failed"
+                        mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
+                        box.camera_prepare = mon_report
+                        denied[key] = Failure("prepare", str(exc)).reply
+                        boxes.pop(key, None)
+                        continue
+                    except Exception:
+                        mon_report["state"] = "failed"
+                        mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
+                        box.camera_prepare = mon_report
+                        denied[key] = Failure("prepare", "preparation failed").reply
+                        boxes.pop(key, None)
+                        continue
+                    transports = {_video_transport_kind(s) for s in prepared_streams}
+                    mon_report["transport"] = (
+                        next(iter(transports)) if len(transports) == 1 else "mixed"
+                    )
+                    mon_report["state"] = "prepared"
+                    mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
+                    box.camera_prepare = mon_report
+                    per_box_monitor_streams[key] = prepared_streams
+                    per_box_monitor_auto[key] = [
+                        isinstance(s, dict)
+                        and "push" in s
+                        and not (isinstance(src, dict) and src.get("transport") == "push")
+                        for src, s in zip(sources, prepared_streams, strict=False)
+                    ]
+                if denied and data.get("first_reply"):
+                    raise ServiceValidationError(next(iter(denied.values()))["error"])
+            else:
+                mon_report = dict(base_report)
+                mon_start = monotonic()
+                try:
+                    prepared_streams = await prepare_monitor(
+                        hass,
+                        sources,
+                        call.context.user_id,
+                        webrtc.schemes_of(boxes.values()),
+                        webrtc.transports_of(boxes.values()),
+                    )
+                except Exception:
+                    mon_report["state"] = "failed"
+                    mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
+                    for box in boxes.values():
+                        box.camera_prepare = dict(mon_report)
+                    raise
+                transports = {_video_transport_kind(s) for s in prepared_streams}
+                mon_report["transport"] = (
+                    next(iter(transports)) if len(transports) == 1 else "mixed"
                 )
-            except Exception:
-                mon_report["state"] = "failed"
+                mon_report["state"] = "prepared"
                 mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
                 for box in boxes.values():
                     box.camera_prepare = dict(mon_report)
-                raise
-            transports = {_video_transport_kind(s) for s in prepared_streams}
-            mon_report["transport"] = (
-                next(iter(transports)) if len(transports) == 1 else "mixed"
-            )
-            mon_report["state"] = "prepared"
-            mon_report["prepare_ms"] = round((monotonic() - mon_start) * 1000)
-            for box in boxes.values():
-                box.camera_prepare = dict(mon_report)
-            data["streams"] = prepared_streams
+                data["streams"] = prepared_streams
         if call.service == "create_pairing_invite" and len(boxes) != 1:
             raise ServiceValidationError("Select exactly one connected Herald TV")
         if call.service == "collect_diagnostics":
@@ -2019,6 +2323,21 @@ def register(hass):
                     result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
         elif call.service == "run_camera_tour":
             result = await tours.run(hass, call, boxes, notify_ids, data)
+        elif call.service == "show_monitor" and per_box_monitor_streams is not None:
+            jobs = [
+                guarded(
+                    simple(
+                        hass,
+                        b,
+                        call.service,
+                        {**data, "streams": per_box_monitor_streams[k]},
+                        preview,
+                        monitor_auto_push=per_box_monitor_auto[k],
+                    )
+                )
+                for k, b in boxes.items()
+            ]
+            result = dict(zip(boxes, await asyncio.gather(*jobs), strict=True))
         else:
             jobs = [
                 guarded(simple(hass, b, call.service, data, preview)) for b in boxes.values()

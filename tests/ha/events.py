@@ -2477,6 +2477,97 @@ async def exercise(hass, a, b, root):
         assert fake_cam.entity_id not in str(ps_summary) and st_tok not in str(ps_summary) and "10.0.0.9" not in str(ps_summary)
         ps.handle_retired(box, {"tokens": [st_tok]})
         print("PASS push_stream stats counters, replacement/stale-run guard, stop vs error, and privacy")
+
+        # (5) Bounded fair waiting in push_stream: never displace healthy siblings on 3rd open,
+        #     FIFO promotion, close/retire/stale attempts, wait expiry, MAX_WAITERS cap, reconcile, and reset.
+        box.push_stream_stats = ps.stats()
+        ps.close_all(box)
+        await asyncio.sleep(0)
+        pump_gate = asyncio.Event()
+
+        async def _waiting_pump(box_arg, token, entry, attempt, run):
+            try:
+                await pump_gate.wait()
+            finally:
+                ps._mark_closed(box_arg, run)
+
+        with patch.object(ps, "_pump_stream", side_effect=_waiting_pump):
+            try:
+                toks = [ps.bind(box, {"push": {"camera": fake_cam.entity_id}}, owner=f"p{i}")["push"]["token"] for i in range(6)]
+                # Two live pumps then 3rd and 4th wait in FIFO order without displacing t0/t1.
+                ps.start_opened(box, {"token": toks[0], "attempt": 1})
+                ps.start_opened(box, {"token": toks[1], "attempt": 1})
+                ps.start_opened(box, {"token": toks[2], "attempt": 1})
+                ps.start_opened(box, {"token": toks[3], "attempt": 1})
+                await asyncio.sleep(0)
+                assert {t for t, _ in ps._active_entries(box.push_streams)} == {toks[0], toks[1]}
+                assert list(box.push_stream_waiters) == [toks[2], toks[3]]
+                assert push_stream_summary(box.push_stream_stats, box.push_streams)["active_pumps"] == 2
+                assert box.push_stream_stats["opens"] == 2 and box.push_stream_stats["closes"] == 0
+
+                # Stale close/open ignored; newer attempt on active token keeps its slot; close on waiter cancels cleanly.
+                ps.handle_closed(box, {"token": toks[3], "attempt": 0})
+                assert toks[3] in box.push_stream_waiters
+                ps.start_opened(box, {"token": toks[2], "attempt": 1})
+                ps.start_opened(box, {"token": toks[1], "attempt": 2})
+                await asyncio.sleep(0)
+                assert {t for t, _ in ps._active_entries(box.push_streams)} == {toks[0], toks[1]}
+                assert box.push_streams[toks[1]]["attempt"] == 2
+                ps.handle_closed(box, {"token": toks[3], "attempt": 1})
+                assert toks[3] not in box.push_stream_waiters and box.push_streams[toks[3]]["attempt"] is None
+
+                # Closing t0 promotes t2 (FIFO); retiring active t1 promotes waiting t4.
+                ps.start_opened(box, {"token": toks[4], "attempt": 1})
+                ps.handle_closed(box, {"token": toks[0], "attempt": 1})
+                await asyncio.sleep(0)
+                assert {t for t, _ in ps._active_entries(box.push_streams)} == {toks[1], toks[2]}
+                ps.handle_retired(box, {"tokens": [toks[1]]})
+                await asyncio.sleep(0)
+                assert {t for t, _ in ps._active_entries(box.push_streams)} == {toks[2], toks[4]}
+                assert toks[1] not in box.push_streams
+
+                # Bounded wait expiry: expired waiter is dropped rather than promoted; newer attempt retries cleanly.
+                with patch.object(ps, "WAIT_TIMEOUT", 0.03):
+                    ps.start_opened(box, {"token": toks[5], "attempt": 1})
+                    assert toks[5] in box.push_stream_waiters
+                    await asyncio.sleep(0.05)
+                    ps.handle_closed(box, {"token": toks[2], "attempt": 1})
+                    await asyncio.sleep(0)
+                    assert {t for t, _ in ps._active_entries(box.push_streams)} == {toks[4]}
+                    assert not box.push_stream_waiters and box.push_streams[toks[5]]["attempt"] is None
+                    ps.start_opened(box, {"token": toks[5], "attempt": 2})
+                    await asyncio.sleep(0)
+                    assert {t for t, _ in ps._active_entries(box.push_streams)} == {toks[4], toks[5]}
+
+                # MAX_WAITERS cap bounds queue size without displacing earlier waiters.
+                with patch.object(ps, "MAX_WAITERS", 1):
+                    ps.start_opened(box, {"token": toks[0], "attempt": 2})
+                    ps.start_opened(box, {"token": toks[2], "attempt": 2})
+                    assert list(box.push_stream_waiters) == [toks[0]]
+                    assert box.push_streams[toks[2]]["attempt"] is None
+
+                # Two-pass reconcile stops dead active + dead waiter before promoting surviving waiter & live opens.
+                a.stream_live.clear()
+                a.stream_live.update({toks[4]: None, toks[5]: 2, toks[0]: None, toks[3]: 2})
+                await ps.reconcile(box)
+                await asyncio.sleep(0)
+                assert {t for t, _ in ps._active_entries(box.push_streams)} == {toks[5], toks[3]}
+                assert not box.push_stream_waiters
+
+                # Receiver restart clears waiters, stops active pumps, and resets seen counters.
+                ps.start_opened(box, {"token": toks[0], "attempt": 3})
+                assert toks[0] in box.push_stream_waiters
+                ps.receiver_restarted(box)
+                await asyncio.sleep(0)
+                assert not box.push_stream_waiters and not ps._active_entries(box.push_streams)
+                assert all(e["seen"] == 0 for e in box.push_streams.values())
+                assert box.push_stream_stats["opens"] == box.push_stream_stats["closes"]
+            finally:
+                pump_gate.set()
+                a.stream_live.clear()
+                ps.close_all(box)
+                await asyncio.sleep(0)
+        print("PASS push_stream bounded FIFO waiting, sibling preservation, expiry, reconcile and reset")
     finally:
         if saved_transports is None:
             a.flags.pop("video_transports", None)

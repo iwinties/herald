@@ -87,10 +87,11 @@ Notifications work independently of those two capabilities. The notification ent
 
 ### Test a camera on one TV
 
-1. Choose **Configure → Test a camera**, a camera you can view (optionally one with a recent still) and **Automatic**, then **Start camera test** for a muted 12-second card. Closing the dialog stops it.
-2. Compare **Automatic** with a direct stream, software decoding, WebRTC or MJPEG through Home Assistant while your usual app plays.
+Open **Settings → Devices & services → Herald** and choose **Configure → Test a camera** for your TV. Pick a camera and start with **Automatic** for a muted 12-second preview.
 
-The result splits Home Assistant preparation from the TV’s time to a still or first frame, with the playback path, any backup and the previous success. A still alone doesn’t prove live video. The test changes no settings and omits camera names, addresses and credentials.
+On LG webOS, play a show and choose **Compare supported routes**. Each muted card lasts six seconds. The test can try video even if you normally use images. Check whether the camera appeared and whether your show kept playing.
+
+Results show preparation time and the time to a still or first frame when available. **Incomplete** means the TV reported a frame but the test timed out. Herald skips that result when suggesting a route. Try it again to check. Tests leave [playback settings](#camera-playback-on-lg-webos) and recovery history alone.
 
 ### Build an action in Studio
 
@@ -249,15 +250,17 @@ Hidden settings? With ADB updates, use the `usage_stats_missing` and `media_list
 
 ### WebRTC cameras
 
-Cameras without a stream source, such as Ring, use WebRTC when the TV lists `"webrtc"` in `video_transports`. Home Assistant negotiates through the paired TV API, so the TV needs no route back (cloud cameras need internet). Without `"webrtc"`, `auto` moves on to HLS, native MJPEG or `push` (`stream_push_v1`), and explicit `webrtc` fails validation. On TVs listing `"push"` and `"fallback"`, timed `auto` cards with a `url` or `webrtc` source attach `fallback.push`: if the stream fails (for example on an IoT VLAN), Home Assistant pushes bounded JPEG frames over the paired `:7979` connection with `ffmpeg` or throttled `camera.async_get_image`. Set `transport` on a card’s `video` or a monitor source:
+For cameras without a stream URL, such as Ring, Home Assistant can negotiate WebRTC through the paired TV connection. The TV must list `webrtc` in `video_transports`. Cloud cameras still need internet access.
+
+Set `transport` inside a card’s `video` or on a monitor source. With `auto`, a timed card can include an image backup. If the TV supports `stream_push_v1` and `fallback`, Home Assistant can send JPEGs over the paired connection even when the TV can’t reach Home Assistant.
 
 | Value | How it connects |
 |---|---|
-| `auto` (default) | A stream the TV can reach, then WebRTC if listed. Short cards can also try Home Assistant HLS or native MJPEG, and `stream_push_v1` TVs fall back to `push`. From 0.7.1 this includes ESPHome and ESP32-CAM MJPEG without polling still-only cameras. |
+| `auto` (default) | Try a direct stream, then WebRTC. Short cards can also try Home Assistant HLS or MJPEG. TVs that support JPEG push can use it as a last resort. |
 | `stream` | Require a direct stream source. |
 | `webrtc` | Require WebRTC (refused if not listed). Can start faster on cameras that support both. |
 | `push` | Require outbound JPEG push over the paired `:7979` API (`stream_push_v1`). Works on `herald.show_card` and `herald.show_monitor` without inbound firewall rules. |
-| `hls`, `mjpeg` or `snapshot` | `herald.show_card` only: Home Assistant HLS, its signed MJPEG proxy without a video decoder, or 1 fps stills. |
+| `hls`, `mjpeg` or `snapshot` | Use Home Assistant HLS, its signed MJPEG proxy or refreshed stills with `herald.show_card` only. |
 
 Signed proxy URLs last the card duration or `sticky_cap` (15 minutes to 24 hours) and can expire after inactivity or a restart, so unlimited sticky cards (`duration: 0`, `sticky_cap: 0`) and monitors should use direct streams, WebRTC, `push` or local `mjpeg:`, `snapshot:`, `whep:` or `url:` sources. `auto` relays unsupported schemes, `localhost`, loopback, Home Assistant’s app network (`172.30.32.0/23`) and dotless names such as `ccab4aaf-frigate`; use `transport: stream` if the TV can resolve them.
 
@@ -267,6 +270,33 @@ Signed proxy URLs last the card duration or `sticky_cap` (15 minutes to 24 hours
 | Samsung Tizen 9.0+ | Direct HTTP/HLS, `rtsp://` and pinned `rtsps://` (remuxed on the TV), WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). |
 | Samsung Tizen 4.0-8.x | As above, but WebRTC and WHEP go through Herald’s own bridge where the TV has no browser engine, with `fallback.push` as backup. Reports `camera_crop_v1: false`, so `streams[].crop` is ignored. |
 | LG webOS | Direct streams, WebRTC, WHEP, `push`, MJPEG and snapshots. Camera framing (`camera_crop_v1`). |
+
+### Camera playback on LG webOS
+
+If a camera appears black or interrupts a show, try **Protect current playback**. In **Settings → Devices & services → Herald**, open **Configure → TV settings → Camera playback (webOS)** for that TV.
+
+- **Automatic** tries video first when available. A timed alert can switch to **Backup view** if video never starts or freezes. **Last seen** marks a still.
+- **Protect current playback** uses JPEG push, MJPEG or snapshots without opening a video decoder. If no image source works, the action fails. Some apps may still pause or hide the alert.
+- **Prefer video quality** tries video even if Automatic has learned to start with images. A backup can still take over.
+
+Saved Home Assistant tours use each TV’s playback setting. For one `herald.show_card` or `herald.show_monitor` action, set `webos_playback` to `auto`, `protect` or `quality` alongside `entity_id`. With `protect`, use a camera entity or image source. Direct video URLs and video-only transports are rejected.
+
+```yaml
+action: herald.show_card
+data:
+  entity_id: notify.living_room_tv
+  id: front_door
+  title: Front door
+  webos_playback: protect
+  video:
+    camera: camera.front_door
+  style:
+    duration: 12
+```
+
+**Adaptive image recovery** is off by default. Turn it on to let Automatic start a camera with images after two video failures with a working backup on this TV. It can try video again after 30 minutes. History expires after six hours, clears on restart and can be reset in **Camera playback (webOS)**.
+
+Alerts, monitors and tours share **two push feeds per TV**, each limited to two minutes per attempt. A backup can wait up to 15 seconds for a free slot. Set `max: 2` to page through a wall, or `max: 1` if another alert needs a feed. For longer views or more feeds at once, use `mjpeg:` or `snapshot:` URLs the TV can reach. [Compare routes on your TV](#test-a-camera-on-one-tv).
 
 ### rtsps cameras
 
@@ -304,7 +334,7 @@ If the TV can’t reach the camera, set `transport: webrtc` so Home Assistant re
 - **WebRTC stuck on a still.** A small UDP buffer (`rmem_max`) drops large keyframes. Lower the bitrate or put a lighter substream first. Slow local WHEP: see [local WebRTC startup](#local-webrtc-startup).
 - **Missing H.264 or H.265 setup** (`sprop-parameter-sets`, common on Reolink NVR and go2rtc). Herald reads it from the video, waiting up to 10 seconds for a keyframe outside `timeout`, until a restart or failure. Check `last_camera` → `rtsp_setup`. If the video lacks it too, copy the stream in go2rtc (`front_fixed: ffmpeg:front#video=copy` under `go2rtc` → `streams` in Frigate); this also fixes malformed setup with go2rtc before 1.10.0.
 - **Missing audio.** Herald retries muted and drops incomplete AAC tracks. Muted cards skip the audio request to Frigate’s WebRTC provider.
-- **Backup view.** On 0.7.3+, a timed `herald.show_card` camera entity that loses its direct stream before the first frame tries Home Assistant’s MJPEG once and shows **Backup view**. Unlimited sticky cards, monitors and explicit transports skip it.
+- **Backup view.** Timed camera alerts on Android TV can try Home Assistant MJPEG if a direct stream fails before the first frame. On [LG webOS](#camera-playback-on-lg-webos), a backup can also take over after video freezes. If the backup fails, choose **Retry** when available or send a new alert.
 
 </details>
 
@@ -336,7 +366,7 @@ In Home Assistant, set `logger.set_level` `custom_components.herald.camera_perfo
 
 ### Viewing modes
 
-A Pro TV (`0.11.2`, Samsung `0.4.1`, LG `0.2.2` with integration `0.11.2`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
+A Pro TV (`0.11.3`, Samsung `0.4.1`, LG `0.2.3` with integration `0.11.3`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
 
 1. On the TV, open **Display → Viewing mode** (Android TV and Fire TV) or **Settings → Display · Viewing mode** (Samsung Tizen and LG webOS). Choose Cinema, Gaming, Night or Guest for a manual switch. Normal restores ordinary behavior. Auto uses the first matching rule after a two-second delay. You can match a local time range, a supported app ID, playback, a source key or a presence key. Guest is always deliberate.
 2. For playback-aware delivery, check the current signal. Android’s Remote shortcut edition can use native playback when Notification Access and the player allow it. Standard, Google Play, Fire TV Standard, Samsung Tizen and LG webOS use the explicit Home Assistant signal below (or manual mode selection) without needing TV sensing permissions. Never assume an active HDMI input or silence means pause.

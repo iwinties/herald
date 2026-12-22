@@ -745,6 +745,20 @@ async def exercise(hass, a, b, root):
         assert dict(entry.options) == original_options
         print("PASS camera check opens one target, ignores unrelated playback and returns a private timing summary")
 
+        # A wall tile can share a monitor ID with a later single-feed test.
+        from custom_components.herald.support import CameraEvents
+
+        summary = CameraEvents()
+        obs = camera_test.Observation()
+        image = {"type": "card.media", "id": "porch", "kind": "image", "state": "shown"}
+        for index, state in enumerate(("shown", "failed")):
+            tile = {**image, "stream_index": index, "state": state, "ms": 12, "seq": index + 1}
+            obs.record(tile)
+            summary.record(tile)
+        assert not summary.pending and obs.still_ms is None and obs.preview == "not_requested"
+        obs.record({**image, "ms": 98})
+        assert obs.still_ms == 98
+
         obs = camera_test.Observation()
         assert "No video" in obs.report("webrtc", False)["outcome"]
         obs.record({**event, "ms": -1, "state": "failed", "failure": "private_check"})
@@ -2272,6 +2286,7 @@ async def exercise(hass, a, b, root):
         print("PASS overlapping Quick Controls labels, ADB updates, ADB recovery, and Pro submits preserve concurrent offline_warnings_enabled")
         await starter_checks(hass, b, entry, await extra_box())
         await diagnostics_v1_checks(hass, b, entry, await extra_box())
+        await guided_camera_test_checks(hass, b, entry)
     finally:
         logging.getLogger().removeHandler(handler)
         await stack.aclose()
@@ -3223,6 +3238,477 @@ async def diagnostics_v1_checks(hass, tv, entry, extra_tv):
         box.remote_keys = saved_remote_keys
         box.camera_prepare = saved_cam_prep
         box.push_stream_stats = saved_ps_stats
+        await box.async_refresh()
+
+
+async def guided_camera_test_checks(hass, tv, entry):
+    import asyncio
+    from custom_components.herald import camera_test, config_flow
+
+    box = entry.runtime_data
+    manager = hass.config_entries.options
+    saved_transports = tv.flags.get("video_transports")
+    saved_edition = tv.flags.get("edition")
+    saved_push = tv.flags.get("stream_push_v1")
+    saved_diag_flag = tv.flags.get("diagnostics_v1")
+    saved_diag_attempts = list(tv.diagnostics_attempts)
+    saved_options = dict(entry.options)
+    saved_last = box.last_camera_test
+
+    def _route_values(form):
+        for key, validator in form["data_schema"].schema.items():
+            if getattr(key, "schema", None) == "route":
+                return [opt["value"] for opt in validator.config["options"]]
+        raise AssertionError(f"route selector missing: {form}")
+
+    try:
+        # 1. Capability-filtered routes on non-webOS TVs: legacy Android without video_transports
+        #    hides software/mjpeg/push/snapshot/compare; Android 0.7.1+ adds software/mjpeg; Tizen omits software.
+        tv.flags.pop("video_transports", None)
+        tv.flags["edition"] = "remote_shortcut"
+        await box.async_refresh()
+        f1 = await manager.async_init(entry.entry_id)
+        form1 = await manager.async_configure(f1["flow_id"], {"next_step_id": "camera_test"})
+        assert _route_values(form1) == ["auto", "stream", "webrtc"], _route_values(form1)
+        manager.async_abort(f1["flow_id"])
+        assert await camera_test.run(hass, entry, "camera.private_check", None, "software") is None
+
+        tv.flags["video_transports"] = ["direct", "webrtc", "mjpeg"]
+        await box.async_refresh()
+        f2 = await manager.async_init(entry.entry_id)
+        form2 = await manager.async_configure(f2["flow_id"], {"next_step_id": "camera_test"})
+        assert _route_values(form2) == ["auto", "stream", "software", "webrtc", "mjpeg"], _route_values(form2)
+        manager.async_abort(f2["flow_id"])
+
+        tv.flags["edition"] = "tizen"
+        tv.flags["video_transports"] = ["direct", "webrtc", "push", "mjpeg", "snapshot"]
+        tv.flags["stream_push_v1"] = True
+        await box.async_refresh()
+        f3 = await manager.async_init(entry.entry_id)
+        form3 = await manager.async_configure(f3["flow_id"], {"next_step_id": "camera_test"})
+        tizen_routes = _route_values(form3)
+        assert "software" not in tizen_routes and "compare" not in tizen_routes, tizen_routes
+        assert tizen_routes == ["auto", "stream", "webrtc", "push", "mjpeg", "snapshot"], tizen_routes
+        manager.async_abort(f3["flow_id"])
+
+        # 2. Diagnostics-detected freeze marks route degraded/froze and does not record a clean last_camera_test.
+        tv.flags["edition"] = "remote_shortcut"
+        tv.flags["diagnostics_v1"] = True
+        tv.diagnostics_attempts = [
+            {
+                "seq": 50, "mode": "card", "transport": "direct", "engine": "exoplayer",
+                "outcome": "ended", "furthest_stage": "first_frame",
+                "freezes": 2, "stalls": 1, "stages_ms": {"start": 0, "first_frame": 340, "stall": 1500},
+            }
+        ]
+        await box.async_refresh()
+        box.last_camera_test = "Previous clean test"
+        hass.states.async_set("camera.private_check", "idle")
+        before_frz = len(tv.seen("POST", "cards"))
+        with patch.object(camera_test.services.webrtc, "resolve", return_value={"url": "rtsp://hidden.invalid/frz"}):
+            task = asyncio.create_task(camera_test.run(hass, entry, "camera.private_check", None))
+            await until(lambda: len(tv.seen("POST", "cards")) == before_frz + 1)
+            cid = tv.seen("POST", "cards")[-1]["id"]
+            hass.bus.async_fire("herald_event", {
+                "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                "kind": "video", "state": "playing", "ms": 340, "diagnostic_seq": 50,
+            })
+            hass.bus.async_fire("herald_event", {"entry_id": entry.entry_id, "id": cid, "type": "card.ended"})
+            frz_res = await task
+        assert "froze" in frz_res["outcome"].lower(), frz_res
+        assert box.last_camera_test == "Previous clean test"
+
+        # 3. Single-test abort dismisses the active card via DELETE /v1/cards/<id>.
+        before_ab = len(tv.seen("POST", "cards"))
+        with patch.object(camera_test.services.webrtc, "resolve", return_value={"url": "rtsp://hidden.invalid/ab"}):
+            ab = await manager.async_init(entry.entry_id)
+            afid = ab["flow_id"]
+            await manager.async_configure(afid, {"next_step_id": "camera_test"})
+            await manager.async_configure(afid, {"camera": "camera.private_check"})
+            await until(lambda: len(tv.seen("POST", "cards")) == before_ab + 1)
+            ab_card = tv.seen("POST", "cards")[-1]
+            manager.async_abort(afid)
+            await hass.async_block_till_done()
+        await until(lambda: len(tv.seen("DELETE", f"cards/{ab_card['id']}")) == 1)
+
+        # 4. Stale flow results (run_id mismatch) are discarded cleanly instead of rendering old data.
+        stale_flow = config_flow.SpeakerOptions()
+        stale_flow.hass = hass
+        stale_flow.handler = entry.entry_id
+        stale_flow._camera_run_seq = 2
+        stale_flow._camera_result_run_id = 1
+        stale_flow._camera_check_kind = "compare"
+        stale_flow._camera_result = {"routes": [], "skipped": [], "truncated": False}
+        stale_view = await stale_flow.async_step_camera_compare_result(None)
+        assert stale_view["step_id"] == "camera_unavailable", stale_view
+
+        # 5. Bounded total timeout stops sequential comparison cleanly and leaves options untouched.
+        tv.flags["edition"] = "webos"
+        tv.flags["video_transports"] = ["direct", "webrtc", "push", "mjpeg", "snapshot", "fallback"]
+        await box.async_refresh()
+        saved_total = camera_test.COMPARE_TOTAL_TIMEOUT
+        saved_wait = camera_test.COMPARE_WAIT_TIMEOUT
+        try:
+            camera_test.COMPARE_TOTAL_TIMEOUT = 0.01
+            camera_test.COMPARE_WAIT_TIMEOUT = 0.05
+            with patch.object(camera_test.services.webrtc, "resolve", return_value={"url": "rtsp://hidden.invalid/cap"}):
+                before_cap = len(tv.seen("POST", "cards"))
+                cap_res = await camera_test.compare(hass, entry, "camera.private_check", None)
+                assert cap_res is not None and cap_res["truncated"] is True, cap_res
+                assert len(tv.seen("POST", "cards")) <= before_cap + 1
+                formatted = camera_test.format_comparison(cap_res)
+                assert "Stopped early" in formatted["summary"], formatted["summary"]
+                assert "hidden.invalid" not in formatted["summary"]
+                assert "private_check" not in formatted["summary"]
+        finally:
+            camera_test.COMPARE_TOTAL_TIMEOUT = saved_total
+            camera_test.COMPARE_WAIT_TIMEOUT = saved_wait
+
+        # 6. Translations load cleanly for new camera comparison & confirmation keys in en and de.
+        en_tr = await translation.async_get_translations(hass, "en", "options", ["herald"])
+        de_tr = await translation.async_get_translations(hass, "de", "options", ["herald"])
+        for key in (
+            "component.herald.options.progress.comparing_camera",
+            "component.herald.options.step.camera_compare_result.title",
+            "component.herald.options.step.camera_compare_result.description",
+            "component.herald.options.step.camera_compare_result.data.overlay_visible",
+            "component.herald.options.step.camera_compare_result.data.playback_continued",
+            "component.herald.options.step.camera_compare_result.data.next_action",
+            "component.herald.options.step.camera_result.data.overlay_visible",
+        ):
+            assert key in en_tr and key in de_tr, key
+            assert en_tr[key] != de_tr[key], (key, en_tr[key])
+
+        # 7. Incomplete observations (timed out after first frame or working backup without card.ended)
+        #    are clearly reported, retain timings and failure/freeze details, and never win recommendations,
+        #    while normal completion and interrupted tests behave cleanly.
+        obs_first_to = camera_test.Observation()
+        obs_first_to.record({
+            "type": "card.media", "kind": "video", "state": "playing", "ms": 500,
+        })
+        obs_first_to.timed_out = True
+        assert obs_first_to.incomplete is True
+        assert obs_first_to.status_code() == "incomplete"
+        rep_first_to = obs_first_to.report("webrtc", True)
+        assert rep_first_to["timing"] == "500 ms"
+        assert "The test timed out." in rep_first_to["outcome"], rep_first_to
+        assert "\u2014" not in rep_first_to["outcome"]
+
+        obs_backup_to = camera_test.Observation()
+        obs_backup_to.record({
+            "type": "card.media", "kind": "video", "state": "failed", "failure": "no_picture",
+        })
+        obs_backup_to.record({
+            "type": "card.media", "kind": "video", "state": "playing", "ms": 900, "fallback": "no_picture",
+        })
+        obs_backup_to.timed_out = True
+        assert obs_backup_to.incomplete is True
+        assert obs_backup_to.backup_started is True
+        assert obs_backup_to.recovered_on_backup is False
+        assert obs_backup_to.status_code() == "incomplete"
+        rep_backup_to = obs_backup_to.report("webrtc", True)
+        assert rep_backup_to["timing"] == "900 ms" and "attempted" in rep_backup_to["backup"]
+        assert "main feed failed" in rep_backup_to["outcome"] and "backup" in rep_backup_to["outcome"]
+        assert "The test timed out." in rep_backup_to["outcome"], rep_backup_to
+
+        obs_stall_to = camera_test.Observation()
+        obs_stall_to.record({"type": "card.media", "kind": "video", "state": "playing", "ms": 420})
+        obs_stall_to.record({
+            "type": "card.media", "kind": "video", "state": "stalled", "after_first_frame": True,
+        })
+        obs_stall_to.timed_out = True
+        assert obs_stall_to.status_code() == "failed"
+        assert obs_stall_to.froze is True and obs_stall_to.first_ms == 420 and obs_stall_to.failure_reason == "stall"
+        rep_stall_to = obs_stall_to.report("webrtc", True)
+        assert "froze" in rep_stall_to["outcome"].lower() and "The test timed out." in rep_stall_to["outcome"]
+
+        obs_fail_before_to = camera_test.Observation()
+        obs_fail_before_to.record({
+            "type": "card.media", "kind": "video", "state": "failed", "failure": "decode",
+        })
+        obs_fail_before_to.timed_out = True
+        assert obs_fail_before_to.status_code() == "failed" and obs_fail_before_to.failure_reason == "decode"
+        rep_fail_before = obs_fail_before_to.report("direct", False)
+        assert "before the first frame" in rep_fail_before["outcome"] and "The test timed out." in rep_fail_before["outcome"]
+
+        obs_diag_frz_to = camera_test.Observation()
+        obs_diag_frz_to.record({"type": "card.media", "kind": "video", "state": "playing", "ms": 500})
+        obs_diag_frz_to.apply_diagnostics({"freezes": 2, "stalls": 1, "stages_ms": {"first_frame": 500, "stall": 1500}}, None)
+        obs_diag_frz_to.timed_out = True
+        assert obs_diag_frz_to.status_code() == "incomplete"
+        assert obs_diag_frz_to.froze is True and obs_diag_frz_to.freeze_count == 2 and obs_diag_frz_to.stall_count == 1
+        assert "froze" in obs_diag_frz_to.report("direct", False)["outcome"].lower()
+        assert "The test timed out." in obs_diag_frz_to.report("direct", False)["outcome"]
+
+        obs_backup_frz_to = camera_test.Observation()
+        obs_backup_frz_to.record({"type": "card.media", "kind": "video", "state": "failed", "failure": "timeout"})
+        obs_backup_frz_to.record({"type": "card.media", "kind": "video", "state": "playing", "ms": 850, "fallback": "timeout"})
+        obs_backup_frz_to.apply_diagnostics(None, {"freezes": 1, "stalls": 0})
+        obs_backup_frz_to.timed_out = True
+        assert obs_backup_frz_to.status_code() == "incomplete"
+        assert obs_backup_frz_to.backup_froze is True and obs_backup_frz_to.recovered_on_backup is False
+        assert "The test timed out." in obs_backup_frz_to.report("webrtc", True)["outcome"]
+
+        obs_normal_ok = camera_test.Observation()
+        obs_normal_ok.record({"type": "card.media", "kind": "video", "state": "playing", "ms": 500})
+        obs_normal_ok.record({"type": "card.ended"})
+        assert obs_normal_ok.incomplete is False and obs_normal_ok.status_code() == "ok"
+        assert "timed out" not in obs_normal_ok.report("webrtc", True)["outcome"].lower()
+
+        obs_normal_backup = camera_test.Observation()
+        obs_normal_backup.record({"type": "card.media", "kind": "video", "state": "failed", "failure": "no_picture"})
+        obs_normal_backup.record({"type": "card.media", "kind": "video", "state": "playing", "ms": 900, "fallback": "no_picture"})
+        obs_normal_backup.record({"type": "card.ended"})
+        assert obs_normal_backup.incomplete is False and obs_normal_backup.recovered_on_backup is True
+        assert obs_normal_backup.status_code() == "degraded"
+
+        # _pick_best_routes excludes incomplete rows from both clean (video and decoder-free) and fallback paths.
+        incomplete_rows = [
+            {"route": "webrtc", "label": "WebRTC through Home Assistant", "status": "incomplete", "timing": "500 ms", "timed_out": True, "incomplete": True},
+            {"route": "push", "label": "Push stream through Home Assistant", "status": "incomplete", "timing": "310 ms", "timed_out": True, "incomplete": True},
+            {"route": "auto", "label": "Automatic", "status": "incomplete", "timing": "900 ms", "backup": True, "recovered_on_backup": False, "backup_froze": False, "timed_out": True, "incomplete": True},
+            {"route": "stream", "label": "Direct stream", "status": "ok", "timing": "200 ms", "timed_out": True},
+            {"route": "mjpeg", "label": "MJPEG through Home Assistant", "status": "ok", "timing": "250 ms", "incomplete": True},
+            {"route": "hls", "label": "HLS through Home Assistant", "status": "degraded", "recovered_on_backup": True, "backup_froze": False, "timed_out": True, "timing": "700 ms"},
+        ]
+        assert camera_test._pick_best_routes(incomplete_rows) == (None, None)
+        sugg_inc = camera_test.suggest_route(incomplete_rows, overlay_visible="yes", playback_continued="yes")
+        assert "No test finished successfully" in sugg_inc and "\u2014" not in sugg_inc and ";" not in sugg_inc, sugg_inc
+        sugg_inc_pb = camera_test.suggest_route(incomplete_rows, overlay_visible="yes", playback_continued="no")
+        assert "no decoder-free route" in sugg_inc_pb.lower()
+        sugg_inc_vis = camera_test.suggest_route(incomplete_rows, overlay_visible="no", playback_continued="yes")
+        assert "overlay was not visible" in sugg_inc_vis, sugg_inc_vis
+
+        completed_backup_row = {
+            "route": "auto", "label": "Automatic", "status": "degraded",
+            "recovered_on_backup": True, "backup_froze": False, "timing": "900 ms",
+            "timed_out": False, "incomplete": False,
+        }
+        assert camera_test._pick_best_routes([*incomplete_rows, completed_backup_row]) == (completed_backup_row, None)
+        completed_df_row = {
+            "route": "snapshot", "label": "Snapshot stream through Home Assistant",
+            "status": "ok", "timing": "620 ms", "timed_out": False, "incomplete": False,
+        }
+        assert camera_test._pick_best_routes([*incomplete_rows, completed_df_row]) == (completed_df_row, completed_df_row)
+
+        # Live async checks: non-webOS run, webOS run_route, sequential compare, and interrupted tests.
+        saved_single_wait = camera_test.SINGLE_WAIT_TIMEOUT
+        saved_cmp_wait = camera_test.COMPARE_WAIT_TIMEOUT
+        saved_cmp_total = camera_test.COMPARE_TOTAL_TIMEOUT
+        try:
+            # (7a) Non-webOS run() missing card.ended after first frame: dismisses card, keeps timing,
+            #      does not overwrite last_camera_test.
+            tv.flags["edition"] = "remote_shortcut"
+            tv.flags["video_transports"] = ["direct", "webrtc", "mjpeg"]
+            await box.async_refresh()
+            box.last_camera_test = "Previous clean android test"
+            camera_test.SINGLE_WAIT_TIMEOUT = 0.12
+            listeners_before = hass.bus.async_listeners().get("herald_event", 0)
+            before_n = len(tv.seen("POST", "cards"))
+            with patch.object(camera_test.services.webrtc, "resolve", return_value={"url": "rtsp://hidden.invalid/noend"}):
+                task = asyncio.create_task(camera_test.run(hass, entry, "camera.private_check", None))
+                await until(lambda: len(tv.seen("POST", "cards")) == before_n + 1)
+                c_noend = tv.seen("POST", "cards")[-1]
+                hass.bus.async_fire("herald_event", {
+                    "entry_id": entry.entry_id, "id": c_noend["id"], "type": "card.media",
+                    "kind": "video", "state": "playing", "ms": 500,
+                })
+                rep_noend = await task
+            assert rep_noend is not None and rep_noend["timing"] == "500 ms", rep_noend
+            assert "The test timed out." in rep_noend["outcome"], rep_noend
+            assert box.last_camera_test == "Previous clean android test"
+            assert len(tv.seen("DELETE", f"cards/{c_noend['id']}")) == 1
+            assert hass.bus.async_listeners().get("herald_event", 0) == listeners_before
+
+            # (7b) webOS single run_route() missing card.ended after first frame.
+            tv.flags["edition"] = "webos"
+            tv.flags["video_transports"] = ["direct", "webrtc", "push", "mjpeg", "snapshot", "fallback"]
+            tv.flags["stream_push_v1"] = True
+            tv.flags["diagnostics_v1"] = True
+            await box.async_refresh()
+            before_ws = len(tv.seen("POST", "cards"))
+            with patch.object(camera_test.services.webrtc, "resolve", return_value={"webrtc": {"camera": "camera.private_check", "ice_servers": []}}):
+                task = asyncio.create_task(camera_test.run_route(hass, entry, "camera.private_check", None, "webrtc"))
+                await until(lambda: len(tv.seen("POST", "cards")) == before_ws + 1)
+                c_ws = tv.seen("POST", "cards")[-1]
+                hass.bus.async_fire("herald_event", {
+                    "entry_id": entry.entry_id, "id": c_ws["id"], "type": "card.media",
+                    "kind": "video", "state": "playing", "ms": 500,
+                })
+                row_ws = await task
+            assert row_ws is not None and row_ws["status"] == "incomplete", row_ws
+            assert row_ws["timed_out"] is True and row_ws["incomplete"] is True
+            assert row_ws["first_ms"] == 500 and row_ws["timing"] == "500 ms"
+            assert row_ws["reason"] == "test timed out"
+            assert len(tv.seen("DELETE", f"cards/{c_ws['id']}")) == 1
+            single_fmt = camera_test.format_single_webos(row_ws, overlay_visible="yes", playback_continued="yes")
+            assert sorted(single_fmt) == sorted(["outcome", "preparation", "still", "timing", "transport", "backup", "previous"])
+            assert single_fmt["timing"] == "500 ms"
+            assert "The test timed out." in single_fmt["outcome"]
+            assert "No test finished successfully" in single_fmt["outcome"], single_fmt["outcome"]
+            assert "\u2014" not in single_fmt["outcome"]
+
+            # (7c) Sequential compare(): incomplete after backup, incomplete after first frame,
+            #      failed+froze missing end, incomplete decoder-free, and normal completion on mjpeg.
+            tv.diagnostics_attempts = [
+                {
+                    "seq": 60, "mode": "card", "transport": "webrtc", "engine": "webview",
+                    "outcome": "failed_before_frame", "furthest_stage": "track", "failure_reason": "no_picture",
+                    "stages_ms": {"start": 0, "track": 400},
+                },
+                {
+                    "seq": 61, "mode": "card", "transport": "mjpeg", "engine": "mjpeg",
+                    "outcome": "playing", "fallback_from": "webrtc", "furthest_stage": "first_frame",
+                    "stages_ms": {"start": 0, "first_frame": 900}, "codec": "mjpeg", "width": 640, "height": 360,
+                },
+                {
+                    "seq": 62, "mode": "card", "transport": "direct", "engine": "hls",
+                    "outcome": "stall", "furthest_stage": "first_frame", "failure_reason": "timeout",
+                    "freezes": 2, "stalls": 1, "stages_ms": {"start": 0, "first_frame": 420, "stall": 1300},
+                },
+            ]
+
+            async def fake_cmp_resolve(hass_arg, entity_id, transport="auto", *args, **kwargs):
+                if transport in ("auto", "webrtc"):
+                    return {"webrtc": {"camera": entity_id, "ice_servers": []}}
+                if transport == "stream":
+                    return {"url": "rtsp://admin:SENTINEL-T07@192.0.2.88/private_check"}
+                if transport == "push":
+                    return {"push": {"camera": entity_id}}
+                if transport == "mjpeg":
+                    return {"mjpeg": "http://127.0.0.1:8123/api/camera_proxy_stream/private_check?authSig=SENTINEL-T07"}
+                if transport == "snapshot":
+                    return {"snapshot": "http://127.0.0.1:8123/api/camera_proxy/private_check?authSig=SENTINEL-T07"}
+                raise AssertionError(f"unexpected transport {transport!r}")
+
+            camera_test.COMPARE_WAIT_TIMEOUT = 0.12
+            camera_test.COMPARE_TOTAL_TIMEOUT = 20.0
+            base_c = len(tv.seen("POST", "cards"))
+            with patch.object(camera_test.services.webrtc, "resolve", side_effect=fake_cmp_resolve):
+                cmp_task = asyncio.create_task(camera_test.compare(hass, entry, "camera.private_check", None))
+                # Only MJPEG and snapshot report a normal end. Each missing end
+                # should dismiss that card before moving on to the next route.
+                trials = [
+                    ("auto", [
+                        dict(state="failed", failure="no_picture", diagnostic_seq=60),
+                        dict(state="playing", ms=900, fallback="no_picture", diagnostic_seq=61),
+                    ]),
+                    ("webrtc", [dict(state="playing", ms=500)]),
+                    ("stream", [
+                        dict(state="playing", ms=420, diagnostic_seq=62),
+                        dict(state="stalled", after_first_frame=True, diagnostic_seq=62),
+                    ]),
+                    ("push", [dict(state="playing", ms=310)]),
+                    ("mjpeg", [dict(state="playing", ms=610)]),
+                    ("snapshot", [dict(state="failed", failure="decode")]),
+                ]
+                for offset, (route, events) in enumerate(trials, 1):
+                    await until(lambda: len(tv.seen("POST", "cards")) == base_c + offset)
+                    cid = tv.seen("POST", "cards")[-1]["id"]
+                    identity = {"entry_id": entry.entry_id, "id": cid}
+                    for event in events:
+                        hass.bus.async_fire("herald_event", {
+                            **identity, "type": "card.media", "kind": "video", **event,
+                        })
+                    if route in ("mjpeg", "snapshot"):
+                        hass.bus.async_fire("herald_event", {**identity, "type": "card.ended"})
+                    else:
+                        await until(lambda: len(tv.seen("DELETE", f"cards/{cid}")) == 1)
+                cmp_res = await cmp_task
+
+            assert cmp_res is not None and cmp_res["truncated"] is False, cmp_res
+            by_route = {r["route"]: r for r in cmp_res["routes"]}
+            assert by_route["auto"]["status"] == "incomplete" and by_route["auto"]["recovered_on_backup"] is False
+            assert by_route["auto"]["first_ms"] == 900 and by_route["auto"]["stage"] == "track"
+            assert by_route["auto"]["reason_code"] == "no_picture" and "mjpeg, 640x360" in by_route["auto"]["backup_text"]
+            assert by_route["webrtc"]["status"] == "incomplete" and by_route["webrtc"]["first_ms"] == 500
+            assert by_route["stream"]["status"] == "failed" and by_route["stream"]["froze"] is True
+            assert by_route["stream"]["first_ms"] == 420 and by_route["stream"]["freeze_count"] == 2 and by_route["stream"]["stall_count"] == 1
+            assert by_route["stream"]["timed_out"] is True and by_route["stream"]["stage"] == "first_frame"
+            assert by_route["push"]["status"] == "incomplete" and by_route["push"]["first_ms"] == 310
+            assert by_route["mjpeg"]["status"] == "ok" and by_route["mjpeg"]["first_ms"] == 610 and by_route["mjpeg"]["incomplete"] is False
+            assert by_route["snapshot"]["status"] == "failed" and by_route["snapshot"]["reason_code"] == "decode"
+
+            best_tv, best_df = camera_test._pick_best_routes(cmp_res["routes"])
+            assert best_tv is by_route["mjpeg"] and best_df is by_route["mjpeg"], (best_tv, best_df)
+            without_mjpeg = [r for r in cmp_res["routes"] if r["route"] != "mjpeg"]
+            assert camera_test._pick_best_routes(without_mjpeg) == (None, None)
+
+            cmp_fmt = camera_test.format_comparison(cmp_res, overlay_visible="yes", playback_continued="yes")
+            assert "Incomplete" in cmp_fmt["summary"] and "Recovered on backup" not in cmp_fmt["summary"], cmp_fmt["summary"]
+            assert "900 ms" in cmp_fmt["summary"] and "stage: track" in cmp_fmt["summary"]
+            assert "connected with no video frames" in cmp_fmt["summary"]
+            assert "500 ms" in cmp_fmt["summary"] and "420 ms" in cmp_fmt["summary"]
+            assert "freezes: 2, stalls: 1" in cmp_fmt["summary"] and "test timed out" in cmp_fmt["summary"]
+            assert "610 ms" in cmp_fmt["summary"]
+            assert "MJPEG through Home Assistant" in cmp_fmt["suggested"], cmp_fmt["suggested"]
+            assert "SENTINEL-T07" not in cmp_fmt["summary"] and "192.0.2.88" not in cmp_fmt["summary"] and "private_check" not in cmp_fmt["summary"]
+
+            # Cancellation and the overall deadline must release the active card
+            # even if the TV already reported a frame.
+            camera_test.SINGLE_WAIT_TIMEOUT = camera_test.COMPARE_WAIT_TIMEOUT = 10.0
+            for scenario in ("single", "compare", "deadline"):
+                camera_test.COMPARE_TOTAL_TIMEOUT = 0.15 if scenario == "deadline" else 20.0
+                before = len(tv.seen("POST", "cards"))
+                with patch.object(camera_test.services.webrtc, "resolve", side_effect=fake_cmp_resolve):
+                    check = (
+                        camera_test.run_route(hass, entry, "camera.private_check", None, "webrtc")
+                        if scenario == "single" else
+                        camera_test.compare(hass, entry, "camera.private_check", None)
+                    )
+                    pending = asyncio.create_task(check)
+                    await until(lambda: len(tv.seen("POST", "cards")) == before + 1)
+                    cid = tv.seen("POST", "cards")[-1]["id"]
+                    hass.bus.async_fire("herald_event", {
+                        "entry_id": entry.entry_id, "id": cid, "type": "card.media",
+                        "kind": "video", "state": "playing", "ms": 450,
+                    })
+                    await hass.async_block_till_done()
+                    if scenario == "deadline":
+                        interrupted = await pending
+                        assert interrupted["truncated"] and interrupted["routes"], interrupted
+                        assert all(
+                            r["status"] == "timeout" and r["timed_out"] and r["incomplete"]
+                            for r in interrupted["routes"]
+                        )
+                        assert camera_test._pick_best_routes(interrupted["routes"]) == (None, None)
+                    else:
+                        pending.cancel()
+                        try:
+                            await pending
+                        except asyncio.CancelledError:
+                            pass
+                        else:
+                            raise AssertionError(f"{scenario} ignored cancellation")
+                assert len(tv.seen("DELETE", f"cards/{cid}")) == 1
+                assert len(tv.seen("POST", "cards")) == before + 1
+                assert hass.bus.async_listeners().get("herald_event", 0) == listeners_before
+        finally:
+            camera_test.SINGLE_WAIT_TIMEOUT = saved_single_wait
+            camera_test.COMPARE_WAIT_TIMEOUT = saved_cmp_wait
+            camera_test.COMPARE_TOTAL_TIMEOUT = saved_cmp_total
+
+        assert dict(entry.options) == saved_options
+        print("PASS capability-filtered routes, freeze detection, abort cleanup, stale discard, bounded timeout, incomplete exclusion and translations")
+    finally:
+        tv.diagnostics_attempts = saved_diag_attempts
+        if saved_transports is None:
+            tv.flags.pop("video_transports", None)
+        else:
+            tv.flags["video_transports"] = saved_transports
+        if saved_edition is None:
+            tv.flags.pop("edition", None)
+        else:
+            tv.flags["edition"] = saved_edition
+        if saved_push is None:
+            tv.flags.pop("stream_push_v1", None)
+        else:
+            tv.flags["stream_push_v1"] = saved_push
+        if saved_diag_flag is None:
+            tv.flags.pop("diagnostics_v1", None)
+        else:
+            tv.flags["diagnostics_v1"] = saved_diag_flag
+        box.last_camera_test = saved_last
         await box.async_refresh()
 
 

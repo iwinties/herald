@@ -22,9 +22,10 @@ Herald Companion for Android mirrors chosen Google Home notifications onto your 
 3. Tap **Add** and choose **Google Home** (`com.google.android.apps.chromecast.app`).
 4. Pick your **Target TV** and **Privacy mode**:
    - **Preset only** for shared family screens (shows your fixed title and message).
-   - **Title only** or **Title and message** when you want the camera or room name on screen.
+   - **Title only** or **Title & message** when you want the camera or room name on screen. **Title & message** shows the whole message with Herald Complete, or the title and the first 10 characters without it.
 5. Narrow alerts using **Android notification channels** (observed automatically once notifications arrive) or **Include keywords** such as `doorbell, person, package`.
 6. Choose a **TV Category** (such as `doorbell`, `camera`, or `alarm`) and an optional **TV Look** so doorbell rings look and sound distinct from deliveries or motion alerts.
+7. With Herald Complete and **Title & message**, turn on **Include the alert's picture** to show the snapshot that comes with a camera alert.
 
 ## Apple Home alerts on your TV (iOS Companion + Shortcuts)
 
@@ -36,6 +37,8 @@ iOS does not allow third-party apps to read your notification center globally in
 2. Tap **Start from a template -> Doorbell** (or **Home camera**), then choose your target TV, privacy mode, TV Category (for example `doorbell`), optional Look, and keyword filters.
 3. Open **Apple Shortcuts -> Automation -> + -> Notification**, select the **Home** app, and enable **Run Immediately**.
 4. Add Herald's **Forward a Phone Notification** action, select your Herald rule, and pass the *Notification* variable into *Notification Text*.
+
+A **Title & message** rule shows the whole notification with Herald Complete, or the title and the first 10 characters without it.
 
 ### Pop up a saved camera when your doorbell rings
 

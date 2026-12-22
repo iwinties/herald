@@ -212,6 +212,15 @@ show_card:
           description: Select one TV and a dedicated card ID. Call again to close just this view.
           selector:
             boolean: {}
+        webos_playback:
+          name: webOS playback mode
+          description: Override the LG webOS playback setting for this action.
+          selector:
+            select:
+              options:
+              - {label: Automatic, value: auto}
+              - {label: Protect current playback, value: protect}
+              - {label: Prefer video quality, value: quality}
     controls:
       name: Buttons and replies
       collapsed: true
@@ -1887,6 +1896,15 @@ show_monitor:
               options:
               - {label: Independent, value: independent}
               - {label: With HUD, value: hud}
+        webos_playback:
+          name: webOS playback mode
+          description: Override the LG webOS playback setting for this action.
+          selector:
+            select:
+              options:
+              - {label: Automatic, value: auto}
+              - {label: Protect current playback, value: protect}
+              - {label: Prefer video quality, value: quality}
     controls:
       name: Buttons and replies
       collapsed: true

@@ -4,7 +4,7 @@ import logging
 
 from homeassistant.helpers import issue_registry as ir
 
-from . import const
+from . import const, webos_playback
 from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,6 +60,7 @@ def on_card_media(hass, box, event: dict) -> None:
     try:
         if not isinstance(event, dict) or event.get("kind") != "video":
             return
+        webos_playback.on_card_media(box, event)
         card_id = event.get("id")
         if not isinstance(card_id, str) or card_id not in box.camera_cards:
             return

@@ -26,7 +26,7 @@ If the certificate changes, check the TV and pair again. If you lose your phone,
 <details>
 <summary>Which TV versions work with Companion?</summary>
 
-Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.11.2` on those devices, `0.4.1` on Samsung Tizen (Preview) or the `0.2.2` Overlay package on LG webOS (Preview).
+Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.11.3` on those devices, `0.4.1` on Samsung Tizen (Preview) or the `0.2.3` Overlay package on LG webOS (Preview).
 
 All three versions support photos, voice notes and shared cameras. Bluetooth alerts from an iPhone require Android 12 or later with Bluetooth LE advertising.
 
@@ -36,11 +36,11 @@ All three versions support photos, voice notes and shared cameras. Bluetooth ale
 
 - **Free** covers one TV, delivery status and the current reply.
 - **TV Pro** lets a Manager switch viewing modes, saved Quick Controls panels and camera tours on the TV.
-- **Herald Complete** adds the reply inbox, multi-TV sending and advanced mobile editing. Your role still controls what you can do on each TV.
+- **Herald Complete** adds the reply inbox, multi-TV sending, [fuller phone alerts](#forward-phone-alerts) and advanced mobile editing. Your role still controls what you can do on each TV.
 
 TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter always includes it. Pair the eligible TV or restore the purchase through the store where you bought it. Check your recipients before sending a saved draft.
 
-[Send from away](#send-from-away-and-check-replies) · [TV shortcuts](#switch-modes-panels-and-camera-tours) · [Share a camera](#share-a-camera-on-the-tv) · [Phone permissions](#what-a-phone-can-do) · [Troubleshooting](#troubleshooting) · [API](#local-api)
+[Send from away](#send-from-away-and-check-replies) · [TV shortcuts](#switch-modes-panels-and-camera-tours) · [Share a camera](#share-a-camera-on-the-tv) · [Phone alerts](#forward-phone-alerts) · [Phone permissions](#what-a-phone-can-do) · [Troubleshooting](#troubleshooting) · [API](#local-api)
 
 ## Send from away and check replies
 
@@ -49,15 +49,13 @@ TV Pro purchases before January 1, 2027 (00:00 UTC) include Complete. Supporter 
 3. In **TVs**, open the paired TV’s **Private VPN** settings (**Private VPN and replies** on Android). Enter that numeric address and port. Enable **Allow cellular for this address** only if you want to use mobile data. Choose **Test and save**. The phone checks the pinned certificate, TV identity and pairing role. Remove the private address here to stop trying it.
 4. Try a question with a reply button while away. Keep the app open. The phone tries the home address first when available. A changed certificate stops the request. If the outcome is uncertain, check the TV before sending again.
 
-The setting covers the whole pairing, including any Manager permissions and configured phone automations. It doesn’t install or configure a VPN. Android checks for an active VPN for the alternate address. iOS uses system routing and cannot confirm which VPN carried a request.
+This address applies to the whole pairing, including Manager controls and phone automations. Herald does not install a VPN (Android requires an active VPN for the alternate address; iOS uses system routing).
 
-**Send** shows results by TV. Acceptance means the TV took the request. **Shown** means Herald attached the card to the display. Neither proves someone read it. Older receivers may omit display confirmation. Checks pause in the background. Return while the card is still tracked and the TV still holds the result. There’s no background push or offline delivery queue.
+**Send** tracks delivery while the app is open (**Shown** means Herald attached the card; checks pause in the background, with no push or offline queue).
 
-**How many answers can I offer?** A new Free TV accepts two. A TV updated in place from the original Free version keeps four. Pro and Complete TVs accept four. The smallest limit on your selected TVs applies to the message. You can remove a choice, change the TVs or restore access and then send. If the TV is already showing a message, checking its reply stays Free.
+**How many answers can I offer?** New Free TVs accept two; TVs updated in place from Original Free, or with Pro or Complete, accept four. Multi-TV sends use the smallest limit among selected TVs (**Everyone** collects each TV’s answer; **First answer** keeps the first reply observed and clears the rest).
 
-With Herald Complete multi-TV sending, **Everyone** collects each TV’s answer. **First answer** keeps the first valid choice the phone observes and tries to clear the other active cards from that send. Two people can press before the phone checks, and an unreachable TV may keep its card. The order is the one the phone observes.
-
-Free includes private addresses, delivery status and the reply to your current message. **Reply inbox** requires Herald Complete. It lets you look back at earlier replies and optionally keep up to 20 answers per TV with a short preview and time. **Save replies on this phone** is off by default. If Complete ends, saved replies stay on the phone but remain hidden and saving pauses. You can still turn saving off to delete them. Restoring Complete restores access and resumes saving if it’s still enabled.
+Free includes private addresses, delivery status and the current reply. **Reply inbox** (Herald Complete) optionally keeps up to 20 answers per TV on-device (off by default; hidden and paused if Complete ends, and erased when you turn saving off or forget the TV).
 
 Prefer to send through the Home Assistant app? [Set up Message my TV](HOME_ASSISTANT.md#message-my-tv). Those messages use Home Assistant’s own permissions and phone notifications.
 
@@ -79,9 +77,7 @@ Save a **Movie** panel in Home Assistant under **Configure → Saved panels** fo
 
 ### Save a TV action
 
-The TV shortcuts button, saved actions and iOS share sheet need Companion 1.1.0 or later. If the update hasn’t reached your store yet, you can still switch modes, panels and tours from TV settings in Companion.
-
-With **Herald Complete** on your phone, tap **Save shortcut** beside Cinema. Choose a public label like “Movie Night” or keep the generic title. Saving makes no change on the TV. Save up to 24 shortcuts per phone. Each points to one TV and one action.
+Requires Companion 1.1.0 or later. With **Herald Complete** on your phone, tap **Save shortcut** beside Cinema and pick a public label like “Movie Night” (or keep the generic title). Saving makes no change on the TV. Save up to 24 shortcuts per phone, each bound to one TV and action.
 
 - **Widgets** on iOS 17+ and Android 8+ can use a saved shortcut. Add the TV action widget and choose Movie Night.
 - **iPhone and iPad** have three new Shortcuts actions. Try **Set Viewing Mode**, **Select TV Panel** or **Control Camera Tour**. Choose the matching TV and saved action. Name the shortcut to use it with Siri or assign it to the Action button. On iOS 18+, add **Run TV action** to Control Center. **Open TV shortcuts** opens setup.
@@ -116,6 +112,23 @@ herald -fsS -H @<(auth) -X DELETE "$box/v1/companion/cameras/porch"
 A phone with Manager access can search instead of typing an address. Choose the camera search in Herald Companion. The TV looks for ONVIF cameras, go2rtc, Frigate and MediaMTX for a few seconds and lists what answered. Enter the camera’s user name and password if it asks, test the stream and save the one you want. Nothing is added until you save it.
 
 The TV only contacts private addresses on your own network (`10.x`, `172.16` to `172.31` and `192.168`). Cameras on a guest network or another subnet may not answer the search. Enter their address instead.
+
+## Forward phone alerts
+
+Herald Companion can send alerts from chosen apps to one TV. Forwarding is off until you set it up. On Android, open **TVs → Phone alert forwarding**, allow Notification Access and add a rule for each app. On iPhone, a Shortcuts automation passes an alert to **Forward a Phone Notification**. [Google Home and Apple Home examples](GOOGLE_APPLE_HOME.md)
+
+Each rule has a privacy mode:
+
+- **Preset only** sends your own title and message, never the alert’s words. Use it on shared screens.
+- **Title only** sends the alert’s title.
+- **Title & message** also sends the message. With Herald Complete the TV shows all of it, and on Android a chat alert brings its latest messages with senders’ names. Without Complete the TV shows the title and the first 10 characters of the message.
+
+With Herald Complete, an Android rule has two more switches. Both start off.
+
+- **Include the alert’s picture** shows a doorbell or camera snapshot with **Title & message**. A TV that can’t show photos gets the text alone.
+- **Show the alert’s buttons** offers up to three of the alert’s own buttons, such as **Mark as read**, on Android 12 or later. A new Free TV shows two. Press one with the remote and the phone presses it on the alert once. Buttons that need typing, unlocking the phone or a call are left out.
+
+The phone checks every alert against your filters before it sends anything and skips sign-in codes. Everyone in the room can read what the TV shows. [What the phone sends](PRIVACY.md)
 
 ## iPhone alerts over Bluetooth
 

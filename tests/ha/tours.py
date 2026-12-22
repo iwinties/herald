@@ -2,7 +2,7 @@
 
 import asyncio
 from copy import deepcopy
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
@@ -222,6 +222,135 @@ async def exercise(hass, a, b, root):
     assert east.runtime_data.tours.snapshot()["items"] == [sample]
     assert before == len(a.seen("POST", "tours/run"))
     print("PASS reload restores camera references without opening streams or restarting a tour")
+
+    # LG webOS saved tours share prepare_monitor playback policy, adaptive recovery and per-page wall capacity.
+    from custom_components.herald import const as herald_const, webos_playback
+
+    box = east.runtime_data
+    hass.states.async_set("camera.yard", "idle")
+    push_transports = ["direct", "webrtc", "whep", "push", "mjpeg", "snapshot", "fallback"]
+    b.flags.update(b.policy(license="pro"), edition="webos", tours_v1=True, viewing_mode="normal",
+                   stream_push_v1=True, video_transports=list(push_transports))
+    await other.async_refresh()
+    wall_four = {**sample, "id": "yard_four", "mode": "wall", "max": 4, "preload": "on_demand"}
+    webos_items = [sample, wall_four, {**wall_four, "id": "yard_paged", "max": 2},
+                   {**wall_four, "id": "yard_two", "feeds": feeds[:2]},
+                   {**wall_four, "id": "yard_mixed", "feeds": ["camera.front", "camera.back", "camera.yard"]}]
+    await box.tours.save(box.tours.snapshot()["revision"], webos_items)
+    await other.tours.save(other.tours.snapshot()["revision"], webos_items)
+
+    def counts():
+        return len(a.seen("POST", "tours/run")), len(b.seen("POST", "tours/run"))
+
+    def set_webos(entry, mode, adaptive=False):
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, "webos_playback": mode, "webos_adaptive_recovery": adaptive}
+        )
+
+    async def stop_all(key):
+        for target, tv in ((x, a), (y, b)):
+            if tv.tours["active"]:
+                assert (await send("stop", target, key=key))[target]["ok"]
+        assert not box.webrtc and not push_stream.ensure(box) and not other.webrtc and not push_stream.ensure(other)
+
+    # Non-LG ignores webOS options; LG Protect selects push, enforces per-page wall capacity and refuses missing push.
+    set_webos(east, "protect")
+    set_webos(west, "protect")
+    with patch("homeassistant.components.camera.async_get_stream_source", new=AsyncMock(return_value="rtsp://fixture.invalid/cam")):
+        res = await send(targets=[x, y], key="watch_three", actor=owner.id)
+        assert res[x]["ok"] and res[y]["ok"], res
+        assert all(s.get("url") == "rtsp://fixture.invalid/cam" and "push" not in s for s in a.seen("POST", "tours/run")[-1]["monitor"]["streams"])
+        assert all("push" in s and "url" not in s and "webrtc" not in s for s in b.seen("POST", "tours/run")[-1]["monitor"]["streams"])
+        assert "camera." not in repr(b.seen("POST", "tours/run")[-1]) and len(other.push_streams) == 3 and not box.push_streams
+        await stop_all("watch_three")
+
+        before_counts = counts()
+        for targets in (y, [x, y], [y, x]):
+            rej = await send(targets=targets, key="yard_four")
+            assert rej[y]["ok"] is False and "Wall page 1" in rej[y]["error"] and "max: 2" in rej[y]["error"], rej
+            assert not isinstance(targets, list) or rej[x]["ok"] is False
+        assert counts() == before_counts
+
+        assert (await send(targets=x, key="yard_four"))[x]["ok"]
+        await stop_all("yard_four")
+        assert (await send(targets=[x, y], key="yard_paged"))[y]["ok"] and len(other.push_streams) == 3
+        assert b.seen("POST", "tours/run")[-1]["monitor"]["max"] == 2
+        await stop_all("yard_paged")
+        assert (await send(targets=y, key="yard_two"))[y]["ok"] and len(other.push_streams) == 2
+        # Each restart gets a new wire ID. Its two live feeds belong to the tour being replaced.
+        async def hold_feed(*args):
+            await asyncio.Event().wait()
+
+        with patch.object(push_stream, "_pump_stream", hold_feed):
+            previous = list(other.push_streams)
+            for token in previous:
+                push_stream.start_opened(other, {"token": token, "attempt": 1})
+            assert (await send(targets=y, key="yard_two"))[y]["ok"]
+            assert not set(previous).intersection(other.push_streams)
+        await stop_all("yard_two")
+
+        # Another alert fills a slot during preparation. Neither TV should start.
+        before_counts = counts()
+        with patch.object(push_stream, "used_slots", side_effect=[0, 1]):
+            raced = await send(targets=[y, x], key="yard_two")
+        assert "active push" in raced[y]["error"] and not raced[x]["ok"]
+        assert counts() == before_counts
+
+        before_counts = counts()
+        b.flags["video_transports"] = [t for t in push_transports if t != "push"]
+        await other.async_refresh()
+        no_push = await send(targets=[x, y], key="watch_three")
+        assert no_push[y]["ok"] is False and "push" in no_push[y]["error"].lower() and no_push[x]["ok"] is False, no_push
+        b.flags.update(video_transports=list(push_transports), stream_push_v1=False)
+        await other.async_refresh()
+        assert (await send(targets=y, key="watch_three"))[y]["ok"] is False and counts() == before_counts
+        b.flags["stream_push_v1"] = True
+        await other.async_refresh()
+
+        # Opt-in adaptive recovery (OFF by default, ON per TV, read-only, bypassed by Quality).
+        history = webos_playback.PlaybackHistory(clock=lambda: 1000.0)
+        for ent in feeds:
+            for idx in range(herald_const.WEBOS_ADAPTIVE_FAILURES):
+                cid = f"tour-adapt-{ent}-{idx}"
+                history.remember_attempt(cid, ent, primary_kind="direct", has_image_backup=True, now=1000.0)
+                history.on_card_media({"id": cid, "kind": "video", "state": "failed", "failure": "timeout"}, now=1000.0)
+                history.on_card_media({"id": cid, "kind": "video", "state": "playing", "fallback": "timeout"}, now=1000.0)
+                history.on_card_terminal({"type": "card.ended", "id": cid}, now=1000.0)
+        other.webos_playback, hist_before = history, history.summary()
+
+        set_webos(west, "auto", False)
+        assert (await send(targets=y, key="yard_four"))[y]["ok"] and not other.push_streams
+        await stop_all("yard_four")
+        set_webos(west, "auto", True)
+        before_counts = counts()
+        adapt_rej = await send(targets=[x, y], key="yard_four")
+        assert adapt_rej[y]["ok"] is False and "Wall page 1" in adapt_rej[y]["error"] and adapt_rej[x]["ok"] is False, adapt_rej
+        assert counts() == before_counts
+        for key, expected_push in (("yard_paged", 3), ("watch_three", 3), ("yard_mixed", 2)):
+            assert (await send(targets=y, key=key))[y]["ok"] and len(other.push_streams) == expected_push
+            if key == "yard_mixed":
+                ms = b.seen("POST", "tours/run")[-1]["monitor"]["streams"]
+                assert "push" in ms[0] and "push" in ms[1] and ms[2].get("url") == "rtsp://fixture.invalid/cam", ms
+            await stop_all(key)
+        assert history.summary() == hist_before
+        set_webos(west, "quality", True)
+        assert (await send(targets=y, key="yard_four"))[y]["ok"] and not other.push_streams
+        await stop_all("yard_four")
+
+    # Mid-flight webOS playback setting change aborts all targets before any POST /v1/tours/run.
+    set_webos(west, "auto", False)
+    flipped = [False]
+    async def flip_to_protect(hass_arg, entity_id):
+        if not flipped[0] and entity_id == "camera.back":
+            flipped[0] = True
+            set_webos(west, "protect", False)
+        return "rtsp://fixture.invalid/cam"
+    before_counts = counts()
+    with patch("homeassistant.components.camera.async_get_stream_source", side_effect=flip_to_protect):
+        raced = await send(targets=[y, x], key="yard_four")
+    assert raced[y]["status"] == 409 and "Tour settings changed" in raced[y]["error"] and raced[x]["ok"] is False, raced
+    assert counts() == before_counts
+    print("PASS webOS saved tours honor Protect, adaptive recovery, Quality, per-page capacity and settings-race guards")
 
 
 run(exercise)

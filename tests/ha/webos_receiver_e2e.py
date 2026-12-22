@@ -36,6 +36,92 @@ def _control(port, command):
         return json.loads(data.decode("utf-8"))
 
 
+async def _check_push_playback(box, ready, peer):
+    """Exercise real opening events, the HA JPEG pump, HTTPS and the UI socket."""
+    from io import BytesIO
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from PIL import Image
+
+    from custom_components.herald import push_stream
+    from custom_components.herald.client import ApiError
+
+    data = BytesIO()
+    Image.new("RGB", (16, 16), "navy").save(data, format="JPEG")
+    jpeg = data.getvalue()
+    card_id = "e2e_push_sink"
+    video = push_stream.bind(box, {"push": {"camera": "camera.synthetic"}})
+    token = video["push"]["token"]
+    doc = {"id": card_id, "title": "Test", "video": video, "style": {"duration": 25}}
+    async def refused(client, body, status, **query):
+        try:
+            await client.request("POST", f"streams/{token}/frame", body, **query)
+        except ApiError as error:
+            # The HA client intentionally redacts arbitrary receiver error text.
+            assert error.status == status, error.status
+        else:
+            raise AssertionError(f"Expected HTTP {status} when posting a JPEG")
+
+    await box.client.request("POST", "cards", doc)
+    push_stream.sent(box, doc, "accepted")
+    try:
+        assert (await box.client.request("GET", "streams"))["tokens"][token] is None
+        assert token not in (await peer.request("GET", "streams"))["tokens"]
+        await refused(peer, jpeg, 404)
+        await refused(box.client, jpeg, 409)
+        source = AsyncMock(return_value=None)
+        snapshot = AsyncMock(return_value=SimpleNamespace(content=jpeg))
+        url = f"ws://127.0.0.1:{ready['ipc_port']}/ui/ws"
+        with (
+            patch("homeassistant.components.camera.async_get_stream_source", source),
+            patch("homeassistant.components.camera.async_get_image", snapshot),
+        ):
+            async with (
+                asyncio.timeout(10),
+                box.client.session.ws_connect(url, params={"token": ready["ipc_token"]}) as ws,
+            ):
+                while True:
+                    message = await ws.receive_json()
+                    cards = message.get("state", {}).get("cards", [])
+                    card = next((item for item in cards if item["id"] == card_id), None)
+                    if card:
+                        break
+                await ws.send_json({
+                    "type": "push_open",
+                    "card_id": card_id,
+                    "token": card["video"]["push"]["token"],
+                    "req_id": "testpush01", "role": "primary",
+                    "epoch": message["state"]["state_epoch"],
+                    "render_order": card["render_order"],
+                })
+                while True:
+                    frame = await ws.receive_json()
+                    if frame.get("type") == "push_frame":
+                        break
+                async with box.client.session.get(
+                    f"http://127.0.0.1:{ready['ipc_port']}/ui/push/{frame['session_id']}",
+                    params={"token": ready["ipc_token"], "seq": frame["seq"]},
+                ) as response:
+                    assert response.status == 200
+                    assert response.content_type == "image/jpeg"
+                    assert await response.read() == jpeg
+                current = (await box.client.request("GET", "streams"))["tokens"][token]
+                assert type(current) is int and current > 0
+                await refused(box.client, jpeg, 409, attempt=current + 1)
+                await refused(box.client, jpeg, 400, attempt="nope")
+                await refused(box.client, b"invalid", 400, attempt=current)
+                await refused(box.client, bytes(524289), 413, attempt=current)
+        await fake_herald.until(lambda: box.push_streams.get(token, {}).get("task") is None)
+    finally:
+        await box.client.request("DELETE", f"cards/{card_id}")
+    await fake_herald.until(lambda: token not in box.push_streams)
+    assert token not in (await box.client.request("GET", "streams"))["tokens"]
+    await refused(box.client, jpeg, 404)
+    return token
+
+
+
 async def _run_e2e(ready_path):
     ready = json.loads(Path(ready_path).read_text(encoding="utf-8"))
     host = ready["host"]
@@ -50,7 +136,7 @@ async def _run_e2e(ready_path):
             from homeassistant.helpers import entity_registry as er
             from homeassistant.helpers import issue_registry as ir
 
-            from custom_components.herald import diagnostics
+            from custom_components.herald import diagnostics, push_stream
             from custom_components.herald.client import ApiError, HeraldClient
             from custom_components.herald.const import DOMAIN
             from custom_components.herald.coordinator import (
@@ -108,8 +194,9 @@ async def _run_e2e(ready_path):
             assert box.data.get("animated_gif_v1") is True, box.data
             assert box.data.get("media_headers_v1") is True, box.data
             assert box.data.get("video_schemes") == ["http", "https", "rtsp", "rtsps"], box.data
+            assert box.data.get("stream_push_v1") is True, box.data
             transports = box.data.get("video_transports") or []
-            assert "webrtc" in transports and "whep" in transports, box.data
+            assert "webrtc" in transports and "whep" in transports and "push" in transports, box.data
             assert box.data.get("tv_state_v1") is True, box.data
             assert box.data.get("tv_control_v1") is True, box.data
             assert box.data.get("remote_keys_v1") is False, box.data
@@ -140,7 +227,12 @@ async def _run_e2e(ready_path):
                     "id": "e2e_webrtc_cam",
                     "title": "Porch Cam",
                     "category": "camera",
-                    "video": {"webrtc": {"token": rtc_tok}},
+                    "video": {
+                        "webrtc": {"token": rtc_tok},
+                        "fallback": {
+                            "mjpeg": "http://127.0.0.1:8123/api/camera_proxy_stream/camera.porch?authSig=test"
+                        },
+                    },
                 },
             )
             assert rtc_card.get("state") == "showing", rtc_card
@@ -161,6 +253,53 @@ async def _run_e2e(ready_path):
                 for e in rtc_evs
             ), rtc_evs
 
+            streams_empty = await box.client.request("GET", "streams")
+            assert isinstance(streams_empty.get("tokens"), dict) and streams_empty["tokens"] == {}, streams_empty
+            assert streams_empty.get("stream") == box.data.get("stream"), streams_empty
+
+            # Pair a second admin client to verify strict cross-client isolation over HTTPS.
+            peer_pair = _control(control_port, "TV_PAIR")
+            assert peer_pair.get("ok") is True and len(peer_pair.get("code", "")) == 6, peer_pair
+            peer_client = HeraldClient(hass, host, port, pin=cert_sha256)
+            peer_fin = await peer_client.request(
+                "POST", "pair/finish", {"client": "Peer Admin", "code": peer_pair["code"]}
+            )
+            assert peer_fin.get("ok") is True and peer_fin.get("token"), peer_fin
+            peer_client.token = peer_fin["token"]
+
+            push_before_seq = int((await box.client.request("GET", "status"))["event_seq"])
+            push_tok = await _check_push_playback(box, ready, peer_client)
+            owner_push_evs = (await box.client.request("GET", "events", after=push_before_seq, wait=1)).get("events", [])
+            peer_push_evs = (await peer_client.request("GET", "events", after=push_before_seq, wait=0)).get("events", [])
+            assert any(e.get("type") == "stream.opened" and e.get("token") == push_tok for e in owner_push_evs), owner_push_evs
+            assert any(e.get("type") == "stream.closed" and e.get("token") == push_tok for e in owner_push_evs), owner_push_evs
+            assert any(e.get("type") == "stream.retired" and push_tok in (e.get("tokens") or []) for e in owner_push_evs), owner_push_evs
+            assert not any(e.get("type") in ("stream.opened", "stream.closed", "stream.retired") for e in peer_push_evs), peer_push_evs
+
+            # Verify video.webrtc + video.fallback.push + real HA push_stream.reconcile over HTTPS.
+            fb_before_seq = int((await box.client.request("GET", "status"))["event_seq"])
+            bound_video = push_stream.bind(
+                box,
+                {"webrtc": {"token": "WebOsE2eFbWebRtcTok00001"}, "fallback": {"push": {"camera": "camera.porch"}}},
+            )
+            fb_push_tok = bound_video["fallback"]["push"]["token"]
+            fb_card = await box.client.request(
+                "POST",
+                "cards",
+                {"id": "e2e_rtc_fb_push", "title": "Porch Fallback", "category": "camera", "video": bound_video},
+            )
+            assert fb_card.get("state") == "showing", fb_card
+            push_stream.sent(box, {"video": bound_video}, "accepted")
+            await push_stream.reconcile(box)
+            assert fb_push_tok in (await box.client.request("GET", "streams")).get("tokens", {})
+            await box.client.request("DELETE", "cards/e2e_rtc_fb_push")
+            fb_evs = (await box.client.request("GET", "events", after=fb_before_seq, wait=1)).get("events", [])
+            assert any(e.get("type") == "video.retired" and "WebOsE2eFbWebRtcTok00001" in (e.get("tokens") or []) for e in fb_evs), fb_evs
+            assert any(e.get("type") == "stream.retired" and fb_push_tok in (e.get("tokens") or []) for e in fb_evs), fb_evs
+            await fake_herald.until(lambda: fb_push_tok not in box.push_streams)
+
+            await peer_client.request("DELETE", "clients/self")
+
             # 4b. Verify /v1/companion summary & strict sender/household/admin role isolation.
             admin_comp = await box.client.request("GET", "companion")
             assert admin_comp.get("ok") is True and admin_comp.get("role") == "admin", admin_comp
@@ -180,13 +319,19 @@ async def _run_e2e(ready_path):
             sender_comp = await sender_client.request("GET", "companion")
             assert sender_comp.get("role") == "sender" and sender_comp.get("manager_v1") is False, sender_comp
             assert sender_comp.get("studio_v1") is False and sender_comp.get("cameras") == [], sender_comp
-            for forbidden_path in ("settings", "companion/clients", "tv/apps"):
+            for forbidden_path in ("settings", "companion/clients", "tv/apps", "streams"):
                 try:
                     await sender_client.request("GET", forbidden_path)
                 except ApiError as exc:
                     assert exc.status == 403, (forbidden_path, exc)
                 else:
                     raise AssertionError(f"sender role must be denied on {forbidden_path}")
+            try:
+                await sender_client.request("POST", f"streams/{push_tok}/frame", bytes.fromhex("ffd8ffd9"))
+            except ApiError as exc:
+                assert exc.status == 403, exc
+            else:
+                raise AssertionError("sender role must be denied on /v1/streams/<token>/frame")
             await sender_client.request("DELETE", "clients/self")
 
             house_pair = _control(control_port, "TV_PAIR_ROLE household")
@@ -202,12 +347,13 @@ async def _run_e2e(ready_path):
             house_comp = await house_client.request("GET", "companion")
             assert house_comp.get("role") == "household" and house_comp.get("studio_v1") is True, house_comp
             assert house_comp.get("manager_v1") is False, house_comp
-            try:
-                await house_client.request("GET", "settings")
-            except ApiError as exc:
-                assert exc.status == 403, exc
-            else:
-                raise AssertionError("household role must be denied on /v1/settings")
+            for forbidden_house in ("settings", "streams"):
+                try:
+                    await house_client.request("GET", forbidden_house)
+                except ApiError as exc:
+                    assert exc.status == 403, (forbidden_house, exc)
+                else:
+                    raise AssertionError(f"household role must be denied on /v1/{forbidden_house}")
             await house_client.request("DELETE", "clients/self")
 
             # 4c. Verify /v1/tv/{apps,launch,media}, 501 /v1/remote_keys, and real HA

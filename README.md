@@ -49,9 +49,9 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.11.2
+### What’s new in 0.11.3
 
-Select **Expand** to see a photo full screen and press **Back** to return. You can also choose which announcements play during a movie and set the volume for each TV. [Release notes](CHANGELOG.md#0112)
+LG camera alerts can fall back to **Backup view** when a stream stalls, **Test a camera** compares playback options in Home Assistant, and Companion 1.1.1 adds richer forwarded phone alerts with Herald Complete. [Release notes](CHANGELOG.md#0113)
 
 <details>
 <summary>Which Android APK do I need for remote shortcuts?</summary>
@@ -70,7 +70,7 @@ Keep your current edition when updating. Downloader codes: **`7352769`** (Standa
 
 ## Highlights
 
-- **Someone at the door?** [Show a live camera](https://herald.tbrkr.co/doorbell-camera-on-tv?ref=github) and reply with the remote, or [auto-show the porch with Frigate](docs/CAMERAS.md#show-the-porch-while-someone-is-there).
+- **Someone at the door?** [Show a live camera](https://herald.tbrkr.co/doorbell-camera-on-tv?ref=github) and reply with the remote, or [auto-show the porch with Frigate](docs/CAMERAS.md#show-the-porch-while-someone-is-there). [LG playback settings](docs/HOME_ASSISTANT.md#camera-playback-on-lg-webos)
 - **Movie starting?** [Dim a light](docs/QUICK_CONTROLS.md) from Quick Controls, or pause routine alerts in [Viewing modes](docs/HOME_ASSISTANT.md#viewing-modes).
 - **Laundry running?** [Keep a countdown chip on screen](docs/HOME_ASSISTANT.md#blueprints) while you watch.
 

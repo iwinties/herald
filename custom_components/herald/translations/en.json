@@ -166,6 +166,10 @@
         "wait_s": {
           "name": "Maximum wait",
           "description": "Only for deferred delivery. Defaults to 300 seconds."
+        },
+        "webos_playback": {
+          "name": "webOS playback mode",
+          "description": "Override the LG webOS playback setting for this action."
         }
       }
     },
@@ -420,7 +424,8 @@
   },
   "options": {
     "progress": {
-      "checking_camera": "Checking when video starts, whether it stops and whether the TV tries a backup. The card closes automatically."
+      "checking_camera": "Checking when video starts, whether it stops and whether the TV tries a backup. The card closes automatically.",
+      "comparing_camera": "Testing supported camera routes one at a time, muted. Closing this dialog cancels remaining checks."
     },
     "step": {
       "init": {
@@ -463,6 +468,7 @@
           "adb_recovery": "Remote shortcut recovery (ADB)",
           "init": "Back to Herald",
           "adb_remote": "Remote buttons (ADB)",
+          "webos_playback": "Camera playback (webOS)",
           "offline_warnings": "Offline warnings"
         },
         "menu_option_descriptions": {
@@ -471,6 +477,7 @@
           "adb_updates": "Set up updates and recovery.",
           "adb_recovery": "Turn remote keys back on over ADB.",
           "adb_remote": "Run automations alongside normal TV actions.",
+          "webos_playback": "Choose Automatic, Protect current playback or Prefer video quality.",
           "offline_warnings": "Warn when this TV stops answering."
         }
       },
@@ -581,7 +588,7 @@
       "camera_test": {
         "title": "Test a camera",
         "submit": "Start camera test",
-        "description": "Show a muted card on **{tv}** for 12 seconds. Start with Automatic. Repeat during playback to compare routes without changing saved settings. Direct streams require a camera URL the TV can reach. Closing the test leaves the card until its timer ends.",
+        "description": "Try Automatic for a muted 12-second preview on **{tv}**. If you see Compare supported routes, it tries each option for six seconds, including video. Watch the TV while a show plays. Your settings stay the same.",
         "data": {
           "camera": "Camera",
           "route": "Playback for this test",
@@ -591,7 +598,22 @@
       "camera_result": {
         "title": "Camera test result",
         "description": "{outcome}\n\n**Preparation in Home Assistant** · {preparation}\n\n**From TV acceptance**\n\nStill · {still}  \nFirst video frame · {timing}\n\n**Primary stream** · {transport}\n\n**Backup view** · {backup}\n\n**Previous successful test on this TV** · {previous}\n\nCopy these results for support.",
-        "submit": "Back to Herald"
+        "submit": "Back to Herald",
+        "data": {
+          "overlay_visible": "Was the camera overlay visible on the TV?",
+          "playback_continued": "Did existing TV playback continue?",
+          "next_action": "Next step"
+        }
+      },
+      "camera_compare_result": {
+        "title": "Camera route comparison",
+        "description": "{summary}\n\n**Manual check**\n\n{confirmation}\n\n**Suggested route**\n\n{suggested}\n\nThis check changes no saved settings or playback history. Copy these results for support.",
+        "submit": "Continue",
+        "data": {
+          "overlay_visible": "Was the camera overlay visible on the TV?",
+          "playback_continued": "Did existing TV playback continue?",
+          "next_action": "Next step"
+        }
       },
       "camera_unavailable": {
         "title": "Camera test unavailable",
@@ -660,6 +682,21 @@
         },
         "data_description": {
           "offline_warnings_enabled": "Turn off to disable the stopped answering warning for this TV. Any active warning clears right away."
+        },
+        "submit": "Save settings"
+      },
+      "webos_playback": {
+        "title": "Camera playback (webOS)",
+        "description": "Camera alerts on **{name}**\n\n**Automatic** can switch to images if video stalls. **Protect current playback** uses images from the start. **Prefer video quality** tries video even after repeated failures.\n\nCameras currently starting with images in Automatic · {adaptive_count}",
+        "data": {
+          "webos_playback": "Default camera playback",
+          "webos_adaptive_recovery": "Adaptive image recovery after repeated video failures",
+          "reset_webos_history": "Clear camera recovery history"
+        },
+        "data_description": {
+          "webos_playback": "Applies to LG webOS alerts unless an action overrides webos_playback.",
+          "webos_adaptive_recovery": "After two video failures with a working backup, Automatic can start that camera with images. It can retry video after 30 minutes. History clears after six hours or a restart. Tests don’t count.",
+          "reset_webos_history": "Forget which cameras start with images on this TV when you save."
         },
         "submit": "Save settings"
       },
@@ -1293,7 +1330,8 @@
       "tour_camera_missing": "Choose cameras currently available in Home Assistant.",
       "tour_wall_preload": "Multi-camera wall tours only support On demand preload.",
       "tour_duplicate_camera": "Choose each camera only once.",
-      "tour_confirm": "Select the confirmation box to delete this camera tour."
+      "tour_confirm": "Select the confirmation box to delete this camera tour.",
+      "webos_only": "webOS camera playback settings apply only to LG webOS TVs."
     }
   },
   "issues": {
@@ -1315,6 +1353,54 @@
         "error": {
           "offline": "Check that the TV is on and connected. If its address changed, Home Assistant will offer a repair when it finds the new address.",
           "not_running": "The TV is online, but Herald isn’t answering. Open Herald on the TV."
+        },
+        "abort": {
+          "unknown_entry": "This TV is no longer set up in Home Assistant."
+        }
+      }
+    },
+    "not_receiving_webos": {
+      "title": "Herald on {name} stopped answering",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Check Herald on {name} again?",
+            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. Still no reply? Open Herald on the TV, or select Automatic TV updates → Refresh status in Herald webOS Installer. Check that Developer Mode has not expired.",
+            "data": {
+              "disable_offline_warnings": "Disable offline warnings for this TV"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Use this if LG webOS stops the receiver during standby or you prefer not to be warned when this TV is unreachable. You can turn warnings back on under Configure → TV settings → Offline warnings."
+            }
+          }
+        },
+        "error": {
+          "offline": "Check that the TV is on and connected. If its address changed, Home Assistant will offer a repair when it finds the new address.",
+          "not_running": "The TV is online, but Herald isn’t answering. Open Herald on the TV or check Herald webOS Installer."
+        },
+        "abort": {
+          "unknown_entry": "This TV is no longer set up in Home Assistant."
+        }
+      }
+    },
+    "not_receiving_tizen": {
+      "title": "Herald on {name} stopped answering",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Check Herald on {name} again?",
+            "description": "Herald hasn’t answered on {name} for 15 minutes while the TV was on. Select Submit to check again. Still no reply? Open Herald from Apps on the TV, or select Launch in Herald Tizen Installer.",
+            "data": {
+              "disable_offline_warnings": "Disable offline warnings for this TV"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Use this if this TV powers off completely or you prefer not to be warned when it is unreachable. You can turn warnings back on under Configure → TV settings → Offline warnings."
+            }
+          }
+        },
+        "error": {
+          "offline": "Check that the TV is on and connected. If its address changed, Home Assistant will offer a repair when it finds the new address.",
+          "not_running": "The TV is online, but Herald isn’t answering. Open Herald from Apps on the TV or select Launch in Herald Tizen Installer."
         },
         "abort": {
           "unknown_entry": "This TV is no longer set up in Home Assistant."

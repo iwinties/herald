@@ -1,0 +1,2006 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Herald webOS JPEG vs Canvas Offline Diagnostic Probe</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #10141b;
+      color: #eef3fa;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.45;
+    }
+    .page {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 20px 24px 36px 24px;
+    }
+    .header {
+      border-bottom: 1px solid #283345;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+    .header h1 {
+      margin: 0 0 6px 0;
+      font-size: 24px;
+      font-weight: 600;
+      color: #ffffff;
+    }
+    .header p {
+      margin: 0;
+      color: #b5c2d6;
+      font-size: 14px;
+    }
+    .notice {
+      background: #231d12;
+      border: 1px solid #755b23;
+      border-radius: 6px;
+      padding: 10px 14px;
+      margin-bottom: 16px;
+      color: #f6df9f;
+      font-size: 14px;
+    }
+    .panel {
+      background: #171d27;
+      border: 1px solid #2a3648;
+      border-radius: 8px;
+      padding: 14px 16px;
+      margin-bottom: 16px;
+    }
+    .panel h2 {
+      margin: 0 0 10px 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: #d7e3f5;
+    }
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      margin: -6px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      margin: 6px;
+      min-width: 125px;
+    }
+    .field label {
+      font-size: 12px;
+      color: #a9b8cf;
+      margin-bottom: 4px;
+    }
+    .field input,
+    .field select {
+      background: #0e131a;
+      color: #eef3fa;
+      border: 1px solid #384963;
+      border-radius: 4px;
+      padding: 7px 9px;
+      font-size: 14px;
+    }
+    .field input:focus,
+    .field select:focus,
+    button:focus {
+      outline: 2px solid #59a6ff;
+      outline-offset: 2px;
+    }
+    .file-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid #242f40;
+    }
+    .file-row label {
+      font-size: 13px;
+      color: #b7c6db;
+      margin-right: 10px;
+    }
+    .file-row input[type="file"] {
+      color: #d7e3f5;
+      font-size: 13px;
+      margin-right: 10px;
+    }
+    .file-status {
+      font-size: 13px;
+      color: #93c5fd;
+      margin-top: 6px;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      margin: 12px -6px 0 -6px;
+    }
+    button {
+      background: #233247;
+      color: #ffffff;
+      border: 1px solid #3f577a;
+      border-radius: 5px;
+      padding: 9px 15px;
+      margin: 6px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary {
+      background: #1f6feb;
+      border-color: #388bfd;
+    }
+    button.danger {
+      background: #6b242c;
+      border-color: #9e3843;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: default;
+    }
+    .status-line {
+      margin-top: 10px;
+      font-size: 14px;
+      color: #c9d6ea;
+    }
+    .stage-row {
+      display: flex;
+      flex-wrap: wrap;
+      margin: -8px;
+    }
+    .surface-card {
+      flex: 1 1 420px;
+      background: #121720;
+      border: 1px solid #29364a;
+      border-radius: 6px;
+      padding: 12px;
+      margin: 8px;
+    }
+    .surface-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      font-size: 13px;
+      color: #b7c6db;
+    }
+    .surface-head strong {
+      color: #ffffff;
+      font-size: 14px;
+    }
+    .surface-box {
+      width: 100%;
+      height: 270px;
+      background: #05070a;
+      border: 1px solid #222d3d;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .surface-box img,
+    .surface-box canvas {
+      max-width: 100%;
+      max-height: 100%;
+      display: block;
+    }
+    .surface-box img {
+      object-fit: contain;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 7px 8px;
+      border-bottom: 1px solid #242f40;
+    }
+    th {
+      color: #9fb3ce;
+      font-weight: 600;
+    }
+    td {
+      color: #e6eef9;
+      font-variant-numeric: tabular-nums;
+    }
+    pre {
+      background: #0b0f15;
+      border: 1px solid #242f40;
+      border-radius: 6px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 12px;
+      line-height: 1.4;
+      color: #cfe0f7;
+      margin: 0;
+      max-height: 420px;
+    }
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="header">
+      <h1>Herald webOS Offline JPEG &amp; Canvas Diagnostic Probe</h1>
+      <p>Self-contained, zero-network comparison of JPEG <code>&lt;img&gt;</code> decode, 2D <code>&lt;canvas&gt;</code> <code>drawImage</code>, and raw RGBA <code>putImageData</code> upload floor (Chromium 53+ ES5-safe).</p>
+    </div>
+
+    <div class="notice">
+      <strong>Scope &amp; visibility caveat:</strong> Browser-side decode and canvas draw measurements prove renderer cost only. They do <strong>not</strong> prove LG webOS overlay compositor visibility over DRM/HDMI/Live TV or uninterrupted foreground app playback. Record physical TV outcomes separately in <code>webos/receiver/HARDWARE_CHECKLIST.md</code>.
+    </div>
+
+    <div class="panel">
+      <h2>1. Bounded Run Configuration</h2>
+      <div class="controls-row">
+        <div class="field">
+          <label for="opt-mode">Paths to Run</label>
+          <select id="opt-mode">
+            <option value="all" selected>JPEG img + JPEG canvas + RGBA floor</option>
+            <option value="both">JPEG img + JPEG canvas</option>
+            <option value="img">JPEG img only</option>
+            <option value="canvas">JPEG canvas only</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="opt-resolution">Generated Sample Size</label>
+          <select id="opt-resolution">
+            <option value="640x360">640 x 360 (360p)</option>
+            <option value="854x480" selected>854 x 480 (push_stream default)</option>
+            <option value="1280x720">1280 x 720 (720p)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="opt-frames">Frames / Path (4-120)</label>
+          <input id="opt-frames" type="number" min="4" max="120" step="1" value="16">
+        </div>
+        <div class="field">
+          <label for="opt-fps">Target FPS (0.5-15)</label>
+          <input id="opt-fps" type="number" min="0.5" max="15" step="0.5" value="2">
+        </div>
+        <div class="field">
+          <label for="opt-quality">JPEG Quality (0.3-0.95)</label>
+          <input id="opt-quality" type="number" min="0.3" max="0.95" step="0.05" value="0.75">
+        </div>
+        <div class="field">
+          <label for="opt-budget">Max Lane Budget ms</label>
+          <input id="opt-budget" type="number" min="2000" max="60000" step="1000" value="30000">
+        </div>
+      </div>
+
+      <div class="file-row">
+        <label for="probe-files">Optional local JPEG files (offline only, up to 32 files / 8 MiB total):</label>
+        <input id="probe-files" type="file" accept="image/jpeg,.jpg,.jpeg" multiple>
+        <button type="button" id="btn-clear-files">Use Generated JPEGs</button>
+      </div>
+      <div class="file-status" id="file-status">Sample source: repeatable local generated JPEGs (zero external fetches).</div>
+
+      <div class="actions">
+        <button type="button" class="primary" id="btn-run">Run Comparison</button>
+        <button type="button" class="danger" id="btn-stop" disabled>Stop</button>
+        <button type="button" id="btn-cleanup">Cleanup &amp; Reset</button>
+        <button type="button" id="btn-copy">Copy Sanitized JSON</button>
+      </div>
+      <div class="status-line" id="status-line" data-probe-state="idle">Status: idle.</div>
+    </div>
+
+    <div class="panel">
+      <h2>2. Active Rendering Surfaces</h2>
+      <div class="stage-row">
+        <div class="surface-card">
+          <div class="surface-head">
+            <strong>Path A: JPEG &lt;img&gt; (ObjectURL / DataURL)</strong>
+            <span id="img-meta" class="mono">idle</span>
+          </div>
+          <div class="surface-box">
+            <img id="probe-img" alt="JPEG image path preview">
+          </div>
+        </div>
+        <div class="surface-card">
+          <div class="surface-head">
+            <strong>Path B / C: 2D &lt;canvas&gt; (drawImage / putImageData)</strong>
+            <span id="canvas-meta" class="mono">idle</span>
+          </div>
+          <div class="surface-box">
+            <canvas id="probe-canvas" width="854" height="480"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>3. Measured Timing &amp; Cadence Summary</h2>
+      <table id="summary-table">
+        <thead>
+          <tr>
+            <th>Path</th>
+            <th>Done / Drop / Fail</th>
+            <th>First Frame ms</th>
+            <th>Achieved FPS</th>
+            <th>Decode p50 / p95 ms</th>
+            <th>Draw p50 / p95 ms</th>
+            <th>rAF Turnaround p50 / p95 ms</th>
+            <th>Interval p50 / p95 ms</th>
+          </tr>
+        </thead>
+        <tbody id="summary-body">
+          <tr><td colspan="8">No completed run yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="panel">
+      <h2>4. Sanitized Probe Report (JSON)</h2>
+      <pre id="report-json" class="mono">{}</pre>
+    </div>
+  </div>
+
+<script>
+(function (root) {
+  "use strict";
+
+  var SCHEMA_VERSION = "webos_canvas_probe_v1";
+  var PUSH_STREAM_MAX_BYTES = 524288;
+  var LOCAL_FILE_MAX_BYTES = 2097152;
+  var LOCAL_FILES_MAX_COUNT = 32;
+  var LOCAL_FILES_MAX_TOTAL_BYTES = 8388608;
+  var GENERATED_CORPUS_COUNT = 8;
+  var DEFAULT_CONFIG = {
+    mode: "all",
+    frames: 16,
+    fps: 2,
+    width: 854,
+    height: 480,
+    quality: 0.75,
+    maxDurationMs: 30000,
+    seed: 20261221
+  };
+
+  // Two genuine 32x18 baseline JPEG fixtures (SOI FF D8 ... EOI FF D9) used only when
+  // canvas JPEG encoding is unavailable, keeping the probe self-contained and offline.
+  var EMBEDDED_JPEG_BASE64 = [
+    "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjExLjEwMAD/2wBDAAgQEBMQExYWFhYWFhoYGhsbGxoaGhobGxsdHR0iIiIdHR0bGx0dICAiIiUmJSMjIiMmJigoKDAwLi44ODpFRVP/xABkAAEBAQEAAAAAAAAAAAAAAAAABAUHAQEBAQEAAAAAAAAAAAAAAAAABQYEEAABAwQDAQAAAAAAAAAAAAAAAQIDMRIEBRGzgjQRAAICAwEBAQAAAAAAAAAAABEAEhMxAQIUA1H/wAARCAASACADASIAAhEAAxEA/9oADAMBAAIRAxEAPwC3W63EyMSKSSK5zruVuelHuSiORKINlrcTHxJZI4rXNt4W561e1KK5Uopuaf4IffY4bj4JvHY0gXfX1xs7FwEtgTwDh6oc0mOjDI1+PDgAb5gIABIABP8A/9k=",
+    "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjExLjEwMAD/2wBDAAgQEBMQExYWFhYWFhoYGhsbGxoaGhobGxsdHR0iIiIdHR0bGx0dICAiIiUmJSMjIiMmJigoKDAwLi44ODpFRVP/xABjAAEBAQEAAAAAAAAAAAAAAAAABgcEAQEBAQEAAAAAAAAAAAAAAAAFAAcDEAACAQQDAQAAAAAAAAAAAAAAAgEEAxFRgrIhNBEAAgIDAQEBAAAAAAAAAAAAEQASEzEBAhQDUf/AABEIABIAIAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AM/AB1QWspqazcsqzLmZz7ltzqRU01m3ZZlXExj3LbjcnfRfOnLtIrfnfj2gDn1aJbE8Hf66BT8vHKvg0kx0TDJGWEAA45+gATP/2Q=="
+  ];
+
+  function nowMs() {
+    if (root && root.performance && typeof root.performance.now === "function") {
+      return root.performance.now();
+    }
+    return Date.now();
+  }
+
+  function clampNumber(value, minVal, maxVal, fallback) {
+    var n = Number(value);
+    if (!isFinite(n)) return fallback;
+    if (n < minVal) return minVal;
+    if (n > maxVal) return maxVal;
+    return n;
+  }
+
+  function round2(n) {
+    if (typeof n !== "number" || !isFinite(n)) return null;
+    return Math.round(n * 100) / 100;
+  }
+
+  function parseResolutionString(raw) {
+    if (typeof raw !== "string") return null;
+    var m = /^(\d{3,4})x(\d{2,4})$/i.exec(raw.replace(/^\s+|\s+$/g, ""));
+    if (!m) return null;
+    return {
+      width: clampNumber(parseInt(m[1], 10), 160, 1280, DEFAULT_CONFIG.width),
+      height: clampNumber(parseInt(m[2], 10), 90, 720, DEFAULT_CONFIG.height)
+    };
+  }
+
+  function parseConfig(input) {
+    var opts = input && typeof input === "object" ? input : {};
+    var mode = typeof opts.mode === "string" ? opts.mode.toLowerCase() : DEFAULT_CONFIG.mode;
+    if (mode !== "all" && mode !== "both" && mode !== "img" && mode !== "canvas") {
+      mode = DEFAULT_CONFIG.mode;
+    }
+    var width = clampNumber(opts.width, 160, 1280, DEFAULT_CONFIG.width);
+    var height = clampNumber(opts.height, 90, 720, DEFAULT_CONFIG.height);
+    if (typeof opts.resolution === "string") {
+      var parsedRes = parseResolutionString(opts.resolution);
+      if (parsedRes) {
+        width = parsedRes.width;
+        height = parsedRes.height;
+      }
+    }
+    return {
+      mode: mode,
+      frames: Math.round(clampNumber(opts.frames, 4, 120, DEFAULT_CONFIG.frames)),
+      fps: round2(clampNumber(opts.fps, 0.5, 15, DEFAULT_CONFIG.fps)),
+      width: Math.round(width),
+      height: Math.round(height),
+      quality: round2(clampNumber(opts.quality, 0.3, 0.95, DEFAULT_CONFIG.quality)),
+      maxDurationMs: Math.round(clampNumber(opts.maxDurationMs, 2000, 60000, DEFAULT_CONFIG.maxDurationMs)),
+      seed: Math.round(clampNumber(opts.seed, 1, 2147483647, DEFAULT_CONFIG.seed))
+    };
+  }
+
+  function parseQuery(search) {
+    var out = {};
+    if (typeof search !== "string" || !search.length) return out;
+    var trimmed = search.charAt(0) === "?" ? search.slice(1) : search;
+    if (!trimmed.length) return out;
+    var parts = trimmed.split("&");
+    var i;
+    for (i = 0; i < parts.length; i++) {
+      var pair = parts[i];
+      if (!pair) continue;
+      var eq = pair.indexOf("=");
+      var k = eq === -1 ? pair : pair.slice(0, eq);
+      var v = eq === -1 ? "" : pair.slice(eq + 1);
+      try {
+        k = decodeURIComponent(k.replace(/\+/g, " "));
+        v = decodeURIComponent(v.replace(/\+/g, " "));
+      } catch (eDec) {}
+      if (k) out[k] = v;
+    }
+    return out;
+  }
+
+  function validateJpegBytes(bytes, maxBytes) {
+    var cap = typeof maxBytes === "number" && maxBytes >= 4 ? maxBytes : LOCAL_FILE_MAX_BYTES;
+    if (!bytes || typeof bytes.length !== "number") {
+      return { valid: false, reason: "empty", size: 0, withinPushCap: false };
+    }
+    var len = bytes.length;
+    if (len < 4) {
+      return { valid: false, reason: "too_short", size: len, withinPushCap: false };
+    }
+    if (len > cap) {
+      return { valid: false, reason: "too_large", size: len, withinPushCap: false };
+    }
+    if (bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+      return { valid: false, reason: "missing_soi", size: len, withinPushCap: false };
+    }
+    var tailStart = Math.max(2, len - 64);
+    var hasEoi = false;
+    var i;
+    for (i = len - 2; i >= tailStart; i--) {
+      if (bytes[i] === 0xff && bytes[i + 1] === 0xd9) {
+        hasEoi = true;
+        break;
+      }
+    }
+    if (!hasEoi) {
+      return { valid: false, reason: "missing_eoi", size: len, withinPushCap: false };
+    }
+    return {
+      valid: true,
+      reason: "ok",
+      size: len,
+      withinPushCap: len <= PUSH_STREAM_MAX_BYTES
+    };
+  }
+
+  function decodeBase64ToBytes(b64) {
+    if (typeof b64 !== "string" || !b64.length) return null;
+    if (typeof root.atob === "function") {
+      var bin = root.atob(b64);
+      var out = new Uint8Array(bin.length);
+      var i;
+      for (i = 0; i < bin.length; i++) {
+        out[i] = bin.charCodeAt(i) & 0xff;
+      }
+      return out;
+    }
+    if (typeof Buffer !== "undefined") {
+      var buf = Buffer.from(b64, "base64");
+      var arr = new Uint8Array(buf.length);
+      var j;
+      for (j = 0; j < buf.length; j++) {
+        arr[j] = buf[j];
+      }
+      return arr;
+    }
+    return null;
+  }
+
+  function encodeBytesToBase64(bytes) {
+    if (!bytes || !bytes.length) return "";
+    if (typeof root.btoa === "function") {
+      var chunks = [];
+      var chunkSize = 8192;
+      var offset;
+      for (offset = 0; offset < bytes.length; offset += chunkSize) {
+        var end = Math.min(bytes.length, offset + chunkSize);
+        var part = "";
+        var i;
+        for (i = offset; i < end; i++) {
+          part += String.fromCharCode(bytes[i]);
+        }
+        chunks.push(part);
+      }
+      return root.btoa(chunks.join(""));
+    }
+    if (typeof Buffer !== "undefined") {
+      return Buffer.from(bytes).toString("base64");
+    }
+    return "";
+  }
+
+  function computePercentiles(samples) {
+    if (!samples || !samples.length) {
+      return { count: 0, min: null, p50: null, p95: null, max: null, mean: null };
+    }
+    var sorted = [];
+    var sum = 0;
+    var i;
+    for (i = 0; i < samples.length; i++) {
+      var v = samples[i];
+      if (typeof v === "number" && isFinite(v)) {
+        sorted.push(v);
+        sum += v;
+      }
+    }
+    if (!sorted.length) {
+      return { count: 0, min: null, p50: null, p95: null, max: null, mean: null };
+    }
+    sorted.sort(function (a, b) { return a - b; });
+    function pick(q) {
+      var idx = Math.ceil(sorted.length * q) - 1;
+      if (idx < 0) idx = 0;
+      if (idx >= sorted.length) idx = sorted.length - 1;
+      return round2(sorted[idx]);
+    }
+    return {
+      count: sorted.length,
+      min: round2(sorted[0]),
+      p50: pick(0.5),
+      p95: pick(0.95),
+      max: round2(sorted[sorted.length - 1]),
+      mean: round2(sum / sorted.length)
+    };
+  }
+
+  function computeAchievedFps(completed, firstPaintedAt, lastPaintedAt, elapsedMs) {
+    if (completed >= 2 && firstPaintedAt !== null && lastPaintedAt !== null && lastPaintedAt > firstPaintedAt) {
+      return round2(((completed - 1) * 1000) / (lastPaintedAt - firstPaintedAt));
+    }
+    if (completed > 0 && elapsedMs > 0) {
+      return round2((completed * 1000) / elapsedMs);
+    }
+    return 0;
+  }
+
+  function readHeapBytes() {
+    if (root && root.performance && root.performance.memory && typeof root.performance.memory.usedJSHeapSize === "number") {
+      return root.performance.memory.usedJSHeapSize;
+    }
+    return null;
+  }
+
+  function detectChromiumMajor(ua) {
+    if (typeof ua !== "string") return null;
+    var m = /(?:Chrome|Chromium)\/(\d+)/i.exec(ua);
+    return m ? parseInt(m[1], 10) : null;
+  }
+
+  function probeWebGlAvailable(doc) {
+    if (!doc || typeof doc.createElement !== "function") return false;
+    var c = null;
+    try {
+      c = doc.createElement("canvas");
+      c.width = 4;
+      c.height = 4;
+      var gl = c.getContext("webgl") || c.getContext("experimental-webgl");
+      if (!gl) return false;
+      var lose = gl.getExtension && gl.getExtension("WEBGL_lose_context");
+      if (lose && typeof lose.loseContext === "function") {
+        lose.loseContext();
+      }
+      return true;
+    } catch (eGl) {
+      return false;
+    } finally {
+      if (c) {
+        c.width = 0;
+        c.height = 0;
+      }
+    }
+  }
+
+  function collectEnvironment(doc) {
+    var loc = root && root.location ? root.location : {};
+    var nav = root && root.navigator ? root.navigator : {};
+    var ua = typeof nav.userAgent === "string" ? nav.userAgent : "";
+    var protocol = typeof loc.protocol === "string" ? loc.protocol : "";
+    var origin = typeof loc.origin === "string" ? loc.origin : "";
+    var videoProto = root && root.HTMLVideoElement ? root.HTMLVideoElement.prototype : null;
+    var hasCanvas2d = false;
+    if (doc && typeof doc.createElement === "function") {
+      try {
+        var testCanvas = doc.createElement("canvas");
+        testCanvas.width = 2;
+        testCanvas.height = 2;
+        hasCanvas2d = Boolean(testCanvas.getContext && testCanvas.getContext("2d"));
+        testCanvas.width = 0;
+        testCanvas.height = 0;
+      } catch (eC) {
+        hasCanvas2d = false;
+      }
+    }
+    return {
+      origin_protocol: protocol || "unknown",
+      origin_is_opaque: protocol === "file:" || origin === "null" || !origin,
+      chromium_major: detectChromiumMajor(ua),
+      hardware_concurrency: typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : null,
+      device_pixel_ratio: typeof root.devicePixelRatio === "number" ? round2(root.devicePixelRatio) : null,
+      has_blob: typeof root.Blob === "function",
+      has_object_url: Boolean(root.URL && typeof root.URL.createObjectURL === "function" && typeof root.URL.revokeObjectURL === "function"),
+      has_create_image_bitmap: typeof root.createImageBitmap === "function",
+      has_canvas_2d: hasCanvas2d,
+      has_webgl: probeWebGlAvailable(doc),
+      has_webassembly: typeof root.WebAssembly === "object",
+      has_offscreen_canvas: typeof root.OffscreenCanvas === "function",
+      has_rvfc: Boolean(videoProto && typeof videoProto.requestVideoFrameCallback === "function"),
+      has_performance_memory: readHeapBytes() !== null
+    };
+  }
+
+  function makeSampleEntry(bytes, dataUriOpt) {
+    var blob = null;
+    if (typeof root.Blob === "function") {
+      try {
+        blob = new root.Blob([bytes], { type: "image/jpeg" });
+      } catch (eBlob) {
+        blob = null;
+      }
+    }
+    return {
+      bytes: bytes,
+      size: bytes.length,
+      withinPushCap: bytes.length <= PUSH_STREAM_MAX_BYTES,
+      blob: blob,
+      dataUri: dataUriOpt || null
+    };
+  }
+
+  function getSampleDataUri(sample) {
+    if (sample.dataUri) return sample.dataUri;
+    sample.dataUri = "data:image/jpeg;base64," + encodeBytesToBase64(sample.bytes);
+    return sample.dataUri;
+  }
+
+  function buildEmbeddedCorpus() {
+    var items = [];
+    var i;
+    for (i = 0; i < EMBEDDED_JPEG_BASE64.length; i++) {
+      var b64 = EMBEDDED_JPEG_BASE64[i];
+      var bytes = decodeBase64ToBytes(b64);
+      var check = validateJpegBytes(bytes, PUSH_STREAM_MAX_BYTES);
+      if (check.valid) {
+        items.push(makeSampleEntry(bytes, "data:image/jpeg;base64," + b64));
+      }
+    }
+    return {
+      source: "embedded_jpeg",
+      samples: items,
+      rejected: 0,
+      overPushCap: 0
+    };
+  }
+
+  function buildGeneratedJpegCorpus(doc, config) {
+    if (!doc || typeof doc.createElement !== "function") {
+      return buildEmbeddedCorpus();
+    }
+    var c = doc.createElement("canvas");
+    c.width = config.width;
+    c.height = config.height;
+    var ctx = c.getContext ? c.getContext("2d") : null;
+    if (!ctx || typeof c.toDataURL !== "function") {
+      c.width = 0;
+      c.height = 0;
+      return buildEmbeddedCorpus();
+    }
+
+    var palette = ["#14243d", "#143b30", "#3f1c2e", "#3b2c15", "#1c2844", "#1b3a3f", "#341e3d", "#2c3419"];
+    var samples = [];
+    var rejected = 0;
+    var overPushCap = 0;
+    var w = config.width;
+    var h = config.height;
+    var count = GENERATED_CORPUS_COUNT;
+    var idx;
+
+    for (idx = 0; idx < count; idx++) {
+      ctx.fillStyle = palette[idx % palette.length];
+      ctx.fillRect(0, 0, w, h);
+
+      // Deterministic grid & diagonal texture to produce realistic JPEG entropy.
+      var stripeW = Math.max(16, Math.floor(w / 16));
+      var sx;
+      for (sx = 0; sx < w; sx += stripeW) {
+        ctx.fillStyle = ((sx / stripeW + idx) % 2 === 0) ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.08)";
+        ctx.fillRect(sx, 0, Math.floor(stripeW / 2), h);
+      }
+
+      // Corner fiducials for visual framing checks.
+      var mark = Math.max(18, Math.floor(Math.min(w, h) * 0.06));
+      ctx.fillStyle = "#f8f5e6";
+      ctx.fillRect(0, 0, mark, mark);
+      ctx.fillRect(w - mark, 0, mark, mark);
+      ctx.fillRect(0, h - mark, mark, mark);
+      ctx.fillRect(w - mark, h - mark, mark, mark);
+
+      // Moving bar + centered target circle + binary frame stamp.
+      var barW = Math.max(48, Math.floor(w * 0.12));
+      var barH = Math.max(28, Math.floor(h * 0.1));
+      var barX = Math.floor(((idx * 137 + config.seed) % Math.max(1, (w - barW - 40))) + 20);
+      var barY = Math.floor(h * 0.24);
+      ctx.fillStyle = "#f4d35e";
+      ctx.fillRect(barX, barY, barW, barH);
+
+      ctx.beginPath();
+      ctx.arc(Math.floor(w / 2), Math.floor(h * 0.56), Math.floor(Math.min(w, h) * 0.14), 0, Math.PI * 2);
+      ctx.strokeStyle = "#62d2a2";
+      ctx.lineWidth = Math.max(4, Math.floor(h * 0.012));
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.font = "bold " + Math.max(20, Math.floor(h * 0.09)) + "px monospace";
+      ctx.fillText("FRAME " + idx + " (" + w + "x" + h + ")", Math.floor(w * 0.08), Math.floor(h * 0.52));
+
+      var bit;
+      var bitW = Math.max(14, Math.floor(w * 0.035));
+      var bitH = Math.max(18, Math.floor(h * 0.06));
+      for (bit = 0; bit < 8; bit++) {
+        ctx.fillStyle = ((idx + 1) & (1 << bit)) ? "#ffffff" : "#11161f";
+        ctx.fillRect(Math.floor(w * 0.08) + bit * (bitW + 6), Math.floor(h * 0.78), bitW, bitH);
+      }
+
+      var dataUrl = "";
+      try {
+        dataUrl = c.toDataURL("image/jpeg", config.quality);
+      } catch (eEnc) {
+        dataUrl = "";
+      }
+      if (dataUrl.indexOf("data:image/jpeg;base64,") !== 0) {
+        rejected += 1;
+        continue;
+      }
+      var b64 = dataUrl.slice("data:image/jpeg;base64,".length);
+      var bytes = decodeBase64ToBytes(b64);
+      var check = validateJpegBytes(bytes, LOCAL_FILE_MAX_BYTES);
+      if (!check.valid) {
+        rejected += 1;
+        continue;
+      }
+      if (!check.withinPushCap) {
+        overPushCap += 1;
+      }
+      samples.push(makeSampleEntry(bytes, dataUrl));
+    }
+
+    c.width = 0;
+    c.height = 0;
+
+    if (!samples.length) {
+      return buildEmbeddedCorpus();
+    }
+    return {
+      source: "generated_jpeg",
+      samples: samples,
+      rejected: rejected,
+      overPushCap: overPushCap
+    };
+  }
+
+  function summarizeCorpus(corpus, config) {
+    var sizes = [];
+    var overCap = 0;
+    var i;
+    for (i = 0; i < corpus.samples.length; i++) {
+      sizes.push(corpus.samples[i].size);
+      if (!corpus.samples[i].withinPushCap) overCap += 1;
+    }
+    var pct = computePercentiles(sizes);
+    return {
+      source: corpus.source,
+      sample_count: corpus.samples.length,
+      jpeg_valid_count: corpus.samples.length,
+      jpeg_rejected_count: corpus.rejected || 0,
+      over_push_cap_512k_count: overCap,
+      within_push_cap_512k: overCap === 0 && corpus.samples.length > 0,
+      frame_bytes_min: pct.min,
+      frame_bytes_p50: pct.p50,
+      frame_bytes_max: pct.max,
+      configured_width: config.width,
+      configured_height: config.height,
+      configured_quality: config.quality
+    };
+  }
+
+  function buildRgbaFloorBuffers(ctx, width, height) {
+    var buffers = [];
+    var idx;
+    for (idx = 0; idx < 2; idx++) {
+      var imgData = ctx.createImageData(width, height);
+      var d = imgData.data;
+      var y;
+      var x;
+      for (y = 0; y < height; y++) {
+        var band = ((y >> 4) + idx) & 1;
+        for (x = 0; x < width; x++) {
+          var off = (y * width + x) * 4;
+          var stripe = ((x >> 5) + idx) & 1;
+          d[off] = band ? 46 : 22;
+          d[off + 1] = stripe ? 140 : 62;
+          d[off + 2] = (band ^ stripe) ? 188 : 94;
+          d[off + 3] = 255;
+        }
+      }
+      buffers.push(imgData);
+    }
+    return buffers;
+  }
+
+  function createProbeController(doc) {
+    var activeRunToken = 0;
+    var running = false;
+    var activeTimers = {};
+    var activeRafs = {};
+    var activeUrls = {};
+    var urlsCreated = 0;
+    var urlsRevoked = 0;
+    var activeImgCleanup = null;
+    var customLocalCorpus = null;
+    var lastReport = null;
+    var onStatusChange = null;
+    var onLaneComplete = null;
+
+    var imgEl = doc ? doc.getElementById("probe-img") : null;
+    var canvasEl = doc ? doc.getElementById("probe-canvas") : null;
+    var imgMetaEl = doc ? doc.getElementById("img-meta") : null;
+    var canvasMetaEl = doc ? doc.getElementById("canvas-meta") : null;
+
+    function countKeys(map) {
+      var n = 0;
+      var k;
+      for (k in map) {
+        if (Object.prototype.hasOwnProperty.call(map, k)) n += 1;
+      }
+      return n;
+    }
+
+    function scheduleTimeout(fn, delayMs) {
+      var id = root.setTimeout(function () {
+        delete activeTimers[id];
+        fn();
+      }, delayMs);
+      activeTimers[id] = true;
+      return id;
+    }
+
+    function clearTrackedTimeout(id) {
+      if (id === null || id === undefined) return;
+      delete activeTimers[id];
+      root.clearTimeout(id);
+    }
+
+    function scheduleRaf(fn) {
+      if (typeof root.requestAnimationFrame === "function") {
+        var rafId = root.requestAnimationFrame(function (ts) {
+          delete activeRafs[rafId];
+          fn(ts);
+        });
+        activeRafs[rafId] = true;
+        return { kind: "raf", id: rafId };
+      }
+      var tid = scheduleTimeout(function () { fn(nowMs()); }, 16);
+      return { kind: "timeout", id: tid };
+    }
+
+    function cancelTrackedRaf(handle) {
+      if (!handle) return;
+      if (handle.kind === "raf") {
+        delete activeRafs[handle.id];
+        if (typeof root.cancelAnimationFrame === "function") {
+          root.cancelAnimationFrame(handle.id);
+        }
+      } else {
+        clearTrackedTimeout(handle.id);
+      }
+    }
+
+    function createTrackedUrl(sample) {
+      if (sample.blob && root.URL && typeof root.URL.createObjectURL === "function") {
+        var u = root.URL.createObjectURL(sample.blob);
+        activeUrls[u] = true;
+        urlsCreated += 1;
+        return { url: u, isObjectUrl: true };
+      }
+      return { url: getSampleDataUri(sample), isObjectUrl: false };
+    }
+
+    function revokeTrackedUrl(entry) {
+      if (!entry || !entry.isObjectUrl || !entry.url) return;
+      if (!Object.prototype.hasOwnProperty.call(activeUrls, entry.url)) return;
+      delete activeUrls[entry.url];
+      urlsRevoked += 1;
+      try {
+        if (root.URL && typeof root.URL.revokeObjectURL === "function") {
+          root.URL.revokeObjectURL(entry.url);
+        }
+      } catch (eRev) {}
+    }
+
+    function revokeAllTrackedUrls() {
+      var keys = [];
+      var k;
+      for (k in activeUrls) {
+        if (Object.prototype.hasOwnProperty.call(activeUrls, k)) keys.push(k);
+      }
+      var i;
+      for (i = 0; i < keys.length; i++) {
+        revokeTrackedUrl({ url: keys[i], isObjectUrl: true });
+      }
+    }
+
+    function clearAllAsync() {
+      var k;
+      for (k in activeTimers) {
+        if (Object.prototype.hasOwnProperty.call(activeTimers, k)) {
+          root.clearTimeout(Number(k));
+        }
+      }
+      activeTimers = {};
+      for (k in activeRafs) {
+        if (Object.prototype.hasOwnProperty.call(activeRafs, k)) {
+          if (typeof root.cancelAnimationFrame === "function") {
+            root.cancelAnimationFrame(Number(k));
+          }
+        }
+      }
+      activeRafs = {};
+      if (typeof activeImgCleanup === "function") {
+        try { activeImgCleanup(); } catch (eC) {}
+        activeImgCleanup = null;
+      }
+      revokeAllTrackedUrls();
+    }
+
+    function clearSurfaces() {
+      if (imgEl) {
+        imgEl.onload = null;
+        imgEl.onerror = null;
+        imgEl.removeAttribute("src");
+      }
+      if (canvasEl && canvasEl.getContext) {
+        try {
+          var ctx = canvasEl.getContext("2d");
+          if (ctx) ctx.clearRect(0, 0, canvasEl.width, canvasEl.height);
+        } catch (eClear) {}
+      }
+      if (imgMetaEl) imgMetaEl.textContent = "idle";
+      if (canvasMetaEl) canvasMetaEl.textContent = "idle";
+    }
+
+    function cleanupState() {
+      activeRunToken += 1;
+      running = false;
+      clearAllAsync();
+      clearSurfaces();
+    }
+
+    function setStatus(stateName, text) {
+      if (typeof onStatusChange === "function") {
+        onStatusChange(stateName, text);
+      }
+    }
+
+    function runImgLane(token, corpus, config, done) {
+      var targetEl = imgEl || (doc && doc.createElement ? doc.createElement("img") : null);
+      if (!targetEl) {
+        done({ error: "img_element_unavailable" });
+        return;
+      }
+      var intervalMs = Math.max(10, Math.round(1000 / config.fps));
+      var startedAt = nowMs();
+      var heapStart = readHeapBytes();
+      var scheduled = 0;
+      var completed = 0;
+      var failed = 0;
+      var dropped = 0;
+      var firstFrameMs = null;
+      var decodeSamples = [];
+      var rafSamples = [];
+      var intervalSamples = [];
+      var overrunCount = 0;
+      var firstPaintedAt = null;
+      var lastPaintedAt = null;
+      var naturalW = 0;
+      var naturalH = 0;
+      var inFlight = false;
+      var displayedUrl = null;
+      var pendingUrl = null;
+      var tickTimer = null;
+      var budgetTimer = null;
+      var pendingRaf = null;
+      var stoppedReason = "completed";
+      var finished = false;
+
+      function teardownLane() {
+        targetEl.onload = null;
+        targetEl.onerror = null;
+        if (tickTimer !== null) { clearTrackedTimeout(tickTimer); tickTimer = null; }
+        if (budgetTimer !== null) { clearTrackedTimeout(budgetTimer); budgetTimer = null; }
+        if (pendingRaf !== null) { cancelTrackedRaf(pendingRaf); pendingRaf = null; }
+        if (pendingUrl) { revokeTrackedUrl(pendingUrl); pendingUrl = null; }
+        if (displayedUrl) { revokeTrackedUrl(displayedUrl); displayedUrl = null; }
+        targetEl.removeAttribute("src");
+      }
+
+      activeImgCleanup = teardownLane;
+
+      function finish(reason) {
+        if (finished) return;
+        finished = true;
+        stoppedReason = reason || stoppedReason;
+        var elapsed = Math.max(1, nowMs() - startedAt);
+        var heapEnd = readHeapBytes();
+        teardownLane();
+        if (activeImgCleanup === teardownLane) activeImgCleanup = null;
+        var achievedFps = computeAchievedFps(completed, firstPaintedAt, lastPaintedAt, elapsed);
+        done({
+          path: "img_jpeg",
+          surface: "img",
+          stopped_reason: stoppedReason,
+          frames_target: config.frames,
+          frames_scheduled: scheduled,
+          frames_completed: completed,
+          frames_failed: failed,
+          frames_dropped: dropped,
+          first_frame_ms: firstFrameMs,
+          elapsed_ms: round2(elapsed),
+          target_fps: config.fps,
+          achieved_fps: achievedFps,
+          cadence_ratio: config.fps > 0 ? round2(achievedFps / config.fps) : null,
+          natural_width: naturalW,
+          natural_height: naturalH,
+          decode_ms: computePercentiles(decodeSamples),
+          draw_ms: computePercentiles([]),
+          raf_turnaround_ms: computePercentiles(rafSamples),
+          interval_ms: computePercentiles(intervalSamples),
+          interval_overrun_count: overrunCount,
+          heap_delta_kb: (heapStart !== null && heapEnd !== null) ? round2((heapEnd - heapStart) / 1024) : null
+        });
+      }
+
+      budgetTimer = scheduleTimeout(function () {
+        if (token !== activeRunToken) return;
+        finish("budget_timeout");
+      }, config.maxDurationMs);
+
+      function step() {
+        if (finished || token !== activeRunToken) return;
+        if (scheduled >= config.frames) {
+          if (!inFlight) finish("completed");
+          return;
+        }
+        if (inFlight) {
+          dropped += 1;
+          scheduled += 1;
+          if (scheduled >= config.frames) {
+            return;
+          }
+          tickTimer = scheduleTimeout(step, intervalMs);
+          return;
+        }
+        var sample = corpus.samples[scheduled % corpus.samples.length];
+        scheduled += 1;
+        inFlight = true;
+        var frameStart = nowMs();
+        var urlEntry = createTrackedUrl(sample);
+        pendingUrl = urlEntry;
+
+        targetEl.onload = function () {
+          if (finished || token !== activeRunToken) {
+            revokeTrackedUrl(urlEntry);
+            return;
+          }
+          var loadedAt = nowMs();
+          var decMs = loadedAt - frameStart;
+          var validDims = Boolean(targetEl.naturalWidth > 0 && targetEl.naturalHeight > 0);
+          var prevUrl = displayedUrl;
+          pendingUrl = null;
+          if (validDims) {
+            displayedUrl = urlEntry;
+            if (prevUrl) revokeTrackedUrl(prevUrl);
+            naturalW = targetEl.naturalWidth;
+            naturalH = targetEl.naturalHeight;
+            completed += 1;
+            decodeSamples.push(decMs);
+            if (firstFrameMs === null) {
+              firstFrameMs = round2(loadedAt - startedAt);
+            }
+            if (imgMetaEl) {
+              imgMetaEl.textContent = completed + "/" + config.frames + " (" + naturalW + "x" + naturalH + ")";
+            }
+            pendingRaf = scheduleRaf(function () {
+              pendingRaf = null;
+              if (finished || token !== activeRunToken) return;
+              var paintedAt = nowMs();
+              rafSamples.push(paintedAt - frameStart);
+              if (firstPaintedAt === null) firstPaintedAt = paintedAt;
+              if (lastPaintedAt !== null) {
+                var gap = paintedAt - lastPaintedAt;
+                intervalSamples.push(gap);
+                if (gap > intervalMs * 1.35) overrunCount += 1;
+              }
+              lastPaintedAt = paintedAt;
+              inFlight = false;
+              if (scheduled >= config.frames) {
+                finish("completed");
+              }
+            });
+          } else {
+            failed += 1;
+            revokeTrackedUrl(urlEntry);
+            inFlight = false;
+            if (scheduled >= config.frames) {
+              finish("completed");
+            }
+          }
+        };
+
+        targetEl.onerror = function () {
+          if (finished || token !== activeRunToken) {
+            revokeTrackedUrl(urlEntry);
+            return;
+          }
+          failed += 1;
+          pendingUrl = null;
+          revokeTrackedUrl(urlEntry);
+          inFlight = false;
+          if (scheduled >= config.frames) {
+            finish("completed");
+          }
+        };
+
+        targetEl.src = urlEntry.url;
+
+        if (!finished && scheduled < config.frames) {
+          tickTimer = scheduleTimeout(step, intervalMs);
+        }
+      }
+
+      setStatus("running", "Running Path A: JPEG <img> (" + config.frames + " frames @ " + config.fps + " fps)...");
+      step();
+    }
+
+    function runCanvasJpegLane(token, corpus, config, done) {
+      var targetCanvas = canvasEl || (doc && doc.createElement ? doc.createElement("canvas") : null);
+      var ctx = targetCanvas && targetCanvas.getContext ? targetCanvas.getContext("2d") : null;
+      if (!targetCanvas || !ctx) {
+        done({ error: "canvas_2d_unavailable" });
+        return;
+      }
+      targetCanvas.width = config.width;
+      targetCanvas.height = config.height;
+      ctx.fillStyle = "#000000";
+      ctx.fillRect(0, 0, targetCanvas.width, targetCanvas.height);
+
+      var intervalMs = Math.max(10, Math.round(1000 / config.fps));
+      var startedAt = nowMs();
+      var heapStart = readHeapBytes();
+      var scheduled = 0;
+      var completed = 0;
+      var failed = 0;
+      var dropped = 0;
+      var firstFrameMs = null;
+      var decodeSamples = [];
+      var drawSamples = [];
+      var totalSamples = [];
+      var rafSamples = [];
+      var intervalSamples = [];
+      var overrunCount = 0;
+      var firstPaintedAt = null;
+      var lastPaintedAt = null;
+      var naturalW = 0;
+      var naturalH = 0;
+      var readbackStatus = "untested";
+      var inFlight = false;
+      var decoderImg = null;
+      var pendingUrl = null;
+      var tickTimer = null;
+      var budgetTimer = null;
+      var pendingRaf = null;
+      var stoppedReason = "completed";
+      var finished = false;
+
+      function teardownLane() {
+        if (decoderImg) {
+          decoderImg.onload = null;
+          decoderImg.onerror = null;
+          decoderImg.src = "";
+          decoderImg = null;
+        }
+        if (tickTimer !== null) { clearTrackedTimeout(tickTimer); tickTimer = null; }
+        if (budgetTimer !== null) { clearTrackedTimeout(budgetTimer); budgetTimer = null; }
+        if (pendingRaf !== null) { cancelTrackedRaf(pendingRaf); pendingRaf = null; }
+        if (pendingUrl) { revokeTrackedUrl(pendingUrl); pendingUrl = null; }
+      }
+
+      activeImgCleanup = teardownLane;
+
+      function finish(reason) {
+        if (finished) return;
+        finished = true;
+        stoppedReason = reason || stoppedReason;
+        var elapsed = Math.max(1, nowMs() - startedAt);
+        var heapEnd = readHeapBytes();
+        teardownLane();
+        if (activeImgCleanup === teardownLane) activeImgCleanup = null;
+        var achievedFps = computeAchievedFps(completed, firstPaintedAt, lastPaintedAt, elapsed);
+        done({
+          path: "canvas_jpeg",
+          surface: "canvas_2d",
+          stopped_reason: stoppedReason,
+          frames_target: config.frames,
+          frames_scheduled: scheduled,
+          frames_completed: completed,
+          frames_failed: failed,
+          frames_dropped: dropped,
+          first_frame_ms: firstFrameMs,
+          elapsed_ms: round2(elapsed),
+          target_fps: config.fps,
+          achieved_fps: achievedFps,
+          cadence_ratio: config.fps > 0 ? round2(achievedFps / config.fps) : null,
+          natural_width: naturalW,
+          natural_height: naturalH,
+          canvas_readback_status: readbackStatus,
+          decode_ms: computePercentiles(decodeSamples),
+          draw_ms: computePercentiles(drawSamples),
+          total_frame_ms: computePercentiles(totalSamples),
+          raf_turnaround_ms: computePercentiles(rafSamples),
+          interval_ms: computePercentiles(intervalSamples),
+          interval_overrun_count: overrunCount,
+          heap_delta_kb: (heapStart !== null && heapEnd !== null) ? round2((heapEnd - heapStart) / 1024) : null
+        });
+      }
+
+      budgetTimer = scheduleTimeout(function () {
+        if (token !== activeRunToken) return;
+        finish("budget_timeout");
+      }, config.maxDurationMs);
+
+      function step() {
+        if (finished || token !== activeRunToken) return;
+        if (scheduled >= config.frames) {
+          if (!inFlight) finish("completed");
+          return;
+        }
+        if (inFlight) {
+          dropped += 1;
+          scheduled += 1;
+          if (scheduled >= config.frames) {
+            return;
+          }
+          tickTimer = scheduleTimeout(step, intervalMs);
+          return;
+        }
+        var sample = corpus.samples[scheduled % corpus.samples.length];
+        scheduled += 1;
+        inFlight = true;
+        var frameStart = nowMs();
+        var urlEntry = createTrackedUrl(sample);
+        pendingUrl = urlEntry;
+        var img = doc && doc.createElement ? doc.createElement("img") : new root.Image();
+        decoderImg = img;
+
+        img.onload = function () {
+          if (finished || token !== activeRunToken) {
+            revokeTrackedUrl(urlEntry);
+            return;
+          }
+          var decodedAt = nowMs();
+          var decMs = decodedAt - frameStart;
+          var validDims = Boolean(img.naturalWidth > 0 && img.naturalHeight > 0);
+          pendingUrl = null;
+          decoderImg = null;
+          if (validDims) {
+            naturalW = img.naturalWidth;
+            naturalH = img.naturalHeight;
+            var cw = targetCanvas.width;
+            var ch = targetCanvas.height;
+            var scale = Math.min(cw / naturalW, ch / naturalH);
+            var dw = Math.max(1, Math.round(naturalW * scale));
+            var dh = Math.max(1, Math.round(naturalH * scale));
+            var dx = Math.floor((cw - dw) / 2);
+            var dy = Math.floor((ch - dh) / 2);
+
+            var drawStart = nowMs();
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(0, 0, cw, ch);
+            ctx.drawImage(img, dx, dy, dw, dh);
+            var drawEnd = nowMs();
+
+            if (readbackStatus === "untested") {
+              try {
+                ctx.getImageData(0, 0, 1, 1);
+                readbackStatus = "ok";
+              } catch (eTaint) {
+                readbackStatus = (eTaint && (eTaint.name === "SecurityError" || /tainted|cross-origin/i.test(String(eTaint))))
+                  ? "tainted"
+                  : "error";
+              }
+            }
+
+            img.onload = null;
+            img.onerror = null;
+            img.src = "";
+            revokeTrackedUrl(urlEntry);
+
+            var drawMs = drawEnd - drawStart;
+            completed += 1;
+            decodeSamples.push(decMs);
+            drawSamples.push(drawMs);
+            totalSamples.push(drawEnd - frameStart);
+            if (firstFrameMs === null) {
+              firstFrameMs = round2(drawEnd - startedAt);
+            }
+            if (canvasMetaEl) {
+              canvasMetaEl.textContent = "JPEG->2D " + completed + "/" + config.frames + " (" + naturalW + "x" + naturalH + ")";
+            }
+            pendingRaf = scheduleRaf(function () {
+              pendingRaf = null;
+              if (finished || token !== activeRunToken) return;
+              var paintedAt = nowMs();
+              rafSamples.push(paintedAt - frameStart);
+              if (firstPaintedAt === null) firstPaintedAt = paintedAt;
+              if (lastPaintedAt !== null) {
+                var gap = paintedAt - lastPaintedAt;
+                intervalSamples.push(gap);
+                if (gap > intervalMs * 1.35) overrunCount += 1;
+              }
+              lastPaintedAt = paintedAt;
+              inFlight = false;
+              if (scheduled >= config.frames) {
+                finish("completed");
+              }
+            });
+          } else {
+            failed += 1;
+            img.onload = null;
+            img.onerror = null;
+            img.src = "";
+            revokeTrackedUrl(urlEntry);
+            inFlight = false;
+            if (scheduled >= config.frames) {
+              finish("completed");
+            }
+          }
+        };
+
+        img.onerror = function () {
+          if (finished || token !== activeRunToken) {
+            revokeTrackedUrl(urlEntry);
+            return;
+          }
+          failed += 1;
+          pendingUrl = null;
+          decoderImg = null;
+          img.onload = null;
+          img.onerror = null;
+          img.src = "";
+          revokeTrackedUrl(urlEntry);
+          inFlight = false;
+          if (scheduled >= config.frames) {
+            finish("completed");
+          }
+        };
+
+        img.src = urlEntry.url;
+
+        if (!finished && scheduled < config.frames) {
+          tickTimer = scheduleTimeout(step, intervalMs);
+        }
+      }
+
+      setStatus("running", "Running Path B: JPEG -> 2D <canvas> drawImage (" + config.frames + " frames @ " + config.fps + " fps)...");
+      step();
+    }
+
+    function runRgbaFloorLane(token, config, done) {
+      var targetCanvas = canvasEl || (doc && doc.createElement ? doc.createElement("canvas") : null);
+      var ctx = targetCanvas && targetCanvas.getContext ? targetCanvas.getContext("2d") : null;
+      if (!targetCanvas || !ctx || typeof ctx.createImageData !== "function" || typeof ctx.putImageData !== "function") {
+        done({ error: "canvas_putimagedata_unavailable" });
+        return;
+      }
+      targetCanvas.width = config.width;
+      targetCanvas.height = config.height;
+      var buffers = buildRgbaFloorBuffers(ctx, config.width, config.height);
+      var intervalMs = Math.max(10, Math.round(1000 / config.fps));
+      var startedAt = nowMs();
+      var heapStart = readHeapBytes();
+      var scheduled = 0;
+      var completed = 0;
+      var dropped = 0;
+      var firstFrameMs = null;
+      var drawSamples = [];
+      var rafSamples = [];
+      var intervalSamples = [];
+      var overrunCount = 0;
+      var firstPaintedAt = null;
+      var lastPaintedAt = null;
+      var inFlight = false;
+      var tickTimer = null;
+      var budgetTimer = null;
+      var pendingRaf = null;
+      var stoppedReason = "completed";
+      var finished = false;
+
+      function teardownLane() {
+        if (tickTimer !== null) { clearTrackedTimeout(tickTimer); tickTimer = null; }
+        if (budgetTimer !== null) { clearTrackedTimeout(budgetTimer); budgetTimer = null; }
+        if (pendingRaf !== null) { cancelTrackedRaf(pendingRaf); pendingRaf = null; }
+        buffers = null;
+      }
+
+      activeImgCleanup = teardownLane;
+
+      function finish(reason) {
+        if (finished) return;
+        finished = true;
+        stoppedReason = reason || stoppedReason;
+        var elapsed = Math.max(1, nowMs() - startedAt);
+        var heapEnd = readHeapBytes();
+        teardownLane();
+        if (activeImgCleanup === teardownLane) activeImgCleanup = null;
+        var achievedFps = computeAchievedFps(completed, firstPaintedAt, lastPaintedAt, elapsed);
+        done({
+          path: "canvas_rgba_floor",
+          surface: "canvas_2d_putimagedata",
+          note: "Measures raw RGBA ImageData upload floor only; excludes JS MPEG/H.264 bitstream decode and YUV->RGB conversion.",
+          stopped_reason: stoppedReason,
+          frames_target: config.frames,
+          frames_scheduled: scheduled,
+          frames_completed: completed,
+          frames_failed: 0,
+          frames_dropped: dropped,
+          first_frame_ms: firstFrameMs,
+          elapsed_ms: round2(elapsed),
+          target_fps: config.fps,
+          achieved_fps: achievedFps,
+          cadence_ratio: config.fps > 0 ? round2(achievedFps / config.fps) : null,
+          frame_rgba_bytes: config.width * config.height * 4,
+          natural_width: config.width,
+          natural_height: config.height,
+          decode_ms: computePercentiles([]),
+          draw_ms: computePercentiles(drawSamples),
+          raf_turnaround_ms: computePercentiles(rafSamples),
+          interval_ms: computePercentiles(intervalSamples),
+          interval_overrun_count: overrunCount,
+          heap_delta_kb: (heapStart !== null && heapEnd !== null) ? round2((heapEnd - heapStart) / 1024) : null
+        });
+      }
+
+      budgetTimer = scheduleTimeout(function () {
+        if (token !== activeRunToken) return;
+        finish("budget_timeout");
+      }, config.maxDurationMs);
+
+      function step() {
+        if (finished || token !== activeRunToken) return;
+        if (scheduled >= config.frames) {
+          if (!inFlight) finish("completed");
+          return;
+        }
+        if (inFlight) {
+          dropped += 1;
+          scheduled += 1;
+          if (scheduled >= config.frames) return;
+          tickTimer = scheduleTimeout(step, intervalMs);
+          return;
+        }
+        var buf = buffers[scheduled % buffers.length];
+        scheduled += 1;
+        inFlight = true;
+        var frameStart = nowMs();
+        ctx.putImageData(buf, 0, 0);
+        var drawEnd = nowMs();
+        completed += 1;
+        drawSamples.push(drawEnd - frameStart);
+        if (firstFrameMs === null) {
+          firstFrameMs = round2(drawEnd - startedAt);
+        }
+        if (canvasMetaEl) {
+          canvasMetaEl.textContent = "RGBA floor " + completed + "/" + config.frames + " (" + config.width + "x" + config.height + ")";
+        }
+        pendingRaf = scheduleRaf(function () {
+          pendingRaf = null;
+          if (finished || token !== activeRunToken) return;
+          var paintedAt = nowMs();
+          rafSamples.push(paintedAt - frameStart);
+          if (firstPaintedAt === null) firstPaintedAt = paintedAt;
+          if (lastPaintedAt !== null) {
+            var gap = paintedAt - lastPaintedAt;
+            intervalSamples.push(gap);
+            if (gap > intervalMs * 1.35) overrunCount += 1;
+          }
+          lastPaintedAt = paintedAt;
+          inFlight = false;
+          if (scheduled >= config.frames) {
+            finish("completed");
+          }
+        });
+
+        if (!finished && scheduled < config.frames) {
+          tickTimer = scheduleTimeout(step, intervalMs);
+        }
+      }
+
+      setStatus("running", "Running Path C: raw RGBA putImageData floor (" + config.frames + " frames @ " + config.fps + " fps)...");
+      step();
+    }
+
+    function computeComparison(results) {
+      var imgRes = results.img_jpeg || null;
+      var cvsRes = results.canvas_jpeg || null;
+      var out = {
+        visibility_caveat: "Decode/draw timing proves browser renderer cost only; it does not verify LG webOS overlay compositor visibility or uninterrupted foreground playback.",
+        canvas_minus_img_raf_p50_ms: null,
+        canvas_minus_img_raf_p95_ms: null,
+        canvas_draw_p50_ms: cvsRes && cvsRes.draw_ms ? cvsRes.draw_ms.p50 : null,
+        canvas_draw_p95_ms: cvsRes && cvsRes.draw_ms ? cvsRes.draw_ms.p95 : null,
+        canvas_fps_ratio_vs_img: null
+      };
+      if (imgRes && cvsRes && imgRes.raf_turnaround_ms && cvsRes.raf_turnaround_ms) {
+        if (imgRes.raf_turnaround_ms.p50 !== null && cvsRes.raf_turnaround_ms.p50 !== null) {
+          out.canvas_minus_img_raf_p50_ms = round2(cvsRes.raf_turnaround_ms.p50 - imgRes.raf_turnaround_ms.p50);
+        }
+        if (imgRes.raf_turnaround_ms.p95 !== null && cvsRes.raf_turnaround_ms.p95 !== null) {
+          out.canvas_minus_img_raf_p95_ms = round2(cvsRes.raf_turnaround_ms.p95 - imgRes.raf_turnaround_ms.p95);
+        }
+        if (imgRes.achieved_fps > 0 && cvsRes.achieved_fps >= 0) {
+          out.canvas_fps_ratio_vs_img = round2(cvsRes.achieved_fps / imgRes.achieved_fps);
+        }
+      }
+      return out;
+    }
+
+    function run(rawOptions, callback) {
+      cleanupState();
+      var token = activeRunToken;
+      var config = parseConfig(rawOptions);
+      var env = collectEnvironment(doc);
+      var corpus = (customLocalCorpus && customLocalCorpus.samples && customLocalCorpus.samples.length)
+        ? customLocalCorpus
+        : buildGeneratedJpegCorpus(doc, config);
+
+      urlsCreated = 0;
+      urlsRevoked = 0;
+      running = true;
+
+      var queue = [];
+      if (config.mode === "img") {
+        queue.push("img_jpeg");
+      } else if (config.mode === "canvas") {
+        queue.push("canvas_jpeg");
+      } else if (config.mode === "both") {
+        queue.push("img_jpeg");
+        queue.push("canvas_jpeg");
+      } else {
+        queue.push("img_jpeg");
+        queue.push("canvas_jpeg");
+        queue.push("canvas_rgba_floor");
+      }
+
+      var results = {};
+      var runStartedAt = nowMs();
+      var qIdx = 0;
+
+      function nextLane() {
+        if (token !== activeRunToken) return;
+        if (qIdx >= queue.length) {
+          clearAllAsync();
+          running = false;
+          var report = {
+            schema: SCHEMA_VERSION,
+            completed_at_utc: new Date().toISOString(),
+            total_elapsed_ms: round2(nowMs() - runStartedAt),
+            config: config,
+            environment: env,
+            corpus: summarizeCorpus(corpus, config),
+            results: results,
+            comparison: computeComparison(results),
+            cleanup: {
+              urls_created: urlsCreated,
+              urls_revoked: urlsRevoked,
+              urls_leaked: countKeys(activeUrls),
+              timers_active: countKeys(activeTimers),
+              rafs_active: countKeys(activeRafs),
+              cleaned_up: countKeys(activeUrls) === 0 && countKeys(activeTimers) === 0 && countKeys(activeRafs) === 0
+            }
+          };
+          lastReport = report;
+          setStatus("done", "Completed (" + report.total_elapsed_ms + " ms, urls created/revoked: " + urlsCreated + "/" + urlsRevoked + ", leaked: " + report.cleanup.urls_leaked + ").");
+          if (typeof onLaneComplete === "function") onLaneComplete(report);
+          if (typeof callback === "function") callback(report);
+          return;
+        }
+
+        var lane = queue[qIdx];
+        qIdx += 1;
+        function onDone(laneRes) {
+          if (token !== activeRunToken) return;
+          results[lane] = laneRes;
+          nextLane();
+        }
+        if (lane === "img_jpeg") {
+          runImgLane(token, corpus, config, onDone);
+        } else if (lane === "canvas_jpeg") {
+          runCanvasJpegLane(token, corpus, config, onDone);
+        } else {
+          runRgbaFloorLane(token, config, onDone);
+        }
+      }
+
+      nextLane();
+      return token;
+    }
+
+    function stop() {
+      if (!running) return;
+      cleanupState();
+      setStatus("stopped", "Stopped by user. All timers and object URLs released (leaked: " + countKeys(activeUrls) + ").");
+    }
+
+    function resetAll() {
+      cleanupState();
+      customLocalCorpus = null;
+      lastReport = null;
+      setStatus("idle", "Cleaned up and reset to generated local JPEG samples.");
+    }
+
+    function loadLocalFiles(fileList, done) {
+      if (!fileList || !fileList.length) {
+        customLocalCorpus = null;
+        if (typeof done === "function") {
+          done({ source: "generated_jpeg", accepted: 0, rejected: 0, overPushCap: 0, truncated: false });
+        }
+        return;
+      }
+      if (typeof root.FileReader !== "function") {
+        if (typeof done === "function") {
+          done({ source: "generated_jpeg", accepted: 0, rejected: fileList.length, overPushCap: 0, error: "filereader_unavailable" });
+        }
+        return;
+      }
+      var maxCount = Math.min(fileList.length, LOCAL_FILES_MAX_COUNT);
+      var truncated = fileList.length > LOCAL_FILES_MAX_COUNT;
+      var samples = [];
+      var rejected = 0;
+      var overPushCap = 0;
+      var totalBytes = 0;
+      var idx = 0;
+
+      function readNext() {
+        if (idx >= maxCount) {
+          if (samples.length) {
+            customLocalCorpus = {
+              source: "local_jpeg_files",
+              samples: samples,
+              rejected: rejected,
+              overPushCap: overPushCap
+            };
+          } else {
+            customLocalCorpus = null;
+          }
+          if (typeof done === "function") {
+            done({
+              source: samples.length ? "local_jpeg_files" : "generated_jpeg",
+              accepted: samples.length,
+              rejected: rejected,
+              overPushCap: overPushCap,
+              totalBytes: totalBytes,
+              truncated: truncated
+            });
+          }
+          return;
+        }
+        var file = fileList[idx];
+        idx += 1;
+        if (!file || typeof file.size !== "number" || file.size < 4 || file.size > LOCAL_FILE_MAX_BYTES) {
+          rejected += 1;
+          readNext();
+          return;
+        }
+        if (totalBytes + file.size > LOCAL_FILES_MAX_TOTAL_BYTES) {
+          rejected += 1;
+          truncated = true;
+          readNext();
+          return;
+        }
+        var reader = new root.FileReader();
+        reader.onload = function () {
+          var bytes = reader.result ? new Uint8Array(reader.result) : null;
+          var check = validateJpegBytes(bytes, LOCAL_FILE_MAX_BYTES);
+          if (check.valid) {
+            totalBytes += bytes.length;
+            if (!check.withinPushCap) overPushCap += 1;
+            samples.push(makeSampleEntry(bytes, null));
+          } else {
+            rejected += 1;
+          }
+          readNext();
+        };
+        reader.onerror = function () {
+          rejected += 1;
+          readNext();
+        };
+        reader.readAsArrayBuffer(file);
+      }
+
+      readNext();
+    }
+
+    return {
+      run: run,
+      stop: stop,
+      cleanup: cleanupState,
+      reset: resetAll,
+      loadLocalFiles: loadLocalFiles,
+      isRunning: function () { return running; },
+      getLastReport: function () { return lastReport; },
+      getCleanupCounters: function () {
+        return {
+          urls_created: urlsCreated,
+          urls_revoked: urlsRevoked,
+          urls_leaked: countKeys(activeUrls),
+          timers_active: countKeys(activeTimers),
+          rafs_active: countKeys(activeRafs)
+        };
+      },
+      setCallbacks: function (cbs) {
+        onStatusChange = cbs && typeof cbs.onStatus === "function" ? cbs.onStatus : null;
+        onLaneComplete = cbs && typeof cbs.onComplete === "function" ? cbs.onComplete : null;
+      }
+    };
+  }
+
+  function formatPair(stat) {
+    if (!stat || stat.p50 === null) return "-";
+    return stat.p50 + " / " + stat.p95;
+  }
+
+  function bindUi(doc, controller) {
+    if (!doc || !doc.getElementById) return;
+    var modeEl = doc.getElementById("opt-mode");
+    var resEl = doc.getElementById("opt-resolution");
+    var framesEl = doc.getElementById("opt-frames");
+    var fpsEl = doc.getElementById("opt-fps");
+    var qualityEl = doc.getElementById("opt-quality");
+    var budgetEl = doc.getElementById("opt-budget");
+    var filesEl = doc.getElementById("probe-files");
+    var fileStatusEl = doc.getElementById("file-status");
+    var statusEl = doc.getElementById("status-line");
+    var summaryBody = doc.getElementById("summary-body");
+    var reportPre = doc.getElementById("report-json");
+    var btnRun = doc.getElementById("btn-run");
+    var btnStop = doc.getElementById("btn-stop");
+    var btnCleanup = doc.getElementById("btn-cleanup");
+    var btnClearFiles = doc.getElementById("btn-clear-files");
+    var btnCopy = doc.getElementById("btn-copy");
+
+    function readFormConfig() {
+      return parseConfig({
+        mode: modeEl ? modeEl.value : DEFAULT_CONFIG.mode,
+        resolution: resEl ? resEl.value : "854x480",
+        frames: framesEl ? framesEl.value : DEFAULT_CONFIG.frames,
+        fps: fpsEl ? fpsEl.value : DEFAULT_CONFIG.fps,
+        quality: qualityEl ? qualityEl.value : DEFAULT_CONFIG.quality,
+        maxDurationMs: budgetEl ? budgetEl.value : DEFAULT_CONFIG.maxDurationMs
+      });
+    }
+
+    function applyQueryDefaults() {
+      var q = parseQuery(root.location && root.location.search ? root.location.search : "");
+      if (q.mode && modeEl) modeEl.value = parseConfig({ mode: q.mode }).mode;
+      if (q.resolution && resEl) {
+        var r = parseResolutionString(q.resolution);
+        if (r) resEl.value = r.width + "x" + r.height;
+      }
+      if (q.frames && framesEl) framesEl.value = String(parseConfig({ frames: q.frames }).frames);
+      if (q.fps && fpsEl) fpsEl.value = String(parseConfig({ fps: q.fps }).fps);
+      if (q.quality && qualityEl) qualityEl.value = String(parseConfig({ quality: q.quality }).quality);
+      if (q.budget && budgetEl) budgetEl.value = String(parseConfig({ maxDurationMs: q.budget }).maxDurationMs);
+      return q;
+    }
+
+    function renderSummary(report) {
+      if (!summaryBody) return;
+      while (summaryBody.firstChild) {
+        summaryBody.removeChild(summaryBody.firstChild);
+      }
+      var lanes = ["img_jpeg", "canvas_jpeg", "canvas_rgba_floor"];
+      var rendered = 0;
+      var i;
+      for (i = 0; i < lanes.length; i++) {
+        var key = lanes[i];
+        var r = report && report.results ? report.results[key] : null;
+        if (!r) continue;
+        rendered += 1;
+        var tr = doc.createElement("tr");
+        var cells = [
+          key,
+          r.error ? ("err: " + r.error) : (r.frames_completed + " / " + r.frames_dropped + " / " + r.frames_failed),
+          r.first_frame_ms !== null && r.first_frame_ms !== undefined ? String(r.first_frame_ms) : "-",
+          r.achieved_fps !== null && r.achieved_fps !== undefined ? String(r.achieved_fps) : "-",
+          formatPair(r.decode_ms),
+          formatPair(r.draw_ms),
+          formatPair(r.raf_turnaround_ms),
+          formatPair(r.interval_ms)
+        ];
+        var j;
+        for (j = 0; j < cells.length; j++) {
+          var td = doc.createElement("td");
+          td.textContent = cells[j];
+          tr.appendChild(td);
+        }
+        summaryBody.appendChild(tr);
+      }
+      if (!rendered) {
+        var emptyTr = doc.createElement("tr");
+        var emptyTd = doc.createElement("td");
+        emptyTd.colSpan = 8;
+        emptyTd.textContent = "No completed run yet.";
+        emptyTr.appendChild(emptyTd);
+        summaryBody.appendChild(emptyTr);
+      }
+      if (reportPre) {
+        reportPre.textContent = report ? JSON.stringify(report, null, 2) : "{}";
+      }
+    }
+
+    controller.setCallbacks({
+      onStatus: function (stateName, text) {
+        if (statusEl) {
+          statusEl.setAttribute("data-probe-state", stateName);
+          statusEl.textContent = "Status: " + text;
+        }
+        if (btnRun) btnRun.disabled = stateName === "running";
+        if (btnStop) btnStop.disabled = stateName !== "running";
+      },
+      onComplete: function (report) {
+        renderSummary(report);
+      }
+    });
+
+    if (btnRun) {
+      btnRun.addEventListener("click", function () {
+        controller.run(readFormConfig());
+      });
+    }
+    if (btnStop) {
+      btnStop.addEventListener("click", function () {
+        controller.stop();
+      });
+    }
+    if (btnCleanup) {
+      btnCleanup.addEventListener("click", function () {
+        controller.reset();
+        if (filesEl) filesEl.value = "";
+        if (fileStatusEl) {
+          fileStatusEl.textContent = "Sample source: repeatable local generated JPEGs (zero external fetches).";
+        }
+        renderSummary(null);
+      });
+    }
+    if (btnClearFiles) {
+      btnClearFiles.addEventListener("click", function () {
+        if (filesEl) filesEl.value = "";
+        controller.loadLocalFiles(null, function () {
+          if (fileStatusEl) {
+            fileStatusEl.textContent = "Sample source: repeatable local generated JPEGs (zero external fetches).";
+          }
+        });
+      });
+    }
+    if (filesEl) {
+      filesEl.addEventListener("change", function () {
+        controller.loadLocalFiles(filesEl.files, function (info) {
+          if (!fileStatusEl) return;
+          if (info.accepted > 0) {
+            var capNote = info.overPushCap > 0
+              ? (" (" + info.overPushCap + " > 512 KiB stream_push_v1 cap)")
+              : " (all <= 512 KiB stream_push_v1 cap)";
+            fileStatusEl.textContent = "Sample source: " + info.accepted + " local valid JPEG file(s), " +
+              info.rejected + " rejected, " + Math.round(info.totalBytes / 1024) + " KiB total" + capNote + ".";
+          } else {
+            fileStatusEl.textContent = "No valid local JPEG files accepted (" + info.rejected + " rejected); using generated JPEGs.";
+          }
+        });
+      });
+    }
+    if (btnCopy) {
+      btnCopy.addEventListener("click", function () {
+        var text = reportPre ? reportPre.textContent : "{}";
+        var copied = false;
+        if (root.navigator && root.navigator.clipboard && typeof root.navigator.clipboard.writeText === "function") {
+          try {
+            root.navigator.clipboard.writeText(text);
+            copied = true;
+          } catch (eClip) {}
+        }
+        if (!copied && doc.body && typeof doc.execCommand === "function") {
+          var ta = doc.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          doc.body.appendChild(ta);
+          ta.select();
+          try { copied = doc.execCommand("copy"); } catch (eExec) { copied = false; }
+          doc.body.removeChild(ta);
+        }
+        if (statusEl) {
+          statusEl.textContent = copied ? "Status: Sanitized JSON report copied." : "Status: Copy unavailable; select JSON below.";
+        }
+      });
+    }
+
+    if (typeof root.addEventListener === "function") {
+      root.addEventListener("pagehide", function () { controller.cleanup(); });
+      root.addEventListener("beforeunload", function () { controller.cleanup(); });
+      root.addEventListener("keydown", function (ev) {
+        var code = ev ? (ev.keyCode || ev.which || 0) : 0;
+        if (code === 461 || code === 27) {
+          controller.stop();
+        }
+      });
+    }
+
+    var query = applyQueryDefaults();
+    if (query.autorun === "1") {
+      controller.run(readFormConfig());
+    }
+  }
+
+  var docRef = root && root.document ? root.document : null;
+  var controller = createProbeController(docRef);
+  if (docRef) {
+    if (docRef.readyState === "loading" && typeof docRef.addEventListener === "function") {
+      docRef.addEventListener("DOMContentLoaded", function () { bindUi(docRef, controller); });
+    } else {
+      bindUi(docRef, controller);
+    }
+  }
+
+  root.HeraldCanvasProbe = {
+    SCHEMA_VERSION: SCHEMA_VERSION,
+    PUSH_STREAM_MAX_BYTES: PUSH_STREAM_MAX_BYTES,
+    EMBEDDED_JPEG_BASE64: EMBEDDED_JPEG_BASE64,
+    parseConfig: parseConfig,
+    parseQuery: parseQuery,
+    validateJpegBytes: validateJpegBytes,
+    decodeBase64ToBytes: decodeBase64ToBytes,
+    computePercentiles: computePercentiles,
+    run: controller.run,
+    stop: controller.stop,
+    cleanup: controller.cleanup,
+    reset: controller.reset,
+    loadLocalFiles: controller.loadLocalFiles,
+    isRunning: controller.isRunning,
+    getLastReport: controller.getLastReport,
+    getCleanupCounters: controller.getCleanupCounters
+  };
+})(typeof window !== "undefined" ? window : (typeof global !== "undefined" ? global : this));
+</script>
+</body>
+</html>

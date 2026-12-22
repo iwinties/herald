@@ -4,6 +4,9 @@ import asyncio
 from time import monotonic
 from uuid import uuid4
 
+from homeassistant.components import camera as ha_camera
+from homeassistant.components.camera import StreamType
+from homeassistant.components.camera.helper import get_camera_from_entity_id
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt
@@ -25,10 +28,69 @@ _TRANSPORT = {
 ROUTES = {
     "auto": "Automatic",
     "stream": "Direct stream",
+    "hls": "HLS through Home Assistant",
     "software": "Direct stream with software decoding",
     "webrtc": "WebRTC through Home Assistant",
     "push": "Push stream through Home Assistant",
     "mjpeg": "MJPEG through Home Assistant",
+    "snapshot": "Snapshot stream through Home Assistant",
+}
+COMPARE_ROUTE = "compare"
+COMPARE_LABEL = "Compare supported routes"
+_COMPARE_CANDIDATES = ("auto", "webrtc", "stream", "hls", "software", "push", "mjpeg", "snapshot")
+_DECODER_FREE_ROUTES = ("push", "mjpeg", "snapshot")
+_VIDEO_ROUTES = ("auto", "webrtc", "stream", "hls")
+CONFIRM_VALUES = ("unknown", "yes", "no")
+
+SINGLE_CARD_DURATION = 12
+SINGLE_PREPARE_TIMEOUT = 20
+SINGLE_WAIT_TIMEOUT = 16
+COMPARE_CARD_DURATION = 6
+COMPARE_PREPARE_TIMEOUT = 10
+COMPARE_WAIT_TIMEOUT = 9
+COMPARE_TOTAL_TIMEOUT = 50
+CLEANUP_TIMEOUT = 2.0
+CAMERA_PROBE_TIMEOUT = 5.0
+
+_REASON_LABELS = {
+    "host": "camera host unreachable",
+    "connect": "connection refused or closed",
+    "timeout": "timed out waiting for video",
+    "login": "camera login rejected",
+    "not_found": "stream path not found",
+    "status": "camera returned an HTTP error",
+    "format": "unsupported video format",
+    "decode": "TV video decoder failed",
+    "audio": "audio track failed",
+    "no_picture": "connected with no video frames",
+    "webrtc": "WebRTC negotiation failed",
+    "relay": "stream relay failed",
+    "certificate": "TLS certificate check failed",
+    "tls": "TLS handshake failed",
+    "unsupported": "unsupported on this TV",
+    "busy": "TV video decoder busy",
+    "stall": "video froze after starting",
+    "stalled": "video froze after starting",
+    "stream_error": "stream playback error",
+}
+_VISIBLE_LABELS = {
+    "unknown": "Unknown (not confirmed)",
+    "yes": "Confirmed visible",
+    "no": "Not visible (blank or missing)",
+}
+_PLAYBACK_LABELS = {
+    "unknown": "Unknown (not confirmed)",
+    "yes": "Confirmed uninterrupted",
+    "no": "Interrupted or stopped",
+}
+_STATUS_LABELS = {
+    "ok": "Played",
+    "degraded": "Degraded",
+    "incomplete": "Incomplete",
+    "failed": "Failed",
+    "timeout": "Timed out",
+    "skipped": "Skipped",
+    "unavailable": "Unavailable",
 }
 _PREVIEW = {
     "not_requested": "No still requested",
@@ -42,6 +104,188 @@ _PREVIEW = {
     "live_first": "Video started first",
     "failed": "Still could not be displayed",
 }
+
+
+def _box_data(box):
+    data = getattr(box, "data", None)
+    return data if isinstance(data, dict) else {}
+
+
+def is_webos_box(box):
+    return _box_data(box).get("edition") == "webos"
+
+
+def _is_non_android_box(box):
+    return _box_data(box).get("edition") in ("tizen", "webos")
+
+
+def _has_internal_url(hass):
+    try:
+        return bool(services.webrtc._internal_base(hass))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _supports_software_decoder(box, transports):
+    return (
+        not _is_non_android_box(box)
+        and "direct" in transports
+        and "mjpeg" in transports
+    )
+
+
+def _supports_push(box, transports):
+    return "push" in transports and _box_data(box).get("stream_push_v1") is not False
+
+
+def available_routes(hass, box, *, include_compare=True):
+    """Filter test routes by receiver edition, advertised transports, and HA capabilities."""
+    routes = {"auto": ROUTES["auto"]}
+    if box is None:
+        return routes
+    if include_compare and is_webos_box(box):
+        routes[COMPARE_ROUTE] = COMPARE_LABEL
+    transports = services.webrtc.transports_of([box])
+    has_internal = _has_internal_url(hass)
+    if "direct" in transports:
+        routes["stream"] = ROUTES["stream"]
+        if is_webos_box(box) and has_internal:
+            routes["hls"] = ROUTES["hls"]
+    if _supports_software_decoder(box, transports):
+        routes["software"] = ROUTES["software"]
+    if "webrtc" in transports:
+        routes["webrtc"] = ROUTES["webrtc"]
+    if _supports_push(box, transports):
+        routes["push"] = ROUTES["push"]
+    if "mjpeg" in transports and has_internal:
+        routes["mjpeg"] = ROUTES["mjpeg"]
+    if "snapshot" in transports and has_internal:
+        routes["snapshot"] = ROUTES["snapshot"]
+    return routes
+
+
+def normalize_confirm(value):
+    return value if isinstance(value, str) and value in CONFIRM_VALUES else "unknown"
+
+
+def _safe_reason(value):
+    if not isinstance(value, str):
+        return None
+    norm = value.strip().lower()
+    return norm if norm in _REASON_LABELS else None
+
+
+def _reason_text(code):
+    return _REASON_LABELS.get(code) if isinstance(code, str) else None
+
+
+def _safe_prepare_reason(exc):
+    """Map preparation failures to static sanitized labels without leaking URLs or entity IDs."""
+    text = str(exc)
+    if "internal URL" in text:
+        return "Home Assistant internal URL not configured"
+    if "does not support WebRTC" in text:
+        return "not offered by this camera in Home Assistant"
+    if "does not support" in text or "Update the TV app" in text:
+        return "not supported by this TV"
+    if "no stream source" in text or "no live stream" in text or "cannot play" in text:
+        return "camera stream unavailable for this route"
+    if "certificate" in text:
+        return "TLS certificate check failed"
+    if "too many cameras" in text:
+        return "TV camera limit reached"
+    return "could not prepare this route"
+
+
+async def _inspect_camera_capabilities(hass, box, camera_entity):
+    """Inspect HA camera capabilities without exposing stream URLs or credentials."""
+    try:
+        entity = get_camera_from_entity_id(hass, camera_entity)
+    except Exception:  # noqa: BLE001
+        return False, None, False, None
+    if entity is None:
+        return False, None, False, None
+    try:
+        stream_types = entity.camera_capabilities.frontend_stream_types
+        has_webrtc = StreamType.WEB_RTC in stream_types
+        has_hls = StreamType.HLS in stream_types
+    except Exception:  # noqa: BLE001
+        has_webrtc = has_hls = False
+    schemes = services.webrtc.schemes_of([box])
+    direct_reason = None
+    try:
+        async with asyncio.timeout(CAMERA_PROBE_TIMEOUT):
+            source = await ha_camera.async_get_stream_source(hass, camera_entity)
+    except TimeoutError:
+        direct_reason = "timed out reading stream source"
+    except Exception:  # noqa: BLE001
+        direct_reason = "no direct stream URL in Home Assistant"
+    else:
+        if not source:
+            direct_reason = "no direct stream URL in Home Assistant"
+        elif not services.webrtc.tv_plays(source, schemes):
+            direct_reason = "stream protocol not supported by this TV"
+        elif services.webrtc.home_only(source):
+            direct_reason = "stream URL is local to Home Assistant"
+    return True, has_webrtc, has_hls, direct_reason
+
+
+async def plan_routes(hass, box, camera_entity):
+    """Return (usable_route_keys, skipped_route_rows) for sequential camera comparison."""
+    transports = services.webrtc.transports_of([box])
+    has_internal = _has_internal_url(hass)
+    has_entity, has_webrtc, has_hls, direct_reason = await _inspect_camera_capabilities(
+        hass, box, camera_entity
+    )
+    run_routes = []
+    skipped = []
+    for key in _COMPARE_CANDIDATES:
+        skip_reason = None
+        if key == "auto":
+            pass
+        elif key == "webrtc":
+            if "webrtc" not in transports:
+                skip_reason = "not advertised by this TV"
+            elif has_entity and has_webrtc is False:
+                skip_reason = "not offered by this camera in Home Assistant"
+        elif key == "stream":
+            if "direct" not in transports:
+                skip_reason = "not advertised by this TV"
+            elif has_entity and direct_reason:
+                skip_reason = direct_reason
+        elif key == "hls":
+            if "direct" not in transports or not is_webos_box(box):
+                skip_reason = "not supported on this TV"
+            elif not has_hls:
+                skip_reason = "not offered by this camera in Home Assistant"
+            elif not has_internal:
+                skip_reason = "Home Assistant internal URL not configured"
+        elif key == "software":
+            if not _supports_software_decoder(box, transports):
+                skip_reason = "not supported on this TV"
+        elif key == "push":
+            if not _supports_push(box, transports):
+                skip_reason = "not advertised by this TV"
+        elif key == "mjpeg":
+            if "mjpeg" not in transports:
+                skip_reason = "not advertised by this TV"
+            elif not has_internal:
+                skip_reason = "Home Assistant internal URL not configured"
+        elif key == "snapshot":
+            if "snapshot" not in transports:
+                skip_reason = "not advertised by this TV"
+            elif not has_internal:
+                skip_reason = "Home Assistant internal URL not configured"
+        if skip_reason is not None:
+            skipped.append({
+                "route": key,
+                "label": ROUTES[key],
+                "status": "unavailable",
+                "reason": skip_reason,
+            })
+        else:
+            run_routes.append(key)
+    return run_routes, skipped
 
 
 def _valid_ms(value):
@@ -73,9 +317,7 @@ def _compatible_primary(check, attempt):
     outcome = attempt.get("outcome")
     if outcome is None or outcome == "in_progress":
         return False
-    if check.backup:
-        return outcome in _FAILED_OUTCOMES
-    if check.failed:
+    if check.backup or check.failed or check.primary_failed:
         return outcome in _FAILED_OUTCOMES
     if check.played:
         return outcome in _PLAYING_OUTCOMES
@@ -88,11 +330,31 @@ def _compatible_fallback(check, attempt):
     outcome = attempt.get("outcome")
     if outcome is None or outcome == "in_progress":
         return False
+    if check.backup_failed and not check.backup_played:
+        return outcome in _FAILED_OUTCOMES
+    if check.backup_played and not check.backup_failed:
+        return outcome in _PLAYING_OUTCOMES
     if check.failed and not check.played:
         return outcome in _FAILED_OUTCOMES
     if check.played and not check.failed:
         return outcome in _PLAYING_OUTCOMES
     return outcome in (_PLAYING_OUTCOMES | _FAILED_OUTCOMES)
+
+
+def _attempt_froze(attempt):
+    if not isinstance(attempt, dict):
+        return False, 0, 0
+    freezes = attempt.get("freezes") if type(attempt.get("freezes")) is int and attempt.get("freezes") > 0 else 0
+    stalls = attempt.get("stalls") if type(attempt.get("stalls")) is int and attempt.get("stalls") > 0 else 0
+    stages = attempt.get("stages_ms")
+    has_stall_stage = isinstance(stages, dict) and "stall" in stages
+    froze = (
+        attempt.get("outcome") in ("stall", "failed_after_frame")
+        or freezes > 0
+        or stalls > 0
+        or has_stall_stage
+    )
+    return froze, freezes, stalls
 
 
 def _media_detail(attempt):
@@ -242,12 +504,29 @@ class Observation:
         self.first_ms = self.still_ms = self.prepare_ms = None
         self.preview = "not_requested"
         self.played = self.failed = self.backup = self.skipped = False
+        self.froze = self.primary_froze = self.backup_froze = self.timed_out = False
+        self.primary_failed = self.backup_played = self.backup_failed = False
+        self.failure_reason = self.fallback_reason = None
         self.diagnostic_seq = None
         self.fallback_diagnostic_seq = None
+        self.freeze_count = 0
+        self.stall_count = 0
+
+    @property
+    def backup_started(self):
+        return self.backup and self.backup_played and not self.backup_failed
+
+    @property
+    def incomplete(self):
+        return self.timed_out and not self.finished.is_set()
+
+    @property
+    def recovered_on_backup(self):
+        return self.backup_started and not self.incomplete
 
     def record(self, event):
         kind = event.get("type")
-        if self.finished.is_set():
+        if self.finished.is_set() or (kind == "card.media" and "stream_index" in event):
             return
         if kind == "card.skipped":
             self.skipped = True
@@ -263,50 +542,161 @@ class Observation:
                 self.still_ms = details["still_ms"]
             if details.get("preview") in ("live_first", "failed"):
                 self.preview = details["preview"]
+            if details.get("fallback"):
+                self.backup = True
+                fb_reason = _safe_reason(details.get("fallback"))
+                if fb_reason and not self.fallback_reason:
+                    self.fallback_reason = fb_reason
+            reason = _safe_reason(details.get("failure"))
+            if reason and not self.failure_reason:
+                self.failure_reason = reason
             state = details.get("playback")
-            self.failed |= state in ("failed_before_frame", "failed_after_frame")
-            self.played |= state in ("playing", "failed_after_frame")
+            if state == "failed_after_frame":
+                self.failed = True
+                self.played = True
+                self.froze = True
+                if self.backup:
+                    self.backup_failed = True
+                    self.backup_froze = True
+                else:
+                    self.primary_failed = True
+                    self.primary_froze = True
+            elif state == "failed_before_frame":
+                self.failed = True
+                if self.backup:
+                    self.backup_failed = True
+                else:
+                    self.primary_failed = True
+            elif state == "playing":
+                self.played = True
+                if self.backup:
+                    self.backup_played = True
             ms = details.get("first_frame_ms")
-        elif kind == "card.media" and event.get("kind") == "image":
+            if self.first_ms is None and _valid_ms(ms):
+                self.first_ms = ms
+                self.played = True
+                if self.backup and not self.backup_failed:
+                    self.backup_played = True
+            return
+        if kind == "card.media" and event.get("kind") == "image":
             if event.get("state") == "shown" and self.still_ms is None and _valid_ms(event.get("ms")):
                 self.still_ms = event["ms"]
             elif event.get("state") == "failed":
                 self.preview = "failed"
             return
-        elif kind == "card.media" and event.get("kind") == "video":
+        if kind == "card.media" and event.get("kind") == "video":
             details = event
-            playing = details.get("state") == "playing"
-            self.played |= playing
-            if details.get("state") == "failed":
+            state = details.get("state")
+            is_fallback = bool(details.get("fallback"))
+            if is_fallback:
+                self.backup = True
+                fb_reason = _safe_reason(details.get("fallback"))
+                if fb_reason and not self.fallback_reason:
+                    self.fallback_reason = fb_reason
+            reason = _safe_reason(details.get("failure"))
+            if reason:
+                self.failure_reason = reason
+            playing = state == "playing"
+            if playing:
+                self.played = True
+                if is_fallback:
+                    self.backup_played = True
+                    self.backup_failed = False
+            elif state in ("failed", "stalled"):
+                after_first = details.get("after_first_frame") is True
+                froze_now = False
+                if state == "stalled" or reason in ("stall", "stalled"):
+                    froze_now = True
+                    if state == "stalled" and not self.failure_reason:
+                        self.failure_reason = "stall"
+                if after_first or self.played:
+                    self.played = True
+                    froze_now = True
+                if froze_now:
+                    self.froze = True
                 self.failed = True
-                self.played |= details.get("after_first_frame") is True
+                if is_fallback or self.backup_played:
+                    self.backup_failed = True
+                    if froze_now:
+                        self.backup_froze = True
+                else:
+                    self.primary_failed = True
+                    if froze_now:
+                        self.primary_froze = True
             seq = details.get("diagnostic_seq")
             if _valid_seq(seq):
-                if details.get("fallback"):
+                if is_fallback:
                     self.fallback_diagnostic_seq = seq
                 else:
                     self.diagnostic_seq = seq
             ms = details.get("ms") if playing else None
-        else:
+            if self.first_ms is None and _valid_ms(ms):
+                self.first_ms = ms
+                self.played = True
             return
-        if self.first_ms is None and _valid_ms(ms):
-            self.first_ms = ms
-            self.played = True
-        self.backup |= bool(details.get("fallback"))
+
+    def apply_diagnostics(self, primary, fallback):
+        for is_fb, attempt in ((False, primary), (True, fallback)):
+            if not isinstance(attempt, dict):
+                continue
+            froze, freezes, stalls = _attempt_froze(attempt)
+            if froze:
+                self.froze = True
+                if is_fb:
+                    self.backup_froze = True
+                else:
+                    self.primary_froze = True
+                self.freeze_count += freezes
+                self.stall_count += stalls
+            if self.failure_reason is None:
+                reason = _safe_reason(attempt.get("failure_reason"))
+                if reason:
+                    self.failure_reason = reason
+
+    def status_code(self):
+        if self.skipped:
+            return "skipped"
+        if self.failed and not self.backup_started:
+            return "failed"
+        if self.incomplete:
+            return "incomplete" if (self.played or self.backup_started) else "timeout"
+        if self.recovered_on_backup:
+            return "degraded"
+        if self.played and self.froze:
+            return "degraded"
+        if self.played:
+            return "ok"
+        return "timeout"
 
     def report(self, transport, offered):
         if self.skipped:
             outcome = "Skipped. Make sure the TV is awake and check Do Not Disturb."
+        elif self.backup_started:
+            if self.backup_froze:
+                outcome = "The main feed failed. The backup started, then froze."
+            elif self.primary_froze:
+                outcome = "The main feed froze. The TV reported playback on the backup."
+            elif self.primary_failed:
+                outcome = "The main feed failed. The TV reported playback on the backup."
+            else:
+                outcome = "The TV switched to the backup view and reported playback."
         elif self.failed:
-            outcome = (
-                "Video started, then stopped. Try a lower resolution."
-                if self.played else
-                "Video failed before the first frame. Check the camera in Home Assistant."
-            )
+            if self.played:
+                outcome = (
+                    "Video started, then froze or stopped. Try a lower resolution."
+                    if self.froze else
+                    "Video started, then stopped. Try a lower resolution."
+                )
+            else:
+                outcome = "Video failed before the first frame. Check the camera in Home Assistant."
+        elif self.played and self.froze:
+            outcome = "Video started, then froze or stalled."
         elif self.played:
             outcome = "The TV reported video playback."
         else:
             outcome = "No video result from the TV. Check the connection and try again."
+        if self.incomplete and (self.played or self.backup_started or self.failed):
+            outcome = f"{outcome} The test timed out."
         timing = "Unknown" if self.first_ms is None else f"{self.first_ms} ms"
         backup = "Not offered for this stream"
         if self.backup:
@@ -324,15 +714,88 @@ class Observation:
         }
 
 
-async def run(hass, entry, camera, user_id, route="auto", still=None):
-    if route not in ROUTES:
-        return None
+def _active_box(hass, entry):
     box = getattr(entry, "runtime_data", None)
     if box is None or hass.data.get(DOMAIN, {}).get("boxes", {}).get(box.device_id) is not box:
+        return None
+    if getattr(box, "auth_failed", False) or getattr(box, "webrtc_closed", False):
+        return None
+    return box
+
+
+async def _dismiss_card(hass, box, card_id):
+    """Best-effort dismiss of an active test card on interruption, timeout, or handoff."""
+    if not card_id or box is None:
+        return
+    if hass.data.get(DOMAIN, {}).get("boxes", {}).get(box.device_id) is not box:
+        return
+    if getattr(box, "auth_failed", False) or getattr(box, "webrtc_closed", False):
+        return
+    try:
+        async with asyncio.timeout(CLEANUP_TIMEOUT):
+            await box.request("DELETE", f"cards/{card_id}")
+    except Exception:  # noqa: BLE001 - best-effort cleanup never masks test results or cancel
+        pass
+
+
+def _unavailable_route_result(route, reason):
+    label = ROUTES.get(route, "Unknown")
+    return {
+        "route": route,
+        "label": label,
+        "transport": None,
+        "transport_label": label,
+        "status": "unavailable",
+        "first_ms": None,
+        "timing": "Unknown",
+        "prepare_ms": None,
+        "preparation": "Unknown",
+        "still": _PREVIEW["not_requested"],
+        "backup": False,
+        "backup_offered": False,
+        "backup_text": "Not offered for this stream",
+        "recovered_on_backup": False,
+        "froze": False,
+        "backup_froze": False,
+        "freeze_count": 0,
+        "stall_count": 0,
+        "timed_out": False,
+        "incomplete": False,
+        "reason": reason,
+        "reason_code": None,
+        "stage": None,
+        "media_detail": "",
+        "outcome": f"Unavailable ({reason}).",
+        "report": None,
+    }
+
+
+async def _run_one(
+    hass,
+    entry,
+    camera,
+    user_id,
+    route="auto",
+    still=None,
+    *,
+    duration=SINGLE_CARD_DURATION,
+    prepare_timeout=SINGLE_PREPARE_TIMEOUT,
+    wait_timeout=SINGLE_WAIT_TIMEOUT,
+    update_last=True,
+    catch_prepare_error=False,
+):
+    box = _active_box(hass, entry)
+    if box is None:
+        return None
+    usable = available_routes(hass, box, include_compare=False)
+    if route not in usable:
+        if catch_prepare_error and route in ROUTES:
+            return _unavailable_route_result(route, "not supported on this TV")
         return None
     card_id = "check_" + uuid4().hex
     check = Observation()
     start_stream = _box_stream(box)
+    may_be_active = False
 
     @callback
     def receive(event):
@@ -343,90 +806,506 @@ async def run(hass, entry, camera, user_id, route="auto", still=None):
     # The TV can report the first frame before the HTTP acknowledgement arrives.
     unsubscribe = hass.bus.async_listen("herald_event", receive)
     try:
-        async with asyncio.timeout(20):
-            start = monotonic()
-            await services.check_camera(hass, camera, user_id)
-            if hass.states.get(camera) is None:
+        try:
+            async with asyncio.timeout(prepare_timeout):
+                start = monotonic()
+                await services.check_camera(hass, camera, user_id)
+                if hass.states.get(camera) is None:
+                    return None
+                source = {"camera": camera, "muted": True, "transport": route}
+                if route == "software":
+                    source.update(transport="stream", decoder="software")
+                if still:
+                    source["preview_camera"] = still
+                draft, check.preview = await services.prepare_preview(hass, {
+                    "id": card_id,
+                    "title": "Camera test",
+                    "video": source,
+                    "style": {"duration": duration, "sound": "none", "audio_focus": "none"},
+                }, user_id)
+                # A user-initiated comparison exercises the requested route. It goes
+                # through send_bound directly, so it never registers a training attempt.
+                if is_webos_box(box):
+                    draft["webos_playback"] = "quality"
+                card = await services.prepare_for_tv(hass, box, draft, check.preview)
+                check.prepare_ms = round(1000 * (monotonic() - start))
+        except (services.Failure, HomeAssistantError, TimeoutError) as exc:
+            if isinstance(exc, services.Failure) and "TV unloaded" in str(exc):
                 return None
-            source = {"camera": camera, "muted": True, "transport": route}
-            if route == "software":
-                source.update(transport="stream", decoder="software")
-            if still:
-                source["preview_camera"] = still
-            draft, check.preview = await services.prepare_preview(hass, {
-                "id": card_id,
-                "title": "Camera test",
-                "video": source,
-                "style": {"duration": 12, "sound": "none", "audio_focus": "none"},
-            }, user_id)
-            card = await services.prepare_for_tv(hass, box, draft, check.preview)
-            check.prepare_ms = round(1000 * (monotonic() - start))
-            reply = await services.send_bound(box, "cards", card)
+            if "Camera access denied" in str(exc) or "Select a camera entity" in str(exc):
+                return None
+            if catch_prepare_error:
+                reason = "timed out preparing route" if isinstance(exc, TimeoutError) else _safe_prepare_reason(exc)
+                return _unavailable_route_result(route, reason)
+            return None
+
+        try:
+            async with asyncio.timeout(prepare_timeout):
+                may_be_active = True
+                reply = await services.send_bound(box, "cards", card)
+        except services.Failure as exc:
+            status_code = exc.reply.get("status") if isinstance(exc.reply, dict) else 0
+            if 400 <= status_code < 500 and not exc.lost:
+                may_be_active = False
+            return None
+        except (HomeAssistantError, TimeoutError):
+            return None
+
         if not isinstance(reply, dict) or reply.get("id") != card_id:
             return None
         if reply.get("state") == "skipped":
+            may_be_active = False
             check.record({"type": "card.skipped"})
-        # Observe the entire test so a later stall is distinguishable from no start.
-        try:
-            async with asyncio.timeout(16):
-                await check.finished.wait()
-        except TimeoutError:
-            pass
-        video = card["video"]
-        result = check.report(services._video_transport_kind(video), "fallback" in video)
-        if route == "software":
-            result["transport"] += " (software requested)"
-        has_diag_seq = _valid_seq(check.diagnostic_seq) or _valid_seq(check.fallback_diagnostic_seq)
-        if (
-            (box.data or {}).get("diagnostics_v1") is True
-            and not check.skipped
-            and has_diag_seq
-            and _box_stream(box) == start_stream
-        ):
+        else:
+            # Observe the entire test so a later stall is distinguishable from no start.
             try:
-                wire, meta = await diagnostics.fetch_receiver_diagnostics(box, timeout=3.0)
-                if (
-                    wire is not None
-                    and meta.get("source") == "live"
-                    and _box_stream(box) == start_stream
-                ):
-                    primary = _find_attempt(wire, check.diagnostic_seq)
-                    if not _compatible_primary(check, primary):
-                        primary = None
-                    fallback = _find_attempt(wire, check.fallback_diagnostic_seq)
-                    if not _compatible_fallback(check, fallback):
-                        fallback = None
-                    if primary is not None:
-                        if primary.get("outcome") in _PLAYING_OUTCOMES or (
-                            check.played and not check.backup
-                        ):
-                            detail = _media_detail(primary)
-                            if detail:
-                                result["transport"] += f" · {detail}"
-                        if check.failed:
-                            fdetail = _failure_detail(primary)
-                            if fdetail:
-                                result["outcome"] += f" ({fdetail})"
-                    if fallback is not None and check.backup:
-                        if check.played:
-                            fb_detail = _media_detail(fallback)
-                            if fb_detail:
-                                result["backup"] += f" · {fb_detail}"
-                        if check.failed and (primary is None or not _failure_detail(primary)):
-                            fdetail = _failure_detail(fallback)
-                            if fdetail:
-                                result["outcome"] += f" ({fdetail})"
-            except Exception:  # noqa: BLE001 - optional enrichment never breaks camera_test
-                pass
-        result["previous"] = box.last_camera_test or "None since integration startup"
-        if check.played and not check.failed and not check.skipped:
-            stamp = dt.now().strftime("%Y-%m-%d %H:%M %Z")
-            box.last_camera_test = (
-                f"{stamp} · {result['transport']} · first frame {result['timing']}"
-                + (" · backup attempted" if check.backup else "")
-            )
-        return result
-    except (services.Failure, HomeAssistantError, TimeoutError):
-        return None
+                async with asyncio.timeout(wait_timeout):
+                    await check.finished.wait()
+            except TimeoutError:
+                if not check.finished.is_set():
+                    check.timed_out = True
     finally:
         unsubscribe()
+        if may_be_active and not check.finished.is_set():
+            await _dismiss_card(hass, box, card_id)
+
+    # Discard stale results if the TV entry unloaded or reloaded while the test ran.
+    if _active_box(hass, entry) is not box:
+        return None
+
+    primary = None
+    fallback = None
+    has_diag_seq = _valid_seq(check.diagnostic_seq) or _valid_seq(check.fallback_diagnostic_seq)
+    if (
+        (box.data or {}).get("diagnostics_v1") is True
+        and not check.skipped
+        and has_diag_seq
+        and _box_stream(box) == start_stream
+    ):
+        try:
+            wire, meta = await diagnostics.fetch_receiver_diagnostics(box, timeout=3.0)
+            if (
+                wire is not None
+                and meta.get("source") == "live"
+                and _box_stream(box) == start_stream
+            ):
+                primary = _find_attempt(wire, check.diagnostic_seq)
+                if not _compatible_primary(check, primary):
+                    primary = None
+                fallback = _find_attempt(wire, check.fallback_diagnostic_seq)
+                if not _compatible_fallback(check, fallback):
+                    fallback = None
+                check.apply_diagnostics(primary, fallback)
+        except Exception:  # noqa: BLE001 - optional enrichment never breaks camera_test
+            pass
+
+    video = card["video"]
+    transport_kind = services._video_transport_kind(video)
+    offered = "fallback" in video
+    result = check.report(transport_kind, offered)
+    if route == "software":
+        result["transport"] += " (software requested)"
+
+    media_detail = ""
+    stage = None
+    added_diag_failure = False
+    if primary is not None:
+        if primary.get("outcome") in _PLAYING_OUTCOMES or (
+            check.played and not check.backup
+        ):
+            detail = _media_detail(primary)
+            if detail:
+                media_detail = detail
+                result["transport"] += f" · {detail}"
+        if check.failed or check.backup:
+            fdetail = _failure_detail(primary)
+            if isinstance(primary.get("furthest_stage"), str):
+                stage = primary["furthest_stage"]
+            if fdetail:
+                result["outcome"] += f" ({fdetail})"
+                added_diag_failure = True
+    if fallback is not None and check.backup:
+        if check.played:
+            fb_detail = _media_detail(fallback)
+            if fb_detail:
+                result["backup"] += f" · {fb_detail}"
+        if (check.failed or check.froze) and not added_diag_failure:
+            fdetail = _failure_detail(fallback)
+            if isinstance(fallback.get("furthest_stage"), str) and stage is None:
+                stage = fallback["furthest_stage"]
+            if fdetail:
+                result["outcome"] += f" ({fdetail})"
+                added_diag_failure = True
+
+    reason_code = check.failure_reason or check.fallback_reason
+    reason_label = _reason_text(reason_code)
+    status_code = check.status_code()
+    if (
+        not added_diag_failure
+        and reason_label
+        and (check.failed or check.backup or check.froze)
+        and not (check.froze and reason_code in ("stall", "stalled"))
+    ):
+        result["outcome"] += f" ({reason_label})"
+    if status_code == "timeout" and reason_label is None:
+        reason_code = "timeout"
+        reason_label = _reason_text("timeout")
+    elif status_code == "incomplete" and reason_label is None:
+        reason_label = "test timed out"
+
+    result["previous"] = box.last_camera_test or "None since integration startup"
+    if (
+        update_last
+        and not is_webos_box(box)
+        and check.played
+        and not check.failed
+        and not check.skipped
+        and not check.froze
+        and not check.incomplete
+    ):
+        stamp = dt.now().strftime("%Y-%m-%d %H:%M %Z")
+        box.last_camera_test = (
+            f"{stamp} · {result['transport']} · first frame {result['timing']}"
+            + (" · backup attempted" if check.backup else "")
+        )
+
+    return {
+        "route": route,
+        "label": ROUTES.get(route, "Unknown"),
+        "transport": transport_kind,
+        "transport_label": result["transport"],
+        "status": status_code,
+        "first_ms": check.first_ms,
+        "timing": result["timing"],
+        "prepare_ms": check.prepare_ms,
+        "preparation": result["preparation"],
+        "still": result["still"],
+        "backup": check.backup,
+        "backup_offered": offered,
+        "backup_text": result["backup"],
+        "recovered_on_backup": check.recovered_on_backup,
+        "froze": check.froze,
+        "backup_froze": check.backup_froze,
+        "freeze_count": check.freeze_count,
+        "stall_count": check.stall_count,
+        "timed_out": check.timed_out,
+        "incomplete": check.incomplete,
+        "reason": reason_label,
+        "reason_code": reason_code,
+        "stage": stage,
+        "media_detail": media_detail,
+        "outcome": result["outcome"],
+        "report": result,
+    }
+
+
+async def run(hass, entry, camera, user_id, route="auto", still=None):
+    row = await _run_one(
+        hass,
+        entry,
+        camera,
+        user_id,
+        route,
+        still,
+        duration=SINGLE_CARD_DURATION,
+        prepare_timeout=SINGLE_PREPARE_TIMEOUT,
+        wait_timeout=SINGLE_WAIT_TIMEOUT,
+        update_last=True,
+        catch_prepare_error=False,
+    )
+    return row["report"] if row is not None else None
+
+
+async def run_route(hass, entry, camera, user_id, route="auto", still=None):
+    """Run one muted route check and return a sanitized structured result."""
+    return await _run_one(
+        hass,
+        entry,
+        camera,
+        user_id,
+        route,
+        still,
+        duration=SINGLE_CARD_DURATION,
+        prepare_timeout=SINGLE_PREPARE_TIMEOUT,
+        wait_timeout=SINGLE_WAIT_TIMEOUT,
+        update_last=False,
+        catch_prepare_error=False,
+    )
+
+
+async def compare(hass, entry, camera, user_id, still=None):
+    """Run usable routes sequentially on one TV with bounded time, cleanup and isolated observations."""
+    box = _active_box(hass, entry)
+    if box is None:
+        return None
+    try:
+        await services.check_camera(hass, camera, user_id)
+    except HomeAssistantError:
+        return None
+    if hass.states.get(camera) is None:
+        return None
+
+    routes_to_run, skipped = await plan_routes(hass, box, camera)
+    deadline = monotonic() + COMPARE_TOTAL_TIMEOUT
+    results = []
+    truncated = False
+
+    for index, route in enumerate(routes_to_run):
+        if _active_box(hass, entry) is not box:
+            return None
+        remaining = deadline - monotonic()
+        try:
+            if remaining <= 0:
+                raise TimeoutError
+            # Include preparation, sending and diagnostics in the same budget.
+            # Cancellation still runs the per-card bounded cleanup in _run_one.
+            async with asyncio.timeout(remaining):
+                row = await _run_one(
+                    hass, entry, camera, user_id, route, still,
+                    duration=COMPARE_CARD_DURATION,
+                    prepare_timeout=COMPARE_PREPARE_TIMEOUT,
+                    wait_timeout=COMPARE_WAIT_TIMEOUT,
+                    update_last=False,
+                    catch_prepare_error=True,
+                )
+        except TimeoutError:
+            truncated = True
+            for pending in routes_to_run[index:]:
+                row = _unavailable_route_result(pending, "overall time limit reached")
+                row["status"] = "timeout"
+                row["timed_out"] = True
+                row["incomplete"] = True
+                row["outcome"] = "Overall time limit reached."
+                results.append(row)
+            break
+        if row is None:
+            if _active_box(hass, entry) is not box:
+                return None
+            failed_row = _unavailable_route_result(route, "TV did not accept the test card")
+            failed_row["status"] = "failed"
+            failed_row["outcome"] = "Failed (TV did not accept the test card)."
+            results.append(failed_row)
+        else:
+            results.append(row)
+
+    if _active_box(hass, entry) is not box:
+        return None
+    return {
+        "routes": results,
+        "skipped": skipped,
+        "truncated": truncated,
+        "overlay_visible": "unknown",
+        "playback_continued": "unknown",
+    }
+
+
+def format_confirmation(overlay_visible="unknown", playback_continued="unknown"):
+    vis = normalize_confirm(overlay_visible)
+    pb = normalize_confirm(playback_continued)
+    return (
+        f"Overlay visible · {_VISIBLE_LABELS[vis]}  \n"
+        f"Existing playback · {_PLAYBACK_LABELS[pb]}"
+    )
+
+
+def _is_incomplete_route(row):
+    return (
+        bool(row.get("incomplete"))
+        or bool(row.get("timed_out"))
+        or row.get("status") == "incomplete"
+    )
+
+
+def _pick_best_routes(routes):
+    clean = [
+        r for r in routes
+        if isinstance(r, dict)
+        and r.get("status") == "ok"
+        and not _is_incomplete_route(r)
+    ]
+    clean_by_key = {r["route"]: r for r in clean if isinstance(r.get("route"), str)}
+    best_df = next((clean_by_key[k] for k in _DECODER_FREE_ROUTES if k in clean_by_key), None)
+    best_video = next((clean_by_key[k] for k in _VIDEO_ROUTES if k in clean_by_key), None)
+    best_tv = best_video or best_df
+    if best_tv is None:
+        best_tv = next(
+            (
+                r for r in routes
+                if isinstance(r, dict)
+                and r.get("status") == "degraded"
+                and r.get("recovered_on_backup")
+                and not r.get("backup_froze")
+                and not _is_incomplete_route(r)
+            ),
+            None,
+        )
+    return best_tv, best_df
+
+
+def suggest_route(routes, *, overlay_visible="unknown", playback_continued="unknown"):
+    """Suggest a route without conflating TV decode reports with unconfirmed visibility or playback."""
+    vis = normalize_confirm(overlay_visible)
+    pb = normalize_confirm(playback_continued)
+    best_tv, best_df = _pick_best_routes(routes)
+
+    if vis == "no":
+        if best_df is not None and (best_tv is None or best_tv["route"] not in _DECODER_FREE_ROUTES):
+            return (
+                f"Overlay was not visible on screen. Try **{best_df['label']}** (decoder-free) "
+                "or verify Herald overlay display while the TV is idle."
+            )
+        return (
+            "The overlay was not visible. Try again with the TV on its home screen."
+        )
+
+    if pb == "no":
+        if best_df is not None:
+            return (
+                f"Your show was interrupted. Try **{best_df['label']}** (decoder-free)."
+            )
+        return (
+            "Existing playback was interrupted, and no decoder-free route "
+            "(Push stream, MJPEG, or Snapshot) succeeded in this check."
+        )
+
+    if best_tv is None:
+        if any(
+            isinstance(r, dict)
+            and (
+                r.get("status") == "incomplete"
+                or (r.get("status") in ("ok", "degraded") and _is_incomplete_route(r))
+            )
+            for r in routes
+        ):
+            return (
+                "No test finished successfully. Check the TV connection and try again."
+            )
+        return (
+            "No working route confirmed. Check the camera in Home Assistant and the TV "
+            "connection, then run the test again."
+        )
+
+    if vis == "yes" and pb == "yes":
+        if best_tv["status"] == "ok":
+            return (
+                f"**{best_tv['label']}** (first frame {best_tv['timing']}). "
+                "Overlay visibility and uninterrupted playback were confirmed."
+            )
+        if best_df is not None:
+            return (
+                f"**{best_df['label']}** (first frame {best_df['timing']}). "
+                "Overlay visibility and uninterrupted playback were confirmed without fallback."
+            )
+        return (
+            f"**{best_tv['label']}** used the backup. You confirmed the camera appeared "
+            "and your show kept playing."
+        )
+
+    # At least one manual check is still unknown: never treat unknown as confirmed success.
+    if best_tv["status"] == "ok":
+        lead = f"Best TV-reported route: **{best_tv['label']}** (first frame {best_tv['timing']})."
+    else:
+        lead = (
+            f"**{best_tv['label']}** fell back to the backup view "
+            f"(first frame {best_tv['timing']})."
+        )
+    if vis == "unknown" and pb == "unknown":
+        caveat = "Visibility and playback are still **unknown**. Check both on the TV."
+    elif vis == "yes":
+        caveat = "The camera appeared. Playback is still **unknown**. Try again during a show."
+    else:
+        caveat = "Your show kept playing. Camera visibility is still **unknown**."
+    alt = ""
+    if best_df is not None and best_df["route"] != best_tv["route"]:
+        alt = f" If another app is interrupted, try **{best_df['label']}** (decoder-free)."
+    return f"{lead} {caveat}{alt}"
+
+
+def _format_route_line(row):
+    label = row.get("label") or "Unknown"
+    transport_label = row.get("transport_label") or ""
+    if transport_label and row.get("route") == "auto" and transport_label != label:
+        header = f"**{label}** ({transport_label})"
+    elif row.get("media_detail"):
+        header = f"**{label}** ({row['media_detail']})"
+    else:
+        header = f"**{label}**"
+
+    status = row.get("status", "failed")
+    if status == "degraded" and row.get("recovered_on_backup") and not _is_incomplete_route(row):
+        status_text = "Recovered on backup"
+    elif status == "degraded" and row.get("froze"):
+        status_text = "Froze after start"
+    else:
+        status_text = _STATUS_LABELS.get(status, "Failed")
+
+    parts = [status_text]
+    if row.get("first_ms") is not None:
+        parts.append(f"first frame {row['timing']}")
+    elif status in ("ok", "degraded", "incomplete"):
+        parts.append("first frame unknown")
+    if row.get("backup"):
+        parts.append(row.get("backup_text") or "Backup stream attempted")
+    if row.get("froze"):
+        freeze_bits = []
+        if row.get("freeze_count"):
+            freeze_bits.append(f"freezes: {row['freeze_count']}")
+        if row.get("stall_count"):
+            freeze_bits.append(f"stalls: {row['stall_count']}")
+        parts.append(f"froze ({', '.join(freeze_bits)})" if freeze_bits else "froze after start")
+    if row.get("stage"):
+        parts.append(f"stage: {row['stage']}")
+    if row.get("reason"):
+        parts.append(row["reason"])
+    if (
+        _is_incomplete_route(row)
+        and status != "timeout"
+        and row.get("reason") != "test timed out"
+    ):
+        parts.append("test timed out")
+    return f"- {header} · {' · '.join(parts)}"
+
+
+def format_comparison(comparison, *, overlay_visible="unknown", playback_continued="unknown"):
+    """Format a sanitized multi-route comparison for camera_compare_result."""
+    routes = comparison.get("routes") or []
+    skipped = comparison.get("skipped") or []
+    lines = ["**Tested routes (muted)**"]
+    if routes:
+        lines.extend(_format_route_line(row) for row in routes)
+    else:
+        lines.append("- No compatible routes could be tested.")
+    if skipped:
+        lines.append("")
+        lines.append("**Skipped (unavailable)**")
+        for row in skipped:
+            lines.append(f"- {row['label']} · {row['reason']}")
+    if comparison.get("truncated"):
+        lines.append("")
+        lines.append("Stopped early at the comparison time limit.")
+    return {
+        "summary": "\n".join(lines),
+        "confirmation": format_confirmation(overlay_visible, playback_continued),
+        "suggested": suggest_route(
+            routes,
+            overlay_visible=overlay_visible,
+            playback_continued=playback_continued,
+        ),
+    }
+
+
+def format_single_webos(route_result, *, overlay_visible="unknown", playback_continued="unknown"):
+    """Format a single webOS camera test into camera_result's exact 7 placeholders."""
+    placeholders = dict(route_result["report"])
+    conf = format_confirmation(overlay_visible, playback_continued)
+    sugg = suggest_route(
+        [route_result],
+        overlay_visible=overlay_visible,
+        playback_continued=playback_continued,
+    )
+    placeholders["outcome"] = (
+        f"{route_result['report']['outcome']}\n\n"
+        f"**Manual check**\n\n{conf}\n\n"
+        f"**Suggested route** · {sugg}"
+    )
+    return placeholders

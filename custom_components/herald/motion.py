@@ -46,7 +46,8 @@ async def _managed(hass, box, data, user_id):
     cameras = data["cameras"]
     # The TV treats the owner as a collision guard, never as authorization.
     owner = sha256("|".join([data["automation"], *cameras]).encode()).hexdigest()[:32]
-    path = "monitors/" + (data["id"] or "monitor") + "/motion"
+    monitor_id = data["id"] or "monitor"
+    path = f"monitors/{monitor_id}/motion"
     quiet = data["phase"] == "quiet"
     if quiet and data["behavior"] == "motion_only":
         return await services.request(box, "request", "POST", path, {"owner": owner, "close": True})
@@ -67,16 +68,19 @@ async def _managed(hass, box, data, user_id):
         if quiet:
             return {"ok": True, "state": "absent"}
 
-    streams = await services.prepare_monitor(
-        hass, cameras, user_id, webrtc.schemes_of([box]), webrtc.transports_of([box])
-    )
     try:
+        streams = await services.prepare_monitor(
+            hass, cameras, user_id, webrtc.schemes_of([box]), webrtc.transports_of([box]),
+            box=box, monitor_id=monitor_id,
+        )
         body = webrtc.bind_monitor(box, {**args, "streams": streams})
         try:
-            body = push_stream.bind_monitor(box, body)
+            body = push_stream.bind_monitor(box, body, owner=monitor_id)
         except Exception:
             webrtc.sent(box, body, "refused")
             raise
+    except ServiceValidationError as exc:
+        raise services.Failure("prepare", str(exc)) from None
     except (webrtc.Full, push_stream.Full):
         raise services.Failure("prepare", "too many cameras") from None
     except (webrtc.Closed, push_stream.Closed):

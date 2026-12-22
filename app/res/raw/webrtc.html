@@ -210,15 +210,181 @@ function beginDiagnostics(s, p, v) {
   d.timer = setInterval(sample, 1000);
 }
 
+function readPlaybackQuality(v) {
+  if (!v || typeof v.getVideoPlaybackQuality !== 'function') return null;
+  try {
+    var q = v.getVideoPlaybackQuality();
+    if (!q || !Number.isFinite(q.totalVideoFrames)) return null;
+    var dropped = Number.isFinite(q.droppedVideoFrames) ? q.droppedVideoFrames : 0;
+    return Math.max(0, q.totalVideoFrames - dropped);
+  } catch (e) { return null; }
+}
+
+function readWebkitDecoded(v) {
+  if (!v || typeof v.webkitDecodedFrameCount !== 'number' || !Number.isFinite(v.webkitDecodedFrameCount)) return null;
+  var dropped = (typeof v.webkitDroppedFrameCount === 'number' && Number.isFinite(v.webkitDroppedFrameCount))
+    ? v.webkitDroppedFrameCount : 0;
+  return Math.max(0, v.webkitDecodedFrameCount - dropped);
+}
+
+function videoHasDims(v) {
+  if (!v) return false;
+  if (typeof v.videoWidth === 'number' && typeof v.videoHeight === 'number') {
+    return v.videoWidth > 0 && v.videoHeight > 0;
+  }
+  return true;
+}
+
+function classifyPlayError(v, err) {
+  if (v && v.error && typeof v.error.code === 'number') {
+    if (v.error.code === 3) return 'decode';
+    if (v.error.code === 4) return 'unsupported';
+    if (v.error.code === 2) return 'connect';
+  }
+  var name = err && typeof err.name === 'string' ? err.name : '';
+  if (name === 'NotSupportedError') return 'play_unsupported';
+  if (name === 'NotAllowedError') return 'play_not_allowed';
+  return 'play_rejected';
+}
+
+function readStatsDecoded(stats, p) {
+  if (!stats || typeof stats.forEach !== 'function') {
+    return {supported: false, decoded: 0, width: 0, height: 0};
+  }
+  var transceiver = p && typeof p.getTransceivers === 'function'
+    ? p.getTransceivers().find(function (t) { return t && t.receiver && t.receiver.track && t.receiver.track.kind === 'video'; })
+    : null;
+  var track = transceiver && transceiver.receiver.track;
+  var supported = false, decoded = 0, width = 0, height = 0, seen = {}, rows = 0;
+  stats.forEach(function (r) {
+    if (!r || r.type !== 'inbound-rtp' || (r.kind || r.mediaType) !== 'video' || r.isRemote) return;
+    if (track && r.trackIdentifier && r.trackIdentifier !== track.id) return;
+    if (transceiver && transceiver.mid != null && r.mid != null && r.mid !== transceiver.mid) return;
+    var codec = typeof stats.get === 'function' && r.codecId ? stats.get(r.codecId) : null;
+    var mime = codec && codec.mimeType ? String(codec.mimeType).toLowerCase() : '';
+    if (mime === 'video/rtx' || mime === 'video/red' || mime === 'video/ulpfec' || mime === 'video/flexfec-03') return;
+    var id = String(r.id) + '/' + String(r.ssrc);
+    if (seen[id] || rows >= 8) return;
+    seen[id] = true;
+    rows += 1;
+    if (Number.isFinite(r.framesDecoded)) {
+      supported = true;
+      decoded += r.framesDecoded;
+    }
+    if (Number.isFinite(r.frameWidth) && r.frameWidth > width) {
+      width = r.frameWidth;
+      height = Number.isFinite(r.frameHeight) ? r.frameHeight : height;
+    }
+  });
+  return {supported: supported, decoded: decoded, width: width, height: height};
+}
+
+function readSyncDecodedDelta(s, v) {
+  var q = readPlaybackQuality(v);
+  var qDelta = -1;
+  if (q !== null) {
+    if (s.baseQuality === null || q < s.baseQuality) s.baseQuality = 0;
+    qDelta = q - s.baseQuality;
+  }
+  var w = readWebkitDecoded(v);
+  var wDelta = -1;
+  if (w !== null) {
+    if (s.baseWebkit === null || w < s.baseWebkit) s.baseWebkit = 0;
+    wDelta = w - s.baseWebkit;
+  }
+  return {hasDom: (qDelta >= 0 || wDelta >= 0), domFrames: Math.max(0, qDelta, wDelta)};
+}
+
+function currentProbeFrames(s, v) {
+  var visualOk = v.paused !== true && videoHasDims(v);
+  var sync = readSyncDecodedDelta(s, v);
+  return Math.max(s.rvfcCount, visualOk ? sync.domFrames : 0, visualOk ? s.statsDecoded : 0);
+}
+
+function clearProbeTimer(s) {
+  if (s.probeTimer !== null) { clearInterval(s.probeTimer); s.probeTimer = null; }
+}
+
+function maybePollStats(s, v, minIntervalMs) {
+  if (s.stopped || !s.pc || typeof s.pc.getStats !== 'function' || s.statsDisabled) return;
+  var now = performance.now();
+  if (s.statsInFlight) {
+    if (now - s.statsPendingSince < 2000) return;
+    s.statsInFlight = false;
+    s.statsSeq += 1;
+    s.statsErrors += 1;
+    if (s.statsErrors >= 3) { s.statsDisabled = true; return; }
+  }
+  if (s.statsLastAt >= 0 && (now - s.statsLastAt) < minIntervalMs) return;
+  s.statsInFlight = true;
+  s.statsPendingSince = now;
+  s.statsLastAt = now;
+  var seq = ++s.statsSeq;
+  var pRef = s.pc;
+  var req;
+  try {
+    req = s.diag ? s.diag.read() : pRef.getStats();
+  } catch (e) {
+    s.statsInFlight = false;
+    s.statsErrors += 1;
+    if (s.statsErrors >= 3) s.statsDisabled = true;
+    return;
+  }
+  Promise.resolve(req).then(function (stats) {
+    if (s.stopped || s.pc !== pRef || seq !== s.statsSeq) return;
+    s.statsInFlight = false;
+    s.statsErrors = 0;
+    var info = readStatsDecoded(stats, pRef);
+    if (info.supported) s.statsSupported = true;
+    if (info.width > 0 && info.height > 0) { s.statsWidth = info.width; s.statsHeight = info.height; }
+    if (info.decoded > s.statsDecoded) {
+      s.statsDecoded = info.decoded;
+      if (v.paused !== true && videoHasDims(v)) {
+        phase(s, 'decoded');
+        if (!s.framed) firstFrame(s, v);
+        else bridge(s.slot, s.gen, 'frames', currentProbeFrames(s, v));
+      }
+    }
+  }, function () {
+    if (seq !== s.statsSeq) return;
+    s.statsInFlight = false;
+    s.statsErrors += 1;
+    if (s.statsErrors >= 3) s.statsDisabled = true;
+  });
+}
+
 function firstFrame(s, v) {
   if (s.framed || s.stopped) return;
   s.framed = true;
-  if (v.videoWidth && v.videoHeight) bridge(s.slot, s.gen, 'size', v.videoWidth, v.videoHeight);
+  clearProbeTimer(s);
+  var fw = v.videoWidth || s.statsWidth || 0;
+  var fh = v.videoHeight || s.statsHeight || 0;
+  if (fw && fh) bridge(s.slot, s.gen, 'size', fw, fh);
   bridge(s.slot, s.gen, 'firstFrame');
+  if (s.probeFrames && s.frameRead) {
+    var initN = s.frameRead();
+    if (initN > 0) bridge(s.slot, s.gen, 'frames', initN);
+    var initSync = readSyncDecodedDelta(s, v);
+    s.lastSyncFrames = Math.max(s.rvfcCount, (v.paused !== true && videoHasDims(v)) ? initSync.domFrames : 0);
+  }
   startFrameCount(s, v);
 }
 
 function startFrameCount(s, v) {
+  if (s.probeFrames) {
+    var probeShown = s.frameRead || function () { return currentProbeFrames(s, v); };
+    s.frameRead = probeShown;
+    var probeInterval = setInterval(function () {
+      if (s.stopped || !s.pc) { clearInterval(probeInterval); return; }
+      var sync = readSyncDecodedDelta(s, v);
+      var syncNow = Math.max(s.rvfcCount, (v.paused !== true && videoHasDims(v)) ? sync.domFrames : 0);
+      if (syncNow > s.lastSyncFrames) s.lastSyncFrames = syncNow;
+      else maybePollStats(s, v, 1000);
+      bridge(s.slot, s.gen, 'frames', probeShown());
+    }, 1000);
+    s.timers.push(probeInterval);
+    return;
+  }
   var n = 0, shown;
   if (v.requestVideoFrameCallback) {
     var tick = function () {
@@ -229,7 +395,7 @@ function startFrameCount(s, v) {
     s.rVfcId = v.requestVideoFrameCallback(tick);
     shown = function () { return n; };
   } else if (v.getVideoPlaybackQuality) {
-    shown = function () { var q = v.getVideoPlaybackQuality(); return q.totalVideoFrames - q.droppedVideoFrames; };
+    shown = function () { var q = v.getVideoPlaybackQuality(); return q.totalVideoFrames - (q.droppedVideoFrames || 0); };
   } else if (typeof v.webkitDecodedFrameCount === 'number') {
     shown = function () { return v.webkitDecodedFrameCount - (v.webkitDroppedFrameCount || 0); };
   } else return;
@@ -283,13 +449,60 @@ function listenAudio(s, v) {
 }
 
 function watchFirst(s, v) {
-  var f = function () {
-    if (s.stopped) return;
-    phase(s, v.requestVideoFrameCallback ? 'presented' : 'playing_estimate');
-    firstFrame(s, v);
-  };
-  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(f);
-  else v.addEventListener('playing', f, {once: true});
+  if (s.stopped || s.framed || s.watchingFirst) return;
+  s.watchingFirst = true;
+  if (!s.probeFrames) {
+    var f = function () {
+      if (s.stopped) return;
+      phase(s, v.requestVideoFrameCallback ? 'presented' : 'playing_estimate');
+      firstFrame(s, v);
+    };
+    if (v.requestVideoFrameCallback) s.rVfcId = v.requestVideoFrameCallback(f);
+    else {
+      s.playingHandler = f;
+      if (typeof v.addEventListener === 'function') v.addEventListener('playing', f, {once: true});
+    }
+    return;
+  }
+  s.frameRead = function () { return currentProbeFrames(s, v); };
+  if (typeof v.requestVideoFrameCallback === 'function') {
+    var onRvfc = function () {
+      if (s.stopped || s.v !== v) return;
+      s.rvfcCount += 1;
+      phase(s, 'presented');
+      if (!s.framed) firstFrame(s, v);
+      if (!s.stopped && typeof v.requestVideoFrameCallback === 'function') {
+        s.rVfcId = v.requestVideoFrameCallback(onRvfc);
+      }
+    };
+    s.rVfcId = v.requestVideoFrameCallback(onRvfc);
+  }
+  var hasDecodeApi = Boolean(
+    typeof v.requestVideoFrameCallback === 'function' ||
+    readPlaybackQuality(v) !== null ||
+    readWebkitDecoded(v) !== null ||
+    (s.pc && typeof s.pc.getStats === 'function')
+  );
+  if (!hasDecodeApi && typeof v.addEventListener === 'function') {
+    var onPlayEst = function () {
+      if (s.stopped || s.framed || v.paused === true || !videoHasDims(v)) return;
+      phase(s, 'playing_estimate');
+      firstFrame(s, v);
+    };
+    s.playingHandler = onPlayEst;
+    v.addEventListener('playing', onPlayEst, {once: true});
+  }
+  function checkStartupProbe() {
+    if (s.stopped || s.framed || !s.pc) { clearProbeTimer(s); return; }
+    var sync = readSyncDecodedDelta(s, v);
+    if (v.paused !== true && videoHasDims(v) && sync.domFrames > 0) {
+      phase(s, 'decoded');
+      firstFrame(s, v);
+      return;
+    }
+    maybePollStats(s, v, 500);
+  }
+  s.probeTimer = setInterval(checkStartupProbe, 200);
 }
 
 function gather(p) {
@@ -307,28 +520,39 @@ function stopSlot(slot) {
   if (!s) return;
   s.stopped = true;
   clearDisconnect(s);
+  clearProbeTimer(s);
   for (var i = 0; i < s.timers.length; i++) clearInterval(s.timers[i]);
   s.timers = [];
   if (s.rVfcId != null && s.v && s.v.cancelVideoFrameCallback) {
     try { s.v.cancelVideoFrameCallback(s.rVfcId); } catch (e) {}
   }
+  if (s.playingHandler && s.v && typeof s.v.removeEventListener === 'function') {
+    try { s.v.removeEventListener('playing', s.playingHandler); } catch (e) {}
+  }
+  s.playingHandler = null;
   if (s.diag) { s.diag.close(); s.diag = null; }
   if (s.v) {
-    try { s.v.onplaying = s.v.onpause = s.v.onemptied = null; s.v.srcObject = null; } catch (e) {}
+    try { s.v.onplaying = s.v.onpause = s.v.onemptied = s.v.onerror = null; s.v.srcObject = null; } catch (e) {}
   }
   if (s.pc) { try { s.pc.close(); } catch (e) {} s.pc = null; }
   if (slot === 0) pc = null;
   delete slots[slot];
 }
 
-async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnostics, auth) {
+async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnostics, auth, opts) {
   stopSlot(slot);
   var v = wallMode ? wallVideos[slot] : document.getElementById('v');
+  var probeFrames = Boolean(opts && opts.probeFrames);
   var s = {
     slot: slot, gen: gen, v: v, pc: null, framed: false, chain: Promise.resolve(),
     answered: false, early: [], media: null, playing: false, stopped: false,
     gotAnswer: false, failedSent: false, disconnectTimer: null, frameRead: null,
-    diag: null, timers: [], rVfcId: null
+    diag: null, timers: [], rVfcId: null, probeFrames: probeFrames, watchingFirst: false,
+    playSeq: 0, rvfcCount: 0, baseQuality: probeFrames ? readPlaybackQuality(v) : null,
+    baseWebkit: probeFrames ? readWebkitDecoded(v) : null, statsDecoded: 0, statsSupported: false,
+    statsInFlight: false, statsPendingSince: 0, statsLastAt: -1, statsErrors: 0,
+    statsDisabled: false, statsSeq: 0, statsWidth: 0, statsHeight: 0, lastSyncFrames: 0,
+    probeTimer: null, playingHandler: null
   };
   slots[slot] = s;
   try {
@@ -337,6 +561,13 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
     v.onplaying = function () { s.playing = true; };
     v.onpause = function () { s.playing = false; };
     v.onemptied = function () { s.playing = false; };
+    if (s.probeFrames) {
+      v.onerror = function () {
+        if (s.stopped || s.pc !== p) return;
+        var code = v.error && v.error.code;
+        failOnce(s, code === 3 ? 'decode' : code === 4 ? 'unsupported' : code === 2 ? 'connect' : 'video_error');
+      };
+    }
     var p = s.pc = new RTCPeerConnection({iceServers: servers || [], sdpSemantics: 'unified-plan'});
     if (slot === 0) pc = p;
     if (diagnostics) { beginDiagnostics(s, p, v); phase(s, 'peer'); }
@@ -353,7 +584,25 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
       if (tracks.indexOf(e.track) < 0) tracks.push(e.track);
       s.media = new MediaStream(tracks);
       v.srcObject = s.media;
-      v.play().catch(function () {});
+      if (s.probeFrames) {
+        var myPlaySeq = ++s.playSeq;
+        try {
+          var playRes = v.play();
+          if (playRes && typeof playRes.catch === 'function') {
+            playRes.catch(function (err) {
+              if (s.stopped || s.pc !== p || myPlaySeq !== s.playSeq) return;
+              if (s.framed && v.paused === false) return;
+              failOnce(s, classifyPlayError(v, err));
+            });
+          }
+        } catch (ePlay) {
+          if (!s.stopped && s.pc === p && myPlaySeq === s.playSeq && !(s.framed && v.paused === false)) {
+            failOnce(s, classifyPlayError(v, ePlay));
+          }
+        }
+      } else {
+        v.play().catch(function () {});
+      }
       if (s.media.getVideoTracks().length) watchFirst(s, v);
     };
     if (!muted) listenAudio(s, v);
@@ -408,9 +657,9 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
     if (auth) headers['Authorization'] = auth;
     var r;
     try {
-      var opts = {method: 'POST', headers: headers, body: p.localDescription.sdp};
-      if (auth) opts.redirect = 'error';
-      r = await fetch(url, opts);
+      var fetchOpts = {method: 'POST', headers: headers, body: p.localDescription.sdp};
+      if (auth) fetchOpts.redirect = 'error';
+      r = await fetch(url, fetchOpts);
     } catch (e) {
       bridge(s.slot, s.gen, 'session', '');
       throw e;
@@ -425,7 +674,11 @@ async function startSlot(slot, gen, kind, url, servers, channel, muted, diagnost
       } catch (e) {}
     }
     var loc = r.headers.get('Location');
-    bridge(s.slot, s.gen, 'session', loc ? new URL(loc, r.url || url).toString() : '');
+    var sessionUrl = '';
+    if (r.ok && loc) {
+      try { sessionUrl = new URL(loc, r.url || url).toString(); } catch (e) {}
+    }
+    bridge(s.slot, s.gen, 'session', sessionUrl);
     if (s.stopped || s.pc !== p) return;
     if (!r.ok) { failOnce(s, 'whep ' + r.status); return; }
     phase(s, 'answer');
@@ -475,9 +728,9 @@ function remoteErrorSlot(slot, gen, code) {
 }
 
 // Single-camera entrypoints (slot 0, gen 0) — backwards-compatible with existing WebRtcPlayer and tests.
-async function start(kind, url, servers, channel, muted, diagnostics, auth) {
+async function start(kind, url, servers, channel, muted, diagnostics, auth, opts) {
   wallMode = false;
-  return startSlot(0, 0, kind, url, servers, channel, muted, diagnostics, auth || '');
+  return startSlot(0, 0, kind, url, servers, channel, muted, diagnostics, auth || '', opts);
 }
 function answer(sdp) { answerSlot(0, 0, sdp); }
 function candidate(c) { candidateSlot(0, 0, c); }

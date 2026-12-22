@@ -212,7 +212,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.2.2` · Installer `0.1.7`
+**Preview** · webOS TV 22 or later · Herald `0.2.3` · Installer `0.1.7`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -269,6 +269,7 @@ If alerts stop after a restart, choose **Automatic TV updates → Refresh status
 | `Automatic DevMode renewal: inactive` | A one-shot CLI command doesn’t renew. Keep `serve`, the container or the add-on running. |
 | The installer can’t fetch the key | Turn **Key Server** back on in the Developer Mode app and enter the current passphrase. |
 | Herald doesn’t start after a reboot on a rooted TV | Run the installer with `--install-initd` to add the optional boot script. |
+| Camera is black or interrupts a show | Try [Protect current playback](HOME_ASSISTANT.md#camera-playback-on-lg-webos). If that option is missing, try `transport: mjpeg` under `video` in a timed `herald.show_card` action. |
 
 </details>
 
@@ -300,9 +301,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.11.2` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.11.3` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.11.2](../CHANGELOG.md#0112)
+[What changed in 0.11.3](../CHANGELOG.md#0113)
 
 ### Android and Fire TV updates
 

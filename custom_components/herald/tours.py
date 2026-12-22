@@ -10,7 +10,7 @@ import secrets
 
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
-from . import allowances, push_stream, viewing, webrtc
+from . import allowances, push_stream, viewing, webos_playback, webrtc
 from .const import DOMAIN
 from .tour_catalog import COLLECTION, TOUR_ACTIONS as ACTIONS, TourError, collection, validate
 
@@ -45,6 +45,18 @@ def _state(reply):
 def _removed_only(before, after):
     remaining = iter(before)
     return all(any(old == item for old in remaining) for item in after)
+
+
+def _playback_policy(box):
+    """Snapshot the per-TV playback policy and capabilities used to prepare a tour."""
+    return (
+        webos_playback.effective_mode(box),
+        webos_playback.adaptive_enabled(getattr(box, "entry", None))
+        if webos_playback.is_webos_box(box)
+        else False,
+        webrtc.schemes_of([box]),
+        webrtc.transports_of([box]),
+    )
 
 
 class Tours:
@@ -270,12 +282,12 @@ class Tours:
 
 async def run(hass, call, boxes, selected, data):
     """Check the entire selection before touching a camera. Report actual per-TV delivery results."""
-    from .services import Failure, guarded, prepare_monitor
+    from .services import Failure, check_monitor_capacity, guarded, prepare_monitor
 
     key, action = data["tour_id"], data["action"]
     local = data.get("source", "home_assistant") == "home_assistant"
     managers = {device: box.tours for device, box in boxes.items()}
-    books, entries, wires, monitors = {}, {}, {}, {}
+    books, entries, wires, monitors, policies = {}, {}, {}, {}, {}
     async with AsyncExitStack() as stack:
         # Stable lock order also serializes opposite-order fan-outs and edits during a start.
         for device in sorted(managers):
@@ -301,10 +313,23 @@ async def run(hass, call, boxes, selected, data):
                         raise Failure("prepare", "camera missing", 409)
                 for device, box in boxes.items():
                     item = entries[device]
-                    streams = await prepare_monitor(
-                        hass, item["feeds"], call.context.user_id,
-                        webrtc.schemes_of([box]), webrtc.transports_of([box]),
-                    )
+                    policies[device] = _playback_policy(box)
+                    _, _, schemes, transports = policies[device]
+                    try:
+                        streams = await prepare_monitor(
+                            hass,
+                            item["feeds"],
+                            call.context.user_id,
+                            schemes, transports,
+                            box=box,
+                            mode=item["mode"],
+                            wall_max=item.get("max"),
+                            # The new wire ID is unique even when replacing a running tour.
+                            monitor_id=managers[device]._wire,
+                        )
+                    except ServiceValidationError as exc:
+                        await viewing.authorize(hass, call, boxes, selected, sources)
+                        raise Failure("prepare", str(exc)) from None
                     monitors[device] = {
                         **{k: item[k] for k in ("mode", "interval", "preload", "start", "max") if k in item},
                         "id": wires[device], "title": item["name"], "streams": streams,
@@ -313,10 +338,21 @@ async def run(hass, call, boxes, selected, data):
                 await viewing.authorize(hass, call, boxes, selected, sources)
             for device, manager in managers.items():
                 if (not manager._current() or manager.guest or not manager.supported
-                        or local and manager.snapshot() != books[device]):
+                        or local and manager.snapshot() != books[device]
+                        or device in policies and _playback_policy(manager.box) != policies[device]):
                     raise Failure("check", "Tour settings changed. Refresh and try again", 409)
                 if action in ("start", "resume", "pause") and not manager.paid:
                     raise Failure("check", "herald pro required", 402)
+                if device in monitors:
+                    # Other feeds may have opened while the remaining TVs were being prepared.
+                    monitor = monitors[device]
+                    try:
+                        check_monitor_capacity(
+                            manager.box, monitor["streams"], mode=monitor["mode"],
+                            wall_max=monitor.get("max"), monitor_id=manager._wire,
+                        )
+                    except ServiceValidationError as exc:
+                        raise Failure("prepare", str(exc)) from None
         except TourError:
             raise ServiceValidationError("Check the selected TVs’ camera tours") from None
         except Failure as exc:

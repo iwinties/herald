@@ -168,9 +168,24 @@ def test_tizen_edition():
         assert adb_submit["type"] == "form"
         assert adb_submit["errors"].get("base") == "unsupported_edition", adb_submit
 
-        # 8. NotReceivingRepair checks status without calling restart_receiver_over_adb.
+        # 8. NotReceivingRepair raises not_receiving_tizen (no ADB wording) and never calls restart_receiver_over_adb.
+        import json
+        from pathlib import Path
+        from homeassistant.components.repairs.issue_handler import RepairsFlowManager
+        from custom_components.herald import const as herald_const
+
+        orig_after = herald_const.NOT_RECEIVING_AFTER
+        herald_const.NOT_RECEIVING_AFTER = 0
         east.broken[("GET", "status")] = (503, {"ok": False, "error": "busy"})
         try:
+            await box.async_refresh()
+            nr_issue = registry.async_get_issue(DOMAIN, box.issue_id())
+            assert nr_issue is not None and nr_issue.translation_key == "not_receiving_tizen", nr_issue
+            strings_issues = json.loads(
+                (Path(__file__).resolve().parents[2] / "custom_components/herald/strings.json").read_text(encoding="utf-8")
+            )["issues"]
+            assert "adb" not in json.dumps(strings_issues["not_receiving_tizen"]).lower()
+            repairs_mgr = RepairsFlowManager(hass)
             with (
                 patch.object(
                     adb_updater, "probe_tcp", new=AsyncMock(return_value="open")
@@ -179,6 +194,8 @@ def test_tizen_edition():
                     adb_updater, "restart_receiver_over_adb", new_callable=AsyncMock
                 ) as mock_restart,
             ):
+                opened = await repairs_mgr.async_init(DOMAIN, context={"issue_id": box.issue_id()})
+                assert opened["type"] == "form" and opened["errors"] == {}, opened
                 nr = repairs.NotReceivingRepair({"entry_id": entry.entry_id})
                 nr.hass = hass
                 res = await nr.async_step_init({})
@@ -186,7 +203,10 @@ def test_tizen_edition():
                 assert res["errors"].get("base") == "not_running", res
                 mock_restart.assert_not_awaited()
         finally:
+            herald_const.NOT_RECEIVING_AFTER = orig_after
             east.broken.pop(("GET", "status"), None)
+            await box.async_refresh()
+            assert registry.async_get_issue(DOMAIN, box.issue_id()) is None
 
         print("PASS tizen_edition: pairing, reload, diagnostics, update refusal, menu omission, zero ADB repairs")
 

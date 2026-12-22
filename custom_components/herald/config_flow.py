@@ -13,7 +13,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector, translation
 from homeassistant.loader import async_get_integration
 
-from . import adb_remote, adb_updater, allowances, camera_test, layout_import, monitor_setup, pro, studio
+from . import adb_remote, adb_updater, allowances, camera_test, const, layout_import, monitor_setup, pro, studio, webos_playback
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .coordinator import offline_warnings_enabled
@@ -361,6 +361,23 @@ def _remote_key_form_schema(defaults: dict, *, has_device: bool) -> vol.Schema:
     return vol.Schema(fields)
 
 
+_CAMERA_VISIBLE_OPTIONS = [
+    selector.SelectOptionDict(value="unknown", label="Unknown (not checked)"),
+    selector.SelectOptionDict(value="yes", label="Yes, overlay was visible"),
+    selector.SelectOptionDict(value="no", label="No, overlay was blank or missing"),
+]
+_CAMERA_PLAYBACK_OPTIONS = [
+    selector.SelectOptionDict(value="unknown", label="Unknown (not checked)"),
+    selector.SelectOptionDict(value="yes", label="Yes, existing playback continued"),
+    selector.SelectOptionDict(value="no", label="No, existing playback was interrupted"),
+]
+_CAMERA_NEXT_OPTIONS = [
+    selector.SelectOptionDict(value="confirm", label="Update check summary"),
+    selector.SelectOptionDict(value="rerun", label="Run camera test again"),
+    selector.SelectOptionDict(value="done", label="Back to Herald"),
+]
+
+
 _EDITOR_URL = "https://herald.tbrkr.co/editor.html"
 
 
@@ -390,6 +407,8 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         elif data.get("edition") == "play" and data.get("remote_keys_v1") is True:
             # Play TVs never take APK updates over ADB; with Herald Remote Keys they can allow repair-only recovery.
             menu.append("adb_recovery")
+        if data.get("edition") == "webos":
+            menu.append("webos_playback")
         menu.append("offline_warnings")
         return menu
 
@@ -581,48 +600,224 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             description_placeholders={"tv": self.config_entry.title, "result": message},
         )
 
-    async def async_step_camera_test(self, user_input=None):
-        if user_input is not None:
-            self._camera_check = self.hass.async_create_task(
-                camera_test.run(
-                    self.hass, self.config_entry, user_input["camera"], self.context.get("user_id"),
-                    user_input.get("route", "auto"), user_input.get("still"),
+    def _cancel_camera_check(self):
+        task = getattr(self, "_camera_check", None)
+        if task is not None and not task.done():
+            task.cancel()
+        self._camera_check = None
+        self._camera_check_run_id = None
+        self._camera_check_kind = None
+        self._camera_result = None
+        self._camera_result_run_id = None
+        self._camera_overlay_visible = "unknown"
+        self._camera_playback_continued = "unknown"
+
+    def _camera_confirm_schema(self, *, default_action="confirm"):
+        return vol.Schema({
+            vol.Required(
+                "overlay_visible",
+                default=getattr(self, "_camera_overlay_visible", "unknown"),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_CAMERA_VISIBLE_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
                 )
-            )
+            ),
+            vol.Required(
+                "playback_continued",
+                default=getattr(self, "_camera_playback_continued", "unknown"),
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_CAMERA_PLAYBACK_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required("next_action", default=default_action): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=_CAMERA_NEXT_OPTIONS,
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+        })
+
+    async def async_step_camera_test(self, user_input=None):
+        box = getattr(self.config_entry, "runtime_data", None)
+        routes = camera_test.available_routes(self.hass, box)
+        is_webos = camera_test.is_webos_box(box)
+        if user_input is not None:
+            self._cancel_camera_check()
+            run_id = getattr(self, "_camera_run_seq", 0) + 1
+            self._camera_run_seq = run_id
+            route = user_input.get("route", "auto")
+            still = user_input.get("still")
+            self._camera_last_input = {
+                "camera": user_input["camera"],
+                "route": route,
+                "still": still,
+            }
+            self._camera_check_run_id = run_id
+            if route == camera_test.COMPARE_ROUTE and is_webos:
+                self._camera_check_kind = "compare"
+                coro = camera_test.compare(
+                    self.hass, self.config_entry, user_input["camera"],
+                    self.context.get("user_id"), still,
+                )
+            elif is_webos:
+                self._camera_check_kind = "webos_single"
+                coro = camera_test.run_route(
+                    self.hass, self.config_entry, user_input["camera"],
+                    self.context.get("user_id"), route, still,
+                )
+            else:
+                self._camera_check_kind = "single"
+                coro = camera_test.run(
+                    self.hass, self.config_entry, user_input["camera"],
+                    self.context.get("user_id"), route, still,
+                )
+            self._camera_check = self.hass.async_create_task(coro)
             return await self.async_step_camera_wait()
+        self._cancel_camera_check()
+        schema = vol.Schema({
+            vol.Required("camera"): selector.EntitySelector({"domain": "camera"}),
+            vol.Optional("route", default="auto"): selector.SelectSelector({
+                "options": [{"label": label, "value": value}
+                            for value, label in routes.items()],
+                "mode": "dropdown",
+            }),
+            vol.Optional("still"): selector.EntitySelector({"domain": "camera"}),
+        })
+        last = getattr(self, "_camera_last_input", None)
+        if isinstance(last, dict) and isinstance(last.get("camera"), str):
+            suggested = {
+                "camera": last["camera"],
+                "route": last["route"] if last.get("route") in routes else "auto",
+            }
+            if last.get("still"):
+                suggested["still"] = last["still"]
+            schema = self.add_suggested_values_to_schema(schema, suggested)
         return self.async_show_form(
             step_id="camera_test",
-            data_schema=vol.Schema({
-                vol.Required("camera"): selector.EntitySelector({"domain": "camera"}),
-                vol.Optional("route", default="auto"): selector.SelectSelector({
-                    "options": [{"label": label, "value": value}
-                                for value, label in camera_test.ROUTES.items()],
-                    "mode": "dropdown",
-                }),
-                vol.Optional("still"): selector.EntitySelector({"domain": "camera"}),
-            }),
+            data_schema=schema,
             description_placeholders={"tv": self.config_entry.title},
         )
 
     async def async_step_camera_wait(self, user_input=None):
-        if not self._camera_check.done():
-            return self.async_show_progress(
-                step_id="camera_wait", progress_action="checking_camera",
-                progress_task=self._camera_check,
+        task = getattr(self, "_camera_check", None)
+        run_id = getattr(self, "_camera_check_run_id", None)
+        if task is None or run_id != getattr(self, "_camera_run_seq", None):
+            self._camera_result = None
+            self._camera_result_run_id = None
+            return self.async_show_progress_done(next_step_id="camera_result")
+        if not task.done():
+            action = (
+                "comparing_camera"
+                if getattr(self, "_camera_check_kind", None) == "compare"
+                else "checking_camera"
             )
+            return self.async_show_progress(
+                step_id="camera_wait", progress_action=action,
+                progress_task=task,
+            )
+        if task.cancelled():
+            self._camera_result = None
+        else:
+            try:
+                self._camera_result = task.result()
+            except Exception:  # noqa: BLE001 - discard failed check cleanly
+                self._camera_result = None
+        self._camera_result_run_id = run_id
+        if self._camera_result is not None and getattr(self, "_camera_check_kind", None) == "compare":
+            return self.async_show_progress_done(next_step_id="camera_compare_result")
         return self.async_show_progress_done(next_step_id="camera_result")
 
     async def async_step_camera_result(self, user_input=None):
-        if user_input is not None:
-            return await self.async_step_init()
-        result = self._camera_check.result()
+        expected = getattr(self, "_camera_run_seq", None)
+        result = (
+            self._camera_result
+            if getattr(self, "_camera_result_run_id", None) == expected
+            else None
+        )
+        kind = getattr(self, "_camera_check_kind", None)
+        if kind != "webos_single":
+            if user_input is not None:
+                self._cancel_camera_check()
+                return await self.async_step_init()
+            if result is None:
+                return self.async_show_form(step_id="camera_unavailable", data_schema=vol.Schema({}))
+            return self.async_show_form(
+                step_id="camera_result", data_schema=vol.Schema({}), description_placeholders=result
+            )
         if result is None:
+            if user_input is not None:
+                self._cancel_camera_check()
+                return await self.async_step_init()
             return self.async_show_form(step_id="camera_unavailable", data_schema=vol.Schema({}))
+        if user_input is not None:
+            self._camera_overlay_visible = camera_test.normalize_confirm(
+                user_input.get("overlay_visible")
+            )
+            self._camera_playback_continued = camera_test.normalize_confirm(
+                user_input.get("playback_continued")
+            )
+            action = user_input.get("next_action", "done")
+            if action == "rerun":
+                self._cancel_camera_check()
+                return await self.async_step_camera_test()
+            if action == "done":
+                self._cancel_camera_check()
+                return await self.async_step_init()
+        placeholders = camera_test.format_single_webos(
+            result,
+            overlay_visible=getattr(self, "_camera_overlay_visible", "unknown"),
+            playback_continued=getattr(self, "_camera_playback_continued", "unknown"),
+        )
+        default_action = "done" if user_input is not None else "confirm"
         return self.async_show_form(
-            step_id="camera_result", data_schema=vol.Schema({}), description_placeholders=result
+            step_id="camera_result",
+            data_schema=self._camera_confirm_schema(default_action=default_action),
+            description_placeholders=placeholders,
+        )
+
+    async def async_step_camera_compare_result(self, user_input=None):
+        expected = getattr(self, "_camera_run_seq", None)
+        result = (
+            self._camera_result
+            if getattr(self, "_camera_result_run_id", None) == expected
+            else None
+        )
+        if result is None:
+            if user_input is not None:
+                self._cancel_camera_check()
+                return await self.async_step_init()
+            return self.async_show_form(step_id="camera_unavailable", data_schema=vol.Schema({}))
+        if user_input is not None:
+            self._camera_overlay_visible = camera_test.normalize_confirm(
+                user_input.get("overlay_visible")
+            )
+            self._camera_playback_continued = camera_test.normalize_confirm(
+                user_input.get("playback_continued")
+            )
+            action = user_input.get("next_action", "done")
+            if action == "rerun":
+                self._cancel_camera_check()
+                return await self.async_step_camera_test()
+            if action == "done":
+                self._cancel_camera_check()
+                return await self.async_step_init()
+        placeholders = camera_test.format_comparison(
+            result,
+            overlay_visible=getattr(self, "_camera_overlay_visible", "unknown"),
+            playback_continued=getattr(self, "_camera_playback_continued", "unknown"),
+        )
+        default_action = "done" if user_input is not None else "confirm"
+        return self.async_show_form(
+            step_id="camera_compare_result",
+            data_schema=self._camera_confirm_schema(default_action=default_action),
+            description_placeholders=placeholders,
         )
 
     async def async_step_camera_unavailable(self, user_input=None):
+        self._cancel_camera_check()
         return await self.async_step_init()
 
     async def async_step_remote_keys(self, user_input=None):
@@ -1000,6 +1195,85 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             step_id="offline_warnings",
             data_schema=schema,
             description_placeholders={"name": self._menu_name()},
+        )
+
+    async def async_step_webos_playback(self, user_input=None):
+        box = getattr(self.config_entry, "runtime_data", None)
+        is_webos = webos_playback.is_webos_box(box)
+        errors: dict[str, str] = {}
+        cur_mode = webos_playback.configured_mode(self.config_entry)
+        cur_adaptive = webos_playback.adaptive_enabled(self.config_entry)
+        history = webos_playback.ensure(box) if is_webos else None
+        adaptive_count = history.active_count() if history is not None else 0
+
+        if not is_webos:
+            errors["base"] = "webos_only"
+        elif user_input is not None:
+            mode = str(user_input.get(webos_playback.OPT_PLAYBACK, cur_mode))
+            if mode not in const.WEBOS_PLAYBACK_MODES:
+                errors[webos_playback.OPT_PLAYBACK] = "webos_only"
+            adaptive = bool(user_input.get(webos_playback.OPT_ADAPTIVE, False))
+            reset_history = bool(user_input.get("reset_webos_history", False))
+            if not errors:
+                if history is not None and (reset_history or not adaptive):
+                    history.reset()
+                return self.async_create_entry(
+                    title="",
+                    data=self._merge_options(
+                        {
+                            webos_playback.OPT_PLAYBACK: mode,
+                            webos_playback.OPT_ADAPTIVE: adaptive,
+                        }
+                    ),
+                )
+
+        selected_mode = (
+            str(user_input.get(webos_playback.OPT_PLAYBACK, cur_mode))
+            if isinstance(user_input, dict)
+            and user_input.get(webos_playback.OPT_PLAYBACK) in const.WEBOS_PLAYBACK_MODES
+            else cur_mode
+        )
+        selected_adaptive = (
+            bool(user_input.get(webos_playback.OPT_ADAPTIVE, cur_adaptive))
+            if isinstance(user_input, dict)
+            else cur_adaptive
+        )
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    webos_playback.OPT_PLAYBACK, default=selected_mode
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=[
+                            selector.SelectOptionDict(
+                                value=const.WEBOS_PLAYBACK_AUTO, label="Automatic"
+                            ),
+                            selector.SelectOptionDict(
+                                value=const.WEBOS_PLAYBACK_PROTECT,
+                                label="Protect current playback",
+                            ),
+                            selector.SelectOptionDict(
+                                value=const.WEBOS_PLAYBACK_QUALITY,
+                                label="Prefer video quality",
+                            ),
+                        ],
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    webos_playback.OPT_ADAPTIVE, default=selected_adaptive
+                ): selector.BooleanSelector(),
+                vol.Optional("reset_webos_history", default=False): selector.BooleanSelector(),
+            }
+        )
+        return self.async_show_form(
+            step_id="webos_playback",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={
+                "name": self._menu_name(),
+                "adaptive_count": str(adaptive_count),
+            },
         )
 
     def _format_adb_buttons(self, bindings) -> str:

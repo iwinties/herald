@@ -20,7 +20,7 @@ const match = html.match(/<script>([\s\S]*?)<\/script>/);
 assert.ok(match, 'inline <script> block present in webrtc.html');
 const scriptSource = match[1];
 
-function makeHarness({ fetchImpl, wall = false } = {}) {
+function makeHarness({ fetchImpl, wall = false, videoOpts = {}, pcOpts = {} } = {}) {
   const events = [];
   const pcs = [];
   const videos = [];
@@ -32,6 +32,7 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
   function makeVideo() {
     let rafId = 1;
     const frameCbs = new Map();
+    const listeners = new Map();
     const v = {
       tagName: 'VIDEO',
       className: '',
@@ -39,22 +40,37 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
       muted: false,
       autoplay: false,
       playsInline: false,
-      videoWidth: 1920,
-      videoHeight: 1080,
+      videoWidth: videoOpts.videoWidth !== undefined ? videoOpts.videoWidth : 1920,
+      videoHeight: videoOpts.videoHeight !== undefined ? videoOpts.videoHeight : 1080,
       srcObject: null,
       paused: true,
-      _frames: 0,
-      play() { this.paused = false; return Promise.resolve(); },
+      error: null,
+      _frames: videoOpts.initialFrames || 0,
+      _dropped: videoOpts.initialDropped || 0,
+      play() {
+        if (typeof videoOpts.play === 'function') return videoOpts.play(this);
+        this.paused = false;
+        return Promise.resolve();
+      },
       pause() { this.paused = true; },
       removeAttribute() {},
       load() {},
-      requestVideoFrameCallback(cb) {
-        const id = rafId++;
-        frameCbs.set(id, cb);
-        return id;
+      addEventListener(ev, fn) {
+        if (!listeners.has(ev)) listeners.set(ev, new Set());
+        listeners.get(ev).add(fn);
       },
-      cancelVideoFrameCallback(id) { frameCbs.delete(id); },
-      getVideoPlaybackQuality() { return { totalVideoFrames: this._frames }; },
+      removeEventListener(ev, fn) {
+        if (listeners.has(ev)) listeners.get(ev).delete(fn);
+      },
+      dispatchEvent(ev) {
+        const type = typeof ev === 'string' ? ev : ev.type;
+        if (type === 'playing' && typeof this.onplaying === 'function') this.onplaying();
+        if (type === 'error' && typeof this.onerror === 'function') this.onerror();
+        const set = listeners.get(type);
+        if (set) {
+          for (const fn of [...set]) fn(typeof ev === 'string' ? { type: ev } : ev);
+        }
+      },
       emitFrame() {
         this._frames += 1;
         const cbs = [...frameCbs.values()];
@@ -63,6 +79,26 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
       },
       remove() {},
     };
+    if (videoOpts.withRvfc !== false) {
+      v.requestVideoFrameCallback = function (cb) {
+        const id = rafId++;
+        if (!videoOpts.silentRvfc) frameCbs.set(id, cb);
+        return id;
+      };
+      v.cancelVideoFrameCallback = function (id) { frameCbs.delete(id); };
+    }
+    if (videoOpts.withPlaybackQuality !== false) {
+      v.getVideoPlaybackQuality = function () {
+        if (videoOpts.includeDropped) {
+          return { totalVideoFrames: this._frames, droppedVideoFrames: this._dropped };
+        }
+        return { totalVideoFrames: this._frames };
+      };
+    }
+    if (videoOpts.withWebkitDecoded) {
+      v.webkitDecodedFrameCount = videoOpts.initialWebkitDecoded || 0;
+      v.webkitDroppedFrameCount = videoOpts.initialWebkitDropped || 0;
+    }
     videos.push(v);
     return v;
   }
@@ -85,6 +121,7 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
       this.remoteDescription = null;
       this.addedCandidates = [];
       this.closed = false;
+      this.getStatsCalls = 0;
       pcs.push(this);
     }
     addTransceiver() {}
@@ -93,13 +130,20 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
     async setLocalDescription(d) { this.localDescription = d; }
     async setRemoteDescription(d) { this.remoteDescription = d; }
     async addIceCandidate(c) { this.addedCandidates.push(c); }
-    async getStats() { return new Map(); }
+    async getStats() {
+      this.getStatsCalls += 1;
+      if (typeof pcOpts.getStats === 'function') return pcOpts.getStats(this);
+      return new Map();
+    }
     close() { this.closed = true; }
+  }
+  if (pcOpts.withoutGetStats) {
+    FakePC.prototype.getStats = undefined;
   }
 
   const singleBridge = {};
   const wallBridge = {};
-  for (const name of ['perfStage', 'perfSample', 'firstFrame', 'failed', 'offer', 'posting', 'session', 'frames', 'still', 'size', 'log']) {
+  for (const name of ['perfStage', 'perfSample', 'firstFrame', 'failed', 'offer', 'posting', 'session', 'frames', 'still', 'size', 'log', 'audible']) {
     singleBridge[name] = (...args) => events.push({ kind: 'single', name, args });
     wallBridge[name] = (slot, gen, ...args) => events.push({ kind: 'wall', slot, gen, name, args });
   }
@@ -114,6 +158,9 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
     Math,
     Date,
     JSON,
+    Map,
+    Set,
+    Array,
     RTCPeerConnection: FakePC,
     MediaStream: class MediaStream {
       constructor(tracks) { this.tracks = tracks || []; }
@@ -142,6 +189,8 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
       text: async () => 'v=0\r\na=answer\r\n',
     })),
     document: {
+      addEventListener() {},
+      removeEventListener() {},
       getElementById(id) {
         if (id === 'v') return singleVideo;
         if (id === 'wall') return wallRoot;
@@ -197,7 +246,7 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
     nowMs = target;
   }
 
-  return { sandbox, events, pcs, videos, singleVideo, tiles, wallRoot, advance, flushMicrotasks };
+  return { sandbox, events, pcs, videos, singleVideo, tiles, wallRoot, timers, advance, flushMicrotasks };
 }
 
 // Test 1: WHEP Basic Auth header, relative Location resolution, and cross-origin redirect guard
@@ -374,4 +423,314 @@ function makeHarness({ fetchImpl, wall = false } = {}) {
   h.sandbox.stop();
   assert.equal(pc1.closed, true, 'stop() closes remaining slots');
   console.log('PASS webrtc.html shared wall initWall, in-place layoutWall, gen guard, and isolated stopSlot');
+}
+
+// Test 4: webOS opt-in probeFrames handles silent/absent rVFC with DOM counters & bounded getStats fallback,
+// while preserving legacy Android/Tizen default behavior when opts is omitted.
+{
+  // 4a. Exposed but silent rVFC + getVideoPlaybackQuality advancing -> firstFrame & frames without getStats loop
+  const hSilent = makeHarness({
+    videoOpts: { withRvfc: true, silentRvfc: true, withPlaybackQuality: true, includeDropped: true },
+  });
+  await hSilent.sandbox.start('webrtc', '', [], '', true, false, '', { probeFrames: true });
+  await hSilent.flushMicrotasks();
+  const pcSilent = hSilent.pcs[0];
+  pcSilent.ontrack({ track: { kind: 'video' } });
+  await hSilent.flushMicrotasks();
+
+  // Before any decoded frames -> firstFrame must NOT fire
+  await hSilent.advance(300);
+  assert.equal(hSilent.events.some((e) => e.name === 'firstFrame'), false, 'no firstFrame while decoded frames=0');
+
+  // Playback quality advances (2 total, 0 dropped) -> firstFrame fires even though rVFC stayed silent!
+  hSilent.singleVideo._frames = 2;
+  await hSilent.advance(250);
+  assert.equal(hSilent.events.filter((e) => e.name === 'firstFrame').length, 1, 'firstFrame fires from playback quality despite silent rVFC');
+  const statsBeforeSteady = pcSilent.getStatsCalls;
+  hSilent.singleVideo._frames = 5;
+  await hSilent.advance(1000);
+  hSilent.singleVideo._frames = 9;
+  await hSilent.advance(1000);
+  const frameVals = hSilent.events.filter((e) => e.name === 'frames').map((e) => e.args[0]);
+  assert.ok(frameVals.includes(2) && frameVals.includes(5) && frameVals.includes(9), 'frames track real DOM progress');
+  assert.equal(pcSilent.getStatsCalls, statsBeforeSteady, 'no extra getStats calls while DOM counters advance');
+  hSilent.sandbox.stop();
+
+  // 4b. Absent rVFC + reused webkitDecodedFrameCount baseline -> ignores pre-existing count, credits delta > 0
+  const hWebkit = makeHarness({
+    videoOpts: { withRvfc: false, withPlaybackQuality: false, withWebkitDecoded: true, initialWebkitDecoded: 10 },
+  });
+  await hWebkit.sandbox.start('webrtc', '', [], '', true, false, '', { probeFrames: true });
+  await hWebkit.flushMicrotasks();
+  hWebkit.pcs[0].ontrack({ track: { kind: 'video' } });
+  hWebkit.singleVideo.dispatchEvent('playing');
+  await hWebkit.advance(450);
+  assert.equal(hWebkit.events.some((e) => e.name === 'firstFrame'), false, 'playing alone and static baseline must not credit firstFrame');
+  hWebkit.singleVideo.webkitDecodedFrameCount = 12;
+  await hWebkit.advance(250);
+  assert.equal(hWebkit.events.filter((e) => e.name === 'firstFrame').length, 1, 'webkitDecodedFrameCount delta credits firstFrame');
+  assert.ok(hWebkit.events.some((e) => e.name === 'frames' && e.args[0] === 2), 'reports delta above baseline');
+  hWebkit.sandbox.stop();
+
+  // 4c. Silent rVFC + absent DOM counters -> bounded getStats framesDecoded fallback (including hung getStats bound)
+  let statsDecoded = 0;
+  let hangNextStats = false;
+  const hStats = makeHarness({
+    videoOpts: { withRvfc: true, silentRvfc: true, withPlaybackQuality: false },
+    pcOpts: {
+      getStats() {
+        if (hangNextStats) return new Promise(() => {});
+        const m = new Map();
+        m.set('c1', { id: 'c1', type: 'codec', mimeType: 'video/H264' });
+        m.set('v1', {
+          id: 'v1', type: 'inbound-rtp', kind: 'video', ssrc: 111, codecId: 'c1',
+          packetsReceived: 40, framesReceived: 10, framesDecoded: statsDecoded, frameWidth: 1280, frameHeight: 720,
+        });
+        return Promise.resolve(m);
+      },
+    },
+  });
+  await hStats.sandbox.start('webrtc', '', [], '', true, false, '', { probeFrames: true });
+  await hStats.flushMicrotasks();
+  const pcStats = hStats.pcs[0];
+  pcStats.ontrack({ track: { kind: 'video' } });
+  await hStats.advance(1000);
+  assert.equal(hStats.events.some((e) => e.name === 'firstFrame'), false, 'packets/framesReceived with framesDecoded=0 must not credit');
+  assert.ok(pcStats.getStatsCalls <= 3, `getStats polling must be bounded (got ${pcStats.getStatsCalls})`);
+  statsDecoded = 3;
+  await hStats.advance(600);
+  assert.equal(hStats.events.filter((e) => e.name === 'firstFrame').length, 1, 'getStats framesDecoded > 0 credits firstFrame');
+  statsDecoded = 12;
+  await hStats.advance(1100);
+  assert.ok(hStats.events.some((e) => e.name === 'frames' && e.args[0] === 12), 'steady-state getStats fallback reports frame progress');
+  // Verify hung getStats stays bounded (max 1 in-flight per 2s window, disables after 3 failures)
+  const callsBeforeHang = pcStats.getStatsCalls;
+  hangNextStats = true;
+  await hStats.advance(12000);
+  assert.ok(pcStats.getStatsCalls - callsBeforeHang <= 4, 'hung getStats must be bounded and disable after consecutive timeouts');
+  hStats.sandbox.stop();
+
+  // 4d. Default legacy mode (no opts -> Android/Tizen) preserves playing_estimate when rVFC is absent
+  const hLegacy = makeHarness({ videoOpts: { withRvfc: false, withPlaybackQuality: false } });
+  await hLegacy.sandbox.start('webrtc', '', [], '', true, true, '');
+  await hLegacy.flushMicrotasks();
+  hLegacy.pcs[0].ontrack({ track: { kind: 'video' } });
+  hLegacy.singleVideo.dispatchEvent('playing');
+  await hLegacy.flushMicrotasks();
+  assert.ok(hLegacy.events.some((e) => e.name === 'perfStage' && e.args[0] === 'playing_estimate'));
+  assert.equal(hLegacy.events.filter((e) => e.name === 'firstFrame').length, 1);
+  hLegacy.sandbox.stop();
+  console.log('PASS webrtc.html opt-in probeFrames (silent/absent rVFC, DOM counters, bounded getStats) & legacy Android/Tizen parity');
+}
+
+// Test 5: Connected with zero decoded frames (playing + packets + audio advancing) NEVER credits firstFrame
+{
+  let audioSamples = 16000;
+  let packets = 50;
+  const hZero = makeHarness({
+    videoOpts: { withRvfc: true, silentRvfc: true, withPlaybackQuality: true, includeDropped: true },
+    pcOpts: {
+      getStats() {
+        packets += 30;
+        audioSamples += 16000;
+        const m = new Map();
+        m.set('v1', {
+          id: 'v1', type: 'inbound-rtp', kind: 'video', ssrc: 1,
+          packetsReceived: packets, bytesReceived: packets * 1200, framesReceived: 40, framesDecoded: 0,
+        });
+        m.set('a1', {
+          id: 'a1', type: 'inbound-rtp', kind: 'audio', ssrc: 2,
+          packetsReceived: packets, totalSamplesReceived: audioSamples,
+        });
+        return Promise.resolve(m);
+      },
+    },
+  });
+  await hZero.sandbox.start('webrtc', '', [], '', false, false, '', { probeFrames: true });
+  await hZero.flushMicrotasks();
+  const pcZero = hZero.pcs[0];
+  pcZero.connectionState = 'connected';
+  pcZero.onconnectionstatechange();
+  pcZero.ontrack({ track: { kind: 'audio' } });
+  pcZero.ontrack({ track: { kind: 'video' } });
+  hZero.singleVideo.dispatchEvent('playing');
+  await hZero.advance(5000);
+  assert.ok(hZero.events.some((e) => e.name === 'audible'), 'audio progress still reported independently');
+  assert.equal(hZero.events.some((e) => e.name === 'firstFrame'), false, 'connected + playing + packets + audio with 0 decoded frames must NOT fire firstFrame');
+  assert.equal(hZero.events.some((e) => e.name === 'frames'), false, 'no frames emitted with 0 decoded frames');
+  hZero.sandbox.stop();
+  assert.equal(hZero.timers.size, 0, 'stop() cleans up all probe and audio timers');
+  console.log('PASS webrtc.html connected with zero frames rejects playing, packets, and audio-only false positives');
+}
+
+// Test 6: Post-start freeze (frames 1..3 then freeze while packets/audio keep climbing) + disconnect grace
+{
+  let packets = 10;
+  let audioSamples = 8000;
+  const hFreeze = makeHarness({
+    videoOpts: { withRvfc: true, silentRvfc: true, withPlaybackQuality: true, includeDropped: true },
+    pcOpts: {
+      getStats() {
+        packets += 50;
+        audioSamples += 16000;
+        const m = new Map();
+        m.set('v1', { id: 'v1', type: 'inbound-rtp', kind: 'video', ssrc: 1, packetsReceived: packets, framesDecoded: 3 });
+        m.set('a1', { id: 'a1', type: 'inbound-rtp', kind: 'audio', ssrc: 2, totalSamplesReceived: audioSamples });
+        return Promise.resolve(m);
+      },
+    },
+  });
+  await hFreeze.sandbox.start('webrtc', '', [], '', false, false, '', { probeFrames: true });
+  await hFreeze.flushMicrotasks();
+  const pcF = hFreeze.pcs[0];
+  pcF.ontrack({ track: { kind: 'video' } });
+  hFreeze.singleVideo._frames = 1;
+  await hFreeze.advance(250);
+  assert.equal(hFreeze.events.filter((e) => e.name === 'firstFrame').length, 1);
+  hFreeze.singleVideo._frames = 3;
+  await hFreeze.advance(1000);
+  // Freeze at frame 3 while packets & audio continue
+  const countBefore = hFreeze.events.filter((e) => e.name === 'frames').length;
+  await hFreeze.advance(4000);
+  const laterFrames = hFreeze.events.filter((e) => e.name === 'frames').slice(countBefore).map((e) => e.args[0]);
+  assert.ok(laterFrames.length >= 3, 'periodic frame reports continue during freeze');
+  assert.ok(laterFrames.every((n) => n === 3), 'reported frame count stays frozen at 3 despite audio/packet growth');
+
+  // Disconnected state with frozen frames triggers failed('connection disconnected') after grace period
+  pcF.connectionState = 'disconnected';
+  pcF.onconnectionstatechange();
+  await hFreeze.advance(10500);
+  assert.ok(hFreeze.events.some((e) => e.name === 'failed' && e.args[0] === 'connection disconnected'));
+  hFreeze.sandbox.stop();
+  console.log('PASS webrtc.html post-start freeze halts frame advancement and honors disconnect grace');
+}
+
+// Test 7: Play promise rejections, superseded ontrack AbortError guard, and <video> decoder error
+{
+  // 7a. NotAllowedError -> failOnce('play_not_allowed')
+  const hNotAllowed = makeHarness({
+    videoOpts: {
+      play() {
+        const err = new Error('Autoplay blocked');
+        err.name = 'NotAllowedError';
+        return Promise.reject(err);
+      },
+    },
+  });
+  await hNotAllowed.sandbox.start('webrtc', '', [], '', true, false, '', { probeFrames: true });
+  await hNotAllowed.flushMicrotasks();
+  hNotAllowed.pcs[0].ontrack({ track: { kind: 'video' } });
+  await hNotAllowed.flushMicrotasks();
+  assert.deepEqual(
+    hNotAllowed.events.filter((e) => e.name === 'failed').map((e) => e.args[0]),
+    ['play_not_allowed']
+  );
+  hNotAllowed.sandbox.stop();
+
+  // 7b. NotSupportedError -> failOnce('play_unsupported')
+  const hNotSupp = makeHarness({
+    videoOpts: {
+      play() {
+        const err = new Error('Codec unsupported');
+        err.name = 'NotSupportedError';
+        return Promise.reject(err);
+      },
+    },
+  });
+  await hNotSupp.sandbox.start('webrtc', '', [], '', true, false, '', { probeFrames: true });
+  await hNotSupp.flushMicrotasks();
+  hNotSupp.pcs[0].ontrack({ track: { kind: 'video' } });
+  await hNotSupp.flushMicrotasks();
+  assert.deepEqual(
+    hNotSupp.events.filter((e) => e.name === 'failed').map((e) => e.args[0]),
+    ['play_unsupported']
+  );
+  hNotSupp.sandbox.stop();
+
+  // 7c. Superseded first ontrack AbortError must NOT fail healthy second track
+  let rejectFirstPlay = null;
+  let playCalls = 0;
+  const hRace = makeHarness({
+    videoOpts: {
+      play(v) {
+        playCalls += 1;
+        if (playCalls === 1) {
+          return new Promise((_, rej) => { rejectFirstPlay = rej; });
+        }
+        v.paused = false;
+        return Promise.resolve();
+      },
+    },
+  });
+  await hRace.sandbox.start('webrtc', '', [], '', true, false, '', { probeFrames: true });
+  await hRace.flushMicrotasks();
+  hRace.pcs[0].ontrack({ track: { kind: 'audio' } });
+  hRace.pcs[0].ontrack({ track: { kind: 'video' } });
+  const abortErr = new Error('interrupted by new load');
+  abortErr.name = 'AbortError';
+  rejectFirstPlay(abortErr);
+  await hRace.flushMicrotasks();
+  assert.equal(hRace.events.some((e) => e.name === 'failed'), false, 'superseded ontrack AbortError must be ignored');
+  hRace.singleVideo.emitFrame();
+  await hRace.flushMicrotasks();
+  assert.equal(hRace.events.filter((e) => e.name === 'firstFrame').length, 1);
+  hRace.sandbox.stop();
+
+  // 7d. <video> MEDIA_ERR_DECODE (code 3) -> failOnce('decode')
+  const hDecode = makeHarness();
+  await hDecode.sandbox.start('webrtc', '', [], '', true, false, '', { probeFrames: true });
+  await hDecode.flushMicrotasks();
+  hDecode.singleVideo.error = { code: 3 };
+  hDecode.singleVideo.dispatchEvent('error');
+  assert.deepEqual(
+    hDecode.events.filter((e) => e.name === 'failed').map((e) => e.args[0]),
+    ['decode']
+  );
+  hDecode.sandbox.stop();
+  console.log('PASS webrtc.html play() rejection handling, superseded ontrack guard, and video decode errors');
+}
+
+// Test 8: WHEP non-OK Location ignored; late 201 Location after stop() still delivered for cleanup
+{
+  const hErr = makeHarness({
+    fetchImpl: async (url) => ({
+      ok: false,
+      status: 500,
+      url,
+      redirected: false,
+      headers: { get: () => '/sessions/should-not-report' },
+      text: async () => 'server error',
+    }),
+  });
+  await hErr.sandbox.start('whep', 'http://192.0.2.5:1984/api/webrtc?src=front', [], '', true, false, '', { probeFrames: true });
+  await hErr.flushMicrotasks();
+  assert.equal(hErr.events.find((e) => e.name === 'session')?.args[0], '', 'non-OK WHEP response must not report Location');
+  assert.ok(hErr.events.some((e) => e.name === 'failed' && e.args[0] === 'whep 500'));
+  hErr.sandbox.stop();
+
+  let resolveLateFetch = null;
+  const hLate = makeHarness({
+    fetchImpl: () => new Promise((res) => { resolveLateFetch = res; }),
+  });
+  const startPromise = hLate.sandbox.start('whep', 'http://192.0.2.5:1984/api/webrtc?src=front', [], '', true, false, '', { probeFrames: true });
+  await hLate.flushMicrotasks();
+  assert.ok(hLate.events.some((e) => e.name === 'posting'));
+  hLate.sandbox.stop();
+  resolveLateFetch({
+    ok: true,
+    status: 201,
+    url: 'http://192.0.2.5:1984/api/webrtc?src=front',
+    redirected: false,
+    headers: { get: (k) => (k.toLowerCase() === 'location' ? '/api/webrtc/session/late-99' : null) },
+    text: async () => 'v=0\r\na=late\r\n',
+  });
+  await startPromise;
+  await hLate.flushMicrotasks();
+  assert.equal(
+    hLate.events.find((e) => e.name === 'session')?.args[0],
+    'http://192.0.2.5:1984/api/webrtc/session/late-99',
+    'late 201 Location after stop() must still be reported for DELETE cleanup'
+  );
+  assert.equal(hLate.pcs[0].remoteDescription, null, 'stopped peer must not apply late SDP answer');
+  console.log('PASS webrtc.html WHEP non-OK guard and late post-stop Location delivery');
 }

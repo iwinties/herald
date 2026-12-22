@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.11.3
+
+<!-- release:v0.11.3 -->
+### Camera alerts on LG TVs and richer Companion alerts
+
+- If video won’t start or freezes, LG camera alerts can switch to **Backup view** (**Last seen** marks a still).
+- To avoid interrupting a show, try **Protect current playback**. Use **Test a camera** in Home Assistant to [compare playback options](https://github.com/iwinties/herald/blob/v0.11.3/docs/HOME_ASSISTANT.md#camera-playback-on-lg-webos).
+- Saved Home Assistant tours use each TV’s playback settings and share its two push feeds with alerts and monitors. Offline warnings for LG and Samsung TVs point to the right installer.
+- **Companion 1.1.1 phone alerts:** With Herald Complete, **Title & message** rules show full text (including recent chat messages on Android), plus optional alert pictures and up to three TV remote action buttons (Android 12+). Without Complete, **Title & message** sends a 10-character preview; **Preset only** and **Title only** stay free. [Forward phone alerts](https://github.com/iwinties/herald/blob/v0.11.3/docs/COMPANION.md#forward-phone-alerts)
+
+**Updating** · Update the Home Assistant integration to `0.11.3` and restart Home Assistant. Update TVs in place (`0.11.3` Android/Fire TV, `0.4.1` Samsung via installer `0.1.3`, `0.2.3` LG via installer `0.1.7`) to keep pairings and [original Free limits](https://github.com/iwinties/herald/blob/v0.11.3/docs/MIGRATION.md#keep-your-original-free-limits). Daily automatic TV updates remain on by default for eligible TVs ([how to opt out](https://github.com/iwinties/herald/blob/v0.11.3/docs/SETUP.md#automatic-tv-updates)).
+<!-- /release -->
+
 ## 0.11.2
 
 <!-- release:v0.11.2 -->

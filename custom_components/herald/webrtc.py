@@ -318,10 +318,13 @@ def transports_of(boxes):
     """Video transports supported by every target TV (from /v1/status video_transports)."""
     found = None
     for box in boxes:
-        raw = (getattr(box, "data", None) or {}).get("video_transports")
+        data = getattr(box, "data", None) or {}
+        raw = data.get("video_transports")
         if not isinstance(raw, list):
             return BASE_TRANSPORTS
         supported = {t for t in raw if isinstance(t, str)}
+        if data.get("edition") == "webos" and data.get("stream_push_v1") is False:
+            supported.discard("push")
         found = supported if found is None else found & supported
     if not found:
         return BASE_TRANSPORTS
@@ -330,12 +333,14 @@ def transports_of(boxes):
     ) or BASE_TRANSPORTS
 
 
-def add_fallback(hass, entity_id, resolved, transport, transports, signed_ttl):
+def add_fallback(hass, entity_id, resolved, transport, transports, signed_ttl, *, edition=None):
     """Attach a backup stream for timed auto cards when the TV advertises fallback.
 
     Prefers outbound push fallback (fallback.push) on both url and webrtc sources whenever the TV
     supports push + fallback (works across strict IoT VLANs without TV -> HA access). Falls back
-    to HA's signed camera_proxy_stream MJPEG backup for url sources on older receivers.
+    to HA's signed camera_proxy_stream MJPEG backup for url sources on older receivers, and also
+    for WebRTC sources on LG webOS receivers (which accept and fail over to fallback.mjpeg or
+    fallback.snapshot on WebRTC and video cards; Android and Tizen reject fallback.mjpeg on WebRTC).
     """
     if (
         transport != "auto"
@@ -345,13 +350,20 @@ def add_fallback(hass, entity_id, resolved, transport, transports, signed_ttl):
         return resolved
     if "push" in transports and ("url" in resolved or "webrtc" in resolved):
         return {**resolved, "fallback": {"push": {"camera": entity_id}}}
-    if "url" not in resolved or "mjpeg" not in transports:
+    allow_image = "url" in resolved or (edition == "webos" and "webrtc" in resolved)
+    if not allow_image:
+        return resolved
+    if "mjpeg" in transports:
+        kind = "mjpeg"
+    elif edition == "webos" and "snapshot" in transports:
+        kind = "snapshot"
+    else:
         return resolved
     try:
-        backup = _signed_camera_url(hass, entity_id, "mjpeg", ttl=signed_ttl)["mjpeg"]
+        backup = _signed_camera_url(hass, entity_id, kind, ttl=signed_ttl)[kind]
     except ServiceValidationError:
-        return resolved  # no internal URL: the card still plays its direct url, just without a backup
-    return {**resolved, "fallback": {"mjpeg": backup}}
+        return resolved  # no internal URL: the card still plays its primary stream, just without a backup
+    return {**resolved, "fallback": {kind: backup}}
 
 
 def _internal_base(hass):

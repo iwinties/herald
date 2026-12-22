@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import (
 from homeassistant.util import dt
 
 from .client import RETRYABLE, ApiError, HeraldClient
-from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, pro, push_stream, tours, viewing, webrtc
+from . import allowances, adb_remote, button_receipts, camera_actions, camera_health, const, pro, push_stream, tours, viewing, webos_playback, webrtc
 from .const import DOMAIN
 from .diagnostics import receiver_status, visible_tv
 from .monitor_setup import MonitorReport
@@ -149,6 +149,7 @@ class Box(DataUpdateCoordinator):
         self.event_stream = None
         self.webrtc_closed = False
         push_stream.ensure(self)
+        self.webos_playback = webos_playback.PlaybackHistory()
         self.last_receiver_diagnostics = None
         self.last_receiver_diagnostics_at = None
         self.last_receiver_diagnostics_stream = None
@@ -195,6 +196,7 @@ class Box(DataUpdateCoordinator):
 
     async def async_shutdown(self):
         self.clear_receiver_diagnostics()
+        webos_playback.reset_box(self)
         await super().async_shutdown()
 
     @staticmethod
@@ -729,6 +731,7 @@ class Box(DataUpdateCoordinator):
                 # Without pairing no answer, close or retirement can reach this integration.
                 webrtc.close_all(self)
                 push_stream.close_all(self)
+                webos_playback.clear_attempts(self)
                 # HA handles ConfigEntryAuthFailed during setup. A loaded entry
                 # can also lose auth in an action or long poll, outside refresh.
                 if self.event_task is not None:
@@ -776,6 +779,14 @@ class Box(DataUpdateCoordinator):
                 and now - self.unreachable_since >= const.NOT_RECEIVING_AFTER
                 and (self.data or {}).get("screen_on") is True
             ):
+                edition = (self.data or {}).get("edition")
+                not_receiving_key = (
+                    "not_receiving_webos"
+                    if edition == "webos"
+                    else "not_receiving_tizen"
+                    if edition == "tizen"
+                    else "not_receiving"
+                )
                 ir.async_create_issue(
                     self.hass,
                     DOMAIN,
@@ -783,7 +794,7 @@ class Box(DataUpdateCoordinator):
                     is_fixable=True,
                     is_persistent=False,
                     severity=ir.IssueSeverity.WARNING,
-                    translation_key="not_receiving",
+                    translation_key=not_receiving_key,
                     translation_placeholders={"name": self.entry.title},
                     data={"entry_id": self.entry.entry_id},
                 )
@@ -905,6 +916,7 @@ class Box(DataUpdateCoordinator):
                         # Requests it accepted since starting keep their tokens; reconcile finds them.
                         webrtc.receiver_restarted(self)
                         push_stream.receiver_restarted(self)
+                        webos_playback.clear_attempts(self)
                         # A new receiver run (or this integration's first look at it) forgot every card,
                         # monitor and HUD definition: automations can set them up again.
                         self.hass.bus.async_fire(
@@ -919,6 +931,7 @@ class Box(DataUpdateCoordinator):
                                 await self.quick_controls.async_sync_all(force=True)
                     else:
                         self.camera_events.pending.clear()
+                        webos_playback.clear_attempts(self)
                     reconcile_due = True
                 else:
                     for event in batch["events"]:
@@ -1031,6 +1044,8 @@ class Box(DataUpdateCoordinator):
         if kind.startswith("card."):
             if kind == "card.media":
                 camera_health.on_card_media(self.hass, self, event)
+            elif kind in ("card.ended", "card.skipped"):
+                webos_playback.on_card_terminal(self, event)
             if "camera" in event:
                 if event["seq"] > data.get("event_seq", 0):
                     data["last_camera"] = event["camera"]

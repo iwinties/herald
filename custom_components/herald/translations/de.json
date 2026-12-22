@@ -166,6 +166,10 @@
         "wait_s": {
           "name": "Maximale Wartezeit",
           "description": "Nur für verzögerte Zustellung. Standardmäßig 300 Sekunden."
+        },
+        "webos_playback": {
+          "name": "webOS-Wiedergabemodus",
+          "description": "Überschreibt die gespeicherte Wiedergabeeinstellung nur auf LG-webOS-TVs. Auf anderen TVs ignoriert."
         }
       }
     },
@@ -420,7 +424,8 @@
   },
   "options": {
     "progress": {
-      "checking_camera": "Geprüft werden Videostart, Unterbrechungen und Ausweichversuche des TVs. Die Karte schließt automatisch."
+      "checking_camera": "Geprüft werden Videostart, Unterbrechungen und Ausweichversuche des TVs. Die Karte schließt automatisch.",
+      "comparing_camera": "Unterstützte Kamera-Übertragungswege werden nacheinander ohne Ton getestet. Das Schließen dieses Dialogs bricht die übrigen Prüfungen ab."
     },
     "step": {
       "init": {
@@ -463,6 +468,7 @@
           "adb_recovery": "Fernbedienungskürzel wiederherstellen (ADB)",
           "init": "Zurück zu Herald",
           "adb_remote": "Fernbedienungstasten (ADB)",
+          "webos_playback": "Kamerawiedergabe (webOS)",
           "offline_warnings": "Offline-Warnungen"
         },
         "menu_option_descriptions": {
@@ -471,6 +477,7 @@
           "adb_updates": "Updates und Wiederherstellung einrichten.",
           "adb_recovery": "Fernbedienungstasten über ADB wieder aktivieren.",
           "adb_remote": "Automationen zusätzlich zur TV-Aktion ausführen.",
+          "webos_playback": "Automatisch, Aktuelle Wiedergabe schützen oder Videoqualität bevorzugen wählen.",
           "offline_warnings": "Warnen, wenn dieser TV nicht mehr antwortet."
         }
       },
@@ -591,7 +598,22 @@
       "camera_result": {
         "title": "Ergebnis des Kameratests",
         "description": "{outcome}\n\n**Vorbereitung in Home Assistant** · {preparation}\n\n**Ab Annahme durch den TV**\n\nStandbild · {still}  \nErstes Videobild · {timing}\n\n**Hauptstream** · {transport}\n\n**Ersatzbild** · {backup}\n\n**Letzter erfolgreicher Test auf diesem TV** · {previous}\n\nKopiere diese Ergebnisse für den Support.",
-        "submit": "Zurück zu Herald"
+        "submit": "Zurück zu Herald",
+        "data": {
+          "overlay_visible": "War das Kamera-Overlay auf dem TV sichtbar?",
+          "playback_continued": "Lief die laufende TV-Wiedergabe weiter?",
+          "next_action": "Nächster Schritt"
+        }
+      },
+      "camera_compare_result": {
+        "title": "Vergleich der Kamera-Übertragungswege",
+        "description": "{summary}\n\n**Manuelle Prüfung**\n\n{confirmation}\n\n**Empfohlener Übertragungsweg**\n\n{suggested}\n\nDiese Prüfung ändert weder gespeicherte Einstellungen noch den Wiedergabeverlauf. Kopiere diese Ergebnisse für den Support.",
+        "submit": "Weiter",
+        "data": {
+          "overlay_visible": "War das Kamera-Overlay auf dem TV sichtbar?",
+          "playback_continued": "Lief die laufende TV-Wiedergabe weiter?",
+          "next_action": "Nächster Schritt"
+        }
       },
       "camera_unavailable": {
         "title": "Kameratest nicht verfügbar",
@@ -660,6 +682,21 @@
         },
         "data_description": {
           "offline_warnings_enabled": "Ausschalten, um die Warnung bei fehlender Antwort für diesen TV zu deaktivieren. Eine aktive Warnung wird sofort entfernt."
+        },
+        "submit": "Einstellungen speichern"
+      },
+      "webos_playback": {
+        "title": "Kamerawiedergabe (webOS)",
+        "description": "Lege fest, wie **{name}** Kamerahinweise auf LG webOS wiedergibt.\n\n**Automatisch** behält die normale Stream-Reihenfolge bei und nutzt bei stockendem Video die Ersatzansicht des TVs. **Aktuelle Wiedergabe schützen** verzichtet auf den Videodecoder des TVs und nutzt stattdessen Push, MJPEG oder Standbilder. **Videoqualität bevorzugen** fordert einen Videostream mit Ersatzansicht an.\n\nAktive adaptive Ausweichrouten auf diesem TV · {adaptive_count}",
+        "data": {
+          "webos_playback": "Standard-Kamerawiedergabe",
+          "webos_adaptive_recovery": "Adaptive Bildwiederherstellung nach wiederholten Videofehlern",
+          "reset_webos_history": "Gelernten Kameraverlauf jetzt zurücksetzen"
+        },
+        "data_description": {
+          "webos_playback": "Gilt für LG-webOS-Hinweise, sofern eine Aktion webos_playback nicht überschreibt.",
+          "webos_adaptive_recovery": "Optional und nur im Arbeitsspeicher. Nach wiederholten zugeordneten Videofehlern mit bestätigter Bild-Ersatzansicht bevorzugt Automatisch vorübergehend den Bildweg für diese Kamera, prüft Video nach einer Abkühlzeit erneut und läuft automatisch ab. Kameratests sind ausgeschlossen.",
+          "reset_webos_history": "Löscht beim Speichern den gespeicherten adaptiven Kameraverlauf dieses TVs im Arbeitsspeicher."
         },
         "submit": "Einstellungen speichern"
       },
@@ -1293,7 +1330,8 @@
       "tour_camera_missing": "Wähle Kameras, die derzeit in Home Assistant verfügbar sind.",
       "tour_wall_preload": "Kamerawand-Touren unterstützen nur das Vorladen „Bei Bedarf“.",
       "tour_duplicate_camera": "Wähle jede Kamera nur einmal aus.",
-      "tour_confirm": "Aktiviere das Bestätigungsfeld, um diese Kameratour zu löschen."
+      "tour_confirm": "Aktiviere das Bestätigungsfeld, um diese Kameratour zu löschen.",
+      "webos_only": "Die webOS-Einstellungen zur Kamerawiedergabe gelten nur für LG-webOS-TVs."
     }
   },
   "issues": {
@@ -1315,6 +1353,54 @@
         "error": {
           "offline": "Prüfe Strom und Netzwerk. Bei einer neuen TV-Adresse bietet Home Assistant nach der Erkennung eine Reparatur an.",
           "not_running": "TV online, aber Herald antwortet nicht. Öffne Herald auf dem TV."
+        },
+        "abort": {
+          "unknown_entry": "Dieser TV ist nicht mehr in Home Assistant eingerichtet."
+        }
+      }
+    },
+    "not_receiving_webos": {
+      "title": "Herald antwortet auf {name} nicht mehr",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Herald auf {name} erneut prüfen?",
+            "description": "Herald antwortet auf {name} seit 15 Minuten nicht, obwohl der TV an ist. Sende das Formular zur erneuten Prüfung ab. Immer noch keine Antwort? Öffne Herald auf dem TV oder wähle im Herald webOS Installer Automatic TV updates → Refresh status. Prüfe, ob Developer Mode noch aktiv ist.",
+            "data": {
+              "disable_offline_warnings": "Offline-Warnungen für diesen TV deaktivieren"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Nutze dies, wenn LG webOS den Empfänger im Standby beendet oder du keine Warnung möchtest, wenn dieser TV nicht erreichbar ist. Du kannst die Warnungen unter Konfigurieren → TV-Einstellungen → Offline-Warnungen wieder einschalten."
+            }
+          }
+        },
+        "error": {
+          "offline": "Prüfe Strom und Netzwerk. Bei einer neuen TV-Adresse bietet Home Assistant nach der Erkennung eine Reparatur an.",
+          "not_running": "TV online, aber Herald antwortet nicht. Öffne Herald auf dem TV oder prüfe den Herald webOS Installer."
+        },
+        "abort": {
+          "unknown_entry": "Dieser TV ist nicht mehr in Home Assistant eingerichtet."
+        }
+      }
+    },
+    "not_receiving_tizen": {
+      "title": "Herald antwortet auf {name} nicht mehr",
+      "fix_flow": {
+        "step": {
+          "init": {
+            "title": "Herald auf {name} erneut prüfen?",
+            "description": "Herald antwortet auf {name} seit 15 Minuten nicht, obwohl der TV an ist. Sende das Formular zur erneuten Prüfung ab. Immer noch keine Antwort? Öffne Herald unter Apps auf dem TV oder wähle Launch im Herald Tizen Installer.",
+            "data": {
+              "disable_offline_warnings": "Offline-Warnungen für diesen TV deaktivieren"
+            },
+            "data_description": {
+              "disable_offline_warnings": "Nutze dies, wenn dieser TV vollständig stromlos geschaltet wird oder du keine Warnung möchtest, wenn er nicht erreichbar ist. Du kannst die Warnungen unter Konfigurieren → TV-Einstellungen → Offline-Warnungen wieder einschalten."
+            }
+          }
+        },
+        "error": {
+          "offline": "Prüfe Strom und Netzwerk. Bei einer neuen TV-Adresse bietet Home Assistant nach der Erkennung eine Reparatur an.",
+          "not_running": "TV online, aber Herald antwortet nicht. Öffne Herald unter Apps auf dem TV oder wähle Launch im Herald Tizen Installer."
         },
         "abort": {
           "unknown_entry": "Dieser TV ist nicht mehr in Home Assistant eingerichtet."

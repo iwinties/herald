@@ -448,5 +448,502 @@ async def exercise(hass, a, b, root):
         assert before == (len(cards()), len(cards(b)))
         print("PASS native dashboard actions, local profile selection, timed silent test, scoped clears and no broadcast")
 
+        # Verify webos_playback service schema, translations, and mixed-TV (Android + webOS) fan-out behavior.
+        from homeassistant.helpers.selector import selector as validate_selector
+        from homeassistant.helpers.service import _SERVICES_SCHEMA
+        import voluptuous as vol
+
+        repo_ha = Path(__file__).parents[2] / "custom_components/herald"
+        svc_yaml = yaml.safe_load((repo_ha / "services.yaml").read_text(encoding="utf-8"))
+        _SERVICES_SCHEMA(svc_yaml)
+        svc_strings = json.loads((repo_ha / "strings.json").read_text(encoding="utf-8"))
+        registered = hass.services.async_services_for_domain("herald")
+        for svc_name, section_name in (("show_card", "media_content"), ("show_monitor", "playback")):
+            wp_field = svc_yaml[svc_name]["fields"][section_name]["fields"]["webos_playback"]
+            validate_selector(wp_field["selector"])
+            opts_vals = [opt["value"] for opt in wp_field["selector"]["select"]["options"]]
+            assert opts_vals == ["auto", "protect", "quality"], (svc_name, opts_vals)
+            schema_keys = {str(k) for k in registered[svc_name].schema.schema}
+            assert "webos_playback" in schema_keys, svc_name
+            try:
+                registered[svc_name].schema({"webos_playback": "invalid_mode"})
+                raise AssertionError(f"{svc_name} accepted invalid webos_playback")
+            except vol.Invalid:
+                pass
+        assert "webos_playback" in svc_strings["services"]["show_card"]["fields"]
+        assert "webos_playback" in svc_strings["options"]["step"]
+        assert "webos_only" in svc_strings["options"]["error"]
+
+        # Turn b (y) into a webOS TV while a (x) remains Android remote_shortcut for mixed-TV fan-out tests.
+        b.flags["edition"] = "webos"
+        b.flags["video_transports"] = [
+            "direct", "webrtc", "whep", "push", "mjpeg", "snapshot", "fallback",
+        ]
+        await y.async_refresh()
+        with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/mixed"):
+            # Mixed show_card with webos_playback=protect: Android keeps RTSP video, webOS uses decoder-free push.
+            mixed_card = await action(
+                hass,
+                "show_card",
+                device_id=[x.device_id, y.device_id],
+                id="mixed-wp-protect",
+                webos_playback="protect",
+                video={"camera": "camera.front"},
+            )
+            assert mixed_card[x.device_id]["ok"] is True and mixed_card[y.device_id]["ok"] is True, mixed_card
+            android_card = a.seen("POST", "cards")[-1]
+            webos_card = b.seen("POST", "cards")[-1]
+            assert "webos_playback" not in android_card and "webos_playback" not in webos_card
+            assert android_card["video"]["url"] == "rtsp://fixture.test/mixed", android_card["video"]
+            assert "push" in webos_card["video"] and "url" not in webos_card["video"], webos_card["video"]
+
+            # Mixed show_card with explicit stream + webos_playback=protect: Android succeeds, webOS rejects video.
+            mixed_rej = await action(
+                hass,
+                "show_card",
+                device_id=[x.device_id, y.device_id],
+                id="mixed-wp-explicit",
+                webos_playback="protect",
+                video={"camera": "camera.front", "transport": "stream"},
+            )
+            assert mixed_rej[x.device_id]["ok"] is True and mixed_rej[y.device_id]["ok"] is False, mixed_rej
+            assert "Protect current playback" in mixed_rej[y.device_id]["error"], mixed_rej
+
+            # Saved Protect on webOS overridden per-action with quality: both get RTSP, webOS gets push backup.
+            hass.config_entries.async_update_entry(
+                y.entry, options={**(y.entry.options or {}), "webos_playback": "protect"}
+            )
+            mixed_qual = await action(
+                hass,
+                "show_card",
+                device_id=[x.device_id, y.device_id],
+                id="mixed-wp-quality",
+                webos_playback="quality",
+                video={"camera": "camera.front"},
+            )
+            assert mixed_qual[x.device_id]["ok"] is True and mixed_qual[y.device_id]["ok"] is True, mixed_qual
+            assert b.seen("POST", "cards")[-1]["video"]["url"] == "rtsp://fixture.test/mixed"
+            assert "push" in b.seen("POST", "cards")[-1]["video"]["fallback"]
+
+            # Mixed show_monitor with saved Protect on webOS: Android gets RTSP, push-capable webOS gets push.
+            mixed_mon = await action(
+                hass,
+                "show_monitor",
+                device_id=[x.device_id, y.device_id],
+                id="mixed-mon-protect",
+                streams=["camera.front"],
+            )
+            assert mixed_mon[x.device_id]["ok"] is True and mixed_mon[y.device_id]["ok"] is True, mixed_mon
+            android_mon = a.seen("POST", "monitors")[-1]
+            webos_mon = b.seen("POST", "monitors")[-1]
+            assert "webos_playback" not in android_mon and "webos_playback" not in webos_mon
+            assert android_mon["streams"][0]["url"] == "rtsp://fixture.test/mixed", android_mon
+            assert "push" in webos_mon["streams"][0] and "url" not in webos_mon["streams"][0], webos_mon
+
+            # Older webOS receiver without push on mixed show_monitor in Protect: Android succeeds, webOS fails cleanly.
+            b.flags["video_transports"] = ["direct", "webrtc", "whep", "mjpeg", "snapshot", "fallback"]
+            await y.async_refresh()
+            mixed_mon_old = await action(
+                hass,
+                "show_monitor",
+                device_id=[x.device_id, y.device_id],
+                id="mixed-mon-old-webos",
+                streams=["camera.front"],
+            )
+            assert mixed_mon_old[x.device_id]["ok"] is True and mixed_mon_old[y.device_id]["ok"] is False, mixed_mon_old
+            assert "push" in mixed_mon_old[y.device_id]["error"].lower(), mixed_mon_old
+        print("PASS webos_playback service schemas and mixed Android + webOS show_card/show_monitor dispatch")
+
+        # Verify webOS wall push-pump capacity guards (MAX_ACTIVE_PUMPS=2 and MAX_PUMP_SECONDS=120s intact).
+        from homeassistant.exceptions import ServiceValidationError
+        from custom_components.herald import const as herald_const, push_stream, services as herald_services, webos_playback, webrtc
+
+        assert push_stream.MAX_ACTIVE_PUMPS == 2 and push_stream.MAX_PUMP_SECONDS == 120.0
+        for ent in ("camera.side", "camera.yard", "camera.garage"):
+            hass.states.async_set(ent, "idle")
+        three_cams = ["camera.front", "camera.back", "camera.side"]
+        b.flags.update(
+            video_transports=["direct", "webrtc", "whep", "push", "mjpeg", "snapshot", "fallback"],
+            stream_push_v1=True,
+        )
+        await y.async_refresh()
+        hass.config_entries.async_update_entry(
+            y.entry, options={**(y.entry.options or {}), "webos_playback": "protect", "webos_adaptive_recovery": False}
+        )
+        push_stream.close_all(y)
+        y.push_streams_closed = False
+
+        with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/wall"):
+            # Direct prepare_monitor and show_monitor reject a 3-camera Protect wall before binding or sending,
+            # while leaving good siblings intact (and aborting both on first_reply=True).
+            try:
+                await herald_services.prepare_monitor(
+                    hass, three_cams, None, webrtc.schemes_of([y]), webrtc.transports_of([y]),
+                    box=y, webos_playback_override="protect", mode="wall",
+                )
+            except ServiceValidationError as exc:
+                msg = str(exc)
+                assert "Wall page 1" in msg and "max: 2" in msg and "MJPEG/snapshot" in msg, msg
+                assert "camera.front" not in msg and "rtsp://" not in msg, msg
+            else:
+                raise AssertionError("3-camera Protect wall should be rejected")
+
+            webos_before, android_before = len(b.seen("POST", "monitors")), len(a.seen("POST", "monitors"))
+            wall_three = await action(
+                hass, "show_monitor", device_id=[x.device_id, y.device_id],
+                id="wall-protect-3", mode="wall", streams=three_cams,
+            )
+            assert wall_three[x.device_id]["ok"] is True and wall_three[y.device_id]["ok"] is False, wall_three
+            assert "Wall page 1" in wall_three[y.device_id]["error"] and "max: 2" in wall_three[y.device_id]["error"]
+            assert len(a.seen("POST", "monitors")) == android_before + 1 and len(b.seen("POST", "monitors")) == webos_before
+            assert not push_stream.ensure(y)
+
+            try:
+                await action(
+                    hass, "show_monitor", device_id=[x.device_id, y.device_id],
+                    id="wall-protect-3-first", mode="wall", first_reply=True, streams=three_cams,
+                )
+            except ServiceValidationError as exc:
+                assert "Wall page 1" in str(exc) and "max: 2" in str(exc), str(exc)
+            else:
+                raise AssertionError("first_reply should fail before sending")
+            assert len(a.seen("POST", "monitors")) == android_before + 1 and len(b.seen("POST", "monitors")) == webos_before
+
+            # 2-camera wall (default max=4), paged max=2 wall, single, rotate, and mixed sources fit within 2 pumps.
+            wall_two = await action(
+                hass, "show_monitor", device_id=y.device_id,
+                id="wall-protect-2", mode="wall", streams=three_cams[:2],
+            )
+            assert wall_two[y.device_id]["ok"] is True, wall_two
+            wall_paged = await action(
+                hass, "show_monitor", device_id=y.device_id,
+                id="wall-protect-paged", mode="wall", max=2, streams=three_cams,
+            )
+            assert wall_paged[y.device_id]["ok"] is True, wall_paged
+            paged_tokens = [s["push"]["token"] for s in b.seen("POST", "monitors")[-1]["streams"]]
+
+            pump_gate = asyncio.Event()
+            async def waiting_pump(box_arg, token, entry, attempt, run):
+                try:
+                    await pump_gate.wait()
+                finally:
+                    push_stream._mark_closed(box_arg, run)
+
+            try:
+                with patch.object(push_stream, "_pump_stream", side_effect=waiting_pump):
+                    push_stream.start_opened(y, {"token": paged_tokens[0], "attempt": 1})
+                    push_stream.start_opened(y, {"token": paged_tokens[1], "attempt": 1})
+                    await asyncio.sleep(0)
+                    assert {t for t, _ in push_stream._active_entries(y.push_streams)} == set(paged_tokens[:2])
+                    for tok in paged_tokens[:2]:
+                        push_stream.handle_closed(y, {"token": tok, "attempt": 1})
+                    push_stream.start_opened(y, {"token": paged_tokens[2], "attempt": 1})
+                    await asyncio.sleep(0)
+                    assert {t for t, _ in push_stream._active_entries(y.push_streams)} == {paged_tokens[2]}
+            finally:
+                pump_gate.set()
+                push_stream.close_all(y)
+                await asyncio.sleep(0)
+
+            for mon_mode in ("single", "rotate"):
+                res_m = await action(
+                    hass, "show_monitor", device_id=y.device_id,
+                    id=f"protect-{mon_mode}-3", mode=mon_mode, streams=three_cams,
+                )
+                assert res_m[y.device_id]["ok"] is True and all("push" in s for s in b.seen("POST", "monitors")[-1]["streams"])
+
+            mixed_ok = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-protect-mixed", mode="wall", max=4,
+                streams=["camera.front", {"mjpeg": "http://192.0.2.10/mjpeg"}, "camera.back", {"snapshot": "http://192.0.2.11/snap.jpg"}],
+            )
+            assert mixed_ok[y.device_id]["ok"] is True, mixed_ok
+            page2_fail = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-protect-page2", mode="wall", max=4,
+                streams=["camera.front", {"mjpeg": "http://192.0.2.10/mjpeg"}, {"snapshot": "http://192.0.2.11/snap.jpg"},
+                         "camera.back", "camera.side", "camera.yard", "camera.garage"],
+            )
+            assert page2_fail[y.device_id]["ok"] is False and "Wall page 2" in page2_fail[y.device_id]["error"], page2_fail
+
+            # Per-stream quality override, per-action quality override, and legacy all-explicit push succeed;
+            # mixing explicit push with automatic Protect over capacity rejects.
+            per_stream_ok = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-per-stream-qual", mode="wall",
+                streams=["camera.front", "camera.back", {"camera": "camera.side", "webos_playback": "quality"}],
+            )
+            assert per_stream_ok[y.device_id]["ok"] is True and "url" in b.seen("POST", "monitors")[-1]["streams"][2]
+            qual_wall = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-qual-3", mode="wall",
+                webos_playback="quality", streams=three_cams,
+            )
+            assert qual_wall[y.device_id]["ok"] is True and all("url" in s for s in b.seen("POST", "monitors")[-1]["streams"])
+            explicit_all = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-explicit-3", mode="wall",
+                streams=[{"camera": ent, "transport": "push"} for ent in three_cams],
+            )
+            assert explicit_all[y.device_id]["ok"] is True and all("push" in s for s in b.seen("POST", "monitors")[-1]["streams"])
+            explicit_plus_auto = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-explicit-auto", mode="wall",
+                streams=[{"camera": "camera.front", "transport": "push"}, {"camera": "camera.back", "transport": "push"}, "camera.side"],
+            )
+            assert explicit_plus_auto[y.device_id]["ok"] is False and "Wall page 1" in explicit_plus_auto[y.device_id]["error"]
+
+            # Adaptive webOS wall: reject >2 adaptive push feeds pre-send (never silently fall back to video),
+            # while 2 adaptive + 1 primary RTSP, max=2 paging, single, and rotate all succeed.
+            hass.config_entries.async_update_entry(
+                y.entry, options={**(y.entry.options or {}), "webos_playback": "auto", "webos_adaptive_recovery": True}
+            )
+            history = webos_playback.PlaybackHistory(clock=lambda: 1000.0)
+            for ent in three_cams:
+                for n in range(herald_const.WEBOS_ADAPTIVE_FAILURES):
+                    cid = f"adapt-{ent}-{n}"
+                    history.remember_attempt(cid, ent, primary_kind="direct", has_image_backup=True, now=1000.0)
+                    history.on_card_media({"id": cid, "kind": "video", "state": "failed", "failure": "timeout"}, now=1000.0)
+                    history.on_card_media({"id": cid, "kind": "video", "state": "playing", "fallback": "timeout"}, now=1000.0)
+            y.webos_playback = history
+
+            webos_before = len(b.seen("POST", "monitors"))
+            adapt_wall_rej = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-adapt-3", mode="wall", streams=three_cams,
+            )
+            assert adapt_wall_rej[y.device_id]["ok"] is False and "Wall page 1" in adapt_wall_rej[y.device_id]["error"]
+            assert len(b.seen("POST", "monitors")) == webos_before
+            adapt_mixed = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-adapt-mixed", mode="wall",
+                streams=["camera.front", "camera.back", "camera.yard"],
+            )
+            assert adapt_mixed[y.device_id]["ok"] is True
+            am_streams = b.seen("POST", "monitors")[-1]["streams"]
+            assert "push" in am_streams[0] and "push" in am_streams[1] and "url" in am_streams[2], am_streams
+            adapt_paged = await action(
+                hass, "show_monitor", device_id=y.device_id, id="wall-adapt-paged", mode="wall", max=2, streams=three_cams,
+            )
+            assert adapt_paged[y.device_id]["ok"] is True and all("push" in s for s in b.seen("POST", "monitors")[-1]["streams"])
+            for mon_mode in ("single", "rotate"):
+                adapt_other = await action(
+                    hass, "show_monitor", device_id=y.device_id, id=f"adapt-{mon_mode}-3", mode=mon_mode, streams=three_cams,
+                )
+                assert adapt_other[y.device_id]["ok"] is True and all("push" in s for s in b.seen("POST", "monitors")[-1]["streams"])
+
+        # Push-only auto cameras on a wall: non-webOS Android keeps legacy behavior, webOS rejects cleanly pre-send.
+        saved_a_transports = a.flags.get("video_transports")
+        a.flags["video_transports"] = ["direct", "webrtc", "whep", "push", "mjpeg", "snapshot", "fallback"]
+        await x.async_refresh()
+        try:
+            with patch("homeassistant.components.camera.async_get_stream_source", return_value=None):
+                push_only = await action(
+                    hass, "show_monitor", device_id=[x.device_id, y.device_id],
+                    id="wall-push-only", mode="wall", streams=three_cams,
+                )
+                assert push_only[x.device_id]["ok"] is True and push_only[y.device_id]["ok"] is False, push_only
+                assert all("push" in s for s in a.seen("POST", "monitors")[-1]["streams"])
+                assert "Wall page 1" in push_only[y.device_id]["error"] and "MJPEG/snapshot" in push_only[y.device_id]["error"]
+        finally:
+            if saved_a_transports is None:
+                a.flags.pop("video_transports", None)
+            else:
+                a.flags["video_transports"] = saved_a_transports
+            await x.async_refresh()
+            push_stream.close_all(y)
+            push_stream.close_all(x)
+        print("PASS webOS wall push capacity guards (Protect, paging, mixed sources, single/rotate, adaptive, explicit and non-webOS)")
+
+        # Verify shared per-receiver pump capacity across cards, monitors, tours, replacements,
+        # simultaneous sends, hidden/rotating/fallback routes, multi-page handoff, and non-webOS.
+        hass.config_entries.async_update_entry(
+            y.entry, options={**(y.entry.options or {}), "webos_playback": "protect", "webos_adaptive_recovery": False}
+        )
+        push_stream.close_all(y)
+        push_stream.close_all(x)
+        y.push_streams_closed = x.push_streams_closed = False
+        gate = asyncio.Event()
+
+        async def _hold_pump(box_arg, token, entry, attempt, run):
+            try:
+                await gate.wait()
+            finally:
+                push_stream._mark_closed(box_arg, run)
+
+        with (
+            patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://fixture.test/shared"),
+            patch.object(push_stream, "_pump_stream", side_effect=_hold_pump),
+        ):
+            try:
+                # 1. Two live pumps on a wall -> reject 3rd independent card, monitor (single/rotate/wall) and tour prepare_monitor.
+                live_wall = await action(
+                    hass, "show_monitor", device_id=y.device_id, id="shared-wall", mode="wall", max=2, streams=three_cams,
+                )
+                assert live_wall[y.device_id]["ok"] is True
+                wall_toks = [s["push"]["token"] for s in b.seen("POST", "monitors")[-1]["streams"]]
+                push_stream.start_opened(y, {"token": wall_toks[0], "attempt": 1})
+                push_stream.start_opened(y, {"token": wall_toks[1], "attempt": 1})
+                await asyncio.sleep(0)
+                assert {t for t, _ in push_stream._active_entries(y.push_streams)} == set(wall_toks[:2])
+
+                cards_before, mons_before = len(b.seen("POST", "cards")), len(b.seen("POST", "monitors"))
+                card_rej = await action(
+                    hass, "show_card", device_id=y.device_id, id="shared-card-3", video={"camera": "camera.yard"},
+                )
+                assert card_rej[y.device_id]["ok"] is False and "active push" in card_rej[y.device_id]["error"]
+                assert "camera.yard" not in card_rej[y.device_id]["error"] and "rtsp://" not in card_rej[y.device_id]["error"]
+
+                for m_mode in ("single", "rotate", "wall"):
+                    mon_rej = await action(
+                        hass, "show_monitor", device_id=y.device_id, id=f"shared-other-{m_mode}",
+                        mode=m_mode, max=2, streams=["camera.yard", "camera.garage"],
+                    )
+                    assert mon_rej[y.device_id]["ok"] is False and "active push" in mon_rej[y.device_id]["error"], mon_rej
+                try:
+                    await herald_services.prepare_monitor(
+                        hass, ["camera.yard", "camera.garage"], None,
+                        webrtc.schemes_of([y]), webrtc.transports_of([y]),
+                        box=y, mode="rotate", monitor_id="tour-other",
+                    )
+                except ServiceValidationError as exc:
+                    assert "active push" in str(exc) and "limit 2" in str(exc), str(exc)
+                else:
+                    raise AssertionError("tour prepare_monitor should reject overcommit with 2 live siblings")
+                assert len(b.seen("POST", "cards")) == cards_before and len(b.seen("POST", "monitors")) == mons_before
+                assert {t for t, _ in push_stream._active_entries(y.push_streams)} == set(wall_toks[:2])
+
+                # 2. Same-ID replacement at full capacity succeeds (both show_monitor and direct prepare_monitor).
+                rep_streams = await herald_services.prepare_monitor(
+                    hass, three_cams, None, webrtc.schemes_of([y]), webrtc.transports_of([y]),
+                    box=y, mode="wall", wall_max=2, monitor_id="shared-wall",
+                )
+                assert len(rep_streams) == 3
+                rep_wall = await action(
+                    hass, "show_monitor", device_id=y.device_id, id="shared-wall", mode="wall", max=2, streams=three_cams[:2],
+                )
+                assert rep_wall[y.device_id]["ok"] is True, rep_wall
+
+                # 3. Inactive fallback, hidden HUD monitor, direct mixed wall, and explicit push stay allowed at full capacity.
+                qual_fb = await action(
+                    hass, "show_card", device_id=y.device_id, id="shared-qual-fb",
+                    webos_playback="quality", video={"camera": "camera.yard"},
+                )
+                assert qual_fb[y.device_id]["ok"] is True and "push" in b.seen("POST", "cards")[-1]["video"]["fallback"]
+                hud_ok = await action(
+                    hass, "show_monitor", device_id=y.device_id, id="shared-hud",
+                    visibility="hud", mode="wall", max=2, streams=three_cams,
+                )
+                assert hud_ok[y.device_id]["ok"] is True, hud_ok
+                hud_bad = await action(
+                    hass, "show_monitor", device_id=y.device_id, id="shared-hud-bad",
+                    visibility="hud", mode="wall", max=4, streams=three_cams,
+                )
+                assert hud_bad[y.device_id]["ok"] is False and "Wall page 1" in hud_bad[y.device_id]["error"]
+                direct_ok = await action(
+                    hass, "show_monitor", device_id=y.device_id, id="shared-direct",
+                    mode="wall", max=2, streams=[{"mjpeg": "http://192.0.2.10/mjpeg"}, {"snapshot": "http://192.0.2.11/snap.jpg"}],
+                )
+                assert direct_ok[y.device_id]["ok"] is True
+                exp_ok = await action(
+                    hass, "show_card", device_id=y.device_id, id="shared-explicit",
+                    video={"camera": "camera.yard", "transport": "push"},
+                )
+                assert exp_ok[y.device_id]["ok"] is True
+                exp_tok = b.seen("POST", "cards")[-1]["video"]["push"]["token"]
+
+                # 4. Multi-page overlapping open/close: Page 2 open before Page 1 close waits without displacing healthy siblings.
+                push_stream.start_opened(y, {"token": wall_toks[2], "attempt": 1})
+                push_stream.start_opened(y, {"token": exp_tok, "attempt": 1})
+                await asyncio.sleep(0)
+                assert {t for t, _ in push_stream._active_entries(y.push_streams)} == set(wall_toks[:2])
+                push_stream.handle_closed(y, {"token": wall_toks[0], "attempt": 1})
+                await asyncio.sleep(0)
+                assert {t for t, _ in push_stream._active_entries(y.push_streams)} == {wall_toks[1], wall_toks[2]}
+                push_stream.handle_closed(y, {"token": wall_toks[1], "attempt": 1})
+                await asyncio.sleep(0)
+                assert {t for t, _ in push_stream._active_entries(y.push_streams)} == {wall_toks[2], exp_tok}
+
+                # 5. With 1 live pump: 2-push wall rejects with max: 1 advice; rotate and 1-push/page mixed wall succeed.
+                push_stream.handle_closed(y, {"token": exp_tok, "attempt": 1})
+                await asyncio.sleep(0)
+                assert {t for t, _ in push_stream._active_entries(y.push_streams)} == {wall_toks[2]}
+                wall_one_left = await action(
+                    hass, "show_monitor", device_id=y.device_id, id="shared-need-2",
+                    mode="wall", max=2, streams=["camera.front", "camera.back"],
+                )
+                assert wall_one_left[y.device_id]["ok"] is False and "max: 1" in wall_one_left[y.device_id]["error"]
+                rot_ok = await action(
+                    hass, "show_monitor", device_id=y.device_id, id="shared-rot-ok", mode="rotate", streams=three_cams,
+                )
+                assert rot_ok[y.device_id]["ok"] is True
+                mixed_pages_ok = await action(
+                    hass, "show_monitor", device_id=y.device_id, id="shared-mixed-pages", mode="wall", max=2,
+                    streams=["camera.front", {"mjpeg": "http://192.0.2.10/mjpeg"}, "camera.back", {"snapshot": "http://192.0.2.11/snap.jpg"}],
+                )
+                assert mixed_pages_ok[y.device_id]["ok"] is True
+
+                # 6. Two live cards: same-ID card replacement succeeds; independent/anonymous cards fail.
+                push_stream.close_all(y)
+                c1 = await action(hass, "show_card", device_id=y.device_id, id="card-a", video={"camera": "camera.front"})
+                c2 = await action(hass, "show_card", device_id=y.device_id, id="card-b", video={"camera": "camera.back"})
+                assert c1[y.device_id]["ok"] and c2[y.device_id]["ok"]
+                c1_tok, c2_tok = [row["video"]["push"]["token"] for row in b.seen("POST", "cards")[-2:]]
+                push_stream.start_opened(y, {"token": c1_tok, "attempt": 1})
+                push_stream.start_opened(y, {"token": c2_tok, "attempt": 1})
+                await asyncio.sleep(0)
+                rep_card = await action(hass, "show_card", device_id=y.device_id, id="card-a", video={"camera": "camera.side"})
+                assert rep_card[y.device_id]["ok"] is True, rep_card
+                anon_rej = await action(hass, "show_card", device_id=y.device_id, video={"camera": "camera.yard"})
+                assert anon_rej[y.device_id]["ok"] is False and "active push" in anon_rej[y.device_id]["error"]
+
+                # 7. Simultaneous sends: 3 concurrent Protect cards admit at most 2 and reject the 3rd cleanly.
+                push_stream.close_all(y)
+                b.delays[("POST", "cards")] = 0.05
+                try:
+                    sim_res = await asyncio.gather(
+                        action(hass, "show_card", device_id=y.device_id, id="sim-1", video={"camera": "camera.front"}),
+                        action(hass, "show_card", device_id=y.device_id, id="sim-2", video={"camera": "camera.back"}),
+                        action(hass, "show_card", device_id=y.device_id, id="sim-3", video={"camera": "camera.side"}),
+                    )
+                finally:
+                    b.delays.pop(("POST", "cards"), None)
+                oks = [r[y.device_id]["ok"] for r in sim_res]
+                assert oks.count(True) == 2 and oks.count(False) == 1, sim_res
+                assert push_stream.used_slots(y) == 0
+
+                # Concurrent 2-feed wall + 1-feed card cannot overcommit.
+                push_stream.close_all(y)
+                b.delays[("POST", "monitors")] = 0.05
+                b.delays[("POST", "cards")] = 0.05
+                try:
+                    sim_mix = await asyncio.gather(
+                        action(hass, "show_monitor", device_id=y.device_id, id="sim-wall", mode="wall", max=2, streams=three_cams[:2]),
+                        action(hass, "show_card", device_id=y.device_id, id="sim-card", video={"camera": "camera.side"}),
+                    )
+                finally:
+                    b.delays.pop(("POST", "monitors"), None)
+                    b.delays.pop(("POST", "cards"), None)
+                assert [r[y.device_id]["ok"] for r in sim_mix].count(True) == 1, sim_mix
+                assert push_stream.used_slots(y) == 0
+
+                # 8. Non-webOS receiver keeps legacy behavior even with 2 live pumps.
+                saved_a_tr = a.flags.get("video_transports")
+                a.flags["video_transports"] = ["direct", "webrtc", "whep", "push", "mjpeg", "snapshot", "fallback"]
+                await x.async_refresh()
+                try:
+                    with patch("homeassistant.components.camera.async_get_stream_source", return_value=None):
+                        t_a1 = push_stream.bind(x, {"push": {"camera": "camera.front"}}, owner="and-1")["push"]["token"]
+                        t_a2 = push_stream.bind(x, {"push": {"camera": "camera.back"}}, owner="and-2")["push"]["token"]
+                        push_stream.start_opened(x, {"token": t_a1, "attempt": 1})
+                        push_stream.start_opened(x, {"token": t_a2, "attempt": 1})
+                        await asyncio.sleep(0)
+                        and_card = await action(hass, "show_card", device_id=x.device_id, id="and-3", video={"camera": "camera.side"})
+                        assert and_card[x.device_id]["ok"] is True, and_card
+                finally:
+                    if saved_a_tr is None:
+                        a.flags.pop("video_transports", None)
+                    else:
+                        a.flags["video_transports"] = saved_a_tr
+                    await x.async_refresh()
+            finally:
+                gate.set()
+                push_stream.close_all(y)
+                push_stream.close_all(x)
+                await asyncio.sleep(0)
+        print("PASS shared per-receiver pump capacity (live siblings, replacements, simultaneous sends, hidden/mixed/fallback, multi-page, non-webOS)")
+
 
 run(exercise)

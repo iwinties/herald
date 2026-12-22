@@ -103,6 +103,8 @@ class CameraEvents:
 
     def record(self, event):
         name = event["type"]
+        if name == "card.media" and "stream_index" in event:
+            return  # A wall tile cannot supply timing for the whole card.
         card_id, seq = event.get("id"), event.get("seq")
         if not isinstance(card_id, str) or len(card_id) > 64 or type(seq) is not int:
             return

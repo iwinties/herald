@@ -3936,6 +3936,17 @@ async def exercise(hass, a, b, root):
         a.next["POST", "monitors/private_test/motion"] = (409, {"ok": False, "error": "monitor conflict"})
         assert (await east("follow_motion", **managed))["status"] == 409
         assert not prepare.called
+    # Creating a motion monitor uses the same LG policy as creating a regular monitor.
+    options = dict(x.entry.options)
+    hass.config_entries.async_update_entry(x.entry, options={**options, "webos_playback": "protect"})
+    try:
+        with patch.dict(x.data, {"edition": "webos", "video_transports": ["direct", "push"], "stream_push_v1": True}):
+            result = await east("follow_motion", **managed)
+            assert result["ok"], result
+            feeds = a.motion["private_test"]["streams"]
+            assert all("push" in feed and "url" not in feed for feed in feeds), feeds
+    finally:
+        hass.config_entries.async_update_entry(x.entry, options=options)
     print("PASS implicit follow fallback, explicit ID isolation, unavailable TV, conflicts and creation guards")
     if real_speak is not None:
         hass.services._services["tts"]["speak"] = real_speak
@@ -4392,6 +4403,16 @@ async def exercise(hass, a, b, root):
     assert reach.add_fallback(hass, cam_entity, direct, "auto", with_fallback, None) == direct  # uncapped sticky
     assert reach.add_fallback(hass, cam_entity, direct, "stream", with_fallback, timedelta(seconds=60)) == direct  # explicit transport
     assert reach.add_fallback(hass, cam_entity, {"mjpeg": "x"}, "auto", with_fallback, timedelta(seconds=60)) == {"mjpeg": "x"}
+    # LG webOS accepts fallback.mjpeg on auto WebRTC cards; Android/default and Tizen must not receive it.
+    webrtc_src = {"webrtc": {"camera": cam_entity}}
+    assert reach.add_fallback(hass, cam_entity, webrtc_src, "auto", with_fallback, timedelta(seconds=60)) == webrtc_src
+    assert reach.add_fallback(hass, cam_entity, webrtc_src, "auto", with_fallback, timedelta(seconds=60), edition="tizen") == webrtc_src
+    webos_backed = reach.add_fallback(hass, cam_entity, webrtc_src, "auto", with_fallback, timedelta(seconds=60), edition="webos")
+    assert webos_backed["webrtc"] == webrtc_src["webrtc"], webos_backed
+    assert "/api/camera_proxy_stream/" in webos_backed["fallback"]["mjpeg"] and "authSig=" in webos_backed["fallback"]["mjpeg"], webos_backed
+    assert reach.add_fallback(hass, cam_entity, webrtc_src, "webrtc", with_fallback, timedelta(seconds=60), edition="webos") == webrtc_src
+    assert reach.add_fallback(hass, cam_entity, webrtc_src, "auto", with_fallback, None, edition="webos") == webrtc_src
+    assert reach.add_fallback(hass, cam_entity, webrtc_src, "auto", with_fallback[:-1], timedelta(seconds=60), edition="webos") == webrtc_src
     assert not reach._has_native_mjpeg(cam_obj) and "fallback" in backed  # still-only camera still gets a backup
     assert reach.transports_of([x]) == ("direct", "webrtc", "whep", "mjpeg", "snapshot")
     a.flags["video_transports"] = list(with_fallback)

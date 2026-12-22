@@ -2,7 +2,7 @@
 
 Show the front door over a movie. Choose **Expand** and **Dismiss**, or add quick replies such as **Coming** and **Leave it** with the TV remote (2 buttons total on New Free, 4 on Original Free, up to 6 with Pro). Home Assistant can play a sentence on a speaker, turn on a light or run an existing script. The visitor hears a reply only if you set up a speaker or an action that can play it outside.
 
-[Open the Studio YAML editor](https://herald.tbrkr.co/editor.html?mode=yaml) · [Install Herald](HOME_ASSISTANT.md#install) · [Compare camera playback](HOME_ASSISTANT.md#test-a-camera-on-one-tv) · [Google Home, Apple Home & local bridges](GOOGLE_APPLE_HOME.md)
+[Open the Studio YAML editor](https://herald.tbrkr.co/editor.html?mode=yaml) · [Install Herald](HOME_ASSISTANT.md#install) · [Test a camera](HOME_ASSISTANT.md#test-a-camera-on-one-tv) · [LG playback settings](HOME_ASSISTANT.md#camera-playback-on-lg-webos) · [Google Home, Apple Home & local bridges](GOOGLE_APPLE_HOME.md)
 
 Prefer a regular automation? [Copy a doorbell trigger and a reply](../examples/automations.md#doorbell-and-a-reply) or [show both cameras](../examples/automations.md#doorbell-camera-wall). If a local go2rtc feed takes a while to appear, [check WebRTC startup](HOME_ASSISTANT.md#local-webrtc-startup).
 

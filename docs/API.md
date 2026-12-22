@@ -8,9 +8,9 @@ Home Assistant and script clients pair with full access. [Herald Companion](COMP
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|
-| Android TV, Google TV, Fire TV | `0.11.2` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
+| Android TV, Google TV, Fire TV | `0.11.3` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
 | Samsung Tizen 9.0+ and 4.0-8.x | `0.4.1` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
-| LG webOS overlay receiver | `0.2.2` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
+| LG webOS overlay receiver | `0.2.3` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
 
 Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
 
@@ -154,7 +154,12 @@ Send a single URL or an ordered list to `POST /v1/monitors`. A monitor defaults 
 }
 ```
 
-`streams` accepts one URL, one source object, or a list of 1–16 of either. Source objects use the video fields `url`, `whep`, `webrtc`, `mjpeg` or `snapshot` (exactly one source), `tcp`, `timeout`, `muted`, `decoder`, `buffer_ms`, `cert_sha256`, optional `headers` (on `mjpeg` and `snapshot` sources), `fallback` (a backup `push` or `mjpeg` source on TVs that list `fallback` in `video_transports`), `push` (an [outbound push stream](#outbound-push-streams-stream_push_v1) token as the source), `tls_insecure` (boolean; Samsung Tizen accepts a self-signed `https` or `rtsps` certificate only for private, link-local, loopback or `.local` hosts, and other receivers accept the key; prefer `cert_sha256`) and timestamped `preview`. Optional source settings include `name`, `crop` and, for individual feeds on Pro, `buttons`. WebRTC, MJPEG and snapshot sources are never preloaded. Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. Source names take precedence over the shared title. All sources must validate before an existing card is replaced.
+`streams` takes a URL, a source object or a list of 1–16 of either. Each object has one source from `url`, `whep`, `webrtc`, [`push`](#outbound-push-streams-stream_push_v1), `mjpeg` or `snapshot`. WebRTC, push, MJPEG and snapshots are never preloaded.
+
+- Sources accept `tcp`, `timeout`, `muted`, `decoder`, `buffer_ms`, `cert_sha256` and a timestamped `preview`. Only MJPEG and snapshots accept `headers`. Check receiver support before adding a [backup](#camera-recovery-on-lg-webos).
+- Prefer `cert_sha256` to `tls_insecure`. Samsung accepts self-signed HTTPS or RTSPS certificates with `tls_insecure` only for private, link-local, loopback or `.local` hosts.
+- Set `name` and `crop` per source. Pro also supports per-feed `buttons`. Source names override the shared title.
+- Card fields `id` (default `monitor`), `category`, `title`, `look`, `icon` and `style` are optional. All sources must validate before an existing card is replaced.
 
 A monitor shows its feeds in one of three modes.
 
@@ -168,7 +173,7 @@ A monitor shows its feeds in one of three modes.
 
 In 0.7.8, a stream in `single` or `rotate` can supply its own `buttons` array (Pro). Each override needs one Dismiss, just like the shared array. A stream without an override inherits the shared buttons. A `wall` only accepts a shared layout. Use `stream_index` with the event’s card and button IDs to identify the active feed. The TV rejects an unsupported paid layout before replacing the view.
 
-A wall shows up to `max` feeds per page (1–9) in a 1×1, 2×1, 2×2, 3×2 or 3×3 grid. It defaults to the large card size. Press **Left** or **Right** to turn pages or set `interval` for automatic paging. Wall feeds are muted. They accept URL, `whep`, `webrtc`, `mjpeg` and `snapshot` sources.
+A wall shows up to `max` feeds per page (1–9) in a 1×1, 2×1, 2×2, 3×2 or 3×3 grid. It defaults to the large card size. Press **Left** or **Right** to turn pages or set `interval` for automatic paging. Wall feeds are muted. They accept URL, `whep`, `webrtc`, `mjpeg` and `snapshot` sources. Check for `stream_push_v1` before sending a `push` source.
 
 - **Before the first frame**, the TV can show a timestamped `preview` fetched when the wall arrived, for up to 120 seconds. A returning URL feed can show the frame from when its page closed, marked **Last seen** with the time. Other sources show a recent preview or **Connecting…** until they play.
 - **During playback**, each cell saves a small copy of a healthy frame every 5 seconds. WebRTC and WHEP pages send one when they can count frames.
@@ -298,9 +303,9 @@ When the TV emits `video.offer`, read the offer. Post the camera’s answer and 
 
 ### MJPEG, snapshot and decoder options
 
-`video.mjpeg` and `video.snapshot` accept an `http` or `https` URL. Optional `user:pass@` credentials become `Authorization: Basic`. Both render in an `ImageView` without a video decoder. MJPEG (`multipart/x-mixed-replace`) uses UI backpressure and wall frame-rate and dimension limits to drop stale frames on slow TVs. `snapshot` polls once a second.
+`video.mjpeg` and `video.snapshot` accept an `http` or `https` URL. Optional `user:pass@` credentials become `Authorization: Basic`. Both render as images without a video decoder. MJPEG (`multipart/x-mixed-replace`) uses UI backpressure and wall frame-rate and dimension limits to drop stale frames on slow TVs. The default snapshot interval is one second on Android TV and two seconds on LG webOS.
 
-For `video.url` HTTP(S) links without a video or playlist extension, Herald probes off the main thread. It uses the MJPEG or snapshot player for `multipart/x-mixed-replace` and `image/*` responses.
+On Android TV, Herald probes HTTP(S) `video.url` links without a video or playlist extension off the main thread. It uses the MJPEG or snapshot player for `multipart/x-mixed-replace` and `image/*` responses.
 
 **Custom headers.** Use `video.headers` only with `mjpeg` or `snapshot`. Requires `media_headers_v1`.
 
@@ -308,7 +313,7 @@ For `video.url` HTTP(S) links without a video or playlist extension, Herald prob
 - Herald returns 400 `bad video` for `Host`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Upgrade`, `TE`, `Trailer`, `Proxy-Connection` and `Expect`.
 - A custom `Authorization` header overrides URL Basic auth. Cross-origin redirects strip URL Basic auth and all supplied headers. Logs, `/v1/status`, `/v1/cards`, `/v1/cards/{id}` and `/v1/events` omit header values.
 
-**Decoder and buffering.** Both options require TV app 0.7.1 or later.
+**Android TV and Fire TV decoder and buffering.** Both options require TV app 0.7.1 or later.
 
 - `video.decoder` overrides `display.video_decoder`. Both `auto` (default) and `hardware` try hardware first. On errors or stalls they retry software with a new `TextureView`. Choose `software` to skip hardware. ExoPlayer also retries muted after audio sink or codec errors.
 - `video.buffer_ms` (`100`–`10000`) sets the ExoPlayer start buffer. Defaults are `250` ms to start and `500` ms to rebuffer.
@@ -333,7 +338,7 @@ A TV older than this API answers 404 to GET /v1/webrtc; clients skip reconciling
 
 Receivers that advertise `"stream_push_v1": true` and `"push"` in `video_transports` on `GET /v1/status` accept JPEG frames pushed outbound from a paired client over the existing pinned HTTPS connection, without requiring the TV to reach the camera or Home Assistant directly.
 
-- **Card and monitor sources:** Use `video.push: {"token": "<token>"}` as an exclusive video source (on cards, announcements, or monitors), or `video.fallback: {"push": {"token": "<token>"}}` as a backup view on timed `video.url` or `video.webrtc` cards. Tokens are 22–64 characters from `A–Z a–z 0–9 _ -`.
+- Use `"push": {"token": "<token>"}` as the source on a card, announcement or monitor. For a backup, put `push` inside `fallback`. Tokens are 22–64 characters from `A–Z a–z 0–9 _ -`.
 - **Client isolation & limits:** Like WebRTC tokens, each push token belongs strictly to the paired client that claimed it (404 `unknown token` from any other client). Cards and announcements arriving over MQTT or ntfy cannot carry `push` tokens. Up to 64 push tokens may be live across all clients; further requests return 429 `too many cameras`.
 - **Events:** Only the owning client receives `stream.opened` (`id`, `token`, `attempt`), `stream.closed` (`id`, `token`, `attempt`), and `stream.retired` (`tokens`). Each player attempt increments `attempt`; when a card or monitor ends, unused push tokens retire immediately.
 
@@ -341,6 +346,16 @@ Receivers that advertise `"stream_push_v1": true` and `"push"` in `video_transpo
 |---|---|---|---|
 | `GET /v1/streams` | No fields | `ok`, `stream` (receiver run, as in status), `tokens` (this client’s live push tokens mapped to the active `attempt` or `null`) | Shared checks |
 | `POST /v1/streams/<token>/frame` | Raw JPEG body (`4`–`524288` bytes, valid SOI `FF D8` … EOI `FF D9`). Optional query `?attempt=<n>` | `ok`, `attempt`, `size` | 400 `bad frame` (non-JPEG, empty, or malformed `attempt`), 404 `unknown token`, 409 `try later` (no active player sink yet), 409 `stale attempt`, 413 `body too large` (> 512 KiB) |
+
+### Camera recovery on LG webOS
+
+When `video_transports` includes `fallback`, a `url`, `whep` or `webrtc` source can have one backup. Set `video.fallback` to an object with one `mjpeg` or `snapshot` URL, or a [`push` token](#outbound-push-streams-stream_push_v1) on TVs with `stream_push_v1`. The receiver can switch once if video fails to start or stops delivering frames.
+
+For a wall preview, `card.media` reports `kind: image`, `state: shown` or `failed`, and `ms` since acceptance. The zero-based `stream_index` identifies the feed in the original `streams` list, even after a page change. `cell_index` gives its position on the current page. Tile times stay separate from the card’s `still_ms`.
+
+A `card.media` event with `kind: video` and `state: playing` reports the first frame. A nonempty `fallback` means the backup supplied it. Neither event timing nor WebRTC connection state tells you whether another app covered the picture.
+
+For push, wait for `stream.opened` and send its `attempt` on each upload. Stop on `stream.closed` and discard retired tokens even if the backup never opened. After an event gap, check `GET /v1/streams` before resuming.
 
 ## Pairing and device identity
 
@@ -661,8 +676,11 @@ herald -sS -H @<(auth) -X PUT "$box/v1/images/badge" --data-binary @badge.png
 | `id`, `category` | ID defaults to random 16 hex. Category defaults to `general`; unknown valid category IDs also resolve to `general`. |
 | `title`, `message`, `from` | Strings truncated without splitting a surrogate pair at 120, 1000 and 40 UTF-16 code units. Sender displays as “From …”. |
 | `image` | Exactly one of `icon` (e.g. `mdi:garage-open`, drawn locally), `key`, `url` (HTTP/S, 2097152 bytes, 5 s; optional `headers` map with the same bounds, forbidden names, and redaction rules as `video.headers`, redirects disabled, needs `media_headers_v1`) or `data` (base64, 1048576 decoded bytes). Multi-frame GIFs via `url`, `key`, or `data` animate on Android 9+ (API 28+) up to 120 frames and 1920x1080 canvas, downscaled to at most 720 px edge and 518,400 pixels per frame, and pause while hidden or retiring; Android 8 and out-of-bounds GIFs show the first frame as a still, under the same 2 MiB upload/fetch and 1 MiB inline base64 limits. Fetch at acceptance even if waiting. A cache miss, failed fetch or undecodable inline picture leaves the card up and emits image failed. No fetch retry. |
-| `video` | Exactly one source: `url` (RTSP, RTSPS, HTTP/S progressive, HLS or DASH), `whep`, `webrtc` (see [WebRTC sources](#webrtc-sources)), `mjpeg` or `snapshot` (see [MJPEG, snapshot and decoder options](#mjpeg-snapshot-and-decoder-options)). Optional booleans `tcp` (force RTP over TCP, default true. Set false to try UDP first; RTSPS always carries RTP inside its TLS connection), `muted` (defaults according to style.video_sound), `timeout` (integer 3–60 seconds, default 12), `decoder` (`auto`, `hardware`, `software`), and `buffer_ms` (`100`–`10000`). An `rtsps` URL uses port 322 when it names none. Its certificate must chain to the TV's trusted authorities and name the URL's host, unless `cert_sha256` (64 lowercase hex digits, SHA-256 of the camera's DER certificate) names the one certificate to accept. Optional `fallback` (only next to `url`, on TVs that list `fallback` in `video_transports`) is an object with one `mjpeg` URL (`http` or `https`): when the `url` source fails before its first frame, the card switches once to it and shows **Backup view** in a corner of the picture. No SmoothStreaming. |
-| `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url` (with optional `headers` alongside `url`, needs `media_headers_v1`). Omit the top-level `image` when using a preview. The TV labels the still with its local snapshot time and hides it on the first live frame. A missing or expired still leaves video running. Stills expire after 120 seconds. |
+| `video` | Choose one supported source from `url` (RTSP, RTSPS, HTTP/S progressive, HLS or DASH), [`whep` or `webrtc`](#webrtc-sources), [`mjpeg` or `snapshot`](#mjpeg-snapshot-and-decoder-options), or [`push`](#outbound-push-streams-stream_push_v1). No SmoothStreaming. |
+| Video options | `tcp` defaults to true. Set it to false to try UDP first. RTSPS always uses TCP. If you omit `muted`, `style.video_sound` controls audio. `timeout` accepts 3–60 seconds. The default is 12 seconds, with a shorter start window for brief LG alerts. `decoder` accepts `auto`, `hardware` or `software`. `buffer_ms` accepts 100–10000. |
+| RTSPS | The default port is 322. The certificate must match the host and chain to a trusted authority unless `cert_sha256` pins the camera’s DER certificate by its SHA-256 digest (64 lowercase hex digits). |
+| `video.fallback` | Requires `fallback` in `video_transports`. Android TV can switch from `url` to an HTTP(S) `mjpeg` backup before the first frame. [LG webOS](#camera-recovery-on-lg-webos) also supports recovery after a stall. See [JPEG push](#outbound-push-streams-stream_push_v1) for paired clients. |
+| `video.preview` | Optional still shown while live video connects. Supply `timestamp` (Unix seconds) and one `key` or HTTP(S) `url` (with optional `headers` alongside `url`, needs `media_headers_v1`). Omit the top-level `image` when using a preview. Use a still no more than 120 seconds old. The TV hides it on the first live frame. Video can start without it. |
 | `metrics` | Optional array of 1–6 structured native metric rows rendered without a WebView. Each object requires `label` (1–32 chars) and accepts optional `value` (up to 32 chars), optional `progress` (integer 0–100, draws a bar), and optional `color` (`#RRGGBB`, or `#AARRGGBB` on TV app 0.7.4 or newer, defaults to card accent). |
 | `web` | Optional sandboxed WebView widget object (mutually exclusive with `video` and `wall`): required `url` (`http://` or `https://`), optional `height` (`0` default to auto-fit rendered content height, or explicit 120–900 px at 1080p), `zoom` (50–200 %, default 100), and `interactive` (boolean, default false, enables touch/pointer input on the WebView while remote D-pad keys stay with Herald overlay buttons). At most one live WebView card is held in memory at a time; an older web card freezes to a snapshot when another arrives or as it animates out. Navigation is restricted to the initial `http`/`https` origin. The TV WebView is unauthenticated, so Home Assistant dashboards need trusted-network login bypass or an unauthenticated URL. |
 | `buttons` | Up to two buttons on New Free, four on Original Free or six on Pro. Check [installation limits](#installation-limits) on older TVs. Each has a unique key `id`, string `label` (1–24 UTF-16 units) and `action` (`event` default, `expand`, `dismiss`). Optional `icon` (`mdi:<name>` or `emoji:<1–8 code points>`) draws before the label; with an icon the label may be omitted, which makes a compact icon-only button. `keep: true` on an event button reports `card.button` without ending the card. Optional `style` accepts `background`, `text_color`, `focus_background` and `focus_text_color` as `#RRGGBB`, or `#AARRGGBB` on TV app 0.7.4 or newer. Omitted colors inherit from the card. An `expand` action becomes **Minimize** in fullscreen. Selecting it again returns the card to its compact placement and restores the supplied label. |
