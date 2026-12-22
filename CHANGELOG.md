@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.4
+
+<!-- release:v0.11.4 -->
+### Optional anonymous usage statistics (off by default)
+
+- Android TV / Fire TV (`0.11.4`), Samsung Tizen (`0.4.2`), LG webOS (`0.2.4`) and the Home Assistant integration (`0.11.4`) add an optional **Share anonymous usage statistics** setting under Privacy / Settings.
+- **It starts off by default** and never prompts repeatedly. When turned on, a TV or Home Assistant shares occasional anonymous counts of version, platform, coarse device category, active milestones, monthly feature categories and household TV count bucket (`1`, `2`, `3` or `4+`) with `herald.tbrkr.co`.
+- No persistent device ID, license key, IP log, notification text, camera URL or entity ID is sent. Herald Companion for iOS and Android remains at zero analytics. [Privacy policy](https://github.com/iwinties/herald/blob/v0.11.4/docs/PRIVACY.md#optional-anonymous-usage-statistics-tv-receivers--home-assistant-starting-0114)
+
+**Updating** · Update the Home Assistant integration to `0.11.4` and restart Home Assistant. Update TVs in place (`0.11.4` Android/Fire TV, `0.4.2` Samsung via installer `0.1.3`, `0.2.4` LG via installer `0.1.7`) to keep pairings and [original Free limits](https://github.com/iwinties/herald/blob/v0.11.4/docs/MIGRATION.md#keep-your-original-free-limits). Daily automatic TV updates remain on by default for eligible TVs ([how to opt out](https://github.com/iwinties/herald/blob/v0.11.4/docs/SETUP.md#automatic-tv-updates)).
+<!-- /release -->
+
 ## 0.11.3
 
 <!-- release:v0.11.3 -->

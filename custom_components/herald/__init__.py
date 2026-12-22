@@ -5,7 +5,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PLATFORMS, SPEAKERS
-from . import adb_remote, panels, pro, push_stream, webrtc
+from . import adb_remote, panels, pro, push_stream, usage, webrtc
 from .coordinator import Box, offline_warnings_enabled
 from .preview import PreviewView
 from .quick_controls import QuickControls, owned_store_for
@@ -78,6 +78,9 @@ async def async_setup_entry(hass, entry):
     await box.quick_controls.async_start()
     box.adb_remote = adb_remote.setup(box)
     entry.async_on_unload(entry.add_update_listener(_options_updated))
+    entry.async_create_background_task(
+        hass, usage.tracker(hass).async_record_setup(), "Herald usage setup"
+    )
     return True
 
 

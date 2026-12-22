@@ -442,7 +442,8 @@
           "camera_tours": "Kameratouren",
           "studio": "Design Studio",
           "tv_settings": "TV-Einstellungen",
-          "pro": "Herald Pro"
+          "pro": "Herald Pro",
+          "usage_stats": "Anonyme Nutzungsstatistiken"
         },
         "menu_option_descriptions": {
           "speakers": "Lautstärke und Nachtzeiten festlegen.",
@@ -455,7 +456,8 @@
           "camera_tours": "Gespeicherte Kameratouren erstellen und verwalten.",
           "studio": "YAML kopieren oder Design importieren.",
           "tv_settings": "Steuerung für diesen TV verwalten.",
-          "pro": "Haushaltslizenz verwalten."
+          "pro": "Haushaltslizenz verwalten.",
+          "usage_stats": "Optional, standardmäßig aus."
         }
       },
       "tv_settings": {
@@ -1251,6 +1253,16 @@
         "description": "Wähle mindestens eine Taste aus. Bluetooth-Fernbedienungen melden oft Farb- oder Medientasten, die physisch fehlen — nutze im Zweifel „Taste erkennen“. Android führt weiterhin die normale Aktion aus, auch bei Zurück.",
         "data": {
           "keys": "Tasten"
+        }
+      },
+      "usage_stats": {
+        "title": "Anonyme Nutzungsstatistiken",
+        "description": "Hilf mit, Herald für **{name}** zu verbessern. Standardmäßig aus. Wenn aktiviert, sendet Home Assistant gelegentlich Version, grobe HA-Version, TV-Anzahl-Gruppe (1, 2, 3 oder 4+), Gratis/Pro-Stufe und monatliche Funktionszähler an herald.tbrkr.co/v1/usage. Entitäts-IDs, Kamera-URLs, Lizenzschlüssel und Meldungstexte werden nie gesendet.",
+        "data": {
+          "usage_stats": "Anonyme Nutzungsstatistiken teilen"
+        },
+        "data_description": {
+          "usage_stats": "Optional. Jederzeit abschaltbar, um Berichte sofort zu stoppen."
         }
       }
     },

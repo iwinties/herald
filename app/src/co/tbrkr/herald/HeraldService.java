@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.11.3";
+    static final String VERSION = "0.11.4";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -193,6 +193,35 @@ public class HeraldService extends Service implements Backend {
     private volatile boolean playChecked;
     volatile Runnable showcaseInterrupted;
     ShowcasePolicy showcase;
+    UsageReporter usage;
+
+    UsageReporter.Snapshot usageSnapshot() {
+        boolean fireTv = getPackageManager().hasSystemFeature("amazon.hardware.fire_tv")
+                || (Build.MANUFACTURER != null && Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT).contains("amazon"));
+        String platform = UsageReporter.detectPlatform(fireTv, Build.MANUFACTURER);
+        String tier = entitlements != null && entitlements.isPro() ? "pro" : "free";
+        String osMajor = UsageReporter.formatOsMajor(fireTv, Build.VERSION.SDK_INT, Build.VERSION.RELEASE);
+        boolean hasHa = false, hasCompanion = false;
+        if (auth != null) {
+            for (Auth.Client c : auth.localClients()) {
+                if (c.role == Auth.Role.ADMIN) hasHa = true;
+                else hasCompanion = true;
+            }
+        }
+        boolean hasStandalone = compatPort > 0
+                || (settings != null && (Boolean.TRUE.equals(settings.mqttPrivate().get("enabled"))
+                || Boolean.TRUE.equals(settings.ntfyPrivate().get("enabled"))));
+        String pairing = UsageReporter.detectPairingMode(hasHa, hasCompanion, hasStandalone);
+        String camCap = "webrtc";
+        return new UsageReporter.Snapshot(platform, VERSION, edition(), tier, osMajor, Build.MANUFACTURER, pairing, camCap);
+    }
+
+    void recordUsageFeature(String feature) {
+        if (usage == null || !usage.isEnabled()) return;
+        long now = System.currentTimeMillis() / 1000L;
+        UsageReporter.Snapshot snap = usageSnapshot();
+        main.post(() -> { if (usage != null) usage.recordRealActivity(feature, snap, now); });
+    }
 
     void interruptShowcase() {
         Runnable stop = showcaseInterrupted;
@@ -204,7 +233,28 @@ public class HeraldService extends Service implements Backend {
     void realSurfaceRendered() {
         // Never perform filesystem I/O under the board lock.
         long now = System.currentTimeMillis() / 1000L;
-        main.post(() -> { if (showcase != null) showcase.rendered(now); });
+        String detectedFeature = detectActiveCardFeature();
+        UsageReporter.Snapshot snap = usage != null && usage.isEnabled() ? usageSnapshot() : null;
+        main.post(() -> {
+            if (showcase != null) showcase.rendered(now);
+            if (usage != null && snap != null) usage.recordRealActivity(detectedFeature, snap, now);
+        });
+    }
+
+    private String detectActiveCardFeature() {
+        try {
+            if (overlay != null && overlay.cards != null) {
+                List<CardBoard.Entry> showing = overlay.cards.showing();
+                if (!showing.isEmpty()) {
+                    CardSpec s = showing.get(0).spec;
+                    if (s.wall != null && !s.wall.isEmpty()) return "camera_wall";
+                    if (s.video != null) return "camera_alert";
+                    if (s.owner != null && !s.owner.isEmpty()) return "phone_forward";
+                    if (s.requestedLook != null && !s.requestedLook.isEmpty() && !Entitlements.FREE_LOOKS.contains(s.requestedLook)) return "custom_look";
+                }
+            }
+        } catch (RuntimeException ignored) { }
+        return null;
     }
 
     boolean previewInterrupted() {
@@ -295,7 +345,11 @@ public class HeraldService extends Service implements Backend {
     }
 
     /** Opens or closes the HUD atomically: true when it opened. Throws Api.Failure(409) when blocked. */
-    boolean toggleHud() { return overlay != null && overlay.cards.toggleHud(); }
+    boolean toggleHud() {
+        boolean shown = overlay != null && overlay.cards.toggleHud();
+        if (shown) recordUsageFeature("quick_controls");
+        return shown;
+    }
 
     CardSpec parkedMonitor() { return overlay.cards.parkedMonitor(); }
 
@@ -666,6 +720,7 @@ public class HeraldService extends Service implements Backend {
         Entitlements.setPlayBuild(readPlayBuildFlag(this));
         entitlements = new Entitlements(new File(getFilesDir(), "license.token"), null, policy);
         showcase = ShowcasePolicy.open(getFilesDir());
+        usage = UsageReporter.open(getFilesDir());
         entitlements.setOnChange(() -> {
             interruptShowcase();
             events.add("license.changed", entitlements.status());
@@ -716,6 +771,9 @@ public class HeraldService extends Service implements Backend {
         registerReceiver(screenReceiver, filter);
         screenRegistered = true;
         running = true;
+        if (usage != null && usage.isEnabled()) {
+            usage.recordSetupComplete(usageSnapshot(), System.currentTimeMillis() / 1000L);
+        }
         mqtt = new MqttLink(this, prefs, events, id, settings.mqttPrivate());
         ntfy = new NtfyLink(getSharedPreferences("ntfy", MODE_PRIVATE), settings, doc -> {
             CardSpec spec = Ntfy.prepareCard(doc, settings);
@@ -1425,6 +1483,7 @@ public class HeraldService extends Service implements Backend {
 
     @Override public Map<String,Object> announce(AnnounceSpec spec) {
         interruptShowcase();
+        recordUsageFeature("tts_announce");
         synchronized (overlay.cards) {
             String silence = overlay.cards.audioSilenceReason(spec.urgent);
             if (silence != null) throw new Api.Failure(409, silence);

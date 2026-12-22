@@ -442,7 +442,8 @@
           "camera_tours": "Recorridos de cámaras",
           "studio": "Design Studio",
           "tv_settings": "Ajustes del televisor",
-          "pro": "Herald Pro"
+          "pro": "Herald Pro",
+          "usage_stats": "Estadísticas anónimas de uso"
         },
         "menu_option_descriptions": {
           "speakers": "Ajusta el volumen y el horario nocturno.",
@@ -455,7 +456,8 @@
           "camera_tours": "Crea y gestiona recorridos de cámaras guardados.",
           "studio": "Copia el YAML o importa un diseño.",
           "tv_settings": "Gestiona los controles de este televisor.",
-          "pro": "Gestiona la licencia de tu hogar."
+          "pro": "Gestiona la licencia de tu hogar.",
+          "usage_stats": "Opcional, desactivado por defecto."
         }
       },
       "tv_settings": {
@@ -1251,6 +1253,16 @@
         "description": "Elige al menos un botón. Los mandos Bluetooth suelen anunciar botones de color o multimedia que el mando físico no tiene — usa Detectar un botón si tienes dudas. Android seguirá realizando la acción habitual, incluso con Atrás.",
         "data": {
           "keys": "Botones"
+        }
+      },
+      "usage_stats": {
+        "title": "Estadísticas anónimas de uso",
+        "description": "Ayuda a mejorar Herald para **{name}**. Desactivado por defecto. Si lo activas, Home Assistant envía ocasionalmente la versión, la versión principal de HA, el rango de televisores (1, 2, 3 o 4+), el plan Gratis/Pro y funciones usadas en el mes a herald.tbrkr.co/v1/usage. Nunca se envían entidades, URLs de cámaras, licencias ni textos de notificaciones.",
+        "data": {
+          "usage_stats": "Compartir estadísticas anónimas de uso"
+        },
+        "data_description": {
+          "usage_stats": "Opcional. Desactívalo en cualquier momento para detener los envíos de inmediato."
         }
       }
     },

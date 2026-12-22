@@ -26,7 +26,7 @@ from homeassistant.helpers.network import get_url
 from homeassistant.helpers.service import async_set_service_schema
 from homeassistant.util import dt
 
-from . import allowances, camera_actions, camera_health, const, panel_action, panels, pro, push_stream, tours, viewing, webos_playback, webrtc
+from . import allowances, camera_actions, camera_health, const, panel_action, panels, pro, push_stream, tours, usage, viewing, webos_playback, webrtc
 from .colors import uses_alpha_color
 from .client import SAFE_ERRORS, ApiError
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
@@ -1210,6 +1210,16 @@ async def card_action(hass, box, data, preview):
     box.camera_controls.sent(data, reply)
     if "reply_session" in data:
         await hass.data[DOMAIN]["shared_replies"].catch_up(box, data)
+    usage_feat = None
+    if isinstance(card.get("monitor"), dict) and card["monitor"].get("mode") == "wall":
+        usage_feat = "camera_wall"
+    elif camera_entity or card.get("video"):
+        usage_feat = "camera_alert"
+    elif isinstance(card.get("announce"), dict):
+        usage_feat = "tts_announce"
+    elif card.get("look"):
+        usage_feat = "custom_look"
+    usage.schedule_activity(hass, usage_feat)
     if camera_entity and isinstance(reply, dict) and isinstance(reply.get("id"), str):
         camera_health.remember_card(box, reply["id"], camera_entity)
         if reply.get("state") == "skipped":

@@ -49,9 +49,9 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.11.3
+### What’s new in 0.11.4
 
-LG camera alerts can fall back to **Backup view** when a stream stalls, **Test a camera** compares playback options in Home Assistant, and Companion 1.1.1 adds richer forwarded phone alerts with Herald Complete. [Release notes](CHANGELOG.md#0113)
+TV receivers (`0.11.4` Android/Fire TV, `0.4.2` Samsung, `0.2.4` LG) and Home Assistant (`0.11.4`) add an optional **Share anonymous usage statistics** setting that starts **off by default** and shares only anonymous aggregate counts without device IDs or notification content. Companion stays at zero analytics. [Release notes](CHANGELOG.md#0114)
 
 <details>
 <summary>Which Android APK do I need for remote shortcuts?</summary>

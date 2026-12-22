@@ -42,7 +42,7 @@ public final class PureTest {
     static File testRoot;
     public static void main(String[] args) throws Exception {
         testRoot = Files.createTempDirectory("herald-fixtures").toFile();
-        try { panelTrace(); editorTrace(); placementTrace(); viewingTrace(); settingsShowcase(); runTests(); } finally { deleteTree(testRoot); }
+        try { panelTrace(); editorTrace(); placementTrace(); viewingTrace(); settingsShowcase(); usageReporter(); runTests(); } finally { deleteTree(testRoot); }
     }
 
     @SuppressWarnings("unchecked")
@@ -458,6 +458,82 @@ public final class PureTest {
         check(!preview[0] && tv.cards.interruptsSettings(), "real card closes preview on arrival");
         eq("arrival", tv.cards.showing().get(0).spec.id, "alert stays visible after preview closes");
         System.out.println("PASS settings-only showcase cadence, exclusions, live interruption and durable dismissal");
+    }
+
+    private static void usageReporter() {
+        class MemStore implements FreePolicy.Store {
+            String raw;
+            public String read() { return raw; }
+            public void commit(String text) { raw = text; }
+        }
+        MemStore store = new MemStore();
+        List<Map<String, Object>> sent = new ArrayList<>();
+        UsageReporter r = new UsageReporter(store, body -> sent.add(Json.parse(body)));
+        check(!r.isEnabled(), "usage reporter starts off by default");
+        UsageReporter.Snapshot snap = new UsageReporter.Snapshot(
+                UsageReporter.detectPlatform(false, "Google"), "0.11.4", "play", "pro",
+                UsageReporter.formatOsMajor(false, 34, "14.1"), "Google LLC",
+                UsageReporter.detectPairingMode(true, false, false), "webrtc");
+        long t0 = java.time.Instant.parse("2026-12-01T12:00:00Z").getEpochSecond();
+        r.recordSetupComplete(snap, t0);
+        r.recordRealActivity("camera_alert", snap, t0 + 60);
+        eq(0, sent.size(), "disabled reporter sends nothing");
+        eq("google", snap.manufacturer, "normalized known maker");
+        eq("other", UsageReporter.normalizeManufacturer("ObscureBox999"), "unknown maker bucketed to other");
+        eq("fire_tv", UsageReporter.detectPlatform(true, "Amazon"), "fire tv platform");
+        eq("fireos_8", UsageReporter.formatOsMajor(true, 30, "11"), "fireos 8 major");
+
+        check(r.setEnabled(true, snap, t0), "opt in succeeds");
+        eq(1, sent.size(), "opt in sends setup_complete");
+        eq("setup_complete", sent.get(0).get("event"), "setup event");
+        eq("google", sent.get(0).get("manufacturer"), "setup includes coarse maker");
+        check(!sent.get(0).containsKey("device_id"), "never includes device_id");
+
+        sent.clear();
+        r.recordRealActivity("camera_alert", snap, t0 + 120);
+        eq(3, sent.size(), "first_delivery + active_month + active_week");
+        eq("first_delivery", sent.get(0).get("event"), "first_delivery");
+        eq("active_month", sent.get(1).get("event"), "active_month");
+        eq(Arrays.asList("camera_alert"), sent.get(1).get("features"), "camera_alert carried once on active_month");
+        eq("active_week", sent.get(2).get("event"), "active_week");
+        check(!sent.get(2).containsKey("features"), "no duplicate features in same week");
+
+        // Next week, same month: new feature sent once on active_week; camera_alert not repeated; retained_7d triggers
+        sent.clear();
+        long t8 = t0 + 8 * UsageReporter.DAY;
+        r.recordRealActivity("camera_alert", snap, t8);
+        r.recordRealActivity("quick_controls", snap, t8 + 60);
+        // On t8: retained_7d + active_week (no new feature yet); record quick_controls buffered until next week
+        eq(2, sent.size(), "retained_7d + active_week");
+        eq("retained_7d", sent.get(0).get("event"), "retained_7d");
+        eq("active_week", sent.get(1).get("event"), "active_week week 2");
+
+        sent.clear();
+        long t15 = t0 + 15 * UsageReporter.DAY;
+        r.recordRealActivity("timers", snap, t15);
+        eq(1, sent.size(), "week 3 active_week only");
+        eq(Arrays.asList("quick_controls", "timers"), sent.get(0).get("features"), "only new month features sent once");
+
+        // 30+ days later + new month + version bump
+        sent.clear();
+        UsageReporter.Snapshot snap2 = new UsageReporter.Snapshot(
+                "android_tv", "0.11.5", "play", "pro", "android_14", "Google", "ha", "webrtc");
+        long t35 = t0 + 35 * UsageReporter.DAY;
+        r.recordRealActivity("camera_alert", snap2, t35);
+        eq(4, sent.size(), "version_updated + retained_30d + active_month + active_week");
+        eq("version_updated", sent.get(0).get("event"), "version_updated");
+        eq("retained_30d", sent.get(1).get("event"), "retained_30d");
+        eq("active_month", sent.get(2).get("event"), "new month active_month");
+        eq(Arrays.asList("camera_alert"), sent.get(2).get("features"), "month reset counts camera_alert once in Jan");
+
+        // Opting out stops sends and clears feature sets
+        sent.clear();
+        check(r.setEnabled(false, snap2, t35 + 60), "opt out saves");
+        UsageReporter reloaded = new UsageReporter(store, body -> sent.add(Json.parse(body)));
+        check(!reloaded.isEnabled(), "opt out persists across restart");
+        reloaded.recordRealActivity("camera_wall", snap2, t35 + 120);
+        eq(0, sent.size(), "zero sends after opt out");
+        System.out.println("PASS opt-in UsageReporter milestones, retention, monthly feature dedupe and opt-out");
     }
 
     /** PLAN-20261209-reliability-pack T01: the remote_shortcut status helpers. */

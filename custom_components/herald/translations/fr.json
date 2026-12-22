@@ -442,7 +442,8 @@
           "camera_tours": "Visites vidéo",
           "studio": "Design Studio",
           "tv_settings": "Réglages TV",
-          "pro": "Herald Pro"
+          "pro": "Herald Pro",
+          "usage_stats": "Statistiques d’utilisation anonymes"
         },
         "menu_option_descriptions": {
           "speakers": "Régler le volume et les heures de nuit.",
@@ -455,7 +456,8 @@
           "camera_tours": "Créer et gérer les visites vidéo enregistrées.",
           "studio": "Copier le YAML ou importer un modèle.",
           "tv_settings": "Gérer les commandes de cette télé.",
-          "pro": "Gérer la licence du foyer."
+          "pro": "Gérer la licence du foyer.",
+          "usage_stats": "Facultatif, désactivé par défaut."
         }
       },
       "tv_settings": {
@@ -1251,6 +1253,16 @@
         "description": "Sélectionnez au moins une touche. Les télécommandes Bluetooth annoncent souvent des touches couleur ou média absentes physiquement — utilisez Détecter une touche en cas de doute. Android effectue toujours l’action habituelle, y compris pour Retour.",
         "data": {
           "keys": "Touches"
+        }
+      },
+      "usage_stats": {
+        "title": "Statistiques d’utilisation anonymes",
+        "description": "Aidez à améliorer Herald pour **{name}**. Désactivé par défaut. Une fois activé, Home Assistant envoie occasionnellement la version, la version majeure de HA, la tranche du nombre de TV (1, 2, 3 ou 4+), le niveau Gratuit/Pro et les fonctions utilisées dans le mois à herald.tbrkr.co/v1/usage. Aucun identifiant d’entité, URL de caméra, clé de licence ni texte d’alerte n’est envoyé.",
+        "data": {
+          "usage_stats": "Partager des statistiques d’utilisation anonymes"
+        },
+        "data_description": {
+          "usage_stats": "Facultatif. Désactivez à tout moment pour arrêter immédiatement."
         }
       }
     },

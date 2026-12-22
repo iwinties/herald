@@ -3546,6 +3546,11 @@ public final class SettingsActivity extends Activity {
         }
     }
 
+    private UsageReporter activeUsageReporter() {
+        if (service != null && service.usage != null) return service.usage;
+        return UsageReporter.open(getFilesDir());
+    }
+
     private void privacyRow() {
         action(getString(R.string.privacy), () -> {
             TextView msg = new TextView(this);
@@ -3556,6 +3561,16 @@ public final class SettingsActivity extends Activity {
             ScrollView scroll = new ScrollView(this);
             scroll.addView(msg);
             showStyledDialog(getString(R.string.privacy), false, scroll, null, getString(R.string.close), false, true, null);
+        });
+        UsageReporter ur = activeUsageReporter();
+        boolean on = ur.isEnabled();
+        action(getString(on ? R.string.usage_stats_on : R.string.usage_stats_off), () -> {
+            UsageReporter.Snapshot snap = service != null ? service.usageSnapshot() : null;
+            boolean next = !ur.isEnabled();
+            if (ur.setEnabled(next, snap, System.currentTimeMillis() / 1000L)) {
+                feedback(getString(next ? R.string.usage_stats_enabled : R.string.usage_stats_disabled));
+            }
+            render(0);
         });
     }
 

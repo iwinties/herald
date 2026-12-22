@@ -1,6 +1,6 @@
 # Herald privacy policy
 
-Herald shows cards and plays announcements on your TV. You can use it without an account. The TV app and the iOS and Android companion apps have no ads or usage analytics. Herald’s website never receives your notifications. A formatted web copy of this policy lives at [herald.tbrkr.co/privacy](https://herald.tbrkr.co/privacy). Herald is the first product from [Tiebreaker Labs LLC](https://tbrkr.co), a small software and services company based in Texas, USA.
+Herald shows cards and plays announcements on your TV. You can use it without an account. Herald has no ads or third-party trackers, and Herald’s website never receives your notifications. The iOS and Android companion apps contain zero usage analytics. Starting in Herald 0.11.4 (webOS 0.2.4, Tizen 0.4.2), TV receivers and the Home Assistant integration offer an optional **Share anonymous usage statistics** setting that starts **off by default**. A formatted web copy of this policy lives at [herald.tbrkr.co/privacy](https://herald.tbrkr.co/privacy). Herald is the first product from [Tiebreaker Labs LLC](https://tbrkr.co), a small software and services company based in Texas, USA.
 
 ## Herald Companion apps (iOS and Android)
 
@@ -173,9 +173,21 @@ You can also enter a Polar license key in Home Assistant under **Herald settings
 
 After your TV confirms activation, you can optionally choose where you first heard about Herald. The website uses your existing saved purchase session to accept one answer or skip per order. There is no text field. For up to 30 days the order can record a fixed referral label from an incoming link, whether checkout used a TV code, whether a TV confirmed activation and your selection. Refunding or revoking the purchase removes these details from the report. The report contains only separate totals. No extra device identifier or tracking cookie is added. Your choice has no effect on payment, activation or license features.
 
+### Optional anonymous usage statistics (TV receivers & Home Assistant, starting 0.11.4)
+
+Starting in Herald 0.11.4 (LG webOS 0.2.4, Samsung Tizen 0.4.2) and matching Home Assistant integration releases, TV receivers and Home Assistant include a **Share anonymous usage statistics** toggle under Privacy/Settings. **It starts off by default** and never prompts repeatedly. Herald Companion for iOS and Android never sends usage statistics.
+
+If you turn this setting on, the TV or Home Assistant occasionally sends a small fixed-vocabulary JSON message over HTTPS to `https://herald.tbrkr.co/v1/usage` with no cookies, no authorization header, and no persistent device or license identifier:
+
+- **Milestones and activity rollups (deduplicated locally):** first setup completed, first real notification displayed (excluding test/demo cards), active once per ISO week, active once per calendar month, retained after 7 days, retained after 30 days, and app version updated.
+- **Coarse device and tier categories (attached to setup and monthly rollups):** platform (`android_tv`, `fire_tv`, `webos`, `tizen_elm`, `tizen_nui`, or `home_assistant`), Herald version, edition (`standard`, `remote_shortcut`, `play`, `overlay`, `store`, `tizen_sideload`, or `integration`), Free/Pro tier, coarse OS major version (for example `android_14` or `webos_23`), allowlisted manufacturer or `other` (never exact TV model numbers), pairing mode (`none`, `ha`, `companion`, `both`, or `standalone`), coarse camera capability (`webrtc`, `rtsp`, `mjpeg`, or `none`), and from Home Assistant only, a bucketed TV count (`1`, `2`, `3`, or `4+`).
+- **Aggregate monthly feature adoption:** allowlisted feature flags used at least once during the calendar month (such as camera alerts, multi-camera wall, spoken announcements, Quick Controls, remote keys, timers, phone alert forwarding, card replies, custom Looks, Companion pairing, viewing modes, camera tours, MQTT/ntfy, or Bluetooth alerts), counted at most once per installation per month.
+- **What is never sent:** no device IDs, license keys, pairing tokens, notification text, camera names or URLs, Home Assistant entity IDs, room names, or per-notification events.
+- **Rate limiting and retention:** `herald.tbrkr.co` uses an hourly-rotating SHA-256 hash of the requesting network address to enforce rate limits (discarded after 1 hour) and stores only daily aggregate totals for up to 180 days. Turn the toggle off anytime to stop reporting immediately and clear local feature flags.
+
 ### Website data and retention
 
-The site keeps daily totals for visits, referrer domains, countries, downloads, App Store and Google Play link clicks, update checks, pricing and button visibility, guide views and clicks on setup, download and blueprint import links, activation and checkout steps, purchases and refunds. Blueprint filters run in your browser. These counts use no cookies and store no IP addresses. All public pages, including activation, Design Studio and the privacy policy, use cookieless Cloudflare Web Analytics to measure page visits and performance. The beacon omits URL query strings and fragments. We do not pass it TV codes, checkout IDs, license keys, designs or survey answers. Herald TV and Herald Companion contain no analytics.
+The site keeps daily totals for visits, referrer domains, countries, downloads, App Store and Google Play link clicks, update checks, pricing and button visibility, guide views and clicks on setup, download and blueprint import links, activation and checkout steps, purchases, refunds, and opt-in anonymous usage totals described above. Blueprint filters run in your browser. These counts use no cookies and store no IP addresses. All public pages, including activation, Design Studio and the privacy policy, use cookieless Cloudflare Web Analytics to measure page visits and performance. The beacon omits URL query strings and fragments. We do not pass it TV codes, checkout IDs, license keys, designs or survey answers. Herald Companion contains no analytics; optional TV and Home Assistant usage statistics start off by default.
 
 Herald keeps temporary records to complete activation and prevent abuse. The service automatically removes expired records.
 
@@ -187,7 +199,7 @@ Herald keeps temporary records to complete activation and prevent abuse. The ser
 | Duplicate order checks | 30 days |
 | Order revocations | Up to 90 days |
 | Optional saved browser session | 90 days |
-| Daily site totals | Up to 180 days |
+| Daily site totals and optional anonymous usage totals | Up to 180 days |
 
 ### Companion updates and feedback
 

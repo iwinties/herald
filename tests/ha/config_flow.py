@@ -842,7 +842,7 @@ async def exercise(hass, a, b, root):
             return await manager.async_configure(start["flow_id"], {"next_step_id": name})
 
         qc_init_menu = await manager.async_init(entry.entry_id)
-        root_menu = ["connection_test", "camera_test", "quick_controls", "studio", "tv_settings", "pro"]
+        root_menu = ["connection_test", "camera_test", "quick_controls", "studio", "tv_settings", "pro", "usage_stats"]
         assert qc_init_menu["type"] == "menu" and qc_init_menu["menu_options"] == root_menu
         assert qc_init_menu["description_placeholders"]["name"] == entry.title
         for section in ("studio", "tv_settings"):

@@ -442,7 +442,8 @@
           "camera_tours": "Tour telecamere",
           "studio": "Design Studio",
           "tv_settings": "Impostazioni TV",
-          "pro": "Herald Pro"
+          "pro": "Herald Pro",
+          "usage_stats": "Statistiche anonime di utilizzo"
         },
         "menu_option_descriptions": {
           "speakers": "Imposta volume e orari notturni.",
@@ -455,7 +456,8 @@
           "camera_tours": "Crea e gestisci i tour telecamere salvati.",
           "studio": "Copia YAML o importa un design.",
           "tv_settings": "Gestisci i comandi per questa TV.",
-          "pro": "Gestisci la licenza per la casa."
+          "pro": "Gestisci la licenza per la casa.",
+          "usage_stats": "Facoltativo, disattivato per impostazione predefinita."
         }
       },
       "tv_settings": {
@@ -1251,6 +1253,16 @@
         "description": "Scegli almeno un tasto. I telecomandi Bluetooth dichiarano spesso tasti colorati o multimediali non presenti fisicamente — usa Rileva un tasto in caso di dubbio. Android mantiene la normale azione, anche per Indietro.",
         "data": {
           "keys": "Tasti"
+        }
+      },
+      "usage_stats": {
+        "title": "Statistiche anonime di utilizzo",
+        "description": "Aiuta a migliorare Herald per **{name}**. Disattivato per impostazione predefinita. Se attivo, Home Assistant invia occasionalmente versione, versione principale di HA, fascia di TV (1, 2, 3 o 4+), piano Gratis/Pro e funzioni usate nel mese a herald.tbrkr.co/v1/usage. Non vengono mai inviati ID entità, URL di telecamere, licenze o testi degli avvisi.",
+        "data": {
+          "usage_stats": "Condividi statistiche anonime di utilizzo"
+        },
+        "data_description": {
+          "usage_stats": "Facoltativo. Disattiva in qualsiasi momento per interrompere subito l’invio."
         }
       }
     },

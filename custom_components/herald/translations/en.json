@@ -442,7 +442,8 @@
           "camera_tours": "Camera tours",
           "studio": "Design Studio",
           "tv_settings": "TV settings",
-          "pro": "Herald Pro"
+          "pro": "Herald Pro",
+          "usage_stats": "Anonymous usage statistics"
         },
         "menu_option_descriptions": {
           "speakers": "Set volume and night hours.",
@@ -455,7 +456,8 @@
           "camera_tours": "Create and manage saved camera tours.",
           "studio": "Copy YAML or import a design.",
           "tv_settings": "Manage controls for this TV.",
-          "pro": "Manage your household license."
+          "pro": "Manage your household license.",
+          "usage_stats": "Optional, off by default."
         }
       },
       "tv_settings": {
@@ -1251,6 +1253,16 @@
         "description": "Choose at least one button. Bluetooth remotes often advertise color or media buttons the physical remote does not have — use Detect a button if unsure. Android still performs each button’s normal action, including Back.",
         "data": {
           "keys": "Buttons"
+        }
+      },
+      "usage_stats": {
+        "title": "Anonymous usage statistics",
+        "description": "Help improve Herald for **{name}**. Off by default. When enabled, Home Assistant occasionally sends version, coarse HA release, TV count bucket (1, 2, 3, or 4+), Free/Pro tier, and monthly feature flags to herald.tbrkr.co/v1/usage. No entity IDs, camera URLs, license keys, or notification text are ever sent.",
+        "data": {
+          "usage_stats": "Share anonymous usage statistics"
+        },
+        "data_description": {
+          "usage_stats": "Optional. Turn off anytime to stop reporting immediately."
         }
       }
     },

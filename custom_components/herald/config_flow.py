@@ -13,7 +13,7 @@ from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import selector, translation
 from homeassistant.loader import async_get_integration
 
-from . import adb_remote, adb_updater, allowances, camera_test, const, layout_import, monitor_setup, pro, studio, webos_playback
+from . import adb_remote, adb_updater, allowances, camera_test, const, layout_import, monitor_setup, pro, studio, usage, webos_playback
 from .client import ApiError, HeraldClient, valid_pin
 from .const import DOMAIN, PORT, SPEAKERS
 from .coordinator import offline_warnings_enabled
@@ -432,6 +432,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
             if self._tv_settings():
                 menu.append("tv_settings")
             menu.append("pro")
+            menu.append("usage_stats")
         return self.async_show_menu(
             step_id="init", menu_options=menu,
             description_placeholders={"name": self._menu_name()},
@@ -444,6 +445,20 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         self._remote_host = None
         self._remote_port = None
         self._remote_node = None
+
+    async def async_step_usage_stats(self, user_input=None):
+        tracker = usage.tracker(self.hass)
+        if user_input is not None:
+            await tracker.async_set_enabled(bool(user_input.get("usage_stats", False)))
+            return await self.async_step_init()
+        enabled = await tracker.async_is_enabled()
+        return self.async_show_form(
+            step_id="usage_stats",
+            data_schema=vol.Schema({
+                vol.Optional("usage_stats", default=enabled): selector.BooleanSelector(),
+            }),
+            description_placeholders={"name": self._menu_name()},
+        )
 
     async def async_step_tv_settings(self, user_input=None):
         self._reset_adb_remote_draft()
