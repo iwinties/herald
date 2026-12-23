@@ -383,7 +383,12 @@ def _remote_keys_put_error(exc: ApiError) -> str:
     return "tv_unreachable"
 
 
-def _remote_key_form_schema(defaults: dict, *, has_device: bool) -> vol.Schema:
+def _keeps_normal_action(box) -> bool:
+    """Samsung hands a learned button to Herald alone."""
+    return (getattr(box, "data", None) or {}).get("edition") != "tizen"
+
+
+def _remote_key_form_schema(defaults: dict, *, has_device: bool, can_keep: bool = True) -> vol.Schema:
     action_selector = selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=_REMOTE_KEY_ACTIONS,
@@ -401,10 +406,11 @@ def _remote_key_form_schema(defaults: dict, *, has_device: bool) -> vol.Schema:
         vol.Required(
             "double", default=defaults.get("double", "none")
         ): action_selector,
-        vol.Optional(
-            "keep_normal", default=bool(defaults.get("keep_normal", False))
-        ): selector.BooleanSelector(),
     }
+    if can_keep:
+        fields[
+            vol.Optional("keep_normal", default=bool(defaults.get("keep_normal", False)))
+        ] = selector.BooleanSelector()
     if has_device:
         fields[
             vol.Optional(
@@ -971,7 +977,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     "press": user_input.get("press", "event"),
                     "hold": user_input.get("hold", "none"),
                     "double": user_input.get("double", "none"),
-                    "keep_normal": bool(user_input.get("keep_normal", False)),
+                    "keep_normal": bool(user_input.get("keep_normal", False)) and _keeps_normal_action(box),
                 }
                 try:
                     await box.request(
@@ -998,7 +1004,9 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         )
         return self.async_show_form(
             step_id="remote_keys_name",
-            data_schema=_remote_key_form_schema(defaults, has_device=has_device),
+            data_schema=_remote_key_form_schema(
+                defaults, has_device=has_device, can_keep=_keeps_normal_action(box)
+            ),
             errors=errors,
         )
 
@@ -1077,7 +1085,7 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
                     "press": user_input.get("press", "none"),
                     "hold": user_input.get("hold", "none"),
                     "double": user_input.get("double", "none"),
-                    "keep_normal": bool(user_input.get("keep_normal", False)),
+                    "keep_normal": bool(user_input.get("keep_normal", False)) and _keeps_normal_action(box),
                 }
                 new_keys = [
                     updated if isinstance(item, dict) and item.get("id") == edit_id else item
@@ -1102,7 +1110,9 @@ class SpeakerOptions(PanelOptionsMixin, TourOptionsMixin, config_entries.Options
         )
         return self.async_show_form(
             step_id="remote_keys_edit",
-            data_schema=_remote_key_form_schema(defaults, has_device=has_device),
+            data_schema=_remote_key_form_schema(
+                defaults, has_device=has_device, can_keep=_keeps_normal_action(box)
+            ),
             errors=errors,
         )
 

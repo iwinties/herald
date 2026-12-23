@@ -4,12 +4,18 @@ import json
 import time
 import os
 import sys
+import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fake_herald import action, pair, run, until
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError, Unauthorized
 from homeassistant.helpers import entity_registry as er
+
+
+async def outlive(task, check):
+    await task
+    return check()
 
 
 async def exercise(hass, a, b, root):
@@ -1640,6 +1646,53 @@ async def exercise(hass, a, b, root):
         last(f, "cards")["title"] == "Broadcast" for f in (a, b)
     )
     print("PASS an action without device_id goes to every box")
+
+    # A TV that is switched off neither holds up a call to every TV nor fills the log.
+    from custom_components.herald import client as herald_client
+
+    waits, client_timeout = [], herald_client.aiohttp.ClientTimeout
+
+    def record(**kw):
+        waits.append(kw.get("sock_connect"))
+        return client_timeout(**kw)
+
+    async def call(name, **data):
+        waits.clear()
+        await hass.services.async_call("herald", name, data, blocking=True)
+
+    silent = await hass.loop.create_server(asyncio.Protocol, "127.0.0.1", 0)  # takes the connection, never answers
+    services_log = "custom_components.herald.services"
+    log = unittest.TestCase()
+    with patch.object(y, "last_update_success", False), patch.object(herald_client.aiohttp, "ClientTimeout", side_effect=record), \
+         patch.object(y.client, "base", y.client.base.with_port(silent.sockets[0].getsockname()[1])):
+        for name, data in (("show_card", {"title": "One TV is off"}), ("set_chip", {"id": "one_off", "text": "Off"}),
+                           ("clear_chip", {"id": "one_off"})):
+            start = time.monotonic()
+            with log.assertNoLogs(services_log, "WARNING"):
+                await call(name, **data)
+            assert time.monotonic() - start < 3, f"{name} waited {time.monotonic() - start:.1f} s for a TV that is off"
+            assert herald_client.OFFLINE_CONNECT_SECONDS in waits and None in waits, waits
+        assert last(a, "cards")["title"] == "One TV is off"
+        reply = await action(hass, "clear_chip", id="one_off")
+        assert reply[x.device_id]["ok"] and reply[y.device_id]["error"] == "connection timed out", reply
+        # A failure on a TV that is on still shows in the log.
+        a.next["DELETE", "chips/one_off"] = (500, {"ok": False})
+        with log.assertRaises(ServiceValidationError):
+            await call("clear_chip", id="one_off")
+        # A call that names the TV waits as long as before, and so do tasks that outlive a call to every TV.
+        silent.close()
+        with log.assertRaises(ServiceValidationError):
+            await call("clear_chip", id="one_off", device_id=[y.device_id])
+        assert waits and set(waits) == {None}, waits
+    b.next["DELETE", "chips/one_off"] = (500, {"ok": False})
+    with log.assertLogs(services_log, "WARNING"):
+        await call("clear_chip", id="one_off")
+    with herald_client.CallToAll():
+        assert herald_client.CallToAll.running()
+        outlives = asyncio.create_task(asyncio.sleep(0.05, None))
+        later = asyncio.create_task(outlive(outlives, herald_client.CallToAll.running))
+    assert await later is False and not herald_client.CallToAll.running()
+    print("PASS a TV that is off neither holds up a call to every TV nor fills the log")
     for ids in ([], ["unknown"], [x.device_id, "unknown"]):
         try:
             await action(hass, "stop", device_id=ids)
@@ -3437,6 +3490,21 @@ async def exercise(hass, a, b, root):
     assert web_post["height"] == 340 and web_post["zoom"] == 90
     bad_lp = await east("show_card", title="Bad", web={"lovelace_path": "no-slash"})
     assert not bad_lp["ok"] and "start with /" in bad_lp["error"]
+    # A TV without a web engine gets a clear answer, and nothing is sent to it.
+    web_posts = len(a.seen("POST", "cards"))
+    x.data["webview_available"] = False
+    no_web = await east("show_card", title="Weather", web={"url": "https://example.com/"})
+    assert not no_web["ok"] and "can’t show web pages" in no_web["error"], no_web
+    x.data["webview_available"] = True
+    assert (await east("show_card", title="Weather", web={"url": "https://example.com/"}))["ok"]
+    x.data.pop("webview_available")
+    # Without a local address the cloud one is never used: it always ends at a sign-in page.
+    from homeassistant.helpers.network import NoURLAvailableError
+    with patch("custom_components.herald.services.get_url", side_effect=NoURLAvailableError) as local_url:
+        no_url = await east("show_card", title="Weather", web={"lovelace_path": "/lovelace/weather"})
+    assert not no_url["ok"] and "Home Assistant URL" in no_url["error"], no_url
+    assert local_url.call_args.kwargs == {"prefer_external": False, "allow_cloud": False}, local_url.call_args
+    assert len(a.seen("POST", "cards")) == web_posts + 1
     for surf in ("sweep", "radial"):
         assert (await east("show_card", title=f"Surf {surf}", style={"surface": surf}))["ok"]
         assert a.seen("POST", "cards")[-1]["style"]["surface"] == surf

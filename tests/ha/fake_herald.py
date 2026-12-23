@@ -242,6 +242,7 @@ class FakeHerald:
             "animated_gif_v1": True,
             "focus_ring_v1": True,
             "chip_alt_v1": True,
+            "chip_lit_v1": True,
             "tv_state_v1": True,
             "tv_control_v1": True,
             "remote_pairing_v1": not plain,
@@ -419,6 +420,7 @@ class FakeHerald:
             "events": {"GET"},
             "buttons/confirm": {"POST"},
             "buttons/reply": {"POST"},
+            "monitors/focus": {"POST"},
             "monitors": {"POST"},
             "tours": {"GET"} if self.flags.get("tours_v1") else None,
             "tours/run": {"POST"} if self.flags.get("tours_v1") else None,
@@ -461,6 +463,8 @@ class FakeHerald:
                 "chips": {"DELETE", "PUT"},
                 "webrtc": {"GET", "POST"},
             }.get(group)
+        if allowed is None and group == "monitors" and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/focus", key):
+            allowed = {"POST"}
         if allowed is None and group == "monitors" and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/select", key):
             allowed = {"POST"} if self.flags.get("monitor_select_v1") else None
         if allowed is None and group == "monitors" and re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}/motion", key):
@@ -895,6 +899,11 @@ class FakeHerald:
                 return fail(404, "unknown monitor")
             self.motion[mid] = {**(previous or {}), **body}
             return ok(id=mid, state="showing", stream_index=body["index"])
+        if group == "monitors" and (key == "focus" or key.endswith("/focus")) and method == "POST":
+            mid = key.rpartition("/")[0] or next(reversed(self.cards), "")
+            if self.cards.get(mid, {}).get("state") != "showing":
+                return fail(409, "monitor unavailable")
+            return ok(id=mid, category="camera", state="showing")
         if group == "monitors" and key.endswith("/select") and method == "POST":
             if not self.flags.get("pro", True):
                 return fail(402, "Herald Pro required for switching monitor feeds (https://herald.tbrkr.co)")
@@ -1045,7 +1054,7 @@ class FakeHerald:
                 return ok(found=self.cards.pop(key, None) is not None)
             if key not in self.cards:
                 return fail(404, "unknown card")
-            return ok(**self.cards[key], reason=None, button=None)
+            return ok(**{"reason": None, "button": None, **self.cards[key]})
         if path == "buttons/reply" and method == "POST":
             if not self.flags.get("shared_replies_v1"):
                 return fail(404, "unknown")

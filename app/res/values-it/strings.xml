@@ -230,6 +230,7 @@
     <string name="view_night">Notte</string>
     <string name="view_exit">Esci da Ospite</string>
     <string name="view_hide">Nascondi avvisi privati</string>
+    <string name="view_mode">Modalità: %1$s</string>
     <string name="view_manual">Manuale</string>
     <string name="view_default">Predefinito</string>
     <string name="view_rule">Regola</string>

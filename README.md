@@ -49,9 +49,9 @@ Try “Dinner’s ready” with **On my way** as a reply. Select it with the TV 
 
 [![Open Herald in Home Assistant Marketplace or HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=iwinties&repository=herald&category=integration) [![Add Herald to Home Assistant](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=herald)
 
-### What’s new in 0.11.7
+### What’s new in 0.11.8
 
-Pairing any supported TV with Home Assistant is easier to follow: one screen for the address, one for the six-digit code, and a new code when the old one expires. The LG pairing screen (`0.2.7`) says which app its code is for and what to do next. The apps for Android TV and Fire TV (`0.11.7`) and Samsung (`0.4.2`) have no functional changes. [Release notes](CHANGELOG.md#0117)
+Get back to any camera on screen from the HUD, its Quick Controls tile or a remote key. Web cards show dashboards and any web page the same way on Android TV, Fire TV, Samsung (`0.4.3`) and LG (`0.2.8`). Samsung also gets two crash fixes. [Release notes](CHANGELOG.md#0118)
 
 <details>
 <summary>Which Android APK do I need for remote shortcuts?</summary>

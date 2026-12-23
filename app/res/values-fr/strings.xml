@@ -230,6 +230,7 @@
     <string name="view_night">Nuit</string>
     <string name="view_exit">Quitter le mode Invité</string>
     <string name="view_hide">Masquer les alertes privées</string>
+    <string name="view_mode">Mode : %1$s</string>
     <string name="view_manual">Manuel</string>
     <string name="view_default">Par défaut</string>
     <string name="view_rule">Règle</string>

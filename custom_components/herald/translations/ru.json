@@ -890,7 +890,7 @@
             },
             "data_description": {
               "quick_controls_style": "С помощью словаря YAML задайте стиль панели, дока или подсказок.",
-              "quick_controls_overrides": "Необязательный словарь YAML по entity_id (поддерживаются name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, preview_camera, crop, style)."
+              "quick_controls_overrides": "Необязательный словарь YAML по entity_id (поддерживаются name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
             }
           }
         },

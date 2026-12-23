@@ -8,6 +8,7 @@ import asyncio
 import os
 import sys
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from fake_herald import pair, run, until
 
@@ -104,6 +105,59 @@ def climate_tiles(tile):
     browse = tile("climate.a", "heat", us, pending_mode="off")
     assert browse["sublabel"] == "Off…" and browse["button"]["alt_hint"] == "Mode: Off" and browse["state"] == "on", browse
     print("PASS climate tiles show room, target, mode and action in °F and °C, with a range for heat_cool")
+
+
+def unlit_and_room_tiles(tile):
+    cool = {"current_temperature": 73, "temperature": 72, "min_temp": 60, "max_temp": 85, "target_temp_step": 1,
+            "hvac_modes": ["off", "cool", "fan_only"], "supported_features": 1 | 128 | 256}
+
+    def climate(state, action=None, override=None, **kw):
+        kw.setdefault("allow_unlit", True)
+        return tile("climate.a", state, {**cool, **({"hvac_action": action} if action else {})}, override, **kw)
+
+    # A thermostat that is on but not running keeps its state and slider, without the lit fill.
+    for action in ("idle", "off"):
+        waiting = climate("cool", action)
+        assert waiting["lit"] is False and waiting["state"] == "on", waiting
+        assert waiting["meter"]["value"] == 72 and waiting["button"]["step"] is True, waiting
+    for action in ("cooling", "fan", "drying", None):
+        assert "lit" not in climate("cool", action), action
+    assert "lit" not in climate("off", "off") and climate("off", "off")["state"] == "off"
+    # The owner's color belongs to a running thermostat too.
+    assert climate("cool", "idle", {"on_color": "#2C5877"})["lit"] is False
+    # Older TVs refuse a saved panel with an unknown field, and only Quick Controls tiles have a lit fill.
+    assert "lit" not in climate("cool", "idle", allow_unlit=False)
+    assert "lit" not in climate("cool", "idle", appearance="square")
+
+    # show_room_temp: false hides the reading everywhere, not only in the badge.
+    hidden = {"show_room_temp": False}
+    for kw in ({}, {"appearance": "square"}, {"appearance": "square", "allow_step": False}, {"appearance": "chip"}):
+        for state, action in (("cool", "cooling"), ("off", None)):
+            assert "73" in str(climate(state, action, **kw)), (kw, state)
+            got = climate(state, action, hidden, **kw)
+            assert "badge" not in got and "73" not in str(got), got
+    assert climate("cool", "idle", hidden)["sublabel"] == "Cool · Idle"
+    print("PASS an idle thermostat is not lit, and show_room_temp: false hides the room temperature everywhere")
+
+
+def light_tiles(tile):
+    def stepped(state, attrs, override=None, **kw):
+        got = tile("light.a", state, attrs, override, **kw)
+        assert ("meter" in got) == ("step" in got["button"]) == (got.get("indicator") == "level"), got
+        return "meter" in got
+
+    remote = {"supported_color_modes": ["color_temp"], "brightness": None, "color_temp_kelvin": 3000}
+    assert not stepped("on", remote), "a light that reports no brightness while on cannot be dimmed"
+    assert stepped("off", remote), "every light reports no brightness while off"
+    assert not stepped("off", remote, light_reports_brightness=False)
+    assert stepped("off", remote, light_reports_brightness=True)
+    assert stepped("on", {**remote, "brightness": 128}, light_reports_brightness=False)
+    assert stepped("on", remote, {"step": 5}), "a step size chosen by the owner wins"
+    assert "meter" not in tile("light.a", "on", {**remote, "brightness": 128}, {"step": False})
+    # A light that lists brightness may report it late. One that lists only on and off never dims.
+    assert stepped("on", {"supported_color_modes": ["brightness"], "brightness": None})
+    assert not stepped("on", {"supported_color_modes": ["onoff"]}, {"step": 5})
+    print("PASS brightness arrows appear only on lights that can dim")
 
 
 def media_tiles(tile):
@@ -239,6 +293,8 @@ async def exercise(hass, a, b, root):
 
     tile = tiles()
     climate_tiles(tile)
+    unlit_and_room_tiles(tile)
+    light_tiles(tile)
     media_tiles(tile)
     cover_tiles(tile)
 
@@ -623,6 +679,85 @@ async def exercise(hass, a, b, root):
     await press("cover.shutter", "step_down")
     await until(lambda: calls[-1] == ("Shutter", "close"))
     print("PASS covers open, close and stop through Home Assistant, and a garage door never moves without its own press")
+
+    # --- An idle thermostat is sent unlit to TVs that support it.
+    from homeassistant.components.climate import HVACAction
+
+    thermostat._attr_hvac_action = HVACAction.IDLE
+    thermostat.async_write_ha_state()
+    await until(lambda: chip("climate.hall").get("lit") is False)
+    a.flags["chip_lit_v1"] = False
+    await box.async_refresh()
+    await controls.async_sync_all(force=True)
+    assert "lit" not in chip("climate.hall") and chip("climate.hall")["state"] == "on", chip("climate.hall")
+    a.flags["chip_lit_v1"] = True
+    await box.async_refresh()
+    await controls.async_sync_all(force=True)
+    assert chip("climate.hall")["lit"] is False
+    thermostat._attr_hvac_action = None
+    thermostat.async_write_ha_state()
+    await until(lambda: "lit" not in chip("climate.hall"))
+
+    # --- A light that never reports a brightness loses its arrows once it has been on, also while off.
+    remote = {"supported_color_modes": ["color_temp"], "brightness": None}
+    hass.states.async_set("light.sconces", "off", remote)
+    saved = dict(entry.options)
+    hass.config_entries.async_update_entry(entry, options={**saved, "quick_controls": [*entities, "light.sconces", "camera.porch"]})
+    await until(lambda: qc.chip_id_for("light.sconces") in a.chips and qc.chip_id_for("camera.porch") in a.chips)
+    assert chip("light.sconces")["button"]["step"] is True
+    hass.states.async_set("light.sconces", "on", remote)
+    await until(lambda: "step" not in chip("light.sconces")["button"])
+    assert await press("light.sconces", "step_up") is False and "light.sconces" not in controls._step_pending
+    hass.states.async_set("light.sconces", "off", remote)
+    await until(lambda: chip("light.sconces")["state"] == "off")
+    assert "step" not in chip("light.sconces")["button"] and "meter" not in chip("light.sconces"), chip("light.sconces")
+    print("PASS idle thermostats and lights without brightness reach the TV with honest tiles")
+
+    # --- A camera tile opens in the owner's Look and for the owner's time.
+    hass.states.async_set("camera.porch", "idle", {})
+    await until(lambda: chip("camera.porch").get("button", {}).get("id") == "show")
+
+    async def opened(override, pro=True):
+        reply = (True, {box.device_id: {"ok": True, "state": "showing"}})
+        controls._overrides = {**controls._overrides, "camera.porch": qc.normalize_overrides({"camera.porch": override}).get("camera.porch", {})}
+        with patch.object(controls, "_call_service_response", AsyncMock(return_value=reply)) as show, \
+             patch.object(controls, "_qc_camera_showing", AsyncMock(return_value=False)), \
+             patch.object(controls, "_is_pro", return_value=pro):
+            assert await press("camera.porch", "show") is True
+        assert show.await_args.args[:2] == ("herald", "show_monitor")
+        return show.await_args.args[2]
+
+    plain = await opened({})
+    assert plain["look"] == "viewport" and "style" not in plain, plain
+    # The tile's own Look stays on the tile.
+    assert (await opened({"look": "ember"}))["look"] == "viewport"
+    chosen = await opened({"camera_look": "ember", "camera_close_after": 120})
+    assert chosen["look"] == "ember" and chosen["style"] == {"sticky_cap": 120}, chosen
+    assert (await opened({"camera_look": "glass"}, pro=False))["look"] == "glass"
+    assert (await opened({"camera_look": "ember"}, pro=False))["look"] == "viewport", "a Pro Look must not stop the camera on Free"
+    for bad in (5, 59, 86401, 90.5, -1, "120", True, None):
+        assert "style" not in await opened({"camera_close_after": bad}), bad
+    assert "style" not in await opened({"camera_close_after": 0})
+    assert not qc.find_unknown_override_keys({"camera.porch": {"camera_look": "ember", "camera_close_after": 60}})
+
+    # A Look that was deleted on the TV falls back once. An unreachable TV gets no second try.
+    for showing, tried in ((False, ["my-look", "viewport"]), (None, ["my-look"])):
+        looks = []
+
+        async def monitor(_domain, _service, data):
+            looks.append(data["look"])
+            return data["look"] == "viewport", {box.device_id: {"ok": True, "state": "showing"}}
+
+        controls._open_camera = controls._open_camera_state = None
+        controls._overrides = {**controls._overrides, "camera.porch": {"camera_look": "my-look"}}
+        with patch.object(controls, "_call_service_response", monitor), \
+             patch.object(controls, "_qc_camera_showing", AsyncMock(return_value=showing)):
+            assert await press("camera.porch", "show") is (showing is False)
+        assert looks == tried, looks
+    controls._open_camera = controls._open_camera_state = None
+    hass.config_entries.async_update_entry(entry, options=saved)
+    await until(lambda: qc.chip_id_for("camera.porch") not in a.chips)
+    print("PASS camera tiles open in the chosen Look and close after the chosen time")
 
     # --- Older TVs and Free keep working without the second pair of arrows.
     speaker._attr_supported_features = Speaker.F.PLAY | Speaker.F.PAUSE | Speaker.F.NEXT_TRACK | Speaker.F.VOLUME_SET

@@ -642,7 +642,7 @@ data:
 
 ## Float a Home Assistant Lovelace view over TV (Herald Pro)
 
-Show a Home Assistant dashboard over your program. The TV’s WebView opens without Home Assistant credentials. Limit the `trusted_networks` login bypass to the TV’s local IP address. Omit `title` for a frameless card.
+Show a Home Assistant dashboard over your program. The TV’s WebView opens without Home Assistant credentials. Limit the `trusted_networks` login bypass to the TV’s local IP address. Omit `title` for a frameless card. `?kiosk` hides Home Assistant’s header and sidebar if you have the [Kiosk Mode](https://github.com/NemesisRE/kiosk-mode) plugin from HACS. Without it, leave `?kiosk` out. To show another page, use `url: https://…` instead of `lovelace_path`. [What web cards can do](../docs/API.md#web-cards)
 
 ```yaml
 action: herald.show_card

@@ -5,6 +5,7 @@ import errno
 import json
 import socket
 import re
+from contextvars import ContextVar
 
 import aiohttp
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -170,7 +171,35 @@ class AnnouncementPayload(aiohttp.payload.JsonPayload):
         self.sent = True
 
 
+class CallToAll:
+    """Marks the requests of one call that names no TV. Tasks started by the call copy the marker, so it ends here."""
+
+    current = ContextVar("herald_call_to_all", default=None)
+
+    def __enter__(self):
+        self.active = True
+        self._token = self.current.set(self)
+        return self
+
+    def __exit__(self, *_):
+        self.active = False
+        self.current.reset(self._token)
+
+    @classmethod
+    def running(cls):
+        call = cls.current.get()
+        return call is not None and call.active
+
+
+# How long a call to every TV waits for one that Home Assistant already lists as unavailable. An awake
+# TV on the network connects well within this. Calls that name the TV and status checks wait longer.
+OFFLINE_CONNECT_SECONDS = 1
+
+
 class HeraldClient:
+    # The coordinator keeps this current. It only shortens the wait in a CallToAll.
+    offline = False
+
     def __init__(self, hass, host, port, token=None, pin=None):
         if not re.fullmatch(r"[a-zA-Z0-9:.%_-]+", host):
             raise ApiError()
@@ -220,7 +249,10 @@ class HeraldClient:
                 headers=headers,
                 ssl=self.fingerprint or False,
                 allow_redirects=False,
-                timeout=aiohttp.ClientTimeout(total=deadline),
+                timeout=aiohttp.ClientTimeout(
+                    total=deadline,
+                    sock_connect=OFFLINE_CONNECT_SECONDS if self.offline and CallToAll.running() else None,
+                ),
                 **kwargs,
             ) as response:
                 if path in ("diagnostics", "diagnostics/probe"):

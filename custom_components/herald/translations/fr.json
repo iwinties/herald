@@ -890,7 +890,7 @@
             },
             "data_description": {
               "quick_controls_style": "Utilisez une table YAML pour le style de la barre, du dock ou des infobulles.",
-              "quick_controls_overrides": "Table YAML facultative par entity_id (clés prises en charge name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, preview_camera, crop, style)."
+              "quick_controls_overrides": "Table YAML facultative par entity_id (clés prises en charge name, icon, icon_on, icon_off, icon_animation, tile_size, on_color, show_room_temp, color, look, variant, step, meter_style, meter_color, confirm, confirm_label, tap_service, tap_data, tap_target, tap_label, muted, expanded, camera_look, camera_close_after, preview_camera, crop, style)."
             }
           }
         },

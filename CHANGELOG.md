@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.11.8
+
+<!-- release:v0.11.8 -->
+### Get back to your cameras, and web pages on every TV
+
+**All TVs**
+
+- **You can always get back to a camera on screen.** Open the HUD and press toward it, press its Quick Controls tile, or use a remote key set to **Focus monitor**. **Back** on a small camera gives the remote back to your program. [How it works](https://github.com/iwinties/herald/blob/v0.11.8/docs/SETUP.md#focus-a-camera-monitor-with-the-remote)
+- **The HUD is easier to follow.** Arrows go to the nearest control and one bold ring marks it. A filled tile now only means that the device is on.
+- **Web cards (Pro) show dashboards and any web page the same way on every TV.** If a page can’t open, the card says why. [Web cards](https://github.com/iwinties/herald/blob/v0.11.8/docs/API.md#web-cards)
+- **Quick Controls.** Give a camera tile its own [Look and time limit](https://github.com/iwinties/herald/blob/v0.11.8/docs/QUICK_CONTROLS.md). Thermostat tiles light up only while heating, cooling, drying or running the fan. Lights that can’t dim no longer show brightness arrows.
+
+**Samsung `0.4.3`**
+
+- Web cards now open on Tizen 9 and later. They used to stay empty.
+- Fixed two crashes: when a card or panel needed a new window on Tizen 9 and later, and when a WebRTC camera closed on Tizen 10.
+- The pairing screen names the app its code is for and shows the time left. Text on lit tiles is readable in Looks with their own artwork.
+
+**LG `0.2.8`** · A camera in the corner no longer takes the remote from your program. Camera tours can be reached from the HUD.
+
+**Changed** · Pressing the tile of an open camera now goes to it instead of closing it. Choose **Dismiss** to close it.
+
+**Updating** · Update the Home Assistant integration to `0.11.8` and restart Home Assistant. Daily automatic TV updates are on by default for eligible TVs and can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.11.8/docs/SETUP.md#automatic-tv-updates)). Google Play gets this version later. Installers stay on `0.1.3` for Samsung and `0.1.8` for LG.
+
+**Testing scope.** Automated tests passed. We also checked the remote and web cards on Android TV and Samsung emulators, and LG in a browser. We have not tested this release on a physical TV.
+<!-- /release -->
+
 ## 0.11.7
 
 <!-- release:v0.11.7 -->

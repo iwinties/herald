@@ -1,0 +1,118 @@
+{
+  "about": "One set of rules for web cards on every receiver. check_web_card.py is the reference.",
+  "navigation": {
+    "rules": [
+      "stay: same scheme, host and port as the site the card is on, or about:blank",
+      "move: the site becomes the target. http to https on the same host at any time; any other site only while the first page loads",
+      "block: everything else, always including anything but http(s), https to http, and a public site to a private address"
+    ],
+    "first_page": "The first page has loaded when a page has finished and stays for half a second, or 10 seconds after it answered. Sign-in pages finish and move on at once, also to a page of their own site that takes its time.",
+    "app_links": "A page that tries to open an app (intent://, tel:) is still a page: the try is ignored. A server that sends the visitor there has no page, so the card says it moved.",
+    "download": "No file is ever saved. A first page that is a download says This page didn’t load. A page that is shown and starts a download stays.",
+    "private_hosts": "localhost, a name without a dot, .local .lan .home .internal .home.arpa, 0/8 10/8 172.16/12 192.168/16 127/8 169.254/16 100.64/10, :: ::1 fc00::/7 fe80::/10 and IPv4 addresses written as IPv6",
+    "cases": [
+      ["http://ha.local:8123/lovelace/tv", "http://ha.local:8123/auth/authorize?x=1", true, "stay"],
+      ["http://ha.local:8123/lovelace/tv", "http://ha.local:8123/lovelace/tv", false, "stay"],
+      ["https://example.com/a", "https://EXAMPLE.com:443/b", false, "stay"],
+      ["https://example.com/a", "about:blank", false, "stay"],
+      ["http://example.com/", "https://example.com/", true, "move"],
+      ["http://example.com/", "https://example.com/", false, "move"],
+      ["http://ha.local:8123/", "https://ha.local:8123/", false, "move"],
+      ["https://example.com/", "https://www.example.com/", true, "move"],
+      ["https://example.com/", "https://www.example.com/", false, "block"],
+      ["https://example.com/", "https://other.example.org/x", true, "move"],
+      ["https://example.com/", "https://other.example.org/x", false, "block"],
+      ["https://example.com/", "http://example.com/", true, "block"],
+      ["https://example.com/", "http://other.example.org/", true, "block"],
+      ["http://example.com/", "http://other.example.org/", true, "move"],
+      ["http://example.com/", "http://10.0.0.5/", true, "block"],
+      ["https://example.com/", "https://10.0.0.5/", true, "block"],
+      ["https://example.com/", "https://printer/", true, "block"],
+      ["https://example.com/", "https://nas.lan/", true, "block"],
+      ["https://example.com/", "https://172.20.0.1/", true, "block"],
+      ["https://example.com/", "https://172.32.0.1/", true, "move"],
+      ["https://example.com/", "https://100.64.0.1/", true, "block"],
+      ["https://example.com/", "https://100.128.0.1/", true, "move"],
+      ["https://example.com/", "https://[fd00::1]/", true, "block"],
+      ["https://example.com/", "https://[2001:db8::1]/", true, "move"],
+      ["http://example.com/", "http://0.0.0.0:8080/", true, "block"],
+      ["http://example.com/", "http://[::]:8080/", true, "block"],
+      ["http://example.com/", "http://[::ffff:c0a8:104]/", true, "block"],
+      ["http://example.com/", "http://ha.local./", true, "block"],
+      ["http://10.0.0.5/", "http://10.0.0.6/", true, "move"],
+      ["http://10.0.0.5/", "https://example.com/", true, "move"],
+      ["http://10.0.0.5/", "http://10.0.0.5:8080/", false, "block"],
+      ["https://example.com/", "intent://scan/#Intent;end", true, "block"],
+      ["https://example.com/", "file:///etc/hosts", true, "block"],
+      ["https://example.com/", "javascript:alert(1)", true, "block"]
+    ]
+  },
+  "scale": {
+    "rule": "Every TV lays the page out as if the screen were 960 CSS pixels wide: one CSS pixel is screen_width / 960 * zoom / 100 screen pixels.",
+    "cases": [[1920, 100, 2.0], [1920, 95, 1.9], [1920, 50, 1.0], [1920, 200, 4.0], [1280, 100, 1.3333], [3840, 100, 4.0]]
+  },
+  "height": {
+    "rule": "A set height is in pixels of a 1080-line screen, at least 120 px and at most 78 % of the screen. Height 0 starts at 320 and follows the page between 120 and 72 % of the screen. A result of 10 CSS pixels or less, or a change under 6 px, is ignored.",
+    "measure_at_ms": [100, 400, 1000, 2000, 3000, 5000, 8000, 12000, 20000, 30000],
+    "start": [
+      [0, 1080, 320], [120, 1080, 120], [420, 1080, 420], [900, 1080, 842], [0, 720, 213], [900, 720, 561], [120, 720, 120], [0, 2160, 640]
+    ],
+    "measured": [
+      [300, 2.0, 1080, 320, 600], [500, 2.0, 1080, 320, 778], [20, 2.0, 1080, 320, 120], [10, 2.0, 1080, 320, 320],
+      [162, 2.0, 1080, 320, 320], [163, 2.0, 1080, 320, 326], [159.7, 2.0, 1080, 400, 320], [160, 1.3333, 720, 213, 213]
+    ],
+    "script": "(function(){var b=document.body,e=document.documentElement;if(!b||!e)return 0;var h=Math.max(b.scrollHeight,e.scrollHeight);var c=b.lastElementChild;if(c){var r=c.getBoundingClientRect();var pb=parseFloat(getComputedStyle(b).paddingBottom)||0;if(r.bottom>0){var content=Math.ceil(r.bottom+pb);h=(h<=window.innerHeight+2)?content:Math.max(h,content);}}return Math.ceil(h);})()"
+  },
+  "live": {
+    "rule": "One page is live at a time: the web card that arrived last. The others say so and come back when it leaves.",
+    "cases": [
+      [[["a", 1]], "a"],
+      [[["a", 1], ["b", 2]], "b"],
+      [[["b", 2], ["a", 1]], "b"],
+      [[["a", 5], ["b", 2]], "a"],
+      [[], null]
+    ]
+  },
+  "reload": {
+    "rule": "A card that changes keeps its page unless url, height mode, zoom or interactive changes. Moving between buttons, expanding, stacking, window moves and font or Look changes never load it again.",
+    "cases": [
+      [{"url": "https://example.com/", "height": 0, "zoom": 100, "interactive": false}, {"url": "https://example.com/", "height": 0, "zoom": 100, "interactive": false}, false],
+      [{"url": "https://example.com/", "height": 0, "zoom": 100, "interactive": false}, {"url": "https://example.com/2", "height": 0, "zoom": 100, "interactive": false}, true],
+      [{"url": "https://example.com/", "height": 0, "zoom": 100, "interactive": false}, {"url": "https://example.com/", "height": 0, "zoom": 90, "interactive": false}, true],
+      [{"url": "https://example.com/", "height": 300, "zoom": 100, "interactive": false}, {"url": "https://example.com/", "height": 400, "zoom": 100, "interactive": false}, false],
+      [{"url": "https://example.com/", "height": 300, "zoom": 100, "interactive": false}, {"url": "https://example.com/", "height": 0, "zoom": 100, "interactive": false}, true],
+      [{"url": "https://example.com/", "height": 0, "zoom": 100, "interactive": false}, {"url": "https://example.com/", "height": 0, "zoom": 100, "interactive": true}, true]
+    ]
+  },
+  "header": {
+    "rule": "Without a title, message, sender, metrics or buttons the page starts at the top of the card.",
+    "fields": ["message_only", "label", "title", "message", "from", "metrics", "buttons", "hidden"],
+    "cases": [
+      [false, "none", "", "", "", false, false, true],
+      [false, "none", " ", " ", " ", false, false, true],
+      [false, "category", "", "", "", false, false, false],
+      [true, "category", "", "", "", false, false, true],
+      [false, "none", "Weather", "", "", false, false, false],
+      [false, "none", "", "Rain at 5", "", false, false, false],
+      [false, "none", "", "", "Home Assistant", false, false, false],
+      [false, "none", "", "", "", true, false, false],
+      [false, "none", "", "", "", false, true, false]
+    ]
+  },
+  "messages": {
+    "rule": "The box shows one of these lines, centered, instead of a blank page or the browser's own error page. {host} has no port.",
+    "cases": [
+      ["loading", null, "Loading…"],
+      ["unreachable", null, "Can’t reach {host}"],
+      ["certificate", null, "{host} has a certificate this TV doesn’t trust"],
+      ["status", 401, "{host} needs a sign-in"],
+      ["status", 403, "{host} needs a sign-in"],
+      ["status", 404, "This page didn’t load (404)"],
+      ["status", 502, "This page didn’t load (502)"],
+      ["moved", null, "This page moved to another site"],
+      ["paused", null, "Paused while another page is open"],
+      ["crashed", null, "This page stopped"],
+      ["unsupported", null, "This TV can’t show web pages"]
+    ]
+  }
+}

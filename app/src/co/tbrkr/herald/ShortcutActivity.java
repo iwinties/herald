@@ -26,8 +26,7 @@ public final class ShortcutActivity extends Activity {
                     service.toggleHud();
                     break;
                 case FOCUS_MONITOR:
-                    CardSpec parked = service.parkedMonitor();
-                    if (parked != null) service.focusParkedMonitor(parked);
+                    service.cameraKey();
                     break;
                 default:
                     break;

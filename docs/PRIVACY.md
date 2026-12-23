@@ -146,7 +146,7 @@ Herald sends other data only to paired clients and the Home Assistant, MQTT, ntf
 
 - An MQTT broker can receive identifiers, state and events, including remote button events (`remote.key`). You can use MQTT with or without TLS.
 - An ntfy server receives the requested topic names and any access token you set. Private addresses can use HTTP.
-- Servers for images, audio, video and dashboard cards see the TV’s requests and connection. This includes `web` URLs and resources a page loads in Android WebView. Media and web URLs may use unencrypted HTTP.
+- Servers for images, audio, video and dashboard cards see the TV’s requests and connection. This includes `web` URLs, on any site you choose, and everything those pages load in the TV’s web engine. Media and web URLs may use unencrypted HTTP.
 - The optional TvOverlay input uses plain HTTP and a sender allowlist. Allowed senders can read this TV’s name, ID, Herald version, screen state and [a few display settings](COMPAT.md#status).
 
 Servers may be outside your network. Their operators control access and retention.
@@ -248,6 +248,12 @@ Herald saves which Free limits apply to this installation in a local file. It co
 A separate local file holds the time of first qualifying use, the last qualifying date, a count capped at three days, the last reminder time and month, the next demo and your opt-out. It contains no alert text, camera details or device identifiers. Neither file is uploaded. The website does not learn when a reminder appeared or which sample you tried.
 
 On Free, an optional demo can appear when you open TV settings after real cards, cameras or controls appeared on three different dates and at least seven days have passed since the first use. It appears at most once per calendar month and at least 30 days apart. **Continue Free** has initial focus. Choose **Don’t remind me** to turn it off until you enable reminders again in settings. Paid TVs skip automatic reminders. There are no sales prompts over alerts, playback, camera views or remote actions.
+
+### Web cards
+
+A web card opens the address you send, from the TV. That site sees your network address, like for any browser, and can store cookies and data in the TV’s web engine. Herald doesn’t share your browser’s sign-ins with it and sends nothing about the page to Herald’s website.
+
+On LG, each site gets its own local port on the TV, so a page finds its saved data again. Herald saves that list with a hash of each site’s address, not the address itself, and keeps cookies only in memory until it restarts. The list is stored with Herald’s settings on the TV.
 
 ### Viewing modes, panels and tours
 

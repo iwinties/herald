@@ -398,6 +398,9 @@ final class SurfaceStyle {
         return withAlpha(ringRgb, ringAlpha);
     }
 
+    /** The ring a focused chip, tile or camera wears in the HUD: bold enough to find from the sofa. */
+    static String hudFocusRing(Object focusRing) { return "large".equals(focusRing) ? "large" : "strong"; }
+
     /** Focus ring stroke width in px for a card button, chip, or Close HUD button. */
     static int focusStrokePx(String focusRing, int screenHeight, int basePx) {
         if ("strong".equals(focusRing)) return Math.max(basePx + 2, Math.round(screenHeight * .0050f));

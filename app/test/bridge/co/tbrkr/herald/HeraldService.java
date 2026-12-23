@@ -90,5 +90,9 @@ public final class HeraldService {
         return true;
     }
 
+    void cameraKey() {
+        if (!focusParkedMonitorById(parkedKey)) openHud();
+    }
+
     EventLog events() { return events; }
 }

@@ -230,6 +230,7 @@
     <string name="view_night">Ночь</string>
     <string name="view_exit">Выйти из гостевого режима</string>
     <string name="view_hide">Скрыть личные оповещения</string>
+    <string name="view_mode">Режим: %1$s</string>
     <string name="view_manual">Вручную</string>
     <string name="view_default">По умолчанию</string>
     <string name="view_rule">Правило</string>

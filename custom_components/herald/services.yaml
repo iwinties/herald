@@ -193,12 +193,12 @@ show_card:
             object: {}
         web:
           name: Dashboard or web card (Herald Pro)
-          description: Show a web page (url) or Home Assistant dashboard (lovelace_path starting with /). You can set height, zoom and interactive. Leave video empty.
+          description: Show any web page (url) or a Home Assistant dashboard (lovelace_path starting with /). The page must open without a sign-in. You can set height, zoom and interactive. Leave video empty.
           selector:
             object:
               fields:
                 url: {label: "Page URL (http/https)", selector: {text: {}}}
-                lovelace_path: {label: "Dashboard path (such as /lovelace/weather?kiosk). Requires local trusted-network login.", selector: {text: {}}}
+                lovelace_path: {label: "Dashboard path, such as /lovelace/weather. Needs a trusted-network login for the TV.", selector: {text: {}}}
                 height: {label: "Height in 1080p pixels (120–900 or 0 to fit)", selector: {number: {min: 0, max: 900, step: 10, mode: box}}}
                 zoom: {label: Zoom (%), selector: {number: {min: 50, max: 200, step: 5, mode: box}}}
                 interactive: {label: Allow touch or pointer input, selector: {boolean: {}}}

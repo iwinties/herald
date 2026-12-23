@@ -9,16 +9,23 @@ name: Herald CI
 
 permissions:
   contents: read
+  # Lets pro-worker/test/smoke-needed.py find the newest green run of this workflow.
+  actions: read
 
+# A pull request keeps one live run: a newer push to it cancels the run it supersedes.
+# A push to a branch is never cancelled once it runs. A newer push waits for the running one
+# and replaces an older push that is still waiting, so a burst of pushes tests the first and the
+# newest, and the newest contains the rest. When every push cancelled the run in flight, most
+# commits on a busy day never got a result.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
     # CI_RUNS_ON is a repository variable with a JSON label list. Unset, the job uses a GitHub-hosted runner.
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -46,9 +53,10 @@ jobs:
         run: HERALD_KEYS="$RUNNER_TEMP/keys" DOCKER=docker tools/build.sh
       - name: Run offline Home Assistant tests on the minimum and current versions
         run: |
+          # Four modules at a time: one at a time took 16 of the job's 45 minutes.
           for version in 2026.10.1 2026.12.2; do
             echo "Home Assistant $version"
-            DOCKER=docker HERALD_HA_VERSION="$version" tests/ha/run.sh
+            DOCKER=docker HERALD_HA_JOBS=4 HERALD_HA_VERSION="$version" tests/ha/run.sh
           done
       - name: Run Herald Worker and Studio tests
         if: ${{ hashFiles('pro-worker/test/worker.test.mjs') != '' }}
@@ -61,6 +69,21 @@ jobs:
           node --test webos/receiver/tests/*.test.js
           rm -rf webos/receiver/ui/dist
           bash webos/installer/build.sh
+      # The LG receiver's web cards, with local sites standing in for the web. A step of its own: the
+      # Studio browser suites below are skipped when only a receiver changed.
+      - name: Check LG web cards in a browser
+        if: ${{ hashFiles('webos/receiver/tests/verify_web_cards.py') != '' }}
+        shell: bash
+        run: |
+          export TMPDIR="$RUNNER_TEMP"
+          venv=$(mktemp -d)
+          trap 'rm -rf -- "$venv" webos/receiver/ui/dist' EXIT
+          python3 -m venv "$venv"
+          export PATH="$venv/bin:$PATH"
+          python -m pip install --only-binary=:all: playwright==1.66.0
+          python -m playwright install chromium
+          node webos/receiver/ui/build-look-engine.mjs
+          python webos/receiver/tests/verify_web_cards.py
       - name: Run Samsung Tizen receiver core tests
         if: ${{ hashFiles('tizen/receiver/tests/Herald.Receiver.Tests.csproj') != '' }}
         run: |
@@ -70,8 +93,19 @@ jobs:
           else
             echo "dotnet SDK not present on runner; skipping Tizen core test suite"
           fi
+      # The browser suites take longer than everything else together. They are skipped when no
+      # file they can read differs from the newest green run on this branch; the script holds
+      # the rule and answers `run` whenever it cannot tell.
+      - name: Check whether this push needs the Studio browser tests
+        id: scope
+        if: ${{ hashFiles('pro-worker/test/smoke-needed.py') != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          answer=$(python3 pro-worker/test/smoke-needed.py | grep -x -E 'browser=(run|skip)' | tail -n 1) || true
+          echo "${answer:-browser=run}" | tee -a "$GITHUB_OUTPUT"
       - name: Run Studio browser tests
-        if: ${{ hashFiles('pro-worker/test/*-smoke.py') != '' }}
+        if: ${{ hashFiles('pro-worker/test/*-smoke.py') != '' && steps.scope.outputs.browser != 'skip' }}
         shell: bash
         run: |
           export TMPDIR="$RUNNER_TEMP"
@@ -81,22 +115,10 @@ jobs:
           export PATH="$venv/bin:$PATH"
           python -m pip install --only-binary=:all: playwright==1.66.0 Pillow==13.0.0 zxing-cpp==3.2.2
           python -m playwright install chromium firefox webkit
-          run_browser_tests() {
-            export HERALD_STUDIO_BROWSER="$1"
-            for suite in pro-worker/test/*-smoke.py; do
-              echo "$1 $suite"
-              python "$suite" || return 1
-            done
-          }
-          # One engine at a time: three browsers in parallel on a shared
-          # self-hosted runner hit the 8.5 s Playwright waits under host load.
-          # Every engine still runs after a failure, so one red run reports
-          # all of them.
-          failed=0
-          for engine in chromium firefox webkit; do
-            run_browser_tests "$engine" || failed=1
-          done
-          exit "$failed"
+          # Three suites at a time, one engine after the other: one suite at a time took 25
+          # minutes. Three engines at once hit the suites' 8.5 s page waits on a busy runner,
+          # so the script runs a suite again alone before it counts a failure.
+          HERALD_SMOKE_JOBS=3 pro-worker/test/run-smoke.sh chromium firefox webkit
       - name: Remove temporary signing material
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/keys"

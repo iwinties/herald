@@ -42,7 +42,273 @@ public final class PureTest {
     static File testRoot;
     public static void main(String[] args) throws Exception {
         testRoot = Files.createTempDirectory("herald-fixtures").toFile();
-        try { panelTrace(); editorTrace(); placementTrace(); viewingTrace(); settingsShowcase(); usageReporter(); runTests(); } finally { deleteTree(testRoot); }
+        try { hudFocusTrace(); webCardRules(); focusReachTrace(); panelTrace(); editorTrace(); placementTrace(); viewingTrace(); settingsShowcase(); usageReporter(); runTests(); } finally { deleteTree(testRoot); }
+    }
+
+    private static int[] box(Object value) {
+        return ((List<?>)value).stream().mapToInt(n -> ((Number)n).intValue()).toArray();
+    }
+
+    /** The focus rules the Samsung and LG receivers follow too (tests/fixtures/check_hud_focus.py). */
+    @SuppressWarnings("unchecked")
+    private static void hudFocusTrace() throws Exception {
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> doc = Json.parse(Files.readString(new File(dir, "hud_focus_r1.json").toPath()));
+        int width = ((Number)doc.get("width")).intValue(), height = ((Number)doc.get("height")).intValue();
+        Map<String,Integer> keys = Map.of("up", KeyPolicy.UP, "down", KeyPolicy.DOWN, "left", KeyPolicy.LEFT, "right", KeyPolicy.RIGHT);
+        Map<String,List<HudNav.Target>> layouts = new LinkedHashMap<>();
+        Map<String,List<Map<String,Object>>> rows = new LinkedHashMap<>();
+        for (Map.Entry<String,Object> layout : ((Map<String,Object>)doc.get("layouts")).entrySet()) {
+            List<HudNav.Target> targets = new ArrayList<>();
+            List<Map<String,Object>> chips = new ArrayList<>();
+            for (Map<String,Object> t : (List<Map<String,Object>>)((Map<String,Object>)layout.getValue()).get("targets")) {
+                int[] at = box(t.get("rect"));
+                targets.add(new HudNav.Target((String)t.get("id"), (String)t.get("group"), at[0], at[1], at[2], at[3]));
+                Object quick = t.get("quick");
+                Map<String,Object> row = Json.fields("id", t.get("id"), "variant", quick == null ? "chip" : quick instanceof String ? quick : "quick_control",
+                        "button", Json.fields("id", "open", "label", "Open"));
+                // On a Free TV a Quick Control is a square tile with this source.
+                if (quick instanceof String) row.put("source", "quick_controls");
+                chips.add(row);
+            }
+            layouts.put(layout.getKey(), targets);
+            rows.put(layout.getKey(), chips);
+        }
+        int moves = 0;
+        for (Map<String,Object> m : (List<Map<String,Object>>)doc.get("moves")) {
+            List<HudNav.Target> targets = layouts.get(m.get("layout"));
+            HudNav.Target from = targets.stream().filter(t -> t.id.equals(m.get("from"))).findFirst().get();
+            HudNav.Target to = HudNav.move(targets, height, from, keys.get(m.get("key")),
+                    (Map<String,String>)m.getOrDefault("remembered", Map.of()));
+            eq(m.get("to"), (to == null ? from : to).id, m.get("layout") + " " + from.id + " " + m.get("key"));
+            moves++;
+        }
+        for (Map<String,Object> s : (List<Map<String,Object>>)doc.get("starts")) {
+            int first = ChipLayout.firstQuickControl(rows.get(s.get("layout")));
+            eq(s.get("to"), first < 0 ? null : rows.get(s.get("layout")).get(first).get("id"), "start " + s.get("layout"));
+        }
+        for (Map<String,Object> r : (List<Map<String,Object>>)doc.get("rows")) {
+            List<int[]> corners = new ArrayList<>(), cameras = new ArrayList<>();
+            for (Object corner : (List<?>)r.get("corners")) corners.add(box(corner));
+            for (Object camera : (List<?>)r.getOrDefault("cameras", List.of())) cameras.add(box(camera));
+            int[] want = ((List<?>)r.get("move")).stream().mapToInt(n -> ((Number)n).intValue()).toArray();
+            eq(java.util.Arrays.toString(want), java.util.Arrays.toString(HudNav.rowMove("top".equals(r.get("edge")),
+                    box(r.get("center")), corners, cameras, width, height)), "center row " + r);
+        }
+        for (Map<String,Object> b : (List<Map<String,Object>>)doc.get("bubbles"))
+            eq(((Number)b.get("move")).intValue(), HudNav.bubbleMove(box(b.get("bubble")), box(b.get("chip")), box(b.get("center")),
+                    width, height), "bubble " + b);
+        for (Map<String,Object> l : (List<Map<String,Object>>)doc.get("labels")) {
+            String mode = (String)l.get("mode");
+            eq(l.get("text"), HudNav.modeLabel("Mode: %1$s", mode.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + mode.substring(1),
+                    (String)l.get("source"), "Auto"), "mode label");
+        }
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("close_hint"))
+            eq(c.get("spots"), HudNav.closeSpots((List<String>)c.get("taken"), (List<String>)c.get("rows")), "close hint " + c);
+
+        Fake tv = new Fake();
+        tv.settings.put(at("display.clock_enabled", true));
+        tv.cards.setHud(true);
+        eq(null, tv.cards.hudCamera(), "an opened HUD starts on the chips");
+        tv.cards.setHud(false);
+
+        List<Map<String,Object>> column = rows.get("right_column");
+        eq(3, ChipLayout.resume(column, (String)column.get(3).get("id"), 1), "a camera that goes away gives focus back to the last chip");
+        eq(1, ChipLayout.resume(column, "gone", 1), "or to the start");
+
+        // Closing the HUD parks a camera the arrows visited, so the app below gets its keys back.
+        List<Object> feeds = List.of(Json.fields("name", "Gate", "snapshot", "http://10.0.0.5/g.jpg"), Json.fields("name", "Porch", "snapshot", "http://10.0.0.5/p.jpg"));
+        java.util.function.Function<String,Boolean> remoteOn = id -> tv.cards.focusOwner() != null && id.equals(tv.cards.focusOwner().id);
+        tv.cards.postMonitor(new MonitorSpec(Json.fields("id", "drive", "streams", feeds), tv.settings));
+        tv.cards.back(tv.cards.focusOwner(), 1000);
+        eq(null, tv.cards.focusOwner(), "a parked camera");
+        tv.cards.setHud(true);
+        tv.cards.focusMonitor("drive", true);
+        check(remoteOn.apply("drive"), "the arrows reach it");
+        tv.cards.setHud(false);
+        eq(null, tv.cards.focusOwner(), "closing the HUD parks it again");
+        tv.cards.setHud(true);
+        tv.cards.focusMonitor("drive", true);
+        eq("Gate", tv.cards.focusOwner().title, "first feed");
+        check(tv.cards.monitorDirection(tv.cards.focusOwner(), KeyPolicy.RIGHT), "past its buttons, Right switches feeds");
+        eq("Porch", tv.cards.focusOwner().title, "second feed");
+        check(!tv.cards.monitorDirection(tv.cards.focusOwner(), KeyPolicy.UP), "Up leads back out");
+        tv.cards.back(tv.cards.focusOwner(), 2000);
+        check(!tv.cards.hudOpen() && tv.cards.focusOwner() == null, "Back on a visited camera closes the HUD");
+
+        // One that fills the screen keeps the remote, whatever happens to the HUD: nothing else could shrink it.
+        long[] back = {2000};
+        for (String mode : List.of("pause", "close", "keep")) {
+            tv.settings.put(at("display.hud_on_card", mode));
+            tv.cards.setHud(true);
+            tv.cards.focusMonitor("drive", true);
+            tv.cards.press(tv.cards.focusOwner(), 0);
+            tv.cards.setHud(false);
+            check(remoteOn.apply("drive") && !tv.cards.canFocusMonitor("drive"), "an enlarged camera keeps the remote: " + mode);
+            tv.cards.back(tv.cards.focusOwner(), back[0] += 1000);
+            check(remoteOn.apply("drive") && tv.cards.canFocusMonitor("drive"), "Back shrinks it: " + mode);
+            tv.cards.back(tv.cards.focusOwner(), back[0] += 1000);
+            eq(null, tv.cards.focusOwner(), "and parks it: " + mode);
+        }
+
+        // hud_on_card keep: what arrives gets the remote, also right after the HUD opened.
+        tv.settings.put(at("display.hud_on_card", "keep"));
+        tv.cards.setHud(true);
+        tv.cards.postMonitor(new MonitorSpec(Json.fields("id", "bell", "streams", feeds), tv.settings));
+        check(tv.cards.hudOpen() && "bell".equals(tv.cards.hudCamera()), "a new camera gets the remote");
+        java.util.function.Supplier<Boolean> selected = () -> tv.cards.showing().stream().anyMatch(e -> e.spec.id.equals("bell") && e.controls);
+        check(selected.get(), "with its button selected, so the next arrow leads on");
+        tv.cards.postMonitor(new MonitorSpec(Json.fields("id", "bell", "streams", feeds), tv.settings));
+        check(selected.get(), "also after an update");
+        tv.cards.back(tv.cards.focusOwner(), back[0] += 1000);
+        check(tv.cards.hudOpen() && tv.cards.focusOwner() == null, "Back parks it beside the open HUD");
+        tv.cards.delete("bell");
+        tv.cards.postMonitor(new MonitorSpec(Json.fields("id", "bell", "streams", feeds,
+                "buttons", List.of(Json.fields("id", "unlock", "label", "Unlock", "action", "event"),
+                        Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), tv.settings));
+        check("bell".equals(tv.cards.hudCamera()) && !selected.get(), "a button that does something in the house is never selected by an arrival");
+        tv.cards.back(tv.cards.focusOwner(), back[0] += 1000);
+        tv.cards.setHud(false);
+
+        eq(false, tv.settings.chipFocusFill(null, Map.of()), "built-in Looks ring the focused chip");
+        eq(false, tv.settings.chipFocusFill("viewport", null), "a built-in Look with a bright on color too");
+        eq(true, tv.settings.chipFocusFill(null, Json.fields("chip_focus_background", "#FF0000")), "a chip's own focus fill stays");
+        eq("strong", SurfaceStyle.hudFocusRing("normal"), "normal draws as strong in the HUD");
+        eq("strong", SurfaceStyle.hudFocusRing(null), "no ring setting");
+        eq("large", SurfaceStyle.hudFocusRing("large"), "large stays large");
+        pass("HUD focus: " + moves + " shared moves, starts, center rows, mode labels and the focus look");
+    }
+
+    /** The web card rules the Samsung and LG receivers follow too (tests/fixtures/check_web_card.py). */
+    @SuppressWarnings("unchecked")
+    private static void webCardRules() throws Exception {
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> doc = Json.parse(Files.readString(new File(dir, "web_card_r1.json").toPath()));
+        java.util.function.BiFunction<String,String,List<List<Object>>> cases = (rule, key) ->
+                (List<List<Object>>)((Map<String,Object>)doc.get(rule)).get(key);
+        int n = 0;
+        for (List<Object> c : cases.apply("navigation", "cases")) {
+            eq(((String)c.get(3)).toUpperCase(java.util.Locale.ROOT),
+                    WebRules.navigate((String)c.get(0), (String)c.get(1), (Boolean)c.get(2)).name(), "navigation " + c);
+            n++;
+        }
+        for (List<Object> c : cases.apply("scale", "cases")) {
+            double scale = WebRules.scale(((Number)c.get(0)).intValue(), ((Number)c.get(1)).intValue());
+            check(Math.abs(scale - ((Number)c.get(2)).doubleValue()) < .001, "scale " + c + " got " + scale);
+            n++;
+        }
+        for (List<Object> c : cases.apply("height", "start")) {
+            eq(((Number)c.get(2)).intValue(), WebRules.startHeight(((Number)c.get(0)).intValue(), ((Number)c.get(1)).intValue()), "start height " + c);
+            n++;
+        }
+        for (List<Object> c : cases.apply("height", "measured")) {
+            eq(((Number)c.get(4)).intValue(), WebRules.measuredHeight(((Number)c.get(0)).doubleValue(), ((Number)c.get(1)).doubleValue(),
+                    ((Number)c.get(2)).intValue(), ((Number)c.get(3)).intValue()), "measured height " + c);
+            n++;
+        }
+        Map<String,Object> height = (Map<String,Object>)doc.get("height");
+        eq(java.util.Arrays.toString(box(height.get("measure_at_ms"))), java.util.Arrays.toString(WebRules.MEASURE_AT_MS), "measuring schedule");
+        eq(height.get("script"), WebRules.HEIGHT_SCRIPT, "measuring script");
+        for (List<Object> c : cases.apply("live", "cases")) {
+            Map<Long,Object> cards = new LinkedHashMap<>();
+            for (List<Object> card : (List<List<Object>>)c.get(0)) cards.put(((Number)card.get(1)).longValue(), card.get(0));
+            eq(c.get(1), cards.get(WebRules.live(cards.keySet())), "live page " + c);
+            n++;
+        }
+        for (List<Object> c : cases.apply("reload", "cases")) {
+            // The renderer compares what CardSpec made of the request.
+            eq(c.get(2), WebRules.reloads(CardSpec.webSpec(c.get(0)), CardSpec.webSpec(c.get(1))), "reload " + c);
+            n++;
+        }
+        for (List<Object> c : cases.apply("header", "cases")) {
+            eq(c.get(7), CardFrame.shouldHideWebHeader(true, (Boolean)c.get(0), c.get(1), (String)c.get(2), (String)c.get(3),
+                    (String)c.get(4), (Boolean)c.get(5), (Boolean)c.get(6)), "header " + c);
+            n++;
+        }
+        for (List<Object> c : cases.apply("messages", "cases")) {
+            eq(((String)c.get(2)).replace("{host}", "example.com"), WebRules.message((String)c.get(0),
+                    c.get(1) == null ? 0 : ((Number)c.get(1)).intValue(), WebRules.host("https://Example.com:8443/a?token=x")), "message " + c);
+            n++;
+        }
+
+        // What browsers send or accept, but java.net.URI does not.
+        eq(WebRules.Step.STAY, WebRules.navigate("http://ha.local:8123/", "http://ha.local:8123/a?q={b}|c", false), "an unescaped query");
+        eq(WebRules.Step.STAY, WebRules.navigate("http://my_box.lan/", "http://my_box.lan/a", false), "an underscore in a name");
+        eq("example.com", WebRules.host("https://user@example.com\\@ha.local/"), "a backslash ends the host, as in a browser");
+        eq(WebRules.Step.BLOCK, WebRules.navigate("https://example.com/", "https://nas.lan./", true), "a final dot stays private");
+        eq(WebRules.Step.BLOCK, WebRules.navigate("https://example.com/", "https://", true), "no host");
+        pass("Web cards: " + n + " shared cases for redirects, size, reloads, headers and messages");
+    }
+
+    private static Object byMode(Object value, String mode) { return value instanceof Map ? ((Map<?,?>)value).get(mode) : value; }
+
+    /** Who has the remote, step by step: the same cases run on Samsung and LG. */
+    @SuppressWarnings("unchecked")
+    private static void focusReachTrace() throws Exception {
+        File dir = new File(System.getProperty("herald.fixtures", "tests/fixtures"));
+        Map<String,Object> doc = Json.parse(Files.readString(new File(dir, "focus_reach_r1.json").toPath()));
+        int steps = 0;
+        for (Map<String,Object> c : (List<Map<String,Object>>)doc.get("cases"))
+            for (Object mode : (List<?>)c.getOrDefault("modes", List.of("pause", "keep", "close"))) {
+                Fake tv = new Fake();
+                tv.settings.put(Json.fields("display", Json.fields("clock_enabled", c.get("chips") == null || c.get("clock") != null, "hud_on_card", mode,
+                        "max_visible", c.get("max_visible") == null ? 3 : c.get("max_visible"))));
+                CardBoard b = tv.cards;
+                long now = 0;
+                for (List<Object> step : (List<List<Object>>)c.get("steps")) {
+                    String action = (String)step.get(0), id = (String)step.get(1);
+                    String at = c.get("name") + " (" + mode + "): step " + ++steps + " " + action;
+                    now += 1000;
+                    switch (action) {
+                        case "camera": case "full camera":
+                            b.postMonitor(new MonitorSpec(Json.fields("id", id, "start", action.equals("camera") ? "minimized" : "expanded", "streams", List.of(
+                                    Json.fields("name", "Gate", "snapshot", "http://10.0.0.5/g.jpg"),
+                                    Json.fields("name", "Porch", "snapshot", "http://10.0.0.5/p.jpg"))), tv.settings));
+                            break;
+                        case "hud camera":
+                            b.postMonitor(new MonitorSpec(Json.fields("id", id, "visibility", "hud", "streams", List.of(
+                                    Json.fields("name", "Gate", "snapshot", "http://10.0.0.5/g.jpg"))), tv.settings));
+                            break;
+                        case "card":
+                            b.post(new CardSpec(Json.fields("id", id, "title", "Doorbell", "category", "doorbell", "style", Json.fields("stacking", "stack"),
+                                    "buttons", List.of(Json.fields("id", "dismiss", "label", "Dismiss", "action", "dismiss"))), tv.settings));
+                            break;
+                        case "delete": b.delete(id); break;
+                        case "feed": b.selectMonitorFeed(id, 1); break;
+                        case "open": case "hud key": b.setHud(true); break;
+                        case "close": case "chip back": b.setHud(false); break;
+                        case "refused":
+                            int status = 200;
+                            try { b.setHud(true); } catch (Api.Failure refused) { status = refused.status; }
+                            eq(409, status, at);
+                            break;
+                        case "monitor key": b.cameraKey(); break;
+                        case "reach":
+                            check(b.canFocusMonitor(id), at);
+                            // From one camera to the next the window moves the remote itself, not the chips.
+                            String from = b.hudCamera();
+                            if (from == null) b.focusMonitor(id, true);
+                            else check(b.transferFocus(b.focusOwner(), b.showing().stream()
+                                    .filter(e -> e.spec.id.equals(id)).findFirst().get().spec), at);
+                            break;
+                        case "leave": b.leaveCamera(); break;
+                        case "expand": case "back":
+                            eq(id, b.focusOwner() == null ? null : b.focusOwner().id, at);
+                            if (action.equals("back")) b.back(b.focusOwner(), now); else b.press(b.focusOwner(), 0);
+                            break;
+                        default: throw new AssertionError(at);
+                    }
+                    b.tick();
+                    b.hudDrawn(Boolean.FALSE.equals(c.get("chips")));
+                    String owner = b.hudOpen() ? b.hudCamera() == null ? "hud" : b.hudCamera()
+                            : b.focusOwner() == null ? "app" : b.focusOwner().id;
+                    eq(byMode(step.get(2), (String)mode), owner, at);
+                    eq(byMode(step.get(3), (String)mode), b.hudOpen(), at + ": HUD open");
+                    boolean camera = !List.of("hud", "app").contains(owner) && b.detail(owner).containsKey("stream_index");
+                    eq(step.get(4), camera && !b.canFocusMonitor(owner) ? owner : null, at + ": full screen");
+                }
+            }
+        pass("focus reach: " + steps + " shared steps, who has the remote");
     }
 
     @SuppressWarnings("unchecked")
@@ -80,6 +346,8 @@ public final class PureTest {
         tv.settings.put(at("display.clock_enabled", true));
         tv.cards.setHud(true);
         check(tv.cards.localAction("@viewing"), "HUD mode picker");
+        check(tv.cards.collapseActivity() && tv.cards.hudOpen(), "Back leaves the mode choices, not the HUD");
+        check(!tv.cards.collapseActivity() && tv.cards.localAction("@viewing"), "the mode picker opens again");
         String pick = (String)tv.cards.withLocalRows(List.of()).stream().filter(r ->
                 r.get("id").toString().startsWith("@mode.night.")).findFirst().get().get("id");
         check(tv.cards.localAction(pick) && !tv.cards.localAction(pick), "one local key");
@@ -5376,6 +5644,8 @@ public final class PureTest {
         }
         boolean fakeAnimatedGif = true;
         @Override public boolean animatedGifSupported() { return fakeAnimatedGif; }
+        boolean fakeWebView = true;
+        @Override public boolean webViewAvailable() { return fakeWebView; }
         boolean fakeTvState = false;
         List<Map<String, Object>> fakeTvApps = new ArrayList<>();
         TvControl.Artwork fakeTvArtwork = null;
@@ -6141,7 +6411,7 @@ public final class PureTest {
         Map<String, Object> status = ok(f.request("GET", "/v1/status", bearer(f.issue("client")), ""));
         String keys = "ok version api tls_failures id name stream screen_on overlay_allowed battery_exempt tts_ready outputs "
                 + "audio_busy last_audio temp_files sound_playing quiet_seconds cards_visible cards_queued hud_open last_card "
-                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source viewing_selection no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 focus_ring_v1 chip_alt_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
+                + "chips chip_actions_v1 panels_v1 viewing_v1 tours_v1 viewing_mode viewing_source viewing_selection no_safe_slot style_v2 style_v3 gradient_stops_v1 typography_v1 surface_detail_v1 look_motifs_v1 style_v4 floating_icons_v1 button_receipts_v1 shared_replies_v1 style_v5 focus_hold_v1 monitor_select_v1 monitor_motion_v1 max_card_buttons free_card_buttons allowances_v1 monitor_buttons_v1 camera_crop_v1 media_target_v1 active_monitors shortcut_status_v1 media_headers_v1 animated_gif_v1 web_cards_v2 webview_available focus_ring_v1 chip_alt_v1 chip_lit_v1 tv_state_v1 tv_control_v1 remote_pairing_v1 diagnostics_v1 pro pro_source pro_deactivated companion_pro edition video_schemes video_transports clips images settings_revision mqtt ntfy compat event_seq";
         eq(java.util.Set.of(keys.split(" ")), status.keySet(), "all documented keys");
         eq("normal", status.get("viewing_selection"), "default viewing selection");
         eq(6, ((Number) status.get("max_card_buttons")).intValue(), "receiver button capacity");
@@ -6874,24 +7144,14 @@ public final class PureTest {
         int inkX = ChipLayout.inkX(31,2,20);
         eq(true,Math.abs((inkX+2) - (31-(inkX+20))) <= 1,"an odd remainder leaves at most 1 px between the keycap gaps");
         eq(6,ChipLayout.inkX(30,-1,19),"a glyph overhanging its origin still centers");
-        int[][] centers = {null, {7,2}, {20,2}, {3,11}};
-        eq(1,ChipLayout.nearest(KeyPolicy.UP,true,7,9,centers),"closest in requested direction");
-        eq(-1,ChipLayout.nearest(KeyPolicy.DOWN,true,0,20,centers),"no chip beyond Close HUD");
-        eq(1,ChipLayout.nearest(KeyPolicy.DOWN,false,7,6,centers),"monitor can enter chips above it");
-        eq(3,ChipLayout.nearest(KeyPolicy.LEFT,true,15,12,centers),"Left from a monitor button picks the nearest chip on its left");
-        eq(-1,ChipLayout.nearest(KeyPolicy.RIGHT,true,25,2,centers),"Right from a monitor button finds no chip beyond it");
-        eq(3,ChipLayout.wrap(KeyPolicy.RIGHT,2,centers),"Right with nothing beyond wraps to the leftmost chip");
-        eq(2,ChipLayout.wrap(KeyPolicy.LEFT,2,centers),"Left with nothing beyond wraps to the rightmost chip");
-        eq(1,ChipLayout.wrap(KeyPolicy.RIGHT,2,new int[][]{{3,20},{3,2}}),"a wrap between equally far chips keeps the row");
-        eq(-1,ChipLayout.wrap(KeyPolicy.RIGHT,2,new int[][]{null}),"no chip to wrap to");
-        eq(true,ChipLayout.returns(KeyPolicy.LEFT,KeyPolicy.RIGHT,2,2),"Right at the last chip returns to the monitor");
-        eq(true,ChipLayout.returns(KeyPolicy.RIGHT,KeyPolicy.LEFT,0,0),"Left at the first chip wraps back to the monitor");
-        eq(false,ChipLayout.returns(KeyPolicy.LEFT,KeyPolicy.RIGHT,1,2),"Right moves on while chips remain");
-        eq(false,ChipLayout.returns(KeyPolicy.LEFT,KeyPolicy.DOWN,1,1),"Down keeps its group behavior");
-        eq(false,ChipLayout.returns(0,KeyPolicy.RIGHT,2,2),"chips entered downward stay at the edge");
-        eq(true,ChipLayout.towardsWindow(KeyPolicy.RIGHT,600,40,1200,20,1880,400),"Right from top_left chip aims at top_right monitor");
-        eq(false,ChipLayout.towardsWindow(KeyPolicy.LEFT,600,40,1200,20,1880,400),"Left from top_left chip does not aim at top_right monitor");
-        eq(true,ChipLayout.towardsWindow(KeyPolicy.UP,1400,800,1200,20,1880,400),"Up from bottom_right chip aims at top_right monitor");
+        Map<String,ChipLayout.Group> hiddenRow = ChipLayout.groups(rows,"bottom_right",3);
+        ChipLayout.Group scrolled = hiddenRow.get("bottom_right");
+        eq(4,ChipLayout.hiddenNeighbor(scrolled,"item-2",KeyPolicy.RIGHT,false,1),"Right scrolls to the next hidden action");
+        eq(-1,ChipLayout.hiddenNeighbor(scrolled,"item-2",KeyPolicy.DOWN,false,1),"a row does not scroll with Down");
+        eq(-1,ChipLayout.hiddenNeighbor(scrolled,"item-2",KeyPolicy.LEFT,false,1),"nothing hides before the first page");
+        scrolled.reveal("item-6",0,3);
+        eq(-1,ChipLayout.hiddenNeighbor(scrolled,"item-6",KeyPolicy.RIGHT,false,1),"the last page has no next action");
+        eq(-1,ChipLayout.hiddenNeighbor(scrolled,"item-4",KeyPolicy.LEFT,false,1),"hidden read-only chips are skipped");
         rows.get(6).put("position","top_left");
         groups = ChipLayout.groups(rows,"bottom_right");
         List<Map<String,Object>> ordered = ChipLayout.actions(groups);
@@ -7048,7 +7308,8 @@ public final class PureTest {
                 "order",3,"button",Json.fields("id","toggle","label","Toggle Lamp","keep",true)));
         f.chips.put("qb_chip", Json.fields("text","AC","sublabel","Cool","icon","mdi:air-conditioner",
                 "variant","quick_control","tile_size","tall","badge","75°","icon_animation","pulse","on_color","#87D1EB",
-                "state","on","order",4,"button",Json.fields("id","toggle","label","Toggle AC","keep",true)));
+                "state","on","lit",false,"order",4,"button",Json.fields("id","toggle","label","Toggle AC","keep",true)));
+        error(f.route("PUT","chips/bad_lit",Json.fields("text","Bad","variant","quick_control","lit","no")),400,"bad chip");
         ok(f.route("PUT","settings",Json.fields("display",Json.fields(
                 "chip_dock_titles",Json.fields("bottom_right","Living Room"),
                 "chip_dock_clocks",Json.fields("bottom_right",true),
@@ -7091,6 +7352,16 @@ public final class PureTest {
         eq("75°", afterVariants.get(4).get("badge"), "restored quick_control badge");
         eq("pulse", afterVariants.get(4).get("icon_animation"), "restored quick_control icon_animation");
         eq("#87D1EB", afterVariants.get(4).get("on_color"), "restored quick_control on_color");
+        eq(false, afterVariants.get(4).get("lit"), "restored quick_control lit");
+        eq(false, afterVariants.get(3).containsKey("lit"), "a chip without lit has none");
+        // An idle thermostat is on, but its tile rests like one that is off.
+        eq("off", ChipSpec.fillState(afterVariants.get(4), "on"), "unlit tile takes the resting fill");
+        eq("off", ChipSpec.fillState(afterVariants.get(4), "off"), "unlit tile that is off stays off");
+        eq(null, ChipSpec.fillState(afterVariants.get(4), null), "unlit tile without a state");
+        for (Object lit : new Object[]{true, null})
+            eq("on", ChipSpec.fillState(Json.fields("variant","quick_control","lit",lit), "on"), "lit " + lit + " keeps the fill");
+        eq("on", ChipSpec.fillState(Json.fields("variant","square","lit",false), "on"), "lit applies to quick_control tiles only");
+        eq("72°", ChipSpec.levelText("on", "Cool · Idle", 72.0, "°"), "an unlit tile still shows its target");
         eq("Living Room", f.settings.chipDockTitle("bottom_right"), "restored chip_dock_titles");
         eq(true, f.settings.chipDockClock("bottom_right"), "restored chip_dock_clocks");
         eq("#0F1416", f.settings.chipDockColor("bottom_right"), "restored chip_dock_colors");
@@ -8164,6 +8435,7 @@ public final class PureTest {
         failure(()->new MonitorSpec(Json.parse("{\"mode\":\"wall\",\"max\":2.5,\"streams\":[\"" + url + "\"]}"),f.settings),400,"bad monitor");
         pass("monitor modes: rotate defaults, wall pages of max cells, start expanded, and bad monitor for invalid combinations");
         eq("slide",playlist.streams.get(0).style.fields.get("transition_stream"),"default camera motion");
+        f.cards.delete("other"); // Back would give the remote back to a card below the camera.
         f.cards.postMonitor(playlist);
         CardSpec first = f.cards.focusOwner();
         check(first.sticky(), "monitor stays");
@@ -8215,18 +8487,22 @@ public final class PureTest {
         f.now += 600; f.cards.tick();
         check(f.cards.hudOpen(), "HUD stays open after arrow-hop to unexpanded parked monitor");
         eq(current, f.cards.focusOwner(), "parked monitor stays focused while HUD stays open");
-        // Expanding the monitor pauses HUD; pressing Back minimizes then parks, immediately resuming HUD on the same frame
+        // Enlarging the monitor hides the HUD. Back shrinks it and the HUD returns in the same frame; the next Back leaves both.
         f.cards.press(current, 0);
         f.now += 600; f.cards.tick();
         check(!f.cards.hudOpen(), "expanding monitor pauses HUD");
         f.cards.back(current, 2600);
+        check(f.cards.hudOpen(), "Back shrinks the monitor and the HUD returns without waiting for tick");
+        eq(current, f.cards.focusOwner(), "the monitor is still selected in the HUD");
         f.cards.back(current, 3000);
-        check(f.cards.hudOpen(), "Back parking monitor resumes paused HUD immediately without waiting for tick");
-        f.cards.setHud(false);
+        check(!f.cards.hudOpen(), "the next Back closes the HUD");
+        eq(null, f.cards.focusOwner(), "and leaves the monitor without the remote");
         f.settings.put(Json.fields("display", Json.fields("clock_enabled", false)));
         f.cards.delete("other-camera");
         check(!f.cards.detail("monitor").toString().contains("secret"),"safe details");
         f.cards.postMonitor(new MonitorSpec(Json.fields("streams",url),f.settings));
+        eq(null,f.cards.focusOwner(),"updating a parked monitor leaves the remote with the program");
+        f.cards.focusMonitor("monitor");
         CardSpec single = f.cards.focusOwner();
         f.cards.monitorDirection(single,KeyPolicy.LEFT);
         eq(single,f.cards.focusOwner(),"single feed does not restart");
@@ -10526,6 +10802,11 @@ public final class PureTest {
         eq(true, ok(api.request("GET", "/v1/status", auth, "")).get("animated_gif_v1"), "status animated_gif_v1 true");
         api.fakeAnimatedGif = false;
         eq(false, ok(api.request("GET", "/v1/status", auth, "")).get("animated_gif_v1"), "status animated_gif_v1 false");
+        eq(true, ok(api.request("GET", "/v1/status", auth, "")).get("webview_available"), "status webview_available true");
+        api.fakeWebView = false;
+        Map<String,Object> noBrowser = ok(api.request("GET", "/v1/status", auth, ""));
+        eq(false, noBrowser.get("webview_available"), "status webview_available false");
+        eq(true, noBrowser.get("web_cards_v2"), "status web_cards_v2");
 
         pass("animated_gif: inspector bounds, target size, and status flag");
     }

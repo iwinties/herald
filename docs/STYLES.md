@@ -429,10 +429,12 @@ On the TV, **Preview buttons** in a custom Look or category tries two sample act
 
 Set these in a Look to share them, or in a chip’s `style` to override single fields. The tooltip fits its action label and shows an outlined OK key.
 
+Focus draws a ring in `chip_focus_border_color` and leaves the chip’s own colors alone. To fill the focused chip as well, set `chip_focus_background` and `chip_focus_text_color` in a custom Look or in the chip’s `style`. Built-in Looks only draw the ring. On Quick Controls, many Looks use these two colors to show that a device is on.
+
 | Field | Choices | Default |
 |---|---|---|
 | `chip_focus_background`, `chip_focus_text_color`, `chip_focus_border_color` | Hex colors | `#283B4A`, `#F3F8FF`, `#C7EAFF` |
-| `focus_ring` | `normal`, `strong`, `large` | `normal` |
+| `focus_ring` | `normal`, `strong`, `large`. In the HUD, `normal` draws the same ring as `strong`. | `normal` |
 | `chip_tooltip_font`, `chip_tooltip_font_weight` | Same font names and weights as cards | `sans`, `normal` |
 | `chip_tooltip_size` | small, medium, large | small |
 | `chip_tooltip_background`, `chip_tooltip_text_color` | Hex colors. An alpha on the background sets `chip_tooltip_opacity`. | `#27292C`, `#EBEBEB` |

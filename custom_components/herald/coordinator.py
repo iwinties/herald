@@ -712,6 +712,7 @@ class Box(DataUpdateCoordinator):
         if self.auth_failed:
             raise ApiError(401, "unauthorized")
         started = time.monotonic()
+        self.client.offline = getattr(self, "last_update_success", True) is False
         try:
             result = await self.client.request(method, path, *args, **kwargs)
             if method == "GET" and path == "status" and isinstance(result, dict):
@@ -1059,6 +1060,8 @@ class Box(DataUpdateCoordinator):
             }
             if kind == "card.ended" and self.quick_controls:
                 self.quick_controls.on_card_ended(event.get("id"), event.get("reason"))
+            if kind == "card.shown" and self.quick_controls:
+                self.quick_controls.on_card_shown(event.get("id"))
         elif kind == "sound":
             data["sound_playing"] = event["playing"]
         elif kind == "screen" and type(event.get("on")) is bool:

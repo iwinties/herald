@@ -11,6 +11,8 @@ final class ChipSpec {
     final long expiresAt;
     final Long outsideUntil, countdownUntil;
     final String countdownFormat, state, kind, variant, indicator, iconAnimation, badge, tileSize, onColor;
+    /** False keeps the resting fill on a quick_control tile that is on but not running, such as an idle thermostat. */
+    final Boolean lit;
     /** "quick_controls" for a chip the integration manages as a Quick Control; it uses that budget, not the 12 status chips. */
     final String source;
     // Trusted storage metadata. Never accepted from the wire or returned in row().
@@ -63,6 +65,9 @@ final class ChipSpec {
             iconAnimation = doc.get("icon_animation") == null ? null : Settings.choice(doc.get("icon_animation"), "", "none spin pulse");
             badge = doc.get("badge") == null ? null : singleLine(doc.get("badge"), 16);
             tileSize = doc.get("tile_size") == null ? null : Settings.choice(doc.get("tile_size"), "", "auto compact medium tall");
+            Object fill = doc.get("lit");
+            if (fill != null && !(fill instanceof Boolean)) throw CardSpec.bad("chip");
+            lit = (Boolean) fill;
             if (doc.get("on_color") != null) {
                 Object oc = doc.get("on_color");
                 if (!Style.validColor(oc)) throw CardSpec.bad("chip");
@@ -210,6 +215,12 @@ final class ChipSpec {
         return num + " " + unit;
     }
 
+    /** The state a tile is filled for. Its text, slider and button follow the real state. */
+    static String fillState(Map<String, Object> row, String state) {
+        return "on".equals(state) && "quick_control".equals(row.get("variant")) && Boolean.FALSE.equals(row.get("lit"))
+                ? "off" : state;
+    }
+
     /** The value beside a tile's slider. An off tile reads "Off", except a closed cover, which keeps its position. */
     static String levelText(String state, String sublabel, double value, String unit) {
         boolean closed = sublabel != null && sublabel.startsWith("Closed");
@@ -295,6 +306,7 @@ final class ChipSpec {
         if (badge != null) row.put("badge", badge);
         if (tileSize != null) row.put("tile_size", tileSize);
         if (onColor != null) row.put("on_color", onColor);
+        if (lit != null) row.put("lit", lit);
         if (order != null) row.put("order", order);
         if (meter != null) row.put("meter", meter);
         if (button != null) row.put("button", button);

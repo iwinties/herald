@@ -1,0 +1,318 @@
+{
+  "about": "Who has the remote, step by step. Every receiver core runs these cases (PLAN-20261222-hud-focus). A step is [action, item, remote, hud open, item that fills the screen]. remote is app, hud or the id of the card or camera. Where a mode of display.hud_on_card matters, the value is a map by mode. A case with chips false has no chip to select: the TV draws the open HUD after every step and finds it empty. With clock true it shows the clock, which nobody can select. max_visible is the display setting, 3 without it.",
+  "actions": {
+    "camera": "a sender posts or updates an independent camera monitor with two feeds and Expand and Dismiss",
+    "full camera": "a sender posts or updates such a camera with start expanded",
+    "hud camera": "a sender posts or updates a camera monitor with visibility hud",
+    "card": "a sender posts a card with one Dismiss button",
+    "delete": "a sender removes the item",
+    "feed": "a sender selects the camera's second feed",
+    "open": "a sender opens the HUD",
+    "close": "a sender closes the HUD",
+    "refused": "a sender tries to open the HUD and gets 409",
+    "hud key": "the remote's HUD shortcut opens the HUD",
+    "monitor key": "the remote's camera shortcut",
+    "reach": "arrows in the open HUD move to the item",
+    "leave": "arrows in the open HUD move from the item back to a chip",
+    "chip back": "Back while a chip in the HUD has the remote, or the HUD's idle timer",
+    "expand": "OK on Expand, or on Minimize",
+    "back": "Back while the item has the remote"
+  },
+  "cases": [
+    { "name": "a camera opened from a tile, left with Back, is reached again through the HUD", "steps": [
+      ["open", null, "hud", true, null],
+      ["camera", "room", "room", { "pause": false, "keep": true, "close": false }, null],
+      ["close", null, "room", false, null],
+      ["expand", "room", "room", false, "room"],
+      ["back", "room", "room", false, null],
+      ["back", "room", "app", false, null],
+      ["hud key", null, "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["expand", "room", "room", { "pause": false, "keep": true, "close": false }, "room"],
+      ["back", "room", "room", { "pause": true, "keep": true, "close": false }, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "a card over a camera the arrows reached gives the remote back to that camera", "modes": ["pause", "keep"], "steps": [
+      ["camera", "room", "room", false, null],
+      ["hud key", null, "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["card", "bell", "bell", { "pause": false, "keep": true }, null],
+      ["back", "bell", "room", true, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "the HUD opens while a small camera has the remote", "steps": [
+      ["camera", "room", "room", false, null],
+      ["hud key", null, "hud", true, null],
+      ["chip back", null, "app", false, null],
+      ["monitor key", null, "room", false, null],
+      ["open", null, "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "the HUD does not open over a full-screen camera or a card that waits for an answer", "steps": [
+      ["camera", "room", "room", false, null],
+      ["expand", "room", "room", false, "room"],
+      ["refused", null, "room", false, "room"],
+      ["back", "room", "room", false, null],
+      ["card", "bell", "bell", false, null],
+      ["refused", null, "bell", false, null],
+      ["back", "bell", "room", false, null]
+    ] },
+    { "name": "a full-screen camera keeps the remote when the HUD goes away", "steps": [
+      ["camera", "room", "room", false, null],
+      ["back", "room", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["expand", "room", "room", { "pause": false, "keep": true, "close": false }, "room"],
+      ["close", null, "room", false, "room"],
+      ["back", "room", "room", false, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "Back on a camera gives the remote to the card below it", "steps": [
+      ["card", "bell", "bell", false, null],
+      ["camera", "room", "room", false, null],
+      ["back", "room", "bell", false, null],
+      ["back", "bell", "app", false, null],
+      ["monitor key", null, "room", false, null]
+    ] },
+    { "name": "a camera that is updated keeps or stays without the remote", "steps": [
+      ["camera", "room", "room", false, null],
+      ["camera", "room", "room", false, null],
+      ["back", "room", "app", false, null],
+      ["camera", "room", "app", false, null],
+      ["feed", "room", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["camera", "room", "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["camera", "room", "room", true, null],
+      ["close", null, "app", false, null],
+      ["monitor key", null, "room", false, null],
+      ["expand", "room", "room", false, "room"],
+      ["camera", "room", "room", false, "room"],
+      ["delete", "room", "app", false, null]
+    ] },
+    { "name": "the camera shortcut finds any camera on the screen, and opens the HUD without one", "steps": [
+      ["camera", "room", "room", false, null],
+      ["camera", "gate", "gate", false, null],
+      ["back", "gate", "app", false, null],
+      ["monitor key", null, "gate", false, null],
+      ["back", "gate", "app", false, null],
+      ["delete", "gate", "app", false, null],
+      ["monitor key", null, "room", false, null],
+      ["delete", "room", "app", false, null],
+      ["monitor key", null, "hud", true, null]
+    ] },
+    { "name": "a camera the arrows left is parked when the HUD closes", "modes": ["keep"], "steps": [
+      ["open", null, "hud", true, null],
+      ["camera", "room", "room", true, null],
+      ["leave", "room", "hud", true, null],
+      ["chip back", null, "app", false, null],
+      ["open", null, "hud", true, null],
+      ["card", "bell", "bell", true, null],
+      ["back", "bell", "hud", true, null],
+      ["chip back", null, "app", false, null]
+    ] },
+    { "name": "a camera on the screen is enough to open the HUD, and gets the remote when no chip can have it", "chips": false, "steps": [
+      ["refused", null, "app", false, null],
+      ["camera", "room", "room", false, null],
+      ["camera", "gate", "gate", false, null],
+      ["back", "gate", "app", false, null],
+      ["hud key", null, "gate", true, null],
+      ["reach", "room", "room", true, null],
+      ["back", "room", "app", false, null],
+      ["hud key", null, "room", true, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "Back leaves every camera the arrows visited", "modes": ["pause", "keep"], "steps": [
+      ["camera", "room", "room", false, null],
+      ["camera", "gate", "gate", false, null],
+      ["back", "gate", "app", false, null],
+      ["hud key", null, "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["expand", "room", "room", { "pause": false, "keep": true }, "room"],
+      ["back", "room", "room", true, null],
+      ["reach", "gate", "gate", true, null],
+      ["back", "gate", "app", false, null]
+    ] },
+    { "name": "Back on the HUD's own camera leaves the other one too", "modes": ["pause", "keep"], "steps": [
+      ["hud camera", "drive", "app", false, null],
+      ["camera", "room", "room", false, null],
+      ["back", "room", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["expand", "room", "room", { "pause": false, "keep": true }, "room"],
+      ["back", "room", "room", true, null],
+      ["reach", "drive", "drive", true, null],
+      ["back", "drive", "app", false, null]
+    ] },
+    { "name": "two cameras that arrived in the open HUD are both parked when it closes", "modes": ["keep"], "steps": [
+      ["open", null, "hud", true, null],
+      ["camera", "room", "room", true, null],
+      ["leave", "room", "hud", true, null],
+      ["camera", "gate", "gate", true, null],
+      ["leave", "gate", "hud", true, null],
+      ["delete", "gate", "hud", true, null],
+      ["camera", "gate", "gate", true, null],
+      ["leave", "gate", "hud", true, null],
+      ["chip back", null, "app", false, null]
+    ] },
+    { "name": "the camera shortcut works in the open HUD", "steps": [
+      ["camera", "room", "room", false, null],
+      ["back", "room", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["monitor key", null, "room", true, null],
+      ["monitor key", null, "room", true, null],
+      ["leave", "room", "hud", true, null],
+      ["monitor key", null, "room", true, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "the HUD's own camera waits until the arrows or the shortcut reach it", "steps": [
+      ["hud camera", "drive", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["monitor key", null, "drive", true, null],
+      ["leave", "drive", "hud", true, null],
+      ["chip back", null, "app", false, null],
+      ["delete", "drive", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["hud camera", "drive", "hud", true, null],
+      ["reach", "drive", "drive", true, null],
+      ["hud camera", "drive", "drive", true, null],
+      ["back", "drive", "app", false, null]
+    ] },
+    { "name": "a camera that is updated under a card gets the remote back after it", "steps": [
+      ["camera", "room", "room", false, null],
+      ["card", "bell", "bell", false, null],
+      ["camera", "room", "bell", false, null],
+      ["back", "bell", "room", false, null],
+      ["camera", "gate", "gate", false, null],
+      ["camera", "room", "gate", false, null],
+      ["back", "gate", "app", false, null],
+      ["card", "bell", "bell", false, null],
+      ["camera", "room", "bell", false, null],
+      ["back", "bell", "app", false, null]
+    ] },
+    { "name": "an update that fills the screen gets the remote", "steps": [
+      ["camera", "room", "room", false, null],
+      ["back", "room", "app", false, null],
+      ["full camera", "room", "room", false, "room"],
+      ["back", "room", "room", false, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "the arrows pass every camera that arrived in the open HUD", "modes": ["keep"], "steps": [
+      ["open", null, "hud", true, null],
+      ["camera", "room", "room", true, null],
+      ["camera", "gate", "gate", true, null],
+      ["leave", "gate", "hud", true, null],
+      ["chip back", null, "app", false, null],
+      ["open", null, "hud", true, null],
+      ["delete", "room", "hud", true, null],
+      ["delete", "gate", "hud", true, null],
+      ["camera", "room", "room", true, null],
+      ["camera", "gate", "gate", true, null],
+      ["reach", "room", "room", true, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "from a camera that arrived to the HUD's own camera", "modes": ["keep"], "steps": [
+      ["hud camera", "drive", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["camera", "room", "room", true, null],
+      ["camera", "gate", "gate", true, null],
+      ["reach", "drive", "drive", true, null],
+      ["back", "drive", "app", false, null]
+    ] },
+    { "name": "an update of the HUD's own camera leaves the remote where it is", "modes": ["pause", "keep"], "steps": [
+      ["hud camera", "drive", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["card", "bell", "bell", { "pause": false, "keep": true }, null],
+      ["hud camera", "drive", "bell", { "pause": false, "keep": true }, null],
+      ["back", "bell", "hud", true, null],
+      ["camera", "room", "room", { "pause": false, "keep": true }, null],
+      ["hud camera", "drive", "room", { "pause": false, "keep": true }, null],
+      ["back", "room", "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["hud camera", "drive", "room", true, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "a camera that is updated keeps its place in line", "steps": [
+      ["camera", "room", "room", false, null],
+      ["card", "bell", "bell", false, null],
+      ["card", "wash", "wash", false, null],
+      ["camera", "room", "wash", false, null],
+      ["back", "wash", "bell", false, null],
+      ["back", "bell", "room", false, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "a camera that arrives over the one the arrows reached gives the remote back to it", "modes": ["pause", "keep"], "steps": [
+      ["camera", "room", "room", false, null],
+      ["back", "room", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["camera", "gate", "gate", { "pause": false, "keep": true }, null],
+      ["back", "gate", "room", true, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "the HUD's own camera gets the remote back too", "modes": ["pause", "keep"], "steps": [
+      ["hud camera", "drive", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["reach", "drive", "drive", true, null],
+      ["card", "bell", "bell", { "pause": false, "keep": true }, null],
+      ["back", "bell", "drive", true, null],
+      ["camera", "gate", "gate", { "pause": false, "keep": true }, null],
+      ["back", "gate", "drive", true, null],
+      ["back", "drive", "app", false, null],
+      ["open", null, "hud", true, null]
+    ] },
+    { "name": "Back on a camera that arrived closes a HUD without chips", "chips": false, "clock": true, "modes": ["keep"], "steps": [
+      ["open", null, "hud", true, null],
+      ["camera", "room", "room", true, null],
+      ["back", "room", "app", false, null],
+      ["open", null, "room", true, null],
+      ["camera", "gate", "gate", true, null],
+      ["back", "gate", "room", true, null],
+      ["back", "room", "app", false, null]
+    ] },
+    { "name": "the HUD comes back from under a card with the remote where it was", "modes": ["pause", "keep"], "steps": [
+      ["camera", "room", "room", false, null],
+      ["hud key", null, "hud", true, null],
+      ["reach", "room", "room", true, null],
+      ["card", "bell", "bell", { "pause": false, "keep": true }, null],
+      ["camera", "room", "bell", { "pause": false, "keep": true }, null],
+      ["back", "bell", "room", true, null],
+      ["leave", "room", "hud", true, null],
+      ["card", "bell", "bell", { "pause": false, "keep": true }, null],
+      ["back", "bell", "hud", true, null],
+      ["chip back", null, "app", false, null]
+    ] },
+    { "name": "a HUD camera that arrives in the open HUD leaves the remote where it is", "modes": ["keep"], "steps": [
+      ["open", null, "hud", true, null],
+      ["card", "bell", "bell", true, null],
+      ["hud camera", "drive", "bell", true, null],
+      ["back", "bell", "hud", true, null],
+      ["delete", "drive", "hud", true, null],
+      ["camera", "room", "room", true, null],
+      ["hud camera", "drive", "room", true, null],
+      ["back", "room", "hud", true, null],
+      ["reach", "drive", "drive", true, null]
+    ] },
+    { "name": "closing the HUD parks the camera beside the one that has the remote", "modes": ["keep"], "steps": [
+      ["hud camera", "drive", "app", false, null],
+      ["camera", "gate", "gate", false, null],
+      ["back", "gate", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["reach", "drive", "drive", true, null],
+      ["full camera", "gate", "gate", true, "gate"],
+      ["expand", "gate", "drive", true, null],
+      ["close", null, "app", false, null]
+    ] },
+    { "name": "a camera that lost its place does not take the remote when it comes back", "max_visible": 2, "modes": ["keep"], "steps": [
+      ["hud camera", "drive", "app", false, null],
+      ["camera", "room", "room", false, null],
+      ["back", "room", "app", false, null],
+      ["open", null, "hud", true, null],
+      ["reach", "drive", "drive", true, null],
+      ["camera", "gate", "gate", true, null],
+      ["back", "gate", "hud", true, null],
+      ["delete", "room", "hud", true, null]
+    ] }
+  ]
+}

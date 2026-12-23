@@ -923,7 +923,7 @@ async def exercise(hass, a, b, root):
             "quick_controls_auto_close_domains": ["camera", "script"],
             "quick_controls_overrides": {
                 "light.sconces": {"icon_on": "mdi:wall-sconce-flat", "icon_off": "mdi:wall-sconce-flat-outline"},
-                cam_ent: {"expanded": True},
+                cam_ent: {"expanded": True, "camera_look": "glass", "camera_close_after": 120},
                 "sensor.porch_temp": {"tap_service": "script.toggle_porch", "tap_data": {"source": "hud"}, "tap_label": "Toggle porch"},
                 "script.failing_script": {"tap_service": "script.failing_script"},
             },
@@ -1032,12 +1032,45 @@ async def exercise(hass, a, b, root):
         a.emit("chip.button", id="qc_sensor_porch_temp", button="tap")
         await until(lambda: len(a.seen("POST", "monitors")) == before_mons + 1 and len(qb_calls) == 3 and a.flags["hud_open"] is False)
     mon_body = a.seen("POST", "monitors")[-1]
-    assert mon_body["id"] == "qc_camera" and mon_body["look"] == "viewport" and mon_body["start"] == "expanded", mon_body
-    # Camera tile reflects active state ("Showing" / "Close ...") and tapping it again closes qc_camera!
-    await until(lambda: a.chips[cam_cid]["sublabel"] == "Showing" and a.chips[cam_cid]["button"]["label"] == "Close Front Door Cam")
+    assert mon_body["id"] == "qc_camera" and mon_body["look"] == "glass" and mon_body["start"] == "expanded", mon_body
+    assert mon_body["style"] == {"sticky_cap": 120}, mon_body
+    # The tile shows that its camera is open. Tapping it again closes the HUD, then gives the camera the remote.
+    await until(lambda: a.chips[cam_cid]["sublabel"] == "Showing" and a.chips[cam_cid]["button"]["label"] == "Go to Front Door Cam")
     before_del = len(a.seen("DELETE", "cards/qc_camera"))
+    a.flags["hud_open"] = True
+    start = len(a.calls)
+    a.emit("chip.button", id=cam_cid, button="show")
+    await until(lambda: a.seen("POST", "monitors/qc_camera/focus"))
+    order = [(r[0], r[1]) for r in a.calls[start:]]
+    assert order.index(("PUT", "hud")) < order.index(("POST", "monitors/qc_camera/focus")), order
+    await asyncio.sleep(0.05)
+    assert a.flags["hud_open"] is False and len(a.seen("DELETE", "cards/qc_camera")) == before_del
+    assert a.chips[cam_cid]["button"]["label"] == "Go to Front Door Cam"
+    # A camera that can't take the remote is closed by its tile, as before.
+    a.next["POST", "monitors/qc_camera/focus"] = (409, {"ok": False, "error": "monitor unavailable"})
     a.emit("chip.button", id=cam_cid, button="show")
     await until(lambda: len(a.seen("DELETE", "cards/qc_camera")) == before_del + 1)
+    await until(lambda: a.chips[cam_cid]["button"]["label"] == "Show Front Door Cam")
+    # A camera that has to wait is called off by its tile. Once it is on screen, the tile leads to it.
+    a.next["POST", "monitors"] = (200, {"ok": True, "id": "qc_camera", "state": "queued", "reason": None})
+    with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://127.0.0.1:8554/front"):
+        a.emit("chip.button", id=cam_cid, button="show")
+        await until(lambda: a.chips[cam_cid]["sublabel"] == "Queued" and a.chips[cam_cid]["button"]["label"] == "Close Front Door Cam")
+    a.emit("card.shown", id="qc_camera", category="camera", ms=5)
+    await until(lambda: a.chips[cam_cid]["sublabel"] == "Showing" and a.chips[cam_cid]["button"]["label"] == "Go to Front Door Cam")
+    # Nobody may have heard about it: the tile asks the TV before it acts.
+    box.quick_controls._open_camera_state = "queued"
+    a.cards["qc_camera"] = {"id": "qc_camera", "category": "camera", "state": "showing", "reason": None}
+    focused = len(a.seen("POST", "monitors/qc_camera/focus"))
+    a.emit("chip.button", id=cam_cid, button="show")
+    await until(lambda: len(a.seen("POST", "monitors/qc_camera/focus")) == focused + 1)
+    # A TV that doesn't answer keeps its camera.
+    from custom_components.herald.client import ApiError as NoAnswer
+    with patch.object(box.quick_controls.box, "request", AsyncMock(side_effect=NoAnswer())):
+        assert await box.quick_controls._handle_button({"id": cam_cid, "button": "show"}) is False
+    assert box.quick_controls._open_camera and len(a.seen("DELETE", "cards/qc_camera")) == before_del + 1
+    a.emit("card.ended", id="qc_camera", reason="dismissed")
+    a.cards.pop("qc_camera", None)
     await until(lambda: a.chips[cam_cid]["button"]["label"] == "Show Front Door Cam")
     # Re-opening camera then dismissing on TV (card.ended) also resets the Quick Controls camera tile.
     with patch("homeassistant.components.camera.async_get_stream_source", return_value="rtsp://127.0.0.1:8554/front"):

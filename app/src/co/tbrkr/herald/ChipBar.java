@@ -25,6 +25,8 @@ import java.util.Map;
  */
 final class ChipBar extends LinearLayout {
     private static final String CLOCK = "~clock";
+    /** Not a style field: whether focus fills the chip with chip_focus_background or only rings it. */
+    private static final String FOCUS_FILL = "@focus_fill";
     static final long MOVE_MS = 280, ENTER_MS = 260, LEAVE_MS = 160;
     /** Brief lead so a leaving chip fades before neighbors close the gap, and a shifting row opens space as a new chip glides in. */
     static final long MAKE_ROOM_MS = 35, ENTER_OVERLAP_MS = 45;
@@ -155,18 +157,63 @@ final class ChipBar extends LinearLayout {
     }
 
     int[] contentBoundsOnScreen() {
+        int[] box = contentBounds();
+        if (box == null) return null;
+        int[] origin = new int[2];
+        getLocationOnScreen(origin);
+        return new int[]{origin[0] + box[0], origin[1] + box[1], origin[0] + box[2], origin[1] + box[3]};
+    }
+
+    private int[] contentBounds() {
         float[] bounds = new float[]{Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE};
         accumulateDockBounds(this, 0f, 0f, bounds);
         if (bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) return null;
+        float pad = "none".equals(dockMode) ? 0f : Math.max(6f, dockScreenHeight * .010f);
+        return new int[]{Math.round(bounds[0] - pad), Math.round(bounds[1] - pad),
+                Math.round(bounds[2] + pad), Math.round(bounds[3] + pad)};
+    }
+
+    /** The row's chips and clock inside its window {left, top, right, bottom}, laid out now if a layout is due; null when empty. */
+    int[] contentBox(int windowWidth, android.graphics.Point screen) {
+        if (isLayoutRequested() || getWidth() == 0) {
+            measure(windowWidth == LayoutParams.WRAP_CONTENT ? MeasureSpec.makeMeasureSpec(screen.x, MeasureSpec.AT_MOST)
+                            : MeasureSpec.makeMeasureSpec(windowWidth > 0 ? windowWidth : screen.x, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(screen.y, MeasureSpec.AT_MOST));
+            layout(0, 0, getMeasuredWidth(), getMeasuredHeight());
+        }
+        int[] box = contentBounds();
+        if (clock != null && clock.getParent() != null && clock.getVisibility() == VISIBLE && clock.getWidth() > 0) {
+            android.graphics.Rect at = layoutBounds(clock);
+            if (box != null) at.union(box[0], box[1], box[2], box[3]);
+            box = new int[]{at.left, at.top, at.right, at.bottom};
+        }
+        // Attaching clears isLaidOut, which the focus tooltip waits for, so the window still needs its own full layout.
+        if (!isAttachedToWindow()) forceLayout(this);
+        return box;
+    }
+
+    private static void forceLayout(View view) {
+        view.forceLayout();
+        if (!(view instanceof android.view.ViewGroup)) return;
+        android.view.ViewGroup group = (android.view.ViewGroup) view;
+        for (int i = 0; i < group.getChildCount(); i++) forceLayout(group.getChildAt(i));
+    }
+
+    private android.graphics.Rect layoutBounds(View child) {
+        android.graphics.Rect at = new android.graphics.Rect(0, 0, child.getWidth(), child.getHeight());
+        offsetDescendantRectToMyCoords(child, at);
+        return at;
+    }
+
+    /** A chip's place on the screen once its row has settled, so a press during a motion still goes by the layout. */
+    android.graphics.Rect faceBounds(String id) {
+        View face = face(id);
+        if (face == null || face.getWidth() == 0 || !isShown()) return null;
+        android.graphics.Rect at = layoutBounds(face);
         int[] origin = new int[2];
         getLocationOnScreen(origin);
-        float pad = "none".equals(dockMode) ? 0f : Math.max(6f, dockScreenHeight * .010f);
-        return new int[]{
-                origin[0] + Math.round(bounds[0] - pad),
-                origin[1] + Math.round(bounds[1] - pad),
-                origin[0] + Math.round(bounds[2] + pad),
-                origin[1] + Math.round(bounds[3] + pad)
-        };
+        at.offset(origin[0] - Math.round(getTranslationX()), origin[1] - Math.round(getTranslationY()));
+        return at;
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -334,8 +381,7 @@ final class ChipBar extends LinearLayout {
                 String rowLook = row.get("look") instanceof String && !((String) row.get("look")).isEmpty()
                         ? (String) row.get("look") : null;
                 boolean rowThemed = SurfaceStyle.usesLookTheme(rowLook, tvChipLook);
-                Map<String, Object> rowVisual = LookMotif.applyStyleSync(settings.chipVisual(rowLook,
-                        Settings.object(row.getOrDefault("style", Json.fields()), "style")));
+                Map<String, Object> rowVisual = LookMotif.applyStyleSync(rowVisual(settings, rowLook, row));
                 if (!((Slot) existing).canUpdateInPlace(row, rowVisual, pulses.start(cid), height, !nextVertical, rowThemed, nextResolvedDockBg)) {
                     allMatch = false;
                     break;
@@ -426,9 +472,7 @@ final class ChipBar extends LinearLayout {
             String rowLook = row.get("look") instanceof String && !((String) row.get("look")).isEmpty()
                     ? (String) row.get("look") : null;
             boolean rowThemed = SurfaceStyle.usesLookTheme(rowLook, tvChipLook);
-            Map<String, Object> rowVisual = settings.chipVisual(rowLook,
-                    Settings.object(row.getOrDefault("style", Json.fields()), "style"));
-            slots.add(slot(previous, row, rowVisual, images,
+            slots.add(slot(previous, row, rowVisual(settings, rowLook, row), images,
                     pulses.start((String) row.get("id")), height, !vertical, rowThemed, resolvedDockBg, i));
         }
         if (group.hidden > 0 && !nextNav.optedIn) {
@@ -1594,6 +1638,13 @@ final class ChipBar extends LinearLayout {
         }
     }
 
+    private static Map<String, Object> rowVisual(Settings settings, String look, Map<String, Object> row) {
+        Map<String, Object> style = Settings.object(row.getOrDefault("style", Json.fields()), "style");
+        Map<String, Object> visual = settings.chipVisual(look, style);
+        visual.put(FOCUS_FILL, settings.chipFocusFill(look, style));
+        return visual;
+    }
+
     /** The chip's existing view when nothing it shows changed (no new text layout, shadow mask or upload), else a new one. */
     private Slot slot(Map<String, View> previous, Map<String, Object> row, Map<String, Object> visual, ImageStore images,
             long started, int height, boolean horizontalBar, boolean themedLook, int dockBgRgb, int slotIndex) {
@@ -1968,7 +2019,7 @@ final class ChipBar extends LinearLayout {
         final android.graphics.RectF meterRect = new android.graphics.RectF();
         final SurfacePattern shape = new SurfacePattern();
         private final String surfaceMode;
-        private String activeFocusRing = "normal";
+        private String activeFocusRing = "strong";
         private int focusBorderArgb = 0xFFC7EAFF;
         private int fittedWidth, fittedHeight, maxPillWidth;
         private String faceLayout;
@@ -1992,7 +2043,7 @@ final class ChipBar extends LinearLayout {
             this.slotIndex = slotIndex;
             Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
             explicitOpacity = overrides.containsKey("opacity");
-            activeFocusRing = (String) style.getOrDefault("focus_ring", "normal");
+            activeFocusRing = SurfaceStyle.hudFocusRing(style.get("focus_ring"));
             if (style.get("chip_focus_border_color") instanceof String) {
                 focusBorderArgb = Color.parseColor((String) style.get("chip_focus_border_color"));
             }
@@ -2019,7 +2070,7 @@ final class ChipBar extends LinearLayout {
             if ("on".equals(chipState) || tintRgb != 0x94A3B8) lastOnTintRgb = tintRgb;
             onColorHex = row.get("on_color") instanceof String ? (String) row.get("on_color") : null;
             if (isQuickControl) {
-                boolean lit = "on".equals(chipState);
+                boolean lit = "on".equals(ChipSpec.fillState(row, chipState));
                 boolean overflowTile = "~more".equals(id);
                 boolean passiveOff = chipState == null && ("status".equals(row.get("kind")) || overflowTile);
                 boolean unavailable = chipState == null && row.get("button") == null && !passiveOff;
@@ -2738,13 +2789,13 @@ final class ChipBar extends LinearLayout {
         private void applyVisualState(String displayedState, int displayedTintRgb, String displayedOnColor, boolean animate) {
             Map<String, Object> resolved = visual;
             Map<String, Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
-            String focusRing = (String) resolved.getOrDefault("focus_ring", "normal");
+            String focusRing = SurfaceStyle.hudFocusRing(resolved.get("focus_ring"));
             activeFocusRing = focusRing;
             if (resolved.get("chip_focus_border_color") instanceof String) {
                 focusBorderArgb = Color.parseColor((String) resolved.get("chip_focus_border_color"));
             }
             if (isQuickControl) {
-                boolean lit = "on".equals(displayedState);
+                boolean lit = "on".equals(ChipSpec.fillState(row, displayedState));
                 boolean overflowTile = "~more".equals(id);
                 boolean passiveOff = displayedState == null && ("status".equals(row.get("kind")) || overflowTile);
                 boolean unavailable = displayedState == null && row.get("button") == null && !passiveOff;
@@ -2762,7 +2813,8 @@ final class ChipBar extends LinearLayout {
             int lookTextRgb = Color.parseColor((String) resolved.get("text_color")) & 0xffffff;
             int lookTextAlpha = Style.alpha((String) resolved.get("text_color"));
             boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
-            if (!focused) {
+            boolean fills = focused && focusFills();
+            if (!fills) {
                 String savedState = chipState;
                 int savedTint = tintRgb;
                 chipState = displayedState;
@@ -2770,7 +2822,8 @@ final class ChipBar extends LinearLayout {
                 applyRestingSurface(resolved, screenHeight);
                 chipState = savedState;
                 tintRgb = savedTint;
-                content.setAlpha("off".equals(displayedState) ? (isCardTile ? .86f : .78f) : 1f);
+                content.setAlpha(!focused && "off".equals(displayedState) ? (isCardTile ? .86f : .78f) : 1f);
+                if (focused) strokeFocus(resolved, focusRing);
             }
             if (toggleBadge != null) {
                 toggleBadge.setActive("on".equals(displayedState), SurfaceStyle.withAlpha(displayedTintRgb, tintAlpha), animate);
@@ -2789,7 +2842,7 @@ final class ChipBar extends LinearLayout {
                 int resolvedIconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, displayedTintRgb, lookTextRgb), displayedTintRgb, lookTextRgb, lookTextAlpha);
                 applyIconTint(resolvedIconTint);
             }
-            if (levelBadge != null && !focused) {
+            if (levelBadge != null && !fills) {
                 int restLabelColor = overrides.containsKey("text_color")
                         ? Color.parseColor((String) overrides.get("text_color"))
                         : isCardTile
@@ -3054,6 +3107,7 @@ final class ChipBar extends LinearLayout {
         }
 
         private LookMotif.LiveLevel motifLevelForState(String displayedState) {
+            displayedState = ChipSpec.fillState(row, displayedState);
             if ("off".equals(displayedState)) {
                 return new LookMotif.LiveLevel(0, true, false, hasMeter);
             }
@@ -3397,6 +3451,16 @@ final class ChipBar extends LinearLayout {
         }
 
         private boolean focused;
+        private boolean focusFills() { return Boolean.TRUE.equals(visual.get(FOCUS_FILL)); }
+
+        private void strokeFocus(Map<String, Object> resolved, String focusRing) {
+            String border = (String)resolved.get("border");
+            int stroke = "none".equals(border) ? 0 : Math.max(1,Math.round(screenHeight * ("thin".equals(border)
+                    ? .001f : "medium".equals(border) ? .002f : .0035f)));
+            int base = Math.max(stroke, Math.max(2, Math.round(.0022f * screenHeight)));
+            shape.setStroke(SurfaceStyle.focusStrokePx(focusRing, screenHeight, base), focusBorderArgb);
+        }
+
         private int restingIconInk;
         private void focus(boolean value) { focus(value, false); }
         private void focus(boolean value, boolean animateFocus) {
@@ -3406,7 +3470,7 @@ final class ChipBar extends LinearLayout {
             if (!value) cancelTileAnim();
             Map<String,Object> resolved = visual;
             Map<String,Object> overrides = Settings.object(row.getOrDefault("style", Json.fields()), "style");
-            String focusRing = (String) resolved.getOrDefault("focus_ring", "normal");
+            String focusRing = SurfaceStyle.hudFocusRing(resolved.get("focus_ring"));
             activeFocusRing = focusRing;
             if (resolved.get("chip_focus_border_color") instanceof String) {
                 focusBorderArgb = Color.parseColor((String) resolved.get("chip_focus_border_color"));
@@ -3434,42 +3498,33 @@ final class ChipBar extends LinearLayout {
             int lookTextRgb = Color.parseColor((String) resolved.get("text_color")) & 0xffffff;
             int lookTextAlpha = Style.alpha((String) resolved.get("text_color"));
             boolean lightSurface = SurfaceStyle.isLight(chipBaseRgb);
-            if (value) {
-                shape.setChipStateFill(focusFill);
-                String border = (String)resolved.get("border");
-                int stroke = "none".equals(border) ? 0 : Math.max(1,Math.round(screenHeight * ("thin".equals(border)
-                        ? .001f : "medium".equals(border) ? .002f : .0035f)));
-                int base = Math.max(stroke, Math.max(2, Math.round(.0022f * screenHeight)));
-                shape.setStroke(SurfaceStyle.focusStrokePx(focusRing, screenHeight, base), focusBorderArgb);
-                content.setAlpha(1f);
-            } else {
-                applyRestingSurface(resolved, screenHeight);
-                content.setAlpha("off".equals(chipState) ? (isCardTile ? .86f : .78f) : 1f);
-            }
+            boolean fills = value && focusFills();
+            if (fills) shape.setChipStateFill(focusFill);
+            else applyRestingSurface(resolved, screenHeight);
+            if (value) strokeFocus(resolved, focusRing);
+            content.setAlpha(!value && "off".equals(chipState) ? (isCardTile ? .86f : .78f) : 1f);
             int restLabelColor = overrides.containsKey("text_color")
                     ? Color.parseColor((String) overrides.get("text_color"))
                     : isCardTile
                             ? (SurfaceStyle.withAlpha(SurfaceStyle.cardTileTextColor(chipBaseRgb, lookTextRgb), lookTextAlpha))
                             : (ink(SurfaceStyle.chipTextColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha));
-            if (value && iconView instanceof TextView) {
+            if (focusFills() && iconView instanceof TextView) {
                 TextView symbol = (TextView) iconView;
-                restingIconInk = symbol.getCurrentTextColor();
-                symbol.setTextColor(focusTextColor);
-            } else if (iconView instanceof TextView) {
-                ((TextView) iconView).setTextColor(restingIconInk);
+                if (value) restingIconInk = symbol.getCurrentTextColor();
+                symbol.setTextColor(value ? focusTextColor : restingIconInk);
             }
-            if (label != null) label.setTextColor(value ? focusTextColor : restLabelColor);
-            int shownText = value ? focusTextColor : restLabelColor;
-            if (sublabelView != null) sublabelView.setTextColor(value ? shownText
+            int shownText = fills ? focusTextColor : restLabelColor;
+            if (label != null) label.setTextColor(shownText);
+            if (sublabelView != null) sublabelView.setTextColor(fills ? shownText
                     : Style.scaleAlpha((shownText & 0xffffff) | 0xb8000000, shownText >>> 24));
             if (chevronBadge != null) chevronBadge.setColor(Style.scaleAlpha((shownText & 0xffffff) | 0x99000000, shownText >>> 24));
             if (toggleBadge != null) {
-                int bg = value ? (Color.parseColor((String) resolved.get("chip_focus_background")) & 0xffffff) : chipBaseRgb;
+                int bg = fills ? (Color.parseColor((String) resolved.get("chip_focus_background")) & 0xffffff) : chipBaseRgb;
                 boolean bgLight = SurfaceStyle.isLight(bg);
                 toggleBadge.setColors(bgLight ? 0x2E000000 : 0x33FFFFFF, 0xFFFFFFFF);
             }
             if (levelBadge != null) {
-                if (value) {
+                if (fills) {
                     levelBadge.setTextColor(focusTextColor);
                 } else {
                     int iconTint = ink(SurfaceStyle.chipIconColor(chipBaseRgb, chipOpacity, tintRgb, lookTextRgb), tintRgb, lookTextRgb, lookTextAlpha);
@@ -3774,7 +3829,7 @@ final class ChipBar extends LinearLayout {
                             radius + glow, radius + glow, paint);
                 }
             }
-            if (focused && !"normal".equals(activeFocusRing)) {
+            if (focused) {
                 paint.setStyle(Paint.Style.STROKE);
                 int backing = SurfaceStyle.focusBackingColor(isQuickControl ? qbFocusRingColor : focusBorderArgb);
                 float rimW = Math.max(2f, screenHeight * ("large".equals(activeFocusRing) ? .0030f : .0020f));

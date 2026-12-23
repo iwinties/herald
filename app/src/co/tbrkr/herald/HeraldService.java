@@ -80,7 +80,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class HeraldService extends Service implements Backend {
     static final String TAG = "Herald";
-    static final String VERSION = "0.11.7";
+    static final String VERSION = "0.11.8";
     /** Name prefix of a voice note's temporary file in getCacheDir(). */
     static final String VOICE_PREFIX = "voice-";
     static final int RATE = 22050;
@@ -349,6 +349,13 @@ public class HeraldService extends Service implements Backend {
         boolean shown = overlay != null && overlay.cards.toggleHud();
         if (shown) recordUsageFeature("quick_controls");
         return shown;
+    }
+
+    /** A learned key or remote mapper for the camera: goes to the one on screen, or opens the HUD without one. */
+    void cameraKey() {
+        if (overlay == null) return;
+        try { overlay.cards.cameraKey(); }
+        catch (Api.Failure unavailable) { /* pairing, a denied overlay or an empty HUD */ }
     }
 
     CardSpec parkedMonitor() { return overlay.cards.parkedMonitor(); }
@@ -919,6 +926,8 @@ public class HeraldService extends Service implements Backend {
             return new WebViewInfo(false, null);
         }
     }
+
+    @Override public boolean webViewAvailable() { return inspectWebView().available; }
 
     @Override public Map<String, Object> diagnostics() {
         MediaDiagnostics diag = mediaDiagnostics;

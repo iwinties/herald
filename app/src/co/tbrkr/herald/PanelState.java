@@ -101,7 +101,7 @@ final class PanelState {
     }
 
     static void validateRow(Map<String,Object> r, String id, int generation) {
-        closed(r, "id text icon color position visibility kind source variant icon_animation badge tile_size on_color sublabel "
+        closed(r, "id text icon color position visibility kind source variant icon_animation badge tile_size on_color lit sublabel "
                 + "indicator order look style state meter button");
         if (!id.startsWith("qp_" + generation + "_") || !scoped(id)
                 || r.containsKey("id") && !id.equals(r.get("id"))

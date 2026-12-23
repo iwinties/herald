@@ -385,6 +385,17 @@ final class Settings {
         return result;
     }
 
+    /** A focused chip keeps its own colors unless its style or a custom Look asks for a focus fill. */
+    synchronized boolean chipFocusFill(String lookOrNull, Map<String, Object> overrides) {
+        Look chosen = look(lookOrNull);
+        if (chosen == null) chosen = look((String) display().get("chip_look"));
+        boolean paid = entitlements.isPro();
+        Map<String, Object> own = new LinkedHashMap<>();
+        if (Look.builtin(chosen.id) == null) own.putAll(renderedLook(chosen, paid));
+        if (overrides != null) own.putAll(paid ? overrides : Entitlements.freeOverrides(overrides));
+        return own.containsKey("chip_focus_background") || own.containsKey("chip_focus_text_color");
+    }
+
     synchronized List<Map<String, Object>> looks() {
         List<Map<String, Object>> rows = new ArrayList<>();
         for (String id : Look.BUILTIN_IDS) rows.add(Look.builtin(id).row());

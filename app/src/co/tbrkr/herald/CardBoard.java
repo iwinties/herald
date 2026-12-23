@@ -26,12 +26,18 @@ final class CardBoard {
     static final class Entry {
         CardSpec spec;
         final long accepted, order;
+        /** Its place in line for the remote: the order it arrived with. An update of a camera keeps it. */
+        long turn;
         String state, reason;
         long spaceUntil, retryAt;
         Style appearance;
         long deadline, position, minimumDurationMs, waitUntil, audioHoldUntil;
         boolean quietFallback;
-        boolean attached, expanded, userExpanded, controls, noAutoFocus;
+        boolean attached, expanded, userExpanded, controls;
+        /** Parked: it stays on screen without the remote until someone asks for it. */
+        boolean parked;
+        /** The arrows of the open HUD were on this camera. It asks for nothing, and closing the HUD parks it. */
+        boolean visited;
         MonitorSpec monitor;
         int streamIndex, streamDirection = 1;
         /** Epoch ms of the next automatic advance for a rotating monitor; 0 until first shown. */
@@ -49,7 +55,7 @@ final class CardBoard {
             this.spec = spec;
             this.accepted = accepted;
             this.order = order;
-            this.position = order;
+            this.position = this.turn = order;
             this.appearance = spec.style;
             shared = spec.replySession == null ? null : new SharedReply(accepted);
             expanded = "fullscreen".equals(spec.style.fields.get("placement"));
@@ -66,6 +72,7 @@ final class CardBoard {
             rotateAt = e.rotateAt;
             accepted = e.accepted;
             order = e.order;
+            turn = e.turn;
             state = e.state;
             reason = e.reason;
             appearance = e.appearance;
@@ -80,7 +87,8 @@ final class CardBoard {
             attached = e.attached;
             expanded = e.expanded;
             userExpanded = e.userExpanded;
-            noAutoFocus = e.noAutoFocus;
+            parked = e.parked;
+            visited = e.visited;
             button = e.button;
             shared = e.shared;
         }
@@ -112,9 +120,13 @@ final class CardBoard {
     }
     private final Map<String, Reservation> pending = new LinkedHashMap<>();
     private long selectedOrder = -1, newestAtSelection = -1;
-    private long releasedThrough = -1, lastMonitor = -1, hudFocusOrder = -1;
+    private long lastMonitor = -1;
+    // A monitor takes its place in two steps; the HUD looks at the result, not in between.
+    private boolean placing;
     private long lastBackMs = -300;
-    private boolean interactive, hudOpen, hudPaused, hudPausedExpanded;
+    private boolean interactive, hudOpen, hudPaused, hudPausedExpanded, hudEmpty;
+    /** The camera the arrows gave the remote to in the open HUD, and the one that had it when the HUD paused. */
+    private String hudCamera, hudPausedCamera;
     private Map<String, Object> last;
 
     // Keep measurements after expiry without retaining a card, its media or its identifier.
@@ -327,9 +339,8 @@ final class CardBoard {
                 return result;
             }
             if (panels != null && panels.rows(result)) return result;
-            result.add(localRow("@viewing", modeWord.apply((String)s.get("mode")) + " · " +
-                    modeWord.apply((String)s.get("mode_source")), modeWord.apply(
-                    Boolean.TRUE.equals(s.get("context_active")) ? "fresh" : "stale")));
+            result.add(localRow("@viewing", HudNav.modeLabel(modeWord.apply("mode"), modeWord.apply((String)s.get("mode")),
+                    (String)s.get("mode_source"), modeWord.apply("auto")), modeWord.apply("choose")));
         }
         if (tours != null && tours.hasHudContent(false)) {
             if (!tours.activeId().isEmpty()) {
@@ -461,7 +472,13 @@ final class CardBoard {
         changed();
         return true;
     }
+    /** Back in the HUD goes one step back first: from the mode or tour choices, or from the alert being read. */
     synchronized boolean collapseActivity() {
+        if (modeChoices || tourChoices) {
+            modeChoices = tourChoices = false;
+            changed();
+            return true;
+        }
         if (!reading()) return false;
         List<Entry> items = activity();
         reading = -1;
@@ -1156,28 +1173,30 @@ final class CardBoard {
         return Boolean.FALSE.equals(settings.display().get("focus_while_playing")) && backend.soundPlaying();
     }
 
-    synchronized CardSpec focusOwner() {
+    synchronized CardSpec focusOwner() { return focusOwner(false); }
+
+    /** Who has the remote, or who would get it with every small camera parked. */
+    private CardSpec focusOwner(boolean camerasParked) {
         if (!interactive || pauseToUseButtons()) return null;
         Entry newest = null, selected = null, expanded = null;
         if (reading() && hudOpen) for (Entry e : active.values())
             if (reading(e) && usable(e)) return e.spec;
         for (Entry e : active.values()) {
-            if (!usable(e) || e.order <= releasedThrough && e.order != selectedOrder) continue;
-            if (e.noAutoFocus && e.order != selectedOrder) continue;
+            if (!usable(e) || e.parked && e.order != selectedOrder || camerasParked && small(e)) continue;
             if (pill(e) || layoutPreset != null && hudOpen && e.monitor == null) continue;
             if ("never".equals(e.appearance.fields.get("focus")) && e.order != selectedOrder) continue;
             // In a safe layout the first active control keeps focus until deliberate navigation or removal.
-            if (newest == null || (layoutPreset != null ? e.position < newest.position : e.order > newest.order)) newest = e;
-            if (e.expanded && !needsSafePlacement(e) && (expanded == null || e.order > expanded.order)) expanded = e;
+            if (newest == null || (layoutPreset != null ? e.position < newest.position : e.turn > newest.turn)) newest = e;
+            if (e.expanded && !needsSafePlacement(e) && (expanded == null || e.turn > expanded.turn)) expanded = e;
             if (e.order == selectedOrder) selected = e;
         }
         if (expanded != null) {
             if (expanded.monitor != null && expanded.monitor.withHud && "keep".equals(hudOnCard())
-                    && newest != null && newest != expanded && newest.order > newestAtSelection)
+                    && newest != null && newest != expanded && newest.turn > newestAtSelection)
                 return newest.spec;
             return expanded.spec;
         }
-        if (selected != null && (layoutPreset != null || newest.order <= newestAtSelection)) return selected.spec;
+        if (selected != null && (layoutPreset != null || newest.turn <= newestAtSelection)) return selected.spec;
         return newest == null ? null : newest.spec;
     }
 
@@ -1193,6 +1212,37 @@ final class CardBoard {
     }
 
     synchronized boolean hudOpen() { return hudOpen; }
+
+    /**
+     * The camera or card that has the remote in the open HUD, or null while the chips have it: the arrows reached it,
+     * it fills the screen, or it arrived and hud_on_card kept the HUD open beside it.
+     */
+    synchronized String hudCamera() {
+        CardSpec owner = hudOpen ? focusOwner() : null;
+        Entry e = owner == null ? null : active.get(owner.id);
+        if (e == null || reading(e)) return null;
+        return owner.id.equals(hudCamera) || e.expanded || cardHasFocus(hudMonitor()) ? owner.id : null;
+    }
+
+    /**
+     * The open HUD is on the screen. Without a chip to select (empty) it leaves only its camera to control.
+     * True when that gives the camera the remote.
+     */
+    synchronized boolean hudDrawn(boolean empty) {
+        hudEmpty = hudOpen && empty;
+        if (!hudEmpty || hudCamera() != null) return false;
+        CardSpec owner = focusOwner();
+        Entry e = owner == null ? lastCamera() : active.get(owner.id);
+        if (e == null || !canFocusMonitor(e.spec.id)) return false;
+        reach(e);
+        return true;
+    }
+
+    /** Arrows in the open HUD can move focus to this camera. */
+    synchronized boolean canFocusMonitor(String id) {
+        Entry e = active.get(id);
+        return e != null && e.monitor != null && !e.monitor.tourTest && !e.expanded && !pill(e) && usable(e);
+    }
     synchronized boolean interruptsSettings() {
         if (guest() || hudOpen || hudPaused) return true;
         for (Entry e : active.values()) if (!"hidden".equals(e.state)) return true;
@@ -1232,7 +1282,7 @@ final class CardBoard {
     private boolean hudContent(Entry monitor) {
         return panels != null && panels.visible() || !activity().isEmpty() || blockedCount() > 0 || monitor != null
                 || Boolean.TRUE.equals(settings.display().get("clock_enabled")) || backend.hasHudChips()
-                || (tours != null && tours.hasHudContent(guest()));
+                || (tours != null && tours.hasHudContent(guest())) || lastCamera() != null;
     }
 
     private String hudHardBlocker(Entry monitor) {
@@ -1245,25 +1295,75 @@ final class CardBoard {
 
     private boolean cardHasFocus(Entry monitor) {
         if (hudOpen && monitor != null && monitor.expanded) {
-            for (Entry e : active.values()) if (e != monitor && e.order > newestAtSelection && usable(e))
+            for (Entry e : active.values()) if (e != monitor && !e.parked && e.turn > newestAtSelection && usable(e))
                 return true;
         }
         CardSpec owner = focusOwner();
-        if (owner == null || (monitor != null && monitor.spec == owner) || reading(active.get(owner.id))) return false;
-        if (hudOpen && hudFocusOrder >= 0) {
-            Entry focused = active.get(owner.id);
-            if (focused != null && focused.order == hudFocusOrder && focused.monitor != null && !focused.expanded) {
-                return false;
-            }
-        }
-        return true;
+        Entry e = owner == null ? null : active.get(owner.id);
+        return e != null && e != monitor && !reading(e) && !(hudOpen && e.visited && small(e));
     }
 
     private String hudBlocker(Entry monitor) {
         String hard = hudHardBlocker(monitor);
         if (hard != null) return hard;
-        if (cardHasFocus(monitor)) return "another card has focus";
+        // A small camera only borrows the remote: opening the HUD parks it. A card waits for an answer.
+        if (cardHasFocus(monitor) && focusOwner(true) != null) return "another card has focus";
         return null;
+    }
+
+    private static boolean small(Entry e) { return e.monitor != null && !e.expanded; }
+
+    /**
+     * Leaves every camera on screen without the remote, so the program, the HUD or a card below gets the keys.
+     * The camera that had the remote in the HUD before the one to leave arrived keeps its place, and gets it back.
+     */
+    private void parkCameras(Entry left) {
+        CardSpec owner = focusOwner();
+        Entry last = owner == null ? null : active.get(owner.id);
+        if (last != null && last.monitor != null) lastMonitor = last.order;
+        String kept = hudOpen ? hudCamera : hudPaused ? hudPausedCamera : null;
+        for (Entry e : active.values()) if (small(e) && (e == left || !e.spec.id.equals(kept))) park(e);
+    }
+
+    /** The remote moves on in the open HUD, past every small camera beside it: none of them asks for it any more. */
+    private void passCameras() {
+        if (hudOpen) for (Entry e : active.values())
+            if (small(e) && !e.parked && !e.monitor.withHud) e.visited = true;
+    }
+
+    private void park(Entry e) {
+        e.parked = true;
+        e.visited = e.controls = false;
+        if (selectedOrder == e.order) selectedOrder = -1;
+    }
+
+    /**
+     * The HUD is gone: the small cameras the arrows visited leave the remote to the app below.
+     * One that fills the screen keeps it, because nothing else could shrink it.
+     */
+    private void parkVisited() {
+        for (Entry e : active.values()) if (e.visited) {
+            if (small(e)) park(e);
+            e.visited = false;
+        }
+    }
+
+    /** The arrows took the remote from the camera back to the chips in the open HUD. */
+    synchronized void leaveCamera() {
+        String camera = hudCamera();
+        hudCamera = null;
+        passCameras();
+        if (camera != null) changed();
+    }
+
+    private void reach(Entry e) {
+        lastMonitor = selectedOrder = e.order;
+        newestAtSelection = serial;
+        passCameras();
+        if (hudOpen && !e.monitor.withHud) e.visited = true;
+        hudCamera = hudOpen ? e.spec.id : null;
+        // Beside the chips its button is selected at once, so every arrow leads on from there.
+        if (hudOpen) e.controls = !e.spec.buttons.isEmpty();
     }
 
     synchronized boolean canOpenHud() { return !hudOpen && hudBlocker(hudMonitor()) == null; }
@@ -1276,17 +1376,28 @@ final class CardBoard {
     synchronized boolean toggleHud() {
         tick();
         if (hudOpen) {
-            closeHud();
+            leaveHud();
             return false;
         }
+        openHud();
+        return true;
+    }
+
+    private void openHud() {
         String blocked = hudBlocker(hudMonitor());
         if (blocked != null) throw new Api.Failure(409, blocked);
+        hudPaused = hudPausedExpanded = hudEmpty = false;
+        parkCameras(null);
         hudOpen = true;
-        hudPaused = false;
-        hudPausedExpanded = false;
         events.add("hud", Json.fields("open", true));
         changed();
-        return true;
+    }
+
+    /** Someone closes the HUD. No small camera beside the one that had the remote takes it from the program. */
+    private void leaveHud() {
+        String camera = hudCamera();
+        if (camera == null || camera.equals(hudCamera)) passCameras();
+        closeHud();
     }
 
     synchronized Map<String,Object> hudStatus() {
@@ -1298,28 +1409,22 @@ final class CardBoard {
 
     synchronized Map<String,Object> setHud(boolean open) {
         tick();
-        if (open && !hudOpen) {
-            String blocked = hudBlocker(hudMonitor());
-            if (blocked != null) throw new Api.Failure(409, blocked);
-            hudOpen = true;
-            hudPaused = false;
-            hudPausedExpanded = false;
-            events.add("hud", Json.fields("open", true));
-            changed();
-        } else if (!open) closeHud();
+        if (open && !hudOpen) openHud();
+        else if (!open) leaveHud();
         return hudStatus();
     }
 
     private void closeHud() {
+        modeChoices = false;
+        tourChoices = false;
         collapseActivity();
         boolean wasOpen = hudOpen;
         boolean was = hudOpen || hudPaused;
-        modeChoices = false;
-        tourChoices = false;
         hudOpen = false;
         hudPaused = false;
         hudPausedExpanded = false;
-        hudFocusOrder = -1;
+        parkVisited();
+        hudCamera = null;
         if (!was) return;
         Entry e = hudMonitor();
         if (e != null && !"hidden".equals(e.state)) {
@@ -1332,14 +1437,15 @@ final class CardBoard {
 
     private void pauseHud() {
         if (!hudOpen) return;
+        modeChoices = false;
+        tourChoices = false;
         collapseActivity();
         Entry e = hudMonitor();
         hudPausedExpanded = hudPausedExpanded || (e != null && "showing".equals(e.state) && e.expanded);
-        modeChoices = false;
-        tourChoices = false;
+        hudPausedCamera = hudCamera;
         hudOpen = false;
         hudPaused = true;
-        hudFocusOrder = -1;
+        hudCamera = null;
         if (e != null && !"hidden".equals(e.state)) {
             hideMonitor(e);
             if (selectedOrder == e.order) selectedOrder = -1;
@@ -1360,17 +1466,27 @@ final class CardBoard {
     }
 
     private void reconcileHud() {
+        if (placing) return;
+        // A camera that lost its place on the screen doesn't take the remote again when it gets one back.
+        if (hudCamera != null && (!active.containsKey(hudCamera) || !"showing".equals(active.get(hudCamera).state))) hudCamera = null;
         Entry e = hudMonitor();
-        String mode = hudOnCard();
+        String mode = hudOnCard(), back = null;
         if (hudPaused) {
             if (hudHardBlocker(e) != null || "close".equals(mode)) {
                 hudPaused = false;
                 hudPausedExpanded = false;
+                parkVisited();
                 return;
             }
-            if (!"keep".equals(mode) && cardHasFocus(e)) return;
+            // A camera enlarged from the HUD is small again, or the card over it left: the HUD returns with the remote where it was.
+            CardSpec owner = focusOwner();
+            Entry visited = owner == null ? null : active.get(owner.id);
+            if (visited != null && !(visited.visited && small(visited))) visited = null;
+            if (visited == null && !"keep".equals(mode) && cardHasFocus(e)) return;
             hudOpen = true;
             hudPaused = false;
+            if (!cardHasFocus(e)) back = hudPausedCamera;
+            if (visited != null && visited.spec.id.equals(back)) hudCamera = back;
             events.add("hud", Json.fields("open", true));
             changed();
         }
@@ -1383,9 +1499,11 @@ final class CardBoard {
         if (e == null || !"hidden".equals(e.state) || !canReveal(e)) return;
         e.state = "showing";
         e.expanded = hudPausedExpanded;
+        boolean returns = e.spec.id.equals(back);
+        if (hudPausedExpanded || returns) hudCamera = e.spec.id;
         hudPausedExpanded = false;
         e.position = ++serial;
-        if (focusOwner() == null || focusOwner() == e.spec) {
+        if (returns || focusOwner() == null || focusOwner() == e.spec) {
             selectedOrder = lastMonitor = e.order;
             newestAtSelection = serial;
         }
@@ -1419,6 +1537,7 @@ final class CardBoard {
             Entry e = new Entry(first, clock.getAsLong(), ++serial, setting("sticky_cap"));
             if (!first.sticky()) e.deadline = e.accepted + 1000L * (int)first.style.fields.get("duration");
             e.monitor = monitor;
+            e.streamIndex = monitor.initialIndex;
             // Re-posting an open HUD monitor (a client switching its mode) keeps it open where it was.
             boolean open = existing != null && "showing".equals(existing.state);
             e.state = open ? "showing" : "hidden";
@@ -1426,11 +1545,10 @@ final class CardBoard {
             if (open) {
                 e.position = existing.position;
                 e.attached = existing.attached;
-                if (selectedOrder == existing.order) {
-                    selectedOrder = e.order;
-                    newestAtSelection = serial;
-                }
             }
+            // A new one waits until the arrows or the shortcut reach it, like any HUD camera.
+            if (existing != null) follow(existing, e);
+            else e.parked = true;
             pending.remove(first.id);
             details.remove(first.id);
             active.put(first.id, e);
@@ -1441,19 +1559,40 @@ final class CardBoard {
             answer.put("event_seq", events.latest());
             return answer;
         }
+        tick();
         Entry before = active.get(first.id);
-        boolean wasExpanded = before != null && before.monitor != null && "showing".equals(before.state) && before.expanded;
-        Map<String,Object> reply = post(first);
+        boolean shown = before != null && before.monitor != null && "showing".equals(before.state);
+        boolean unowned = focusOwner() == null;
+        Map<String,Object> reply;
+        placing = true;
+        try { reply = post(first); } finally { placing = false; }
         Entry e = active.get(first.id);
         if (e != null && e.spec == first) {
             e.monitor = monitor;
-            e.streamIndex = monitor.initialIndex;
             // A same-ID re-post (a mode switch) stays expanded if it was.
-            if (wasExpanded && "showing".equals(e.state)) e.expanded = true;
-            if ("showing".equals(e.state)) lastMonitor = e.order;
+            if (shown && before.expanded && "showing".equals(e.state)) e.expanded = true;
+            if (shown) {
+                follow(before, e);
+                // Nobody had the remote, so this camera doesn't get it either.
+                if (unowned && !e.expanded) e.parked = true;
+            } else if ("showing".equals(e.state)) lastMonitor = e.order;
+            e.streamIndex = monitor.initialIndex;
             changed();
         }
+        reconcileHud();
+        // It arrived beside the chips and has the remote, so its button is selected at once. OK must not run an action by accident.
+        if (!shown && hudOpen && focusOwner() == first) e.controls = !"event".equals(first.buttons.get(0).get("action"));
         return reply;
+    }
+
+    /** An update is not a new arrival: it neither takes the remote nor gives it away. One that fills the screen has it. */
+    private void follow(Entry before, Entry e) {
+        e.turn = before.turn;
+        e.parked = before.parked && !e.expanded;
+        e.visited = before.visited;
+        e.controls = before.controls;
+        if (selectedOrder == before.order) selectedOrder = e.order;
+        if (lastMonitor == before.order) lastMonitor = e.order;
     }
 
     boolean screenIsOn() { return interactive; }
@@ -1496,7 +1635,7 @@ final class CardBoard {
             Entry e = new Entry(first, clock.getAsLong(), serial + 1, setting("sticky_cap"));
             e.monitor = monitor;
             e.streamIndex = monitor.initialIndex;
-            e.noAutoFocus = true;
+            e.parked = true;
             Decision decision = new Decision();
             if (prev != null) decision.view.remove(prev.spec.id);
             decision.changes.add(() -> { serial = e.order; pending.remove(first.id); });
@@ -1528,7 +1667,7 @@ final class CardBoard {
             }
             live.monitor = monitor;
             live.streamIndex = monitor.initialIndex;
-            live.noAutoFocus = true;
+            live.parked = true;
             if (!monitor.tourTest) lastMonitor = live.order;
             changed();
             reconcileHud();
@@ -1568,14 +1707,7 @@ final class CardBoard {
     synchronized Map<String,Object> focusMonitor(String id, boolean showControls) {
         tick();
         Entry e = active.get(id);
-        if (id == null) {
-            for (Entry candidate : active.values()) {
-                if (candidate.monitor == null || candidate.monitor.tourTest || !usable(candidate)) continue;
-                if (candidate.expanded) { e = candidate; break; }
-                if (e == null || candidate.order == lastMonitor
-                        || e.order != lastMonitor && candidate.order > e.order) e = candidate;
-            }
-        }
+        if (id == null) e = lastCamera();
         if (e == null || e.monitor == null) throw new Api.Failure(404, "unknown monitor");
         if (id != null && e.monitor.withHud && "hidden".equals(e.state)) {
             if (!canReveal(e) || !"auto".equals(e.spec.style.fields.get("focus")))
@@ -1587,36 +1719,54 @@ final class CardBoard {
         for (Entry other : active.values())
             if (other != e && other.expanded && !needsSafePlacement(other) && usable(other))
                 throw new Api.Failure(409, "another card expanded");
-        lastMonitor = e.order;
-        selectedOrder = e.order;
-        newestAtSelection = serial;
-        hudFocusOrder = hudOpen && !e.monitor.withHud && !e.expanded ? e.order : -1;
-        e.controls = showControls && !e.spec.buttons.isEmpty();
+        reach(e);
+        e.controls = (showControls || hudOpen) && !e.spec.buttons.isEmpty();
         changed();
         return e.answer();
     }
 
     synchronized CardSpec parkedMonitor() {
         if (!interactive || focusOwner() != null || pauseToUseButtons()) return null;
+        Entry e = lastCamera();
+        return e == null ? null : e.spec;
+    }
+
+    /** The camera a request without an ID means: one that fills the screen, the last one used, or the newest. */
+    private Entry lastCamera() {
+        Entry best = null;
         for (Entry e : active.values()) {
-            if (e.order == lastMonitor && (e.order <= releasedThrough || e.noAutoFocus)
-                    && e.monitor != null && !e.monitor.tourTest && usable(e))
-                return e.spec;
+            if (e.monitor == null || e.monitor.tourTest || pill(e) || !usable(e)) continue;
+            if (e.expanded) return e;
+            if (best == null || e.order == lastMonitor || best.order != lastMonitor && e.turn > best.turn) best = e;
         }
-        return null;
+        return best;
+    }
+
+    /** A learned key for the camera: goes to the one on screen. Without one it opens the HUD, so the key always does something. */
+    synchronized void cameraKey() {
+        tick();
+        CardSpec owner = focusOwner();
+        // In the open HUD the chips can have the remote while a camera beside them owns the keys.
+        if (owner != null && (!hudOpen || hudCamera() != null || reading(active.get(owner.id)))) return;
+        Entry camera = lastCamera();
+        if (camera != null) focusMonitor(camera.spec.id);
+        else setHud(true);
     }
 
     synchronized boolean monitorDirection(CardSpec spec, int key) {
         Entry old = active.get(spec.id);
         if (old == null || old.monitor == null || focusOwner() != spec) return false;
-        if (key == KeyPolicy.DOWN && !old.controls || key == KeyPolicy.UP && old.controls) {
+        // In the open HUD, Up leads out of the camera and the side arrows switch feeds past its buttons, as on every TV.
+        boolean leaves = hudOpen && !old.expanded;
+        if (key == KeyPolicy.DOWN && !old.controls || key == KeyPolicy.UP && old.controls && !leaves) {
             old.controls = !old.controls;
             changed();
             return true;
         }
-        if (old.controls || key != KeyPolicy.LEFT && key != KeyPolicy.RIGHT) return false;
+        if (old.controls && !leaves || key != KeyPolicy.LEFT && key != KeyPolicy.RIGHT) return false;
         int count = old.monitor.streams.size();
-        if (count == 1) return true;
+        // With one feed there is nothing to switch, so in the open HUD Left and Right leave the camera.
+        if (count == 1) return !hudOpen;
         int direction = key == KeyPolicy.RIGHT ? 1 : -1;
         switchFeed(old, Math.floorMod(old.streamIndex + direction, count), direction);
         if (tours != null && old.monitor.isTour() && !old.monitor.tourTest) tours.onRemoteStep(old.spec.id);
@@ -1686,9 +1836,15 @@ final class CardBoard {
     synchronized boolean transferFocus(CardSpec from, CardSpec to) {
         Entry origin = active.get(from.id), target = active.get(to.id);
         if (focusOwner() != from || (origin.expanded && !needsSafePlacement(origin)) || !usable(target) || pill(target) || target.spec != to) return false;
-        if (target.monitor != null) target.controls = true;
-        selectedOrder = target.order;
-        newestAtSelection = serial;
+        if (target.monitor == null) {
+            selectedOrder = target.order;
+            newestAtSelection = serial;
+        } else {
+            reach(target);
+            target.controls = true;
+            // The arrows left a card that paused the HUD: it comes back with the remote on this camera.
+            if (hudPaused) hudPausedCamera = to.id;
+        }
         changed();
         return true;
     }
@@ -1745,6 +1901,7 @@ final class CardBoard {
                 if (!effectivelyExpanded) {
                     e.expanded = true;
                     e.userExpanded = true;
+                    e.parked = false;
                 } else {
                     e.expanded = false;
                     e.userExpanded = false;
@@ -1790,21 +1947,22 @@ final class CardBoard {
         tick();
         if (focusOwner() != spec || uptimeMs - lastBackMs < 300) return;
         lastBackMs = uptimeMs;
-        if (collapseActivity()) return;
+        // Open choices belong to the chips, so they don't hold up the card or camera that has the remote.
+        if (!modeChoices && !tourChoices && collapseActivity()) return;
         Entry e = active.get(spec.id);
         if (e.monitor != null) {
             lastMonitor = e.order;
-            if (e.expanded) {
+            boolean shrinks = e.expanded;
+            if (shrinks) {
                 e.expanded = false;
                 e.userExpanded = false;
-            } else if (e.monitor.withHud) closeHud();
-            else {
-                releasedThrough = serial;
-                selectedOrder = -1;
-                if (hudFocusOrder == e.order) hudFocusOrder = -1;
-            }
+            } else if (e.monitor.withHud || hudOpen && (e.visited || hudEmpty && hudCamera == null)) {
+                passCameras();
+                closeHud();
+            } else parkCameras(e);
             e.controls = false;
             reconcileHud();
+            if (shrinks && hudOpen && spec.id.equals(hudCamera())) e.controls = !e.spec.buttons.isEmpty();
             changed();
             return;
         }

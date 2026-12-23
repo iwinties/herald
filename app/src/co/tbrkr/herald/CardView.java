@@ -118,6 +118,9 @@ final class CardView extends FrameLayout {
     private final int[] frostSheenColors;
     private final float bracketStroke;
     private float frameRadius;
+    private int hudFocusWidth, hudFocusColor;
+    private float hudFocusRim;
+    private final Paint hudFocusPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private int lastFrostW, lastFrostH;
     private float presentedFull = -1, attentionGlow;
     private final int screenWidth;
@@ -125,8 +128,9 @@ final class CardView extends FrameLayout {
     private View webVideo;
     /** The zero-decoder ImageView player for MJPEG/snapshot feeds. */
     private ImageView imageVideo;
-    /** Opt-in sandboxed web / Lovelace widget WebView for spec.web cards; null otherwise. */
-    private android.webkit.WebView webCard;
+    /** Opt-in sandboxed web / Lovelace widget page for spec.web cards; null otherwise. */
+    private WebPage webPage;
+    private TextView webNote;
     /** A resize motion drawn over the compact layout (PLAN-20261201-monitor-buttons T14): fraction and window scale. */
     private boolean morphing;
     private float morphFraction, morphSx = 1, morphSy = 1;
@@ -960,98 +964,8 @@ final class CardView extends FrameLayout {
         }
         media.setVisibility(spec.video != null || spec.wall != null || spec.web != null || imagePending ? VISIBLE : GONE);
         if (spec.web != null) {
-            int rawHeight = (int) spec.web.get("height");
-            boolean autoHeight = rawHeight == 0;
-            int initialRaw = autoHeight ? 320 : rawHeight;
-            compactMediaHeight = Math.max(120, Math.min((int) (sh * .78f), Math.round(initialRaw * sh / 1080f)));
-            int zoom = (int) spec.web.get("zoom");
-            String webUrl = (String) spec.web.get("url");
-            android.webkit.WebView wv = new android.webkit.WebView(context);
-            wv.setBackgroundColor(Color.TRANSPARENT);
-            boolean webInteractive = Boolean.TRUE.equals(spec.web.get("interactive"));
-            wv.setFocusable(webInteractive);
-            wv.setFocusableInTouchMode(webInteractive);
-            if (!webInteractive) {
-                wv.setClickable(false);
-                wv.setLongClickable(false);
-                wv.setOnTouchListener((v, ev) -> true);
-            }
-            wv.setVerticalScrollBarEnabled(false);
-            wv.setHorizontalScrollBarEnabled(false);
-            android.webkit.WebSettings ws = wv.getSettings();
-            ws.setJavaScriptEnabled(true);
-            ws.setDomStorageEnabled(true);
-            ws.setAllowFileAccess(false);
-            ws.setAllowContentAccess(false);
-            ws.setJavaScriptCanOpenWindowsAutomatically(false);
-            ws.setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-            ws.setLoadWithOverviewMode(true);
-            ws.setUseWideViewPort(true);
-            ws.setTextZoom(zoom);
-            if (zoom != 100) wv.setInitialScale(zoom);
-            final String allowedOrigin = webOrigin(webUrl);
-            final int[] navCount = {0};
-            final Runnable measureContent;
-            if (autoHeight) {
-                final float density = context.getResources().getDisplayMetrics().density;
-                final int minH = Math.max(120, Math.round(120 * sh / 1080f));
-                final int maxH = Math.round(sh * .72f);
-                measureContent = () -> {
-                    if (webCard != wv) return;
-                    wv.evaluateJavascript(
-                            "(function(){var b=document.body,e=document.documentElement;if(!b||!e)return 0;"
-                            + "var h=Math.max(b.scrollHeight,e.scrollHeight);"
-                            + "var c=b.lastElementChild;"
-                            + "if(c){var r=c.getBoundingClientRect();var pb=parseFloat(getComputedStyle(b).paddingBottom)||0;"
-                            + "if(r.bottom>0){var content=Math.ceil(r.bottom+pb);"
-                            + "h=(h<=window.innerHeight+2)?content:Math.max(h,content);}}"
-                            + "return Math.ceil(h);})()",
-                            raw -> {
-                                if (webCard != wv || raw == null) return;
-                                try {
-                                    double cssPx = Double.parseDouble(raw.replace("\"", "").trim());
-                                    if (cssPx <= 10) return;
-                                    int targetH = Math.max(minH, Math.min(maxH, (int) Math.ceil(cssPx * density)));
-                                    if (Math.abs(targetH - compactMediaHeight) >= 6) {
-                                        compactMediaHeight = targetH;
-                                        if (!full) {
-                                            media.setLayoutParams(new LinearLayout.LayoutParams(-1, compactMediaHeight));
-                                            if (onGeometryChanged != null) onGeometryChanged.run();
-                                        }
-                                    }
-                                } catch (NumberFormatException ignored) {}
-                            });
-                };
-            } else {
-                measureContent = null;
-            }
-            wv.setWebViewClient(new android.webkit.WebViewClient() {
-                @Override public boolean shouldOverrideUrlLoading(android.webkit.WebView view, android.webkit.WebResourceRequest request) {
-                    if (request == null || request.getUrl() == null) return true;
-                    String target = request.getUrl().toString();
-                    if (!sameWebOrigin(allowedOrigin, target) || ++navCount[0] > 10) return true;
-                    return false;
-                }
-                @Override public void onPageFinished(android.webkit.WebView view, String url) {
-                    if (webCard != wv || measureContent == null) return;
-                    wv.postDelayed(measureContent, 80);
-                    wv.postDelayed(measureContent, 420);
-                }
-                @Override public boolean onRenderProcessGone(android.webkit.WebView view, android.webkit.RenderProcessGoneDetail detail) {
-                    if (webCard == wv) {
-                        releaseWebCard();
-                        caption.setText("Web card unavailable");
-                        caption.setVisibility(VISIBLE);
-                    }
-                    return true;
-                }
-            });
-            webCard = wv;
-            media.addView(wv, new LayoutParams(-1, -1));
-            wv.onResume();
-            wv.post(() -> {
-                if (webCard == wv) wv.loadUrl(webUrl);
-            });
+            webNote = label("", body, true);
+            setWebPage(new WebPage(context, spec.web, sw, sh));
         }
         if (sideImage) {
             sideRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1274,6 +1188,7 @@ final class CardView extends FrameLayout {
             canvas.drawLine(r - arm, b, r, b, bracketPaint);
             canvas.drawLine(r, b - arm, r, b, bracketPaint);
         }
+        if (hudFocusWidth > 0 && !full && w > 0 && h > 0) drawHudFocus(canvas, w, h);
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
@@ -1641,6 +1556,7 @@ final class CardView extends FrameLayout {
         full = expanded;
         syncLight();
         if (wallGrid != null) wallGrid.expanded(full);
+        if (webPage != null) webPage.expanded(full);
         if (cameraCard || spec.image != null) media.setBackgroundColor(full || steadyMonitor ? Color.BLACK : Color.TRANSPARENT);
         placement = full ? "fullscreen" : compactPlacement;
         width = full ? screenWidth : compactWidth;
@@ -1725,61 +1641,45 @@ final class CardView extends FrameLayout {
         }
     }
 
-    private static String webOrigin(String rawUrl) {
-        try {
-            java.net.URI u = java.net.URI.create(rawUrl);
-            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
-            String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
-            int port = u.getPort();
-            if (port < 0) port = "https".equals(scheme) ? 443 : 80;
-            return scheme + "://" + host + ":" + port;
-        } catch (IllegalArgumentException invalid) {
-            return "";
+    /** This card's page for the card that replaces it, or null when that one has to load its own. */
+    WebPage takeWebPage(CardSpec next) {
+        WebPage page = webPage;
+        if (page == null || next.web == null || WebRules.reloads(spec.web, next.web)) return null;
+        // Sending a card again is a fresh try for a page that failed.
+        if (page.failed() && next != bound) return null;
+        media.removeView(page);
+        webPage = null;
+        return page;
+    }
+
+    void setWebPage(WebPage page) {
+        if (webPage != null) {
+            webPage.removeView(webNote);
+            media.removeView(webPage);
         }
+        webPage = page;
+        compactMediaHeight = page.enter(spec.web, webNote, this::fitWebPage);
+        media.addView(page, new LayoutParams(-1, -1));
+        page.expanded(full);
+        if (!full && media.getParent() != null) media.setLayoutParams(new LinearLayout.LayoutParams(-1, compactMediaHeight));
     }
 
-    private static boolean sameWebOrigin(String origin, String url) {
-        if (origin.isEmpty() || url == null) return false;
-        String lower = url.toLowerCase(Locale.ROOT);
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false;
-        return origin.equals(webOrigin(url));
+    private void fitWebPage() {
+        compactMediaHeight = webPage.height();
+        media.setLayoutParams(new LinearLayout.LayoutParams(-1, compactMediaHeight));
+        if (onGeometryChanged != null) onGeometryChanged.run();
     }
 
-    void freezeWebCard() {
-        if (webCard == null) return;
-        try {
-            int w = webCard.getWidth(), h = webCard.getHeight();
-            if (w > 0 && h > 0) {
-                int bw = Math.min(960, w);
-                int bh = Math.max(1, Math.round(bw * (float) h / w));
-                Bitmap snap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(snap);
-                float scale = (float) bw / w;
-                canvas.scale(scale, scale);
-                webCard.draw(canvas);
-                stopAnimation();
-                animatedPicture = null;
-                picture.setImageBitmap(snap);
-                still.setVisibility(VISIBLE);
-            }
-        } catch (RuntimeException | OutOfMemoryError ignored) {}
-        releaseWebCard();
-    }
+    boolean hasWebPage() { return webPage != null; }
 
-    void releaseWebCard() {
-        if (webCard == null) return;
-        android.webkit.WebView wv = webCard;
-        webCard = null;
-        try {
-            wv.stopLoading();
-            wv.loadUrl("about:blank");
-            if (wv.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) wv.getParent()).removeView(wv);
-            wv.destroy();
-        } catch (RuntimeException ignored) {}
-    }
+    void liveWebPage(boolean on) { if (webPage != null) webPage.live(on); }
+
+    void freezeWebPage() { if (webPage != null) webPage.freeze(); }
+
+    void closeWebPage() { if (webPage != null) webPage.close(); }
 
     void freezeVideo() {
-        if (webCard != null || still.getVisibility() == VISIBLE) return;
+        if (webPage != null || still.getVisibility() == VISIBLE) return;
         Bitmap last = null;
         if (imageVideo != null && imageVideo.getParent() == media
                 && imageVideo.getDrawable() instanceof android.graphics.drawable.BitmapDrawable) {
@@ -1904,6 +1804,31 @@ final class CardView extends FrameLayout {
         pauseHint.setVisibility(paused ? VISIBLE : GONE);
         buttons.setAlpha(paused ? .5f : 1f);
         highlight();
+    }
+
+    /** Rings the camera that holds the open HUD's focus like a focused chip. The picture keeps its size. */
+    void hudFocus(boolean on, Map<String, Object> chipLook) {
+        String ring = SurfaceStyle.hudFocusRing(chipLook.get("focus_ring"));
+        int width = !on ? 0 : SurfaceStyle.focusStrokePx(ring, screenHeight, Math.max(3, Math.round(.0036f * screenHeight)));
+        int color = Color.parseColor((String) chipLook.get("chip_focus_border_color"));
+        if (width == hudFocusWidth && color == hudFocusColor) return;
+        hudFocusWidth = width;
+        hudFocusColor = color;
+        hudFocusRim = Math.max(2f, screenHeight * ("large".equals(ring) ? .0030f : .0020f));
+        invalidate();
+    }
+
+    private void drawHudFocus(Canvas canvas, int w, int h) {
+        hudFocusPaint.setStyle(Paint.Style.STROKE);
+        float half = hudFocusWidth * .5f, inner = hudFocusWidth + hudFocusRim * .5f;
+        hudFocusPaint.setStrokeWidth(hudFocusRim);
+        hudFocusPaint.setColor(SurfaceStyle.focusBackingColor(hudFocusColor));
+        canvas.drawRoundRect(inner, inner, w - inner, h - inner,
+                Math.max(0f, frameRadius - inner), Math.max(0f, frameRadius - inner), hudFocusPaint);
+        hudFocusPaint.setStrokeWidth(hudFocusWidth);
+        hudFocusPaint.setColor(hudFocusColor);
+        canvas.drawRoundRect(half, half, w - half, h - half,
+                Math.max(0f, frameRadius - half), Math.max(0f, frameRadius - half), hudFocusPaint);
     }
 
     private int controlsSlide() { return Math.max(8, Math.round(screenHeight * .022f)); }

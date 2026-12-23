@@ -104,13 +104,13 @@ herald-tizen-installer cert import --file ./herald-tizen-cert-default.zip
 
 # 4. Install latest SHA-256 verified release (or a local unsigned .tpk)
 herald-tizen-installer install --tv 192.0.2.50
-herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.4.2-unsigned.tpk
+herald-tizen-installer install --tv 192.0.2.50 --tpk ./HeraldReceiver-0.4.3-unsigned.tpk
 # Optional: provision a one-time headless bootstrap secret (for unpaired TVs, expires in 10 min)
 herald-tizen-installer install --tv 192.0.2.50 --bootstrap --bootstrap-client "Home Assistant"
 
 # 5. Update, sign offline, launch, or uninstall
 herald-tizen-installer update --tv 192.0.2.50
-herald-tizen-installer sign ./HeraldReceiver-0.4.2-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
+herald-tizen-installer sign ./HeraldReceiver-0.4.3-unsigned.tpk -o ./HeraldReceiver-signed.tpk --duid <DUID>
 herald-tizen-installer launch --tv 192.0.2.50
 herald-tizen-installer uninstall --tv 192.0.2.50
 ```

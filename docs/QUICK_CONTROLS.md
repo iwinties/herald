@@ -129,6 +129,7 @@ Short codes need an online lookup. Full design codes work locally. Gallery count
 
 - Keep the TV app and Home Assistant integration on the same current release. Quick Controls requires `style_v3`. For older TVs, Home Assistant logs a warning and shows an update note in **Configure → Quick Controls**. It skips unsupported chip fields.
 - [Saved panels](#saved-panels) require `panels_v1` (`0.11.0`, Samsung Tizen `0.4.0` or LG webOS `0.2.0`) and Home Assistant integration `0.11.0`.
+- `camera_look`, `camera_close_after`, **Go to** on an open camera and thermostat tiles that rest while idle need the TV app and integration `0.11.8` (Samsung Tizen `0.4.3`, LG webOS `0.2.8`).
 - Colors with alpha (`#AARRGGBB`) need TV app 0.7.4 or later. Older TVs receive the color without alpha.
 
 ---
@@ -225,10 +226,10 @@ These settings apply to Quick Controls separately from your other status chips.
 
 | Remote key | In a row or column | In a 2D grid (`grid`) |
 |---|---|---|
-| **Arrows** | Move along the bar. Use the other two arrows to adjust dimmers, fans, temperature, volume or sources. | Move in all four directions. |
+| **Arrows** | Move along the bar and past its end to the nearest control. Use the other two arrows to adjust dimmers, fans, temperature, volume or sources. | Move in all four directions, and past the edge to the nearest control. |
 | **OK** | Toggle, run an action, open a camera or confirm. | Same actions. On active thermostats, adjust the temperature. |
 | **Hold OK (about 380 ms)** | On a thermostat, media player or cover with [a second action](#a-second-action-on-one-tile), use the other two arrows for it. Press **OK** or **Back** to finish. | On an adjustable tile, use the arrows to change the value. Press **OK** or **Back** to finish. |
-| **Back** | Cancel confirmation, return to a camera or close the HUD. With Quick Controls cards or `never` for the hint, one press closes the HUD if there’s no monitor. | Finish adjusting or cancel confirmation first. Then return to a camera or close the HUD. |
+| **Back** | Cancel a confirmation or close the HUD. An enlarged camera shrinks first. | Finish adjusting or cancel a confirmation first. Then close the HUD. |
 
 Hold an arrow for smooth adjustments. The TV moves the slider immediately while Home Assistant combines rapid presses into fewer calls.
 
@@ -244,7 +245,13 @@ With Pro and a TV app that reports `chip_alt_v1`, thermostats, media players and
 
 Each press of the second pair counts once, so holding an arrow can’t skip through an album. If a tile has only one thing to adjust, every arrow does it. On Free or an older TV app, the tiles work without the second pair.
 
-To focus a corner camera, move to the edge chip and press toward the monitor. This selects the Expand or Dismiss controls, even on a parked or frameless `camera_buttons: on_focus` monitor. Press **OK** on a camera tile again to close that camera.
+**Moving around the HUD.** The HUD opens on your first Quick Control, also when a camera shows with it. An arrow goes to the nearest control in that direction. If there isn’t one, focus stays where it is. When you come back to a panel or a row, you return to the control you left.
+
+**Reaching a camera.** Press toward it. This selects its Expand or Dismiss buttons, even on a parked or frameless `camera_buttons: on_focus` monitor. With several feeds, **Left** and **Right** past the buttons switch feeds, so leave with **Up** or **Down**. With one feed, every arrow can leave. 
+
+**When the HUD closes.** An open camera stays on screen. Your program has the remote again, unless the camera fills the screen. To get back to the camera, open the HUD and press toward it, or press **OK** on its tile: it reads **Go to** while the camera is open, closes the HUD if cameras are set to do that, and puts the remote on the camera. Then **OK** on **Expand** enlarges it and **Dismiss** closes it. A [remote key set to **Focus monitor**](SETUP.md#focus-a-camera-monitor-with-the-remote) does the same without the HUD.
+
+**What has focus.** One bold ring marks the focused control or camera. A filled tile means that device is on. Looks with their own artwork, such as Stereo, light up the focused tile in the panel instead.
 
 ---
 
@@ -252,11 +259,11 @@ To focus a corner camera, move to the edge chip and press toward the monitor. Th
 
 | Domain | Tile display | Live animation | Tap (`OK`) | Stepping / slider | Default confirm |
 |---|---|---|---|---|---|
-| `light` | Live RGB or Kelvin color tint + brightness % | None | Toggle | Brightness (`±10%`, bar) | No |
+| `light` | Live RGB or Kelvin color tint + brightness % | None | Toggle | Brightness (`±10%`, bar) if the light can dim | No |
 | `switch`, `input_boolean` | On / Off | None | Toggle | None | No |
 | `fan` | Running / Off + speed % | Speed-scaled `spin` while on | Toggle | Speed (`percentage_step` or `25%`, ticks) | No |
-| `climate` | Mode and what it’s doing (`Heating`, `Heat · Idle`), target and room temperature in your Home Assistant unit (corner badge on filled cards) | `pulse` while heating or cooling | Adjust an active single target with ←→. Confirm to turn power back on in the last HVAC mode or toggle dual targets or `step: false`. | `target_temp_step` or `1°` ticks between `min_temp` and `max_temp`. `heat_cool` shows its range, such as `68–74°`, without adjustment. Second pair: **mode**, including Off. | **Yes** for power |
-| `camera` | `Live` / `Recording` / `Showing` / `View` (`mdi:doorbell-video` or `mdi:cctv`) | Breathing `pulse` while recording or showing | Opens live `viewport` monitor on this TV (`id: qc_camera`, Expand/Dismiss). Tap again to close | None | No |
+| `climate` | Mode and what it’s doing (`Heating`, `Heat · Idle`), target and room temperature in your Home Assistant unit (corner badge on filled cards). A filled card is lit only while the equipment runs. | `pulse` while heating or cooling | Adjust an active single target with ←→. Confirm to turn power back on in the last HVAC mode or toggle dual targets or `step: false`. | `target_temp_step` or `1°` ticks between `min_temp` and `max_temp`. `heat_cool` shows its range, such as `68–74°`, without adjustment. Second pair: **mode**, including Off. | **Yes** for power |
+| `camera` | `Live` / `Recording` / `Showing` / `View` (`mdi:doorbell-video` or `mdi:cctv`) | Breathing `pulse` while recording or showing | Opens a live monitor on this TV (`id: qc_camera`, Expand/Dismiss) in the `viewport` Look, or your `camera_look`. Tap again to put the remote on it | None | No |
 | `lock` | `Locked` / `Unlocked` / `Jammed` / `Code needed` | None | Lock immediately and confirm to unlock (read-only when `code_format` is set) | None | **Yes** (on unlock) |
 | `cover` | `Open` / `Opening…` / `Closing…` / `Closed` + position %, with icons for each `device_class` | `pulse` while moving | Open or close. While it moves, **Stop** if the cover supports it. | Position (`±10%`, bar) or open and close when not confirm-guarded. Second pair: **open / close**. | **Yes** to open or close a `garage` / `gate`. Never to stop. |
 | `alarm_control_panel` | `Disarmed` / `Armed Home` / `Armed Away` / `Pending…` / `Triggered` | `pulse` while triggered, arming or pending | Arm Home (Away if unsupported) only when disarmed and `code_arm_required: false`. The TV can’t disarm it. | None | **Yes** |
@@ -269,6 +276,8 @@ To focus a corner camera, move to the edge chip and press toward the monitor. Th
 | `binary_sensor` | Device-class icon + friendly state (`Open`/`Closed`, `Motion`/`Clear`, etc.) | None | Read-only (or custom `tap_service` / `tap_target`) | None | No |
 
 Thermostats, media players and covers only show controls that the entity lists in `supported_features`. A player without track skipping has no track arrows, and a cover without a stop command has no Stop. If nothing is supported, the tile just shows the state.
+
+A light has brightness arrows if Home Assistant lists `brightness` for it. A light that lists only color modes, such as `color_temp`, has them unless it reports no brightness while it’s on. Set a number for `step` to keep them.
 
 Herald uses the entity’s Home Assistant `icon`. If the TV doesn’t have that icon, Herald uses the domain icon.
 
@@ -288,7 +297,7 @@ Herald uses the entity’s Home Assistant `icon`. If the TV doesn’t have that 
 
 ## Auto-close timers
 
-- **HUD idle timer for this TV** (`quick_controls_auto_close`) sets `display.hud_idle_timeout` for the whole TV (0–600 seconds). Any remote key resets the timer. It pauses while a camera monitor is open in the HUD. Choose **Keep TV setting** if you manage the timer with `herald.set_display`.
+- **HUD idle timer for this TV** (`quick_controls_auto_close`) sets `display.hud_idle_timeout` for the whole TV (0–600 seconds). Any remote key resets the timer. It pauses while the remote is on a camera or a camera fills the screen, and then starts over. A camera in the corner doesn’t hold the HUD open. Choose **Keep TV setting** if you manage the timer with `herald.set_display`.
 - **Close HUD after a tap** (`quick_controls_auto_close_domains`) closes the HUD after a successful action in a selected domain, such as `camera`, `scene` or `script`.
 
 ---
@@ -311,7 +320,7 @@ Enter a YAML map keyed by `entity_id`. Home Assistant flags unknown keys so you 
 | `icon_animation` | `none`, `spin`, `pulse` | Override automatic icon animation |
 | `tile_size` | `auto`, `compact`, `medium`, `tall` | Card height hint in Quick Controls two-column grids |
 | `on_color` | preset (`sky`, `amber`, `lavender`, `coral`, `mint`), `#RRGGBB` or `#AARRGGBB` | Per-tile Quick Controls ON-state fill color |
-| `show_room_temp` | boolean (default `true`) | Show/hide the top-right room temperature pill on Quick Controls climate cards |
+| `show_room_temp` | boolean (default `true`) | Show or hide the room temperature on a thermostat tile |
 | `color` | `#RRGGBB` or `#AARRGGBB` | Custom accent/icon color |
 | `look` | look ID | Per-tile Herald Look override |
 | `variant` | `quick_control`, `square`, `tile`, `icon`, `chip`, `compact` | Per-tile presentation override |
@@ -322,6 +331,8 @@ Enter a YAML map keyed by `entity_id`. Home Assistant flags unknown keys so you 
 | `confirm_label` | string (≤ 40 chars) | Custom confirmation tooltip prompt |
 | `muted` | boolean (default `true`) | Initial audio mute state when tapping a `camera` tile |
 | `expanded` | boolean (default `false`) | Open a tapped `camera` tile fullscreen immediately |
+| `camera_look` | look ID (default `viewport`) | Look of the camera a `camera` tile opens. `look` styles the tile. A Look the TV doesn’t have, or a Pro Look on Free, falls back to `viewport`. |
+| `camera_close_after` | whole seconds (`60`–`86400`), or `0` | Close the camera after this long. `0`: no time limit. |
 | `preview_camera` | `camera.<id>` | Snapshot camera shown while a tapped `camera` stream connects |
 | `crop` | YAML map | [Frame a camera](CAMERAS.md#frame-a-camera) in the corner. Use whole percentages for `x` and `y` (0–100) and `zoom` (100–300). Expand to see the full picture. |
 | `tap_service` | `domain.service` | Custom Home Assistant service to call on tap |
@@ -341,6 +352,8 @@ light.living_room_sconces:
 camera.front_door_live_view:
   name: Front Door
   expanded: false
+  camera_look: glass
+  camera_close_after: 300
   preview_camera: camera.front_door_snapshot
   crop:
     x: 50

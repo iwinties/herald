@@ -157,7 +157,7 @@ Sideloaded Fire TV APKs activate Herald Pro through web checkout at `herald.tbrk
 
 ## Samsung Tizen
 
-**Preview** · Tizen 4.0 or later (2018+) · Herald `0.4.2` · Installer `0.1.3`
+**Preview** · Tizen 4.0 or later (2018+) · Herald `0.4.3` · Installer `0.1.3`
 
 You’ll need a free Samsung account and a TV on the same network as the installer.
 
@@ -179,6 +179,16 @@ You’ll need a free Samsung account and a TV on the same network as the install
 
 [Pair your phone](COMPANION.md#pair-a-phone) or [send a message from Home Assistant](HOME_ASSISTANT.md#install). For a new TV you can also enable **Headless bootstrap pairing** before installation and use the one-time secret in Home Assistant.
 
+### Use the Samsung remote
+
+Herald can open the HUD or return to a camera with one button of your Samsung remote, on TVs that support it.
+
+1. In Home Assistant, open the TV’s **Configure → TV settings → Remote keys → Add key** and choose **Start listening**.
+2. Press the button within 20 seconds. Pick one you don’t need in your apps: Herald takes it over, so it no longer does its normal job.
+3. Set **Press** or **Hold** to **Open HUD** or **Focus monitor**. **Focus monitor** goes to the camera on screen, or opens the HUD if there is none.
+
+In the HUD, arrows move between controls and cameras, **OK** acts and **Back** closes it. A camera stays on screen when the HUD closes. To enlarge or dismiss it later, [go back to it](#focus-a-camera-monitor-with-the-remote).
+
 ### Update Samsung
 
 Select the TV in **Herald Tizen Installer** and choose **Install / Update Latest Release**. Reuse the original signing profile to keep your settings, pairings and [Free limits](#keeping-your-free-limits). Leave the installer running for [daily updates](#automatic-tv-updates).
@@ -198,6 +208,7 @@ Open **Apps → Herald → Look Gallery**. Press **Right** to choose General, Do
 | The installer can’t reach the TV | Check **Host PC IP** in Developer Mode, then cold-reboot the TV. SDB uses TCP port 26101. |
 | “Author certificate mismatch” | Restore the certificate backup you used before. The installer reuses your existing author certificate when you add another TV. |
 | Herald is gone after unplugging the TV | Samsung doesn’t start sideloaded apps after a full power cycle. Open Herald once from **Apps**, or run the installer’s **Launch**. Standby keeps Herald running. |
+| A web card says **This TV can’t show web pages** | Some older Samsung TVs have no browser for apps. Show a picture or a Metrics card instead. |
 | Spoken announcements are silent | Some Samsung TVs report text-to-speech without playing it. Chimes and audio clips still play. |
 | A camera won’t play on Tizen 4.0-8.x | Older TVs lack a built-in browser engine, so Herald bridges WebRTC itself and falls back to `push`. See [camera monitors](HOME_ASSISTANT.md#camera-monitors). |
 | Certificate expired | Sign in again in the installer’s **Provision Certificate** step. Samsung certificates last one year. |
@@ -212,7 +223,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.2.7` · Installer `0.1.8`
+**Preview** · webOS TV 22 or later · Herald `0.2.8` · Installer `0.1.8`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -271,6 +282,7 @@ If alerts stop after a restart, choose **Automatic TV updates → Refresh status
 | The installer can’t fetch the key | Turn **Key Server** back on in the Developer Mode app and enter the current passphrase. |
 | Herald doesn’t start after a reboot on a rooted TV | Run the installer with `--install-initd` to add the optional boot script. |
 | Camera is black or interrupts a show | Try [Protect current playback](HOME_ASSISTANT.md#camera-playback-on-lg-webos). If that option is missing, try `transport: mjpeg` under `video` in a timed `herald.show_card` action. |
+| A web page asks for a sign-in after Herald restarts | LG keeps website cookies only while Herald runs. Show a page that needs no sign-in, or use a trusted-network login for Home Assistant. |
 
 </details>
 
@@ -293,7 +305,7 @@ On your phone, choose **TVs → Add TV**. This starts pairing and shows the code
 
 ## Pair an application
 
-For Home Assistant, [add the TV in Devices & services](HOME_ASSISTANT.md#add-a-box). For a script, open **Pairing & clients → Pair an app or script** and follow the [HTTPS example](API.md#pairing-and-device-identity).
+For Home Assistant, [add the TV in Devices & services](HOME_ASSISTANT.md#add-a-box). For a script, start a code on the TV and follow the [HTTPS example](API.md#pairing-and-device-identity). On Android TV and Fire TV, open **Pairing & clients → Pair an app or script**. On Samsung and LG, choose **Pair Home Assistant**.
 
 Check that the fingerprint matches the one on the TV before you enter the six-digit code. Codes expire after two minutes. Five wrong codes start a 60-second lockout on every platform. To revoke access, remove the client under **Pairing & clients**.
 
@@ -302,9 +314,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.11.7` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.11.8` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.11.7](../CHANGELOG.md#0117)
+[What changed in 0.11.8](../CHANGELOG.md#0118)
 
 ### Android and Fire TV updates
 
@@ -429,7 +441,7 @@ Use the **Remote shortcut** edition or the [Herald Remote Keys add-on](#herald-r
 1. Open **Remote → Remote keys → Add key**. Press the button within 20 seconds.
 2. Choose an action for **Press**, **Hold** or **Double press**:
    - **Open HUD** opens the status overlay.
-   - **Focus monitor** returns to the last parked camera monitor.
+   - **Focus monitor** goes to the camera on screen, or opens the HUD if there is none.
    - **Home Assistant** sends a [button event](HOME_ASSISTANT.md#events) to Home Assistant (Pro).
 
 To check a button first, choose **Remote keys → Test a button** and press it within 20 seconds. You’ll see its name, number and any assignment. The test is free and won’t run or save a Herald action. Choose **Test again** to check another button. Press **OK** or **Back** to cancel while you wait. If time runs out, try another button. Android reserves some keys. Others go straight to the TV or soundbar.
@@ -456,6 +468,12 @@ We tested these buttons with a virtual Bluetooth remote on the Android TV emulat
 
 Press **Back** to shrink a full-screen monitor. On an independent corner monitor, **Back** leaves the camera visible and returns control to your program.
 
+To get back to a camera that stayed on screen, on any TV:
+
+- Open the HUD and press the arrow toward the camera, or press **OK** on its Quick Controls tile.
+- Press a [remote key](#remote-keys) set to **Focus monitor**. If no camera is on screen, it opens the HUD.
+- In Home Assistant, use `herald.focus_monitor`.
+
 The **Remote shortcut** edition starts with the shortcut off.
 
 1. Open **Remote → Remote shortcut**.
@@ -480,7 +498,7 @@ Every edition, Google Play included, can open Quick Controls (the HUD) or focus 
 |---|---|---|
 | Open the HUD when it has something to show. It stays open if it already is. | `co.tbrkr.herald.action.OPEN_HUD` | **Open HUD** |
 | Open the HUD, or close it if it’s open | `co.tbrkr.herald.action.TOGGLE_HUD` | **Toggle HUD** |
-| Focus the parked camera monitor | `co.tbrkr.herald.action.FOCUS_MONITOR` | **Camera** |
+| Focus the camera on screen, or open the HUD if there is none | `co.tbrkr.herald.action.FOCUS_MONITOR` | **Camera** |
 
 - **tvQuickActions** starts custom Activity intents. Add one with package `co.tbrkr.herald`, class `co.tbrkr.herald.ShortcutActivity` and an action from the table.
 - **Button Mapper** and **Projectivy Launcher** can use app shortcuts where their picker lists them. Choose Herald’s **Open HUD**, **Toggle HUD** or **Camera**. Whether a picker lists them depends on the app, its version and the TV. Projectivy needs to be the default launcher.

@@ -489,6 +489,12 @@ final class ChipTooltip extends FrameLayout {
 
     int sideGap(boolean toRight) { return (toRight ? getPaddingLeft() : getPaddingRight()) - tip; }
 
+    /** The bubble you see, {x, y, width, height}, when this measured window is at x, y. */
+    int[] box(int x, int y) {
+        return new int[]{x + getPaddingLeft(), y + getPaddingTop(), getMeasuredWidth() - getPaddingLeft() - getPaddingRight(),
+                getMeasuredHeight() - getPaddingTop() - getPaddingBottom()};
+    }
+
     void aim(int x, boolean above) {
         if (side != 0 || anchor != x || this.above != above) {
             side = 0;

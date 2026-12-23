@@ -350,7 +350,7 @@ final class SettingsModel {
             case "motif_surface_color": return "Set the recessed motif surface color, or use Auto to follow the background.";
             case "motif_motion": return "Control motif micro-motion. Auto keeps Odeon still and respects reduced motion.";
             case "motif_navigation": return "Optionally use the Look's native radial or paged Quick Controls navigation.";
-            case "hud_idle_timeout": return "Close the HUD after this many idle seconds. The timer pauses while a monitor is open.";
+            case "hud_idle_timeout": return "Close the HUD after this many idle seconds. The timer pauses while the remote is on a camera or a camera fills the screen.";
             case "clock_pill": return "Match the clock background to the chip Look.";
             case "clock_date": return "Show a short or full date under the clock.";
             case "clock_seconds": return "Show seconds on the clock.";

@@ -230,6 +230,7 @@
     <string name="view_night">Nacht</string>
     <string name="view_exit">Gastmodus beenden</string>
     <string name="view_hide">Private Hinweise ausblenden</string>
+    <string name="view_mode">Modus: %1$s</string>
     <string name="view_manual">Manuell</string>
     <string name="view_default">Standard</string>
     <string name="view_rule">Regel</string>

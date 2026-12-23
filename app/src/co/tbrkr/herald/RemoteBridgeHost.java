@@ -322,8 +322,7 @@ final class RemoteBridgeHost {
                     break;
                 case "monitor":
                     if (gesture.equals("long_press_end")) break;
-                    CardSpec parked = service.overlayAllowed() ? service.parkedMonitor() : null;
-                    if (parked != null) service.focusParkedMonitor(parked);
+                    service.cameraKey();
                     break;
                 case "event":
                     synchronized (LOCK) {

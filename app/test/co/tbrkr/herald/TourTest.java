@@ -332,6 +332,8 @@ final class TourTest {
         eq("std", r.f.cards.tours().activeId(), "manager replaced saved tour");
         eq(true, r.f.cards.showing().get(0).expanded, "expanded start honored");
         eq(null, r.f.cards.focusOwner(), "expanded tour still takes no automatic focus");
+        r.f.cards.cameraKey();
+        eq(r.f.cards.showing().get(0).spec, r.f.cards.focusOwner(), "the camera key gives it the remote");
         r.advanceMono(12_000);
         eq(0, r.f.cards.showing().get(0).streamIndex, "still feed 0 at 12s");
 

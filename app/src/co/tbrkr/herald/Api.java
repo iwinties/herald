@@ -330,8 +330,11 @@ final class Api {
                 status.put("shortcut_status_v1", true);
                 status.put("media_headers_v1", true);
                 status.put("animated_gif_v1", backend.animatedGifSupported());
+                status.put("web_cards_v2", true);
+                status.put("webview_available", backend.webViewAvailable());
                 status.put("focus_ring_v1", true);
                 status.put("chip_alt_v1", true);
+                status.put("chip_lit_v1", true);
                 if (backend.remoteKeysSupported()) status.put("remote_keys_v1", true);
                 status.put("tv_state_v1", backend.tvStateSupported());
                 status.put("tv_control_v1", true);

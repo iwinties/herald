@@ -20,7 +20,11 @@ version=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$repo/app/Android
 container_user=$(id -u):$(id -g)
 # Rootless Docker maps container root to the calling user. Other ids cannot write to the mounts.
 # The container runs without capabilities, so file permissions also bind that root (PureTest needs this).
-case $($DOCKER info --format '{{.SecurityOptions}}') in *name=rootless*) container_user=0:0 ;; esac
+# A system Docker daemon is outside every per-user memory limit on a shared machine, so the build
+# container carries its own; rootless Docker already runs inside its user's limits.
+# HERALD_BUILD_LIMITS replaces the default (set it empty for none).
+limits=${HERALD_BUILD_LIMITS---memory 6g --cpus 6}
+case $($DOCKER info --format '{{.SecurityOptions}}') in *name=rootless*) container_user=0:0; limits=${HERALD_BUILD_LIMITS-} ;; esac
 
 if ! $DOCKER image inspect "$image" >/dev/null 2>&1; then
   $DOCKER build -t "$image" "$here" >&2
@@ -32,7 +36,8 @@ rm -f "$out/herald.apk" "$out/herald-remote-shortcut.apk" "$out/herald.aab" "$ou
   "$out/herald-remote-keys.apk" "$out/herald-remote-keys.aab"
 
 # Signing commands read passwords from files. The build runs offline.
-$DOCKER run -i --rm --network none --cap-drop ALL \
+# shellcheck disable=SC2086  # $limits holds several options
+$DOCKER run -i --rm $limits --network none --cap-drop ALL \
   -v "$repo:/src:ro" -v "$out:/out" -v "$keys:/keys" \
   --user "$container_user" -e HOME=/tmp \
   "$image" sh -s <<'BUILD'
@@ -47,7 +52,7 @@ mkdir -p "$w/test" "$w/classes" "$w/dex"
 
 javac -d "$w/test" "$p/TlsIdentity.java" "$p/Http.java" "$p/Json.java" "$p/Api.java" "$p/Auth.java" "$p/Companion.java" "$p/PhoneLooks.java" "$p/LookGallery.java" "$p/PhoneImages.java" "$p/PairingUri.java" "$p/CameraProfiles.java" "$p/LanNet.java" "$p/CameraDiscovery.java" "$p/AncsProtocol.java" "$p/EventLog.java" "$p/Backend.java" \
   "$p/LicenseToken.java" "$p/FreePolicy.java" "$p/ShowcasePolicy.java" "$p/UsageReporter.java" "$p/ViewingPolicy.java" "$p/ViewingEditor.java" "$p/PanelState.java" "$p/CameraTours.java" "$p/TourEditor.java" "$p/WarmPool.java" "$p/SafePlacement.java" "$p/Entitlements.java" "$p/QrCode.java" "$p/PlayVerify.java" "$p/ProClient.java" \
-  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/Typography.java" "$p/SurfaceDetails.java" "$p/SurfaceStyle.java" "$p/LookMotif.java" "$p/SecondSetMotifs.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/ShortcutSwap.java" "$p/ShortcutIntents.java" "$p/RemoteBridgeContract.java" "$p/CardFrame.java" "$p/PassiveOverlay.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
+  "$p/Compat.java" "$p/MqttTopics.java" "$p/Ntfy.java" "$p/SoundDecision.java" "$p/Settings.java" "$p/MdiIndex.java" "$p/Mdi.java" "$p/Style.java" "$p/Typography.java" "$p/SurfaceDetails.java" "$p/SurfaceStyle.java" "$p/LookMotif.java" "$p/SecondSetMotifs.java" "$p/FontNames.java" "$p/MotionPresets.java" "$p/CardMotion.java" "$p/Setup.java" "$p/WebRtcSessions.java" "$p/SettingsModel.java" "$p/PairingText.java" "$p/SpokenCards.java" "$p/ChipLayout.java" "$p/HudNav.java" "$p/WebRules.java" "$p/ChipPulse.java" "$p/KeyPolicy.java" "$p/RemoteKeys.java" "$p/ShortcutSwap.java" "$p/ShortcutIntents.java" "$p/RemoteBridgeContract.java" "$p/CardFrame.java" "$p/PassiveOverlay.java" "$p/Look.java" "$p/Category.java" "$p/Cidr.java" \
   "$p/AnnounceSpec.java" "$p/RequestIds.java" "$p/ButtonGrid.java" "$p/CameraCrop.java" "$p/CardSpec.java" "$p/MonitorSpec.java" "$p/SharedReply.java" "$p/CardBoard.java" "$p/MediaState.java" "$p/PlaybackFailure.java" "$p/CameraTls.java" "$p/RtspSetup.java" "$p/CameraPerf.java" "$p/MediaDiagnostics.java" "$p/StallWatch.java" "$p/ChipSpec.java" "$p/ChipBoard.java" "$p/ImageStore.java" \
   "$p/ClipStore.java" "$p/Chime.java" "$p/AudioTiming.java" "$p/MjpegParser.java" "$p/TvControl.java" "$p/RequestHeaders.java" "$p/GifInspector.java" /src/app/test/co/tbrkr/herald/PureTest.java /src/app/test/co/tbrkr/herald/CompanionTest.java \
   /src/app/test/co/tbrkr/herald/CameraDiscoveryTest.java /src/app/test/co/tbrkr/herald/AncsProtocolTest.java \

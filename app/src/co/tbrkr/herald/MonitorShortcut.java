@@ -542,8 +542,7 @@ public final class MonitorShortcut extends AccessibilityService {
         HeraldService service = HeraldService.instance();
         if (service == null) return;
         if (!hud) {
-            CardSpec parked = parked();
-            if (parked != null) service.focusParkedMonitor(parked);
+            service.cameraKey();
             return;
         }
         if (service.canOpenHud()) {

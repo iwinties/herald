@@ -405,10 +405,10 @@ We captured these screenshots and clips on a 1080p Android TV with Herald runnin
 
 ![A resting chip, its default focused tooltip and an individual style override](images/hud-chip-focus.webp)
 
-- **Select a reminder.** From **Close HUD**, press toward the reminder. Quick Controls panels and `hud_close_visibility: never` select the first control automatically when there’s no open monitor.
-- **Move between actions.** Press **Left** or **Right**. **Down** changes chip groups. **Up** returns to the monitor controls or **Close HUD**.
-- **Switch between cameras and chips.** From the monitor controls, press **Down** or move past the last control with **Left** or **Right**. Focus moves to the nearest chip on that side or wraps to the far side. From an edge chip, press toward the monitor to return, even when `camera_buttons: on_focus` hides its buttons.
+- **Select a reminder.** Press toward it. With Quick Controls on screen, the HUD starts on the first one. Without them, Samsung and LG start on the first reminder. Android TV starts on **Close HUD**, or on the first reminder if a camera opens with the HUD or with `hud_close_visibility: never`.
+- **Move between actions.** Each arrow goes to the nearest action in that direction, or stays put when there is none. Coming back to a group returns you to the action you left.
+- **Switch between cameras and chips.** Press toward the camera, even when `camera_buttons: on_focus` hides its buttons. To leave, press toward a chip. On a camera with several feeds, **Left** and **Right** switch feeds and **Up** or **Down** leaves.
 - **Use a control.** Press **OK** to act. In a grid, hold **OK** to adjust a dimmer, fan, thermostat or volume.
-- **Go back.** Press **Back** to finish adjusting or cancel a confirmation first. Then return to the monitor or close the HUD. With no monitor, a Quick Controls panel or `hud_close_visibility: never` takes one press. Classic bars with **Close HUD** visible take two.
+- **Go back.** Press **Back** to finish adjusting, cancel a confirmation or shrink an enlarged camera first. The next press closes the HUD. On Android TV without Quick Controls, **Back** on a chip first returns to a visible **Close HUD**.
 
 [Quick Controls](QUICK_CONTROLS.md) · [Home Assistant reminder example](../examples/home-assistant.md#acknowledge-a-reminder-in-the-hud)

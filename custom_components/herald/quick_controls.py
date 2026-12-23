@@ -484,6 +484,8 @@ KNOWN_OVERRIDE_KEYS = frozenset({
     "show_room_temp",
     "muted",
     "expanded",
+    "camera_look",
+    "camera_close_after",
     "preview_camera",
     "crop",
     "tap_service",
@@ -566,6 +568,12 @@ def normalize_overrides(raw, custom_looks: set[str] | frozenset[str] = frozenset
             clean["muted"] = entry["muted"]
         if isinstance(entry.get("expanded"), bool):
             clean["expanded"] = entry["expanded"]
+        camera_look = normalize_look_id(entry.get("camera_look"), custom_looks)
+        if camera_look:
+            clean["camera_look"] = camera_look
+        close_after = entry.get("camera_close_after")
+        if _is_number(close_after) and float(close_after).is_integer() and (close_after == 0 or 60 <= close_after <= 86400):
+            clean["camera_close_after"] = int(close_after)
         if "crop" in entry:
             try:
                 validate_crop(entry["crop"])
@@ -629,11 +637,19 @@ def normalize_overrides(raw, custom_looks: set[str] | frozenset[str] = frozenset
     return result
 
 
-def _light_supports_brightness(attrs: dict, is_on: bool) -> bool:
+def _light_supports_brightness(attrs: dict, is_on: bool, seen: bool | None = None, asked: bool = False) -> bool:
+    """`seen`: it reported a brightness when it was last on. `asked`: the owner set a brightness step."""
     modes = attrs.get("supported_color_modes")
-    if isinstance(modes, (list, tuple, set)):
-        return any(m not in ("onoff", "unknown") for m in modes)
-    return is_on and _is_number(attrs.get("brightness"))
+    reports = _is_number(attrs.get("brightness"))
+    if not isinstance(modes, (list, tuple, set)):
+        return is_on and reports
+    if "brightness" in modes:
+        return True
+    if all(m in ("onoff", "unknown") for m in modes):
+        return False
+    # Color modes imply brightness, but a light behind an IR or RF remote can offer color_temp alone.
+    # Its brightness is None while on. While off, that is true of every light.
+    return asked or (reports if is_on else seen is not False)
 
 
 def _light_color(attrs: dict, is_on: bool) -> str:
@@ -951,6 +967,8 @@ def build_chip_payload(
     temperature_unit: str | None = None,
     pending_mode: str | None = None,
     cover_last_closing: bool = False,
+    light_reports_brightness: bool | None = None,
+    allow_unlit: bool = False,
 ) -> dict:
     domain = entity_id.split(".", 1)[0]
     is_missing = state_obj is None
@@ -1012,6 +1030,7 @@ def build_chip_payload(
     icon_anim: str | None = None
     badge: str | None = None
     default_tile_size = "compact"
+    unlit = False
 
     is_unavail = is_missing or raw_state == "unavailable"
     is_unknown = raw_state in ("unknown", "")
@@ -1045,7 +1064,7 @@ def build_chip_payload(
         icon = "mdi:lightbulb" if is_on else "mdi:lightbulb-outline"
         color = _light_color(attrs, is_on)
         tip = f"Turn off {name}" if is_on else f"Turn on {name}"
-        dimmable = _light_supports_brightness(attrs, is_on)
+        dimmable = _light_supports_brightness(attrs, is_on, light_reports_brightness, custom_step is not None)
         pct = None
         if is_on and _is_number(attrs.get("brightness")):
             pct = max(1, min(100, int(round(attrs["brightness"] * 100 / 255))))
@@ -1196,7 +1215,8 @@ def build_chip_payload(
             )
             chip_state = "on"
             icon_anim = "pulse" if sublabel == "Showing" else None
-            tip = f"Close {name}"
+            # A camera that still waits for a place can only be called off.
+            tip = f"Go to {name}" if sublabel == "Showing" else f"Close {name}"
         else:
             tip = f"Show {name}"
             if raw_lower == "recording":
@@ -1244,8 +1264,10 @@ def build_chip_payload(
         target_temp = attrs.get("temperature") if _is_number(attrs.get("temperature")) else None
         target_low = attrs.get("target_temp_low") if _is_number(attrs.get("target_temp_low")) else None
         target_high = attrs.get("target_temp_high") if _is_number(attrs.get("target_temp_high")) else None
-        curr_temp = attrs.get("current_temperature") if _is_number(attrs.get("current_temperature")) else None
-        if curr_temp is not None and ov.get("show_room_temp", True) and is_quick_control:
+        shows_room = ov.get("show_room_temp", True) and _is_number(attrs.get("current_temperature"))
+        curr_temp = attrs["current_temperature"] if shows_room else None
+        unlit = active and hvac_action in ("idle", "off")
+        if curr_temp is not None and is_quick_control:
             badge = _format_temp(curr_temp)
         dual_setpoint = target_temp is None and target_low is not None and target_high is not None
         icon = "mdi:air-conditioner" if (is_quick_control and raw_state == "cool") else "mdi:thermostat"
@@ -1582,6 +1604,8 @@ def build_chip_payload(
         payload["style"] = merged_style
     if chip_state is not None:
         payload["state"] = chip_state
+    if is_quick_control and unlit and allow_unlit:
+        payload["lit"] = False
     if meter is not None:
         m_out = dict(meter)
         if meter_color_pref:
@@ -1672,6 +1696,7 @@ class QuickControls:
         self._last_climate_mode: dict[str, str] = {}
         self._mode_pending: dict[str, dict] = {}
         self._cover_last_closing: dict[str, bool] = {}
+        self._light_brightness: dict[str, bool] = {}
         self._open_camera: str | None = None
         self._open_camera_state: str | None = None
         self._camera_lock = asyncio.Lock()
@@ -1840,6 +1865,13 @@ class QuickControls:
             return
         if card_id == "qc_camera" and reason != "replaced":
             self._spawn(self._reconcile_camera_ended())
+
+    def on_card_shown(self, card_id: str | None) -> None:
+        """A Quick Controls camera that waited for a place is on screen now, so its tile leads to it."""
+        if card_id == "qc_camera" and self._open_camera_state in ("waiting", "queued"):
+            self._open_camera_state = "showing"
+            if self._open_camera in self._entities:
+                self._spawn(self._push_one(self._open_camera))
 
     def has_dirty(self) -> bool:
         return bool(
@@ -2426,6 +2458,8 @@ class QuickControls:
             and st_obj.state not in (None, "", "off", "unknown", "unavailable")
         ):
             self._last_climate_mode[entity_id] = str(st_obj.state)
+        if entity_id.startswith("light.") and st_obj is not None and st_obj.state == "on":
+            self._light_brightness[entity_id] = _is_number(st_obj.attributes.get("brightness"))
         tv_chip_look = (getattr(self.box, "display", None) or {}).get("chip_look")
         payload = build_chip_payload(
             entity_id,
@@ -2446,10 +2480,13 @@ class QuickControls:
             temperature_unit=self._temperature_unit(),
             pending_mode=(self._mode_pending.get(entity_id) or {}).get("mode"),
             cover_last_closing=self._cover_last_closing.get(entity_id, False),
+            light_reports_brightness=self._light_brightness.get(entity_id),
+            allow_unlit=(self.box.data or {}).get("chip_lit_v1") is True,
         )
         if not self._is_pro():
             if payload.get("variant") == "quick_control":
                 payload["variant"] = "square"
+                payload.pop("lit", None)
             if payload.get("look") and payload["look"] in PRO_BUILTIN_LOOKS:
                 payload.pop("look", None)
             if isinstance(payload.get("style"), dict):
@@ -2794,6 +2831,17 @@ class QuickControls:
             except ApiError:
                 pass
 
+    async def _show_camera(self, data: dict) -> tuple[bool, object]:
+        ok, resp = await self._call_service_response("herald", "show_monitor", data)
+        reply = resp.get(self.box.device_id) if isinstance(resp, dict) else None
+        return ok and not (isinstance(reply, dict) and reply.get("ok") is False), reply
+
+    def _camera_look(self, override: dict) -> str:
+        look = override.get("camera_look")
+        if not look or look in PRO_BUILTIN_LOOKS and not self._is_pro():
+            return "viewport"
+        return look
+
     async def _qc_camera_showing(self) -> bool | None:
         """Return True if qc_camera is active on TV, False if absent/ended, None on transient error."""
         try:
@@ -2804,7 +2852,12 @@ class QuickControls:
             return None
         if not isinstance(info, dict):
             return None
-        return info.get("state") in ("showing", "waiting", "queued")
+        state = info.get("state")
+        if state not in ("showing", "waiting", "queued"):
+            return False
+        # A camera that waited may have its place by now.
+        self._open_camera_state = state
+        return True
 
     async def async_handle_chip_button(self, event: dict) -> bool:
         if not self.panels.current(event):
@@ -2893,6 +2946,18 @@ class QuickControls:
                     )
                 ) or (showing is None and self._open_camera == entity_id)
                 if same_camera_open:
+                    # Give the camera the remote, so Expand and Dismiss are one press away. The HUD closes first:
+                    # closing it afterwards would take the remote away again.
+                    if self._open_camera_state in (None, "showing"):
+                        await self._maybe_auto_close(domain)
+                        try:
+                            await self.box.request("POST", "monitors/qc_camera/focus", {})
+                            return True
+                        except ApiError as err:
+                            # Only a TV that says no closes the camera. One that doesn't answer keeps it.
+                            if not err.status:
+                                return False
+                    # Not on screen yet, or it can't take the remote: the tile closes it.
                     ok = await self._call_service(
                         "herald",
                         "clear_card",
@@ -2915,7 +2980,7 @@ class QuickControls:
                     "device_id": [self.box.device_id],
                     "id": "qc_camera",
                     "category": "camera",
-                    "look": "viewport",
+                    "look": self._camera_look(ov),
                     "visibility": "independent",
                     "streams": [stream_item],
                     "buttons": [
@@ -2923,13 +2988,15 @@ class QuickControls:
                         {"id": "dismiss", "label": "Dismiss", "action": "dismiss"},
                     ],
                 }
+                if ov.get("camera_close_after"):
+                    monitor_data["style"] = {"sticky_cap": ov["camera_close_after"]}
                 if ov.get("expanded") is True:
                     monitor_data["start"] = "expanded"
-                ok, resp = await self._call_service_response("herald", "show_monitor", monitor_data)
+                ok, box_reply = await self._show_camera(monitor_data)
+                if not ok and showing is not None and monitor_data["look"] != "viewport":
+                    # A Look deleted on the TV, or one its app doesn't have, must not stop the camera.
+                    ok, box_reply = await self._show_camera({**monitor_data, "look": "viewport"})
                 if not ok:
-                    return False
-                box_reply = (resp or {}).get(self.box.device_id) if isinstance(resp, dict) else None
-                if isinstance(box_reply, dict) and box_reply.get("ok") is False:
                     return False
                 mon_state = box_reply.get("state") if isinstance(box_reply, dict) else None
                 if mon_state not in (None, "showing", "waiting", "queued"):
@@ -3035,6 +3102,10 @@ class QuickControls:
         pending_val = self._pending_target(entity_id)
 
         if domain == "light":
+            if not _light_supports_brightness(
+                attrs, raw_state == "on", self._light_brightness.get(entity_id), custom_step is not None
+            ):
+                return False
             delta = max(1, min(50, int(round(custom_step)))) if custom_step else 10
             await self._dispatch_coalesced_light_step(entity_id, delta if up else -delta)
             return True

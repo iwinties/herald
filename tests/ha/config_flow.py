@@ -2004,12 +2004,26 @@ async def exercise(hass, a, b, root):
             ],
         }
 
+        # Samsung hands a learned button to Herald alone, so the form offers no normal action there.
+        with patch.dict(box_rt.data, {"edition": "tizen"}):
+            rk_samsung = await submenu("tv_settings")
+            rk_samsung = await manager.async_configure(rk_samsung["flow_id"], {"next_step_id": "remote_keys"})
+            rk_samsung = await manager.async_configure(rk_samsung["flow_id"], {"next_step_id": "remote_keys_edit"})
+            rk_samsung = await manager.async_configure(rk_samsung["flow_id"], {"key": "netflix"})
+            assert "keep_normal" not in {str(field) for field in rk_samsung["data_schema"].schema}, rk_samsung
+            rk_samsung = await manager.async_configure(
+                rk_samsung["flow_id"], {"name": "Movies", "press": "monitor", "hold": "none", "double": "none"}
+            )
+            assert rk_samsung["type"] == "create_entry", rk_samsung
+        samsung_key = b.seen("PUT", "remote_keys")[-1]["keys"][0]
+        assert (samsung_key["press"], samsung_key["keep_normal"]) == ("monitor", False), samsung_key
+
         rk_init3 = await submenu("tv_settings")
         rk_menu3 = await manager.async_configure(rk_init3["flow_id"], {"next_step_id": "remote_keys"})
         rk_rem = await manager.async_configure(rk_menu3["flow_id"], {"next_step_id": "remote_keys_remove"})
         rk_removed = await manager.async_configure(rk_rem["flow_id"], {"key": "netflix"})
         assert rk_removed["type"] == "create_entry", rk_removed
-        assert b.seen("PUT", "remote_keys")[-1] == {"revision": 2, "keys": []}
+        assert b.seen("PUT", "remote_keys")[-1] == {"revision": 3, "keys": []}
         assert box_rt.remote_keys["keys"] == []
         assert dict(entry.options) == opts_before_rk
         print("PASS remote keys options flow learns, edits and removes keys")

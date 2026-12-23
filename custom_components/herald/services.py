@@ -28,7 +28,7 @@ from homeassistant.util import dt
 
 from . import allowances, camera_actions, camera_health, const, panel_action, panels, pro, push_stream, tours, usage, viewing, webos_playback, webrtc
 from .colors import uses_alpha_color
-from .client import SAFE_ERRORS, ApiError
+from .client import SAFE_ERRORS, ApiError, CallToAll
 from .const import DOMAIN, MAX_CLIP, MAX_IMAGE
 from .editor_fields import (
     BUTTONS, CHIP_TYPOGRAPHY, DETAILS, EFFECTS, MOTIFS, NAV_LAYOUTS, PRO_BUTTONS, TYPOGRAPHY,
@@ -1037,6 +1037,10 @@ STOPS_MESSAGE = "Update the TV app to use custom gradient stops"
 TYPOGRAPHY_MESSAGE = "update the TV app to use individual typography"
 CHIP_ALT_MESSAGE = "update the TV app to use a second pair of arrows on a chip"
 FOCUS_RING_MESSAGE = "update the TV app to use the focus_ring style option"
+NO_WEB_MESSAGE = "This TV can’t show web pages. Use a picture or a Metrics card"
+NO_LOCAL_URL_MESSAGE = (
+    "Home Assistant has no local address for the TV. Set one in Settings → System → Network → Home Assistant URL"
+)
 
 
 def _uses_media_headers(data):
@@ -1158,6 +1162,8 @@ async def _prepare_card_payload(hass, box, data, preview, *, playback_meta=None)
         await require_style_v3(box, "Metrics cards")
     if "web" in data:
         await require_style_v3(box, "Lovelace and Web cards")
+        if (box.data or {}).get("webview_available") is False:
+            raise Failure("prepare", NO_WEB_MESSAGE)
     look = data.get("look")
     if (
         isinstance(look, str)
@@ -1174,9 +1180,10 @@ async def _prepare_card_payload(hass, box, data, preview, *, playback_meta=None)
             if "url" in web:
                 raise Failure("prepare", "use url or lovelace_path, not both")
             try:
-                base = get_url(hass, prefer_external=False).rstrip("/")
+                # The cloud address always ends at a sign-in page on the TV.
+                base = get_url(hass, prefer_external=False, allow_cloud=False).rstrip("/")
             except Exception:
-                raise Failure("prepare", "Home Assistant internal URL is not configured") from None
+                raise Failure("prepare", NO_LOCAL_URL_MESSAGE) from None
             web["url"] = base + lp
         data = {**data, "web": web}
     return await prepare_for_tv(hass, box, data, preview, playback_meta=playback_meta)
@@ -2036,10 +2043,19 @@ def register(hass):
         )
         if key and (call.service == "clear_card" or camera):
             async with camera_locks.setdefault(key, asyncio.Lock()):
-                return await execute(call)
-        return await execute(call)
+                return await deliver(call)
+        return await deliver(call)
 
-    async def execute(call):
+    async def deliver(call):
+        if any(call.data.get(target) is not None for target in ("device_id", "entity_id", "speakers")):
+            return await execute(call)
+        # Nobody named a TV, so one that is switched off must not hold up the others.
+        offline = {key for key, box in hass.data[DOMAIN]["boxes"].items()
+                   if getattr(box, "last_update_success", True) is False}
+        with CallToAll():
+            return await execute(call, offline)
+
+    async def execute(call, offline=frozenset()):
         data = dict(call.data)
         if call.service == "set_chip" and "occurrence" in data and "button" not in data:
             raise ServiceValidationError("A chip occurrence requires a button")
@@ -2372,13 +2388,16 @@ def register(hass):
             if reply.get("ok") is False:
                 name = all_boxes[target].entry.title if target in all_boxes else target
                 failures.append(f"{name} ({reply['error']})")
+        expected = all(target in offline for target, reply in result.items() if reply.get("ok") is False)
         if failures:
             detail = ", ".join(failures)
             if len(failures) == len(result):
                 raise ServiceValidationError(
                     f"Herald could not complete {call.service} on {detail}"
                 )
-            _LOGGER.warning("Herald %s failed on %s", call.service, detail)
+            # Home Assistant already logged that these TVs are unavailable.
+            report = _LOGGER.debug if expected else _LOGGER.warning
+            report("Herald %s failed on %s", call.service, detail)
 
     for name, fields in FIELDS.items():
         schema = dict(TARGET)

@@ -230,6 +230,7 @@
     <string name="view_night">Night</string>
     <string name="view_exit">Exit Guest</string>
     <string name="view_hide">Hide private alerts</string>
+    <string name="view_mode">Mode: %1$s</string>
     <string name="view_manual">Manual</string>
     <string name="view_default">Default</string>
     <string name="view_rule">Rule</string>

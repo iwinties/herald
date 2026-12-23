@@ -114,18 +114,6 @@ final class ChipLayout {
         return null;
     }
 
-    static int nearest(int key, boolean directional, int x, int y, int[][] centers) {
-        int index = -1;
-        double best = Double.POSITIVE_INFINITY;
-        for (int i = 0; i < centers.length; i++) {
-            if (centers[i] == null) continue;
-            int dx = centers[i][0] - x, dy = centers[i][1] - y;
-            double distance = directional ? KeyPolicy.focusDistance(dx,dy,true,key) : Math.hypot(dx,dy);
-            if (distance < best) { best = distance; index = i; }
-        }
-        return index;
-    }
-
     static int survivor(List<Map<String,Object>> actions, Map<String,Object> selected, int prior) {
         int index = actions.indexOf(selected);
         if (index >= 0) return index;
@@ -315,21 +303,23 @@ final class ChipLayout {
         return index;
     }
 
-    /** The chip at the far side of the screen, for a sideways press with nothing in its direction. */
-    static int wrap(int key, int y, int[][] centers) {
-        int index = -1;
-        for (int i = 0; i < centers.length; i++) {
-            if (centers[i] == null) continue;
-            if (index < 0) { index = i; continue; }
-            int dx = (centers[i][0] - centers[index][0]) * (key == KeyPolicy.RIGHT ? -1 : 1);
-            if (dx > 0 || dx == 0 && Math.abs(centers[i][1] - y) < Math.abs(centers[index][1] - y)) index = i;
+    /** The next hidden action along the row, column or grid, or -1. Arrows scroll there before they leave the group. */
+    static int hiddenNeighbor(Group group, String id, int key, boolean vertical, int columns) {
+        if (group.hidden == 0 || vertical != (key == KeyPolicy.UP || key == KeyPolicy.DOWN)) return -1;
+        int at = -1;
+        for (int i = 0; i < group.all.size(); i++) if (id.equals(group.all.get(i).get("id"))) at = i;
+        int step = vertical ? Math.max(1, columns) : 1, end = group.offset + group.visible.size();
+        if (key == KeyPolicy.DOWN || key == KeyPolicy.RIGHT) {
+            int want = Math.max(at + step, end);
+            for (int i = want; i < group.all.size(); i++) if (group.all.get(i).get("button") != null) return i;
+            for (int i = Math.min(want, group.all.size()) - 1; i >= end; i--)
+                if (group.all.get(i).get("button") != null) return i;
+            return -1;
         }
-        return index;
-    }
-
-    /** Chips entered sideways from a monitor form a loop with its buttons: Left or Right past either end returns there. */
-    static boolean returns(int entryKey, int key, int index, int moved) {
-        return entryKey != 0 && moved == index && (key == KeyPolicy.LEFT || key == KeyPolicy.RIGHT);
+        int want = Math.min(at - step, group.offset - 1);
+        for (int i = want; i >= 0; i--) if (group.all.get(i).get("button") != null) return i;
+        for (int i = Math.max(want, -1) + 1; i < group.offset; i++) if (group.all.get(i).get("button") != null) return i;
+        return -1;
     }
 
     /** True when HUD auto-focus should immediately select an actionable chip without stealing from fullscreen media. */
@@ -342,19 +332,23 @@ final class ChipLayout {
     /** Prefers the first actionable quick_control tile when auto-selecting, falling back to the first action overall. */
     static int preferredAutoSelect(List<Map<String, Object>> actions) {
         if (actions == null || actions.isEmpty()) return -1;
-        for (int i = 0; i < actions.size(); i++) {
-            if ("quick_control".equals(actions.get(i).get("variant"))) return i;
-        }
-        return 0;
+        return Math.max(0, firstQuickControl(actions));
     }
 
-    /** True when pressing key at a chip bar edge moves spatially toward the focused overlay window. */
-    static boolean towardsWindow(int key, int chipX, int chipY, int winLeft, int winTop, int winRight, int winBottom) {
-        if (key == KeyPolicy.RIGHT) return winRight > chipX && winLeft >= chipX - 8;
-        if (key == KeyPolicy.LEFT) return winLeft < chipX && winRight <= chipX + 8;
-        if (key == KeyPolicy.UP) return winTop < chipY && winBottom <= chipY + 8;
-        if (key == KeyPolicy.DOWN) return winBottom > chipY && winTop >= chipY - 8;
-        return false;
+    /** Where the remote returns: the chip it was on, or {@code first} when that one is gone. */
+    static int resume(List<Map<String, Object>> actions, String last, int first) {
+        for (int i = 0; i < actions.size(); i++) if (actions.get(i).get("id").equals(last)) return i;
+        return first;
+    }
+
+    /** The first Quick Control with a button, whatever its tile looks like. An opening HUD puts focus there; -1 without one. */
+    static int firstQuickControl(List<Map<String, Object>> rows) {
+        for (int i = 0; i < rows.size(); i++) {
+            Map<String, Object> row = rows.get(i);
+            if (("quick_control".equals(row.get("variant")) || "quick_controls".equals(row.get("source")))
+                    && row.get("button") != null) return i;
+        }
+        return -1;
     }
 
     /** The text x that centers glyph bounds (left and right relative to that x) in a box this wide. */

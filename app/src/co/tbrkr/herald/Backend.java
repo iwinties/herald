@@ -39,6 +39,8 @@ interface Backend {
     default boolean remoteKeysSupported() { return "remote_shortcut".equals(edition()); }
     /** True on Android 9+ (API 28+) where ImageDecoder + AnimatedImageDrawable animate GIF image cards. */
     default boolean animatedGifSupported() { return true; }
+    /** Whether this TV has a WebView to show web pages with. */
+    default boolean webViewAvailable() { return true; }
     /** Preferred video decoder policy from TV display settings: "auto", "hardware", or "software". */
     default String videoDecoder() { return "auto"; }
     /** Google Fonts this TV has downloaded, by file name. */
