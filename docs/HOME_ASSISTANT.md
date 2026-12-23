@@ -25,8 +25,9 @@ For a manual install, copy `custom_components/herald` from the matching release 
 ### Add a TV
 
 1. Open Herald on the TV and leave it awake. Note the address on screen.
-2. In Home Assistant, go to **Settings → Devices & services** and choose the discovered TV. If it’s missing, select **Add integration → Herald → Add a TV**. Enter the TV address and port (usually `7979`) separately.
-3. Compare the fingerprints on both screens. If they match, enter all six digits from the TV, including any leading zeros.
+2. In Home Assistant, go to **Settings → Devices & services** and choose the discovered TV. If it’s missing, select **Add integration → Herald → Add a TV** and enter the TV address and port (usually `7979`).
+3. Select **Next**. The TV shows a six-digit code. If it already shows a code for Home Assistant, use that one.
+4. Compare the fingerprints on both screens. If they match, enter the six digits.
 
 ### Send your first message
 
@@ -45,9 +46,9 @@ You should see “Dinner is ready” on the TV. [Try an automation](../examples/
 <details>
 <summary>Pairing codes, one-time invitations and port conflicts</summary>
 
-On LG webOS the code expires after two minutes. After five incorrect attempts, wait one minute and start again.
+A code expires after two minutes. After five incorrect attempts, wait one minute. Home Assistant then offers a new code. A code for the phone app doesn’t work in Home Assistant.
 
-If your installer gave you a one-time pairing secret (`hb_…`) or an admin sent you an invite (`hi_…`), use **Pairing secret** on TVs with `remote_pairing_v1`. This works during discovery, manual setup or reauthentication, even with the screen off. Home Assistant pins the TV certificate, redeems the secret over HTTPS and never saves it.
+If your installer gave you a one-time pairing secret (`hb_…`) or an admin sent you an invite (`hi_…`), open **I have a one-time pairing secret** below the TV address and paste it there. The TV needs `remote_pairing_v1`. Never enter the six-digit code there. This works during discovery, manual setup or reauthentication, even with the screen off. Home Assistant pins the TV certificate, redeems the secret over HTTPS and never saves it.
 
 If another app uses the same port, choose **Herald → Setup → Use port** on the TV. [Move PiPup automations](MIGRATION.md#moving-from-pipup).
 
@@ -375,7 +376,7 @@ In Home Assistant, set `logger.set_level` `custom_components.herald.camera_perfo
 
 ### Viewing modes
 
-A Pro TV (`0.11.6`, Samsung `0.4.2`, LG `0.2.6` with integration `0.11.6`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
+A Pro TV (`0.11.7`, Samsung `0.4.2`, LG `0.2.7` with integration `0.11.7`) can hold routine alerts during playback while doorbells still appear immediately. [Preview Cinema in Studio](https://herald.tbrkr.co/recipes#cinema), or set up one TV below (mode, context, panel and tour actions always require an explicit TV target).
 
 1. On the TV, open **Display → Viewing mode** (Android TV and Fire TV) or **Settings → Display · Viewing mode** (Samsung Tizen and LG webOS). Choose Cinema, Gaming, Night or Guest for a manual switch. Normal restores ordinary behavior. Auto uses the first matching rule after a two-second delay. You can match a local time range, a supported app ID, playback, a source key or a presence key. Guest is always deliberate.
 2. For playback-aware delivery, check the current signal. Android’s Remote shortcut edition can use native playback when Notification Access and the player allow it. Standard, Google Play, Fire TV Standard, Samsung Tizen and LG webOS use the explicit Home Assistant signal below (or manual mode selection) without needing TV sensing permissions. Never assume an active HDMI input or silence means pause.

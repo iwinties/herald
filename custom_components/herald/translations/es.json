@@ -371,51 +371,76 @@
         "title": "Añadir un televisor",
         "data": {
           "host": "Dirección del televisor",
-          "port": "Puerto",
-          "pairing_secret": "Secreto de emparejamiento (opcional)"
+          "port": "Puerto"
         },
-        "description": "En el televisor, abre Herald → Setup. Introduce aquí el nombre del host y el puerto en campos separados.",
+        "description": "Abre Herald en el televisor y déjalo encendido. La dirección está en Setup (Android TV y Fire TV) o en Settings (LG y Samsung). Introdúcela aquí. En la pantalla siguiente introducirás el código de seis dígitos que muestre el televisor.",
         "data_description": {
-          "pairing_secret": "Pega un secreto de arranque del instalador o de invitación de administrador (hb_… o hi_…) para emparejar sin leer un código en el televisor. Déjalo vacío para mostrar un código de 6 dígitos."
+          "port": "Normalmente 7979. El televisor lo muestra después de la dirección."
+        },
+        "sections": {
+          "one_time_secret": {
+            "name": "Tengo un secreto de vinculación de un solo uso",
+            "description": "La mayoría no lo necesita. Es solo para un secreto largo que empieza por hb_ o hi_. El código de seis dígitos del televisor se introduce en la pantalla siguiente.",
+            "data": {
+              "pairing_secret": "Secreto de vinculación"
+            },
+            "data_description": {
+              "pairing_secret": "Vincula sin código. Funciona una vez y caduca a los pocos minutos."
+            }
+          }
         }
       },
       "confirm": {
         "title": "Vincular {name}",
-        "description": "Activa el televisor con la dirección {host}. Continúa para que aparezca en pantalla un código de vinculación de seis dígitos.",
-        "data": {
-          "pairing_secret": "Secreto de emparejamiento (opcional)"
-        },
-        "data_description": {
-          "pairing_secret": "Pega un secreto de arranque del instalador o de invitación de administrador (hb_… o hi_…) para emparejar sin leer un código en el televisor. Déjalo vacío para mostrar un código de 6 dígitos."
+        "description": "Enciende el televisor con la dirección {host} y selecciona **Siguiente**. El televisor mostrará un código de seis dígitos para introducirlo aquí.",
+        "sections": {
+          "one_time_secret": {
+            "name": "Tengo un secreto de vinculación de un solo uso",
+            "description": "La mayoría no lo necesita. Es solo para un secreto largo que empieza por hb_ o hi_. El código de seis dígitos del televisor se introduce en la pantalla siguiente.",
+            "data": {
+              "pairing_secret": "Secreto de vinculación"
+            },
+            "data_description": {
+              "pairing_secret": "Vincula sin código. Funciona una vez y caduca a los pocos minutos."
+            }
+          }
         }
       },
       "code": {
-        "title": "Introduce el código de vinculación del televisor",
-        "description": "Antes de introducir el código, comprueba que {fingerprint} coincida con la huella digital del televisor.",
+        "title": "Introduce el código del televisor",
+        "description": "**{name}** muestra ahora un código de seis dígitos.\n\n1. Comprueba que el televisor muestre la misma huella digital: **{fingerprint}**\n2. Introduce los seis dígitos.",
         "data": {
-          "code": "Código de vinculación"
+          "code": "Código de seis dígitos"
+        }
+      },
+      "code_shown": {
+        "title": "Usa el código que ya aparece en el televisor",
+        "description": "**{name}** ya mostraba un código, así que no necesitas otro.\n\n1. Comprueba que el televisor muestre la misma huella digital: **{fingerprint}**\n2. Si has iniciado la vinculación para Home Assistant en el televisor, introduce los seis dígitos.\n\n¿El código es para la app del teléfono? Termina primero de vincular el teléfono y vuelve a empezar aquí.",
+        "data": {
+          "code": "Código de seis dígitos"
         }
       }
     },
     "error": {
       "screen_off": "Enciende la pantalla del televisor y vuelve a intentarlo.",
       "invalid_code_format": "Introduce los seis dígitos que aparecen en el televisor, incluidos los ceros iniciales.",
-      "wrong_code": "El televisor no aceptó el código. Revisa los dígitos. Si el código desapareció, espera un minuto y vuelve a iniciar la vinculación.",
-      "pairing_disabled": "En el televisor, activa Allow pairing en Pairing & clients.",
+      "wrong_code": "Este no es el código que espera el televisor. Revisa los dígitos en el televisor y vuelve a intentarlo. Un código para la app del teléfono no funciona aquí.",
+      "pairing_disabled": "La vinculación está desactivada en este televisor. En Herald, en el televisor, activa Allow pairing y vuelve a intentarlo.",
       "too_many_clients": "La lista de clientes está llena. En el televisor, elimina un cliente que ya no uses en Pairing & clients.",
-      "expired": "La vinculación ha finalizado. Vuelve a empezar con un código o secreto de emparejamiento nuevo.",
-      "cannot_connect": "No se puede conectar con Herald. Comprueba la dirección y el puerto en Setup en el televisor.",
+      "expired": "Ese código o secreto ya no es válido. Selecciona Siguiente para mostrar un código nuevo en el televisor.",
+      "cannot_connect": "No se puede conectar con Herald. Comprueba que el televisor esté encendido y que la dirección y el puerto coincidan con los que muestra Herald.",
       "other_app": "Otra aplicación ha respondido sin HTTPS. PiPup también usa el puerto 7979. En el televisor, abre Herald → Setup, elige Use port e introduce aquí el nuevo puerto.",
-      "existing_code": "Ya hay un código en el televisor. Úsalo solo si has iniciado la vinculación en el televisor o en Home Assistant. De lo contrario, espera dos minutos y vuelve a empezar.",
       "overlay_required": "En Android TV, activa Show cards over other apps en Herald → Setup. En Fire TV, abre Herald, elige Pairing & clients → Pair an app or script y vuelve a intentarlo aquí con el código del televisor.",
-      "pairing_locked": "La vinculación está bloqueada temporalmente. Espera un minuto y vuelve a iniciarla.",
-      "wrong_secret": "Este secreto de emparejamiento no se aceptó. Compruébalo e inténtalo de nuevo.",
-      "already_paired": "Este televisor ya está emparejado. Usa una invitación remota de un administrador emparejado o empareja con un código de 6 dígitos en el televisor.",
-      "remote_pairing_unsupported": "Actualiza Herald en este televisor para usar secretos de emparejamiento remoto."
+      "pairing_locked": "Demasiados códigos incorrectos. Espera un minuto y selecciona Siguiente para mostrar un código nuevo en el televisor.",
+      "wrong_secret": "El televisor no aceptó este secreto de vinculación. Funciona una vez y caduca a los pocos minutos. Para usar un código de seis dígitos, vacía el campo y selecciona Siguiente.",
+      "already_paired": "Este secreto solo funciona en un televisor que aún no está vinculado. Vacía el campo y selecciona Siguiente para usar un código de seis dígitos.",
+      "remote_pairing_unsupported": "Actualiza Herald en este televisor para usar secretos de emparejamiento remoto.",
+      "code_here": "Los seis dígitos van aquí, no en el campo del secreto de vinculación. Comprueba la huella digital e introduce el código que muestra ahora el televisor.",
+      "tv_storage": "El televisor no pudo guardar la vinculación. Reinícialo y vuelve a intentarlo."
     },
     "abort": {
       "wrong_device": "Este televisor no coincide con el que vinculaste.",
-      "already_configured": "Ya está configurado.",
+      "already_configured": "Ya está configurado. Lo encontrarás en Configuración → Dispositivos y servicios → Herald. Para vincular un televisor desde cero, elimínalo allí primero.",
       "unsupported_box": "Este televisor necesita la API 2 de Herald y una huella digital de certificado válida.",
       "invalid_discovery": "No se ha podido verificar el televisor detectado. Prueba a añadirlo por su dirección.",
       "reauth_successful": "Vinculación renovada"

@@ -371,51 +371,76 @@
         "title": "Ajouter un téléviseur",
         "data": {
           "host": "Adresse du téléviseur",
-          "port": "Port",
-          "pairing_secret": "Secret d’appairage (facultatif)"
+          "port": "Port"
         },
-        "description": "Sur le téléviseur, ouvrez Herald → Configuration. Saisissez l’hôte et le port séparément.",
+        "description": "Ouvrez Herald sur le téléviseur et laissez-le allumé. L’adresse se trouve dans Configuration (Android TV et Fire TV) ou Settings (LG et Samsung). Saisissez-la ici. À l’écran suivant, vous saisirez le code à six chiffres affiché par le téléviseur.",
         "data_description": {
-          "pairing_secret": "Collez un secret d’amorçage d’installateur ou d’invitation d’administrateur (hb_… ou hi_…) pour appairer sans lire de code à l’écran. Laissez vide pour afficher un code à 6 chiffres."
+          "port": "En général 7979. Le téléviseur l’affiche après l’adresse."
+        },
+        "sections": {
+          "one_time_secret": {
+            "name": "J’ai un secret d’association à usage unique",
+            "description": "La plupart des gens n’en ont pas besoin. C’est uniquement pour un long secret qui commence par hb_ ou hi_. Le code à six chiffres du téléviseur se saisit à l’écran suivant.",
+            "data": {
+              "pairing_secret": "Secret d’association"
+            },
+            "data_description": {
+              "pairing_secret": "Associe sans code. Il fonctionne une fois et expire après quelques minutes."
+            }
+          }
         }
       },
       "confirm": {
         "title": "Associer {name}",
-        "description": "Réveillez le téléviseur à l’adresse {host}. Continuez pour y afficher un code à six chiffres.",
-        "data": {
-          "pairing_secret": "Secret d’appairage (facultatif)"
-        },
-        "data_description": {
-          "pairing_secret": "Collez un secret d’amorçage d’installateur ou d’invitation d’administrateur (hb_… ou hi_…) pour appairer sans lire de code à l’écran. Laissez vide pour afficher un code à 6 chiffres."
+        "description": "Allumez le téléviseur à l’adresse {host}, puis sélectionnez **Suivant**. Il affichera un code à six chiffres à saisir ici.",
+        "sections": {
+          "one_time_secret": {
+            "name": "J’ai un secret d’association à usage unique",
+            "description": "La plupart des gens n’en ont pas besoin. C’est uniquement pour un long secret qui commence par hb_ ou hi_. Le code à six chiffres du téléviseur se saisit à l’écran suivant.",
+            "data": {
+              "pairing_secret": "Secret d’association"
+            },
+            "data_description": {
+              "pairing_secret": "Associe sans code. Il fonctionne une fois et expire après quelques minutes."
+            }
+          }
         }
       },
       "code": {
         "title": "Saisir le code du téléviseur",
-        "description": "Avant de saisir le code, vérifiez que {fingerprint} correspond à l’empreinte affichée sur le téléviseur.",
+        "description": "**{name}** affiche maintenant un code à six chiffres.\n\n1. Vérifiez que le téléviseur affiche la même empreinte : **{fingerprint}**\n2. Saisissez les six chiffres.",
         "data": {
-          "code": "Code d’association"
+          "code": "Code à six chiffres"
+        }
+      },
+      "code_shown": {
+        "title": "Utilisez le code déjà affiché sur le téléviseur",
+        "description": "**{name}** affichait déjà un code. Il n’en faut pas d’autre.\n\n1. Vérifiez que le téléviseur affiche la même empreinte : **{fingerprint}**\n2. Si vous avez lancé l’association pour Home Assistant sur le téléviseur, saisissez les six chiffres.\n\nLe code est destiné à l’appli du téléphone ? Terminez d’abord l’association du téléphone, puis recommencez ici.",
+        "data": {
+          "code": "Code à six chiffres"
         }
       }
     },
     "error": {
       "screen_off": "Allumez l’écran du téléviseur et réessayez.",
       "invalid_code_format": "Saisissez les six chiffres affichés sur la télé, y compris les zéros au début.",
-      "wrong_code": "La télé a refusé le code. Vérifiez les chiffres. Si le code a disparu, attendez une minute et relancez l’association.",
-      "pairing_disabled": "Sur la télé, autorisez l’association dans « Association ».",
+      "wrong_code": "Ce n’est pas le code attendu par le téléviseur. Vérifiez les chiffres affichés et réessayez. Un code destiné à l’appli du téléphone ne fonctionne pas ici.",
+      "pairing_disabled": "L’association est désactivée sur ce téléviseur. Autorisez-la dans Herald sur le téléviseur, puis réessayez.",
       "too_many_clients": "La liste est pleine. Supprimez un client inutilisé dans « Association » sur la télé.",
-      "expired": "L’association a pris fin. Recommencez avec un nouveau code ou un nouveau secret d’appairage.",
-      "cannot_connect": "Herald est inaccessible. Vérifiez l’adresse et le port dans « Configuration » sur la télé.",
+      "expired": "Ce code ou ce secret n’est plus valable. Sélectionnez Suivant pour afficher un nouveau code sur le téléviseur.",
+      "cannot_connect": "Herald est inaccessible. Vérifiez que le téléviseur est allumé et que l’adresse et le port correspondent à ceux affichés par Herald.",
       "other_app": "Une autre appli a répondu sans HTTPS. PiPup utilise aussi le port 7979. Sur la télé, ouvrez Herald → Configuration → Utiliser le port et saisissez le nouveau port ici.",
-      "existing_code": "Un code est déjà affiché. Ne l’utilisez que si vous avez lancé l’association sur la télé ou dans Home Assistant. Sinon, attendez deux minutes et recommencez.",
       "overlay_required": "Sur Android TV, autorisez l’affichage par-dessus les autres applis dans Herald → Configuration. Sur Fire TV, ouvrez Herald → Association → Associer une appli ou un script et réessayez ici avec le code affiché.",
-      "pairing_locked": "L’association est temporairement bloquée. Attendez une minute, puis relancez-la.",
-      "wrong_secret": "Ce secret d’appairage n’a pas été accepté. Vérifiez-le et réessayez.",
-      "already_paired": "Ce téléviseur est déjà appairé. Utilisez une invitation à distance d’un administrateur appairé ou appairez avec un code à 6 chiffres sur le téléviseur.",
-      "remote_pairing_unsupported": "Mettez à jour Herald sur ce téléviseur pour utiliser les secrets d’appairage à distance."
+      "pairing_locked": "Trop de codes erronés. Attendez une minute, puis sélectionnez Suivant pour afficher un nouveau code sur le téléviseur.",
+      "wrong_secret": "Le téléviseur n’a pas accepté ce secret d’association. Il fonctionne une fois et expire après quelques minutes. Pour utiliser un code à six chiffres, videz le champ et sélectionnez Suivant.",
+      "already_paired": "Ce secret ne fonctionne que sur un téléviseur pas encore associé. Videz le champ et sélectionnez Suivant pour utiliser un code à six chiffres.",
+      "remote_pairing_unsupported": "Mettez à jour Herald sur ce téléviseur pour utiliser les secrets d’appairage à distance.",
+      "code_here": "Les six chiffres se saisissent ici, pas dans le champ du secret d’association. Vérifiez l’empreinte, puis saisissez le code affiché maintenant sur le téléviseur.",
+      "tv_storage": "Le téléviseur n’a pas pu enregistrer l’association. Redémarrez-le et réessayez."
     },
     "abort": {
       "wrong_device": "Ce téléviseur ne correspond pas à celui que vous avez associé.",
-      "already_configured": "Déjà configuré.",
+      "already_configured": "Déjà configuré. Vous le trouverez dans Paramètres → Appareils et services → Herald. Pour associer de nouveau un téléviseur depuis le début, supprimez-le d’abord à cet endroit.",
       "unsupported_box": "Ce téléviseur nécessite Herald API 2 et une empreinte de certificat valide.",
       "invalid_discovery": "Impossible de vérifier le téléviseur détecté. Ajoutez-le par son adresse.",
       "reauth_successful": "Association renouvelée"

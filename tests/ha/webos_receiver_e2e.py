@@ -174,7 +174,15 @@ async def _run_e2e(ready_path):
             tv_client.token = tv_finish["token"]
             await tv_client.request("DELETE", "clients/self")
 
-            # 3. Full Home Assistant HeraldFlow network-started pairing -> Box setup & reload.
+            # 3a. A code started in the TV's Settings pairs through Home Assistant's own step.
+            tv_pair = _control(control_port, "TV_PAIR")
+            flow = await fake_herald.begin(hass, host, port)
+            assert flow.get("step_id") == "code_shown" and flow["errors"] == {}, flow
+            flow = await fake_herald.step(hass, flow, {"code": tv_pair["code"]})
+            assert flow["type"] == "create_entry", flow
+            await hass.config_entries.async_remove(flow["result"].entry_id)
+
+            # 3b. Full Home Assistant HeraldFlow network-started pairing -> Box setup & reload.
             flow = await fake_herald.begin(hass, host, port)
             assert flow.get("step_id") == "code", flow
             last_code = _control(control_port, "LAST_PAIR_CODE")

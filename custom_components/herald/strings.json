@@ -371,51 +371,76 @@
         "title": "Add a TV",
         "data": {
           "host": "TV address",
-          "port": "Port",
-          "pairing_secret": "Pairing secret (optional)"
+          "port": "Port"
         },
-        "description": "Open Herald → Setup on your TV. Enter the host and port in separate fields.",
+        "description": "Open Herald on the TV and leave it on. The address is under Setup (Android TV and Fire TV) or Settings (LG and Samsung). Enter it here. On the next screen, you enter the six-digit code the TV shows.",
         "data_description": {
-          "pairing_secret": "Paste a one-time installer bootstrap or admin invite secret (hb_… or hi_…) to pair without reading a code off the TV. Leave blank to show a 6-digit code."
+          "port": "Usually 7979. The TV shows it after the address."
+        },
+        "sections": {
+          "one_time_secret": {
+            "name": "I have a one-time pairing secret",
+            "description": "Most people don’t need this. It’s only for a long secret that starts with hb_ or hi_. The six-digit code from the TV goes on the next screen.",
+            "data": {
+              "pairing_secret": "Pairing secret"
+            },
+            "data_description": {
+              "pairing_secret": "Pairs without a code. It works once and expires after a few minutes."
+            }
+          }
         }
       },
       "confirm": {
         "title": "Pair {name}",
-        "description": "Wake the TV at {host}. Continue to show a six-digit pairing code on the TV.",
-        "data": {
-          "pairing_secret": "Pairing secret (optional)"
-        },
-        "data_description": {
-          "pairing_secret": "Paste a one-time installer bootstrap or admin invite secret (hb_… or hi_…) to pair without reading a code off the TV. Leave blank to show a 6-digit code."
+        "description": "Turn on the TV at {host}, then select **Next**. The TV shows a six-digit code for you to enter here.",
+        "sections": {
+          "one_time_secret": {
+            "name": "I have a one-time pairing secret",
+            "description": "Most people don’t need this. It’s only for a long secret that starts with hb_ or hi_. The six-digit code from the TV goes on the next screen.",
+            "data": {
+              "pairing_secret": "Pairing secret"
+            },
+            "data_description": {
+              "pairing_secret": "Pairs without a code. It works once and expires after a few minutes."
+            }
+          }
         }
       },
       "code": {
-        "title": "Enter the TV pairing code",
-        "description": "Check that {fingerprint} matches the fingerprint on your TV before you enter the code.",
+        "title": "Enter the code from your TV",
+        "description": "**{name}** is now showing a six-digit code.\n\n1. Check that the TV shows the same fingerprint: **{fingerprint}**\n2. Enter the six digits.",
         "data": {
-          "code": "Pairing code"
+          "code": "Six-digit code"
+        }
+      },
+      "code_shown": {
+        "title": "Use the code already on your TV",
+        "description": "**{name}** was already showing a code, so you don’t need a new one.\n\n1. Check that the TV shows the same fingerprint: **{fingerprint}**\n2. If you started pairing on the TV for Home Assistant, enter the six digits.\n\nIs the code for the phone app? Finish pairing the phone first, then start again here.",
+        "data": {
+          "code": "Six-digit code"
         }
       }
     },
     "error": {
       "screen_off": "Turn on the TV screen and try again.",
       "invalid_code_format": "Enter the six digits shown on the TV, including any leading zeros.",
-      "wrong_code": "The TV didn’t accept this code. Check the digits. If the code disappeared, wait one minute and start pairing again.",
-      "pairing_disabled": "Turn on Allow pairing under Pairing & clients on your TV.",
+      "wrong_code": "That isn’t the code this TV expects. Check the digits on the TV and try again. A code for the phone app doesn’t work here.",
+      "pairing_disabled": "Pairing is turned off on this TV. In Herald on the TV, turn on Allow pairing, then try again.",
       "too_many_clients": "The client list is full. Remove an unused client under Pairing & clients on your TV.",
-      "expired": "This pairing has ended. Start again with a new code or pairing secret.",
-      "cannot_connect": "Can’t connect to Herald. Check the address and port in Setup on your TV.",
+      "expired": "That code or secret is no longer valid. Select Next to show a new code on the TV.",
+      "cannot_connect": "Can’t reach Herald. Check that the TV is on and that the address and port match the ones Herald shows on the TV.",
       "other_app": "Another app answered without HTTPS. PiPup also uses port 7979. On your TV, open Herald → Setup, select Use port and enter the new port here.",
-      "existing_code": "Your TV already shows a code. Use it only if you started pairing on the TV or in Home Assistant. Otherwise, wait two minutes and start again.",
       "overlay_required": "On Android TV, turn on Show cards over other apps in Herald → Setup. On Fire TV, choose Pairing & clients → Pair an app or script in Herald, then try again here with the code on your TV.",
-      "pairing_locked": "Pairing is temporarily locked. Wait one minute, then start pairing again.",
-      "wrong_secret": "This pairing secret wasn’t accepted. Check it and try again.",
-      "already_paired": "This TV is already paired. Use a remote invite from an existing paired Admin or pair with a 6-digit code on the TV.",
-      "remote_pairing_unsupported": "Update Herald on this TV to use remote pairing secrets."
+      "pairing_locked": "Too many wrong codes. Wait one minute, then select Next to show a new code on the TV.",
+      "wrong_secret": "The TV didn’t accept this pairing secret. It works once and expires after a few minutes. To use a six-digit code, clear the field and select Next.",
+      "already_paired": "This secret only works on a TV that isn’t paired yet. Clear the field and select Next to use a six-digit code.",
+      "remote_pairing_unsupported": "Update Herald on this TV to use remote pairing secrets.",
+      "code_here": "The six digits go here, not in the pairing secret field. Check the fingerprint, then enter the code the TV shows now.",
+      "tv_storage": "The TV couldn’t save the pairing. Restart the TV and try again."
     },
     "abort": {
       "wrong_device": "This TV doesn’t match the one you paired.",
-      "already_configured": "Already set up.",
+      "already_configured": "Already set up. You’ll find it under Settings → Devices & services → Herald. To pair a TV again from scratch, delete it there first.",
       "unsupported_box": "This TV needs Herald API 2 and a valid certificate fingerprint.",
       "invalid_discovery": "Couldn’t verify the discovered TV. Try adding it by address.",
       "reauth_successful": "Pairing renewed"

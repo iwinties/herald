@@ -371,51 +371,76 @@
         "title": "Aggiungi TV",
         "data": {
           "host": "Indirizzo TV",
-          "port": "Porta",
-          "pairing_secret": "Segreto di abbinamento (facoltativo)"
+          "port": "Porta"
         },
-        "description": "Sulla TV apri Herald → Configurazione. Inserisci host e porta separatamente.",
+        "description": "Apri Herald sulla TV e lasciala accesa. L’indirizzo si trova in Configurazione (Android TV e Fire TV) o in Settings (LG e Samsung). Inseriscilo qui. Nella schermata successiva inserirai il codice a sei cifre mostrato dalla TV.",
         "data_description": {
-          "pairing_secret": "Incolla un segreto di bootstrap dell’installer o di invito amministratore (hb_… o hi_…) per abbinare senza leggere un codice sullo schermo. Lascia vuoto per mostrare un codice a 6 cifre."
+          "port": "Di solito 7979. La TV lo mostra dopo l’indirizzo."
+        },
+        "sections": {
+          "one_time_secret": {
+            "name": "Ho un segreto di associazione monouso",
+            "description": "Alla maggior parte delle persone non serve. È solo per un segreto lungo che inizia con hb_ o hi_. Il codice a sei cifre della TV va nella schermata successiva.",
+            "data": {
+              "pairing_secret": "Segreto di associazione"
+            },
+            "data_description": {
+              "pairing_secret": "Associa senza codice. Funziona una volta e scade dopo pochi minuti."
+            }
+          }
         }
       },
       "confirm": {
         "title": "Associa {name}",
-        "description": "Riattiva la TV all’indirizzo {host}. Continua per visualizzare un codice a sei cifre sulla TV.",
-        "data": {
-          "pairing_secret": "Segreto di abbinamento (facoltativo)"
-        },
-        "data_description": {
-          "pairing_secret": "Incolla un segreto di bootstrap dell’installer o di invito amministratore (hb_… o hi_…) per abbinare senza leggere un codice sullo schermo. Lascia vuoto per mostrare un codice a 6 cifre."
+        "description": "Accendi la TV all’indirizzo {host}, poi seleziona **Prossimo**. La TV mostrerà un codice a sei cifre da inserire qui.",
+        "sections": {
+          "one_time_secret": {
+            "name": "Ho un segreto di associazione monouso",
+            "description": "Alla maggior parte delle persone non serve. È solo per un segreto lungo che inizia con hb_ o hi_. Il codice a sei cifre della TV va nella schermata successiva.",
+            "data": {
+              "pairing_secret": "Segreto di associazione"
+            },
+            "data_description": {
+              "pairing_secret": "Associa senza codice. Funziona una volta e scade dopo pochi minuti."
+            }
+          }
         }
       },
       "code": {
         "title": "Inserisci il codice della TV",
-        "description": "Prima di digitare il codice verifica che {fingerprint} corrisponda all’impronta sulla TV.",
+        "description": "**{name}** ora mostra un codice a sei cifre.\n\n1. Controlla che la TV mostri la stessa impronta: **{fingerprint}**\n2. Inserisci le sei cifre.",
         "data": {
-          "code": "Codice di associazione"
+          "code": "Codice a sei cifre"
+        }
+      },
+      "code_shown": {
+        "title": "Usa il codice già mostrato sulla TV",
+        "description": "**{name}** mostrava già un codice, quindi non ne serve un altro.\n\n1. Controlla che la TV mostri la stessa impronta: **{fingerprint}**\n2. Se hai avviato l’associazione per Home Assistant sulla TV, inserisci le sei cifre.\n\nIl codice è per l’app del telefono? Completa prima l’associazione del telefono, poi ricomincia qui.",
+        "data": {
+          "code": "Codice a sei cifre"
         }
       }
     },
     "error": {
       "screen_off": "Accendi lo schermo della TV e riprova.",
       "invalid_code_format": "Inserisci le sei cifre mostrate sulla TV, inclusi gli zeri iniziali.",
-      "wrong_code": "La TV non ha accettato il codice. Controlla le cifre. Se il codice è scomparso, attendi un minuto e riavvia l’associazione.",
-      "pairing_disabled": "Consenti l’associazione sulla TV in «Associazione».",
+      "wrong_code": "Non è il codice che la TV si aspetta. Controlla le cifre sulla TV e riprova. Un codice per l’app del telefono qui non funziona.",
+      "pairing_disabled": "L’associazione è disattivata su questa TV. Consentila in Herald sulla TV, poi riprova.",
       "too_many_clients": "L’elenco è pieno. Rimuovi un client inutilizzato in «Associazione» sulla TV.",
-      "expired": "L’associazione è terminata. Ricomincia con un nuovo codice o segreto di abbinamento.",
-      "cannot_connect": "Herald non risponde. Controlla indirizzo e porta in Configurazione sulla TV.",
+      "expired": "Quel codice o segreto non è più valido. Seleziona Prossimo per mostrare un nuovo codice sulla TV.",
+      "cannot_connect": "Herald non risponde. Controlla che la TV sia accesa e che indirizzo e porta corrispondano a quelli mostrati da Herald.",
       "other_app": "Un’altra app ha risposto senza HTTPS. Anche PiPup usa la porta 7979. Sulla TV apri Herald → Configurazione → Usa porta e inserisci qui la nuova porta.",
-      "existing_code": "La TV mostra già un codice. Usalo solo se hai avviato tu l’associazione sulla TV o in Home Assistant. Altrimenti attendi due minuti e ricomincia.",
       "overlay_required": "Su Android TV consenti la visualizzazione sopra le altre app in Herald → Configurazione. Su Fire TV apri Herald → Associazione → Associa app o script, poi riprova qui con il codice mostrato.",
-      "pairing_locked": "L’associazione è temporaneamente bloccata. Attendi un minuto e riavviala.",
-      "wrong_secret": "Questo segreto di abbinamento non è stato accettato. Controllalo e riprova.",
-      "already_paired": "Questa TV è già abbinata. Usa un invito remoto da un amministratore abbinato oppure abbina con un codice a 6 cifre sulla TV.",
-      "remote_pairing_unsupported": "Aggiorna Herald su questa TV per usare i segreti di abbinamento remoto."
+      "pairing_locked": "Troppi codici errati. Attendi un minuto, poi seleziona Prossimo per mostrare un nuovo codice sulla TV.",
+      "wrong_secret": "La TV non ha accettato questo segreto di associazione. Funziona una volta e scade dopo pochi minuti. Per usare un codice a sei cifre, svuota il campo e seleziona Prossimo.",
+      "already_paired": "Questo segreto funziona solo su una TV non ancora associata. Svuota il campo e seleziona Prossimo per usare un codice a sei cifre.",
+      "remote_pairing_unsupported": "Aggiorna Herald su questa TV per usare i segreti di abbinamento remoto.",
+      "code_here": "Le sei cifre vanno qui, non nel campo del segreto di associazione. Controlla l’impronta, poi inserisci il codice che la TV mostra ora.",
+      "tv_storage": "La TV non è riuscita a salvare l’associazione. Riavviala e riprova."
     },
     "abort": {
       "wrong_device": "La TV non corrisponde a quella associata.",
-      "already_configured": "Già configurato.",
+      "already_configured": "Già configurato. Lo trovi in Impostazioni → Dispositivi e servizi → Herald. Per associare di nuovo una TV da zero, eliminala prima lì.",
       "unsupported_box": "Servono Herald API 2 e un’impronta del certificato valida.",
       "invalid_discovery": "Impossibile verificare la TV rilevata. Aggiungila tramite indirizzo.",
       "reauth_successful": "Associazione rinnovata"

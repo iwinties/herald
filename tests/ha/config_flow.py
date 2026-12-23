@@ -195,10 +195,7 @@ async def exercise(hass, a, b, root):
             {"ok": False, "error": "pairing in progress"},
         )
         existing = await begin(hass, "127.0.0.1", a.port)
-        assert (
-            existing["step_id"] == "code"
-            and existing["errors"]["base"] == "existing_code"
-        )
+        assert existing["step_id"] == "code_shown" and existing["errors"] == {}, existing
         assert "fingerprint" in existing["description_placeholders"]
         hass.config_entries.flow.async_abort(existing["flow_id"])
         # Fire TV: no overlay permission yet, but the code was started on the TV (PLAN-20261209-fire-tv-support T02).
@@ -210,10 +207,7 @@ async def exercise(hass, a, b, root):
             {"ok": False, "error": "pairing in progress"},
         )
         pending = await begin(hass, "127.0.0.1", fire.port)
-        assert (
-            pending["step_id"] == "code"
-            and pending["errors"]["base"] == "existing_code"
-        )
+        assert pending["step_id"] == "code_shown" and pending["errors"] == {}, pending
         fire.code = "0" + fire.code[1:]
         result = await step(hass, pending, {"code": f" {fire.code}\t"})
         assert result["type"] == "create_entry"
@@ -221,7 +215,7 @@ async def exercise(hass, a, b, root):
         print("PASS TV-initiated pairing completes in Home Assistant when overlay permission is missing")
         flow = await begin(hass, "127.0.0.1", a.port)
         finishes = len(a.seen("POST", "pair/finish"))
-        for malformed in ("   ", a.code[:-1], a.code + "0", "ABCDEF", "１２３４５６", a.code[:3] + " " + a.code[3:]):
+        for malformed in ("   ", a.code[:-1], a.code + "0", "ABCDEF", "１２３４５６"):
             retry = await step(hass, flow, {"code": malformed})
             assert retry["errors"] == {"code": "invalid_code_format"}
             assert retry["description_placeholders"] == flow["description_placeholders"]
@@ -237,9 +231,19 @@ async def exercise(hass, a, b, root):
             (429, "try later", "pairing_locked"),
         ):
             a.next["POST", "pair/finish"] = (status, {"ok": False, "error": error})
-            assert (await step(hass, flow, {"code": a.code}))["errors"]["base"] == expected
+            ended = await step(hass, flow, {"code": a.code})
+            assert ended["step_id"] == "confirm" and ended["errors"] == {"base": expected}, ended
+            assert ended["description_placeholders"] == {"name": a.name, "host": "127.0.0.1"}
+            starts = len(a.seen("POST", "pair/start"))
+            flow = await step(hass, ended, {})
+            assert flow["step_id"] == "code" and flow["errors"] == {}, flow
+            assert len(a.seen("POST", "pair/start")) == starts + 1
+        a.next["POST", "pair/finish"] = (500, {"ok": False, "error": "credential store failed"})
+        assert (await step(hass, flow, {"code": a.code}))["errors"]["base"] == "tv_storage"
         print("PASS local code format checks preserve retries, leading zeroes and receiver errors")
+        print("PASS an ended pairing offers a new code instead of a form no code can pass")
         hass.config_entries.flow.async_abort(flow["flow_id"])
+        await pairing_guidance_checks(hass, extra_box, discover)
         flow = await begin(hass, "127.0.0.1", 1)
         assert flow["errors"]["base"] == "cannot_connect"
         plain = await extra_box(plain=True)
@@ -2642,6 +2646,63 @@ async def migration_checks(hass, entry, box, plain):
     )
 
 
+def secret_section(form):
+    return next(value for key, value in form["data_schema"].schema.items() if key == "one_time_secret")
+
+
+async def pairing_guidance_checks(hass, extra_box, discover):
+    """What a person meets when pairing for the first time (public issue 15)."""
+    manager = hass.config_entries.flow
+
+    # The six digits typed where the one-time secret goes never reach the TV as a secret.
+    tv = await extra_box()
+    tv.name, tv.identity = "Guided TV", "guided-tv"
+    menu = await manager.async_init("herald", context={"source": "user"})
+    form = await step(hass, menu, {"next_step_id": "box"})
+    assert form["last_step"] is False and secret_section(form).options["collapsed"] is True
+    flow = await step(hass, form, {
+        "host": "127.0.0.1", "port": tv.port, "one_time_secret": {"pairing_secret": f" {tv.code} "},
+    })
+    assert flow["step_id"] == "code" and flow["errors"] == {"base": "code_here"}, flow
+    assert flow["description_placeholders"]["name"] == "Guided TV" and flow["last_step"] is True
+    assert not tv.seen("POST", "pair/redeem") and not tv.seen("POST", "pair/finish")
+    # Android TV groups its code as 123 456. Typing it that way works.
+    done = await step(hass, flow, {"code": tv.code[:3] + " " + tv.code[3:]})
+    assert done["type"] == "create_entry", done
+    await hass.config_entries.async_remove(done["result"].entry_id)
+    print("PASS the TV's six digits in the secret field lead to the code step without being sent")
+
+    # The same on a discovered TV that already shows a code started on the TV.
+    shown = await extra_box()
+    shown.name, shown.identity = "Shown TV", "shown-tv"
+    found = await discover(shown)
+    assert found["step_id"] == "confirm" and found["last_step"] is False, found
+    shown.next["POST", "pair/start"] = (409, {"ok": False, "error": "pairing in progress"})
+    flow = await step(hass, found, {"one_time_secret": {"pairing_secret": shown.code}})
+    assert flow["step_id"] == "code_shown" and flow["errors"] == {"base": "code_here"}, flow
+    shown.pairing = True
+    wrong = ("1" if shown.code[0] == "0" else "0") + shown.code[1:]
+    retry = await step(hass, flow, {"code": wrong})
+    assert retry["step_id"] == "code_shown" and retry["errors"] == {"base": "wrong_code"}, retry
+    done = await step(hass, retry, {"code": shown.code})
+    assert done["type"] == "create_entry", done
+    await hass.config_entries.async_remove(done["result"].entry_id)
+    print("PASS a code already on the TV has its own step and stays there on a typing error")
+
+    # A TV that Home Assistant discovered can still be added by address, and its card then goes away.
+    both = await extra_box()
+    both.name, both.identity = "Discovered TV", "discovered-tv"
+    waiting = await discover(both)
+    assert waiting["step_id"] == "confirm", waiting
+    flow = await begin(hass, "127.0.0.1", both.port)
+    assert flow.get("step_id") == "code", flow
+    done = await step(hass, flow, {"code": both.code})
+    assert done["type"] == "create_entry", done
+    assert waiting["flow_id"] not in {f["flow_id"] for f in manager.async_progress()}
+    await hass.config_entries.async_remove(done["result"].entry_id)
+    print("PASS a discovered TV can be added by address and the discovery closes")
+
+
 async def remote_pairing_flow_checks(hass, extra_box, discover):
     import base64
     import secrets
@@ -2660,7 +2721,7 @@ async def remote_pairing_flow_checks(hass, extra_box, discover):
     f0 = await hass.config_entries.flow.async_configure(f0["flow_id"], {"next_step_id": "box"})
     bad_old = await hass.config_entries.flow.async_configure(
         f0["flow_id"],
-        {"host": "127.0.0.1", "port": legacy_tv.port, "pairing_secret": make_secret("hb_")},
+        {"host": "127.0.0.1", "port": legacy_tv.port, "one_time_secret": {"pairing_secret": make_secret("hb_")}},
     )
     assert bad_old["type"] == "form" and bad_old["errors"]["base"] == "remote_pairing_unsupported", bad_old
     assert not legacy_tv.seen("POST", "pair/start")
@@ -2676,13 +2737,14 @@ async def remote_pairing_flow_checks(hass, extra_box, discover):
     f1 = await hass.config_entries.flow.async_configure(f1["flow_id"], {"next_step_id": "box"})
     wrong = await hass.config_entries.flow.async_configure(
         f1["flow_id"],
-        {"host": "127.0.0.1", "port": boot_tv.port, "pairing_secret": make_secret("hb_")},
+        {"host": "127.0.0.1", "port": boot_tv.port, "one_time_secret": {"pairing_secret": make_secret("hb_")}},
     )
     assert wrong["type"] == "form" and wrong["errors"]["base"] == "wrong_secret", wrong
+    assert secret_section(wrong).options["collapsed"] is False, "a refused secret stays in view"
     assert not boot_tv.seen("POST", "pair/start")
     ok_boot = await hass.config_entries.flow.async_configure(
         f1["flow_id"],
-        {"host": "127.0.0.1", "port": boot_tv.port, "pairing_secret": good_hb},
+        {"host": "127.0.0.1", "port": boot_tv.port, "one_time_secret": {"pairing_secret": good_hb}},
     )
     assert ok_boot["type"] == "create_entry", ok_boot
     assert not boot_tv.seen("POST", "pair/start")
@@ -2698,7 +2760,7 @@ async def remote_pairing_flow_checks(hass, extra_box, discover):
         data=boot_entry.data,
     )
     already = await hass.config_entries.flow.async_configure(
-        reauth["flow_id"], {"pairing_secret": make_secret("hb_")}
+        reauth["flow_id"], {"one_time_secret": {"pairing_secret": make_secret("hb_")}}
     )
     assert already["type"] == "form" and already["errors"]["base"] == "already_paired", already
     # Reauth succeeds headlessly with an Admin-minted hi_ invite secret!
@@ -2706,7 +2768,7 @@ async def remote_pairing_flow_checks(hass, extra_box, discover):
     boot_tv.invites["11112222"] = {"secret": inv_secret, "role": "admin", "client": "Home Assistant", "ttl": 300}
     boot_tv.token = "ROTATED-TOKEN-AFTER-INVITE"
     reauth_ok = await hass.config_entries.flow.async_configure(
-        reauth["flow_id"], {"pairing_secret": inv_secret}
+        reauth["flow_id"], {"one_time_secret": {"pairing_secret": inv_secret}}
     )
     assert reauth_ok["type"] == "abort" and reauth_ok["reason"] == "reauth_successful", reauth_ok
     assert boot_entry.data["token"] == "ROTATED-TOKEN-AFTER-INVITE"
@@ -2722,7 +2784,7 @@ async def remote_pairing_flow_checks(hass, extra_box, discover):
     zc_flow = await discover(zc_tv)
     assert zc_flow["type"] == "form" and zc_flow["step_id"] == "confirm", zc_flow
     zc_done = await hass.config_entries.flow.async_configure(
-        zc_flow["flow_id"], {"pairing_secret": zc_secret}
+        zc_flow["flow_id"], {"one_time_secret": {"pairing_secret": zc_secret}}
     )
     assert zc_done["type"] == "create_entry", zc_done
     assert not zc_tv.seen("POST", "pair/start")

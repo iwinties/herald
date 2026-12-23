@@ -371,51 +371,76 @@
         "title": "Fernseher hinzufügen",
         "data": {
           "host": "TV-Adresse",
-          "port": "Port",
-          "pairing_secret": "Kopplungsgeheimnis (optional)"
+          "port": "Port"
         },
-        "description": "Öffne auf dem Fernseher Herald → Einrichtung. Gib Host und Port getrennt ein.",
+        "description": "Öffne Herald auf dem Fernseher und lass ihn eingeschaltet. Die Adresse steht unter Einrichtung (Android TV und Fire TV) oder Settings (LG und Samsung). Gib sie hier ein. Im nächsten Schritt gibst du den sechsstelligen Code vom Fernseher ein.",
         "data_description": {
-          "pairing_secret": "Füge ein einmaliges Installer-Bootstrap- oder Admin-Einladungsgeheimnis (hb_… oder hi_…) ein, um ohne Bildschirmcode zu koppeln. Leer lassen für einen 6-stelligen Code."
+          "port": "Meist 7979. Der Fernseher zeigt den Port hinter der Adresse."
+        },
+        "sections": {
+          "one_time_secret": {
+            "name": "Ich habe ein einmaliges Kopplungsgeheimnis",
+            "description": "Die meisten brauchen das nicht. Es ist nur für ein langes Geheimnis, das mit hb_ oder hi_ beginnt. Den sechsstelligen Code vom Fernseher gibst du im nächsten Schritt ein.",
+            "data": {
+              "pairing_secret": "Kopplungsgeheimnis"
+            },
+            "data_description": {
+              "pairing_secret": "Koppelt ohne Code. Es funktioniert einmal und läuft nach wenigen Minuten ab."
+            }
+          }
         }
       },
       "confirm": {
         "title": "{name} koppeln",
-        "description": "Wecke den Fernseher unter {host}. Beim Fortfahren erscheint dort ein sechsstelliger Code.",
-        "data": {
-          "pairing_secret": "Kopplungsgeheimnis (optional)"
-        },
-        "data_description": {
-          "pairing_secret": "Füge ein einmaliges Installer-Bootstrap- oder Admin-Einladungsgeheimnis (hb_… oder hi_…) ein, um ohne Bildschirmcode zu koppeln. Leer lassen für einen 6-stelligen Code."
+        "description": "Schalte den Fernseher unter {host} ein und wähle dann **Weiter**. Er zeigt einen sechsstelligen Code, den du hier eingibst.",
+        "sections": {
+          "one_time_secret": {
+            "name": "Ich habe ein einmaliges Kopplungsgeheimnis",
+            "description": "Die meisten brauchen das nicht. Es ist nur für ein langes Geheimnis, das mit hb_ oder hi_ beginnt. Den sechsstelligen Code vom Fernseher gibst du im nächsten Schritt ein.",
+            "data": {
+              "pairing_secret": "Kopplungsgeheimnis"
+            },
+            "data_description": {
+              "pairing_secret": "Koppelt ohne Code. Es funktioniert einmal und läuft nach wenigen Minuten ab."
+            }
+          }
         }
       },
       "code": {
-        "title": "Kopplungscode vom TV eingeben",
-        "description": "Prüfe vor der Eingabe, ob {fingerprint} mit dem Fingerabdruck auf dem TV übereinstimmt.",
+        "title": "Code vom Fernseher eingeben",
+        "description": "**{name}** zeigt jetzt einen sechsstelligen Code.\n\n1. Prüfe, ob der Fernseher denselben Fingerabdruck zeigt: **{fingerprint}**\n2. Gib die sechs Ziffern ein.",
         "data": {
-          "code": "Kopplungscode"
+          "code": "Sechsstelliger Code"
+        }
+      },
+      "code_shown": {
+        "title": "Nutze den Code, der schon auf dem Fernseher steht",
+        "description": "**{name}** zeigte bereits einen Code. Du brauchst keinen neuen.\n\n1. Prüfe, ob der Fernseher denselben Fingerabdruck zeigt: **{fingerprint}**\n2. Wenn du die Kopplung auf dem Fernseher für Home Assistant gestartet hast, gib die sechs Ziffern ein.\n\nIst der Code für die Handy-App? Kopple zuerst das Handy und beginne dann hier von vorn.",
+        "data": {
+          "code": "Sechsstelliger Code"
         }
       }
     },
     "error": {
       "screen_off": "Schalte den Bildschirm ein und versuche es erneut.",
       "invalid_code_format": "Gib die sechs Ziffern vom TV ein, einschließlich führender Nullen.",
-      "wrong_code": "Der TV hat den Code abgelehnt. Prüfe die Ziffern. Ist der Code verschwunden, warte eine Minute und starte die Kopplung erneut.",
-      "pairing_disabled": "Erlaube auf dem TV unter „Kopplung“ das Koppeln.",
+      "wrong_code": "Diesen Code erwartet der Fernseher nicht. Prüfe die Ziffern auf dem Fernseher und versuche es erneut. Ein Code für die Handy-App funktioniert hier nicht.",
+      "pairing_disabled": "Die Kopplung ist auf diesem Fernseher ausgeschaltet. Erlaube sie in Herald auf dem Fernseher und versuche es erneut.",
       "too_many_clients": "Die Liste ist voll. Entferne unter „Kopplung“ auf dem TV einen ungenutzten Client.",
-      "expired": "Diese Kopplung ist beendet. Starte sie mit einem neuen Code oder Kopplungsgeheimnis erneut.",
-      "cannot_connect": "Herald ist nicht erreichbar. Prüfe Adresse und Port unter „Einrichtung“ auf dem TV.",
+      "expired": "Dieser Code oder dieses Geheimnis ist nicht mehr gültig. Wähle „Weiter“, um einen neuen Code auf dem Fernseher anzuzeigen.",
+      "cannot_connect": "Herald ist nicht erreichbar. Prüfe, ob der Fernseher an ist und ob Adresse und Port mit der Anzeige in Herald übereinstimmen.",
       "other_app": "Eine andere App antwortete ohne HTTPS. Auch PiPup nutzt Port 7979. Wähle auf dem TV in Herald → Einrichtung „Port verwenden“ und gib den neuen Port hier ein.",
-      "existing_code": "Der TV zeigt bereits einen Code. Nutze ihn nur, wenn du die Kopplung auf dem TV oder in Home Assistant gestartet hast. Warte sonst zwei Minuten und starte neu.",
       "overlay_required": "Erlaube auf Android TV unter Herald → Einrichtung Einblendungen über anderen Apps. Wähle auf Fire TV in Herald „Kopplung“ → „App oder Skript koppeln“ und versuche es hier mit dem angezeigten Code erneut.",
-      "pairing_locked": "Die Kopplung ist vorübergehend gesperrt. Warte eine Minute und starte sie erneut.",
-      "wrong_secret": "Dieses Kopplungsgeheimnis wurde nicht akzeptiert. Prüfe es und versuche es erneut.",
-      "already_paired": "Dieser Fernseher ist bereits gekoppelt. Nutze eine Einladung eines gekoppelten Administrators oder kopple mit einem 6-stelligen Code am Fernseher.",
-      "remote_pairing_unsupported": "Aktualisiere Herald auf diesem Fernseher, um Remote-Kopplungsgeheimnisse zu nutzen."
+      "pairing_locked": "Zu viele falsche Codes. Warte eine Minute und wähle dann „Weiter“, um einen neuen Code auf dem Fernseher anzuzeigen.",
+      "wrong_secret": "Der Fernseher hat dieses Kopplungsgeheimnis nicht akzeptiert. Es funktioniert einmal und läuft nach wenigen Minuten ab. Für einen sechsstelligen Code leere das Feld und wähle „Weiter“.",
+      "already_paired": "Dieses Geheimnis funktioniert nur bei einem Fernseher, der noch nicht gekoppelt ist. Leere das Feld und wähle „Weiter“, um einen sechsstelligen Code zu nutzen.",
+      "remote_pairing_unsupported": "Aktualisiere Herald auf diesem Fernseher, um Remote-Kopplungsgeheimnisse zu nutzen.",
+      "code_here": "Die sechs Ziffern gehören hierher, nicht in das Feld für das Kopplungsgeheimnis. Prüfe den Fingerabdruck und gib dann den Code ein, den der Fernseher jetzt zeigt.",
+      "tv_storage": "Der Fernseher konnte die Kopplung nicht speichern. Starte ihn neu und versuche es erneut."
     },
     "abort": {
       "wrong_device": "Das ist nicht der gekoppelte Fernseher.",
-      "already_configured": "Bereits eingerichtet.",
+      "already_configured": "Bereits eingerichtet. Du findest es unter Einstellungen → Geräte & Dienste → Herald. Um einen Fernseher ganz neu zu koppeln, lösche ihn dort zuerst.",
       "unsupported_box": "Dieser TV benötigt Herald API 2 und einen gültigen Zertifikatsfingerabdruck.",
       "invalid_discovery": "TV konnte nicht verifiziert werden. Füge ihn über die Adresse hinzu.",
       "reauth_successful": "Kopplung erneuert"

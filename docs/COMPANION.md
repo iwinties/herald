@@ -26,7 +26,7 @@ If the certificate changes, check the TV and pair again. If you lose your phone,
 <details>
 <summary>Which TV versions work with Companion?</summary>
 
-Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.11.6` on those devices, `0.4.2` on Samsung Tizen (Preview) or the `0.2.6` Overlay package on LG webOS (Preview).
+Basic pairing on Android TV, Google TV and Fire TV needs Herald `0.9.0` or later. For the latest controls, use `0.11.7` on those devices, `0.4.2` on Samsung Tizen (Preview) or the `0.2.7` Overlay package on LG webOS (Preview).
 
 All three versions support photos, voice notes and shared cameras. Bluetooth alerts from an iPhone require Android 12 or later with Bluetooth LE advertising.
 

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.7
+
+<!-- release:v0.11.7 -->
+### Easier pairing
+
+- **Adding any supported TV in Home Assistant is easier to follow.** The first screen asks only for the TV’s address, and the next one only for the six-digit code. One-time pairing secrets moved into a closed section, and a code typed there by mistake leads you to the right screen. [Add a TV](https://github.com/iwinties/herald/blob/v0.11.7/docs/HOME_ASSISTANT.md#add-a-box)
+- **You can add a TV by address even if Home Assistant already discovered it.** Setup used to stop because it was “already in progress”.
+- **An expired or locked code no longer leaves you stuck.** Home Assistant offers a new one. A code that is already on the TV has its own screen instead of an error, and you can type a code the way the TV groups it, such as `123 456`.
+- **LG webOS Preview · Receiver `0.2.7`:** The pairing screen says which app its code is for and what to do next, and shows the fingerprint the way Home Assistant does. Codes disappear when they expire or when Herald restarts, and a late notification no longer shows an earlier code.
+
+**Android TV, Fire TV and Samsung** · No functional changes in the TV apps. The new Home Assistant screens apply to these TVs too. Android TV and Fire TV move to `0.11.7` with the release. Samsung stays on receiver `0.4.2` and installer `0.1.3`, and the LG installer stays on `0.1.8`.
+
+**Updating** · Update the Home Assistant integration to `0.11.7` and restart Home Assistant. TVs that are already paired stay paired. Daily automatic TV updates remain on by default for eligible TVs: a running [LG installer](https://github.com/iwinties/herald/blob/v0.11.7/docs/SETUP.md#lg-webos) updates the TV in place to `0.2.7`, and Home Assistant updates eligible Android TVs over ADB, which can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.11.7/docs/SETUP.md#automatic-tv-updates)).
+
+**Testing scope.** Automated package, browser and Home Assistant tests passed, including pairing against the LG and Samsung receivers. We have not tested this release on a physical LG TV.
+<!-- /release -->
+
 ## 0.11.6
 
 <!-- release:v0.11.6 -->

@@ -54,6 +54,7 @@ SAFE_ERRORS = {
     "built-in look",
     "busy",
     "certificate changed",
+    "credential store failed",
     "dnd",
     "empty card",
     "herald pro required",

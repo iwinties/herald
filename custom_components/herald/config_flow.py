@@ -61,7 +61,33 @@ def form_error(exc):
         "pairing expired": "expired",
         "not https": "other_app",
         "no pairing": "expired",
+        "credential store failed": "tv_storage",
     }.get(exc.error, "cannot_connect")
+
+
+SECRET_ERRORS = ("wrong_secret", "already_paired", "remote_pairing_unsupported")
+
+
+def pairing_secret_section(errors):
+    """The one-time secret almost nobody has, closed unless it was just refused."""
+    return {
+        vol.Optional("one_time_secret"): section(
+            vol.Schema(
+                {
+                    vol.Optional("pairing_secret"): selector.TextSelector(
+                        {"type": "password"}
+                    )
+                }
+            ),
+            {"collapsed": errors.get("base") not in SECRET_ERRORS},
+        )
+    }
+
+
+def six_digits(value):
+    """The TV may group its code as 123 456. Return the six digits, or None."""
+    digits = re.sub(r"[\s-]", "", value)
+    return digits if re.fullmatch(r"[0-9]{6}", digits) else None
 
 
 class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -83,9 +109,8 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_box(self, user_input=None):
         errors = {}
         if user_input is not None:
-            secret = (user_input.get("pairing_secret") or "").strip() or None
             self.address = {k: user_input[k] for k in ("host", "port")}
-            self._pairing_secret = secret
+            self.take_secret(user_input)
             try:
                 return await self.begin_pair()
             except ApiError as exc:
@@ -94,17 +119,26 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._pairing_secret = None
         return self.async_show_form(
             step_id="box",
-            data_schema=vol.Schema(
-                {
-                    vol.Required("host"): str,
-                    vol.Required("port", default=PORT): cv.port,
-                    vol.Optional("pairing_secret"): selector.TextSelector(
-                        {"type": "password"}
-                    ),
-                }
+            data_schema=self.add_suggested_values_to_schema(
+                vol.Schema(
+                    {
+                        vol.Required("host"): str,
+                        vol.Required("port", default=PORT): cv.port,
+                        **pairing_secret_section(errors),
+                    }
+                ),
+                self.address if user_input is not None else None,
             ),
             errors=errors,
+            last_step=False,
         )
+
+    def take_secret(self, user_input):
+        """Read the one-time secret. Six digits there are the TV's code, never a secret."""
+        section_input = user_input.get("one_time_secret") or {}
+        secret = (section_input.get("pairing_secret") or "").strip() or None
+        self._code_in_secret = secret is not None and six_digits(secret) is not None
+        self._pairing_secret = None if self._code_in_secret else secret
 
     async def async_step_zeroconf(self, discovery_info):
         self.address = {"host": discovery_info.host, "port": discovery_info.port}
@@ -143,12 +177,10 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
             "host": self.address["host"],
         }
 
-    async def async_step_confirm(self, user_input=None):
-        errors = {}
+    async def async_step_confirm(self, user_input=None, *, error=None):
+        errors = {"base": error} if error else {}
         if user_input is not None:
-            self._pairing_secret = (
-                (user_input.get("pairing_secret") or "").strip() or None
-            )
+            self.take_secret(user_input)
             try:
                 return await self.begin_pair()
             except ApiError as exc:
@@ -157,15 +189,10 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self._pairing_secret = None
         return self.async_show_form(
             step_id="confirm",
-            data_schema=vol.Schema(
-                {
-                    vol.Optional("pairing_secret"): selector.TextSelector(
-                        {"type": "password"}
-                    )
-                }
-            ),
+            data_schema=vol.Schema(pairing_secret_section(errors)),
             errors=errors,
             description_placeholders=self.context["title_placeholders"],
+            last_step=False,
         )
 
     async def async_step_reauth(self, entry_data):
@@ -191,7 +218,9 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if info.get("api") != 2 or not valid_pin(self.pin):
             return self.async_abort(reason="unsupported_box")
         self.client = HeraldClient(self.hass, **self.address, pin=self.pin)
-        await self.async_set_unique_id(identity)
+        # Home Assistant usually discovered this TV too. That open flow must not block adding it by
+        # address; Home Assistant closes it when this one finishes.
+        await self.async_set_unique_id(identity, raise_on_progress=False)
         if self.source != config_entries.SOURCE_REAUTH:
             self._abort_if_unique_id_configured()
         self.box_name = info["name"]
@@ -227,45 +256,70 @@ class HeraldFlow(config_entries.ConfigFlow, domain=DOMAIN):
         except ApiError as exc:
             if (exc.status, exc.error) != (409, "pairing in progress"):
                 raise
-            return await self.async_step_code(existing=True)
-        return await self.async_step_code()
+            return self.code_form("code_shown", self.code_hint())
+        return self.code_form("code", self.code_hint())
 
-    async def async_step_code(self, user_input=None, *, existing=False):
-        errors = {"base": "existing_code"} if existing else {}
-        code = user_input["code"].strip() if user_input is not None else None
-        if code is not None and not re.fullmatch(r"[0-9]{6}", code):
-            errors["code"] = "invalid_code_format"
-        elif code is not None:
-            try:
-                reply = await self.client.request(
-                    "POST", "pair/finish", {"client": "Home Assistant", "code": code}
-                )
-                if reply.get("id") != self.unique_id:
-                    return self.async_abort(reason="wrong_device")
-                data = {
-                    **self.address,
-                    "device_id": self.unique_id,
-                    "token": reply["token"],
-                    "cert_sha256": self.pin,
-                }
-                if self.source == config_entries.SOURCE_REAUTH:
-                    return self.async_update_reload_and_abort(
-                        self._get_reauth_entry(), data_updates=data
-                    )
-                return self.async_create_entry(title=self.box_name, data=data)
-            except ApiError as exc:
-                errors["base"] = form_error(exc)
+    def code_hint(self):
+        return {"base": "code_here"} if getattr(self, "_code_in_secret", False) else {}
+
+    async def async_step_code(self, user_input=None):
+        """Home Assistant asked the TV for a code."""
+        return await self.finish_pair("code", user_input)
+
+    async def async_step_code_shown(self, user_input=None):
+        """The TV already showed a code, usually because pairing was started there."""
+        return await self.finish_pair("code_shown", user_input)
+
+    async def finish_pair(self, step_id, user_input):
+        if user_input is None:
+            return self.code_form(step_id, {})
+        code = six_digits(user_input["code"])
+        if code is None:
+            return self.code_form(step_id, {"code": "invalid_code_format"})
+        try:
+            reply = await self.client.request(
+                "POST", "pair/finish", {"client": "Home Assistant", "code": code}
+            )
+        except ApiError as exc:
+            error = form_error(exc)
+            if error in ("expired", "pairing_locked"):
+                # No code can succeed on this form any more. Offer a new one.
+                self.pair_title(self.box_name)
+                return await self.async_step_confirm(error=error)
+            return self.code_form(step_id, {"base": error})
+        if reply.get("id") != self.unique_id:
+            return self.async_abort(reason="wrong_device")
+        data = {
+            **self.address,
+            "device_id": self.unique_id,
+            "token": reply["token"],
+            "cert_sha256": self.pin,
+        }
+        if self.source == config_entries.SOURCE_REAUTH:
+            return self.async_update_reload_and_abort(
+                self._get_reauth_entry(), data_updates=data
+            )
+        return self.async_create_entry(title=self.box_name, data=data)
+
+    def code_form(self, step_id, errors):
         return self.async_show_form(
-            step_id="code",
+            step_id=step_id,
             description_placeholders={
+                "name": self.box_name,
                 "fingerprint": " ".join(
                     self.pin[i : i + 4].upper() for i in range(0, 16, 4)
-                )
+                ),
             },
+            # The code is on the TV for anyone to read, so hiding it here only hides typing errors.
             data_schema=vol.Schema(
-                {vol.Required("code"): selector.TextSelector({"type": "password"})}
+                {
+                    vol.Required("code"): selector.TextSelector(
+                        {"type": "tel", "autocomplete": "one-time-code"}
+                    )
+                }
             ),
             errors=errors,
+            last_step=True,
         )
 
 
