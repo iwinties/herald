@@ -240,6 +240,16 @@ function parsePackageYaml(yamlText) {
         i += 1;
       }
       result[key] = blockLines.join("\n").trim();
+    } else if (rest === "") {
+      // Nested mapping or list: keep its lines as written.
+      const nested = [];
+      i += 1;
+      while (i < lines.length && /^ +\S/.test(lines[i])) {
+        nested.push(lines[i]);
+        i += 1;
+      }
+      assert.ok(nested.length > 0, `Empty YAML value for ${key}`);
+      result[key] = nested;
     } else {
       let val = rest;
       if (
@@ -363,6 +373,16 @@ function runAll() {
       assert.ok(typeof doc.description === "string" && doc.description.includes("Herald"));
       assert.equal(validatePublicHttpsUrl(doc.iconUri), doc.iconUri);
       assert.equal(validatePublicHttpsUrl(doc.manifestUrl), doc.manifestUrl);
+      // Without a range the catalog checks releases older than webOS 7 and refuses the package.
+      assert.deepEqual(doc.requirements, ["  webosRelease: '>=7.0'"]);
+      // Each screenshot is a commit-pinned URL followed by its caption.
+      assert.ok(doc.screenshots.length >= 2 && doc.screenshots.length % 2 === 0);
+      for (let n = 0; n < doc.screenshots.length; n += 2) {
+        const url = /^  - url: (\S+)$/.exec(doc.screenshots[n])?.[1];
+        assert.match(url ?? "", /^https:\/\/raw\.githubusercontent\.com\/iwinties\/[\w-]+\/[0-9a-f]{40}\/\S+\.jpg$/);
+        assert.equal(validatePublicHttpsUrl(url), url);
+        assert.match(doc.screenshots[n + 1], /^    caption: .{10,}$/);
+      }
     });
 
     // 3. keygen (0o600 private key, 0o644 public key, no-clobber & --force)

@@ -8,9 +8,9 @@ Home Assistant and script clients pair with full access. [Herald Companion](COMP
 
 | Platform | Version | `edition` in `GET /v1/info` | Notes |
 |---|---|---|---|
-| Android TV, Google TV, Fire TV | `0.11.8` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
+| Android TV, Google TV, Fire TV | `0.11.9` | `standard`, `remote_shortcut` or `play` | [Saved Looks](#looks) use this TV’s storage limit. |
 | Samsung Tizen 9.0+ and 4.0-8.x | `0.4.3` | `tizen` | Preview. `ancs_v1: false`. `camera_crop_v1: false` on Tizen 4.0-8.x. [Free Look import and storage](#looks). |
-| LG webOS overlay receiver | `0.2.8` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
+| LG webOS overlay receiver | `0.2.9` | `webos` | Preview. No ANCS. Remote keys only on rooted TVs. [Free Look import and storage](#looks). |
 
 Check capability flags in [`GET /v1/status`](#get-v1status) rather than the platform. Every platform uses the same pairing, lockout and error rules.
 
@@ -1191,6 +1191,7 @@ adb shell am start -a co.tbrkr.herald.action.OPEN_HUD
 - **Free** covers `GET /v1/tv/apps`, `GET /v1/tv/artwork`, the `tv` status object and `tv.app` and `tv.media` events where available.
 - **Herald Pro** is required for `POST /v1/tv/launch` and `POST /v1/tv/media`. Without it, these routes return HTTP `402`.
 - **Standard** (`edition: standard`) and **Google Play** (`edition: play`) omit `PACKAGE_USAGE_STATS` and `BIND_NOTIFICATION_LISTENER_SERVICE`. They report `tv_state_v1: false` and always return `404 no artwork` for `GET /v1/tv/artwork`. They retain `<queries>` app listing and launch, plus `AudioManager` media and volume commands.
+- **LG webOS** without root lists only the TV’s inputs in `GET /v1/tv/apps`. Launch one by its `package`, such as `com.webos.app.hdmi2`, to switch to it.
 - **Home and Back** need a shortcut provider: the Remote shortcut edition, or the [Herald Remote Keys add-on](SETUP.md#herald-remote-keys-add-on) on Standard or Google Play. `tv.navigation_supported` is true when one is installed, even while its Accessibility service is off.
 
 **Reading availability.** Use `GET /v1/status` to check the edition and the flags under `tv`. A supported feature can still be missing access. `usage_stats_allowed` permits app tracking. The foreground app can be null until the next app switch.

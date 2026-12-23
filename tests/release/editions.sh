@@ -721,6 +721,41 @@ for newer in 0.9.5 0.10.0; do
     "$run" verify
 done
 
+# After 0.11.8 every release carries the Homebrew Channel manifest, derived from its own LG package.
+if grep -Fq 'co.tbrkr.herald.json' "$tmp/verified"; then exit 1; fi
+mkdir -p webos/installer/homebrew-repo
+cat > webos/installer/homebrew-repo/generate_repo.mjs <<'STUB'
+import crypto from "node:crypto"; import fs from "node:fs";
+const [command, ...rest] = process.argv.slice(2), flags = {};
+for (let i = 0; i < rest.length; i += 2) flags[rest[i]] = rest[i + 1];
+if (command !== "build" || process.env.FIXTURE_HOMEBREW_FAILS) process.exit(1);
+fs.mkdirSync(flags["--out-dir"]);
+fs.writeFileSync(`${flags["--out-dir"]}/co.tbrkr.herald.json`, JSON.stringify({ ipkUrl: flags["--ipk-url"],
+  sha256: crypto.createHash("sha256").update(fs.readFileSync(flags["--ipk"])).digest("hex") }));
+STUB
+set_version 0.11.9
+"$run" build
+"$run" check-candidate
+reject env FIXTURE_HOMEBREW_FAILS=1 "$run" publish
+grep -q 'cannot create the Homebrew manifest' "$tmp/refusal"
+[[ -z $(git ls-remote origin "refs/tags/$tag") ]]
+"$run" publish
+homebrew=$FIXTURE_GH/$tag/assets/co.tbrkr.herald.json
+jq -e --arg url "https://github.com/iwinties/herald/releases/download/$tag/$webos_ipk" \
+    --arg sha "$(sha256sum "$tv_dir/$webos_ipk" | cut -d ' ' -f 1)" '.ipkUrl == $url and .sha256 == $sha' "$homebrew" >/dev/null
+"$run" publish
+"$run" verify > "$tmp/verified"
+grep -Fq 'co.tbrkr.herald.json' "$tmp/verified"
+cp "$homebrew" "$tmp/original"
+echo '{}' > "$homebrew"
+reject "$run" verify
+grep -q 'Homebrew manifest does not match' "$tmp/refusal"
+rm "$homebrew"
+reject "$run" publish
+grep -q 'published release is missing co.tbrkr.herald.json' "$tmp/refusal"
+cp "$tmp/original" "$homebrew"
+"$run" verify
+
 # Validate Obtainium preset export format ({"apps": [...]}) and edition APK regex isolation
 python3 - "$root" <<'PY'
 import json, pathlib, re, sys
@@ -748,4 +783,4 @@ for rel, must_match, must_not in cases:
     assert pat.search(must_match), f"{rel}: regex did not match {must_match}"
     assert not pat.search(must_not), f"{rel}: regex falsely matched {must_not}"
 PY
-echo "PASS three-APK + webOS IPK + dual Tizen TPK + three Tizen desktop installer release with both AABs and private store IPK, public installer export, installer-only exports, draft recovery, published conflicts, numeric version tuples and legacy verification"
+echo "PASS three-APK + webOS IPK + dual Tizen TPK + three Tizen desktop installer release with both AABs and private store IPK, public installer export, installer-only exports, draft recovery, published conflicts, numeric version tuples, legacy verification and the Homebrew Channel manifest"

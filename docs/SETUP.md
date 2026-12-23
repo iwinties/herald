@@ -223,7 +223,7 @@ Some sets can decode only one video stream at a time. If an image freezes when y
 
 <a id="lg-webos-preview"></a>
 
-**Preview** · webOS TV 22 or later · Herald `0.2.8` · Installer `0.1.8`
+**Preview** · webOS TV 22 or later · Herald `0.2.9` · Installer `0.1.8`
 
 Use the **Overlay** package for alerts, cameras and pairing. It’s the default. **Store Preview** is a separate gallery that replaces the receiver and can’t receive alerts.
 
@@ -268,6 +268,7 @@ If alerts stop after a restart, choose **Automatic TV updates → Refresh status
 ### Use the LG remote
 
 - In **Gallery**, press **OK** to apply a Look, **Green** to preview or **Red** to edit. Copying a Free Look uses a saved slot without spending an import. Scan the **Design Studio** QR code to [import a design](QUICK_CONTROLS.md#free-import-and-custom-look-policy).
+- A card without buttons leaves the remote with your app or input. A card with buttons takes it until you answer or dismiss the card.
 - Open Herald from Home to show Quick Controls, and open it again for **Settings**. If you haven’t added any controls, Settings opens straight away.
 - Assign Herald to a **Quick Access** number (1–8) and hold that number to do the same from any app. Press **Back** to close Quick Controls.
 - On **rooted TVs**, global button remapping (`/v1/remote_keys`, `remote_keys_v1`) unlocks automatically when `/dev/input` is readable. You can also bind streaming buttons with `org.webosbrew.inputhook` to `luna://co.tbrkr.herald.service/triggerShortcut`.
@@ -289,7 +290,9 @@ If alerts stop after a restart, choose **Automatic TV updates → Refresh status
 <details>
 <summary>Which features work on LG?</summary>
 
-Herald can read messages aloud and give doorbell audio priority. Depending on your TV, you can also see the current app, launch apps, switch HDMI inputs and control volume and playback.
+Herald can read messages aloud, change the volume, mute and switch inputs. In Home Assistant the inputs appear as sources of the TV’s media player. Control from Home Assistant needs Pro.
+
+Listing installed apps and showing the current app need a [rooted TV](#rooted-lg-tvs). LG’s webOS 24 and 26 firmware has no service for reading or controlling playback, or for lowering other sound during an announcement.
 
 Android ADB updates and restarts, Now Playing artwork, Apple Bluetooth alerts and live backdrop blur are unavailable on webOS.
 
@@ -314,9 +317,9 @@ Check that the fingerprint matches the one on the TV before you enter the six-di
 Update in place to keep your pairings, settings and [original Free limits](MIGRATION.md#keep-your-original-free-limits).
 
 - Use the installer for [Samsung](#update-samsung) or [LG](#update-lg). [Check daily updates](#samsung-tizen-and-lg-webos-installers).
-- Update the **Home Assistant** integration to `0.11.8` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
+- Update the **Home Assistant** integration to `0.11.9` in **Settings → Updates** (2026.11+) or HACS (2026.10), then restart Home Assistant. Updating the integration alone leaves your TV app unchanged.
 
-[What changed in 0.11.8](../CHANGELOG.md#0118)
+[What changed in 0.11.9](../CHANGELOG.md#0119)
 
 ### Android and Fire TV updates
 

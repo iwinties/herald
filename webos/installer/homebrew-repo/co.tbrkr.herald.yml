@@ -3,19 +3,22 @@ iconUri: https://raw.githubusercontent.com/iwinties/herald/main/custom_component
 manifestUrl: https://github.com/iwinties/herald/releases/latest/download/co.tbrkr.herald.json
 category: utility
 pool: non-free
-shortDescription: TV alerts and cameras. Use the Herald installer for rooted boot setup.
+requirements:
+  webosRelease: '>=7.0'
+shortDescription: Home Assistant messages and camera views on webOS TV 22 and later.
+screenshots:
+  - url: https://raw.githubusercontent.com/iwinties/apps-repo/28dd9c71fabb60c36320bb00866719b9ceaad131/herald/webos-doorbell.jpg
+    caption: Doorbell camera with two reply buttons. Captured on the webOS emulator.
+  - url: https://raw.githubusercontent.com/iwinties/apps-repo/28dd9c71fabb60c36320bb00866719b9ceaad131/herald/webos-message.jpg
+    caption: A short message with two buttons. Captured on the webOS emulator.
+  - url: https://raw.githubusercontent.com/iwinties/apps-repo/28dd9c71fabb60c36320bb00866719b9ceaad131/herald/webos-controls.jpg
+    caption: Status labels and two Home Assistant controls. Captured on the webOS emulator.
 description: |
-  **Herald** turns your LG webOS TV into a local smart-home notification, live camera, and Quick Controls display — with zero cloud dependency.
+  Pair Herald with Home Assistant to display a short message or a camera
+  while you watch TV. Start with a text notification in an app you use.
 
-  ### Features
+  This LG receiver is a proprietary preview with optional paid features.
+  Overlays depend on the TV and foreground app. Installing from Homebrew
+  Channel alone does not enable automatic startup after a reboot.
 
-  - **Local-only pinned HTTPS API (`:7979`)**: Pairs directly on your LAN with [Home Assistant](https://github.com/iwinties/herald) or **Herald TV Companion**.
-  - **Rich notification cards & overlays**: Displays styled alert cards, action buttons with confirmation receipts, custom chimes, and spoken announcements without interrupting your stream.
-  - **Live camera previews & walls**: Renders MJPEG and snapshot camera feeds directly on the TV screen.
-  - **HUD & Quick Controls**: Shows persistent smart-home status chips, clocks, and remote-driven Quick Control actions.
-  - **Zero cloud relay**: Every notification, image, and button confirmation stays on your local network.
-
-  ### Rooted webosbrew Notes
-
-  - Installing from Homebrew Channel alone does not enable elevation or startup at boot.
-  - On rooted TVs running Homebrew Channel (`org.webosbrew.hbchannel`), you can optionally elevate `co.tbrkr.herald.service` via `elevate-service` and install the `/var/lib/webosbrew/init.d/herald-receiver` boot script for automatic background startup across TV reboots.
+  [Installation and startup options](https://herald.tbrkr.co/lg-webos-tv-notifications)

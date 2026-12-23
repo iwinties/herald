@@ -251,6 +251,26 @@ for file in "${editions[@]}"; do apk_assets+=("$file.sha256"); done
 tv_assets=("${tv_packages[@]}")
 for file in "${tv_packages[@]}"; do tv_assets+=("$file.sha256"); done
 assets=("${apk_assets[@]}" "${tv_assets[@]}")
+# Homebrew Channel on LG TVs reads this manifest from releases/latest/download, so every release
+# needs one. It is derived from the checked .ipk and has no digest in the release record.
+# 0.11.8 and older were published without this step.
+homebrew=''
+if [[ -n $webos_ipk ]] && ! at_most 0 11 8; then
+    homebrew=$herald_package.json
+    assets+=("$homebrew")
+fi
+homebrew_manifest() {
+    local out=$stage/homebrew releases=https://github.com/iwinties/herald/releases
+    local short='Home Assistant alerts and cameras on LG webOS TV 22 and later. Preview.'
+    rm -rf -- "$out"
+    node webos/installer/homebrew-repo/generate_repo.mjs build --ipk "$1/$webos_ipk" \
+        --ipk-url "$releases/download/$tag/$webos_ipk" \
+        --icon-url https://raw.githubusercontent.com/iwinties/herald/main/custom_components/herald/brand/icon.png \
+        --manifest-url "$releases/latest/download/$homebrew" --source-url https://github.com/iwinties/herald \
+        --out-dir "$out" --root-required false --category utility --pool non-free --short-description "$short" \
+        --full-description 'Herald shows notifications and live camera views from Home Assistant on compatible LG TVs. The webOS receiver is a preview. Installation alone does not enable startup at boot. The receiver is proprietary and offers optional paid features.' \
+        > /dev/null || die "cannot create the Homebrew manifest"
+}
 
 check_file() {
     local dir=$1 file=$2 field=apk_sha256 expected
@@ -283,6 +303,10 @@ if [[ $1 != verify ]]; then
     for file in "${tv_assets[@]}"; do cp "$tv_dir/$file" "$stage/"; done
     for file in "${editions[@]}"; do check_file "$stage" "$file"; done
     for file in "${tv_packages[@]}"; do check_tv_package "$stage" "$file"; done
+    if [[ -n $homebrew ]]; then
+        homebrew_manifest "$stage"
+        cp "$stage/homebrew/$homebrew" "$stage/$homebrew"
+    fi
     if [[ $1 == check-candidate ]]; then exit 0; fi
     remote=$(remote_commit)
     if [[ -z $remote ]]; then git push origin "$commit:refs/tags/$tag"; fi
@@ -354,6 +378,10 @@ for file in "${assets[@]}"; do
 done
 for file in "${editions[@]}"; do check_file "$stage/download" "$file"; done
 for file in "${tv_packages[@]}"; do check_tv_package "$stage/download" "$file"; done
+if [[ -n $homebrew ]]; then
+    homebrew_manifest "$stage/download"
+    cmp "$stage/homebrew/$homebrew" "$stage/download/$homebrew" || die "Homebrew manifest does not match $webos_ipk"
+fi
 [[ $(remote_commit) == "$commit" ]] || die "release tag changed"
 if [[ $1 == publish && $draft == true ]]; then gh release edit "$tag" --draft=false; fi
 echo "Verified ${assets[*]} at $commit"

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.11.9
+
+<!-- release:v0.11.9 -->
+### LG: the remote stays with your show
+
+**LG `0.2.9`**
+
+- **A card without buttons leaves the remote with what you’re watching.** On LG TVs it used to take the remote when it opened, so your next key press closed the card instead of reaching your app or input. The same goes for cameras in the corner, chips and the clock. Cards with buttons still take the remote until you answer or dismiss them.
+- **Pressing a key while Herald is still opening no longer closes it.** **Back** still does.
+- **Volume, mute and switching inputs work without root (Pro).** Herald called services that LG TVs don’t have. The TV’s inputs now appear as sources in Home Assistant. Listing installed apps and showing the current app still need a rooted TV. [LG features](https://github.com/iwinties/herald/blob/v0.11.9/docs/SETUP.md#lg-webos)
+
+**Android TV, Fire TV and Samsung** · No changes in the TV apps. Android TV and Fire TV move to `0.11.9` with the release. Samsung stays on receiver `0.4.3`.
+
+**Updating** · Update the Home Assistant integration to `0.11.9` and restart Home Assistant. Daily automatic TV updates are on by default for eligible TVs and can interrupt Herald briefly ([how to opt out](https://github.com/iwinties/herald/blob/v0.11.9/docs/SETUP.md#automatic-tv-updates)). Installers stay on `0.1.3` for Samsung and `0.1.8` for LG.
+
+**Testing scope.** Automated tests passed. We also ran the LG app on LG’s own webOS 24 and webOS 26 firmware in an emulator. We have not tested this release on a physical TV.
+<!-- /release -->
+
 ## 0.11.8
 
 <!-- release:v0.11.8 -->

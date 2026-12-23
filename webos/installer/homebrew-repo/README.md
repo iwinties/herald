@@ -131,7 +131,11 @@ Upload and publish **both** required assets on the non-draft GitHub Release (`v<
 - `co.tbrkr.herald_<version>_all.ipk` (plus optional `co.tbrkr.herald_<version>_all.ipk.sha256` sidecar)
 - `co.tbrkr.herald.json` (from `/tmp/herald-webos-release/co.tbrkr.herald.json`)
 
-Because `co.tbrkr.herald.yml` points `manifestUrl` to `https://github.com/iwinties/herald/releases/latest/download/co.tbrkr.herald.json`, publishing a new release with an updated `co.tbrkr.herald.json` automatically surfaces the update to `webosbrew/apps-repo` on its next catalog refresh.
+The catalog reads the `.ipk` with Python's `tarfile` and looks for a member named exactly `control`. Tar names must not start with `./`, or its check stops with `filename 'control' not found`. Herald's builder has written plain names since the release after 0.11.8.
+
+For Herald releases after 0.11.8, `tools/release.sh publish` creates and uploads `co.tbrkr.herald.json` with the other downloads, and `verify` checks it against the published `.ipk`. Run Step 1 by hand only for a release made without that tool.
+
+Because `co.tbrkr.herald.yml` points `manifestUrl` to `https://github.com/iwinties/herald/releases/latest/download/co.tbrkr.herald.json`, publishing a new release with an updated `co.tbrkr.herald.json` automatically surfaces the update to `webosbrew/apps-repo` on its next catalog refresh. Every later release must carry the manifest too. Without it the `latest` link returns 404.
 
 ### Step 3: Validate locally and open the Pull Request
 
@@ -142,6 +146,8 @@ Because `co.tbrkr.herald.yml` points `manifestUrl` to `https://github.com/iwinti
    ```
 2. Fork [`webosbrew/apps-repo`](https://github.com/webosbrew/apps-repo).
 3. Copy `webos/installer/homebrew-repo/co.tbrkr.herald.yml` to `packages/co.tbrkr.herald.yml` in your fork.
+   - `requirements.webosRelease` limits the listing to webOS TV 22 and later. Without it the catalog tests older releases and the check fails.
+   - `screenshots` link to a commit on the `herald-media` branch of `iwinties/apps-repo`. Keep that branch and fork after the pull request is merged. For new images, add a commit there and update the links.
 4. Open a Pull Request referencing the published `iwinties/herald` release URL.
 
 ---
