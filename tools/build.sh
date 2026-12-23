@@ -23,7 +23,10 @@ container_user=$(id -u):$(id -g)
 # A system Docker daemon is outside every per-user memory limit on a shared machine, so the build
 # container carries its own; rootless Docker already runs inside its user's limits.
 # HERALD_BUILD_LIMITS replaces the default (set it empty for none).
-limits=${HERALD_BUILD_LIMITS---memory 6g --cpus 6}
+# Docker refuses more CPUs than its machine has.
+cpus=$($DOCKER info --format '{{.NCPU}}') || cpus=
+case $cpus in [1-5]) ;; *) cpus=6 ;; esac
+limits=${HERALD_BUILD_LIMITS---memory 6g --cpus $cpus}
 case $($DOCKER info --format '{{.SecurityOptions}}') in *name=rootless*) container_user=0:0; limits=${HERALD_BUILD_LIMITS-} ;; esac
 
 if ! $DOCKER image inspect "$image" >/dev/null 2>&1; then

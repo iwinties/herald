@@ -49,6 +49,8 @@ jobs:
           node --test tests/camera/webrtc_html.mjs
       - name: Check that the ADB helper creates its own out directory
         run: tests/tools/adb_start.sh
+      - name: Check that the build fits a small machine
+        run: tests/tools/build_limits.sh
       - name: Build APK and run JVM and packaging checks
         run: HERALD_KEYS="$RUNNER_TEMP/keys" DOCKER=docker tools/build.sh
       - name: Run offline Home Assistant tests on the minimum and current versions
